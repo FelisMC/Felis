@@ -14,10 +14,12 @@ import { PhaseBadge, pendingPower, phaseColor, shownPhase, startFailure } from "
 import { PowerButton } from "@/components/PowerButton";
 import { ShellContext } from "@/components/ShellContext";
 import { ErrorState, Loading } from "@/components/States";
+import { TechnicalDetails } from "@/components/TechnicalDetails";
 import { api, humanizeError } from "@/lib/api";
 import { joinAddress } from "@/lib/config";
 import { STATUS_POLL_FAST_MS, STATUS_POLL_SLOW_MS, useAsync, useConfig, usePolling } from "@/lib/hooks";
 import { canManageRole, canOperateRole, isReadonlyRole, resolveServerAccessRole, type EffectiveAccessRole } from "@/lib/ownership";
+import { extractErrorTechnicalDetails } from "@/lib/serverDiagnosis";
 import { useTier } from "@/lib/tier";
 import type { ServerStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -170,12 +172,16 @@ export function ServerLayout() {
 
   const backLink = <BackLink to="/servers" label={t("my_servers_breadcrumb")} />;
   const back = <div>{backLink}</div>;
+  const errorDetails = extractErrorTechnicalDetails(error);
   if (loading && !data) return <div className="flex flex-col gap-4">{back}<Loading /></div>;
   if (!data) {
     return (
       <div className="flex flex-col gap-4">
         {back}
-        <div className="space-y-3"><ErrorState error={error} onRetry={reload} />{isOwner && <HostRecovery name={name} />}</div>
+        <div className="space-y-3">
+          <ErrorState error={error} onRetry={reload} />
+          <TechnicalDetails entries={errorDetails} hostRecoveryServer={isOwner ? name : undefined} />
+        </div>
       </div>
     );
   }
@@ -241,7 +247,7 @@ export function ServerLayout() {
       {error != null && (
         <div className="space-y-2">
           <MessageLine kind="error" message={t("status_stale_detail", { time: updatedAt ? new Date(updatedAt).toLocaleTimeString() : "—", error: humanizeError(error) })} />
-          {isOwner && <HostRecovery name={name} />}
+          <TechnicalDetails entries={errorDetails} hostRecoveryServer={isOwner ? name : undefined} />
         </div>
       )}
       {readonly && (
@@ -306,12 +312,4 @@ export function ServerLayout() {
       </div>
     </div>
   );
-}
-
-export function HostRecovery({ name }: { name: string }) {
-  const { t } = useTranslation("servers");
-  if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(name)) return null;
-  return <details className="rounded-lg border border-border bg-card p-3 text-sm"><summary className="cursor-pointer font-medium">{t("host_recovery")}</summary><p className="my-3 text-muted-foreground">{t("host_recovery_hint")}</p><pre className="overflow-x-auto whitespace-pre-wrap rounded bg-muted p-3 text-xs">{`kubectl patch minecraftserver ${name} -n minecraft --type=merge -p '{"spec":{"desiredState":"Stopped"}}'
-kubectl scale statefulset ${name} -n minecraft --replicas=0
-kubectl get pods -n minecraft -l felis.lolicon.best/server=${name},felis.lolicon.best/component=server -o wide`}</pre><p className="mt-3 text-muted-foreground">{t("host_recovery_verify")}</p></details>;
 }

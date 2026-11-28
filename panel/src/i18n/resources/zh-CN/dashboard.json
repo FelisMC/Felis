@@ -73,5 +73,8 @@
   "platform_col_running": "运行中服务器",
   "platform_login_failures": "近 24 小时登录失败",
   "platform_view_audit": "查看审计日志",
-  "platform_login_failures_hint": "被拒绝的登录次数"
+  "platform_login_failures_hint": "被拒绝的登录次数",
+  "empty_onboarding_title": "当前暂无服务器",
+  "empty_onboarding_desc": "创建第一台 Minecraft 服务器，即可自动部署实例、分配资源并开放连接。",
+  "empty_onboarding_cta": "创建第一台服务器"
 }

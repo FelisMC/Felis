@@ -361,7 +361,8 @@ describe("ServerConsole following the server", () => {
     calls.status.mockRejectedValue({ status: 409, code: "test_failure", message: "status backend down" });
     await advance(STATUS_POLL_SLOW_MS);
     await waitFor(() => expect(screen.getByText(/Cannot confirm the current server state/)).toBeTruthy());
-    expect(screen.getByText(/status backend down/)).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("status backend down");
+    expect(screen.getByText(i18next.t("servers:diag_technical_details"))).toBeTruthy();
     expect(screen.getByTestId("log-stream")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
   });
@@ -793,12 +794,94 @@ describe("ServerConsole crashes and host restarts", () => {
       ready: true,
       protected: true,
       accessRole: "readonly",
+      cpu: "2",
+      cpuMilli: 500,
+      memory: "4Gi",
+      memoryBytes: 2 * 1024 ** 3,
+      disk: { usedBytes: 512 * 1024 ** 2, limitBytes: 10 * 1024 ** 3, sampledAt: ago(1), stale: false },
+      playersOnline: 4,
+      playersMax: 20,
     }));
     renderConsole();
 
     expect(await screen.findByText(i18next.t("servers:protected_readonly_title"))).toBeTruthy();
     expect(screen.getByText(i18next.t("servers:readonly_console_title"))).toBeTruthy();
+    const strip = screen.getByRole("region", { name: i18next.t("servers:telemetry_label") });
+    expect(within(strip).getByText("4 / 20")).toBeTruthy();
+    expect(within(strip).queryAllByRole("link")).toHaveLength(0);
     expect(screen.queryByTestId("log-stream")).toBeNull();
     expect(screen.queryByRole("textbox", { name: i18next.t("servers:command_label") })).toBeNull();
+  });
+
+  it("links telemetry strip cells to monitor and players for operable accounts", async () => {
+    calls.status.mockResolvedValue(status({
+      phase: "Running",
+      desiredState: "Running",
+      ready: true,
+      cpu: "2",
+      cpuMilli: 500,
+      memory: "4Gi",
+      memoryBytes: 2 * 1024 ** 3,
+      disk: { usedBytes: 512 * 1024 ** 2, limitBytes: 10 * 1024 ** 3, sampledAt: ago(1), stale: false },
+      playersOnline: 5,
+      playersMax: 20,
+    }));
+    renderConsole();
+
+    const strip = await screen.findByRole("region", { name: i18next.t("servers:telemetry_label") });
+    const cpuLink = within(strip).getByRole("link", { name: new RegExp(i18next.t("servers:usage_cpu")) });
+    expect(cpuLink.getAttribute("href")).toBe("/servers/survival/monitor");
+    const playersLink = within(strip).getByRole("link", { name: new RegExp(i18next.t("servers:tab_players")) });
+    expect(playersLink.getAttribute("href")).toBe("/servers/survival/players");
+  });
+
+  it.each(["manager", "operator"] as const)("gates two-layer startup action and owner-only kubectl recovery for %s", async (collabRole) => {
+    tier.isAdmin = false;
+    tier.isOwner = false;
+    calls.myServers.mockResolvedValue([{ name: "survival", owned: false, accessRole: collabRole }]);
+    calls.status.mockResolvedValue(status({
+      phase: "Failed",
+      desiredState: "Running",
+      startup: { stage: "failed", reason: "ImagePullBackOff", message: "manifest for custom:1.0 not found", logsAvailable: false },
+    }));
+    renderConsole();
+
+    expect(await screen.findByText(i18next.t("servers:diag_image_pull"))).toBeTruthy();
+    expect(screen.getByText("manifest for custom:1.0 not found")).toBeTruthy();
+    expect(screen.queryByText(/kubectl patch minecraftserver/)).toBeNull();
+    if (collabRole === "manager") {
+      expect(screen.getByRole("link", { name: i18next.t("servers:diag_open_settings") }).getAttribute("href")).toBe("/servers/survival/settings");
+    } else {
+      expect(screen.queryByRole("link", { name: i18next.t("servers:diag_open_settings") })).toBeNull();
+    }
+  });
+
+  it("shows kubectl commands inside failed startup details only for Platform Owner", async () => {
+    tier.isAdmin = true;
+    tier.isOwner = true;
+    calls.status.mockResolvedValue(status({
+      phase: "Failed",
+      desiredState: "Running",
+      startup: { stage: "failed", reason: "CrashLoopBackOff", message: "back-off 10s restarting failed container", logsAvailable: false },
+    }));
+    renderConsole();
+
+    expect(await screen.findByText(i18next.t("servers:diag_crash_loop"))).toBeTruthy();
+    expect(screen.getByText(/kubectl patch minecraftserver survival/)).toBeTruthy();
+  });
+
+  it("offers a Files shortcut on DiskFull stops only for managing roles", async () => {
+    tier.isAdmin = false;
+    calls.myServers.mockResolvedValue([{ name: "survival", owned: false, accessRole: "manager" }]);
+    calls.status.mockResolvedValue(status({
+      phase: "Stopped",
+      desiredState: "Stopped",
+      diskFull: true,
+      autoStop: { reason: "DiskFull", at: ago(15) },
+    }));
+    renderConsole();
+
+    expect((await screen.findByRole("link", { name: i18next.t("servers:diag_open_files") })).getAttribute("href")).toBe("/servers/survival/files");
+    expect(screen.getByText(i18next.t("servers:diag_technical_details"))).toBeTruthy();
   });
 });

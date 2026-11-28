@@ -396,17 +396,32 @@ export function Login() {
                     )}
                   </>
                 )}
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="w-full justify-center gap-2 font-medium"
-                  onClick={() => switchTab("op")}
-                  disabled={submitting}
-                >
-                  <ShieldCheck className="h-4 w-4 text-muted-foreground" />
-                  {t("tab_op_btn")}
-                </Button>
+                {isOpHost && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="w-full justify-center gap-2 font-medium"
+                    onClick={() => switchTab("op")}
+                    disabled={submitting}
+                  >
+                    <ShieldCheck className="h-4 w-4 text-muted-foreground" />
+                    {t("tab_op_btn")}
+                  </Button>
+                )}
               </div>
+              {!isOpHost && (
+                <div className="pt-1 text-center">
+                  <button
+                    type="button"
+                    onClick={() => switchTab("op")}
+                    disabled={submitting}
+                    className="inline-flex items-center gap-1.5 text-xs text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline disabled:pointer-events-none disabled:opacity-50"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                    {t("tab_op_btn")}
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

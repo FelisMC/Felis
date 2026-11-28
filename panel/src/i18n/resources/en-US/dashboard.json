@@ -73,5 +73,8 @@
   "platform_col_running": "Running servers",
   "platform_login_failures": "Failed sign-ins in the last 24 hours",
   "platform_view_audit": "View audit log",
-  "platform_login_failures_hint": "Refused sign-ins"
+  "platform_login_failures_hint": "Refused sign-ins",
+  "empty_onboarding_title": "No servers created yet",
+  "empty_onboarding_desc": "Create a Minecraft server to launch its instance, allocate resources, and connect players.",
+  "empty_onboarding_cta": "Create first server"
 }

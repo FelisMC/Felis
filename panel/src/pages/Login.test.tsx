@@ -319,4 +319,22 @@ describe("the bind-code door", () => {
     await screen.findByRole("heading", { name: t("common:brand_name") });
     expect(screen.getByRole("alert").textContent).toBe(t("auth:team_mode_blocked_notice"));
   });
+
+  it("demotes operator sign-in to a secondary link outside the outline stack on regular hosts while preserving outline on adminHostname", async () => {
+    for (const mode of ["community", "team"] as const) {
+      calls.authOwnerStatus.mockResolvedValue({ owner_bound: true, mode });
+      const view = await renderLogin();
+      const opTrigger = screen.getByRole("button", { name: t("auth:tab_op_btn") });
+      expect(opTrigger.className).toContain("underline-offset-4");
+      expect(opTrigger.className).not.toContain("w-full");
+      await userEvent.click(opTrigger);
+      expect(screen.getByRole("button", { name: t("auth:op_start_btn") })).toBeTruthy();
+      view.unmount();
+    }
+
+    config.value.adminHostname = window.location.hostname;
+    await renderLogin();
+    const adminOpButton = screen.getByRole("button", { name: t("auth:tab_op_btn") });
+    expect(adminOpButton.className).toContain("w-full");
+  });
 });

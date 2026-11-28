@@ -1,7 +1,9 @@
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { History, PowerOff, RotateCcw } from "lucide-react";
+import { DiagnosisAction, TechnicalDetails } from "@/components/TechnicalDetails";
 import { formatAbsolute, formatRelative } from "@/lib/format";
+import { diagnoseRecovery } from "@/lib/serverDiagnosis";
 import { cn } from "@/lib/utils";
 import type { ServerEvent, ServerStatus } from "@/lib/types";
 
@@ -48,12 +50,24 @@ export function eventText(t: T, ev: ServerEvent): string {
 const PROBLEM: ReadonlySet<ServerEvent["type"]> = new Set(["Crashed", "HostRestarted", "StartFailed", "DiskWarning", "DiskFull"]);
 
 /** RecoveryNotice explains a platform-made stop or recent crashes of a running server. */
-export function RecoveryNotice({ data }: { data: ServerStatus }) {
+export function RecoveryNotice({
+  name,
+  data,
+  canManage = false,
+  isOwner = false,
+}: {
+  name?: string;
+  data: ServerStatus;
+  canManage?: boolean;
+  isOwner?: boolean;
+}) {
   const { t, i18n } = useTranslation("servers");
   const titleId = useId();
+  const serverName = name ?? data.name;
   const stop = data.desiredState === "Stopped" ? data.autoStop : undefined;
   const crash = data.lastCrash;
   const when = (iso: string) => formatRelative(iso, Date.now(), i18n.language);
+  const diagnosis = diagnoseRecovery(data);
 
   if (stop && stop.reason !== "Idle") {
     const disk = stop.reason === "DiskFull";
@@ -71,26 +85,37 @@ export function RecoveryNotice({ data }: { data: ServerStatus }) {
       <div role="status" aria-labelledby={titleId}
         className="flex shrink-0 items-start gap-2.5 rounded-lg border border-destructive/35 bg-destructive/10 px-3.5 py-2.5 text-xs">
         <PowerOff className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
-        <div className="min-w-0 space-y-0.5">
-          <p id={titleId} className="font-medium text-foreground">{title}</p>
-          <p className="text-muted-foreground" title={formatAbsolute(at, i18n.language)}>{body}</p>
-          <p className="text-[11px] text-muted-foreground">{t(disk ? (data.diskFull ? "disk_full_blocked" : "autostop_disk_next") : crashed ? "autostop_crash_next" : "autostop_host_next")}</p>
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="space-y-0.5">
+            <p id={titleId} className="font-medium text-foreground">{title}</p>
+            <p className="text-muted-foreground" title={formatAbsolute(at, i18n.language)}>{body}</p>
+            <p className="text-[11px] text-muted-foreground">{t(disk ? (data.diskFull ? "disk_full_blocked" : "autostop_disk_next") : crashed ? "autostop_crash_next" : "autostop_host_next")}</p>
+          </div>
+          <DiagnosisAction serverName={serverName} actionKind={diagnosis?.actionKind} canManage={canManage} />
+          <TechnicalDetails
+            entries={diagnosis?.details ?? []}
+            hostRecoveryServer={isOwner && stop.reason === "CrashLimit" ? serverName : undefined}
+          />
         </div>
       </div>
     );
   }
   if (data.phase === "Running" && data.recentCrashes && crash) {
     return (
-      <div role="status" className="flex shrink-0 items-center gap-2.5 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3.5 py-2 text-xs">
-        <RotateCcw className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
-        <p className="text-foreground/85" title={formatAbsolute(crash.at, i18n.language)}>
-          {t(data.restartOnCrash ? "recent_crashes" : "recent_crashes_any", {
-            n: data.recentCrashes,
-            max: data.maxCrashRestarts,
-            cause: crashCause(t, crash.reason, crash.exitCode),
-            when: when(crash.at),
-          })}
-        </p>
+      <div role="status" className="flex shrink-0 items-start gap-2.5 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs">
+        <RotateCcw className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+        <div className="min-w-0 flex-1 space-y-1.5">
+          <p className="text-foreground/85" title={formatAbsolute(crash.at, i18n.language)}>
+            {t(data.restartOnCrash ? "recent_crashes" : "recent_crashes_any", {
+              n: data.recentCrashes,
+              max: data.maxCrashRestarts,
+              cause: crashCause(t, crash.reason, crash.exitCode),
+              when: when(crash.at),
+            })}
+          </p>
+          <DiagnosisAction serverName={serverName} actionKind={diagnosis?.actionKind} canManage={canManage} />
+          <TechnicalDetails entries={diagnosis?.details ?? []} />
+        </div>
       </div>
     );
   }

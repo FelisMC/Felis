@@ -66,6 +66,7 @@ interface Props {
   cfg: RuntimeConfig;
   onCreated: () => void;
   self?: { quota: ServerQuota };
+  triggerLabel?: string;
 }
 
 interface Form {
@@ -79,7 +80,7 @@ interface Form {
   autostartPolicy: AutostartPolicy;
 }
 
-export function CreateServerDialog({ cfg, onCreated, self }: Props) {
+export function CreateServerDialog({ cfg, onCreated, self, triggerLabel }: Props) {
   const { t } = useTranslation("servers");
   const { features } = useFeatures();
   const teamMode = features.mode === "team";
@@ -284,7 +285,7 @@ export function CreateServerDialog({ cfg, onCreated, self }: Props) {
       <DialogTrigger asChild>
         <Button size="sm" className="gap-1.5" disabled={quotaFull} title={quotaFull ? t("self_create_quota_full") : undefined}>
           <Plus className="h-4 w-4" />
-          {t("create_server_btn")}
+          {triggerLabel ?? t("create_server_btn")}
         </Button>
       </DialogTrigger>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">

@@ -10,6 +10,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { CreateServerDialog } from "@/components/CreateServerDialog";
 import { Loading, ErrorState, RefreshError } from "@/components/States";
 import { PHASE_COLOR, PhaseBadge, shownPhase, startFailure } from "@/components/PhaseBadge";
 import { PlatformUsageCard } from "@/components/PlatformUsageCard";
@@ -38,6 +39,8 @@ export function Dashboard() {
   usePolling(servers.reload, SERVERS_POLL_MS);
   const link = useAsync(() => api.linkStatus(), []);
   const images = useAsync(() => (isAdmin && features.customImages ? api.listImages() : Promise.resolve([])), [isAdmin, features.customImages]);
+  const shouldCheckQuota = !servers.loading && servers.data?.length === 0 && !isAdmin && features.mode !== "team";
+  const quota = useAsync(() => (shouldCheckQuota ? api.myServerQuota() : Promise.resolve(null)), [shouldCheckQuota]);
 
   const { t } = useTranslation(["dashboard", "admin"]);
 
@@ -58,6 +61,28 @@ export function Dashboard() {
       players: list.reduce((n, s) => n + (s.playersOnline ?? 0), 0),
     };
   }, [list]);
+
+  const selfCreate = !isAdmin && quota.data?.canCreate ? quota.data : null;
+  const showOnboarding = !servers.error && list.length === 0 && cfg != null && (isAdmin || selfCreate !== null);
+  const onboarding = showOnboarding && cfg ? (
+    <Card className="shrink-0">
+      <CardContent className="flex flex-col items-start justify-between gap-3 py-4 sm:flex-row sm:items-center">
+        <div className="min-w-0 space-y-1">
+          <h2 className="text-sm font-semibold text-foreground">{t("empty_onboarding_title")}</h2>
+          <p className="text-xs text-muted-foreground">{t("empty_onboarding_desc")}</p>
+        </div>
+        <CreateServerDialog
+          cfg={cfg}
+          self={selfCreate ? { quota: selfCreate } : undefined}
+          triggerLabel={t("empty_onboarding_cta")}
+          onCreated={() => {
+            servers.reload();
+            quota.reload();
+          }}
+        />
+      </CardContent>
+    </Card>
+  ) : null;
 
   return (
     <div className="flex flex-col gap-4 lg:min-h-0 lg:flex-1">
@@ -98,6 +123,7 @@ export function Dashboard() {
             isAdmin={isAdmin}
             isOwner={isOwner}
             distributed={cfg.distributed === true}
+            onboarding={onboarding}
           />
         </>
       )}
@@ -446,6 +472,7 @@ function FleetView({
   isAdmin,
   isOwner,
   distributed,
+  onboarding,
 }: {
   cfg: RuntimeConfig;
   servers: MyServerView[];
@@ -457,6 +484,7 @@ function FleetView({
   isAdmin: boolean;
   isOwner: boolean;
   distributed: boolean;
+  onboarding?: React.ReactNode;
 }) {
   const { t } = useTranslation("dashboard");
 
@@ -625,6 +653,7 @@ function FleetView({
 
   return (
     <div className="flex flex-col gap-4 lg:min-h-0 lg:flex-1">
+      {onboarding}
       <div className="grid shrink-0 grid-cols-2 gap-4 py-0.5 sm:grid-cols-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_320px]">
         <SummaryMetric
           label={t("stat_servers")}

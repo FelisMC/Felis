@@ -1,4 +1,5 @@
 import { useState, useRef, useCallback, useEffect, useId, useLayoutEffect, type KeyboardEvent } from "react";
+import { Link } from "react-router-dom";
 import { Lock, Moon, ShieldAlert, HelpCircle, Loader2, SendHorizontal, Snowflake, type LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -10,12 +11,14 @@ import { Loading } from "@/components/States";
 import { api, consoleStreamURL, humanizeError } from "@/lib/api";
 import { useConfig } from "@/lib/hooks";
 import { canDeleteServer, isReadonlyRole } from "@/lib/ownership";
+import { diagnoseHibernation, diagnoseStartup, type TechnicalDetailEntry } from "@/lib/serverDiagnosis";
 import { useTier } from "@/lib/tier";
 import type { Phase, ServerHibernation, ServerStatus } from "@/lib/types";
 import { formatBytes, formatDuration } from "@/lib/format";
 import { cpuUsage, memoryUsage } from "@/lib/resourceUsage";
 import { RetireNotice } from "@/components/Retirement";
 import { RecoveryNotice } from "@/components/ServerEvents";
+import { DiagnosisAction, TechnicalDetails } from "@/components/TechnicalDetails";
 import { parseFormatting, rconLines, type Formatted } from "@/lib/mcformat";
 import type { LogWriter } from "@/lib/logstream";
 import { cn } from "@/lib/utils";
@@ -43,7 +46,7 @@ function parseMemBytes(limit?: string): number | null {
   return Number.isFinite(val) && val > 0 ? val * mult : null;
 }
 
-function LiveTelemetryStrip({ data }: { data: ServerStatus }) {
+function LiveTelemetryStrip({ name, data, interactive }: { name: string; data: ServerStatus; interactive: boolean }) {
   const { t } = useTranslation("servers");
   const cpuText = cpuUsage(data.cpuMilli, data.cpu);
   const memText = memoryUsage(data.memoryBytes, data.memory);
@@ -59,28 +62,47 @@ function LiveTelemetryStrip({ data }: { data: ServerStatus }) {
   const playerPct = data.phase === "Running" && data.playersMax > 0 ? Math.min(100, Math.round((data.playersOnline / data.playersMax) * 100)) : 0;
 
   const cells = [
-    { key: "cpu", label: t("usage_cpu"), value: cpuText, pct: cpuPct, accent: true },
-    { key: "mem", label: t("usage_memory"), value: memText, pct: memPct, accent: false },
-    { key: "disk", label: t("disk_title"), value: diskText, pct: diskPct, accent: false },
-    { key: "players", label: t("tab_players"), value: playersText, pct: playerPct, accent: true },
+    { key: "cpu", label: t("usage_cpu"), value: cpuText, pct: cpuPct, accent: true, to: `/servers/${name}/monitor` },
+    { key: "mem", label: t("usage_memory"), value: memText, pct: memPct, accent: false, to: `/servers/${name}/monitor` },
+    { key: "disk", label: t("disk_title"), value: diskText, pct: diskPct, accent: false, to: `/servers/${name}/monitor` },
+    { key: "players", label: t("tab_players"), value: playersText, pct: playerPct, accent: true, to: `/servers/${name}/players` },
   ];
 
   return (
-    <div className="grid shrink-0 grid-cols-2 divide-y divide-border/60 overflow-hidden rounded-lg border border-border bg-card shadow-[0_1px_2px_rgba(0,0,0,0.03)] sm:grid-cols-4 sm:divide-x sm:divide-y-0 dark:shadow-none">
-      {cells.map(({ key, label, value, pct, accent }) => (
-        <div key={key} className="px-3.5 py-2.5">
-          <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-            <span className="truncate">{label}</span>
-            <span className="shrink-0 font-mono font-medium text-foreground tabular-nums">{value}</span>
+    <div
+      role="region"
+      aria-label={t("telemetry_label")}
+      className="grid shrink-0 grid-cols-2 divide-y divide-border/60 overflow-hidden rounded-lg border border-border bg-card shadow-[0_1px_2px_rgba(0,0,0,0.03)] sm:grid-cols-4 sm:divide-x sm:divide-y-0 dark:shadow-none"
+    >
+      {cells.map(({ key, label, value, pct, accent, to }) => {
+        const inner = (
+          <>
+            <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+              <span className="truncate">{label}</span>
+              <span className="shrink-0 font-mono font-medium text-foreground tabular-nums">{value}</span>
+            </div>
+            <div className="h-[2px] w-full overflow-hidden rounded-full bg-secondary">
+              <div
+                className={cn("h-full rounded-full transition-all", accent ? "bg-primary" : "bg-foreground/35")}
+                style={{ width: `${pct}%` }}
+              />
+            </div>
+          </>
+        );
+        return interactive ? (
+          <Link
+            key={key}
+            to={to}
+            className="block px-3.5 py-2.5 transition-colors hover:bg-accent/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          >
+            {inner}
+          </Link>
+        ) : (
+          <div key={key} className="px-3.5 py-2.5">
+            {inner}
           </div>
-          <div className="h-[2px] w-full overflow-hidden rounded-full bg-secondary">
-            <div
-              className={cn("h-full rounded-full transition-all", accent ? "bg-primary" : "bg-foreground/35")}
-              style={{ width: `${pct}%` }}
-            />
-          </div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
@@ -128,44 +150,116 @@ function NotStreaming({ phase, waitingForContainer = false }: { phase: Phase; wa
   );
 }
 
-function StartupStrip({ startup, blocked }: { startup: NonNullable<ServerStatus["startup"]>; blocked: boolean }) {
+function StartupStrip({
+  name,
+  startup,
+  blocked,
+  canManage,
+  isOwner,
+  showHostRecovery,
+  onRetry,
+}: {
+  name: string;
+  startup: NonNullable<ServerStatus["startup"]>;
+  blocked: boolean;
+  canManage: boolean;
+  isOwner: boolean;
+  showHostRecovery: boolean;
+  onRetry: () => void;
+}) {
   const { t } = useTranslation("servers");
   const waited = startup.startedAt ? Math.max(0, Math.floor((Date.now() - new Date(startup.startedAt).getTime()) / 1000)) : null;
+  const diagnosis = diagnoseStartup(startup);
   return (
-    <div role="status" className={cn("shrink-0 space-y-1 border-b border-zinc-800 bg-zinc-900/70 px-4 py-3 text-sm text-zinc-300", blocked && "border-l-2 border-l-amber-500")}>
-      <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-medium text-zinc-100">
-        {blocked ? <ShieldAlert className="h-4 w-4 text-amber-400" /> : <Loader2 className="h-4 w-4 animate-spin text-primary" />}
-        {t(`startup_${startup.stage}`)}
-        {waited !== null && <span className="text-xs font-normal text-zinc-500">{t("startup_elapsed", { duration: formatDuration(waited, t) })}</span>}
-      </p>
-      {startup.reason && <p className="break-words">{startup.reason === "Unschedulable" && startup.message?.includes("Insufficient memory") ? t("startup_memory") : [startup.reason, startup.message].filter(Boolean).join(": ")}</p>}
+    <div role="status" className={cn("shrink-0 space-y-2 border-b border-zinc-800 bg-zinc-900/70 px-4 py-3 text-sm text-zinc-300", blocked && "border-l-2 border-l-amber-500")}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-medium text-zinc-100">
+          {blocked ? <ShieldAlert className="h-4 w-4 text-amber-400" /> : <Loader2 className="h-4 w-4 animate-spin text-primary" />}
+          {t(`startup_${startup.stage}`)}
+          {waited !== null && <span className="text-xs font-normal text-zinc-500">{t("startup_elapsed", { duration: formatDuration(waited, t) })}</span>}
+        </p>
+        <DiagnosisAction
+          serverName={name}
+          actionKind={diagnosis?.actionKind}
+          canManage={canManage}
+          onRetry={onRetry}
+          tone="console"
+        />
+      </div>
+      {diagnosis && <p className="break-words">{t(diagnosis.summaryKey, diagnosis.params)}</p>}
+      {diagnosis?.suggestionKey && <p className="text-xs text-zinc-400">{t(diagnosis.suggestionKey)}</p>}
       <p className="text-xs text-zinc-500">{t(startup.stage === "failed" ? "startup_failed_hint" : "startup_hint")}</p>
+      {diagnosis && (
+        <TechnicalDetails
+          tone="console"
+          rawLine={diagnosis.rawLine}
+          entries={diagnosis.details}
+          hostRecoveryServer={isOwner && showHostRecovery ? name : undefined}
+        />
+      )}
     </div>
   );
 }
 
-function HibernationStrip({ hibernation, waking }: { hibernation: ServerHibernation; waking: boolean }) {
+function HibernationStrip({
+  name,
+  hibernation,
+  waking,
+  canManage,
+}: {
+  name: string;
+  hibernation: ServerHibernation;
+  waking: boolean;
+  canManage: boolean;
+}) {
   const { t } = useTranslation("servers");
-  const blocked = !!hibernation.message;
+  const diagnosis = diagnoseHibernation(hibernation);
+  const blocked = !!diagnosis;
   const frozen = hibernation.stage === "Frozen" && !waking;
   const kind = hibernation.stage === "Freezing" ? "freezing" : frozen ? "frozen" : blocked ? "wake_blocked" : "waking";
   const Icon = blocked ? ShieldAlert : frozen ? Snowflake : Loader2;
   return (
-    <div role="status" className={cn("shrink-0 space-y-1 border-b border-zinc-800 bg-zinc-900/70 px-4 py-3 text-sm text-zinc-300", blocked && "border-l-2 border-l-amber-500")}>
-      <p className="flex items-center gap-2 font-medium text-zinc-100">
-        <Icon className={cn("h-4 w-4", blocked ? "text-amber-400" : frozen ? "text-indigo-300" : "animate-spin text-primary")} />
-        {t(`hibernation_${kind}_title`)}
-      </p>
+    <div role="status" className={cn("shrink-0 space-y-2 border-b border-zinc-800 bg-zinc-900/70 px-4 py-3 text-sm text-zinc-300", blocked && "border-l-2 border-l-amber-500")}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="flex items-center gap-2 font-medium text-zinc-100">
+          <Icon className={cn("h-4 w-4", blocked ? "text-amber-400" : frozen ? "text-indigo-300" : "animate-spin text-primary")} />
+          {t(`hibernation_${kind}_title`)}
+        </p>
+        <DiagnosisAction serverName={name} actionKind={diagnosis?.actionKind} canManage={canManage} tone="console" />
+      </div>
       <p>{t(`hibernation_${kind}_body`, { size: formatBytes(hibernation.swappedBytes ?? 0) })}</p>
-      {blocked && <p className="break-words text-xs text-zinc-500">{hibernation.message}</p>}
+      {diagnosis && <TechnicalDetails tone="console" rawLine={diagnosis.rawLine} entries={diagnosis.details} />}
     </div>
   );
 }
 
-function FailedStartNotice({ failure, autoRestarts }: { failure: StartFailure; autoRestarts: number }) {
+function FailedStartNotice({
+  name,
+  data,
+  failure,
+  autoRestarts,
+  canManage,
+  isOwner,
+}: {
+  name: string;
+  data: ServerStatus;
+  failure: StartFailure;
+  autoRestarts: number;
+  canManage: boolean;
+  isOwner: boolean;
+}) {
   const { t } = useTranslation("servers");
   const retrying = failure === "retrying";
   const titleId = useId();
+  const details: TechnicalDetailEntry[] = [];
+  if (data.lastCrash) {
+    details.push({ labelKey: "diag_detail_reason", value: data.lastCrash.reason || "Error" });
+    details.push({ labelKey: "diag_detail_exit_code", value: String(data.lastCrash.exitCode) });
+    details.push({ labelKey: "diag_detail_at", value: data.lastCrash.at });
+  }
+  const startupDiag = data.startup ? diagnoseStartup(data.startup) : null;
+  const actionKind = startupDiag?.actionKind ?? (data.lastCrash?.reason === "OOMKilled" || data.lastCrash?.exitCode === 137 ? "settings" : undefined);
+
   return (
     <div
       role="status"
@@ -173,15 +267,23 @@ function FailedStartNotice({ failure, autoRestarts }: { failure: StartFailure; a
       className="flex items-start gap-3 border-b border-zinc-800 bg-red-950/40 px-4 py-3 text-sm text-zinc-300"
     >
       <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
-      <div className="space-y-0.5">
-        <p id={titleId} className="font-medium text-zinc-100">
-          {retrying ? t("server_failed_retrying_title") : t("server_failed_title")}
-        </p>
-        <p>
-          {retrying
-            ? t("server_failed_retrying_body", { used: autoRestarts, max: MAX_AUTO_RESTARTS })
-            : t("server_failed_body")}
-        </p>
+      <div className="min-w-0 flex-1 space-y-2">
+        <div className="space-y-0.5">
+          <p id={titleId} className="font-medium text-zinc-100">
+            {retrying ? t("server_failed_retrying_title") : t("server_failed_title")}
+          </p>
+          <p>
+            {retrying
+              ? t("server_failed_retrying_body", { used: autoRestarts, max: MAX_AUTO_RESTARTS })
+              : t("server_failed_body")}
+          </p>
+        </div>
+        <DiagnosisAction serverName={name} actionKind={actionKind} canManage={canManage} tone="console" />
+        <TechnicalDetails
+          tone="console"
+          entries={details}
+          hostRecoveryServer={isOwner && failure === "gaveUp" ? name : undefined}
+        />
       </div>
     </div>
   );
@@ -329,7 +431,7 @@ function CommandInput({ name, echo }: { name: string; echo: Echo }) {
 }
 
 export function ServerConsole() {
-  const { name, data, error, accessRole, canOperate, actualOwned, reload } = useServer();
+  const { name, data, error, accessRole, canOperate, canManage, actualOwned, reload } = useServer();
   const writer = useRef<LogWriter | null>(null);
   const onWriter = useCallback((write: LogWriter | null) => { writer.current = write; }, []);
   const echo = useCallback<Echo>((raw, input) => {
@@ -347,7 +449,8 @@ export function ServerConsole() {
   const failure = startFailure(data);
   const startup = data.startup;
   const startupBlocked = startup?.stage === "failed" || startup?.reason === "Unschedulable";
-  const showTelemetry = canOperate && !error && (data.phase === "Running" || data.cpuMilli != null || data.memoryBytes != null || data.disk != null);
+  const hasTelemetry = !error && (data.phase === "Running" || data.cpuMilli != null || data.memoryBytes != null || data.disk != null);
+  const showTelemetry = canOperate && hasTelemetry;
   const canCancelRetire = data.retiring
     ? data.retiring.delete
       ? canDeleteServer(isOwner, isAdmin, data.protected)
@@ -360,6 +463,7 @@ export function ServerConsole() {
         {data.retiring && (
           <RetireNotice name={name} retiring={data.retiring} isAdmin={isAdmin} canCancel={canCancelRetire} onChanged={reload} />
         )}
+        {hasTelemetry && <LiveTelemetryStrip name={name} data={data} interactive={false} />}
         <Card>
           <CardContent className="flex flex-col items-start gap-3 py-6 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-start gap-3">
@@ -381,12 +485,24 @@ export function ServerConsole() {
       {data.retiring && (
         <RetireNotice name={name} retiring={data.retiring} isAdmin={isAdmin} canCancel={canCancelRetire} onChanged={reload} />
       )}
-      {!error && <RecoveryNotice data={data} />}
-      {showTelemetry && <LiveTelemetryStrip data={data} />}
+      {!error && <RecoveryNotice name={name} data={data} canManage={canManage} isOwner={isOwner} />}
+      {showTelemetry && <LiveTelemetryStrip name={name} data={data} interactive />}
       <Card className="dark flex min-h-96 flex-1 flex-col overflow-hidden border-zinc-800 bg-[#09090b] text-zinc-50">
         <CardContent className="flex min-h-0 flex-1 flex-col bg-[#09090b] p-0">
-          {!error && data.hibernation && data.hibernation.stage !== "Killing" && <HibernationStrip hibernation={data.hibernation} waking={data.desiredState === "Running"} />}
-          {!error && startup && !data.hibernation && <StartupStrip startup={startup} blocked={startupBlocked} />}
+          {!error && data.hibernation && data.hibernation.stage !== "Killing" && (
+            <HibernationStrip name={name} hibernation={data.hibernation} waking={data.desiredState === "Running"} canManage={canManage} />
+          )}
+          {!error && startup && !data.hibernation && (
+            <StartupStrip
+              name={name}
+              startup={startup}
+              blocked={startupBlocked}
+              canManage={canManage}
+              isOwner={isOwner}
+              showHostRecovery={startup.stage === "failed" && !(streamable && failure === "gaveUp")}
+              onRetry={reload}
+            />
+          )}
           {savedLogs ? (
             <div className="flex min-h-0 flex-1 flex-col"><ConsoleHistory key={name} name={name} /></div>
           ) : !streamable ? (
@@ -399,7 +515,16 @@ export function ServerConsole() {
             </div>
           ) : cfg ? (
             <div className="flex min-h-0 flex-1 flex-col bg-[#09090b]">
-              {failure && <FailedStartNotice failure={failure} autoRestarts={data.autoRestarts ?? 0} />}
+              {failure && (
+                <FailedStartNotice
+                  name={name}
+                  data={data}
+                  failure={failure}
+                  autoRestarts={data.autoRestarts ?? 0}
+                  canManage={canManage}
+                  isOwner={isOwner}
+                />
+              )}
               <LogConsole
                 key={name}
                 starting={!error && data.phase === "Starting"}

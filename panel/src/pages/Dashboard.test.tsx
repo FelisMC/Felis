@@ -9,6 +9,7 @@ import { Dashboard } from "./Dashboard";
 const tier = vi.hoisted(() => ({ isAdmin: false, isOwner: false }));
 const calls = vi.hoisted(() => ({
   myServers: vi.fn(),
+  myServerQuota: vi.fn(),
   linkStatus: vi.fn(),
   listImages: vi.fn(),
   listAudit: vi.fn(),
@@ -20,9 +21,13 @@ const calls = vi.hoisted(() => ({
 vi.mock("@/lib/tier", () => ({ useTier: () => tier }));
 vi.mock("@/lib/webgl", () => ({ webglAvailable: () => false }));
 const deployment = vi.hoisted(() => ({ distributed: false }));
-vi.mock("@/lib/config", () => ({
-  loadConfig: () => Promise.resolve({ apiBase: "/api/v1", rootDomain: "example.test", distributed: deployment.distributed }),
-}));
+vi.mock("@/lib/config", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/config")>();
+  return {
+    ...actual,
+    loadConfig: () => Promise.resolve({ apiBase: "/api/v1", rootDomain: "example.test", distributed: deployment.distributed }),
+  };
+});
 vi.mock("@/lib/api", async (importActual) => {
   const actual = await importActual<typeof import("@/lib/api")>();
   return { ...actual, api: { ...actual.api, ...calls } };
@@ -61,6 +66,7 @@ beforeEach(() => {
   tier.isOwner = false;
   for (const fn of Object.values(calls)) fn.mockReset();
   calls.myServers.mockResolvedValue([lobby]);
+  calls.myServerQuota.mockResolvedValue({ canCreate: false, reason: "disabled" });
   calls.linkStatus.mockResolvedValue({ linked: true });
   calls.listImages.mockResolvedValue([]);
   calls.listAudit.mockResolvedValue({ entries: [], next_cursor: "" });
@@ -329,5 +335,46 @@ describe("Dashboard following the fleet", () => {
     renderDashboard();
     await screen.findByTitle(/^lobby · /);
     expect(tile()).toBe(phase("starting"));
+  });
+});
+
+describe("Dashboard empty onboarding banner", () => {
+  it("inserts the horizontal onboarding banner at top while keeping dashboard cards for an admin", async () => {
+    tier.isAdmin = true;
+    calls.myServers.mockResolvedValue([]);
+    renderDashboard();
+
+    expect(await screen.findByText(t("empty_onboarding_title"))).toBeTruthy();
+    expect(screen.getByText(t("stat_servers"))).toBeTruthy();
+    expect(screen.getByText(t("system_specs"))).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: t("empty_onboarding_cta") }));
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+    expect(calls.myServerQuota).not.toHaveBeenCalled();
+  });
+
+  it("shows the banner to a community user only when quota permits self-service creation", async () => {
+    calls.myServers.mockResolvedValue([]);
+    calls.myServerQuota.mockResolvedValue({
+      canCreate: true,
+      limits: { max_servers: 2, max_memory_mb: 4096, max_storage_gb: 20 },
+      usage: { servers: 0, memory_mb: 0, storage_mb: 0 },
+    });
+    const view = renderDashboard();
+    expect(await screen.findByRole("button", { name: t("empty_onboarding_cta") })).toBeTruthy();
+
+    view.unmount();
+    calls.myServerQuota.mockResolvedValue({ canCreate: false, reason: "quota_full" });
+    renderDashboard();
+    await screen.findByText(t("stat_servers"));
+    await waitFor(() => expect(calls.myServerQuota).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText(t("empty_onboarding_title"))).toBeNull();
+  });
+
+  it("hides the banner and skips quota checks when servers already exist", async () => {
+    renderDashboard();
+    await screen.findByText(t("stat_servers"));
+    expect(screen.queryByText(t("empty_onboarding_title"))).toBeNull();
+    expect(calls.myServerQuota).not.toHaveBeenCalled();
   });
 });
