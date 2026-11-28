@@ -38,6 +38,9 @@ func (a *API) handleWake(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
+	if !a.requireServerStartAllowed(w, r, name) {
+		return
+	}
 	if info.CrashStopped {
 		canOp, _, err := a.checkServerAccess(r.Context(), p, name, rec, ActionOperate)
 		if err != nil {
@@ -95,6 +98,9 @@ func (a *API) handleWake(w http.ResponseWriter, r *http.Request) {
 func (a *API) handleRestart(w http.ResponseWriter, r *http.Request) {
 	rec, _, ok := a.authorizeServer(w, r, ActionOperate)
 	if !ok {
+		return
+	}
+	if !a.requireServerStartAllowed(w, r, rec.Name) {
 		return
 	}
 	if rec.Retire != nil {
@@ -306,22 +312,30 @@ func (a *API) handleMe(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) handleMyServers(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
-	mode, _ := a.effectiveMode(r.Context())
+	caps, err := a.readCapabilities(r.Context())
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
 	servers, err := a.Repo.MyServers(r.Context(), p.UserID)
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
-	if mode == ModeTeam {
-		filtered := servers[:0]
-		for i := range servers {
+	filtered := servers[:0]
+	for i := range servers {
+		if !caps.ServerVisibleInLists(servers[i].Name) {
+			continue
+		}
+		if caps.TeamMode() {
 			servers[i].Claimable = false
-			if servers[i].AccessRole != AccessRoleNone {
-				filtered = append(filtered, servers[i])
+			if servers[i].AccessRole == AccessRoleNone {
+				continue
 			}
 		}
-		servers = filtered
+		filtered = append(filtered, servers[i])
 	}
+	servers = filtered
 	// Live counts fall back to zero and cached phase on cluster failure; detailed status is joined for owned or collaborated rows.
 	if infos, err := a.Cluster.ListServers(r.Context()); err == nil {
 		byName := make(map[string]ServerInfo, len(infos))
@@ -369,7 +383,11 @@ func (a *API) handleFleet(w http.ResponseWriter, r *http.Request) {
 	}
 	// Ownership is best-effort: on a Postgres failure the rows say the owner is unknown and offer no claim.
 	p := principalFromContext(r.Context())
-	mode, _ := a.effectiveMode(r.Context())
+	caps, err := a.readCapabilities(r.Context())
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
 	owners, err := a.Repo.ServerOwners(r.Context())
 	unknown := err != nil
 	tags, err := a.Repo.ServerTags(r.Context())
@@ -382,8 +400,11 @@ func (a *API) handleFleet(w http.ResponseWriter, r *http.Request) {
 			collabRoles = roles
 		}
 	}
-	views := make([]fleetServerView, len(servers))
-	for i, s := range servers {
+	views := make([]fleetServerView, 0, len(servers))
+	for _, s := range servers {
+		if !caps.ServerVisibleInLists(s.Name) {
+			continue
+		}
 		s = a.usageInfo(s)
 		o, known := owners[s.Name]
 		system := naming.IsSystemServer(s.Name)
@@ -397,10 +418,10 @@ func (a *API) handleFleet(w http.ResponseWriter, r *http.Request) {
 			CollabRole:   collabRoles[s.Name],
 			System:       system,
 		})
-		views[i] = fleetServerView{ServerInfo: s, Owner: o.Owner, System: system,
+		views = append(views, fleetServerView{ServerInfo: s, Owner: o.Owner, System: system,
 			Owned:        o.OwnerID != "" && o.OwnerID == p.UserID,
-			Claimable:    mode == ModeCommunity && known && o.OwnerID == "" && !o.Protected && o.Retire == nil && !system,
-			OwnerUnknown: unknown}
+			Claimable:    caps.CommunityMode() && known && o.OwnerID == "" && !o.Protected && o.Retire == nil && !system,
+			OwnerUnknown: unknown})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"servers": views})
 }

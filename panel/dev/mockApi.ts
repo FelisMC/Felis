@@ -1169,6 +1169,7 @@ function canSee(state: MockState, accountInfo: MockAccount, serverInfo: MockServ
 function visibleServers(state: MockState, accountInfo: MockAccount): MyServerView[] {
   const team = state.features.mode === "team";
   return state.servers
+    .filter((serverInfo) => serverInfo.name !== "lobby" || state.features.useLobby)
     .filter((serverInfo) => canSee(state, accountInfo, serverInfo))
     .filter((serverInfo) => !team || resolveAccessRole(state, accountInfo, serverInfo) !== "none")
     .map((serverInfo) => {
@@ -1209,7 +1210,9 @@ function mockDiskUsage(server: MockServer) {
 
 // fleetView mirrors the Go fleetServerView (GET /fleet).
 function fleetView(state: MockState, accountInfo: MockAccount): FleetServer[] {
-  return state.servers.map((s, i) => {
+  return state.servers
+    .filter((s) => s.name !== "lobby" || state.features.useLobby)
+    .map((s, i) => {
     const disk = mockDiskUsage(s);
     const { owner, ...wire } = s;
     const accessRole = resolveAccessRole(state, accountInfo, s);
@@ -3932,6 +3935,10 @@ async function handleServerRoute(ctx: SessionContext): Promise<boolean> {
       sendError(ctx.res, 403, "forbidden", "server is not accessible to this account");
       return true;
     }
+    if (serverInfo.name === "lobby" && !ctx.state.features.useLobby) {
+      sendError(ctx.res, 409, "lobby_disabled", "the formal lobby is disabled in platform settings; enable it before starting");
+      return true;
+    }
     if (serverInfo.retiring) {
       sendError(ctx.res, 409, "server_retiring", "this server is being given up or deleted; cancel that first");
       return true;
@@ -5151,6 +5158,10 @@ async function handleRetirementMock(ctx: SessionContext, serverInfo: MockServer)
   const del = body.delete === true;
   if (!canRetireServer(ctx.account, serverInfo, del)) {
     sendError(ctx.res, 403, "forbidden", "insufficient permissions to retire this server");
+    return;
+  }
+  if (!del && ctx.state.features.mode === "team") {
+    sendError(ctx.res, 403, "feature_disabled", "this feature is disabled in the current platform mode");
     return;
   }
   if (body.confirm !== serverInfo.name) {

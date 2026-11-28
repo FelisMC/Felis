@@ -1437,6 +1437,7 @@ export function humanizeError(e: unknown): string {
     case "api_token_limit":
     case "feature_disabled":
     case "team_mode_staff_only":
+    case "lobby_disabled":
       return t(err.code);
     case "subdomain_taken":
       return t("subdomain_taken");

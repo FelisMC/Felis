@@ -15,7 +15,10 @@ import { PowerButton } from "@/components/PowerButton";
 import { ShellContext } from "@/components/ShellContext";
 import { ErrorState, Loading } from "@/components/States";
 import { TechnicalDetails } from "@/components/TechnicalDetails";
+import { Button } from "@/components/ui/button";
 import { api, humanizeError } from "@/lib/api";
+import { isDisabledLobbyServer, isSystemServer } from "@/lib/capabilities";
+import { useCapabilities } from "@/lib/features";
 import { joinAddress } from "@/lib/config";
 import { STATUS_POLL_FAST_MS, STATUS_POLL_SLOW_MS, useAsync, useConfig, usePolling } from "@/lib/hooks";
 import { canManageRole, canOperateRole, isReadonlyRole, resolveServerAccessRole, type EffectiveAccessRole } from "@/lib/ownership";
@@ -42,8 +45,6 @@ export interface ServerContext {
 export function useServer(): ServerContext {
   return useOutletContext<ServerContext>();
 }
-
-const isSystem = (name: string) => name === "login" || name === "lobby";
 
 function ServerSidebarRail({
   data,
@@ -144,6 +145,8 @@ export function ServerLayout() {
   const { pathname } = useLocation();
   const outletRef = useRef<HTMLDivElement>(null);
   const cfg = useConfig();
+  const caps = useCapabilities();
+  const lobbyDisabled = isDisabledLobbyServer(name, caps);
   const { isAdmin, isOwner } = useTier();
   const { t } = useTranslation("servers");
   const shell = useContext(ShellContext);
@@ -201,7 +204,7 @@ export function ServerLayout() {
       { to: `${base}/extensions`, label: t("tab_extensions"), icon: Puzzle },
       { to: `${base}/luckperms`, label: t("tab_luckperms"), icon: Shield },
     ] : []),
-    ...(canManageAccess || (isOwner && !isSystem(name)) ? [{ to: `${base}/settings`, label: t("tab_settings"), icon: Settings }] : []),
+    ...(canManageAccess || (isOwner && !isSystemServer(name)) ? [{ to: `${base}/settings`, label: t("tab_settings"), icon: Settings }] : []),
   ];
   const operatorTabs: LinkTab[] = [
     { to: base, end: true, label: t("tab_console"), icon: Terminal },
@@ -260,6 +263,22 @@ export function ServerLayout() {
             <p className="font-medium text-foreground">{t("protected_readonly_title")}</p>
             <p className="text-xs text-muted-foreground">{t("protected_readonly_body")}</p>
           </div>
+        </div>
+      )}
+      {lobbyDisabled && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-sm"
+        >
+          <div className="space-y-0.5">
+            <p className="font-medium text-foreground">{t("lobby_disabled_banner_title")}</p>
+            <p className="text-xs text-muted-foreground">{t("lobby_disabled_banner_body")}</p>
+          </div>
+          {isOwner && (
+            <Button variant="outline" size="sm" asChild>
+              <Link to="/admin/platform">{t("lobby_disabled_open_settings")}</Link>
+            </Button>
+          )}
         </div>
       )}
       <PageHeader

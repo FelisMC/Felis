@@ -186,5 +186,6 @@
   "api_token_limit": "The account has reached its API key limit. Revoke a key that is no longer needed, then create the new key.",
   "storage_below_usage": "Storage must be larger than the space the world already uses.",
   "feature_disabled": "This feature is unavailable in the current platform mode or component configuration.",
-  "team_mode_staff_only": "The platform is running in team operations mode. Only administrators and assigned server collaborators may access the panel."
+  "team_mode_staff_only": "The platform is running in team operations mode. Only administrators and assigned server collaborators may access the panel.",
+  "lobby_disabled": "The formal lobby server is disabled in platform settings. Enable the dedicated lobby server in Platform settings before starting it."
 }

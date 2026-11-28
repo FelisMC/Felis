@@ -5,6 +5,8 @@ import { Button } from "@/components/ui/button";
 import { pendingPower } from "@/components/PhaseBadge";
 import { RetiringBadge } from "@/components/Retirement";
 import { api, humanizeError } from "@/lib/api";
+import { isDisabledLobbyServer } from "@/lib/capabilities";
+import { useCapabilities } from "@/lib/features";
 import type { DesiredState, Phase, RetireState } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -65,6 +67,8 @@ export function PowerButton({
   className,
 }: Props) {
   const { t } = useTranslation("servers");
+  const caps = useCapabilities();
+  const effectiveStopOnly = stopOnly || isDisabledLobbyServer(name, caps);
   const [busy, setBusy] = useState<"wake" | "stop" | "restart" | null>(null);
   const [submitted, setSubmitted] = useState<"wake" | "stop" | "restart" | null>(null);
   const [confirming, setConfirming] = useState<"stop" | "restart" | null>(null);
@@ -93,7 +97,7 @@ export function PowerButton({
   }, [submitted, caughtUp]);
 
   async function run(kind: "wake" | "stop" | "restart") {
-    if (busy || (diskFull && kind !== "stop")) return;
+    if (busy || (diskFull && kind !== "stop") || (effectiveStopOnly && kind !== "stop")) return;
     setBusy(kind);
     setError(null);
     try {
@@ -205,7 +209,7 @@ export function PowerButton({
     control = <RetiringBadge retiring={retiring} />;
   } else if (submitted !== null) {
     control = inProgress(submitted);
-  } else if (failed && stopOnly) {
+  } else if (failed && effectiveStopOnly) {
     control = quiet ? <div className={quietSlot}>{stopButton("outline", () => void run("stop"), "col-start-2")}</div> : stopButton("outline", () => void run("stop"));
   } else if (failed) {
     // Retry and stop stay side by side: a row of actions that wraps moves them as one.
@@ -237,7 +241,7 @@ export function PowerButton({
   } else if (desiredState === "Hibernated") {
     control = (
       <div className={quiet ? quietSlot : "flex items-center justify-end gap-1.5"}>
-        {!stopOnly &&
+        {!effectiveStopOnly &&
           wakeActionButton(
             busy === "wake" ? t("resuming") : t("resume"),
             <Play />,
@@ -250,10 +254,10 @@ export function PowerButton({
     );
   } else if (pending === "stop" || (phase === "Stopping" && pending === null)) {
     control = inProgress("stop");
-  } else if (!stopOnly && pending === "start" && phase === "Stopping") {
+  } else if (!effectiveStopOnly && pending === "start" && phase === "Stopping") {
     // Woken while stopping: the operator brings it back up once it is down.
     control = inProgress("wake");
-  } else if (!stopOnly && !on) {
+  } else if (!effectiveStopOnly && !on) {
     const btn = wakeActionButton(
       busy === "wake" ? t("waking") : t("wake"),
       <Play />,
@@ -282,7 +286,7 @@ export function PowerButton({
   } else {
     control = (
       <div className={quiet ? quietSlot : "flex flex-wrap items-center justify-end gap-2"}>
-        {allowRestart && !stopOnly && phase === "Running" && (
+        {allowRestart && !effectiveStopOnly && phase === "Running" && (
           <Button size={size} variant="outline" onClick={() => (askFirst ? setConfirming("restart") : void run("restart"))} disabled={busy !== null || diskFull}>
             {busy === "restart" ? spinner : <RotateCcw />}
             {busy === "restart" ? t("restarting") : t("restart")}
@@ -296,7 +300,7 @@ export function PowerButton({
   return (
     <div className={cn("flex flex-col items-end gap-1", className)}>
       {control}
-      {diskFull && !stopOnly && !retiring && <p role="status" className="max-w-xs text-right text-xs text-destructive">{t("disk_full_blocked")}</p>}
+      {diskFull && !effectiveStopOnly && !retiring && <p role="status" className="max-w-xs text-right text-xs text-destructive">{t("disk_full_blocked")}</p>}
       {error && (
         <p role="alert" className="max-w-xs animate-slide-down text-right text-xs text-destructive">
           {error}

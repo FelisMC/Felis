@@ -30,10 +30,16 @@ type entryPolicyView struct {
 }
 
 func defaultEntryPolicy(noLobby, lobbyDisabled, teamMode bool) entryPolicy {
-	p := entryPolicy{UseLobby: true, Mode: "domain", RequireAccountLink: !teamMode, OfflineAction: "wake", WaitingSpace: "lobby"}
+	p := entryPolicy{
+		UseLobby:           true,
+		Mode:               string(EntryModeDomain),
+		RequireAccountLink: !teamMode,
+		OfflineAction:      string(OfflineActionWake),
+		WaitingSpace:       string(WaitingSpaceLobby),
+	}
 	if noLobby || lobbyDisabled {
 		p.UseLobby = false
-		p.WaitingSpace = "login"
+		p.WaitingSpace = string(WaitingSpaceLogin)
 	}
 	return p
 }
@@ -41,37 +47,37 @@ func defaultEntryPolicy(noLobby, lobbyDisabled, teamMode bool) entryPolicy {
 // withoutLobby moves a policy saved while the lobby existed onto the login space.
 func (p entryPolicy) withoutLobby() entryPolicy {
 	p.UseLobby = false
-	if p.Mode == "lobby" {
-		p.Mode = "domain"
+	if p.Mode == string(EntryModeLobby) {
+		p.Mode = string(EntryModeDomain)
 	}
-	p.WaitingSpace = "login"
+	p.WaitingSpace = string(WaitingSpaceLogin)
 	return p
 }
 
 // valid checks a policy; without an enabled lobby, linked players wait in the login space instead.
 func (p entryPolicy) valid(noLobby bool) bool {
-	if p.Mode != "lobby" && p.Mode != "direct" && p.Mode != "domain" {
+	if p.Mode != string(EntryModeLobby) && p.Mode != string(EntryModeDirect) && p.Mode != string(EntryModeDomain) {
 		return false
 	}
-	if p.OfflineAction != "wake" && p.OfflineAction != "fallback" && p.OfflineAction != "disconnect" {
+	if p.OfflineAction != string(OfflineActionWake) && p.OfflineAction != string(OfflineActionFallback) && p.OfflineAction != string(OfflineActionDisconnect) {
 		return false
 	}
-	if p.WaitingSpace != "login" && p.WaitingSpace != "lobby" {
+	if p.WaitingSpace != string(WaitingSpaceLogin) && p.WaitingSpace != string(WaitingSpaceLobby) {
 		return false
 	}
 	if noLobby && p.UseLobby {
 		return false
 	}
-	if !p.UseLobby && (p.Mode == "lobby" || p.WaitingSpace == "lobby") {
+	if !p.UseLobby && (p.Mode == string(EntryModeLobby) || p.WaitingSpace == string(WaitingSpaceLobby)) {
 		return false
 	}
-	if p.UseLobby && p.RequireAccountLink && p.WaitingSpace != "lobby" {
+	if p.UseLobby && p.RequireAccountLink && p.WaitingSpace != string(WaitingSpaceLobby) {
 		return false
 	}
-	if p.Mode == "direct" && p.DefaultServer == "" {
+	if p.Mode == string(EntryModeDirect) && p.DefaultServer == "" {
 		return false
 	}
-	if p.OfflineAction == "fallback" && (p.FallbackServer == "" || p.FallbackServer == p.DefaultServer) {
+	if p.OfflineAction == string(OfflineActionFallback) && (p.FallbackServer == "" || p.FallbackServer == p.DefaultServer) {
 		return false
 	}
 	for _, name := range []string{p.DefaultServer, p.FallbackServer} {

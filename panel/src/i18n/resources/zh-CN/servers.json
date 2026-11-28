@@ -765,5 +765,8 @@
   "diag_detail_status": "状态码",
   "diag_detail_code": "错误标识",
   "diag_detail_at": "发生时间",
-  "telemetry_label": "实时运行指标"
+  "telemetry_label": "实时运行指标",
+  "lobby_disabled_banner_title": "正式大厅服务器当前处于停用状态",
+  "lobby_disabled_banner_body": "平台设置已关闭独立大厅，该服务器不可启动。如需重新启用，请在「平台设置」中开启独立大厅服务器。",
+  "lobby_disabled_open_settings": "前往平台设置"
 }

@@ -59,3 +59,24 @@ test("mock /setup flow records email and registers synthetic Passkey via WebAuth
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole("heading", { name: t("dashboard:title") })).toBeVisible();
 });
+
+test("disabled lobby hides formal lobby tab, blocks UI wake, and rejects wake API", async ({ page, request, signIn }) => {
+  await signIn("owner");
+  const res = await request.post("/api/v1/__mock/config", { data: { features: { useLobby: false } } });
+  expect(res.ok()).toBe(true);
+
+  await page.goto("/admin/lobby?space=lobby");
+  await expect(page.getByRole("heading", { level: 1, name: t("lobby:title_no_lobby") })).toBeVisible();
+  await expect(page.getByRole("tab")).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 2, name: t("lobby:login") })).toBeVisible();
+  await expect(page.getByLabel(t("lobby:menuTitleEn"))).toHaveCount(0);
+
+  await page.goto("/servers/lobby");
+  await expect(page.getByText(t("servers:lobby_disabled_banner_title"))).toBeVisible();
+  await expect(page.getByRole("button", { name: t("servers:wake") })).toHaveCount(0);
+
+  const wakeRes = await page.request.post("/api/v1/servers/lobby/wake");
+  expect(wakeRes.status()).toBe(409);
+  const wakeBody = (await wakeRes.json()) as { error?: { code?: string } };
+  expect(wakeBody.error?.code).toBe("lobby_disabled");
+});

@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18next from "i18next";
+import { FeaturesContext } from "@/lib/features";
 import type { Phase } from "@/lib/types";
 import { PowerButton, SUBMITTED_HOLD_MS, SUBMITTED_RECHECK_MS } from "./PowerButton";
 
@@ -412,5 +413,34 @@ describe("PowerButton disk quota restriction", () => {
     rerender(<PowerButton {...props} diskFull={false} />);
     await userEvent.click(screen.getByRole("button", { name: t("servers:wake") }));
     expect(wake).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("PowerButton disabled lobby guard", () => {
+  it("hides start actions when useLobby is disabled while keeping stop available", async () => {
+    const disabledLobbyFeatures = {
+      mode: "team" as const,
+      useLobby: false,
+      lobbyAvailable: true,
+      customImages: false,
+      allowSubmissions: false,
+      requireAccountLink: false,
+      revision: "r1",
+    };
+    const { rerender } = render(
+      <FeaturesContext.Provider value={{ features: disabledLobbyFeatures, loaded: true, apply: vi.fn(), reload: vi.fn(async () => {}) }}>
+        <PowerButton name="lobby" phase="Stopped" desiredState="Stopped" onChanged={vi.fn()} />
+      </FeaturesContext.Provider>,
+    );
+    expect(screen.queryByRole("button", { name: t("servers:wake") })).toBeNull();
+
+    rerender(
+      <FeaturesContext.Provider value={{ features: disabledLobbyFeatures, loaded: true, apply: vi.fn(), reload: vi.fn(async () => {}) }}>
+        <PowerButton name="lobby" phase="Running" desiredState="Running" allowRestart onChanged={vi.fn()} />
+      </FeaturesContext.Provider>,
+    );
+    expect(screen.queryByRole("button", { name: t("servers:restart") })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: t("servers:stop") }));
+    expect(stop).toHaveBeenCalledExactlyOnceWith("lobby");
   });
 });

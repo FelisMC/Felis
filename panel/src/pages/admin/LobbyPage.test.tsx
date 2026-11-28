@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
+import { FeaturesContext } from "@/lib/features";
 import { LobbyPage } from "./LobbyPage";
 
 const calls = vi.hoisted(() => ({
@@ -219,6 +220,35 @@ describe("LobbyPage", () => {
     expect(screen.getByText(/Ask an Owner to create them again/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Create again" })).toBeNull();
     expect(calls.nodeTasks).not.toHaveBeenCalled();
+  });
+
+  it("hides the formal lobby tab when runtime features disable useLobby", async () => {
+    render(
+      <FeaturesContext.Provider
+        value={{
+          features: {
+            mode: "team",
+            useLobby: false,
+            lobbyAvailable: true,
+            customImages: false,
+            allowSubmissions: false,
+            requireAccountLink: false,
+            revision: "r1",
+          },
+          loaded: true,
+          apply: vi.fn(),
+          reload: vi.fn(async () => {}),
+        }}
+      >
+        <MemoryRouter initialEntries={["/admin/lobby?space=lobby"]}>
+          <LobbyPage />
+        </MemoryRouter>
+      </FeaturesContext.Provider>,
+    );
+    expect(await screen.findByRole("heading", { level: 1, name: "Login space" })).toBeTruthy();
+    await screen.findByLabelText("Login book title");
+    expect(screen.queryByRole("tab")).toBeNull();
+    expect(calls.status).toHaveBeenLastCalledWith("login");
   });
 
   it("keeps other status failures as an error with a retry", async () => {

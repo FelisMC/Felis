@@ -17,6 +17,7 @@ import { ConfirmFooter } from "@/components/ConfirmFooter";
 import { MessageLine } from "@/components/MessageLine";
 import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { api, humanizeError } from "@/lib/api";
+import { normalizeFeaturesDraft } from "@/lib/capabilities";
 import { useFeatures } from "@/lib/features";
 import { useAsync, useRefreshSignal, useUnsavedGuard } from "@/lib/hooks";
 import type { PlatformFeaturesSettings, PlatformMode } from "@/lib/types";
@@ -73,21 +74,22 @@ export function PlatformModeCard({ onApplied }: { onApplied?: () => void }) {
   }, [query.data]);
 
   function change(update: Partial<PlatformFeaturesSettings>) {
-    setDraft((prev) => ({ ...prev, ...update }));
+    setDraft((prev) => normalizeFeaturesDraft({ ...prev, ...update }));
     setMessage(null);
   }
 
   async function commit(opts?: { syncRequireAccountLink?: boolean; allowSubmissions?: boolean }) {
     if (!saved || !dirty || busy) return;
+    const normalized = normalizeFeaturesDraft(draft);
     setSaving(true);
     setMessage(null);
     try {
       const next = await reauth.guard(() =>
         api.setFeatures({
-          mode: draft.mode,
-          useLobby: saved.lobbyAvailable ? draft.useLobby : false,
-          customImages: draft.customImages,
-          allowSubmissions: opts?.allowSubmissions ?? draft.allowSubmissions,
+          mode: normalized.mode,
+          useLobby: saved.lobbyAvailable ? normalized.useLobby : false,
+          customImages: normalized.customImages,
+          allowSubmissions: opts?.allowSubmissions ?? normalized.allowSubmissions,
           syncRequireAccountLink: opts?.syncRequireAccountLink,
           revision: saved.revision,
         }),

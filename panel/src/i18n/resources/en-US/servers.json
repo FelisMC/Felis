@@ -771,5 +771,8 @@
   "diag_detail_status": "HTTP status",
   "diag_detail_code": "Error code",
   "diag_detail_at": "Occurred at",
-  "telemetry_label": "Live metrics"
+  "telemetry_label": "Live metrics",
+  "lobby_disabled_banner_title": "Formal lobby server is disabled",
+  "lobby_disabled_banner_body": "The dedicated lobby server is turned off in platform settings and cannot be started. Enable it in Platform settings to restore it.",
+  "lobby_disabled_open_settings": "Open Platform settings"
 }

@@ -46,7 +46,8 @@ import { CopyAddress } from "@/components/CopyAddress";
 import { PageHeader } from "@/components/PageHeader";
 import { api, humanizeError } from "@/lib/api";
 import { RefreshContext, useAsync, useConfig, usePageRefresh, usePolling } from "@/lib/hooks";
-import { useFeatures } from "@/lib/features";
+import { isDisabledLobbyServer } from "@/lib/capabilities";
+import { useCapabilities } from "@/lib/features";
 import { canOperateRole, isReadonlyRole, type EffectiveAccessRole } from "@/lib/ownership";
 import { useTier } from "@/lib/tier";
 import { joinAddress, type RuntimeConfig } from "@/lib/config";
@@ -195,8 +196,8 @@ interface BatchOutcome {
 export function ServersPage() {
   const { t } = useTranslation(["ops", "servers"]);
   const { isAdmin, isOwner } = useTier();
-  const { features } = useFeatures();
-  const teamMode = features.mode === "team";
+  const caps = useCapabilities();
+  const teamMode = caps.isTeamMode;
   const showOwnership = !teamMode;
   const cfg = useConfig();
   const toast = useToast();
@@ -263,59 +264,63 @@ export function ServersPage() {
   const servers = useMemo<UnifiedServer[]>(() => {
     if (!data) return [];
     if (isAdmin) {
-      return (data as FleetServer[]).map((s) => ({
-        cpu: s.cpu, memory: s.memory, cpuMilli: s.cpuMilli, memoryBytes: s.memoryBytes,
-        name: s.name,
-        nodeName: s.nodeName,
-        displayName: s.displayName,
-        subdomain: s.subdomain,
-        phase: s.phase,
-        ready: s.ready,
-        desiredState: s.desiredState,
-        diskFull: s.diskFull,
-        autostartPolicy: s.autostartPolicy,
-        playersOnline: s.playersOnline,
-        playersMax: s.playersMax,
-        playerCountUnknown: s.playerCountUnknown,
-        autoRestarts: s.autoRestarts,
-        startGaveUp: s.startGaveUp,
-        owner: s.owner,
-        endpointAddress: s.endpointAddress,
-        claimable: s.claimable,
-        owned: s.owned,
-        ownerUnknown: s.ownerUnknown,
-        system: s.system,
-        retiring: s.retiring,
-        tags: s.tags,
-        protected: s.protected,
-        accessRole: s.accessRole,
-      }));
+      return (data as FleetServer[])
+        .filter((s) => !isDisabledLobbyServer(s.name, caps))
+        .map((s) => ({
+          cpu: s.cpu, memory: s.memory, cpuMilli: s.cpuMilli, memoryBytes: s.memoryBytes,
+          name: s.name,
+          nodeName: s.nodeName,
+          displayName: s.displayName,
+          subdomain: s.subdomain,
+          phase: s.phase,
+          ready: s.ready,
+          desiredState: s.desiredState,
+          diskFull: s.diskFull,
+          autostartPolicy: s.autostartPolicy,
+          playersOnline: s.playersOnline,
+          playersMax: s.playersMax,
+          playerCountUnknown: s.playerCountUnknown,
+          autoRestarts: s.autoRestarts,
+          startGaveUp: s.startGaveUp,
+          owner: s.owner,
+          endpointAddress: s.endpointAddress,
+          claimable: s.claimable,
+          owned: s.owned,
+          ownerUnknown: s.ownerUnknown,
+          system: s.system,
+          retiring: s.retiring,
+          tags: s.tags,
+          protected: s.protected,
+          accessRole: s.accessRole,
+        }));
     } else {
-      return (data as MyServerView[]).map((s) => ({
-        cpu: s.cpu, memory: s.memory, cpuMilli: s.cpuMilli, memoryBytes: s.memoryBytes,
-        name: s.name,
-        displayName: s.displayName,
-        subdomain: s.subdomain,
-        phase: s.phase ?? "Unknown",
-        ready: s.phase === "Running",
-        desiredState: s.desiredState,
-        diskFull: s.diskFull,
-        autostartPolicy: s.autostartPolicy,
-        playersOnline: s.playersOnline,
-        playersMax: s.playersMax,
-        playerCountUnknown: s.playerCountUnknown,
-        autoRestarts: s.autoRestarts,
-        startGaveUp: s.startGaveUp,
-        owner: s.owned ? t("servers:owned_filter_mine") || "me" : undefined,
-        claimable: s.claimable,
-        owned: s.owned,
-        retiring: s.retiring,
-        tags: s.tags,
-        protected: s.protected,
-        accessRole: s.accessRole,
-      }));
+      return (data as MyServerView[])
+        .filter((s) => !isDisabledLobbyServer(s.name, caps))
+        .map((s) => ({
+          cpu: s.cpu, memory: s.memory, cpuMilli: s.cpuMilli, memoryBytes: s.memoryBytes,
+          name: s.name,
+          displayName: s.displayName,
+          subdomain: s.subdomain,
+          phase: s.phase ?? "Unknown",
+          ready: s.phase === "Running",
+          desiredState: s.desiredState,
+          diskFull: s.diskFull,
+          autostartPolicy: s.autostartPolicy,
+          playersOnline: s.playersOnline,
+          playersMax: s.playersMax,
+          playerCountUnknown: s.playerCountUnknown,
+          autoRestarts: s.autoRestarts,
+          startGaveUp: s.startGaveUp,
+          owner: s.owned ? t("servers:owned_filter_mine") || "me" : undefined,
+          claimable: s.claimable,
+          owned: s.owned,
+          retiring: s.retiring,
+          tags: s.tags,
+          protected: s.protected,
+          accessRole: s.accessRole,
+        }));
     }
-  }, [data, isAdmin, t]);
+  }, [data, isAdmin, t, caps]);
 
   const availableTags = useMemo(() => {
     const labels = new Map<string, string>();
@@ -820,6 +825,7 @@ function ServerActions({
 }) {
   const { t: ts } = useTranslation("servers");
   const cfg = useConfig();
+  const { lobbyEnabled } = useCapabilities();
 
   if (server.system) {
     // Staff customize system services in the dedicated lobby view.
@@ -830,7 +836,7 @@ function ServerActions({
             <Link to={`/admin/lobby?space=${server.name}`}>{server.name === "login" ? <BookOpen /> : <DoorOpen />}{ts(server.name === "login" ? "system_customize_login" : "system_customize")}</Link>
           </Button>
         ) : (
-          <span className="text-sm text-muted-foreground" title={ts(cfg?.noLobby ? "system_service_hint_no_lobby" : "system_service_hint")}>{ts("system_service")}</span>
+          <span className="text-sm text-muted-foreground" title={ts(!lobbyEnabled ? "system_service_hint_no_lobby" : "system_service_hint")}>{ts("system_service")}</span>
         )}
       </div>
     );
@@ -898,10 +904,10 @@ function OwnerLabel({
 }) {
   const { t } = useTranslation("ops");
   const { t: ts } = useTranslation("servers");
-  const noLobby = useConfig()?.noLobby === true;
+  const { lobbyEnabled } = useCapabilities();
   if (server.system) {
     return (
-      <span className="text-muted-foreground/70" title={ts(noLobby ? "system_service_hint_no_lobby" : "system_service_hint")}>
+      <span className="text-muted-foreground/70" title={ts(!lobbyEnabled ? "system_service_hint_no_lobby" : "system_service_hint")}>
         {ts("system_service")}
       </span>
     );

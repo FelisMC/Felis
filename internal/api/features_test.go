@@ -310,3 +310,111 @@ func TestModeHotSwitchPreservesOwnershipAndSyncsCheckboxes(t *testing.T) {
 		t.Fatalf("expected lobby stopped when useLobby turned off, got %q", cl.desired["lobby"])
 	}
 }
+
+func TestDisabledLobbyBlocksWakeRestartAndListExposure(t *testing.T) {
+	repo := newFakeRepo()
+	cl := newFakeCluster()
+	cl.byName["lobby"] = &ServerInfo{
+		Name:         "lobby",
+		Subdomain:    "lobby",
+		Phase:        string(v1alpha1.PhaseRunning),
+		DesiredState: string(v1alpha1.DesiredStopped),
+		ReaperExempt: true,
+	}
+	cl.byName["login"] = &ServerInfo{Name: "login", Subdomain: "login", Phase: string(v1alpha1.PhaseRunning), ReaperExempt: true}
+	cl.byName["survival"] = &ServerInfo{Name: "survival", Subdomain: "survival", Phase: string(v1alpha1.PhaseStopped)}
+	cl.list = []ServerInfo{*cl.byName["lobby"], *cl.byName["login"], *cl.byName["survival"]}
+
+	a := newTeamTestAPI(repo, cl)
+	a.External = staticExternal{p: &Principal{UserID: "u-owner", Email: "owner@example.com", Role: "owner", ViaAdminAccess: true, EmailVerified: true, ReauthAt: a.now()}}
+
+	if w := do(a.ExternalHandler(), "POST", "/api/v1/servers/lobby/wake", "", nil); w.Code != http.StatusConflict || decodeErr(t, w) != "lobby_disabled" {
+		t.Fatalf("wake disabled lobby: status=%d code=%s", w.Code, decodeErr(t, w))
+	}
+	if w := do(a.ExternalHandler(), "POST", "/api/v1/servers/lobby/restart", "", nil); w.Code != http.StatusConflict || decodeErr(t, w) != "lobby_disabled" {
+		t.Fatalf("restart disabled lobby: status=%d code=%s", w.Code, decodeErr(t, w))
+	}
+	if w := do(a.ExternalHandler(), "POST", "/api/v1/servers/lobby/stop", "", nil); w.Code != http.StatusAccepted {
+		t.Fatalf("stop disabled lobby: status=%d body=%s", w.Code, w.Body.String())
+	}
+
+	w := do(a.ExternalHandler(), "GET", "/api/v1/fleet", "", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("fleet status=%d body=%s", w.Code, w.Body.String())
+	}
+	var fleet struct {
+		Servers []fleetServerView `json:"servers"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &fleet); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range fleet.Servers {
+		if s.Name == "lobby" {
+			t.Fatal("disabled lobby should be omitted from /fleet")
+		}
+	}
+	if len(fleet.Servers) != 2 {
+		t.Fatalf("fleet len while lobby disabled = %d, want 2", len(fleet.Servers))
+	}
+
+	w = do(a.ExternalHandler(), "GET", "/api/v1/settings/features", "", nil)
+	var cur platformFeaturesView
+	_ = json.Unmarshal(w.Body.Bytes(), &cur)
+	tr := true
+	body, _ := json.Marshal(setFeaturesRequest{Mode: ModeTeam, UseLobby: &tr, Revision: cur.Revision})
+	if w := do(a.ExternalHandler(), "PUT", "/api/v1/settings/features", string(body), jsonHeader); w.Code != http.StatusOK {
+		t.Fatalf("enable lobby: status=%d body=%s", w.Code, w.Body.String())
+	}
+	if w := do(a.ExternalHandler(), "POST", "/api/v1/servers/lobby/wake", "", nil); w.Code != http.StatusAccepted {
+		t.Fatalf("wake enabled lobby: status=%d body=%s", w.Code, w.Body.String())
+	}
+
+	w = do(a.ExternalHandler(), "GET", "/api/v1/fleet", "", nil)
+	_ = json.Unmarshal(w.Body.Bytes(), &fleet)
+	var found bool
+	for _, s := range fleet.Servers {
+		if s.Name == "lobby" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("enabled lobby should appear in /fleet")
+	}
+}
+
+func TestFeaturesNormalizesSubmissionsAndGuardsTeamRelease(t *testing.T) {
+	repo := newFakeRepo()
+	repo.byName["srv1"] = &ServerRecord{Name: "srv1", Subdomain: "srv1", OwnerID: "u-owner"}
+	cl := newFakeCluster()
+	cl.byName["srv1"] = &ServerInfo{Name: "srv1", Subdomain: "srv1", Phase: string(v1alpha1.PhaseStopped), DesiredState: string(v1alpha1.DesiredStopped)}
+
+	a := newTeamTestAPI(repo, cl)
+	a.External = staticExternal{p: &Principal{UserID: "u-owner", Email: "owner@example.com", Role: "owner", ViaAdminAccess: true, EmailVerified: true, ReauthAt: a.now()}}
+
+	w := do(a.ExternalHandler(), "GET", "/api/v1/settings/features", "", nil)
+	var cur platformFeaturesView
+	_ = json.Unmarshal(w.Body.Bytes(), &cur)
+
+	body, _ := json.Marshal(setFeaturesRequest{
+		Mode:             ModeTeam,
+		CustomImages:     false,
+		AllowSubmissions: true,
+		Revision:         cur.Revision,
+	})
+	w = do(a.ExternalHandler(), "PUT", "/api/v1/settings/features", string(body), jsonHeader)
+	if w.Code != http.StatusOK {
+		t.Fatalf("save normalized features: status=%d body=%s", w.Code, w.Body.String())
+	}
+	var updated platformFeaturesView
+	_ = json.Unmarshal(w.Body.Bytes(), &updated)
+	if updated.AllowSubmissions {
+		t.Fatal("expected allowSubmissions=false when customImages=false")
+	}
+
+	if w := do(a.ExternalHandler(), "PUT", "/api/v1/servers/srv1/retirement", `{"confirm":"srv1","delete":false}`, jsonHeader); w.Code != http.StatusForbidden || decodeErr(t, w) != "feature_disabled" {
+		t.Fatalf("release in team mode: status=%d code=%s", w.Code, decodeErr(t, w))
+	}
+	if w := do(a.ExternalHandler(), "PUT", "/api/v1/servers/srv1/retirement", `{"confirm":"srv1","delete":true}`, jsonHeader); w.Code != http.StatusAccepted {
+		t.Fatalf("delete in team mode: status=%d body=%s", w.Code, w.Body.String())
+	}
+}

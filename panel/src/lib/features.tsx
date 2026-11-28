@@ -1,5 +1,6 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "./api";
+import { resolvePlatformCapabilities, type PlatformCapabilities } from "./capabilities";
 import { useConfig } from "./hooks";
 import { useTier } from "./tier";
 import type { PlatformFeaturesSettings } from "./types";
@@ -82,4 +83,10 @@ export function FeaturesProvider({ children }: { children: ReactNode }) {
 
 export function useFeatures(): FeaturesState {
   return useContext(FeaturesContext);
+}
+
+export function useCapabilities(): PlatformCapabilities {
+  const config = useConfig();
+  const { features, loaded } = useFeatures();
+  return useMemo(() => resolvePlatformCapabilities(config, features, loaded), [config, features, loaded]);
 }

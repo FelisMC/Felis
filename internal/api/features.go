@@ -50,14 +50,11 @@ func validPlatformMode(mode string) bool {
 }
 
 func defaultPlatformFeatures(mode string, customImages, allowSubmissions bool) platformFeatures {
-	if !validPlatformMode(mode) {
-		mode = ModeTeam
-	}
-	return platformFeatures{
+	return normalizePlatformFeatures(platformFeatures{
 		Mode:             mode,
 		CustomImages:     customImages,
 		AllowSubmissions: allowSubmissions,
-	}
+	})
 }
 
 func featuresRevision(f platformFeatures, useLobby, requireAccountLink bool) string {
@@ -128,14 +125,15 @@ func (a *API) readFeaturesView(ctx context.Context) (platformFeaturesView, platf
 	if err != nil {
 		return platformFeaturesView{}, f, nil, ep, nil, err
 	}
+	caps := resolvePlatformCapabilities(a.NoLobby, a.Nano, f, ep.entryPolicy)
 	view := platformFeaturesView{
-		Mode:               f.Mode,
-		LobbyAvailable:     !a.NoLobby,
-		UseLobby:           ep.UseLobby,
-		RequireAccountLink: ep.RequireAccountLink,
-		CustomImages:       f.CustomImages,
-		AllowSubmissions:   f.AllowSubmissions,
-		Revision:           featuresRevision(f, ep.UseLobby, ep.RequireAccountLink),
+		Mode:               caps.Mode,
+		LobbyAvailable:     caps.LobbyInstalled(),
+		UseLobby:           caps.LobbyEnabled(),
+		RequireAccountLink: caps.RequireAccountLink,
+		CustomImages:       caps.CustomImages,
+		AllowSubmissions:   caps.AllowSubmissions,
+		Revision:           featuresRevision(f, caps.LobbyEnabled(), caps.RequireAccountLink),
 	}
 	return view, f, rawFeatures, ep, rawEntry, nil
 }
@@ -261,11 +259,11 @@ func (a *API) handleSetFeatures(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	nextFeatures := platformFeatures{
+	nextFeatures := normalizePlatformFeatures(platformFeatures{
 		Mode:             body.Mode,
 		CustomImages:     body.CustomImages,
 		AllowSubmissions: body.AllowSubmissions,
-	}
+	})
 	rawFeatures, _ := json.Marshal(nextFeatures)
 	if err := a.Repo.CompareAndSetSetting(ctx, platformFeaturesKey, expectedFeatures, rawFeatures); err != nil {
 		writeError(w, r, err)

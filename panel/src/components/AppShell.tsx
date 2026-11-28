@@ -16,8 +16,7 @@ import * as SelectPrimitive from "@radix-ui/react-select";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { cn } from "@/lib/utils";
 import { useTier } from "@/lib/tier";
-import { useFeatures } from "@/lib/features";
-import { useConfig } from "@/lib/hooks";
+import { useCapabilities } from "@/lib/features";
 import { visibleSections, type NavSection } from "@/lib/nav";
 import { Select, SelectContent, SelectItem } from "@/components/ui/select";
 import { useTheme, type ThemePreference } from "@/lib/theme";
@@ -380,13 +379,12 @@ export function AppShell() {
     if (main) main.scrollTop = 0;
   }, [main, pathname]);
 
-  const config = useConfig();
-  const { features } = useFeatures();
+  const caps = useCapabilities();
   const sections = visibleSections(isAdmin, isOwner, {
-    noLobby: config?.noLobby || !features.useLobby,
-    nano: config?.nano,
-    customImages: features.customImages,
-    allowSubmissions: features.allowSubmissions,
+    noLobby: !caps.lobbyEnabled,
+    nano: caps.nano,
+    customImages: caps.customImages,
+    allowSubmissions: caps.allowSubmissions,
   });
   const navIndicator = useSlidingIndicator(navRef, '[aria-current="page"]', `${pathname}:${sections.length}:${Boolean(activeServer)}`, "y");
 

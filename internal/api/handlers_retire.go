@@ -53,6 +53,9 @@ func (a *API) handleRetire(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusForbidden, "forbidden", "only an administrator can delete a server"))
 		return
 	}
+	if !req.Delete && !a.requireCommunityMode(w, r) {
+		return
+	}
 	if req.Confirm != rec.Name {
 		writeError(w, r, newError(http.StatusBadRequest, "confirm_mismatch",
 			"type the server's name to confirm"))
