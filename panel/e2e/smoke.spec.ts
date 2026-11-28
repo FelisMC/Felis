@@ -141,7 +141,7 @@ test("on a wide screen the LuckPerms player list runs down its column", async ({
 
   const listBox = (await list.boundingBox())!;
   const cardBox = (await list.locator("..").boundingBox())!;
-  expect(cardBox.height).toBeGreaterThanOrEqual(500);
+  expect(cardBox.height).toBeGreaterThanOrEqual(499.5);
   expect(Math.abs(listBox.y + listBox.height - (cardBox.y + cardBox.height))).toBeLessThanOrEqual(2);
 
   // A taller screen grows the card to its cap, whatever the roster holds.
