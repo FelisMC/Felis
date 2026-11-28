@@ -37,7 +37,7 @@ export default defineConfig(async ({ mode }) => {
     test: {
       setupFiles: ["./vitest.storage.ts", "./vitest.setup.ts"],
       // e2e/*.spec.ts belong to Playwright (npm run test:e2e).
-      include: ["src/**/*.test.{ts,tsx}"],
+      include: ["src/**/*.test.{ts,tsx}", "dev/**/*.test.ts"],
     },
   };
 });

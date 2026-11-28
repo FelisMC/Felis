@@ -1,8 +1,20 @@
 import { createHash, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { isIP } from "node:net";
+import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { mockArchive, mockZip } from "./fileArchives";
+import {
+  applyScenarioOverrides,
+  applyServerFault,
+  defaultMockConfig,
+  requestHostname,
+  resolveLoginAccount,
+  type MockRuntimeConfig,
+  type MockScenarioId,
+  type ServerFaultId,
+} from "./mockControl";
 import { getYamlScalar, readYamlConfig, setYamlScalar, YamlConfigParseError } from "../src/components/files/yamlConfig";
 import { PAPER_GLOBAL_FIELDS } from "../src/components/files/paperGlobalFields";
 import { configProblem, type ConfigFieldSpec } from "../src/components/files/configFields";
@@ -150,6 +162,7 @@ interface MockState {
   entryPolicy: EntryPolicySettings;
   features: PlatformFeaturesSettings;
   selfService: SelfServiceQuotaSettings;
+  mockConfig: MockRuntimeConfig;
   host: MockHost;
   files: Record<string, MockTree>; // per-server world volume, seeded on first visit
   fileOps: Record<string, FileOp[]>;
@@ -193,58 +206,285 @@ const MOCK_FELIS_LATEST = "v0.5.1";
 const MC_UUID = "00000000-0000-4000-8000-000000000001";
 const RESET_ROUTE = `${API_BASE}/__mock/reset`;
 
-const LOGIN_HINT_STYLE = `
-#felis-mock-login-hint {
-  position: fixed;
-  right: 20px;
-  bottom: 20px;
-  z-index: 2147483647;
-  max-width: min(360px, calc(100vw - 40px));
-  border: 1px dashed hsl(217 33% 22%);
-  border-radius: 8px;
-  background: hsl(222 47% 8% / 0.96);
-  color: hsl(215 20% 70%);
-  box-shadow: 0 18px 60px hsl(222 47% 3% / 0.45);
-  padding: 12px;
-  font: 12px/1.55 ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-}
-#felis-mock-login-hint strong {
-  display: block;
-  color: hsl(210 40% 98%);
-  font-size: 13px;
-  margin-bottom: 4px;
-}
-#felis-mock-login-hint code {
-  color: hsl(210 40% 98%);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-}
-`;
-const LOGIN_HINT_SCRIPT = `
-(() => {
-  const id = "felis-mock-login-hint";
-  const html = '<aside id="' + id + '" aria-label="Mock sign-in credentials"><strong>Mock sign-in (passwordless)</strong><div>Email OTP: any email / code <code>${MOCK_OTP_CODE}</code> (signs in as <code>owner</code>, admin)</div><div>Link code: <code>${MOCK_LINK_CODE}</code> (signs in as <code>linked</code>, user)</div><div>Passkey: any assertion is accepted (signs in as <code>owner</code>)</div><div>Operator: any email / code <code>${MOCK_OTP_CODE}</code>, approved ~9s later; an address starting <code>expire</code> lapses in 20s</div></aside>';
-  const sync = () => {
-    const existing = document.getElementById(id);
-    if (location.pathname === "/login") {
-      if (!existing) document.body.insertAdjacentHTML("beforeend", html);
-      return;
-    }
-    existing?.remove();
-  };
-  const notify = () => setTimeout(sync, 0);
-  for (const key of ["pushState", "replaceState"]) {
-    const original = history[key];
-    history[key] = function (...args) {
-      const out = original.apply(this, args);
-      notify();
-      return out;
-    };
+const DEVTOOLS_CLIENT_PATH = fileURLToPath(new URL("./mockDevtoolsClient.js", import.meta.url));
+const consoleStreams = new Map<string, Set<ServerResponse>>();
+const startTimers = new Map<string, ReturnType<typeof setTimeout>[]>();
+
+function pushConsoleLine(serverName: string, line: string): void {
+  const subs = consoleStreams.get(serverName);
+  if (!subs) return;
+  for (const res of subs) {
+    res.write(`data: ${line}\n\n`);
   }
-  addEventListener("popstate", notify);
-  addEventListener("DOMContentLoaded", sync);
-  sync();
-})();
-`;
+}
+
+function clearStartTimers(serverName?: string): void {
+  if (serverName) {
+    for (const t of startTimers.get(serverName) ?? []) clearTimeout(t);
+    startTimers.delete(serverName);
+    return;
+  }
+  for (const timers of startTimers.values()) {
+    for (const t of timers) clearTimeout(t);
+  }
+  startTimers.clear();
+}
+
+function scheduleMockStartup(serverInfo: MockServer): void {
+  clearStartTimers(serverInfo.name);
+  const startedAt = new Date().toISOString();
+  serverInfo.startup = { stage: "scheduling", startedAt, logsAvailable: false };
+  const t1 = setTimeout(() => {
+    serverInfo.startup = { stage: "preparing", startedAt, logsAvailable: false };
+  }, 600);
+  const t2 = setTimeout(() => {
+    serverInfo.startup = { stage: "booting", startedAt, logsAvailable: true };
+  }, 1200);
+  const t3 = setTimeout(() => {
+    serverInfo.startup = undefined;
+    setPhase(serverInfo, "Running");
+    pushConsoleLine(serverInfo.name, `[mock] Server ${serverInfo.name} ready`);
+    startTimers.delete(serverInfo.name);
+  }, 1800);
+  startTimers.set(serverInfo.name, [t1, t2, t3]);
+}
+
+function setupStateView(state: MockState) {
+  const s = state.mockConfig.setup;
+  const acc = state.accounts.owner;
+  const ready = s.emailVerified || (Boolean(s.email) && s.hasPasskey);
+  return {
+    user_id: `mock-${acc.id}`,
+    username: acc.id,
+    role: acc.role,
+    email: s.email,
+    email_verified: s.emailVerified,
+    has_passkey: s.hasPasskey,
+    setup_required: s.active && !ready,
+    mail_available: s.mailAvailable,
+  };
+}
+
+function applyFeaturesUpdate(
+  state: MockState,
+  patch: Partial<Pick<PlatformFeaturesSettings, "mode" | "useLobby" | "customImages" | "allowSubmissions">> & { syncRequireAccountLink?: boolean },
+): PlatformFeaturesSettings {
+  const mode = patch.mode ?? state.features.mode;
+  const useLobby = state.features.lobbyAvailable ? (patch.useLobby ?? state.features.useLobby) : false;
+  const customImages = patch.customImages ?? state.features.customImages;
+  const allowSubmissions = customImages ? (patch.allowSubmissions ?? state.features.allowSubmissions) : false;
+  const lobby = state.servers.find((item) => item.name === "lobby");
+  if (lobby) {
+    lobby.desiredState = useLobby ? "Running" : "Stopped";
+    lobby.phase = useLobby ? "Running" : "Stopped";
+    lobby.ready = useLobby;
+    if (!useLobby) lobby.playersOnline = 0;
+  }
+  const nextEntry = { ...state.entryPolicy, useLobby };
+  if (patch.syncRequireAccountLink) nextEntry.requireAccountLink = mode === "community";
+  if (!useLobby) {
+    if (nextEntry.mode === "lobby") nextEntry.mode = "domain";
+    nextEntry.waitingSpace = "login";
+  } else if (nextEntry.requireAccountLink) {
+    nextEntry.waitingSpace = "lobby";
+  }
+  nextEntry.revision = createHash("sha256").update(JSON.stringify(nextEntry)).digest("hex");
+  state.entryPolicy = nextEntry;
+  const nextFeatures: PlatformFeaturesSettings = {
+    mode,
+    useLobby,
+    lobbyAvailable: state.features.lobbyAvailable,
+    customImages,
+    allowSubmissions,
+    requireAccountLink: nextEntry.requireAccountLink,
+    revision: createHash("sha256").update(JSON.stringify({ mode, useLobby, customImages, allowSubmissions, requireAccountLink: nextEntry.requireAccountLink })).digest("hex"),
+  };
+  state.features = nextFeatures;
+  return nextFeatures;
+}
+
+async function handleMockControlRoute(ctx: RequestContext, setState: (next: MockState) => void): Promise<boolean> {
+  if (ctx.parts[2] !== "__mock") return false;
+  const action = `${ctx.method} ${ctx.parts.slice(3).join("/")}`;
+
+  if (action === "POST reset") {
+    clearStartTimers();
+    opLogins.clear();
+    setState(initialState());
+    sendJSON(ctx.res, 200, { ok: true });
+    return true;
+  }
+
+  if (action === "GET state") {
+    const current = readAccount(ctx.req, ctx.state);
+    sendJSON(ctx.res, 200, {
+      currentAccount: current
+        ? {
+            id: current.id,
+            role: current.role,
+            email: current.email,
+            linked: current.linked,
+            emailVerified: current.emailVerified,
+            reauthValid: (current.reauthUntil ?? 0) > Date.now(),
+          }
+        : null,
+      accounts: Object.values(ctx.state.accounts).map((a) => ({ id: a.id, role: a.role, email: a.email, linked: a.linked })),
+      features: ctx.state.features,
+      selfService: ctx.state.selfService,
+      mockConfig: ctx.state.mockConfig,
+      pendingOpLogins: Array.from(opLogins.values()).filter((v) => Date.now() < v.expiresAt && Date.now() < v.approveAt).length,
+      servers: ctx.state.servers.map((s) => ({
+        name: s.name,
+        displayName: s.displayName ?? s.name,
+        phase: s.phase,
+        protected: !!s.protected,
+        hasFault: !!(s.startup || s.hibernation?.message || s.autoStop || s.diskFull || s.crashStopped || s.phase === "Failed"),
+        collaborators: ctx.state.collaborators[s.name] ?? [],
+      })),
+    });
+    return true;
+  }
+
+  if (action === "POST session") {
+    const body = await readJSON<{ account?: string | null; proven?: boolean }>(ctx.req);
+    if (!body.account) {
+      clearSessionCookie(ctx.res);
+      sendJSON(ctx.res, 200, { ok: true, account: null });
+      return true;
+    }
+    const acc = ctx.state.accounts[body.account];
+    if (!acc) {
+      sendError(ctx.res, 404, "not_found", "unknown mock account");
+      return true;
+    }
+    if (body.proven !== false) signInProven(ctx, acc.id);
+    else setSessionCookie(ctx.res, acc.id);
+    sendJSON(ctx.res, 200, { ok: true, account: acc.id });
+    return true;
+  }
+
+  if (action === "POST reauth") {
+    const acc = readAccount(ctx.req, ctx.state);
+    if (!acc) {
+      sendError(ctx.res, 401, "unauthenticated", "no active mock session");
+      return true;
+    }
+    const body = await readJSON<{ valid?: boolean }>(ctx.req);
+    acc.reauthUntil = body.valid === false ? 0 : Date.now() + REAUTH_MS;
+    sendJSON(ctx.res, 200, { ok: true, valid: body.valid !== false });
+    return true;
+  }
+
+  if (action === "POST config") {
+    const body = await readJSON<{
+      mockConfig?: Partial<MockRuntimeConfig>;
+      features?: Partial<Pick<PlatformFeaturesSettings, "mode" | "useLobby" | "customImages" | "allowSubmissions">>;
+      selfService?: "enabled" | "full" | "disabled";
+    }>(ctx.req);
+    if (body.mockConfig) {
+      const { setup, ...rest } = body.mockConfig;
+      Object.assign(ctx.state.mockConfig, rest);
+      if (setup) Object.assign(ctx.state.mockConfig.setup, setup);
+    }
+    if (body.features) {
+      applyFeaturesUpdate(ctx.state, body.features);
+    }
+    if (body.selfService === "enabled") {
+      ctx.state.selfService = { enabled: true, max_servers: 3, max_cpu_milli: 4000, max_memory_mb: 8192, max_storage_gb: 50, revision: "mock-enabled" };
+    } else if (body.selfService === "full") {
+      ctx.state.selfService = { enabled: true, max_servers: 0, max_cpu_milli: 4000, max_memory_mb: 8192, max_storage_gb: 50, revision: "mock-full" };
+    } else if (body.selfService === "disabled") {
+      ctx.state.selfService = { enabled: false, max_servers: null, max_cpu_milli: null, max_memory_mb: null, max_storage_gb: null, revision: "" };
+    }
+    sendJSON(ctx.res, 200, { ok: true });
+    return true;
+  }
+
+  if (action === "POST scenario") {
+    const body = await readJSON<{ scenario?: MockScenarioId }>(ctx.req);
+    const scenario = body.scenario ?? "default";
+    clearStartTimers();
+    opLogins.clear();
+    const next = initialState();
+    applyScenarioOverrides(next, scenario);
+    setState(next);
+    sendJSON(ctx.res, 200, { ok: true, scenario: next.mockConfig.activeScenario });
+    return true;
+  }
+
+  if (action === "POST server") {
+    const body = await readJSON<{
+      name?: string;
+      phase?: Phase;
+      fault?: ServerFaultId;
+      protected?: boolean;
+      collaborator?: { userId: string; role: CollaboratorRole | null };
+    }>(ctx.req);
+    const serverInfo = findServer(ctx.state, body.name ?? "");
+    if (!serverInfo) {
+      sendError(ctx.res, 404, "not_found", "server not found");
+      return true;
+    }
+    if (body.fault) {
+      clearStartTimers(serverInfo.name);
+      applyServerFault(serverInfo, body.fault);
+    }
+    if (body.phase) {
+      clearStartTimers(serverInfo.name);
+      applyServerFault(serverInfo, "clear");
+      setPhase(serverInfo, body.phase);
+    }
+    if (typeof body.protected === "boolean") {
+      serverInfo.protected = body.protected;
+    }
+    if (body.collaborator) {
+      const { userId, role } = body.collaborator;
+      const existing = (ctx.state.collaborators[serverInfo.name] ?? []).filter((c) => c.user_id !== `mock-${userId}` && c.username !== userId);
+      const targetAcc = ctx.state.accounts[userId];
+      if (role && targetAcc) {
+        const now = new Date().toISOString();
+        existing.push({
+          server_name: serverInfo.name,
+          user_id: `mock-${targetAcc.id}`,
+          username: targetAcc.id,
+          email: targetAcc.email,
+          user_role: targetAcc.role,
+          role,
+          created_at: now,
+          updated_at: now,
+        });
+      }
+      ctx.state.collaborators[serverInfo.name] = existing;
+    }
+    sendJSON(ctx.res, 200, { ok: true });
+    return true;
+  }
+
+  if (action === "POST op-approve") {
+    const now = Date.now();
+    for (const req of opLogins.values()) req.approveAt = now;
+    sendJSON(ctx.res, 200, { approved: opLogins.size });
+    return true;
+  }
+
+  if (action === "POST setup/prepare") {
+    const body = await readJSON<{ mailAvailable?: boolean }>(ctx.req);
+    ctx.state.mockConfig.ownerBound = false;
+    ctx.state.mockConfig.setup = {
+      active: true,
+      mailAvailable: body.mailAvailable !== false,
+      email: null,
+      emailVerified: false,
+      hasPasskey: false,
+    };
+    clearSessionCookie(ctx.res);
+    sendJSON(ctx.res, 200, { url: "/setup?token=mock-setup-token" });
+    return true;
+  }
+
+  sendError(ctx.res, 404, "not_found", "unknown mock control endpoint");
+  return true;
+}
 
 const GiB = 1024 ** 3;
 const DAY_MS = 86_400_000;
@@ -553,6 +793,7 @@ function initialState(): MockState {
     updateWindow: { start: null, end: null },
     entryPolicy: { useLobby: true, mode: "domain", defaultServer: "", requireAccountLink: true, offlineAction: "wake", waitingSpace: "lobby", fallbackServer: "", revision: "initial" },
     features: { mode: "community", useLobby: true, lobbyAvailable: true, customImages: true, allowSubmissions: true, requireAccountLink: true, revision: "initial" },
+    mockConfig: defaultMockConfig(),
     wakePolicy: { maxRunningServers: 0, wakeCooldownSeconds: 30, revision: "initial", managed: false },
     defaultLanguage: { language: "", revision: "initial" },
     branding: { name: "", notice: "", show_powered_by: true, has_logo: false, has_background: false, revision: "initial" },
@@ -619,15 +860,15 @@ function generatedServers(): MockServer[] {
 function mockStartupMessage(): string {
   return [
     "",
-    "  Felis mock API",
+    "  Felis mock API + DevTools",
     `  API base: ${API_BASE}`,
     `  Root domain: ${ROOT_DOMAIN}`,
     "",
-    "  Sign-in (passwordless):",
-    `    Email OTP: any email / code ${MOCK_OTP_CODE}  → owner (admin, linked)`,
+    "  Quick sign-in: one-click role bar on /login (DevTools toggle: Alt+Shift+M)",
+    `    Email OTP: any/role@ email + ${MOCK_OTP_CODE} (admin@ / linked@ / user@ match role)`,
     `    Link code: ${MOCK_LINK_CODE}                  → linked (user, linked)`,
-    "    Passkey:   any assertion accepted     → owner (admin, linked)",
-    `    Op login:  any email / code ${MOCK_OTP_CODE}, approved ~9s later; an email starting "expire" lapses in 20s`,
+    "    Passkey:   auto-mocked by WebAuthn shim (switchable in DevTools)",
+    `    Op login:  any email / code ${MOCK_OTP_CODE}, or click Approve in DevTools`,
     `  Reset state: curl -X POST http://127.0.0.1:5173${RESET_ROUTE}`,
     "",
   ].join("\n");
@@ -1595,7 +1836,7 @@ async function handleMockSoftware(ctx: SessionContext): Promise<boolean> {
 }
 
 // Op-login requests auto-approve after a few seconds; an "expire…" address lapses instead.
-const opLogins = new Map<string, { approveAt: number; expiresAt: number }>();
+const opLogins = new Map<string, { accountId: AccountID; approveAt: number; expiresAt: number }>();
 
 async function handlePublic(ctx: RequestContext): Promise<boolean> {
   const opStatus = route(ctx).match(/^GET auth\/op-login\/status\/(.+)$/);
@@ -1605,6 +1846,7 @@ async function handlePublic(ctx: RequestContext): Promise<boolean> {
     sendJSON(ctx.res, 200, { approved: !!req && now >= req.approveAt && now < req.expiresAt });
     return true;
   }
+  const rpId = requestHostname(ctx.req.headers.host);
   switch (route(ctx)) {
     case "POST auth/op-login/start": {
       const body = await readJSON<{ email?: string }>(ctx.req);
@@ -1613,10 +1855,15 @@ async function handlePublic(ctx: RequestContext): Promise<boolean> {
         return true;
       }
       const lapses = body.email.startsWith("expire");
+      const target = resolveLoginAccount(ctx.state.accounts, body.email);
       const id = `op-${opLogins.size + 1}`;
       const now = Date.now();
       const expiresAt = now + (lapses ? 20_000 : 600_000);
-      opLogins.set(id, { approveAt: lapses ? Infinity : now + 9_000, expiresAt });
+      opLogins.set(id, {
+        accountId: target.id,
+        approveAt: lapses ? Infinity : now + ctx.state.mockConfig.opAutoApproveMs,
+        expiresAt,
+      });
       sendJSON(ctx.res, 202, { request_id: id, expires_at: new Date(expiresAt).toISOString() });
       return true;
     }
@@ -1628,9 +1875,10 @@ async function handlePublic(ctx: RequestContext): Promise<boolean> {
         sendError(ctx.res, 400, "op_login_invalid", "operator login could not be completed");
         return true;
       }
+      const target = ctx.state.accounts[req.accountId] ?? ctx.state.accounts.owner;
       opLogins.delete(body.request_id!);
-      signInProven(ctx, "owner");
-      sendJSON(ctx.res, 200, { user_id: "mock-owner", role: "owner" });
+      signInProven(ctx, target.id);
+      sendJSON(ctx.res, 200, { user_id: `mock-${target.id}`, role: target.role });
       return true;
     }
     case "POST auth/bind": {
@@ -1658,16 +1906,18 @@ async function handlePublic(ctx: RequestContext): Promise<boolean> {
       return true;
     }
     case "POST auth/passkey/login/discoverable/begin": {
+      const target = ctx.state.accounts[ctx.state.mockConfig.passkeyAccount] ?? ctx.state.accounts.owner;
       sendJSON(ctx.res, 200, {
         publicKey: {
           challenge: "c29tZV9kaXNjb3ZlcmFibGVfY2hhbGxlbmdl",
-          rp: { name: "Felis Dev", id: "dev.felis.localhost" },
-          user: { id: "bW9ja191c2VyX2lk", name: "owner@mock.felis.local", displayName: "owner" },
+          rp: { name: "Felis Dev", id: rpId },
+          rpId,
+          user: { id: "bW9ja191c2VyX2lk", name: target.email, displayName: target.id },
           pubKeyCredParams: [{ type: "public-key", alg: -7 }],
           allowCredentials: [],
           timeout: 60000,
         },
-        login_id: "mock_login_id_1234"
+        login_id: "mock_login_id_1234",
       });
       return true;
     }
@@ -1677,11 +1927,13 @@ async function handlePublic(ctx: RequestContext): Promise<boolean> {
         sendError(ctx.res, 400, "bad_request", "login_id and assertion are required");
         return true;
       }
-      signInProven(ctx, "owner");
-      sendJSON(ctx.res, 200, {
-        user_id: "mock-owner",
-        role: "owner"
-      });
+      const target = ctx.state.accounts[ctx.state.mockConfig.passkeyAccount] ?? ctx.state.accounts.owner;
+      if (ctx.state.features.mode === "team" && !isAdmin(target.role) && !hasAnyCollaborator(ctx.state, target.id)) {
+        sendError(ctx.res, 403, "team_mode_staff_only", "panel access is restricted to staff and collaborators in team mode");
+        return true;
+      }
+      signInProven(ctx, target.id);
+      sendJSON(ctx.res, 200, { user_id: `mock-${target.id}`, role: target.role });
       return true;
     }
     case "POST auth/passkey/login/begin": {
@@ -1690,10 +1942,12 @@ async function handlePublic(ctx: RequestContext): Promise<boolean> {
         sendError(ctx.res, 400, "bad_request", "email is required");
         return true;
       }
+      const target = resolveLoginAccount(ctx.state.accounts, body.email);
       sendJSON(ctx.res, 200, {
         challenge: "c29tZV9wYXNza2V5X2NoYWxsZW5nZQ",
-        rp: { name: "Felis Dev", id: "dev.felis.localhost" },
-        user: { id: "bW9ja191c2VyX2lk", name: body.email, displayName: "owner" },
+        rp: { name: "Felis Dev", id: rpId },
+        rpId,
+        user: { id: "bW9ja191c2VyX2lk", name: target.email, displayName: target.id },
         pubKeyCredParams: [{ type: "public-key", alg: -7 }],
         allowCredentials: [{ type: "public-key", id: "cGstMQ" }],
         timeout: 60000,
@@ -1706,16 +1960,39 @@ async function handlePublic(ctx: RequestContext): Promise<boolean> {
         sendError(ctx.res, 400, "bad_request", "email and assertion are required");
         return true;
       }
-      signInProven(ctx, "owner");
-      sendJSON(ctx.res, 200, {
-        user_id: "mock-owner",
-        role: "owner"
-      });
+      const target = resolveLoginAccount(ctx.state.accounts, body.email);
+      if (ctx.state.features.mode === "team" && !isAdmin(target.role) && !hasAnyCollaborator(ctx.state, target.id)) {
+        sendError(ctx.res, 403, "team_mode_staff_only", "panel access is restricted to staff and collaborators in team mode");
+        return true;
+      }
+      signInProven(ctx, target.id);
+      sendJSON(ctx.res, 200, { user_id: `mock-${target.id}`, role: target.role });
       return true;
     }
-    // The mock install always has an Owner.
+    case "POST auth/setup/redeem": {
+      const body = await readJSON<{ token?: string }>(ctx.req);
+      const token = body.token?.trim() ?? "";
+      if (!token || token === "invalid" || token === "expired") {
+        sendError(ctx.res, 400, "setup_token_invalid", "the setup link is invalid or has already been used");
+        return true;
+      }
+      ctx.state.mockConfig.ownerBound = false;
+      ctx.state.mockConfig.setup.active = true;
+      signInProven(ctx, "owner");
+      sendJSON(ctx.res, 200, setupStateView(ctx.state));
+      return true;
+    }
+    case "GET auth/setup/status": {
+      const acc = readAccount(ctx.req, ctx.state);
+      if (!ctx.state.mockConfig.setup.active && acc?.id !== "owner") {
+        sendError(ctx.res, 401, "unauthenticated", "setup session required");
+        return true;
+      }
+      sendJSON(ctx.res, 200, setupStateView(ctx.state));
+      return true;
+    }
     case "GET auth/owner-status":
-      sendJSON(ctx.res, 200, { owner_bound: true, mode: ctx.state.features.mode });
+      sendJSON(ctx.res, 200, { owner_bound: ctx.state.mockConfig.ownerBound, mode: ctx.state.features.mode });
       return true;
     case "GET panel/language":
       sendJSON(ctx.res, 200, { language: ctx.state.defaultLanguage.language });
@@ -1754,9 +2031,7 @@ async function handlePublic(ctx: RequestContext): Promise<boolean> {
         sendError(ctx.res, 400, "invalid_code", "email code is invalid or expired");
         return true;
       }
-      const targetEmail = body.email.trim().toLowerCase();
-      const matched = Object.values(ctx.state.accounts).find((a) => a.email.toLowerCase() === targetEmail);
-      const target = matched ?? ctx.state.accounts.owner;
+      const target = resolveLoginAccount(ctx.state.accounts, body.email);
       if (target.disabled) {
         sendError(ctx.res, 403, "account_disabled", "this account is disabled");
         return true;
@@ -2000,35 +2275,7 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
         } else if (body.mode !== "team" && body.mode !== "community") {
           sendError(ctx.res, 400, "bad_request", "invalid mode");
         } else {
-          const useLobby = ctx.state.features.lobbyAvailable ? (body.useLobby ?? ctx.state.features.useLobby) : false;
-          const allowSubmissions = body.customImages ? body.allowSubmissions : false;
-          const lobby = ctx.state.servers.find((item) => item.name === "lobby");
-          if (lobby) {
-            lobby.desiredState = useLobby ? "Running" : "Stopped";
-            lobby.phase = useLobby ? "Running" : "Stopped";
-            lobby.ready = useLobby;
-            if (!useLobby) lobby.playersOnline = 0;
-          }
-          const nextEntry = { ...ctx.state.entryPolicy, useLobby };
-          if (body.syncRequireAccountLink) nextEntry.requireAccountLink = body.mode === "community";
-          if (!useLobby) {
-            if (nextEntry.mode === "lobby") nextEntry.mode = "domain";
-            nextEntry.waitingSpace = "login";
-          } else if (nextEntry.requireAccountLink) {
-            nextEntry.waitingSpace = "lobby";
-          }
-          nextEntry.revision = createHash("sha256").update(JSON.stringify(nextEntry)).digest("hex");
-          ctx.state.entryPolicy = nextEntry;
-          const nextFeatures: PlatformFeaturesSettings = {
-            mode: body.mode,
-            useLobby,
-            lobbyAvailable: ctx.state.features.lobbyAvailable,
-            customImages: body.customImages,
-            allowSubmissions,
-            requireAccountLink: nextEntry.requireAccountLink,
-            revision: createHash("sha256").update(JSON.stringify({ mode: body.mode, useLobby, customImages: body.customImages, allowSubmissions, requireAccountLink: nextEntry.requireAccountLink })).digest("hex"),
-          };
-          ctx.state.features = nextFeatures;
+          const nextFeatures = applyFeaturesUpdate(ctx.state, body);
           sendJSON(ctx.res, 200, nextFeatures);
         }
       }
@@ -2427,6 +2674,24 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
     case "POST account/link/verify":
       await verifyLinkRoute(ctx);
       return true;
+    case "POST account/email": {
+      const body = await readJSON<{ email?: string }>(ctx.req);
+      const email = body.email?.trim() ?? "";
+      if (!email || !email.includes("@")) {
+        sendError(ctx.res, 400, "bad_request", "invalid email");
+        return true;
+      }
+      ctx.account.email = email;
+      if (ctx.state.mockConfig.setup.active && ctx.account.id === "owner") {
+        ctx.state.mockConfig.setup.email = email;
+        if (ctx.state.mockConfig.setup.hasPasskey) {
+          ctx.state.mockConfig.setup.active = false;
+          ctx.state.mockConfig.ownerBound = true;
+        }
+      }
+      sendJSON(ctx.res, 200, { email: ctx.account.email });
+      return true;
+    }
     case "POST account/email/start": {
       const body = await readJSON<{ email?: string }>(ctx.req);
       if (!body.email || !body.email.includes("@")) {
@@ -2454,14 +2719,21 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
       ctx.account.pendingEmail = undefined;
       ctx.account.emailVerified = true;
       ctx.account.reauthUntil = Date.now() + REAUTH_MS;
+      if (ctx.state.mockConfig.setup.active && ctx.account.id === "owner") {
+        ctx.state.mockConfig.setup.email = next;
+        ctx.state.mockConfig.setup.emailVerified = true;
+        ctx.state.mockConfig.setup.active = false;
+        ctx.state.mockConfig.ownerBound = true;
+      }
       sendJSON(ctx.res, 200, { verified: true, email: ctx.account.email });
       return true;
     }
     case "POST account/passkey/register/begin": {
       if (refusedForReauth(ctx)) return true;
+      const rpId = requestHostname(ctx.req.headers.host);
       sendJSON(ctx.res, 200, {
         challenge: "c29tZV9jaGFsbGVuZ2VfZGF0YQ",
-        rp: { name: "Felis Dev" },
+        rp: { name: "Felis Dev", id: rpId },
         user: {
           id: "bW9ja191c2VyX2lk",
           name: ctx.account.email,
@@ -2487,6 +2759,13 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
       }
       ctx.state.passkeys[ctx.account.id].unshift(newCred);
       ctx.account.reauthUntil = Date.now() + REAUTH_MS;
+      if (ctx.state.mockConfig.setup.active && ctx.account.id === "owner") {
+        ctx.state.mockConfig.setup.hasPasskey = true;
+        if (ctx.state.mockConfig.setup.email) {
+          ctx.state.mockConfig.setup.active = false;
+          ctx.state.mockConfig.ownerBound = true;
+        }
+      }
       sendJSON(ctx.res, 201, newCred);
       return true;
     }
@@ -2536,7 +2815,7 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
       sendJSON(ctx.res, 200, {
         publicKey: {
           challenge: "c29tZV9yZWF1dGhfY2hhbGxlbmdl",
-          rpId: "dev.felis.localhost",
+          rpId: requestHostname(ctx.req.headers.host),
           allowCredentials: list.map(() => ({ type: "public-key", id: "cGstMQ" })),
           userVerification: "preferred",
           timeout: 60000,
@@ -3665,8 +3944,9 @@ async function handleServerRoute(ctx: SessionContext): Promise<boolean> {
       sendError(ctx.res, 409, "not_running", "start the server before restarting it");
       return true;
     }
-    Object.assign(serverInfo, { autoStop: undefined, crashStopped: undefined, recentCrashes: undefined });
+    Object.assign(serverInfo, { autoStop: undefined, crashStopped: undefined, recentCrashes: undefined, startup: undefined });
     setPhase(serverInfo, "Starting");
+    if (ctx.state.mockConfig.autoFinishStart) scheduleMockStartup(serverInfo);
     sendJSON(ctx.res, 202, { name: serverInfo.name, desiredState: "Running" });
     return true;
   }
@@ -3674,6 +3954,8 @@ async function handleServerRoute(ctx: SessionContext): Promise<boolean> {
     if (!ctx.account || !isOwner(ctx.account.role)) { sendError(ctx.res, 403, "forbidden", "owner access required"); return true; }
     const body = await readJSON(ctx.req) as { confirm?: string };
     if (body.confirm !== serverInfo.name) { sendError(ctx.res, 400, "bad_request", "type the server name"); return true; }
+    clearStartTimers(serverInfo.name);
+    serverInfo.startup = undefined;
     setPhase(serverInfo, "Stopped");
     sendJSON(ctx.res, 202, { name: serverInfo.name, desiredState: "Stopped" });
     return true;
@@ -3683,6 +3965,8 @@ async function handleServerRoute(ctx: SessionContext): Promise<boolean> {
       sendError(ctx.res, 403, "forbidden", "server is not accessible to this account");
       return true;
     }
+    clearStartTimers(serverInfo.name);
+    serverInfo.startup = undefined;
     setPhase(serverInfo, "Stopped");
     sendJSON(ctx.res, 202, { name: serverInfo.name, desiredState: "Stopped" });
     return true;
@@ -4792,15 +5076,62 @@ async function handleCommandMock(
     return;
   }
   const transport = serverInfo.phase === "Running" && serverInfo.ready ? "rcon" : "stdin";
-  sendJSON(ctx.res, 200, { name: serverInfo.name, output: transport === "rcon" ? mockCommandReply(cmd) : "", transport });
+  pushConsoleLine(serverInfo.name, `> ${cmd}`);
+  const reply = transport === "rcon" ? mockCommandExec(ctx.state, serverInfo, cmd) : "";
+  if (reply) {
+    for (const line of reply.split("\n")) pushConsoleLine(serverInfo.name, line);
+  }
+  sendJSON(ctx.res, 200, { name: serverInfo.name, output: reply, transport });
 }
 
-function mockCommandReply(cmd: string): string {
-  const lower = cmd.toLowerCase();
-  if (lower === "list") return "There are 2 of a max 20 players online: mock_player, test_player";
-  if (lower === "tps" || lower === "forge tps") return "TPS from last 5s, 10s, 1m, 5m, 15m: 20.00, 20.00, *19.87, 19.95, 19.98";
-  if (cmd.startsWith("say ")) return `[mock_server] ${cmd.slice(4)}`;
-  if (lower === "help") return "--- Showing help ---\n/felis\n/msg\n/list\n/rules";
+function mockCommandExec(state: MockState, serverInfo: MockServer, cmd: string): string {
+  const access = accessFor(state, serverInfo.name);
+  const parts = cmd.split(/\s+/);
+  const head = parts[0]?.toLowerCase() ?? "";
+  if (head === "list") {
+    return `There are ${access.online.length} of a max ${serverInfo.playersMax} players online${access.online.length ? `: ${access.online.join(", ")}` : ""}`;
+  }
+  if (head === "tps" || (head === "forge" && parts[1]?.toLowerCase() === "tps")) {
+    return "TPS from last 5s, 10s, 1m, 5m, 15m: 20.00, 20.00, *19.87, 19.95, 19.98";
+  }
+  if (head === "say") return `[mock_server] ${cmd.slice(4)}`;
+  if (head === "help") return "--- Showing help ---\n/felis\n/msg\n/list\n/whitelist\n/stop";
+  if (head === "stop") {
+    clearStartTimers(serverInfo.name);
+    serverInfo.startup = undefined;
+    setPhase(serverInfo, "Stopped");
+    return "Stopping the server";
+  }
+  if (head === "whitelist") {
+    const sub = parts[1]?.toLowerCase();
+    const player = parts[2] ?? "";
+    if (sub === "list") return `There are ${access.whitelist.length} whitelisted players: ${access.whitelist.join(", ")}`;
+    if (sub === "add" && PLAYER_NAME.test(player)) {
+      if (!access.whitelist.includes(player)) access.whitelist.push(player);
+      return `Added ${player} to the whitelist`;
+    }
+    if (sub === "remove" && PLAYER_NAME.test(player)) {
+      const idx = access.whitelist.indexOf(player);
+      if (idx >= 0) access.whitelist.splice(idx, 1);
+      return `Removed ${player} from the whitelist`;
+    }
+  }
+  if (head === "kick" && parts[1]) {
+    const idx = access.online.indexOf(parts[1]);
+    if (idx >= 0) access.online.splice(idx, 1);
+    return `Kicked ${parts[1]}`;
+  }
+  if (head === "ban" && parts[1] && PLAYER_NAME.test(parts[1])) {
+    if (!access.banned.includes(parts[1])) access.banned.push(parts[1]);
+    const idx = access.online.indexOf(parts[1]);
+    if (idx >= 0) access.online.splice(idx, 1);
+    return `Banned ${parts[1]}`;
+  }
+  if (head === "pardon" && parts[1]) {
+    const idx = access.banned.indexOf(parts[1]);
+    if (idx >= 0) access.banned.splice(idx, 1);
+    return `Unbanned ${parts[1]}`;
+  }
   return `[mock] command "${cmd}" executed`;
 }
 
@@ -4917,7 +5248,17 @@ function streamConsole(
     i++;
   }, 900);
 
-  req.on("close", () => clearInterval(timer));
+  let subs = consoleStreams.get(serverInfo.name);
+  if (!subs) {
+    subs = new Set();
+    consoleStreams.set(serverInfo.name, subs);
+  }
+  subs.add(res);
+
+  req.on("close", () => {
+    clearInterval(timer);
+    subs?.delete(res);
+  });
 }
 
 export function mockApiPlugin(): Plugin {
@@ -4926,10 +5267,7 @@ export function mockApiPlugin(): Plugin {
   return {
     name: "felis-mock-api",
     transformIndexHtml() {
-      return [
-        { tag: "style", attrs: { id: "felis-mock-login-style" }, children: LOGIN_HINT_STYLE },
-        { tag: "script", children: LOGIN_HINT_SCRIPT },
-      ];
+      return [{ tag: "script", attrs: { type: "module", src: "/__mock/devtools.js" } }];
     },
     configureServer(server) {
       server.config.logger.info(mockStartupMessage());
@@ -4938,27 +5276,46 @@ export function mockApiPlugin(): Plugin {
         const method = req.method ?? "GET";
         const parts = url.pathname.split("/").filter(Boolean);
 
+        if (method === "GET" && url.pathname === "/__mock/devtools.js") {
+          res.statusCode = 200;
+          res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+          res.end(readFileSync(DEVTOOLS_CLIENT_PATH, "utf8"));
+          return;
+        }
         if (method === "GET" && url.pathname === "/config.json") {
-          sendJSON(res, 200, {
+          const cfg: Record<string, unknown> = {
             apiBase: API_BASE,
             rootDomain: ROOT_DOMAIN,
             build: { version: "v0.4.0+g1a2b3c4", release: "v0.4.0", commit: "1a2b3c4", dev: true },
-          });
+          };
+          if (state.mockConfig.distributed) cfg.distributed = true;
+          if (state.mockConfig.nano) cfg.nano = true;
+          if (state.mockConfig.adminHostname) cfg.adminHostname = requestHostname(req.headers.host);
+          sendJSON(res, 200, cfg);
           return;
         }
         if (parts[0] !== "api" || parts[1] !== "v1") {
           next();
           return;
         }
-        if (method === "POST" && parts[2] === "__mock" && parts[3] === "reset") {
-          state = initialState();
-          server.config.logger.info("  Felis mock API: state reset");
-          sendJSON(res, 200, { ok: true });
-          return;
-        }
 
         const ctx: RequestContext = { req, res, state, method, parts };
         try {
+          if (await handleMockControlRoute(ctx, (nextState) => { state = nextState; })) return;
+
+          if (state.mockConfig.latencyMs > 0) {
+            await new Promise((resolve) => setTimeout(resolve, state.mockConfig.latencyMs));
+          }
+          if (state.mockConfig.failNextRequest) {
+            state.mockConfig.failNextRequest = false;
+            sendError(res, 503, "upstream_unavailable", "simulated one-shot failure");
+            return;
+          }
+          if (state.mockConfig.statusOutage && method === "GET" && parts[2] === "servers" && parts[4] === "status") {
+            sendError(res, 503, "upstream_unavailable", "simulated status backend outage");
+            return;
+          }
+
           if (await handlePublic(ctx)) return;
 
           const accountInfo = readAccount(req, state);
