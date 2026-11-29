@@ -1,5 +1,5 @@
-import { Link, useSearchParams } from "react-router-dom";
-import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
 import { BellRing, Loader2, Network, RefreshCw, Route, Save, Settings, ShieldCheck, SlidersHorizontal } from "lucide-react";
 import { PageTabs } from "@/components/PageTabs";
 import { AccessCard, ConvergeCard, CredentialsCard, ProxyCard, StorageCard, useOverviewError } from "./platform/HostConfigCards";
@@ -15,7 +15,6 @@ import { FailoverPolicyCard } from "@/components/FailoverPolicyCard";
 import { DefaultLanguageCard } from "@/components/DefaultLanguageCard";
 import { BrandingCard } from "@/components/BrandingCard";
 import { APITokenSettingsCard } from "@/components/APITokenSettingsCard";
-import { Badge } from "@/components/ui/badge";
 import { PageHeader } from "@/components/PageHeader";
 import { MessageLine } from "@/components/MessageLine";
 import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
@@ -25,7 +24,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api, humanizeError } from "@/lib/api";
 import { RefreshContext, useAsync, useConfig, usePageRefresh, useUnsavedGuard } from "@/lib/hooks";
-import type { WakePolicySettings } from "@/lib/types";
+import type { NodeLifecycleAction, WakePolicySettings } from "@/lib/types";
 
 const platformTabs = [
   { key: "general", icon: SlidersHorizontal },
@@ -46,6 +45,12 @@ export function PlatformSettingsPage() {
   const requested = params.get("tab");
   const tab: PlatformTab = platformTabs.some((x) => x.key === requested) ? (requested as PlatformTab) : "general";
   const overview = useAsync(api.hostOverview, []);
+  const controlPanelRef = useRef<HTMLDivElement>(null);
+  const [nodePreset, setNodePreset] = useState<{ action: NodeLifecycleAction; name?: string; seq: number } | null>(null);
+  const selectNodeAction = (action: NodeLifecycleAction, name?: string) => {
+    setNodePreset((prev) => ({ action, name, seq: (prev?.seq ?? 0) + 1 }));
+    controlPanelRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+  };
   const overviewError = useOverviewError(overview);
   const [saved, setSaved] = useState<WakePolicySettings | null>(null);
   const [limit, setLimit] = useState("");
@@ -120,22 +125,20 @@ export function PlatformSettingsPage() {
     <ConvergeCard />
     </div>
     <div role="tabpanel" id="platform-panel-nodes" aria-labelledby="platform-tab-nodes" hidden={tab !== "nodes"} className="space-y-6">
-    <Card>
-      <CardHeader><CardTitle>{t("platform_distribution_title")}</CardTitle></CardHeader>
-      <CardContent className="space-y-4">
-        <div className="flex flex-wrap gap-2">
-          <Badge variant={config?.distributed && !config.fallback ? "default" : "muted"}>
-            {t(!config || config.fallback ? "platform_distribution_unknown" : config.distributed ? "platform_distribution_enabled" : "platform_distribution_disabled")}
-          </Badge>
-          {config?.distributed && !config.fallback && <Badge variant={config.controllerHA ? "default" : "muted"}>{t(config.controllerHA ? "platform_distribution_ha_enabled" : "platform_distribution_ha_disabled")}</Badge>}
-        </div>
-        <p className="text-sm leading-relaxed text-muted-foreground">{t("platform_distribution_architecture")}</p>
-        <p className="text-sm leading-relaxed text-muted-foreground">{t("platform_distribution_management")}</p>
-        <Button asChild variant="outline" size="sm"><Link to="/servers">{t("platform_distribution_servers")}</Link></Button>
-      </CardContent>
-    </Card>
-    <NodeControlPanel distributed={!config || config.fallback ? null : !!config.distributed} controllerHA={!!config?.controllerHA} />
-    {config?.distributed && !config.fallback && <DistributedNodes />}
+    <DistributedNodes
+      distributed={!config || config.fallback ? null : !!config.distributed}
+      controllerHA={!!config?.controllerHA}
+      showModeHeader
+      hostOverview={overview.data}
+      onSelectAction={selectNodeAction}
+    />
+    <div ref={controlPanelRef}>
+      <NodeControlPanel
+        distributed={!config || config.fallback ? null : !!config.distributed}
+        controllerHA={!!config?.controllerHA}
+        preset={nodePreset}
+      />
+    </div>
     {config?.distributed && !config.fallback && <FailoverPolicyCard />}
     </div>
     {reauth.dialog}

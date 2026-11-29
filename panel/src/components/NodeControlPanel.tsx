@@ -24,7 +24,15 @@ const confirmKeys: Partial<Record<NodeControlRequest["action"], string>> = {
   "join-controller": "node_control_confirm_join_controller",
 };
 
-export function NodeControlPanel({ distributed, controllerHA = false }: { distributed: boolean | null; controllerHA?: boolean }) {
+export function NodeControlPanel({
+  distributed,
+  controllerHA = false,
+  preset = null,
+}: {
+  distributed: boolean | null;
+  controllerHA?: boolean;
+  preset?: { action: NodeControlRequest["action"]; name?: string; seq: number } | null;
+}) {
   const { t, i18n } = useTranslation("admin");
   // The runbook on the docs site, in the panel's language where the site has it.
   const runbook = `https://docs.felismc.com${i18n.language.startsWith("zh") ? "" : "/en"}/guide/distributed`;
@@ -43,6 +51,15 @@ export function NodeControlPanel({ distributed, controllerHA = false }: { distri
   const [enabling, setEnabling] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!preset) return;
+    if (preset.action === "enable") setEnabling(true);
+    setAction(preset.action);
+    setName(preset.name ?? "");
+    setConfirmed(false);
+    setError(null);
+  }, [preset?.seq]);
   const progress = useAsync(() => id ? api.nodeTask(id) : Promise.resolve(null), [id], { coalesce: true });
   const task = progress.data;
   const running = tasks.data?.tasks.some((entry) => entry.state === "running") || task?.state === "running";

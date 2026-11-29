@@ -44,7 +44,10 @@ import type {
   Build,
   BuildScan,
   CreateServerRequest,
+  ExecutionNode,
   FleetServer,
+  NodeFreeMemory,
+  NodeUsage,
   Identity,
   MyServerView,
   Phase,
@@ -137,6 +140,7 @@ interface AccessState {
 interface MockState {
   accounts: Record<AccountID, MockAccount>;
   servers: MockServer[];
+  nodes: ExecutionNode[];
   collaborators: Record<string, ServerCollaborator[]>;
   startupSettings: Map<string, ServerStartupSettings>;
   images: WhitelistImage[];
@@ -546,6 +550,19 @@ function mockBackups(): BackupView[] {
   ];
 }
 
+function nodeCapacityBytes(name: string): number {
+  return name === "worker-01" ? 32 * GiB : 16 * GiB;
+}
+
+function initialNodes(): ExecutionNode[] {
+  return [
+    { name: "controller-01", role: "controller", ready: true, approved: true, addresses: ["10.10.0.10"], architecture: "amd64", k3sVersion: "v1.31.4+k3s1", felisVersion: "v0.4.0+g1a2b3c4", fenced: false },
+    { name: "worker-01", role: "worker", ready: true, approved: true, addresses: ["10.10.0.11"], architecture: "amd64", k3sVersion: "v1.31.4+k3s1", felisVersion: "v0.4.0+g1a2b3c4", fenced: false },
+    { name: "worker-02", role: "worker", ready: true, approved: false, addresses: ["10.10.0.12"], architecture: "arm64", k3sVersion: "v1.30.8+k3s1", felisVersion: "v0.3.9+g9f8e7d6", fenced: false },
+    { name: "worker-03", role: "worker", ready: false, approved: true, addresses: ["10.10.0.13"], architecture: "amd64", k3sVersion: "v1.31.4+k3s1", felisVersion: "v0.4.0+g1a2b3c4", fenced: false, lostSince: minutesAgo(14) },
+  ];
+}
+
 function initialState(): MockState {
   const state: MockState = {
     startupSettings: new Map([
@@ -794,6 +811,7 @@ function initialState(): MockState {
     updateWindow: { start: null, end: null },
     entryPolicy: { useLobby: true, mode: "domain", defaultServer: "", requireAccountLink: true, offlineAction: "wake", waitingSpace: "lobby", fallbackServer: "", revision: "initial" },
     features: { mode: "community", useLobby: true, lobbyAvailable: true, customImages: true, allowSubmissions: true, requireAccountLink: true, revision: "initial" },
+    nodes: initialNodes(),
     mockConfig: defaultMockConfig(),
     wakePolicy: { maxRunningServers: 0, wakeCooldownSeconds: 30, revision: "initial", managed: false },
     defaultLanguage: { language: "", revision: "initial" },
@@ -1210,6 +1228,15 @@ function mockDiskUsage(server: MockServer) {
   return { disk, diskFull: server.diskFull };
 }
 
+function serverNodeName(state: MockState, s: MockServer, idx: number): string | undefined {
+  if (!state.mockConfig.distributed) return undefined;
+  if (s.nodeName) return s.nodeName;
+  const assignable = state.nodes.filter((n) => n.approved && !n.fenced);
+  if (assignable.length === 0) return undefined;
+  if (s.name === "broken" && assignable.some((n) => n.name === "worker-03")) return "worker-03";
+  return assignable[idx % assignable.length].name;
+}
+
 // fleetView mirrors the Go fleetServerView (GET /fleet).
 function fleetView(state: MockState, accountInfo: MockAccount): FleetServer[] {
   return state.servers
@@ -1218,10 +1245,12 @@ function fleetView(state: MockState, accountInfo: MockAccount): FleetServer[] {
     const disk = mockDiskUsage(s);
     const { owner, ...wire } = s;
     const accessRole = resolveAccessRole(state, accountInfo, s);
+    const nodeName = serverNodeName(state, s, i);
     return {
       ...wire,
       ...disk,
       ...mockCurrentUsage(s),
+      ...(nodeName ? { nodeName } : {}),
       endpointMode: "domain",
       endpointAddress: s.ready ? `10.43.0.${10 + i}:25565` : undefined,
       playersOnline: s.ready ? s.playersOnline : 0,
@@ -2158,6 +2187,76 @@ function runMockHostTask(state: MockState, request: NodeControlRequest, actor: s
     case "storage-configure":
       h.storage = p.mode === "s3" ? { mode: "s3", endpoint: p.endpoint, bucket: p.bucket, region: p.region } : { mode: "local" };
       break;
+    case "enable":
+      state.mockConfig.distributed = true;
+      break;
+    case "join":
+      if (request.name && !state.nodes.some((n) => n.name === request.name)) {
+        state.nodes.push({
+          name: request.name,
+          role: "worker",
+          ready: true,
+          approved: false,
+          addresses: request.externalIP ? [request.externalIP] : [`10.10.0.${20 + state.nodes.length}`],
+          architecture: "amd64",
+          k3sVersion: "v1.31.4+k3s1",
+          felisVersion: "v0.4.0+g1a2b3c4",
+          fenced: false,
+        });
+      }
+      break;
+    case "approve": {
+      const node = state.nodes.find((n) => n.name === request.name);
+      if (node) {
+        node.approved = true;
+        node.fenced = false;
+        node.ready = true;
+        node.lostSince = undefined;
+      }
+      break;
+    }
+    case "upgrade": {
+      const node = state.nodes.find((n) => n.name === request.name);
+      if (node) {
+        node.k3sVersion = "v1.31.4+k3s1";
+        node.felisVersion = "v0.4.0+g1a2b3c4";
+      }
+      break;
+    }
+    case "fence": {
+      const node = state.nodes.find((n) => n.name === request.name);
+      if (node) {
+        node.fenced = true;
+        node.approved = false;
+      }
+      break;
+    }
+    case "unfence": {
+      const node = state.nodes.find((n) => n.name === request.name);
+      if (node) node.fenced = false;
+      break;
+    }
+    case "enable-ha":
+      state.mockConfig.distributed = true;
+      state.mockConfig.controllerHA = true;
+      break;
+    case "join-controller":
+      state.mockConfig.distributed = true;
+      state.mockConfig.controllerHA = true;
+      if (request.name && !state.nodes.some((n) => n.name === request.name)) {
+        state.nodes.push({
+          name: request.name,
+          role: "controller",
+          ready: true,
+          approved: true,
+          addresses: request.externalIP ? [request.externalIP] : [`10.10.0.${20 + state.nodes.length}`],
+          architecture: "amd64",
+          k3sVersion: "v1.31.4+k3s1",
+          felisVersion: "v0.4.0+g1a2b3c4",
+          fenced: false,
+        });
+      }
+      break;
   }
   h.tasks = [task, ...h.tasks].slice(0, 100);
   return task;
@@ -2633,6 +2732,17 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
     case "GET me":
       sendJSON(ctx.res, 200, identity(ctx.account));
       return true;
+    case "GET nodes":
+      if (!isAdmin(ctx.account.role)) {
+        sendError(ctx.res, 403, "forbidden", "admin account required");
+        return true;
+      }
+      if (!ctx.state.mockConfig.distributed) {
+        sendError(ctx.res, 503, "distributed_unavailable", "distributed deployment is not configured");
+        return true;
+      }
+      sendJSON(ctx.res, 200, { nodes: ctx.state.nodes });
+      return true;
     case "GET fleet":
       // Admin only, as the real adminOnly gate.
       if (!isAdmin(ctx.account.role)) {
@@ -2646,6 +2756,8 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
         sendError(ctx.res, 403, "forbidden", "admin account required");
         return true;
       }
+      const url = new URL(ctx.req.url ?? "/", "http://localhost");
+      const wantFreeMem = (url.searchParams.get("include") ?? "").split(",").includes("free_memory");
       const now = Date.now();
       const history = Array.from({ length: 240 }, (_, i) => ({
         at: new Date(now - (239 - i) * 15_000).toISOString(),
@@ -2653,13 +2765,35 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
         memoryBytes: Math.round((6 + 0.8 * Math.sin(i / 40)) * 1024 ** 3),
         running: 3 + Math.round(Math.sin(i / 60) + 0.5),
       }));
+      const fleet = fleetView(ctx.state, ctx.account);
+      let nodes: NodeUsage[] = [];
+      let freeMemory: NodeFreeMemory[] = [];
+      if (ctx.state.mockConfig.distributed) {
+        for (const n of ctx.state.nodes) {
+          if (!n.ready) continue;
+          const hosted = fleet.filter((s) => s.nodeName === n.name);
+          const running = hosted.filter((s) => s.phase === "Running").length;
+          const baseCpu = n.role === "controller" ? 320 : 180;
+          const baseMem = n.role === "controller" ? Math.round(1.8 * GiB) : Math.round(0.8 * GiB);
+          const cpuMilli = baseCpu + hosted.reduce((sum, s) => sum + (s.cpuMilli ?? 0), 0);
+          const cap = nodeCapacityBytes(n.name);
+          const memoryBytes = Math.min(cap - GiB, baseMem + hosted.reduce((sum, s) => sum + (s.memoryBytes ?? 0), 0));
+          nodes.push({ name: n.name, cpuMilli, memoryBytes, running });
+          freeMemory.push({ node: n.name, bytes: Math.max(0, cap - memoryBytes), capacity: cap });
+        }
+      } else {
+        const running = fleet.filter((s) => s.phase === "Running").length;
+        const cpuMilli = 320 + fleet.reduce((sum, s) => sum + (s.cpuMilli ?? 0), 0);
+        const cap = 16 * GiB;
+        const used = 7 * GiB;
+        nodes = [{ name: "felis-mock", cpuMilli, memoryBytes: used, running }];
+        freeMemory = [{ node: "felis-mock", bytes: cap - used, capacity: cap }];
+      }
       sendJSON(ctx.res, 200, {
         current: history[history.length - 1],
         history,
-        nodes: [
-          { name: "mock-node-a", cpuMilli: 900, memoryBytes: 3.5 * 1024 ** 3, running: 2 },
-          { name: "mock-node-b", cpuMilli: 650, memoryBytes: 2.5 * 1024 ** 3, running: 2 },
-        ],
+        nodes,
+        ...(wantFreeMem ? { freeMemory } : {}),
         loginFailures24h: 3,
       });
       return true;
@@ -2899,6 +3033,60 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
       return true;
     }
     default:
+      if (ctx.parts[2] === "nodes" && ctx.parts[3] && ctx.parts[4] === "failover" && ctx.parts.length === 5) {
+        if (!isOwner(ctx.account.role)) {
+          sendError(ctx.res, 403, "forbidden", "Owner account required");
+          return true;
+        }
+        if (!ctx.state.mockConfig.distributed) {
+          sendError(ctx.res, 503, "distributed_unavailable", "distributed deployment is not configured");
+          return true;
+        }
+        const node = ctx.state.nodes.find((n) => n.name === ctx.parts[3]);
+        if (!node) {
+          sendError(ctx.res, 404, "not_found", "node not found");
+          return true;
+        }
+        const fleet = fleetView(ctx.state, ctx.account);
+        const hosted = fleet.filter((s) => s.nodeName === node.name);
+        const targets = ctx.state.nodes
+          .filter((x) => x.ready && !x.fenced && ((x.approved && x.role === "worker") || x.role === "controller") && x.name !== node.name)
+          .map((x) => x.name);
+        if (ctx.method === "GET") {
+          sendJSON(ctx.res, 200, {
+            node: node.name,
+            lost: !node.ready,
+            fenced: node.fenced,
+            lostSince: node.lostSince ?? null,
+            targets,
+            servers: hosted.map((s) => {
+              const bk = ctx.state.backups.find((b) => b.server_name === s.name && b.status === "present");
+              return {
+                name: s.name,
+                desiredState: s.desiredState ?? "Stopped",
+                backup: bk ? { id: bk.id, createdAt: bk.created_at, sizeBytes: bk.size_bytes } : null,
+                operation: null,
+              };
+            }),
+          });
+          return true;
+        }
+        if (ctx.method === "POST") {
+          const body = await readJSON<{ targetNode?: string; confirm?: string }>(ctx.req);
+          if (!body.targetNode || !targets.includes(body.targetNode)) {
+            sendError(ctx.res, 400, "bad_request", "invalid target node");
+            return true;
+          }
+          const moved = new Set(hosted.map((s) => s.name));
+          node.fenced = true;
+          node.approved = false;
+          for (const s of ctx.state.servers) {
+            if (moved.has(s.name)) s.nodeName = body.targetNode;
+          }
+          sendJSON(ctx.res, 200, { operations: [], skipped: [] });
+          return true;
+        }
+      }
       if (ctx.method === "DELETE" && ctx.parts[2] === "account" && ctx.parts[3] === "sessions" && ctx.parts[4]) {
         const hash = ctx.parts[4];
         const list = accountSessions(ctx.account);
@@ -5323,6 +5511,7 @@ export function mockApiPlugin(): Plugin {
             build: { version: "v0.4.0+g1a2b3c4", release: "v0.4.0", commit: "1a2b3c4", dev: true },
           };
           if (state.mockConfig.distributed) cfg.distributed = true;
+          if (state.mockConfig.controllerHA) cfg.controllerHA = true;
           if (state.mockConfig.nano) cfg.nano = true;
           if (state.mockConfig.adminHostname) cfg.adminHostname = requestHostname(req.headers.host);
           sendJSON(res, 200, cfg);

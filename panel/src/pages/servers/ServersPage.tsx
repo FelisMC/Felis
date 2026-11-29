@@ -464,7 +464,11 @@ export function ServersPage() {
         }
       />
 
-      {isAdmin && cfg?.distributed && <RefreshContext.Provider value={cards.scope}><DistributedNodes /></RefreshContext.Provider>}
+      {isAdmin && cfg?.distributed && (
+        <RefreshContext.Provider value={cards.scope}>
+          <DistributedNodes servers={Array.isArray(data) ? (data as FleetServer[]) : []} />
+        </RefreshContext.Provider>
+      )}
 
       {showInitialLoading ? (
         <Loading />

@@ -27,6 +27,7 @@ export interface MockSetupConfig {
 export interface MockRuntimeConfig {
   ownerBound: boolean;
   distributed: boolean;
+  controllerHA?: boolean;
   nano: boolean;
   adminHostname: boolean;
   latencyMs: number;
@@ -43,6 +44,7 @@ export function defaultMockConfig(): MockRuntimeConfig {
   return {
     ownerBound: true,
     distributed: false,
+    controllerHA: false,
     nano: false,
     adminHostname: false,
     latencyMs: 0,
