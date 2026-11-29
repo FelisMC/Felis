@@ -52,8 +52,6 @@ type Draft = {
 
 type CheckStatus = { kind: "success" | "error"; text: string };
 
-const MOJANG_HAS_JOINED_URL = "https://sessionserver.mojang.com/session/minecraft/hasJoined";
-
 const LOADING_ITEMS: UnifiedAuthItem[] = [
   { kind: "mojang", enabled: false },
   { kind: "custom", source: emptyCustomSource() },
@@ -164,12 +162,8 @@ function MojangSourceCard({
           </Button>
         </div>
       </CardHeader>
-      <CardContent id="source-fields-mojang" hidden={!expanded} className="space-y-2 text-xs leading-relaxed text-muted-foreground">
-        <p>{t("builtin_hint")}</p>
-        <p className="flex flex-wrap items-baseline gap-2">
-          <span className="font-medium text-foreground">{t("url")}</span>
-          <code className="break-all font-mono text-[11px] text-muted-foreground">{MOJANG_HAS_JOINED_URL}</code>
-        </p>
+      <CardContent id="source-fields-mojang" hidden={!expanded} className="text-xs leading-relaxed text-muted-foreground">
+        {t("builtin_hint")}
       </CardContent>
     </Card>
   );
