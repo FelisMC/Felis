@@ -5,7 +5,7 @@ test("entry policy keeps its form visible, saves direct routing and retains Limb
   let release!: () => void;
   const pending = new Promise<void>((resolve) => { release = resolve; });
   await page.route("**/api/v1/settings/entry-policy", async (route) => { await pending; await route.continue(); });
-  await page.goto("/admin/platform");
+  await page.goto("/admin/platform?tab=entry");
   const direct = page.getByRole("radio", { name: `${t("admin:entry_direct")} ${t("admin:entry_direct_hint")}` });
   await expect(direct).toBeVisible();
   await expect(direct).toBeDisabled();

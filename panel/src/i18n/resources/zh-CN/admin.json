@@ -601,6 +601,7 @@
   "maintenance_tab_diagnostics": "诊断",
   "maintenance_tab_updates": "版本更新",
   "platform_tabs": "设置分区",
+  "platform_tab_general": "常规",
   "platform_tab_entry": "玩家进入",
   "platform_tab_notices": "通知与保留",
   "platform_tab_access": "访问与安全",

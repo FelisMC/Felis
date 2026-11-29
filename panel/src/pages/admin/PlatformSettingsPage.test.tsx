@@ -49,7 +49,7 @@ describe("platform policy", () => {
   it("keeps the form visible during loading without offering placeholder values as saved configuration", async () => {
     let resolve!: (policy: WakePolicySettings) => void;
     calls.getWakePolicy.mockReturnValue(new Promise((r) => { resolve = r; }));
-    page();
+    page("entry");
     expect(limit().disabled).toBe(true);
     expect(limit().value).toBe("");
     expect(screen.getAllByRole("status").some((node) => node.textContent?.includes("Loading the saved policy"))).toBe(true);
@@ -58,7 +58,7 @@ describe("platform policy", () => {
     expect(limit().value).toBe("0");
   });
   it("saves validated values with the read revision and preserves drafts on a conflict", async () => {
-    page(); await waitFor(() => expect(limit().disabled).toBe(false));
+    page("entry"); await waitFor(() => expect(limit().disabled).toBe(false));
     fireEvent.change(limit(), { target: { value: "2" } });
     fireEvent.change(cooldown(), { target: { value: "30" } });
     calls.setWakePolicy.mockRejectedValueOnce({ status: 409, code: "conflict", message: "changed" });
@@ -99,7 +99,7 @@ describe("default interface language", () => {
 describe("page reload", () => {
   it("rereads every card from the header button and waits while a card holds unsaved changes", async () => {
     runtime.distributed = true;
-    page();
+    page("entry");
     await waitFor(() => expect(limit().disabled).toBe(false));
     const lobby = screen.getByRole("radio", { name: /^Lobby/ });
     await waitFor(() => expect(lobby).toHaveProperty("disabled", false));
@@ -170,9 +170,8 @@ describe("player entry lobby toggle", () => {
 
 describe("distributed deployment entry", () => {
   it("explains single-node deployment and enrollment without requesting unavailable nodes", async () => {
-    page();
-    await waitFor(() => expect(limit().disabled).toBe(false));
-    expect(screen.getByText("Single-node mode")).toBeTruthy();
+    page("nodes");
+    expect(await screen.findByText("Single-node mode")).toBeTruthy();
     expect(screen.getByText("Node operations")).toBeTruthy();
     expect((await screen.findAllByText(/Host node service is not installed/)).length).toBeGreaterThan(0);
     expect(calls.nodes).not.toHaveBeenCalled();
@@ -191,9 +190,8 @@ describe("distributed deployment entry", () => {
   it("keeps a failed config read distinct from single-node mode", async () => {
     runtime.fallback = true;
     runtime.distributed = true;
-    page();
-    await waitFor(() => expect(limit().disabled).toBe(false));
-    expect(screen.getByText("Deployment mode unconfirmed")).toBeTruthy();
+    page("nodes");
+    expect(await screen.findByText("Deployment mode unconfirmed")).toBeTruthy();
     expect(screen.queryByText("Single-node mode")).toBeNull();
     expect(calls.nodes).not.toHaveBeenCalled();
   });

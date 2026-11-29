@@ -1,6 +1,6 @@
 import { Link, useSearchParams } from "react-router-dom";
 import { useEffect, useState } from "react";
-import { BellRing, Loader2, Network, Palette, RefreshCw, Route, Save, Settings, ShieldCheck } from "lucide-react";
+import { BellRing, Loader2, Network, Palette, RefreshCw, Route, Save, Settings, ShieldCheck, SlidersHorizontal } from "lucide-react";
 import { PageTabs } from "@/components/PageTabs";
 import { AccessCard, ConvergeCard, CredentialsCard, ProxyCard, StorageCard, useOverviewError } from "./platform/HostConfigCards";
 import { useTranslation } from "react-i18next";
@@ -28,6 +28,7 @@ import { RefreshContext, useAsync, useConfig, usePageRefresh, useUnsavedGuard } 
 import type { WakePolicySettings } from "@/lib/types";
 
 const platformTabs = [
+  { key: "general", icon: SlidersHorizontal },
   { key: "entry", icon: Route },
   { key: "notices", icon: BellRing },
   { key: "access", icon: ShieldCheck },
@@ -44,7 +45,7 @@ export function PlatformSettingsPage() {
   const cards = usePageRefresh();
   const [params, setParams] = useSearchParams();
   const requested = params.get("tab");
-  const tab: PlatformTab = platformTabs.some((x) => x.key === requested) ? (requested as PlatformTab) : "entry";
+  const tab: PlatformTab = platformTabs.some((x) => x.key === requested) ? (requested as PlatformTab) : "general";
   const overview = useAsync(api.hostOverview, []);
   const overviewError = useOverviewError(overview);
   const [saved, setSaved] = useState<WakePolicySettings | null>(null);
@@ -80,8 +81,11 @@ export function PlatformSettingsPage() {
     <PageHeader icon={Settings} title={t("platform_title")} subtitle={t("platform_subtitle")} actions={<Button variant="outline" size="sm" disabled={dirty || cards.dirty || busy} onClick={() => { query.reload(); overview.reload(); cards.refresh(); }}><RefreshCw />{t("platform_reload")}</Button>}
       tabs={<PageTabs label={t("platform_tabs")} idPrefix="platform" value={tab} tabs={platformTabs.map(({ key, icon }) => ({ key, icon, label: t(`platform_tab_${key}`) }))}
         onChange={(key) => setParams((p) => { p.set("tab", key); return p; }, { replace: true })} />} />
-    <div role="tabpanel" id="platform-panel-entry" aria-labelledby="platform-tab-entry" hidden={tab !== "entry"} className="space-y-6">
+    <div role="tabpanel" id="platform-panel-general" aria-labelledby="platform-tab-general" hidden={tab !== "general"} className="space-y-6">
     <PlatformModeCard onApplied={cards.refresh} />
+    <DefaultLanguageCard />
+    </div>
+    <div role="tabpanel" id="platform-panel-entry" aria-labelledby="platform-tab-entry" hidden={tab !== "entry"} className="space-y-6">
     <PlayerEntrySettings onSaved={cards.refresh} />
     <Card><CardHeader><CardTitle>{t("platform_wake_title")}</CardTitle></CardHeader><CardContent className="space-y-6">
       {query.loading && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />{t("platform_loading")}</p>}
@@ -100,7 +104,6 @@ export function PlatformSettingsPage() {
         <Button disabled={!dirty || !valid || busy} onClick={() => void save()}>{saving ? <Loader2 className="animate-spin" /> : <Save />}{t("platform_save")}</Button>
       </div>
     </CardFooter></Card>
-    <DefaultLanguageCard />
     </div>
     <div role="tabpanel" id="platform-panel-notices" aria-labelledby="platform-tab-notices" hidden={tab !== "notices"} className="space-y-6">
     <MailSettingsCard />

@@ -605,6 +605,7 @@
   "maintenance_tab_diagnostics": "Diagnostics",
   "maintenance_tab_updates": "Updates",
   "platform_tabs": "Settings sections",
+  "platform_tab_general": "General",
   "platform_tab_entry": "Player entry",
   "platform_tab_notices": "Notifications and retention",
   "platform_tab_access": "Access and security",
