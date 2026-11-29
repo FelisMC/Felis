@@ -181,7 +181,7 @@ func (a *API) beginStep(ctx context.Context, s *Schedule) error {
 		if !running && !info.hibernated() {
 			return a.alreadyThere(ctx, s, pos, "the server was already stopped")
 		}
-		if step.Type != StepRestart && a.lastStep(s) {
+		if step.Type != StepRestart && lastStep(s) {
 			if err := a.takeDown(ctx, s.Server, step.Type); err != nil {
 				return a.failRun(ctx, s, pos, "could not stop the server: "+err.Error())
 			}
@@ -232,7 +232,7 @@ func (a *API) beginStep(ctx context.Context, s *Schedule) error {
 	return a.failRun(ctx, s, pos, "unknown step "+step.Type)
 }
 
-func (a *API) lastStep(s *Schedule) bool { return s.RunStep == len(s.Steps)-1 }
+func lastStep(s *Schedule) bool { return s.RunStep == len(s.Steps)-1 }
 
 // alreadyThere ends a one-step run as skipped and moves a longer run past a step whose goal already holds.
 func (a *API) alreadyThere(ctx context.Context, s *Schedule, pos RunPos, why string) error {
@@ -278,7 +278,7 @@ func (a *API) moveRun(ctx context.Context, s *Schedule, from, to RunPos, result,
 
 // stepDone ends the run after its last step or begins the next one.
 func (a *API) stepDone(ctx context.Context, s *Schedule, pos RunPos, detail string) error {
-	if a.lastStep(s) {
+	if lastStep(s) {
 		return a.endRun(ctx, s, pos, ScheduleOK, detail)
 	}
 	next := RunPos{s.RunStep + 1, phaseClaimed}
@@ -450,7 +450,7 @@ func (a *API) advanceStarting(ctx context.Context, s *Schedule, pos RunPos, wait
 		if s.LastResult == ScheduleFailed {
 			return a.endRun(ctx, s, pos, ScheduleFailed, s.LastDetail+"; the server was started again")
 		}
-		if a.lastStep(s) {
+		if lastStep(s) {
 			return a.endRun(ctx, s, pos, ScheduleOK, "")
 		}
 		to := RunPos{s.RunStep, phaseSettling}

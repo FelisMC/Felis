@@ -1,0 +1,348 @@
+package api
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+)
+
+// StartMigration checks liveness on the INSERT's fresh snapshot after superseding, so a racing redeem's retirement is visible.
+func (p *PGRepo) StartMigration(ctx context.Context, id, sourceUserID string, now time.Time) error {
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after commit
+
+	if _, err := tx.ExecContext(ctx,
+		`SELECT pg_advisory_xact_lock(hashtext('account-migration:' || $1))`, sourceUserID); err != nil {
+		return fmt.Errorf("lock migration source: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM account_migrations WHERE source_user_id = $1 AND state <> 'redeemed'`,
+		sourceUserID); err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx,
+		`INSERT INTO account_migrations (id, source_user_id, state, created_at, updated_at)
+		 SELECT $1, $2, 'initiated', $3, $3
+		 WHERE EXISTS (SELECT 1 FROM users WHERE id = $2 AND deleted_at IS NULL)`,
+		id, sourceUserID, now)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return tx.Commit()
+}
+
+func (p *PGRepo) MigrationForSource(ctx context.Context, sourceUserID string) (*MigrationView, error) {
+	const q = `SELECT id, source_user_id, COALESCE(target_user_id, ''), state,
+		COALESCE(confirm_factor, ''), COALESCE(confirm_session, ''), confirmed_at,
+		code_expires_at, created_at
+		FROM account_migrations
+		WHERE source_user_id = $1 AND state <> 'redeemed'`
+	var v MigrationView
+	switch err := p.db.QueryRowContext(ctx, q, sourceUserID).Scan(
+		&v.ID, &v.SourceUserID, &v.TargetUserID, &v.State,
+		&v.ConfirmFactor, &v.ConfirmSession, &v.ConfirmedAt, &v.CodeExpiresAt, &v.CreatedAt); {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil, ErrNotFound
+	case err != nil:
+		return nil, err
+	}
+	return &v, nil
+}
+
+// ConfirmMigration clears expired codes and accepts only states where this session must repeat fresh proof.
+func (p *PGRepo) ConfirmMigration(ctx context.Context, sourceUserID, factor, session string, now time.Time) error {
+	res, err := p.db.ExecContext(ctx,
+		`UPDATE account_migrations
+		 SET state = 'confirmed', confirm_factor = $2, confirmed_at = $3, confirm_session = $4,
+		     target_user_id = NULL, code_hash = NULL, code_expires_at = NULL
+		 WHERE source_user_id = $1 AND (
+		   state = 'initiated'
+		   OR (state = 'confirmed' AND (confirm_session IS DISTINCT FROM $4 OR confirmed_at <= $5))
+		   OR (state = 'code_issued' AND code_expires_at <= $3))`,
+		sourceUserID, factor, now, session, now.Add(-migrateConfirmWindow))
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrConflict
+	}
+	return nil
+}
+
+// IssueMigrationCode requires fresh same-session proof; the caller validates the target and the foreign key is a final backstop.
+func (p *PGRepo) IssueMigrationCode(ctx context.Context, sourceUserID, targetUserID, session, codeHash string, now, expiresAt time.Time) error {
+	res, err := p.db.ExecContext(ctx,
+		`UPDATE account_migrations
+		 SET state = 'code_issued', target_user_id = $2, code_hash = $3, code_expires_at = $4
+		 WHERE source_user_id = $1 AND state = 'confirmed'
+		   AND confirm_session = $5 AND confirmed_at > $6`,
+		sourceUserID, targetUserID, codeHash, expiresAt, session, now.Add(-migrateConfirmWindow))
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrConflict
+	}
+	return nil
+}
+
+func (p *PGRepo) RedeemMigration(ctx context.Context, targetUserID, codeHash string, now time.Time) (string, []string, error) {
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", nil, err
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after commit
+
+	// Lock only the pending migration bound to this target so intercepted codes cannot redeem for another account.
+	var migID, sourceUserID string
+	switch err := tx.QueryRowContext(ctx,
+		`SELECT id, source_user_id FROM account_migrations
+		 WHERE code_hash = $1 AND target_user_id = $2 AND state = 'code_issued'
+		   AND code_expires_at > $3
+		 FOR UPDATE`,
+		codeHash, targetUserID, now).Scan(&migID, &sourceUserID); {
+	case errors.Is(err, sql.ErrNoRows):
+		return "", nil, ErrLinkCodeInvalid
+	case err != nil:
+		return "", nil, err
+	}
+
+	// Lock both claim lanes in account-ID order to prevent crossing migrations from deadlocking and quota checks from racing claims.
+	lanes := []string{sourceUserID, targetUserID}
+	if lanes[1] < lanes[0] {
+		lanes[0], lanes[1] = lanes[1], lanes[0]
+	}
+	for _, id := range lanes {
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, id); err != nil {
+			return "", nil, err
+		}
+	}
+
+	// Quota failure rolls back without consuming the code; an empty source may retire even when the target is already over quota.
+	var n, cpu, mem, stor int64
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*), COALESCE(SUM(cached_cpu_milli), 0), COALESCE(SUM(cached_memory_mb), 0), COALESCE(SUM(cached_storage_mb), 0)
+		 FROM servers WHERE owner_id = $1 AND deleted_at IS NULL`,
+		sourceUserID).Scan(&n, &cpu, &mem, &stor); err != nil {
+		return "", nil, err
+	}
+	if n > 0 {
+		caps, err := readQuota(ctx, tx, targetUserID)
+		if err != nil {
+			return "", nil, err
+		}
+		maxServers, maxCPU, maxMem, maxStor := caps.MaxServers, caps.MaxCPU, caps.MaxMem, caps.MaxStor
+		var count, cpuSum, memSum, storSum int64
+		if err := tx.QueryRowContext(ctx,
+			`SELECT COUNT(*), COALESCE(SUM(cached_cpu_milli), 0), COALESCE(SUM(cached_memory_mb), 0), COALESCE(SUM(cached_storage_mb), 0)
+			 FROM servers WHERE owner_id = $1 AND deleted_at IS NULL`,
+			targetUserID).Scan(&count, &cpuSum, &memSum, &storSum); err != nil {
+			return "", nil, err
+		}
+		if !quotaAllows(maxServers, maxCPU, maxMem, maxStor, count, cpuSum, memSum, storSum,
+			n, ResourceSpec{CPUMilli: int(cpu), MemoryMB: int(mem), StorageMB: int(stor)}) {
+			return "", nil, ErrQuotaExceeded
+		}
+	}
+
+	rows, err := tx.QueryContext(ctx,
+		`UPDATE servers SET owner_id = $2, claimed_at = $3
+		 WHERE owner_id = $1 AND deleted_at IS NULL
+		 RETURNING name`,
+		sourceUserID, targetUserID, now)
+	if err != nil {
+		return "", nil, err
+	}
+	var moved []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			rows.Close()
+			return "", nil, err
+		}
+		moved = append(moved, name)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return "", nil, err
+	}
+	rows.Close()
+
+	for _, name := range moved {
+		if err := disableServerSchedulesTx(ctx, tx, name); err != nil {
+			return "", nil, err
+		}
+	}
+
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE sessions SET revoked_at = $2 WHERE user_id = $1 AND revoked_at IS NULL`,
+		sourceUserID, now); err != nil {
+		return "", nil, err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE users SET disabled = true, deleted_at = $2 WHERE id = $1 AND deleted_at IS NULL`,
+		sourceUserID, now); err != nil {
+		return "", nil, err
+	}
+
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE account_migrations SET state = 'redeemed', redeemed_at = $2 WHERE id = $1`,
+		migID, now); err != nil {
+		return "", nil, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return "", nil, err
+	}
+	return sourceUserID, moved, nil
+}
+
+func (p *PGRepo) CreateOpLoginRequest(ctx context.Context, req NewOpLoginRequest) error {
+	_, err := p.db.ExecContext(ctx,
+		`INSERT INTO op_login_requests (id, user_id, email, expires_at, client_ip, user_agent)
+		 VALUES ($1, $2, $3, $4, $5, $6)`,
+		req.ID, req.UserID, req.Email, req.ExpiresAt, req.ClientIP, req.UserAgent)
+	return err
+}
+
+func (p *PGRepo) OpLoginRequestByID(ctx context.Context, id string) (*OpLoginRequest, error) {
+	const q = `SELECT r.id, r.user_id, u.username, r.email, r.expires_at, r.created_at,
+		       r.consumed_at, r.approved_at, r.client_ip, r.user_agent
+		FROM op_login_requests r JOIN users u ON u.id = r.user_id WHERE r.id = $1`
+	var (
+		r          OpLoginRequest
+		consumedAt sql.NullTime
+		approvedAt sql.NullTime
+	)
+	switch err := p.db.QueryRowContext(ctx, q, id).Scan(
+		&r.ID, &r.UserID, &r.Username, &r.Email, &r.ExpiresAt, &r.CreatedAt,
+		&consumedAt, &approvedAt, &r.ClientIP, &r.UserAgent); {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil, ErrNotFound
+	case err != nil:
+		return nil, err
+	}
+	r.Consumed = consumedAt.Valid
+	if approvedAt.Valid {
+		r.Status = "approved"
+	} else {
+		r.Status = "pending"
+	}
+	return &r, nil
+}
+
+func (p *PGRepo) ListPendingOpLogins(ctx context.Context, now time.Time) ([]OpLoginRequest, error) {
+	const q = `SELECT r.id, r.user_id, u.username, r.email, r.expires_at, r.created_at,
+		       r.client_ip, r.user_agent
+		FROM op_login_requests r JOIN users u ON u.id = r.user_id
+		WHERE r.consumed_at IS NULL AND r.approved_at IS NULL AND r.expires_at > $1
+		ORDER BY r.created_at`
+	rows, err := p.db.QueryContext(ctx, q, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []OpLoginRequest
+	for rows.Next() {
+		var r OpLoginRequest
+		if err := rows.Scan(&r.ID, &r.UserID, &r.Username, &r.Email, &r.ExpiresAt, &r.CreatedAt,
+			&r.ClientIP, &r.UserAgent); err != nil {
+			return nil, err
+		}
+		r.Status = "pending"
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (p *PGRepo) ApproveOpLogin(ctx context.Context, id, approverUserID string, now time.Time) error {
+	res, err := p.db.ExecContext(ctx,
+		`UPDATE op_login_requests SET approved_at = $3, approved_by = $2
+		 WHERE id = $1 AND consumed_at IS NULL AND approved_at IS NULL AND expires_at > $3`,
+		id, approverUserID, now)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (p *PGRepo) ConsumeOpLoginRequest(ctx context.Context, id string, now time.Time) error {
+	res, err := p.db.ExecContext(ctx,
+		`UPDATE op_login_requests SET consumed_at = $2
+		 WHERE id = $1 AND approved_at IS NOT NULL AND consumed_at IS NULL AND expires_at > $2`,
+		id, now)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (p *PGRepo) RedeemSetupToken(ctx context.Context, tokenHash string, now time.Time, s NewSession) (string, error) {
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after commit
+
+	var userID string
+	switch err := tx.QueryRowContext(ctx,
+		`UPDATE setup_tokens SET consumed_at = $2
+		 WHERE token_hash = $1 AND consumed_at IS NULL AND expires_at > $2
+		 RETURNING user_id`,
+		tokenHash, now).Scan(&userID); {
+	case errors.Is(err, sql.ErrNoRows):
+		return "", ErrNotFound
+	case err != nil:
+		return "", err
+	}
+	s.UserID = userID
+	if err := insertSession(ctx, tx, s); err != nil {
+		return "", err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", err
+	}
+	return userID, nil
+}
+
+// CreateSetupToken stores only the hash; initial setup uses CompleteOwnerSetup to create owner, auth setting and token atomically.
+func (p *PGRepo) CreateSetupToken(ctx context.Context, tokenHash, userID string, expiresAt time.Time) error {
+	_, err := p.db.ExecContext(ctx,
+		`INSERT INTO setup_tokens (token_hash, user_id, expires_at) VALUES ($1, $2, $3)`,
+		tokenHash, userID, expiresAt)
+	return err
+}

@@ -50,129 +50,31 @@ import { api, humanizeError } from "@/lib/api";
 import { RefreshContext, useAsync, useConfig, usePageRefresh, usePolling } from "@/lib/hooks";
 import { isDisabledLobbyServer } from "@/lib/capabilities";
 import { useCapabilities } from "@/lib/features";
-import { canOperateRole, isReadonlyRole, type EffectiveAccessRole } from "@/lib/ownership";
+import { canOperateRole, isReadonlyRole } from "@/lib/ownership";
 import { useTier } from "@/lib/tier";
 import { joinAddress, type RuntimeConfig } from "@/lib/config";
-import { ServerPhase } from "@/lib/domain";
 import { matchScore } from "@/lib/fuzzy";
-import type { AccessRole, AutostartPolicy, DesiredState, FleetServer, Phase, MyServerView, RetireState } from "@/lib/types";
+import type { FleetServer, Phase, MyServerView } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { cpuUsage, memoryUsage } from "@/lib/resourceUsage";
+import {
+  compareBy,
+  isLive,
+  labelOrder,
+  PAGE_SIZE_KEY,
+  PAGE_SIZES,
+  PHASES,
+  policyLabelKey,
+  rowAccessRole,
+  savedPageSize,
+  selectable,
+  SORT_KEYS,
+  SORT_LABEL,
+  type SortKey,
+  type UnifiedServer,
+} from "./servers.utils";
 
 const REFRESH_MS = 10_000;
-
-const PHASES: Phase[] = [
-  ServerPhase.Running,
-  ServerPhase.Starting,
-  ServerPhase.Stopping,
-  ServerPhase.Failed,
-  ServerPhase.Hibernating,
-  ServerPhase.Hibernated,
-  ServerPhase.Stopped,
-  ServerPhase.Unknown,
-];
-
-const POLICY_KEY: Record<AutostartPolicy, string> = {
-  ownerOnly: "policy_owneronly",
-  public: "policy_public",
-  allowlist: "policy_allowlist",
-};
-
-function isLive(phase: Phase): boolean {
-  return phase === ServerPhase.Running || phase === ServerPhase.Starting || phase === ServerPhase.Stopping;
-}
-
-function policyLabelKey(policy: AutostartPolicy, teamMode: boolean): string {
-  if (policy === "ownerOnly" && teamMode) return "policy_manual";
-  return POLICY_KEY[policy];
-}
-
-const PAGE_SIZES = [10, 20, 50, 100];
-const PAGE_SIZE_KEY = "felis-servers-page-size";
-
-function savedPageSize(): number {
-  try {
-    const saved = Number(window.localStorage.getItem(PAGE_SIZE_KEY));
-    return PAGE_SIZES.find((size) => size === saved) ?? PAGE_SIZES[0];
-  } catch {
-    return PAGE_SIZES[0];
-  }
-}
-
-type SortKey = "name" | "status" | "players";
-
-const SORT_KEYS: SortKey[] = ["name", "status", "players"];
-
-const SORT_LABEL: Record<SortKey, string> = {
-  name: "fleet_sort_name",
-  status: "fleet_sort_status",
-  players: "fleet_sort_players",
-};
-
-const labelOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
-
-function byName(a: UnifiedServer, b: UnifiedServer): number {
-  return (
-    labelOrder.compare(a.displayName || a.name, b.displayName || b.name) ||
-    (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
-  );
-}
-
-// Use name as a stable tiebreaker between periodic list refreshes.
-function compareBy(key: SortKey): (a: UnifiedServer, b: UnifiedServer) => number {
-  switch (key) {
-    case "status":
-      return (a, b) => PHASES.indexOf(shownPhase(a)) - PHASES.indexOf(shownPhase(b)) || byName(a, b);
-    case "players":
-      return (a, b) => b.playersOnline - a.playersOnline || byName(a, b);
-    default:
-      return byName;
-  }
-}
-
-interface UnifiedServer {
-  diskFull?: boolean;
-  cpu?: string;
-  memory?: string;
-  cpuMilli?: number;
-  memoryBytes?: number;
-  nodeName?: string;
-  name: string;
-  subdomain: string;
-  /** The owner-chosen label; the list leads with it and keeps the name beside. */
-  displayName?: string;
-  phase: Phase;
-  ready: boolean;
-  desiredState?: DesiredState;
-  autostartPolicy?: AutostartPolicy;
-  playersOnline: number;
-  playersMax: number;
-  playerCountUnknown?: boolean;
-  autoRestarts?: number;
-  startGaveUp?: boolean;
-  owner?: string;
-  endpointAddress?: string | null;
-  claimable?: boolean;
-  owned?: boolean;
-  /** The fleet's owner lookup failed, so an absent owner proves nothing. */
-  ownerUnknown?: boolean;
-  system?: boolean;
-  /** A pending retirement (owner and admin views): the row offers no start. */
-  retiring?: RetireState;
-  /** Owner and admin views only. */
-  tags?: string[];
-  protected?: boolean;
-  accessRole?: AccessRole;
-}
-
-function rowAccessRole(s: UnifiedServer, isAdmin: boolean): EffectiveAccessRole {
-  return s.accessRole ?? (isAdmin ? "admin" : s.owned ? "owner" : "none");
-}
-
-// Platform services have their own controls; everything else requires operator or higher access.
-function selectable(s: UnifiedServer, isAdmin: boolean): boolean {
-  return !s.system && canOperateRole(rowAccessRole(s, isAdmin));
-}
 
 interface RowSelection {
   checked: boolean;

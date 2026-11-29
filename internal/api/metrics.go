@@ -30,6 +30,6 @@ func RegisterStorePool(db *sql.DB) error {
 }
 
 // handleMetrics is internal-only and tokenless for Prometheus scrapes.
-func (a *API) handleMetrics(w http.ResponseWriter, r *http.Request) {
+func handleMetrics(w http.ResponseWriter, r *http.Request) {
 	apiMetricsHandler.ServeHTTP(w, r)
 }

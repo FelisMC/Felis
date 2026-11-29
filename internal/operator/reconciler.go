@@ -304,16 +304,10 @@ func (r *Reconciler) reconcileRunning(ctx context.Context, server *v1alpha1.Mine
 	}
 
 	if r.Nodes != nil {
-		node := server.Spec.NodeName
 		if pod != nil {
 			server.Status.NodeName = pod.Spec.NodeName
-			if node == "" {
-				node = pod.Spec.NodeName
-			}
 		}
-		if node == "" {
-			node = r.ControllerNode
-		}
+		node := resolveExecutionNode(server, pod, r.ControllerNode)
 		if node != "" && !r.floats(server) {
 			var n corev1.Node
 			err := r.Nodes.Get(ctx, types.NamespacedName{Name: node}, &n)
@@ -453,8 +447,7 @@ func (r *Reconciler) reconcileRunning(ctx context.Context, server *v1alpha1.Mine
 				if now := r.now(); !arriving(server, now) {
 					server.Status.EmptySince = &now
 				}
-			} else if r.now().Time.Sub(server.Status.EmptySince.Time).Seconds() >=
-				float64(server.Spec.Idle.EmptySecondsBeforeStop) {
+			} else if idleDeadlineReached(server.Status.EmptySince, r.now().Time, server.Spec.Idle.EmptySecondsBeforeStop) {
 				if liveBackupFreezing(server, r.now().Time) {
 					// Preserve EmptySince while live backup delays stopping so shutdown follows thaw.
 					return ctrl.Result{RequeueAfter: liveBackupPoll}, nil
@@ -479,17 +472,38 @@ func (r *Reconciler) reconcileRunning(ctx context.Context, server *v1alpha1.Mine
 	if err := r.patchStatus(ctx, server); err != nil {
 		return ctrl.Result{}, err
 	}
-	// Player joins do not modify the CRD; requeue at idle expiry or poll while players are online.
-	if server.Spec.Rcon.Enabled && idleStopApplies(server) {
-		if server.Status.EmptySince != nil {
-			deadline := server.Status.EmptySince.Time.Add(time.Duration(server.Spec.Idle.EmptySecondsBeforeStop) * time.Second)
-			if wait := deadline.Sub(r.now().Time); wait > 0 {
-				return ctrl.Result{RequeueAfter: wait}, nil
-			}
-		}
-		return ctrl.Result{RequeueAfter: requeueIdleProbe}, nil
+	return ctrl.Result{RequeueAfter: nextRunningRequeue(server, r.now().Time)}, nil
+}
+
+func resolveExecutionNode(server *v1alpha1.MinecraftServer, pod *corev1.Pod, controllerNode string) string {
+	if server.Spec.NodeName != "" {
+		return server.Spec.NodeName
 	}
-	return ctrl.Result{RequeueAfter: requeueRunningProbe}, nil
+	if pod != nil && pod.Spec.NodeName != "" {
+		return pod.Spec.NodeName
+	}
+	return controllerNode
+}
+
+func idleDeadlineReached(emptySince *metav1.Time, now time.Time, thresholdSec int32) bool {
+	if emptySince == nil {
+		return false
+	}
+	return now.Sub(emptySince.Time).Seconds() >= float64(thresholdSec)
+}
+
+// Player joins do not modify the CRD; requeue at idle expiry or poll while players are online.
+func nextRunningRequeue(server *v1alpha1.MinecraftServer, now time.Time) time.Duration {
+	if !server.Spec.Rcon.Enabled || !idleStopApplies(server) {
+		return requeueRunningProbe
+	}
+	if server.Status.EmptySince != nil {
+		deadline := server.Status.EmptySince.Time.Add(time.Duration(server.Spec.Idle.EmptySecondsBeforeStop) * time.Second)
+		if wait := deadline.Sub(now); wait > 0 {
+			return wait
+		}
+	}
+	return requeueIdleProbe
 }
 
 // System servers cannot idle-stop because shutting down the login gate would prevent player ingress.

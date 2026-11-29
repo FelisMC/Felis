@@ -910,27 +910,51 @@ func (a *API) handlePatchServer(w http.ResponseWriter, r *http.Request) {
 	a.patchServer(w, r, rec, body)
 }
 
+func validateSystemServerPatch(name string, body patchServerRequest) error {
+	if !naming.IsSystemServer(name) {
+		return nil
+	}
+	if (body.AutostartPolicy != nil && *body.AutostartPolicy != string(v1alpha1.AutostartPublic)) ||
+		(body.IdleStopSeconds != nil && *body.IdleStopSeconds != 0) || body.IdleAction != nil {
+		return newError(http.StatusBadRequest, "bad_request", "system services must remain public and exempt from idle stop")
+	}
+	if body.setsRecovery() {
+		return newError(http.StatusBadRequest, "bad_request", "system services always restart and resume, and their problems go to the platform watchdog")
+	}
+	return nil
+}
+
+func isEmptyServerPatch(body patchServerRequest) bool {
+	return body.DisplayName == nil && body.AutostartPolicy == nil && body.Image == nil &&
+		body.Memory == nil && body.Resources == nil && body.Storage == nil &&
+		body.IdleStopSeconds == nil && body.IdleAction == nil && body.Software == nil &&
+		!body.setsRecovery() && body.JavaFlags == nil && body.Args == nil &&
+		body.Env == nil && body.StopCommands == nil && body.ExtraPorts == nil
+}
+
+func validateStoragePatch(raw string, disk *ServerDiskUsage) (string, error) {
+	q, err := parsePositiveQuantity(raw, "storage")
+	if err != nil {
+		return "", err
+	}
+	if disk != nil && disk.UsedBytes >= q.Value() {
+		return "", newError(http.StatusConflict, "storage_below_usage",
+			"the world already uses %d bytes, so its storage must stay above that", disk.UsedBytes)
+	}
+	return q.String(), nil
+}
+
 func (a *API) patchServer(w http.ResponseWriter, r *http.Request, rec *ServerRecord, body patchServerRequest) {
 	name := rec.Name
 	if name == naming.SystemLoginServer && body.setsLoginExecutable() && !principalFromContext(r.Context()).IsOwner() {
 		writeError(w, r, errForbidden)
 		return
 	}
-	if naming.IsSystemServer(name) &&
-		((body.AutostartPolicy != nil && *body.AutostartPolicy != string(v1alpha1.AutostartPublic)) ||
-			(body.IdleStopSeconds != nil && *body.IdleStopSeconds != 0) || body.IdleAction != nil) {
-		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "system services must remain public and exempt from idle stop"))
+	if err := validateSystemServerPatch(name, body); err != nil {
+		writeError(w, r, err)
 		return
 	}
-	if naming.IsSystemServer(name) && body.setsRecovery() {
-		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "system services always restart and resume, and their problems go to the platform watchdog"))
-		return
-	}
-
-	if body.DisplayName == nil && body.AutostartPolicy == nil && body.Image == nil &&
-		body.Memory == nil && body.Resources == nil && body.Storage == nil && body.IdleStopSeconds == nil && body.IdleAction == nil &&
-		body.Software == nil && !body.setsRecovery() &&
-		body.JavaFlags == nil && body.Args == nil && body.Env == nil && body.StopCommands == nil && body.ExtraPorts == nil {
+	if isEmptyServerPatch(body) {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_request",
 			"patch must set at least one field"))
 		return
@@ -1119,8 +1143,7 @@ func (a *API) patchServer(w http.ResponseWriter, r *http.Request, rec *ServerRec
 	}
 
 	if body.Storage != nil {
-		q, err := parsePositiveQuantity(*body.Storage, "storage")
-		if err != nil {
+		if _, err := parsePositiveQuantity(*body.Storage, "storage"); err != nil {
 			writeError(w, r, err)
 			return
 		}
@@ -1129,12 +1152,11 @@ func (a *API) patchServer(w http.ResponseWriter, r *http.Request, rec *ServerRec
 			a.writeLookupError(w, r, err)
 			return
 		}
-		if info.Disk != nil && info.Disk.UsedBytes >= q.Value() {
-			writeError(w, r, newError(http.StatusConflict, "storage_below_usage",
-				"the world already uses %d bytes, so its storage must stay above that", info.Disk.UsedBytes))
+		size, err := validateStoragePatch(*body.Storage, info.Disk)
+		if err != nil {
+			writeError(w, r, err)
 			return
 		}
-		size := q.String()
 		patch.StorageSize = &size
 		changed = append(changed, "storage")
 	}

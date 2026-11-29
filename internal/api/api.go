@@ -277,9 +277,9 @@ func (a *API) internalAPIRoutes() []apiRoute {
 	build := []Caller{CallerBuild}
 	ops := []Caller{CallerOps}
 	return []apiRoute{
-		{Method: "GET", Pattern: "/healthz", Public: true, h: a.handleHealthz},
+		{Method: "GET", Pattern: "/healthz", Public: true, h: handleHealthz},
 		{Method: "GET", Pattern: "/readyz", Public: true, h: a.handleReadyz},
-		{Method: "GET", Pattern: "/metrics", Public: true, h: a.handleMetrics},
+		{Method: "GET", Pattern: "/metrics", Public: true, h: handleMetrics},
 
 		{Method: "GET", Pattern: "/api/v1/servers", Callers: proxy, h: a.handleListServers},
 		{Method: "GET", Pattern: "/api/v1/internal/submissions/{id}/context", Callers: build, h: a.handleInternalSubmissionContext},
@@ -317,7 +317,7 @@ func (a *API) internalAPIRoutes() []apiRoute {
 
 func (a *API) externalAPIRoutes() []apiRoute {
 	return []apiRoute{
-		{Method: "GET", Pattern: "/healthz", Public: true, h: a.handleHealthz},
+		{Method: "GET", Pattern: "/healthz", Public: true, h: handleHealthz},
 
 		{Method: "POST", Pattern: "/api/v1/auth/logout", Public: true, h: a.handleLogout},
 		{Method: "POST", Pattern: "/api/v1/auth/options", Public: true, AuthDoor: true, h: a.handleAuthOptions},

@@ -11,7 +11,7 @@ import (
 	"felis.lolicon.best/internal/naming"
 )
 
-func (a *API) handleHealthz(w http.ResponseWriter, r *http.Request) {
+func handleHealthz(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
