@@ -18,9 +18,17 @@ Card.displayName = "Card";
 
 export const CardHeader = React.forwardRef<
   HTMLDivElement,
-  React.HTMLAttributes<HTMLDivElement>
->(({ className, ...props }, ref) => (
-  <div ref={ref} className={cn("flex flex-col gap-1 border-b border-border/60 px-3.5 py-2.5 last:border-b-0", className)} {...props} />
+  React.HTMLAttributes<HTMLDivElement> & { layout?: "stack" | "row" }
+>(({ className, layout = "stack", ...props }, ref) => (
+  <div
+    ref={ref}
+    className={cn(
+      "flex border-b border-border/60 px-3.5 py-2.5 last:border-b-0",
+      layout === "row" ? "flex-row flex-wrap items-center justify-between gap-3" : "flex-col gap-1",
+      className,
+    )}
+    {...props}
+  />
 ));
 CardHeader.displayName = "CardHeader";
 

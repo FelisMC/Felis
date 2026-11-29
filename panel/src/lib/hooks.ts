@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { loadConfig, type RuntimeConfig } from "./config";
+import { humanizeError } from "./errorMessages";
 
 /** useConfig resolves the runtime config (apiBase + rootDomain) once on mount.
  *  Returns null until loaded; loadConfig itself never rejects (it falls back). */
@@ -180,4 +181,60 @@ export function useRefreshSignal(reload: () => void, dirty = false): void {
     seen.current = signal;
     reload();
   }, [signal, reload]);
+}
+
+export interface ActionMessage {
+  kind: "success" | "error";
+  text: string;
+}
+
+export function useAsyncAction(options?: { ignoreError?: (error: unknown) => boolean }) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<ActionMessage | null>(null);
+  const ignoreRef = useRef(options?.ignoreError);
+  ignoreRef.current = options?.ignoreError;
+
+  const clear = useCallback(() => setMessage(null), []);
+
+  const run = useCallback(async <T,>(fn: () => Promise<T>, successText?: string): Promise<T | undefined> => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const result = await fn();
+      if (successText) setMessage({ kind: "success", text: successText });
+      return result;
+    } catch (error) {
+      if (!ignoreRef.current?.(error)) {
+        setMessage({ kind: "error", text: humanizeError(error) });
+      }
+      return undefined;
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  return { run, busy, message, setMessage, clear };
+}
+
+export function useClipboard(timeoutMs = 1500) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (timer.current !== null) window.clearTimeout(timer.current);
+  }, []);
+
+  const copy = useCallback(async (text: string): Promise<boolean> => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      if (timer.current !== null) window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(() => setCopied(false), timeoutMs);
+      return true;
+    } catch {
+      return false;
+    }
+  }, [timeoutMs]);
+
+  return { copied, copy };
 }
