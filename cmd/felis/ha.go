@@ -489,6 +489,27 @@ func (m *haMigration) waitJobGone(ctx context.Context, job *batchv1.Job) error {
 
 const haMigratedLabel = "felis.lolicon.best/ha-copy"
 
+func haCopyContainer(image string) corev1.Container {
+	sec := &corev1.SecurityContext{
+		AllowPrivilegeEscalation: boolPtr(false),
+		ReadOnlyRootFilesystem:   boolPtr(true),
+		Capabilities: &corev1.Capabilities{
+			Drop: []corev1.Capability{"ALL"},
+			Add:  []corev1.Capability{"CHOWN", "DAC_OVERRIDE", "FOWNER"},
+		},
+	}
+	return corev1.Container{
+		Name:            "copy",
+		Image:           image,
+		Command:         []string{"/usr/local/bin/felis", "ha", "copy-volume", "-from", "/source", "-to", "/target"},
+		SecurityContext: sec,
+		VolumeMounts: []corev1.VolumeMount{
+			{Name: "source", MountPath: "/source", ReadOnly: true},
+			{Name: "target", MountPath: "/target"},
+		},
+	}
+}
+
 // Pin volume-copy Jobs to the source node and mount the source read-only.
 func haCopyJob(v haVolume, node, image string) *batchv1.Job {
 	source := corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: v.From, ReadOnly: true}}
@@ -497,33 +518,29 @@ func haCopyJob(v haVolume, node, image string) *batchv1.Job {
 		source = corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: v.HostPath, Type: &dir}}
 	}
 	backoff, root := int32(0), int64(0)
+	labels := map[string]string{haMigratedLabel: "true"}
+	podSpec := corev1.PodSpec{
+		RestartPolicy:                corev1.RestartPolicyNever,
+		NodeSelector:                 map[string]string{"kubernetes.io/hostname": node},
+		AutomountServiceAccountToken: boolPtr(false),
+		SecurityContext: &corev1.PodSecurityContext{
+			RunAsUser:      &root,
+			RunAsGroup:     &root,
+			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+		},
+		Containers: []corev1.Container{haCopyContainer(image)},
+		Volumes: []corev1.Volume{
+			{Name: "source", VolumeSource: source},
+			{Name: "target", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: v.To}}},
+		},
+	}
 	return &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{Name: "ha-copy-" + v.To, Namespace: v.Namespace, Labels: map[string]string{haMigratedLabel: "true"}},
+		ObjectMeta: metav1.ObjectMeta{Name: "ha-copy-" + v.To, Namespace: v.Namespace, Labels: labels},
 		Spec: batchv1.JobSpec{
 			BackoffLimit: &backoff,
 			Template: corev1.PodTemplateSpec{
-				ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{haMigratedLabel: "true"}},
-				Spec: corev1.PodSpec{
-					RestartPolicy:                corev1.RestartPolicyNever,
-					NodeSelector:                 map[string]string{"kubernetes.io/hostname": node},
-					AutomountServiceAccountToken: boolPtr(false),
-					SecurityContext:              &corev1.PodSecurityContext{RunAsUser: &root, RunAsGroup: &root, SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}},
-					Containers: []corev1.Container{{
-						Name:    "copy",
-						Image:   image,
-						Command: []string{"/usr/local/bin/felis", "ha", "copy-volume", "-from", "/source", "-to", "/target"},
-						SecurityContext: &corev1.SecurityContext{
-							AllowPrivilegeEscalation: boolPtr(false),
-							ReadOnlyRootFilesystem:   boolPtr(true),
-							Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}, Add: []corev1.Capability{"CHOWN", "DAC_OVERRIDE", "FOWNER"}},
-						},
-						VolumeMounts: []corev1.VolumeMount{{Name: "source", MountPath: "/source", ReadOnly: true}, {Name: "target", MountPath: "/target"}},
-					}},
-					Volumes: []corev1.Volume{
-						{Name: "source", VolumeSource: source},
-						{Name: "target", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: v.To}}},
-					},
-				},
+				ObjectMeta: metav1.ObjectMeta{Labels: labels},
+				Spec:       podSpec,
 			},
 		},
 	}

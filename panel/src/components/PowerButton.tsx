@@ -45,6 +45,22 @@ interface Props {
   className?: string;
 }
 
+const IN_PROGRESS_LABEL_KEY: Record<"wake" | "stop" | "restart", string> = {
+  wake: "waking",
+  stop: "stopping",
+  restart: "restarting",
+};
+
+function resolveConfirmLabelKey(isBusy: boolean, confirming: "stop" | "restart"): string {
+  if (isBusy) return IN_PROGRESS_LABEL_KEY[confirming];
+  return confirming;
+}
+
+function resolveConfirmIcon(isBusy: boolean, confirming: "stop" | "restart", spinner: React.ReactNode): React.ReactNode {
+  if (isBusy) return spinner;
+  return confirming === "restart" ? <RotateCcw /> : <Square />;
+}
+
 function isSubmittedCaughtUp(opts: {
   submitted: "wake" | "stop" | "restart" | null;
   diskFull: boolean;
@@ -196,7 +212,7 @@ export function PowerButton({
   };
   // inProgress is a server on its way somewhere with nothing to press meanwhile.
   const inProgress = (kind: "wake" | "stop" | "restart") => {
-    const label = kind === "wake" ? t("waking") : kind === "restart" ? t("restarting") : t("stopping");
+    const label = t(IN_PROGRESS_LABEL_KEY[kind]);
     if (quiet) {
       return (
         <div className={quietSlot}>
@@ -294,9 +310,14 @@ export function PowerButton({
         <Button size={size} variant="outline" onClick={() => setConfirming(null)} disabled={busy !== null}>
           {t("common:cancel")}
         </Button>
-        <Button size={size} variant="destructive" onClick={() => void run(confirming)} disabled={busy !== null || (diskFull && confirming === "restart")}>
-          {busy === confirming ? spinner : confirming === "restart" ? <RotateCcw /> : <Square />}
-          {busy === confirming ? t(confirming === "restart" ? "restarting" : "stopping") : t(confirming)}
+        <Button
+          size={size}
+          variant="destructive"
+          onClick={() => void run(confirming)}
+          disabled={busy !== null || (diskFull && confirming === "restart")}
+        >
+          {resolveConfirmIcon(busy === confirming, confirming, spinner)}
+          {t(resolveConfirmLabelKey(busy === confirming, confirming))}
         </Button>
       </div>
     );

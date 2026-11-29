@@ -382,14 +382,54 @@ func (r *Reconciler) createHibernateJob(ctx context.Context, server *v1alpha1.Mi
 	return job.Name, nil
 }
 
+func hibernateContainer(image, action, containerID string, expect int64) corev1.Container {
+	root, no := int64(0), false
+	// Root writes the host's cgroup files; SYS_PTRACE and SYS_NICE let it advise the game's memory back in.
+	sec := &corev1.SecurityContext{
+		RunAsUser:                &root,
+		RunAsNonRoot:             &no,
+		AllowPrivilegeEscalation: &no,
+		ReadOnlyRootFilesystem:   ptrBool(true),
+		Capabilities: &corev1.Capabilities{
+			Drop: []corev1.Capability{"ALL"},
+			Add:  []corev1.Capability{"SYS_PTRACE", "SYS_NICE"},
+		},
+	}
+	res := corev1.ResourceRequirements{
+		Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("50m"), corev1.ResourceMemory: resource.MustParse("32Mi")},
+		Limits:   corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("64Mi")},
+	}
+	return corev1.Container{
+		Name:                     "hibernate",
+		Image:                    image,
+		Command:                  []string{felisBinaryPath, "hibernate", action, "--container", containerID, "--expect", strconv.FormatInt(expect, 10)},
+		SecurityContext:          sec,
+		Resources:                res,
+		VolumeMounts:             []corev1.VolumeMount{{Name: "cgroup", MountPath: "/host/cgroup"}},
+		TerminationMessagePolicy: corev1.TerminationMessageReadFile,
+	}
+}
+
 func hibernateJob(namespace, image, server string, h *v1alpha1.HibernationStatus, action string, expect int64, now time.Time) *batchv1.Job {
 	name := fmt.Sprintf("%s-%s-%s", action, server, strconv.FormatInt(now.Unix(), 36))
 	if len(name) > 63 {
 		name = name[:63]
 	}
-	zero, deadline, ttl := int32(0), int64(300), int32(600)
-	root, no := int64(0), false
+	zero, deadline, ttl, no := int32(0), int64(300), int32(600), false
 	labels := map[string]string{LabelHibernateJob: action, v1alpha1.LabelServer: server}
+	cgroupVol := corev1.Volume{
+		Name:         "cgroup",
+		VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/sys/fs/cgroup"}},
+	}
+	podSpec := corev1.PodSpec{
+		NodeName:                     h.Node,
+		HostPID:                      true,
+		RestartPolicy:                corev1.RestartPolicyNever,
+		AutomountServiceAccountToken: &no,
+		Tolerations:                  []corev1.Toleration{{Operator: corev1.TolerationOpExists}},
+		Containers:                   []corev1.Container{hibernateContainer(image, action, h.Container, expect)},
+		Volumes:                      []corev1.Volume{cgroupVol},
+	}
 	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, Labels: labels},
 		Spec: batchv1.JobSpec{
@@ -398,36 +438,7 @@ func hibernateJob(namespace, image, server string, h *v1alpha1.HibernationStatus
 			TTLSecondsAfterFinished: &ttl,
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{Labels: labels},
-				Spec: corev1.PodSpec{
-					NodeName:                     h.Node,
-					HostPID:                      true,
-					RestartPolicy:                corev1.RestartPolicyNever,
-					AutomountServiceAccountToken: &no,
-					Tolerations:                  []corev1.Toleration{{Operator: corev1.TolerationOpExists}},
-					Containers: []corev1.Container{{
-						Name:    "hibernate",
-						Image:   image,
-						Command: []string{felisBinaryPath, "hibernate", action, "--container", h.Container, "--expect", strconv.FormatInt(expect, 10)},
-						// Root writes the host's cgroup files; SYS_PTRACE and SYS_NICE let it advise the game's memory back in.
-						SecurityContext: &corev1.SecurityContext{
-							RunAsUser:                &root,
-							RunAsNonRoot:             &no,
-							AllowPrivilegeEscalation: &no,
-							ReadOnlyRootFilesystem:   ptrBool(true),
-							Capabilities: &corev1.Capabilities{
-								Drop: []corev1.Capability{"ALL"},
-								Add:  []corev1.Capability{"SYS_PTRACE", "SYS_NICE"},
-							},
-						},
-						Resources: corev1.ResourceRequirements{
-							Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("50m"), corev1.ResourceMemory: resource.MustParse("32Mi")},
-							Limits:   corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("64Mi")},
-						},
-						VolumeMounts:             []corev1.VolumeMount{{Name: "cgroup", MountPath: "/host/cgroup"}},
-						TerminationMessagePolicy: corev1.TerminationMessageReadFile,
-					}},
-					Volumes: []corev1.Volume{{Name: "cgroup", VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/sys/fs/cgroup"}}}},
-				},
+				Spec:       podSpec,
 			},
 		},
 	}

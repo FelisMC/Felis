@@ -587,6 +587,14 @@ func controlPlaneDeployment(p Params, sa string, container corev1.Container, vol
 			container.Env = append(container.Env, distributedEnv(p)...)
 		}
 	}
+	podSpec := corev1.PodSpec{
+		NodeSelector:       controllerSelector(p),
+		ServiceAccountName: sa,
+		PriorityClassName:  controlPlanePriorityName,
+		SecurityContext:    hardenedPodSecurityContext(),
+		Containers:         []corev1.Container{container},
+		Volumes:            volumes,
+	}
 	deployment := &appsv1.Deployment{
 		TypeMeta:   metav1.TypeMeta{APIVersion: "apps/v1", Kind: "Deployment"},
 		ObjectMeta: metav1.ObjectMeta{Name: sa, Namespace: p.ControlNamespace, Labels: labels},
@@ -596,14 +604,7 @@ func controlPlaneDeployment(p Params, sa string, container corev1.Container, vol
 			Selector: &metav1.LabelSelector{MatchLabels: labels},
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{Labels: labels},
-				Spec: corev1.PodSpec{
-					NodeSelector:       controllerSelector(p),
-					ServiceAccountName: sa,
-					PriorityClassName:  controlPlanePriorityName,
-					SecurityContext:    hardenedPodSecurityContext(),
-					Containers:         []corev1.Container{container},
-					Volumes:            volumes,
-				},
+				Spec:       podSpec,
 			},
 		},
 	}
@@ -680,6 +681,14 @@ func registryDeployment(p Params) *appsv1.Deployment {
 		SecurityContext: hardenedContainerSecurityContext(),
 	}
 
+	podSpec := corev1.PodSpec{
+		NodeSelector:                 controllerSelector(p),
+		AutomountServiceAccountToken: boolPtr(false),
+		PriorityClassName:            controlPlanePriorityName,
+		SecurityContext:              hardenedPodSecurityContext(),
+		Containers:                   []corev1.Container{registry, gate, registryGCContainer(p)},
+		Volumes:                      registryVolumes(p),
+	}
 	deployment := &appsv1.Deployment{
 		TypeMeta:   metav1.TypeMeta{APIVersion: "apps/v1", Kind: "Deployment"},
 		ObjectMeta: metav1.ObjectMeta{Name: registryName, Namespace: p.RegistryNamespace, Labels: labels},
@@ -689,36 +698,31 @@ func registryDeployment(p Params) *appsv1.Deployment {
 			Selector: &metav1.LabelSelector{MatchLabels: labels},
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{Labels: labels},
-				Spec: corev1.PodSpec{
-					NodeSelector:                 controllerSelector(p),
-					AutomountServiceAccountToken: boolPtr(false),
-					PriorityClassName:            controlPlanePriorityName,
-					SecurityContext:              hardenedPodSecurityContext(),
-					Containers:                   []corev1.Container{registry, gate, registryGCContainer(p)},
-					Volumes: []corev1.Volume{
-						{
-							Name: registryVolume,
-							VolumeSource: corev1.VolumeSource{
-								PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: claimName(p, registryName)},
-							},
-						},
-						{Name: tmpVolume, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
-						{Name: registryMaintVolume, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
-						{
-							Name: registryAuthVolume,
-							VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
-								SecretName:  naming.RegistryAuthSecretName,
-								Optional:    boolPtr(true), // missing credentials deny writes but permit pulls
-								DefaultMode: int32Ptr(0o440),
-							}},
-						},
-					},
-				},
+				Spec:       podSpec,
 			},
 		},
 	}
 	haPlacement(p, &deployment.Spec.Template.Spec)
 	return deployment
+}
+
+func registryVolumes(p Params) []corev1.Volume {
+	dataSrc := corev1.VolumeSource{
+		PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: claimName(p, registryName)},
+	}
+	authSrc := corev1.VolumeSource{
+		Secret: &corev1.SecretVolumeSource{
+			SecretName:  naming.RegistryAuthSecretName,
+			Optional:    boolPtr(true), // missing credentials deny writes but permit pulls
+			DefaultMode: int32Ptr(0o440),
+		},
+	}
+	return []corev1.Volume{
+		{Name: registryVolume, VolumeSource: dataSrc},
+		{Name: tmpVolume, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+		{Name: registryMaintVolume, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+		{Name: registryAuthVolume, VolumeSource: authSrc},
+	}
 }
 
 func registryUpstreamPort(p Params) int32 { return p.RegistryPort + 1 }

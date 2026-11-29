@@ -132,7 +132,7 @@ func postgresDeployment(p Params) *appsv1.Deployment {
 		},
 		SecurityContext: hardenedContainerSecurityContext(),
 	}
-	shmLimit := resource.MustParse("256Mi")
+	podSpec := postgresPodSpec(p, container)
 	return &appsv1.Deployment{
 		TypeMeta:   metav1.TypeMeta{APIVersion: "apps/v1", Kind: "Deployment"},
 		ObjectMeta: metav1.ObjectMeta{Name: PostgresName, Namespace: p.ControlNamespace, Labels: labels},
@@ -142,35 +142,38 @@ func postgresDeployment(p Params) *appsv1.Deployment {
 			Selector: &metav1.LabelSelector{MatchLabels: labels},
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{Labels: labels},
-				Spec: corev1.PodSpec{
-					NodeSelector:                  controllerSelector(p),
-					AutomountServiceAccountToken:  boolPtr(false),
-					EnableServiceLinks:            boolPtr(false),
-					Tolerations:                   haTolerations(p),
-					PriorityClassName:             controlPlanePriorityName,
-					TerminationGracePeriodSeconds: int64Ptr(60),
-					SecurityContext: &corev1.PodSecurityContext{
-						RunAsNonRoot:   boolPtr(true),
-						RunAsUser:      int64Ptr(postgresUID),
-						RunAsGroup:     int64Ptr(postgresUID),
-						FSGroup:        int64Ptr(postgresUID),
-						SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
-					},
-					Containers: []corev1.Container{container},
-					Volumes: []corev1.Volume{
-						postgresDataVolume(p),
-						{Name: postgresSocketVol, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
-						{Name: tmpVolume, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
-						{Name: postgresShmVol, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{
-							Medium: corev1.StorageMediumMemory, SizeLimit: &shmLimit,
-						}}},
-						{Name: postgresHBAVol, VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{
-							LocalObjectReference: corev1.LocalObjectReference{Name: postgresHBAConfigMap},
-						}}},
-					},
-				},
+				Spec:       podSpec,
 			},
 		},
+	}
+}
+
+func postgresPodSpec(p Params, container corev1.Container) corev1.PodSpec {
+	shmLimit := resource.MustParse("256Mi")
+	sec := &corev1.PodSecurityContext{
+		RunAsNonRoot:   boolPtr(true),
+		RunAsUser:      int64Ptr(postgresUID),
+		RunAsGroup:     int64Ptr(postgresUID),
+		FSGroup:        int64Ptr(postgresUID),
+		SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+	}
+	volumes := []corev1.Volume{
+		postgresDataVolume(p),
+		{Name: postgresSocketVol, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+		{Name: tmpVolume, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+		{Name: postgresShmVol, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{Medium: corev1.StorageMediumMemory, SizeLimit: &shmLimit}}},
+		{Name: postgresHBAVol, VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: postgresHBAConfigMap}}}},
+	}
+	return corev1.PodSpec{
+		NodeSelector:                  controllerSelector(p),
+		AutomountServiceAccountToken:  boolPtr(false),
+		EnableServiceLinks:            boolPtr(false),
+		Tolerations:                   haTolerations(p),
+		PriorityClassName:             controlPlanePriorityName,
+		TerminationGracePeriodSeconds: int64Ptr(60),
+		SecurityContext:               sec,
+		Containers:                    []corev1.Container{container},
+		Volumes:                       volumes,
 	}
 }
 

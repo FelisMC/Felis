@@ -21,9 +21,7 @@ var (
 	usernsProbePoll    = 2 * time.Second
 )
 
-// UsernsProbeJob renders a one-shot Job that runs `felis version` with the parts of a build pod needing hostUsers: false.
-func UsernsProbeJob(namespace, serviceAccount, image, name string) *batchv1.Job {
-	labels := map[string]string{LabelManagedBy: managedByValue, LabelComponent: "userns-probe"}
+func usernsProbeContainer(image string) corev1.Container {
 	small := corev1.ResourceRequirements{
 		Limits: corev1.ResourceList{
 			corev1.ResourceCPU:              resource.MustParse("100m"),
@@ -36,6 +34,45 @@ func UsernsProbeJob(namespace, serviceAccount, image, name string) *batchv1.Job 
 			corev1.ResourceEphemeralStorage: resource.MustParse("16Mi"),
 		},
 	}
+	sec := &corev1.SecurityContext{
+		Privileged:               boolPtr(false),
+		AllowPrivilegeEscalation: boolPtr(false),
+		RunAsUser:                int64Ptr(0),
+		Capabilities: &corev1.Capabilities{
+			Drop: []corev1.Capability{"ALL"},
+			Add:  []corev1.Capability{"CHOWN", "DAC_OVERRIDE", "FOWNER"},
+		},
+	}
+	return corev1.Container{
+		Name:            "probe",
+		Image:           image,
+		Args:            []string{"version"},
+		Resources:       small,
+		SecurityContext: sec,
+		VolumeMounts:    []corev1.VolumeMount{{Name: "scratch", MountPath: "/scratch"}},
+	}
+}
+
+// UsernsProbeJob renders a one-shot Job that runs `felis version` with the parts of a build pod needing hostUsers: false.
+func UsernsProbeJob(namespace, serviceAccount, image, name string) *batchv1.Job {
+	labels := map[string]string{LabelManagedBy: managedByValue, LabelComponent: "userns-probe"}
+	scratchVol := corev1.Volume{
+		Name: "scratch",
+		VolumeSource: corev1.VolumeSource{
+			EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: quantityPtr(resource.MustParse("16Mi"))},
+		},
+	}
+	podSpec := corev1.PodSpec{
+		RestartPolicy:                corev1.RestartPolicyNever,
+		ServiceAccountName:           serviceAccount,
+		AutomountServiceAccountToken: boolPtr(false),
+		HostUsers:                    boolPtr(false),
+		SecurityContext: &corev1.PodSecurityContext{
+			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+		},
+		Containers: []corev1.Container{usernsProbeContainer(image)},
+		Volumes:    []corev1.Volume{scratchVol},
+	}
 	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, Labels: labels},
 		Spec: batchv1.JobSpec{
@@ -44,35 +81,7 @@ func UsernsProbeJob(namespace, serviceAccount, image, name string) *batchv1.Job 
 			TTLSecondsAfterFinished: int32Ptr(300),
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{Labels: labels},
-				Spec: corev1.PodSpec{
-					RestartPolicy:                corev1.RestartPolicyNever,
-					ServiceAccountName:           serviceAccount,
-					AutomountServiceAccountToken: boolPtr(false),
-					HostUsers:                    boolPtr(false),
-					SecurityContext: &corev1.PodSecurityContext{
-						SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
-					},
-					Containers: []corev1.Container{{
-						Name:      "probe",
-						Image:     image,
-						Args:      []string{"version"},
-						Resources: small,
-						SecurityContext: &corev1.SecurityContext{
-							Privileged:               boolPtr(false),
-							AllowPrivilegeEscalation: boolPtr(false),
-							RunAsUser:                int64Ptr(0),
-							Capabilities: &corev1.Capabilities{
-								Drop: []corev1.Capability{"ALL"},
-								Add:  []corev1.Capability{"CHOWN", "DAC_OVERRIDE", "FOWNER"},
-							},
-						},
-						VolumeMounts: []corev1.VolumeMount{{Name: "scratch", MountPath: "/scratch"}},
-					}},
-					Volumes: []corev1.Volume{{
-						Name:         "scratch",
-						VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: quantityPtr(resource.MustParse("16Mi"))}},
-					}},
-				},
+				Spec:       podSpec,
 			},
 		},
 	}

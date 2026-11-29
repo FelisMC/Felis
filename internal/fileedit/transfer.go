@@ -67,81 +67,94 @@ func sourceEntries(r *os.Root, names []string, moving bool) archiveWalk {
 	return walkSources(r, names, moving, NewGuard(r))
 }
 
+func openVerifiedSource(r *os.Root, at string, info fs.FileInfo) (io.ReadCloser, error) {
+	f, err := r.Open(at)
+	if err != nil {
+		return nil, err
+	}
+	current, err := f.Stat()
+	if err != nil || !os.SameFile(info, current) {
+		f.Close()
+		return nil, fmt.Errorf("%s changed during the operation", at)
+	}
+	return f, nil
+}
+
+func redactSourceEntry(r *os.Root, at string, info fs.FileInfo, entry archiveEntry) (archiveEntry, Result) {
+	f, err := r.Open(at)
+	if err != nil {
+		return archiveEntry{}, failure(err, at)
+	}
+	current, err := f.Stat()
+	if err != nil || !os.SameFile(info, current) {
+		f.Close()
+		return archiveEntry{}, Result{Code: CodeConflict, Error: "source changed during the operation"}
+	}
+	body, err := io.ReadAll(io.LimitReader(f, MaxReadBytes+1))
+	f.Close()
+	if err != nil {
+		return archiveEntry{}, failure(err, at)
+	}
+	if len(body) > MaxReadBytes {
+		return archiveEntry{}, Result{Code: CodeTooLarge, Entry: at, Error: "managed properties are too large to redact"}
+	}
+	body = RedactProps(body)
+	entry.size = int64(len(body))
+	entry.open = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
+	return entry, Result{}
+}
+
+func buildSourceEntry(r *os.Root, rootName, at string, de fs.DirEntry, moving bool, guard Guard) (archiveEntry, Result) {
+	archiveName := path.Base(rootName) + at[len(rootName):]
+	if InternalPath(archiveName) {
+		return archiveEntry{}, Result{Code: CodeBadPath, Error: "folders with active operation staging cannot be transferred"}
+	}
+	info, err := de.Info()
+	if err != nil {
+		return archiveEntry{}, failure(err, at)
+	}
+	if !info.IsDir() && !info.Mode().IsRegular() {
+		return archiveEntry{}, Result{Code: CodeBadPath, Entry: at, Error: "only regular files and folders can be transferred"}
+	}
+	if moving {
+		if result := guardMove(r, at, info); result.Code != "" {
+			return archiveEntry{}, result
+		}
+	}
+	withheld, redact := guard.Rule(info)
+	currentWithheld, currentRedact := NewGuard(r).Rule(info)
+	withheld, redact = withheld || currentWithheld, redact || currentRedact
+	if withheld {
+		return archiveEntry{}, Result{Code: CodeBadPath, Entry: at, Error: "protected configuration cannot be copied or moved"}
+	}
+	entry := archiveEntry{
+		name: archiveName,
+		mode: info.Mode(),
+		size: info.Size(),
+		open: func() (io.ReadCloser, error) { return openVerifiedSource(r, at, info) },
+	}
+	if !redact {
+		return entry, Result{}
+	}
+	if moving {
+		return archiveEntry{}, Result{Code: CodeBadPath, Entry: at, Error: "managed properties cannot be moved"}
+	}
+	return redactSourceEntry(r, at, info, entry)
+}
+
 func walkSources(r *os.Root, names []string, moving bool, guard Guard) archiveWalk {
 	return func(visit func(archiveEntry) Result) Result {
-		var res Result
 		for _, name := range names {
+			var res Result
 			err := fs.WalkDir(r.FS(), name, func(at string, de fs.DirEntry, err error) error {
 				if err != nil {
 					res = failure(err, at)
 					return fs.SkipAll
 				}
-				if InternalPath(path.Base(name) + at[len(name):]) {
-					res = Result{Code: CodeBadPath, Error: "folders with active operation staging cannot be transferred"}
+				entry, entryRes := buildSourceEntry(r, name, at, de, moving, guard)
+				if entryRes.Code != "" {
+					res = entryRes
 					return fs.SkipAll
-				}
-				info, err := de.Info()
-				if err != nil {
-					res = failure(err, at)
-					return fs.SkipAll
-				}
-				if !info.IsDir() && !info.Mode().IsRegular() {
-					res = Result{Code: CodeBadPath, Entry: at, Error: "only regular files and folders can be transferred"}
-					return fs.SkipAll
-				}
-				if moving {
-					if result := guardMove(r, at, info); result.Code != "" {
-						res = result
-						return fs.SkipAll
-					}
-				}
-				withheld, redact := guard.Rule(info)
-				currentWithheld, currentRedact := NewGuard(r).Rule(info)
-				withheld, redact = withheld || currentWithheld, redact || currentRedact
-				if withheld {
-					res = Result{Code: CodeBadPath, Entry: at, Error: "protected configuration cannot be copied or moved"}
-					return fs.SkipAll
-				}
-				entry := archiveEntry{name: path.Base(name) + at[len(name):], mode: info.Mode(), size: info.Size(), open: func() (io.ReadCloser, error) {
-					f, err := r.Open(at)
-					if err != nil {
-						return nil, err
-					}
-					current, err := f.Stat()
-					if err != nil || !os.SameFile(info, current) {
-						f.Close()
-						return nil, fmt.Errorf("%s changed during the operation", at)
-					}
-					return f, nil
-				}}
-				if redact {
-					if moving {
-						res = Result{Code: CodeBadPath, Entry: at, Error: "managed properties cannot be moved"}
-						return fs.SkipAll
-					}
-					f, err := r.Open(at)
-					if err != nil {
-						res = failure(err, at)
-						return fs.SkipAll
-					}
-					current, err := f.Stat()
-					if err != nil || !os.SameFile(info, current) {
-						f.Close()
-						res = Result{Code: CodeConflict, Error: "source changed during the operation"}
-						return fs.SkipAll
-					}
-					body, err := io.ReadAll(io.LimitReader(f, MaxReadBytes+1))
-					f.Close()
-					if err != nil {
-						res = failure(err, at)
-						return fs.SkipAll
-					}
-					if len(body) > MaxReadBytes {
-						res = Result{Code: CodeTooLarge, Entry: at, Error: "managed properties are too large to redact"}
-						return fs.SkipAll
-					}
-					body = RedactProps(body)
-					entry.size, entry.open = int64(len(body)), func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
 				}
 				res = visit(entry)
 				if res.Code != "" {

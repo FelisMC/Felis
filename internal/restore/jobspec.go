@@ -117,6 +117,15 @@ func RestoreJob(p JobParams) (*batchv1.Job, error) {
 
 	container.TerminationMessagePolicy = corev1.TerminationMessageFallbackToLogsOnError
 
+	volumes := restoreJobVolumes(p.WorldPVC, p.BackupPVC)
+	podSpec := corev1.PodSpec{
+		RestartPolicy:                corev1.RestartPolicyNever,
+		ServiceAccountName:           p.ServiceAccount,
+		AutomountServiceAccountToken: boolPtr(false),
+		SecurityContext:              restorePodSecurityContext(p),
+		Containers:                   []corev1.Container{container},
+		Volumes:                      volumes,
+	}
 	job := &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:        RestoreJobName(p.Server),
@@ -130,32 +139,7 @@ func RestoreJob(p JobParams) (*batchv1.Job, error) {
 			TTLSecondsAfterFinished: int32Ptr(ttl),
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{Labels: restoreLabels(p)},
-				Spec: corev1.PodSpec{
-					RestartPolicy:                corev1.RestartPolicyNever,
-					ServiceAccountName:           p.ServiceAccount,
-					AutomountServiceAccountToken: boolPtr(false),
-					SecurityContext:              restorePodSecurityContext(p),
-					Containers:                   []corev1.Container{container},
-					Volumes: []corev1.Volume{
-						{
-							Name: worldVolume,
-							VolumeSource: corev1.VolumeSource{
-								PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
-									ClaimName: p.WorldPVC,
-								},
-							},
-						},
-						{
-							Name: backupVolume,
-							VolumeSource: corev1.VolumeSource{
-								PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
-									ClaimName: p.BackupPVC,
-									ReadOnly:  true,
-								},
-							},
-						},
-					},
-				},
+				Spec:       podSpec,
 			},
 		},
 	}
@@ -179,6 +163,19 @@ func RestoreJob(p JobParams) (*batchv1.Job, error) {
 		c.Args = append(c.Args, "--sha256", p.SHA256)
 	}
 	return job, nil
+}
+
+func restoreJobVolumes(worldPVC, backupPVC string) []corev1.Volume {
+	worldSrc := corev1.VolumeSource{
+		PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: worldPVC},
+	}
+	backupSrc := corev1.VolumeSource{
+		PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: backupPVC, ReadOnly: true},
+	}
+	return []corev1.Volume{
+		{Name: worldVolume, VolumeSource: worldSrc},
+		{Name: backupVolume, VolumeSource: backupSrc},
+	}
 }
 
 // RestoreServiceAccount must remain unbound with token automount disabled; its work requires only mounted filesystem access.

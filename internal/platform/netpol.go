@@ -42,30 +42,40 @@ func defaultDenyIngress(p Params) *networkingv1.NetworkPolicy {
 	)
 }
 
+func namespaceSelector(ns string) *metav1.LabelSelector {
+	return &metav1.LabelSelector{MatchLabels: map[string]string{"kubernetes.io/metadata.name": ns}}
+}
+
+func controlPlaneAPIPeer(controlNS string) networkingv1.NetworkPolicyPeer {
+	return networkingv1.NetworkPolicyPeer{
+		NamespaceSelector: namespaceSelector(controlNS),
+		PodSelector: &metav1.LabelSelector{MatchLabels: map[string]string{
+			LabelPartOf:    controlPlanePartOf,
+			LabelComponent: ComponentAPI,
+		}},
+	}
+}
+
 // Keep namespaceSelector and podSelector in one peer for intersection; separate peers would widen access by union.
 func allowRConFromControlPlane(p Params) *networkingv1.NetworkPolicy {
 	tcp := corev1.ProtocolTCP
 	port := intstr.FromInt32(rconPort)
-	np := netpol("felis-allow-rcon-from-control-plane", p.MinecraftNamespace,
-		serverPodSelector(),
-		[]networkingv1.NetworkPolicyIngressRule{{
-			From: []networkingv1.NetworkPolicyPeer{{
-				NamespaceSelector: &metav1.LabelSelector{
-					MatchLabels: map[string]string{"kubernetes.io/metadata.name": p.ControlNamespace},
-				},
-				PodSelector: &metav1.LabelSelector{
-					MatchLabels: map[string]string{LabelPartOf: controlPlanePartOf},
-					MatchExpressions: []metav1.LabelSelectorRequirement{{
-						Key:      LabelComponent,
-						Operator: metav1.LabelSelectorOpIn,
-						Values:   []string{ComponentAPI, ComponentOperator},
-					}},
-				},
+	controlPeer := networkingv1.NetworkPolicyPeer{
+		NamespaceSelector: namespaceSelector(p.ControlNamespace),
+		PodSelector: &metav1.LabelSelector{
+			MatchLabels: map[string]string{LabelPartOf: controlPlanePartOf},
+			MatchExpressions: []metav1.LabelSelectorRequirement{{
+				Key:      LabelComponent,
+				Operator: metav1.LabelSelectorOpIn,
+				Values:   []string{ComponentAPI, ComponentOperator},
 			}},
-			Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &port}},
-		}},
-	)
-	return np
+		},
+	}
+	rule := networkingv1.NetworkPolicyIngressRule{
+		From:  []networkingv1.NetworkPolicyPeer{controlPeer},
+		Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &port}},
+	}
+	return netpol("felis-allow-rcon-from-control-plane", p.MinecraftNamespace, serverPodSelector(), []networkingv1.NetworkPolicyIngressRule{rule})
 }
 
 // No VelocityCIDRs means no allow rule, not an empty From that permits all; resident-node traffic bypasses NetworkPolicy.
@@ -154,24 +164,17 @@ func loginToInternalAPI(p Params) *networkingv1.NetworkPolicy {
 	sel := serverPodSelector()
 	sel.MatchLabels[v1alpha1.LabelServer] = naming.SystemLoginServer
 	sel.MatchLabels[v1alpha1.LabelSystemRole] = naming.SystemLoginServer
+	egressRule := networkingv1.NetworkPolicyEgressRule{
+		To:    []networkingv1.NetworkPolicyPeer{controlPlaneAPIPeer(p.ControlNamespace)},
+		Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &port}},
+	}
 	return &networkingv1.NetworkPolicy{
 		TypeMeta:   metav1.TypeMeta{APIVersion: "networking.k8s.io/v1", Kind: "NetworkPolicy"},
 		ObjectMeta: metav1.ObjectMeta{Name: "felis-login-to-internal-api", Namespace: p.MinecraftNamespace},
 		Spec: networkingv1.NetworkPolicySpec{
 			PodSelector: sel,
 			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeEgress},
-			Egress: []networkingv1.NetworkPolicyEgressRule{{
-				To: []networkingv1.NetworkPolicyPeer{{
-					NamespaceSelector: &metav1.LabelSelector{
-						MatchLabels: map[string]string{"kubernetes.io/metadata.name": p.ControlNamespace},
-					},
-					PodSelector: &metav1.LabelSelector{MatchLabels: map[string]string{
-						LabelPartOf:    controlPlanePartOf,
-						LabelComponent: ComponentAPI,
-					}},
-				}},
-				Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &port}},
-			}},
+			Egress:      []networkingv1.NetworkPolicyEgressRule{egressRule},
 		},
 	}
 }
@@ -181,32 +184,21 @@ func RegistryIngressPolicy(p Params) *networkingv1.NetworkPolicy {
 	p = p.withDefaults()
 	tcp := corev1.ProtocolTCP
 	port := intstr.FromInt32(p.RegistryPort)
-	np := netpol("felis-registry-ingress", p.RegistryNamespace,
-		metav1.LabelSelector{MatchLabels: registryLabels()},
-		[]networkingv1.NetworkPolicyIngressRule{{
-			From: []networkingv1.NetworkPolicyPeer{
-				{
-					NamespaceSelector: &metav1.LabelSelector{
-						MatchLabels: map[string]string{"kubernetes.io/metadata.name": p.BuildNamespace},
-					},
-				},
-				{
-					NamespaceSelector: &metav1.LabelSelector{
-						MatchLabels: map[string]string{"kubernetes.io/metadata.name": p.ControlNamespace},
-					},
-					PodSelector: &metav1.LabelSelector{MatchLabels: map[string]string{
-						LabelPartOf:    controlPlanePartOf,
-						LabelComponent: ComponentAPI,
-					}},
-				},
-			},
-			Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &port}},
-		}},
-	)
-	for _, cidr := range p.RegistryNodeCIDRs {
-		np.Spec.Ingress[0].From = append(np.Spec.Ingress[0].From, networkingv1.NetworkPolicyPeer{IPBlock: &networkingv1.IPBlock{CIDR: cidr}})
+	peers := []networkingv1.NetworkPolicyPeer{
+		{NamespaceSelector: namespaceSelector(p.BuildNamespace)},
+		controlPlaneAPIPeer(p.ControlNamespace),
 	}
-	return np
+	for _, cidr := range p.RegistryNodeCIDRs {
+		peers = append(peers, networkingv1.NetworkPolicyPeer{IPBlock: &networkingv1.IPBlock{CIDR: cidr}})
+	}
+	rule := networkingv1.NetworkPolicyIngressRule{
+		From:  peers,
+		Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &port}},
+	}
+	return netpol("felis-registry-ingress", p.RegistryNamespace,
+		metav1.LabelSelector{MatchLabels: registryLabels()},
+		[]networkingv1.NetworkPolicyIngressRule{rule},
+	)
 }
 
 // netpol with ingress policy type and an empty rule list denies all ingress.
