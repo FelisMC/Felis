@@ -1,6 +1,6 @@
 import { Link, useSearchParams } from "react-router-dom";
 import { useEffect, useState } from "react";
-import { BellRing, Loader2, Network, Palette, RefreshCw, Route, Save, Settings, ShieldCheck, SlidersHorizontal } from "lucide-react";
+import { BellRing, Loader2, Network, RefreshCw, Route, Save, Settings, ShieldCheck, SlidersHorizontal } from "lucide-react";
 import { PageTabs } from "@/components/PageTabs";
 import { AccessCard, ConvergeCard, CredentialsCard, ProxyCard, StorageCard, useOverviewError } from "./platform/HostConfigCards";
 import { useTranslation } from "react-i18next";
@@ -33,7 +33,6 @@ const platformTabs = [
   { key: "notices", icon: BellRing },
   { key: "access", icon: ShieldCheck },
   { key: "nodes", icon: Network },
-  { key: "branding", icon: Palette },
 ] as const;
 type PlatformTab = (typeof platformTabs)[number]["key"];
 
@@ -84,6 +83,7 @@ export function PlatformSettingsPage() {
     <div role="tabpanel" id="platform-panel-general" aria-labelledby="platform-tab-general" hidden={tab !== "general"} className="space-y-6">
     <PlatformModeCard onApplied={cards.refresh} />
     <DefaultLanguageCard />
+    <BrandingCard />
     </div>
     <div role="tabpanel" id="platform-panel-entry" aria-labelledby="platform-tab-entry" hidden={tab !== "entry"} className="space-y-6">
     <PlayerEntrySettings onSaved={cards.refresh} />
@@ -137,9 +137,6 @@ export function PlatformSettingsPage() {
     <NodeControlPanel distributed={!config || config.fallback ? null : !!config.distributed} controllerHA={!!config?.controllerHA} />
     {config?.distributed && !config.fallback && <DistributedNodes />}
     {config?.distributed && !config.fallback && <FailoverPolicyCard />}
-    </div>
-    <div role="tabpanel" id="platform-panel-branding" aria-labelledby="platform-tab-branding" hidden={tab !== "branding"} className="space-y-6">
-    <BrandingCard />
     </div>
     {reauth.dialog}
   </div></RefreshContext.Provider>;

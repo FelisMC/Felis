@@ -606,7 +606,6 @@
   "platform_tab_notices": "通知与保留",
   "platform_tab_access": "访问与安全",
   "platform_tab_nodes": "分布式",
-  "platform_tab_branding": "品牌",
   "host_task_progress": "任务进度",
   "host_task_finished": "结束于 {{time}}",
   "host_task_download": "下载",

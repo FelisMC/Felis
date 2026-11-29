@@ -610,7 +610,6 @@
   "platform_tab_notices": "Notifications and retention",
   "platform_tab_access": "Access and security",
   "platform_tab_nodes": "Distributed",
-  "platform_tab_branding": "Branding",
   "host_task_progress": "Task progress",
   "host_task_finished": "finished {{time}}",
   "host_task_download": "Download",
