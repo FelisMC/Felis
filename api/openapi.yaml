@@ -303,6 +303,14 @@ components:
               output: { type: string }
 
   schemas:
+    MojangAuthSourceConfig:
+      type: object
+      additionalProperties: false
+      required: [enabled, position]
+      properties:
+        enabled: { type: boolean }
+        position: { type: integer, minimum: 0, maximum: 32, description: Zero-based priority index merged with third-party sources (0 checks Mojang first). }
+
     AuthSourceConfig:
       type: object
       additionalProperties: false
@@ -518,12 +526,13 @@ components:
         revision: { type: string }
     AuthSourcesSettings:
       type: object
-      required: [sources, retired, revision, managed]
+      required: [mojang, sources, retired, revision, managed]
       properties:
+        mojang: { $ref: '#/components/schemas/MojangAuthSourceConfig' }
         sources:
           type: array
           maxItems: 32
-          description: Third-party sources in priority order; built-in Mojang always precedes them and is immutable.
+          description: Third-party sources in priority order; merged with Mojang at mojang.position during authentication.
           items: { $ref: '#/components/schemas/AuthSourceConfig' }
         retired:
           type: array
@@ -7549,8 +7558,10 @@ paths:
         Atomically persists an override in platform_settings. It applies to the next
         login and role lookup on every API replica without restarting; existing
         players stay online. Tags identify permanent UUID namespaces: a source left out of
-        sources is deleted and its tag retired, reusable only with the same url. Mojang remains built-in and trusted,
-        while configured sources always remain third-party. Nano remains TOML-only.
+        sources is deleted and its tag retired, reusable only with the same url. Built-in
+        Mojang stays trusted when enabled and may be ordered alongside third-party sources
+        or disabled altogether; configured third-party sources never assert official UUIDs.
+        Nano remains TOML-only.
       x-felis-face: [external]
       x-felis-tier: owner
       security: [{ sessionCookie: [] }]
@@ -7561,8 +7572,9 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [sources, revision]
+              required: [mojang, sources, revision]
               properties:
+                mojang: { $ref: '#/components/schemas/MojangAuthSourceConfig' }
                 sources:
                   type: array
                   maxItems: 32

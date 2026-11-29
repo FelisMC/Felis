@@ -111,4 +111,7 @@ export type WireParity = [
   Holds<Parity<T.ServerCollaborator, S["ServerCollaborator"]>>,
   Holds<Parity<T.CollaboratorCandidate, S["CollaboratorCandidate"]>>,
   Holds<Parity<T.ServerCollaboratorsResponse, S["ServerCollaboratorsResponse"]>>,
+  Holds<Parity<T.MojangAuthSourceConfig, S["MojangAuthSourceConfig"]>>,
+  Holds<Parity<T.AuthSourceConfig, S["AuthSourceConfig"]>>,
+  Holds<Parity<T.AuthSourcesSettings, S["AuthSourcesSettings"]>>,
 ];

@@ -73,7 +73,13 @@ func (a *API) handleHasJoined(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	prof, src, failed := a.resolveHasJoined(r.Context(), username, serverID, ip)
+	sources, err := a.currentAuthSources(r.Context())
+	if err != nil {
+		log.Printf("hasJoined: read authentication sources: %v", err)
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	prof, src, failed := resolveHasJoinedFromSources(r.Context(), sources, username, serverID, ip)
 	if prof == nil {
 		// An unavailable source is not a rejected session; return 503 so Velocity reports an authentication outage.
 		if failed {
@@ -97,8 +103,8 @@ func (a *API) handleHasJoined(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		// Velocity keys connected players by name; rename third-party collisions so the Mojang player can connect.
-		if isPremiumName(r.Context(), prof.Name) {
+		// Rename collisions against official accounts only while Mojang login is active.
+		if hasIdentitySource(sources) && isPremiumName(r.Context(), prof.Name) {
 			prof.Name = prefixedName(src.Prefix, prof.Name)
 		}
 	}
@@ -269,6 +275,10 @@ func (a *API) resolveHasJoined(ctx context.Context, username, serverID, ip strin
 		log.Printf("hasJoined: read authentication sources: %v", err)
 		return nil, AuthSource{}, true
 	}
+	return resolveHasJoinedFromSources(ctx, sources, username, serverID, ip)
+}
+
+func resolveHasJoinedFromSources(ctx context.Context, sources []AuthSource, username, serverID, ip string) (prof *sessionProfile, src AuthSource, failed bool) {
 	for _, src := range sources {
 		u := src.URL + "?username=" + url.QueryEscape(username) + "&serverId=" + url.QueryEscape(serverID)
 		if ip != "" {

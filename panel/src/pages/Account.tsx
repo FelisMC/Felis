@@ -760,6 +760,8 @@ function StaffLinkForm({ onLinked }: { onLinked: (uuid: string) => void }) {
   if (sources.loading && !sources.data) return <Loading label={t("staff_sources_loading")} />;
   if (sources.error) return <ErrorState error={sources.error} onRetry={sources.reload} />;
 
+  const list = sources.data?.sources ?? [];
+  const empty = list.length === 0;
   const sourceLabel = (tag: string) => tag === "mojang" ? t("staff_source_mojang") : tag;
   return (
     <div className="space-y-4">
@@ -767,23 +769,31 @@ function StaffLinkForm({ onLinked }: { onLinked: (uuid: string) => void }) {
         <p>{t("staff_link_desc")}</p>
         <p>{t("staff_source_help")}</p>
       </div>
+      {empty && (
+        <div
+          role="status"
+          className="max-w-3xl rounded-md border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200"
+        >
+          {t("staff_sources_empty")}
+        </div>
+      )}
       <form onSubmit={lookup} className="grid max-w-3xl gap-4 sm:grid-cols-2">
         <div className="space-y-2">
           <Label htmlFor="role-source">{t("staff_source")}</Label>
-          <Select value={source} disabled={busy} onValueChange={(value) => { setSelected(value); setPreview(null); setError(null); }}>
+          <Select value={source} disabled={busy || empty} onValueChange={(value) => { setSelected(value); setPreview(null); setError(null); }}>
             <SelectTrigger id="role-source"><SelectValue placeholder={t("staff_source")} /></SelectTrigger>
             <SelectContent>
-              {sources.data?.sources.map((item) => <SelectItem key={item.tag} value={item.tag}>{sourceLabel(item.tag)}</SelectItem>)}
+              {list.map((item) => <SelectItem key={item.tag} value={item.tag}>{sourceLabel(item.tag)}</SelectItem>)}
             </SelectContent>
           </Select>
         </div>
         <div className="space-y-2">
           <Label htmlFor="role-profile">{t("staff_profile")}</Label>
-          <Input id="role-profile" value={input} disabled={busy} maxLength={64} autoComplete="off" spellCheck={false}
+          <Input id="role-profile" value={input} disabled={busy || empty} maxLength={64} autoComplete="off" spellCheck={false}
             onChange={(e) => { setInput(e.target.value); setPreview(null); setError(null); }} />
         </div>
         {available === false && <p className="text-muted-foreground sm:col-span-2">{t("staff_lookup_unsupported")}</p>}
-        <div className="sm:col-span-2"><Button type="submit" disabled={busy || !available || !input.trim()}>{busy ? <Loader2 className="animate-spin" /> : <Search />}{t(busy ? "staff_working" : "staff_lookup")}</Button></div>
+        <div className="sm:col-span-2"><Button type="submit" disabled={busy || empty || !available || !input.trim()}>{busy ? <Loader2 className="animate-spin" /> : <Search />}{t(busy ? "staff_working" : "staff_lookup")}</Button></div>
       </form>
       {preview && (
         <div className="space-y-3 rounded-md border border-border p-4 max-w-3xl">

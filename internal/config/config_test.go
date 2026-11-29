@@ -800,3 +800,31 @@ func TestFeaturesConfig(t *testing.T) {
 		t.Fatal("expected error for invalid features mode")
 	}
 }
+
+func TestAuthConfigMojang(t *testing.T) {
+	head := "[database]\nurl = \"postgres://x/y\"\n[server]\nroot_domain = \"example.com\"\n"
+
+	cfg, err := config.Load(writeTOML(t, head))
+	if err != nil {
+		t.Fatalf("Load defaults: %v", err)
+	}
+	if !cfg.Auth.DefaultMojang() {
+		t.Fatal("DefaultMojang() = false, want true when unset")
+	}
+
+	cfg, err = config.Load(writeTOML(t, head+"[auth]\nmojang = false\n"))
+	if err != nil {
+		t.Fatalf("Load mojang=false: %v", err)
+	}
+	if cfg.Auth.DefaultMojang() {
+		t.Fatal("DefaultMojang() = true, want false when [auth] mojang = false")
+	}
+
+	nanoCfg, err := config.LoadNano(writeTOML(t, "[auth]\nmojang = false\n"))
+	if err != nil {
+		t.Fatalf("LoadNano mojang=false: %v", err)
+	}
+	if nanoCfg.Auth.DefaultMojang() {
+		t.Fatal("LoadNano DefaultMojang() = true, want false")
+	}
+}

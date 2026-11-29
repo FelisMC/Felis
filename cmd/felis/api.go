@@ -67,10 +67,16 @@ func passkeyRelyingParty(cfg *config.Config, port int) (string, []string) {
 	return rpID, origins
 }
 
-// authSourcesFromConfig prepends Mojang to the configured [[auth_source]] entries; shared by `felis api` and `felis nano`.
-func authSourcesFromConfig(configured []config.AuthSourceConfig) []api.AuthSource {
-	sources := make([]api.AuthSource, 0, len(configured)+1)
-	sources = append(sources, api.AuthSource{Tag: "mojang", URL: mojangSessionServer, Identity: true})
+// authSourcesFromConfig prepends Mojang when mojangEnabled is true; shared by `felis api` and `felis nano`.
+func authSourcesFromConfig(configured []config.AuthSourceConfig, mojangEnabled bool) []api.AuthSource {
+	extra := 0
+	if mojangEnabled {
+		extra = 1
+	}
+	sources := make([]api.AuthSource, 0, len(configured)+extra)
+	if mojangEnabled {
+		sources = append(sources, api.AuthSource{Tag: "mojang", URL: mojangSessionServer, Identity: true})
+	}
 	for _, s := range configured {
 		sources = append(sources, api.AuthSource{Tag: s.Tag, Prefix: s.Prefix, URL: s.URL, APIURL: s.APIURL})
 	}
@@ -377,11 +383,11 @@ func cmdAPI(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "felis api: sign-in rate limit keys on the TCP peer ([auth] client_ip_header unset)")
 	}
 
-	// An empty [[auth_source]] list still relays to Mojang; a nil list would 204 every login.
-	a.AuthSources = authSourcesFromConfig(cfg.AuthSources)
-	a.AuthSourceSettings = &api.AuthSourceSettings{Repo: repo, Defaults: a.AuthSources}
+	a.AuthSources = authSourcesFromConfig(cfg.AuthSources, cfg.Auth.DefaultMojang())
+	defaults := authSourcesFromConfig(cfg.AuthSources, true)
+	a.AuthSourceSettings = &api.AuthSourceSettings{Repo: repo, Defaults: defaults, DefaultMojangDisabled: !cfg.Auth.DefaultMojang()}
 	a.MailSettings = &api.MailSettings{Repo: repo, Host: hostMailSettings(cfg.SMTP, smtpPassword), NewMailer: func(s mailsettings.Settings) api.OTPMailer { return s.SMTP() }}
-	fmt.Fprintf(stderr, "felis api: hasJoined multiplexer active — Mojang + %d default third-party source(s); panel settings take precedence\n", len(cfg.AuthSources))
+	fmt.Fprintf(stderr, "felis api: hasJoined multiplexer active — Mojang enabled=%t + %d default third-party source(s); panel settings take precedence\n", cfg.Auth.DefaultMojang(), len(cfg.AuthSources))
 
 	// One relying party spans both web faces: the panel host is a domain suffix of the operator host.
 	if rpID, origins := passkeyRelyingParty(cfg, setupPanelNodePort()); rpID == "" {

@@ -134,8 +134,8 @@ func nanoAPI(cfg *config.Config, repo api.Repo, publicPort int, auditExport func
 		TrustedProxies: cfg.Auth.MustTrustedProxies(),
 		MailLimit:      api.MailRateLimit(cfg.SMTP.MaxPerHour),
 	}
-	a.AuthSources = authSourcesFromConfig(cfg.AuthSources)
-	a.AuthSourceSettings = &api.AuthSourceSettings{Repo: repo, Defaults: a.AuthSources}
+	a.AuthSources = authSourcesFromConfig(cfg.AuthSources, cfg.Auth.DefaultMojang())
+	a.AuthSourceSettings = &api.AuthSourceSettings{Repo: repo, Defaults: authSourcesFromConfig(cfg.AuthSources, true), DefaultMojangDisabled: !cfg.Auth.DefaultMojang()}
 	a.MailSettings = &api.MailSettings{Repo: repo, Host: hostMailSettings(cfg.SMTP, smtpPassword), NewMailer: func(s mailsettings.Settings) api.OTPMailer { return s.SMTP() }}
 	if rpID, origins := passkeyRelyingParty(cfg, publicPort); rpID == "" {
 		fmt.Fprintln(stderr, "felis nano: passkey verifier disabled (no panel host: set server.root_domain or auth.panel_hostname) — passkey endpoints return 503")

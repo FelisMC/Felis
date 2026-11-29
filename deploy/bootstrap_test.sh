@@ -256,7 +256,11 @@ run_carry() {
 }
 
 out="$(run_carry)"
-expect "a first install gets the LittleSkin default" 'tag = "littleskin"' "$out"
+if [ -z "$out" ]; then
+  echo "PASS a first install adds no default third-party auth_source"
+else
+  echo "FAIL a first install must not inject third-party sources:"; echo "$out"; fails=$((fails + 1))
+fi
 
 printf '%s\n' '[server]' 'listen = "0.0.0.0:8080"' '' '[[auth_source]]' 'tag = "guild"' \
   'prefix = "GD"' 'url = "https://guild.example/hasJoined"' '' '[smtp]' 'host = "mail.example"' \
@@ -264,7 +268,7 @@ printf '%s\n' '[server]' 'listen = "0.0.0.0:8080"' '' '[[auth_source]]' 'tag = "
 out="$(run_carry)"
 expect "an operator's root is carried forward" 'tag = "guild"' "$out"
 case "$out" in
-  *littleskin*|*"[smtp]"*) echo "FAIL the carried list must be exactly the operator's tables:"; echo "$out"; fails=$((fails + 1)) ;;
+  *my-yggdrasil*|*"[smtp]"*) echo "FAIL the carried list must be exactly the operator's tables:"; echo "$out"; fails=$((fails + 1)) ;;
   *) echo "PASS the carried list stops at the next section and adds no default" ;;
 esac
 
@@ -278,11 +282,11 @@ fi
 
 # The felis setup TUI re-encodes the whole file, which indents keys under each table.
 rm -f "$sdir/felis.host.toml"
-printf '%s\n' '[[auth_source]]' '  tag = "littleskin"' '  prefix = "LS"' '  url = "https://a.example"' \
+printf '%s\n' '[[auth_source]]' '  tag = "custom"' '  prefix = "CS"' '  url = "https://a.example"' \
   '' '[[auth_source]]' '  tag = "guild"' '  prefix = "GD"' '  url = "https://b.example"' \
   > "$sdir/felis.pod.toml"
 out="$(run_carry)"
-expect "both encoder-written tables are carried (first)" '  tag = "littleskin"' "$out"
+expect "both encoder-written tables are carried (first)" '  tag = "custom"' "$out"
 expect "both encoder-written tables are carried (second)" '  tag = "guild"' "$out"
 
 # TOML allows spaces inside the brackets and a quoted key. Each is still the operator's table.
@@ -332,9 +336,9 @@ listen = "0.0.0.0:8080"
 # is, and with no [[auth_source]] at all the server is Mojang-only.
 
 [[auth_source]]
-  tag = "littleskin"
-  prefix = "LS"
-  url = "https://littleskin.cn/api/yggdrasil/sessionserver/session/minecraft/hasJoined"
+  tag = "custom"
+  prefix = "CS"
+  url = "https://custom.example/api/yggdrasil/sessionserver/session/minecraft/hasJoined"
 TOML
 
 out="$(run_smtp "$smtp_dir")"
@@ -356,9 +360,9 @@ esac
 # Write the carry back as write_felis_toml does and extract again: a second re-run adds nothing.
 {
   printf '%s\n' "$out"
-  printf '\n%s\n' '# Third-party Yggdrasil sources federated by the hasJoined multiplexer. Mojang is'
-  printf '%s\n' '[[auth_source]]' '  tag = "littleskin"' '  prefix = "LS"' \
-    '  url = "https://littleskin.cn/api/yggdrasil/sessionserver/session/minecraft/hasJoined"'
+  printf '\n%s\n' '# Third-party Yggdrasil sources federated by the hasJoined multiplexer.'
+  printf '%s\n' '[[auth_source]]' '  tag = "custom"' '  prefix = "CS"' \
+    '  url = "https://custom.example/api/yggdrasil/sessionserver/session/minecraft/hasJoined"'
 } > "$smtp_dir/felis.host.toml"
 out2="$(run_smtp "$smtp_dir")"
 printf '%s\n' "$out" > "$smtp_dir/first"
@@ -406,11 +410,11 @@ tblock="$(awk '/^set_toml_key\(\) \{/,/^}/' "$BS")"
 [ -n "$tblock" ] || { echo "FAIL: no set_toml_key found in $BS"; exit 1; }
 set_key() { bash -c "$tblock"'
   set_toml_key "$@"' _ "$@"; }
-printf '%s\n' '# Felis-nano' '[[auth_source]]' 'tag = "littleskin"' 'prefix = "LS"' 'url = "https://littleskin.cn/x"' > "$sdir/legacy.toml"
+printf '%s\n' '# Felis-nano' '[[auth_source]]' 'tag = "custom"' 'prefix = "CS"' 'url = "https://custom.example/x"' > "$sdir/legacy.toml"
 set_key "$sdir/legacy.toml" server root_domain '"mc.example.com"' > "$sdir/step1.toml"
 set_key "$sdir/step1.toml" database url '"postgres://felis:pw@127.0.0.1:5432/felis"' > "$sdir/step2.toml"
 out="$(cat "$sdir/step2.toml")"
-expect "a legacy file keeps its auth source" "$(printf '[[auth_source]]\ntag = "littleskin"\nprefix = "LS"\nurl = "https://littleskin.cn/x"')" "$out"
+expect "a legacy file keeps its auth source" "$(printf '[[auth_source]]\ntag = "custom"\nprefix = "CS"\nurl = "https://custom.example/x"')" "$out"
 expect "a legacy file gains [server] root_domain" "$(printf '[server]\nroot_domain = "mc.example.com"')" "$out"
 expect "a legacy file gains [database] url" "$(printf '[database]\nurl = "postgres://felis:pw@127.0.0.1:5432/felis"')" "$out"
 set_key "$sdir/step2.toml" server root_domain '"mc.example.com"' > "$sdir/step3.toml"
@@ -419,7 +423,7 @@ if cmp -s "$sdir/step2.toml" "$sdir/step4.toml"; then echo "PASS a re-run leaves
   echo "FAIL a re-run changed felis.toml:"; diff "$sdir/step2.toml" "$sdir/step4.toml"; fails=$((fails + 1)); fi
 out="$(set_key "$sdir/step2.toml" database url '"postgres://felis:new@127.0.0.1:5433/felis"')"
 expect "a new database url replaces the old" "$(printf '[database]\nurl = "postgres://felis:new@127.0.0.1:5433/felis"')" "$out"
-expect "an auth source's url stays" 'url = "https://littleskin.cn/x"' "$out"
+expect "an auth source's url stays" 'url = "https://custom.example/x"' "$out"
 case "$out" in
   *'felis:pw@'*) echo "FAIL the old database url survived:"; echo "$out"; fails=$((fails + 1)) ;;
   *) echo "PASS the old database url is gone" ;;

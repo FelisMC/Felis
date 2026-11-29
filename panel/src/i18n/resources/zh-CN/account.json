@@ -154,6 +154,7 @@
   "staff_linked_desc": "此角色已关联至当前管理员账户，加入游戏时将识别对应的管理身份。",
   "staff_link_desc": "关联 Minecraft 角色后，加入游戏时将识别对应的管理身份。面板管理功能不依赖此关联，可稍后配置。",
   "staff_sources_loading": "正在读取认证源…",
+  "staff_sources_empty": "当前未启用任何认证源。请先在「认证源」中启用正版验证或第三方认证源，或改用游戏内绑定码。",
   "staff_source_mojang": "Minecraft 正版",
   "staff_source": "认证源",
   "staff_profile": "Minecraft 角色名或 UUID",

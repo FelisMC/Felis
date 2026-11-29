@@ -492,9 +492,13 @@ func TestPremiumNameCache(t *testing.T) {
 func TestHasJoinedPremiumNameRename(t *testing.T) {
 	thirdPartyLogin := func(t *testing.T, name string) sessionProfile {
 		t.Helper()
+		mojang := fakeYgg(t, "", "")
 		third := fakeYgg(t, notchMojangID, name)
 		api := newTestAPI(newFakeRepo(), newFakeCluster())
-		api.AuthSources = []AuthSource{{Tag: "littleskin", Prefix: "LS", URL: third.URL, Identity: false}}
+		api.AuthSources = []AuthSource{
+			{Tag: "mojang", URL: mojang.URL, Identity: true},
+			{Tag: "guild", Prefix: "GD", URL: third.URL, Identity: false},
+		}
 		w := getHasJoined(api.InternalHandler(), name, "abc")
 		if w.Code != http.StatusOK {
 			t.Fatalf("code = %d, want 200 (%q)", w.Code, w.Body.String())
@@ -513,8 +517,8 @@ func TestHasJoinedPremiumNameRename(t *testing.T) {
 
 	t.Run("premium name is prefixed", func(t *testing.T) {
 		stubMojangNames(t, "Notch")
-		if got := thirdPartyLogin(t, "Notch").Name; got != "LS_Notch" {
-			t.Fatalf("name = %q, want %q", got, "LS_Notch")
+		if got := thirdPartyLogin(t, "Notch").Name; got != "GD_Notch" {
+			t.Fatalf("name = %q, want %q", got, "GD_Notch")
 		}
 	})
 
@@ -523,8 +527,8 @@ func TestHasJoinedPremiumNameRename(t *testing.T) {
 	t.Run("long premium name is truncated to fit", func(t *testing.T) {
 		stubMojangNames(t, "Antidisestablish") // 16 chars: the protocol maximum
 		got := thirdPartyLogin(t, "Antidisestablish").Name
-		if got != "LS_Antidisestabl" {
-			t.Fatalf("name = %q, want %q", got, "LS_Antidisestabl")
+		if got != "GD_Antidisestabl" {
+			t.Fatalf("name = %q, want %q", got, "GD_Antidisestabl")
 		}
 		if len(got) > mcUsernameMax {
 			t.Fatalf("name %q is %d chars, over the %d-char protocol limit", got, len(got), mcUsernameMax)
@@ -535,8 +539,45 @@ func TestHasJoinedPremiumNameRename(t *testing.T) {
 	// outage must not become an opportunity to hold someone else's name.
 	t.Run("mojang unreachable -> fails closed and renames", func(t *testing.T) {
 		setProfileAPI(t, "http://127.0.0.1:1/") // nothing listening: instant connection refused
-		if got := thirdPartyLogin(t, "Notch").Name; got != "LS_Notch" {
-			t.Fatalf("name = %q, want %q — a failed lookup must not leave a squatter holding the name", got, "LS_Notch")
+		if got := thirdPartyLogin(t, "Notch").Name; got != "GD_Notch" {
+			t.Fatalf("name = %q, want %q — a failed lookup must not leave a squatter holding the name", got, "GD_Notch")
+		}
+	})
+
+	t.Run("mojang disabled skips premium lookup and keeps name", func(t *testing.T) {
+		lookups := profileAPIAnswering(t, http.StatusOK)
+		third := fakeYgg(t, notchMojangID, "Notch")
+		api := newTestAPI(newFakeRepo(), newFakeCluster())
+		api.AuthSources = []AuthSource{{Tag: "guild", Prefix: "GD", URL: third.URL, Identity: false}}
+		w := getHasJoined(api.InternalHandler(), "Notch", "abc")
+		if w.Code != http.StatusOK || profileOf(t, w).Name != "Notch" {
+			t.Fatalf("code=%d body=%q, want unprefixed Notch", w.Code, w.Body.String())
+		}
+		if lookups.Load() != 0 {
+			t.Fatalf("api.mojang.com called %d times while Mojang source disabled", lookups.Load())
+		}
+	})
+
+	t.Run("mojang after third-party still protects premium names", func(t *testing.T) {
+		stubMojangNames(t, "Notch")
+		mojang := fakeYgg(t, notchMojangID, "Notch")
+		third := fakeYgg(t, "0123456789abcdef0123456789abcdef", "Notch")
+		api := newTestAPI(newFakeRepo(), newFakeCluster())
+		api.AuthSources = []AuthSource{
+			{Tag: "guild", Prefix: "GD", URL: third.URL, Identity: false},
+			{Tag: "mojang", URL: mojang.URL, Identity: true},
+		}
+		w := getHasJoined(api.InternalHandler(), "Notch", "abc")
+		if w.Code != http.StatusOK || profileOf(t, w).Name != "GD_Notch" {
+			t.Fatalf("code=%d body=%q, want GD_Notch", w.Code, w.Body.String())
+		}
+	})
+
+	t.Run("no enabled auth sources -> 204", func(t *testing.T) {
+		api := newTestAPI(newFakeRepo(), newFakeCluster())
+		api.AuthSources = []AuthSource{}
+		if w := getHasJoined(api.InternalHandler(), "Notch", "abc"); w.Code != http.StatusNoContent {
+			t.Fatalf("code = %d, want 204", w.Code)
 		}
 	})
 

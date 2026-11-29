@@ -21,6 +21,7 @@ import { configProblem, type ConfigFieldSpec } from "../src/components/files/con
 import { memoryLimit } from "../src/lib/resourceUsage";
 import type { Plugin } from "vite";
 import type {
+  MojangAuthSourceConfig,
   AuthSourceConfig,
   AuthSourcesSettings,
   WakePolicySettings,
@@ -815,7 +816,8 @@ function initialState(): MockState {
       storage: { mode: "local" },
     },
     authSources: {
-      sources: [{ tag: "littleskin", prefix: "LS", url: "https://littleskin.cn/api/yggdrasil/sessionserver/session/minecraft/hasJoined", api_url: "", enabled: true }],
+      mojang: { enabled: true, position: 0 },
+      sources: [{ tag: "guild-auth", prefix: "GD", url: "https://auth.example.org/api/yggdrasil/sessionserver/session/minecraft/hasJoined", api_url: "", enabled: true }],
       retired: [],
       revision: "installation-defaults",
       managed: false,
@@ -2495,8 +2497,12 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
       if (is("GET", ctx)) {
         sendJSON(ctx.res, 200, ctx.state.authSources);
       } else if (is("PUT", ctx)) {
-        const body = await readJSON<{ sources: AuthSourceConfig[]; revision: string }>(ctx.req);
-        if (body.revision !== ctx.state.authSources.revision) {
+        const body = await readJSON<{ mojang?: MojangAuthSourceConfig; sources: AuthSourceConfig[]; revision: string }>(ctx.req);
+        if (!body.mojang || body.mojang.position < 0 || body.mojang.position > body.sources.length) {
+          sendError(ctx.res, 400, "bad_request", "invalid mojang configuration");
+        } else if (body.sources.some((s) => s.tag.toLowerCase() === "mojang")) {
+          sendError(ctx.res, 400, "bad_request", "tag mojang is reserved");
+        } else if (body.revision !== ctx.state.authSources.revision) {
           sendError(ctx.res, 409, "auth_sources_changed", "authentication sources changed; reload before saving");
         } else if (ctx.state.authSources.retired.some((r) => body.sources.some((s) => s.tag === r.tag && s.url !== r.url))) {
           sendError(ctx.res, 409, "auth_source_tag_retired", "a deleted source's ID can be reused only with its endpoint");
@@ -2505,7 +2511,8 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
           const { sources, retired } = ctx.state.authSources;
           const kept = retired.filter((r) => !body.sources.some((s) => s.tag === r.tag));
           const deleted = sources.filter((source) => !body.sources.some((s) => s.tag === source.tag)).map(({ tag, url }) => ({ tag, url }));
-          ctx.state.authSources = { sources: body.sources, retired: [...kept, ...deleted], revision: createHash("sha256").update(JSON.stringify(body.sources)).digest("hex"), managed: true };
+          const revision = createHash("sha256").update(JSON.stringify({ mojang: body.mojang, sources: body.sources })).digest("hex");
+          ctx.state.authSources = { mojang: body.mojang, sources: body.sources, retired: [...kept, ...deleted], revision, managed: true };
           sendJSON(ctx.res, 200, ctx.state.authSources);
         }
       } else {
@@ -2514,13 +2521,29 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
       }
       return true;
     }
-    case "GET account/link/sources":
+    case "GET account/link/sources": {
       if (!isAdmin(ctx.account.role)) {
         sendError(ctx.res, 403, "forbidden", "admin account required");
         return true;
       }
-      sendJSON(ctx.res, 200, { sources: [{ tag: "mojang", prefix: "", lookup_available: true }, ...ctx.state.authSources.sources.filter((source) => source.enabled).map((source) => ({ tag: source.tag, prefix: source.prefix, lookup_available: !!source.api_url || source.url.endsWith("/sessionserver/session/minecraft/hasJoined") }))] });
+      const { mojang, sources } = ctx.state.authSources;
+      const merged: Array<{ tag: string; prefix: string; lookup_available: boolean }> = [];
+      for (let i = 0; i <= sources.length; i += 1) {
+        if (i === mojang.position && mojang.enabled) {
+          merged.push({ tag: "mojang", prefix: "", lookup_available: true });
+        }
+        const source = sources[i];
+        if (source?.enabled) {
+          merged.push({
+            tag: source.tag,
+            prefix: source.prefix,
+            lookup_available: !!source.api_url || source.url.endsWith("/sessionserver/session/minecraft/hasJoined"),
+          });
+        }
+      }
+      sendJSON(ctx.res, 200, { sources: merged });
       return true;
+    }
     case "GET platform/db-backup": {
       if (ctx.account.role !== "owner") {
         sendError(ctx.res, 403, "forbidden", "owner account required");

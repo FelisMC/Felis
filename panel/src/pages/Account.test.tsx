@@ -86,7 +86,7 @@ beforeEach(() => {
   mocks.linkStatus.mockReset().mockResolvedValue({ linked: true });
   mocks.listMyLinks.mockReset().mockResolvedValue({ links: [] });
   mocks.unlinkMyAccount.mockReset().mockResolvedValue({ ok: true, mc_uuid: "" });
-  mocks.linkSources.mockReset().mockResolvedValue({ sources: [{ tag: "littleskin", lookup_available: true }] });
+  mocks.linkSources.mockReset().mockResolvedValue({ sources: [{ tag: "guild-auth", lookup_available: true }] });
   mocks.lookupProfile.mockReset();
   mocks.linkProfile.mockReset();
   mocks.linkVerify.mockReset();
@@ -232,7 +232,7 @@ describe("Account migration", () => {
 
 
 describe("staff Minecraft role designation", () => {
-  const profile = { source: "littleskin", name: "LemonMiaow", profile_uuid: "123456781234423482341234567890ab", mc_uuid: "canonical-role", auth_source: "thirdparty" };
+  const profile = { source: "guild-auth", name: "LemonMiaow", profile_uuid: "123456781234423482341234567890ab", mc_uuid: "canonical-role", auth_source: "thirdparty" };
   beforeEach(() => {
     mocks.identity = { ...identity(true), role: "owner", is_admin: true, is_owner: true };
     mocks.linkStatus.mockResolvedValue({ linked: false });
@@ -250,13 +250,22 @@ describe("staff Minecraft role designation", () => {
   it("previews a role in the chosen source before confirmation writes a binding", async () => {
     renderAccount();
     await previewRole();
-    expect(mocks.lookupProfile).toHaveBeenCalledWith("littleskin", "LemonMiaow");
+    expect(mocks.lookupProfile).toHaveBeenCalledWith("guild-auth", "LemonMiaow");
     expect(screen.getByText(profile.profile_uuid)).toBeTruthy();
     expect(mocks.linkProfile).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole("button", { name: t("account:staff_confirm") }));
-    expect(mocks.linkProfile).toHaveBeenCalledWith("littleskin", profile.profile_uuid);
+    expect(mocks.linkProfile).toHaveBeenCalledWith("guild-auth", profile.profile_uuid);
     expect(await screen.findByText(t("account:staff_linked_desc"))).toBeTruthy();
     expect(mocks.linkVerify).not.toHaveBeenCalled();
+  });
+
+  it("disables role lookup when no authentication sources are enabled", async () => {
+    mocks.linkSources.mockResolvedValue({ sources: [] });
+    renderAccount();
+    expect(await screen.findByText(t("account:staff_sources_empty"))).toBeTruthy();
+    expect((screen.getByRole("combobox", { name: t("account:staff_source") }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByLabelText(t("account:staff_profile")) as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: t("account:staff_lookup") }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("discards a preview when the input changes", async () => {

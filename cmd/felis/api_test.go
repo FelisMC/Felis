@@ -65,30 +65,43 @@ func TestPasskeyRelyingPartyIncludesConfiguredNodePort(t *testing.T) {
 
 func TestAuthSourcesFromConfig(t *testing.T) {
 	for _, tc := range []struct {
-		name       string
-		configured []config.AuthSourceConfig
+		name          string
+		mojangEnabled bool
+		configured    []config.AuthSourceConfig
 	}{
-		{"no configured sources", nil},
-		{"configured sources", []config.AuthSourceConfig{
-			{Tag: "littleskin", Prefix: "LS", URL: "https://littleskin.example/hasJoined"},
+		{"no configured sources, mojang enabled", true, nil},
+		{"no configured sources, mojang disabled", false, nil},
+		{"configured sources, mojang enabled", true, []config.AuthSourceConfig{
+			{Tag: "custom", Prefix: "CS", URL: "https://custom.example/hasJoined"},
+			{Tag: "guild", Prefix: "GD", URL: "https://guild.example/hasJoined", APIURL: "https://guild.example/api"},
+		}},
+		{"configured sources, mojang disabled", false, []config.AuthSourceConfig{
 			{Tag: "guild", Prefix: "GD", URL: "https://guild.example/hasJoined", APIURL: "https://guild.example/api"},
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := authSourcesFromConfig(tc.configured)
-			if len(got) != len(tc.configured)+1 {
-				t.Fatalf("got %d sources, want Mojang + %d configured", len(got), len(tc.configured))
+			got := authSourcesFromConfig(tc.configured, tc.mojangEnabled)
+			wantLen := len(tc.configured)
+			if tc.mojangEnabled {
+				wantLen++
 			}
-			if got[0].Tag != "mojang" || got[0].URL != mojangSessionServer || !got[0].Identity {
-				t.Errorf("first source = %+v, want the Mojang identity anchor", got[0])
+			if len(got) != wantLen {
+				t.Fatalf("got %d sources, want %d", len(got), wantLen)
+			}
+			offset := 0
+			if tc.mojangEnabled {
+				if got[0].Tag != "mojang" || got[0].URL != mojangSessionServer || !got[0].Identity {
+					t.Errorf("first source = %+v, want the Mojang identity anchor", got[0])
+				}
+				offset = 1
 			}
 			for i, c := range tc.configured {
-				s := got[i+1]
+				s := got[i+offset]
 				if s.Identity {
 					t.Errorf("configured source %q is marked Identity; only Mojang may be", c.Tag)
 				}
 				if s.Tag != c.Tag || s.Prefix != c.Prefix || s.URL != c.URL || s.APIURL != c.APIURL {
-					t.Errorf("source %d = %+v, want %+v in config order", i+1, s, c)
+					t.Errorf("source %d = %+v, want %+v in config order", i+offset, s, c)
 				}
 			}
 		})

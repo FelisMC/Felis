@@ -48,6 +48,7 @@ import type {
   LinkedAccount,
   LinkResult,
   MinecraftAuthSource,
+  MojangAuthSourceConfig,
   AuthSourceConfig,
   AuthSourcesSettings,
   MailSettings,
@@ -1070,7 +1071,8 @@ export const api = rejectingSync({
   clearMailSettings: () => request<MailSettings>("DELETE", "/settings/smtp"),
   testMailSettings: (body: MailSettingsRequest) => request<{ sent_to: string }>("POST", "/settings/smtp/test", body),
   getAuthSources: () => request<AuthSourcesSettings>("GET", "/settings/auth-sources"),
-  setAuthSources: (sources: AuthSourceConfig[], revision: string) => request<AuthSourcesSettings>("PUT", "/settings/auth-sources", { sources, revision }),
+  setAuthSources: (mojang: MojangAuthSourceConfig, sources: AuthSourceConfig[], revision: string) =>
+    request<AuthSourcesSettings>("PUT", "/settings/auth-sources", { mojang, sources, revision }),
   testAuthSource: (source: AuthSourceConfig) => request<{ ok: boolean; status: number; elapsed_ms: number }>("POST", "/settings/auth-sources/test", source),
 
   lookupProfile: (source: string, profile: string) =>

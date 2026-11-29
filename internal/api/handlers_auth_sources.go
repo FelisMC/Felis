@@ -17,6 +17,11 @@ import (
 
 const authSourcesKey = "auth_sources"
 
+type mojangAuthSource struct {
+	Enabled  bool `json:"enabled"`
+	Position int  `json:"position"`
+}
+
 type authSourceEntry struct {
 	config.AuthSourceConfig
 	Enabled bool `json:"enabled"`
@@ -29,22 +34,64 @@ type retiredAuthSource struct {
 }
 
 type authSourcesView struct {
+	Mojang   mojangAuthSource    `json:"mojang"`
 	Sources  []authSourceEntry   `json:"sources"`
 	Retired  []retiredAuthSource `json:"retired"`
 	Revision string              `json:"revision"`
 	Managed  bool                `json:"managed"`
 }
 
-// storedAuthSources also accepts the legacy bare sources array.
+// storedAuthSources also accepts the legacy bare sources array without a mojang object.
 type storedAuthSources struct {
+	Mojang  *mojangAuthSource   `json:"mojang,omitempty"`
 	Sources []authSourceEntry   `json:"sources"`
 	Retired []retiredAuthSource `json:"retired"`
 }
 
 // AuthSourceSettings reads durable overrides on login; store failures must not revive disabled sources.
 type AuthSourceSettings struct {
-	Repo     Repo
-	Defaults []AuthSource
+	Repo                  Repo
+	Defaults              []AuthSource
+	DefaultMojangDisabled bool
+}
+
+func defaultMojangConfig(disabled bool) mojangAuthSource {
+	return mojangAuthSource{Enabled: !disabled, Position: 0}
+}
+
+func validateMojangAuthSource(m mojangAuthSource, sourceCount int) error {
+	if m.Position < 0 || m.Position > sourceCount {
+		return fmt.Errorf("mojang position %d is outside 0..%d", m.Position, sourceCount)
+	}
+	return nil
+}
+
+func findIdentitySource(sources []AuthSource) *AuthSource {
+	for _, s := range sources {
+		if s.Identity {
+			copy := s
+			return &copy
+		}
+	}
+	return nil
+}
+
+func hasIdentitySource(sources []AuthSource) bool {
+	return findIdentitySource(sources) != nil
+}
+
+func mergeActiveAuthSources(identity *AuthSource, mojang mojangAuthSource, entries []authSourceEntry) []AuthSource {
+	out := make([]AuthSource, 0, len(entries)+1)
+	for i := 0; i <= len(entries); i++ {
+		if i == mojang.Position && mojang.Enabled && identity != nil {
+			out = append(out, *identity)
+		}
+		if i < len(entries) && entries[i].Enabled {
+			e := entries[i]
+			out = append(out, AuthSource{Tag: e.Tag, Prefix: e.Prefix, URL: e.URL, APIURL: e.APIURL})
+		}
+	}
+	return out
 }
 
 func validateAuthSourceEntries(entries []authSourceEntry) error {
@@ -59,10 +106,15 @@ func validateAuthSourceEntries(entries []authSourceEntry) error {
 }
 
 func (s *AuthSourceSettings) read(ctx context.Context) (authSourcesView, []byte, error) {
-	view := authSourcesView{Sources: []authSourceEntry{}, Retired: []retiredAuthSource{}}
+	view := authSourcesView{
+		Mojang:  defaultMojangConfig(false),
+		Sources: []authSourceEntry{},
+		Retired: []retiredAuthSource{},
+	}
 	raw, err := s.Repo.GetSetting(ctx, authSourcesKey)
 	switch {
 	case errors.Is(err, ErrNotFound):
+		view.Mojang = defaultMojangConfig(s.DefaultMojangDisabled)
 		for _, source := range s.Defaults {
 			if !source.Identity {
 				view.Sources = append(view.Sources, authSourceEntry{AuthSourceConfig: config.AuthSourceConfig{
@@ -84,6 +136,9 @@ func (s *AuthSourceSettings) read(ctx context.Context) (authSourcesView, []byte,
 		if err != nil {
 			return view, nil, fmt.Errorf("auth sources: invalid stored configuration: %w", err)
 		}
+		if stored.Mojang != nil {
+			view.Mojang = *stored.Mojang
+		}
 		view.Sources, view.Managed = stored.Sources, true
 		if stored.Retired != nil {
 			view.Retired = stored.Retired
@@ -92,12 +147,18 @@ func (s *AuthSourceSettings) read(ctx context.Context) (authSourcesView, []byte,
 	if err := validateAuthSourceEntries(view.Sources); err != nil {
 		return view, nil, err
 	}
-	view.Revision = authSourcesRevision(view.Sources)
+	if err := validateMojangAuthSource(view.Mojang, len(view.Sources)); err != nil {
+		return view, nil, err
+	}
+	view.Revision = authSourcesRevision(view.Mojang, view.Sources)
 	return view, raw, nil
 }
 
-func authSourcesRevision(sources []authSourceEntry) string {
-	canonical, _ := json.Marshal(sources)
+func authSourcesRevision(mojang mojangAuthSource, sources []authSourceEntry) string {
+	canonical, _ := json.Marshal(struct {
+		Mojang  mojangAuthSource  `json:"mojang"`
+		Sources []authSourceEntry `json:"sources"`
+	}{Mojang: mojang, Sources: sources})
 	sum := sha256.Sum256(canonical)
 	return hex.EncodeToString(sum[:])
 }
@@ -135,18 +196,7 @@ func (a *API) currentAuthSources(ctx context.Context) ([]AuthSource, error) {
 	if err != nil {
 		return nil, err
 	}
-	sources := make([]AuthSource, 0, len(view.Sources)+1)
-	for _, source := range a.AuthSourceSettings.Defaults {
-		if source.Identity {
-			sources = append(sources, source)
-		}
-	}
-	for _, entry := range view.Sources {
-		if entry.Enabled {
-			sources = append(sources, AuthSource{Tag: entry.Tag, Prefix: entry.Prefix, URL: entry.URL, APIURL: entry.APIURL})
-		}
-	}
-	return sources, nil
+	return mergeActiveAuthSources(findIdentitySource(a.AuthSourceSettings.Defaults), view.Mojang, view.Sources), nil
 }
 
 func (a *API) handleGetAuthSources(w http.ResponseWriter, r *http.Request) {
@@ -175,6 +225,7 @@ func (a *API) handleSetAuthSources(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
+		Mojang   *mojangAuthSource `json:"mojang"`
 		Sources  []authSourceEntry `json:"sources"`
 		Revision string            `json:"revision"`
 	}
@@ -182,7 +233,15 @@ func (a *API) handleSetAuthSources(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
+	if body.Mojang == nil {
+		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "mojang configuration is required"))
+		return
+	}
 	if err := validateAuthSourceEntries(body.Sources); err != nil {
+		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "%s", err))
+		return
+	}
+	if err := validateMojangAuthSource(*body.Mojang, len(body.Sources)); err != nil {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "%s", err))
 		return
 	}
@@ -200,7 +259,7 @@ func (a *API) handleSetAuthSources(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	value, _ := json.Marshal(storedAuthSources{Sources: body.Sources, Retired: retired})
+	value, _ := json.Marshal(storedAuthSources{Mojang: body.Mojang, Sources: body.Sources, Retired: retired})
 	err = a.AuthSourceSettings.Repo.CompareAndSetSetting(r.Context(), authSourcesKey, expected, value)
 	if errors.Is(err, ErrConflict) {
 		writeError(w, r, newError(http.StatusConflict, "auth_sources_changed", "authentication sources changed; reload before saving"))
@@ -210,8 +269,8 @@ func (a *API) handleSetAuthSources(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	view.Sources, view.Retired, view.Managed = body.Sources, retired, true
-	view.Revision = authSourcesRevision(body.Sources)
+	view.Mojang, view.Sources, view.Retired, view.Managed = *body.Mojang, body.Sources, retired, true
+	view.Revision = authSourcesRevision(view.Mojang, body.Sources)
 	a.audit(r, "auth_sources.updated", "")
 	writeJSON(w, http.StatusOK, view)
 }

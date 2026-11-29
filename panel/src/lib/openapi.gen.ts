@@ -2206,7 +2206,7 @@ export interface paths {
         get: operations["getAuthSources"];
         /**
          * Save authentication sources (Owner, fresh reauthentication).
-         * @description Atomically persists an override in platform_settings. It applies to the next login and role lookup on every API replica without restarting; existing players stay online. Tags identify permanent UUID namespaces: a source left out of sources is deleted and its tag retired, reusable only with the same url. Mojang remains built-in and trusted, while configured sources always remain third-party. Nano remains TOML-only.
+         * @description Atomically persists an override in platform_settings. It applies to the next login and role lookup on every API replica without restarting; existing players stay online. Tags identify permanent UUID namespaces: a source left out of sources is deleted and its tag retired, reusable only with the same url. Built-in Mojang stays trusted when enabled and may be ordered alongside third-party sources or disabled altogether; configured third-party sources never assert official UUIDs. Nano remains TOML-only.
          */
         put: operations["setAuthSources"];
         post?: never;
@@ -4082,6 +4082,11 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        MojangAuthSourceConfig: {
+            enabled: boolean;
+            /** @description Zero-based priority index merged with third-party sources (0 checks Mojang first). */
+            position: number;
+        };
         AuthSourceConfig: {
             /** @description Permanent UUID namespace. A deleted tag stays reserved for its endpoint (see retired). mojang is reserved. */
             tag: string;
@@ -4282,7 +4287,8 @@ export interface components {
             revision: string;
         };
         AuthSourcesSettings: {
-            /** @description Third-party sources in priority order; built-in Mojang always precedes them and is immutable. */
+            mojang: components["schemas"]["MojangAuthSourceConfig"];
+            /** @description Third-party sources in priority order; merged with Mojang at mojang.position during authentication. */
             sources: components["schemas"]["AuthSourceConfig"][];
             /** @description Tags of deleted sources with the endpoint each pointed at. Player UUIDs derive from the tag, so a retired tag can be added again only with the same url; any other url returns 409 auth_source_tag_retired. */
             retired: {
@@ -11365,6 +11371,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    mojang: components["schemas"]["MojangAuthSourceConfig"];
                     sources: components["schemas"]["AuthSourceConfig"][];
                     revision: string;
                 };

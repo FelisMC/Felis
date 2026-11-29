@@ -4220,7 +4220,7 @@ auth_lines() {
   if [ -n "$carried" ]; then printf '%s\n' "$carried"; fi
 }
 
-# Preserve explicit auth-source tables, including a deliberately empty Mojang-only configuration.
+# Preserve explicit auth-source tables; a fresh install enables Mojang only.
 persisted_auth_source_blocks() {
   local f
   for f in "${STATE_DIR}/felis.host.toml" "${STATE_DIR}/felis.pod.toml"; do
@@ -4230,8 +4230,6 @@ persisted_auth_source_blocks() {
          f { print }' "$f"
     return 0
   done
-  printf '%s\n' '[[auth_source]]' 'tag = "littleskin"' 'prefix = "LS"' \
-    'url = "https://littleskin.cn/api/yggdrasil/sessionserver/session/minecraft/hasJoined"'
 }
 
 # Preserve operator retention settings; installer-owned store/path stay derived and warn_before must be single-line.
@@ -4413,15 +4411,20 @@ ${offsite_section}[auth]
 ${auth_body}
 
 ${smtp_block}
-# Third-party Yggdrasil sources federated by the hasJoined multiplexer. Mojang is
-# always the code-owned identity anchor (premium-first), prepended in Go; sources here
-# append as namespace-rewritten guests. A fresh install federates LittleSkin. Edit the
-# list in ${STATE_DIR}/felis.host.toml and rerun the installer; re-runs keep it as it
-# is, and with no [[auth_source]] at all the server is Mojang-only.
+# Third-party Yggdrasil sources federated by the hasJoined multiplexer. Mojang is built in
+# and enabled by default (set [auth] mojang = false or manage order/status in Auth sources).
+# Sources here append as namespace-rewritten guests; a fresh install starts Mojang-only.
+# Edit the list in ${STATE_DIR}/felis.host.toml and rerun the installer, or manage sources
+# from the panel (Auth sources, which takes precedence).
 # Order is trust: the first source that answers 200 wins, so list the most trusted roots
 # first, and remove a compromised root rather than just moving it down.
 # A tag is permanent: it is hashed into every player UUID of its source, so changing it
 # (even its case) gives all of them new UUIDs and orphans their data, links and bans.
+#
+# [[auth_source]]
+#   tag = "my-yggdrasil"
+#   prefix = "YG"
+#   url = "https://auth.example.org/api/yggdrasil/sessionserver/session/minecraft/hasJoined"
 ${auth_source_blocks}
 EOF
 }
@@ -5838,13 +5841,14 @@ root_domain = "${FELIS_ROOT_DOMAIN}"
 url = "${url}"
 
 # Third-party Yggdrasil sources are managed in the panel (Auth sources); entries
-# here are the defaults it starts from. Mojang is always the first source.
+# here are the defaults it starts from. Mojang is built in and enabled by default
+# unless [auth] mojang = false is set.
 # tag is permanent: it is hashed into every player UUID of its source.
 #
 # [[auth_source]]
-# tag = "littleskin"
-# prefix = "LS"
-# url = "https://littleskin.cn/api/yggdrasil/sessionserver/session/minecraft/hasJoined"
+# tag = "my-yggdrasil"
+# prefix = "YG"
+# url = "https://auth.example.org/api/yggdrasil/sessionserver/session/minecraft/hasJoined"
 EOF
   fi
   chgrp "$NANO_USER" "$target"

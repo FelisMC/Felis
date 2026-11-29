@@ -155,6 +155,7 @@
   "staff_linked_desc": "This profile is linked to the current administrator account. Its management identity is recognized when joining the game.",
   "staff_link_desc": "Link a Minecraft profile to identify its management role when joining the game. Panel administration does not require this link and it can be configured later.",
   "staff_sources_loading": "Loading authentication sources…",
+  "staff_sources_empty": "No authentication sources are enabled. Enable Mojang or a third-party source under Authentication sources, or use an in-game binding code.",
   "staff_source_mojang": "Minecraft official",
   "staff_source": "Authentication source",
   "staff_profile": "Minecraft role name or UUID",

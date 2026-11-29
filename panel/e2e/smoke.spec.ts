@@ -15,7 +15,7 @@ test("admin headings share their size and gutters and stay pinned while content 
     metrics.push(await heading.evaluate((el) => ({ x: el.getBoundingClientRect().x, y: el.getBoundingClientRect().y, size: getComputedStyle(el).fontSize })));
     expect(await page.getByRole("main").getByRole("heading", { level: 1 }).count()).toBe(0);
     if (path === "/admin/auth-sources") {
-      await page.getByRole("button", { name: t("authSources:expand", { name: "littleskin" }) }).click();
+      await page.getByRole("button", { name: t("authSources:expand", { name: "guild-auth" }) }).click();
       await expectPinnedHeading(page, t(title), 0);
     } else if (path === "/admin/lobby") {
       await expect(page.getByLabel(t("lobby:bookTitle"))).toBeEnabled();
@@ -82,10 +82,10 @@ test("account cards keep compact headings and aligned form fields", async ({ pag
 });
 
 test("an unlinked Owner can manage the panel, then preview and confirm a game role", async ({ page, signIn }) => {
-  const profile = { source: "littleskin", name: "LemonMiaow", profile_uuid: "123456781234423482341234567890ab", mc_uuid: "canonical-role", auth_source: "thirdparty" };
+  const profile = { source: "guild-auth", name: "LemonMiaow", profile_uuid: "123456781234423482341234567890ab", mc_uuid: "canonical-role", auth_source: "thirdparty" };
   let linked = false;
   await page.route("**/api/v1/account/link/start", (route) => route.fulfill({ json: { linked } }));
-  await page.route("**/api/v1/account/link/sources", (route) => route.fulfill({ json: { sources: [{ tag: "littleskin", lookup_available: true }] } }));
+  await page.route("**/api/v1/account/link/sources", (route) => route.fulfill({ json: { sources: [{ tag: "guild-auth", lookup_available: true }] } }));
   await page.route("**/api/v1/account/link/profile**", async (route) => {
     if (route.request().method() === "POST") {
       linked = true;

@@ -159,6 +159,11 @@ type AuthConfig struct {
 	// ClientIPHeader defaults to the TCP peer, or CF-Connecting-IP when AccessJWTAud is set.
 	ClientIPHeader string   `toml:"client_ip_header"`
 	TrustedProxies []string `toml:"trusted_proxies"`
+	Mojang         *bool    `toml:"mojang"`
+}
+
+func (a AuthConfig) DefaultMojang() bool {
+	return BoolDefault(a.Mojang, true)
 }
 
 func (a AuthConfig) ParsedTrustedProxies() ([]netip.Prefix, error) {

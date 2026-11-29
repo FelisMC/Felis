@@ -43,7 +43,7 @@ func readAuthSources(t *testing.T, a *API) authSourcesView {
 }
 
 func saveAuthSources(a *API, view authSourcesView) *httptest.ResponseRecorder {
-	body, _ := json.Marshal(map[string]any{"sources": view.Sources, "revision": view.Revision})
+	body, _ := json.Marshal(map[string]any{"mojang": view.Mojang, "sources": view.Sources, "revision": view.Revision})
 	return do(a.ExternalHandler(), "PUT", authSourcesPath, string(body), jsonHeader)
 }
 
@@ -65,7 +65,7 @@ func TestAuthSourcesSaveAndRuntime(t *testing.T) {
 	a.AuthSources[0].URL = upstream.URL + "/official"
 	a.AuthSources[1].URL = upstream.URL + "/sessionserver/session/minecraft/hasJoined"
 	before := readAuthSources(t, a)
-	if before.Managed || len(before.Sources) != 1 || before.Sources[0].Tag != "littleskin" {
+	if before.Managed || before.Mojang != (mojangAuthSource{Enabled: true, Position: 0}) || len(before.Sources) != 1 || before.Sources[0].Tag != "littleskin" {
 		t.Fatalf("defaults = %+v", before)
 	}
 	before.Sources = append(before.Sources, sourceEntry("other", "OT", upstream.URL+"/other-check"))
@@ -241,13 +241,111 @@ func TestAuthSourcesValidation(t *testing.T) {
 		})
 	}
 	a, _ := seedAuthSourcesAPI()
-	w := do(a.ExternalHandler(), "PUT", authSourcesPath, `{"sources":[],"revision":"x","identity":true}`, jsonHeader)
+	w := do(a.ExternalHandler(), "PUT", authSourcesPath, `{"sources":[],"revision":"x"}`, jsonHeader)
+	if w.Code != 400 {
+		t.Fatal("missing mojang configuration accepted")
+	}
+	for _, pos := range []int{-1, 2} {
+		v := readAuthSources(t, a)
+		v.Mojang.Position = pos
+		if w := saveAuthSources(a, v); w.Code != 400 {
+			t.Fatalf("position %d = %d, want 400", pos, w.Code)
+		}
+	}
+	w = do(a.ExternalHandler(), "PUT", authSourcesPath, `{"mojang":{"enabled":true,"position":0},"sources":[],"revision":"x","identity":true}`, jsonHeader)
 	if w.Code != 400 {
 		t.Fatal("caller could set trust policy")
 	}
 	w = do(a.ExternalHandler(), "PUT", authSourcesPath, `{}`, map[string]string{"Content-Type": "application/x-www-form-urlencoded"})
 	if w.Code != 415 {
 		t.Fatal("cross-site form accepted")
+	}
+}
+
+func TestAuthSourcesMojangToggleOrderAndLegacy(t *testing.T) {
+	const native = "123456781234423482341234567890ab"
+	mojang := fakeYgg(t, notchMojangID, "Notch")
+	guild := fakeYgg(t, native, "Notch")
+	a, repo := seedAuthSourcesAPI()
+	a.AuthSources = []AuthSource{
+		{Tag: "mojang", URL: mojang.URL, Identity: true},
+		{Tag: "guild", Prefix: "GD", URL: guild.URL},
+	}
+	a.AuthSourceSettings = &AuthSourceSettings{Repo: repo, Defaults: a.AuthSources}
+
+	// Move Mojang after guild: guild wins login priority while Mojang stays active.
+	stubMojangNames(t, "Notch")
+	v := readAuthSources(t, a)
+	v.Mojang.Position = 1
+	if w := saveAuthSources(a, v); w.Code != 200 {
+		t.Fatalf("reorder mojang = %d %s", w.Code, w.Body.String())
+	}
+	v = readAuthSources(t, a)
+	if v.Mojang.Position != 1 {
+		t.Fatalf("saved mojang position = %d, want 1", v.Mojang.Position)
+	}
+	active, err := a.currentAuthSources(context.Background())
+	if err != nil || len(active) != 2 || active[0].Tag != "guild" || active[1].Tag != "mojang" {
+		t.Fatalf("active order = %+v, err=%v", active, err)
+	}
+	w := getHasJoined(a.InternalHandler(), "Notch", "abc")
+	if w.Code != http.StatusOK || profileOf(t, w).Name != "GD_Notch" {
+		t.Fatalf("thirdparty-first with mojang active = %d %s", w.Code, w.Body.String())
+	}
+
+	// Disable Mojang only: official endpoint disappears from active chain and link sources.
+	v.Mojang.Enabled = false
+	if w := saveAuthSources(a, v); w.Code != 200 {
+		t.Fatalf("disable mojang = %d %s", w.Code, w.Body.String())
+	}
+	v = readAuthSources(t, a)
+	active, err = a.currentAuthSources(context.Background())
+	if err != nil || len(active) != 1 || active[0].Tag != "guild" {
+		t.Fatalf("active with mojang disabled = %+v, err=%v", active, err)
+	}
+	linkList := do(a.ExternalHandler(), "GET", "/api/v1/account/link/sources", "", nil)
+	if linkList.Code != 200 || strings.Contains(linkList.Body.String(), `"mojang"`) {
+		t.Fatalf("link sources kept disabled mojang: %d %s", linkList.Code, linkList.Body.String())
+	}
+
+	// Disable all sources: allowed, login returns 204, link sources returns empty list.
+	v.Sources[0].Enabled = false
+	if w := saveAuthSources(a, v); w.Code != 200 {
+		t.Fatalf("disable all = %d %s", w.Code, w.Body.String())
+	}
+	if w := getHasJoined(a.InternalHandler(), "Notch", "abc"); w.Code != http.StatusNoContent {
+		t.Fatalf("hasJoined with 0 enabled sources = %d, want 204", w.Code)
+	}
+	linkList = do(a.ExternalHandler(), "GET", "/api/v1/account/link/sources", "", nil)
+	if linkList.Code != 200 || strings.TrimSpace(linkList.Body.String()) != `{"sources":[]}` {
+		t.Fatalf("link sources when all off = %d %s", linkList.Code, linkList.Body.String())
+	}
+
+	// DefaultMojangDisabled keeps Mojang off initially, and panel can enable it later.
+	repo2 := newFakeRepo()
+	a2, _ := seedAuthSourcesAPI()
+	a2.AuthSources = []AuthSource{{Tag: "mojang", URL: mojang.URL, Identity: true}}
+	a2.AuthSourceSettings = &AuthSourceSettings{Repo: repo2, Defaults: a2.AuthSources, DefaultMojangDisabled: true}
+	v2 := readAuthSources(t, a2)
+	if v2.Mojang.Enabled {
+		t.Fatalf("initial Mojang enabled = true, want false when DefaultMojangDisabled=true")
+	}
+	if active2, err := a2.currentAuthSources(context.Background()); err != nil || len(active2) != 0 {
+		t.Fatalf("active with DefaultMojangDisabled = %+v, err=%v", active2, err)
+	}
+	v2.Mojang.Enabled = true
+	if w := saveAuthSources(a2, v2); w.Code != 200 {
+		t.Fatalf("enable mojang = %d %s", w.Code, w.Body.String())
+	}
+	if active2, err := a2.currentAuthSources(context.Background()); err != nil || len(active2) != 1 || !active2[0].Identity {
+		t.Fatalf("re-enabled mojang active = %+v, err=%v", active2, err)
+	}
+
+	// Stored payload omitting mojang defaults Mojang to enabled at position 0.
+	repo.settings[authSourcesKey] = []byte(`{"sources":[{"tag":"guild","prefix":"GD","url":"` + guild.URL + `","api_url":"","enabled":true}],"retired":[]}`)
+	legacy := readAuthSources(t, a)
+	if !legacy.Mojang.Enabled || legacy.Mojang.Position != 0 {
+		t.Fatalf("legacy object without mojang = %+v, want enabled at 0", legacy.Mojang)
 	}
 }
 

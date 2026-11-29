@@ -651,6 +651,11 @@ export interface MinecraftAuthSource {
   lookup_available: boolean;
 }
 
+export interface MojangAuthSourceConfig {
+  enabled: boolean;
+  position: number;
+}
+
 export interface AuthSourceConfig {
   tag: string;
   prefix: string;
@@ -693,6 +698,7 @@ export interface RetiredAuthSource {
 }
 
 export interface AuthSourcesSettings {
+  mojang: MojangAuthSourceConfig;
   sources: AuthSourceConfig[];
   retired: RetiredAuthSource[];
   revision: string;
