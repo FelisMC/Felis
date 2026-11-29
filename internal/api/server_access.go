@@ -45,10 +45,10 @@ func validCollaboratorRole(role string) bool {
 }
 
 func effectiveAccessRole(in serverAccessInput) string {
-	switch in.PlatformRole {
-	case "owner":
+	switch PlatformRole(in.PlatformRole) {
+	case RoleOwner:
 		return AccessRoleOwner
-	case "admin":
+	case RoleAdmin:
 		if !in.Protected || in.System {
 			return AccessRoleAdmin
 		}
@@ -86,20 +86,28 @@ func serverAccessAllowed(in serverAccessInput) bool {
 	case ActionManage:
 		return role == AccessRoleOwner || role == AccessRoleAdmin || role == AccessRoleManager
 	case ActionAdminDestructive:
-		if in.PlatformRole == "owner" {
+		switch PlatformRole(in.PlatformRole) {
+		case RoleOwner:
 			return true
+		case RoleAdmin:
+			return !in.Protected || in.System
+		default:
+			return false
 		}
-		return in.PlatformRole == "admin" && (!in.Protected || in.System)
 	default:
 		return false
 	}
 }
 
 func canManageCollaborators(platformRole string, protected bool) bool {
-	if platformRole == "owner" {
+	switch PlatformRole(platformRole) {
+	case RoleOwner:
 		return true
+	case RoleAdmin:
+		return !protected
+	default:
+		return false
 	}
-	return platformRole == "admin" && !protected
 }
 
 func canRetireServer(p *Principal, rec *ServerRecord, del bool) bool {
@@ -120,12 +128,12 @@ func canRetireServer(p *Principal, rec *ServerRecord, del bool) bool {
 
 func principalPlatformRole(p *Principal) string {
 	if p.IsOwner() {
-		return "owner"
+		return string(RoleOwner)
 	}
 	if p.IsAdmin() {
-		return "admin"
+		return string(RoleAdmin)
 	}
-	return "user"
+	return string(RoleUser)
 }
 
 func (a *API) resolveServerAccess(ctx context.Context, p *Principal, name string, rec *ServerRecord) (accessRole, collabRole string, err error) {

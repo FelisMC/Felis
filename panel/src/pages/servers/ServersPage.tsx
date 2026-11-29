@@ -53,6 +53,7 @@ import { useCapabilities } from "@/lib/features";
 import { canOperateRole, isReadonlyRole, type EffectiveAccessRole } from "@/lib/ownership";
 import { useTier } from "@/lib/tier";
 import { joinAddress, type RuntimeConfig } from "@/lib/config";
+import { ServerPhase } from "@/lib/domain";
 import { matchScore } from "@/lib/fuzzy";
 import type { AccessRole, AutostartPolicy, DesiredState, FleetServer, Phase, MyServerView, RetireState } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -61,14 +62,14 @@ import { cpuUsage, memoryUsage } from "@/lib/resourceUsage";
 const REFRESH_MS = 10_000;
 
 const PHASES: Phase[] = [
-  "Running",
-  "Starting",
-  "Stopping",
-  "Failed",
-  "Hibernating",
-  "Hibernated",
-  "Stopped",
-  "Unknown",
+  ServerPhase.Running,
+  ServerPhase.Starting,
+  ServerPhase.Stopping,
+  ServerPhase.Failed,
+  ServerPhase.Hibernating,
+  ServerPhase.Hibernated,
+  ServerPhase.Stopped,
+  ServerPhase.Unknown,
 ];
 
 const POLICY_KEY: Record<AutostartPolicy, string> = {
@@ -78,7 +79,7 @@ const POLICY_KEY: Record<AutostartPolicy, string> = {
 };
 
 function isLive(phase: Phase): boolean {
-  return phase === "Running" || phase === "Starting" || phase === "Stopping";
+  return phase === ServerPhase.Running || phase === ServerPhase.Starting || phase === ServerPhase.Stopping;
 }
 
 function policyLabelKey(policy: AutostartPolicy, teamMode: boolean): string {
@@ -464,7 +465,7 @@ export function ServersPage() {
         }
       />
 
-      {isAdmin && cfg?.distributed && (
+      {isAdmin && caps.isDistributed && (
         <RefreshContext.Provider value={cards.scope}>
           <DistributedNodes servers={Array.isArray(data) ? (data as FleetServer[]) : []} />
         </RefreshContext.Provider>
@@ -853,8 +854,7 @@ function ServerActions({
   className?: string;
 }) {
   const { t: ts } = useTranslation("servers");
-  const cfg = useConfig();
-  const { lobbyEnabled } = useCapabilities();
+  const { lobbyEnabled, isDistributed } = useCapabilities();
 
   if (server.system) {
     // Staff customize system services in the dedicated lobby view.
@@ -878,7 +878,7 @@ function ServerActions({
   const claimable = !teamMode && server.claimable && !server.owned && !server.protected;
   // In compact admin rows, Claim lives inline beside "Unclaimed" in the Owner column.
   const showClaimHere = claimable && !(compact && isAdmin);
-  const showMigrate = isAdmin && cfg?.distributed && !readonly && (!server.protected || isOwner);
+  const showMigrate = isAdmin && isDistributed && !readonly && (!server.protected || isOwner);
   const showPower = canOperate && (!claimable || isAdmin);
   const showConsole = canOperate || readonly;
   const hasLeadingActions = Boolean(showMigrate || showClaimHere || showPower);

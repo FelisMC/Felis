@@ -27,6 +27,13 @@ import (
 
 const MigrationAnnotation = "felis.lolicon.best/migration"
 
+const (
+	OpStateRunning   = "running"
+	OpStateSucceeded = "succeeded"
+	OpStateFailed    = "failed"
+	OpStateAborted   = "aborted"
+)
+
 // Admission errors keep HTTP policy in the API layer.
 var ErrBusy = errors.New("server must be fully stopped with no maintenance operation")
 var ErrNotFound = errors.New("migration not found")
@@ -108,7 +115,7 @@ type persistedOperation struct {
 }
 
 func (o Operation) Settled() bool {
-	return o.State == "succeeded" || o.State == "aborted"
+	return o.State == OpStateSucceeded || o.State == OpStateAborted
 }
 
 func readOperation(s *v1alpha1.MinecraftServer) (Operation, error) {
@@ -289,7 +296,7 @@ func (m *Manager) RetryMigration(ctx context.Context, server, id string) (Operat
 		if op.ID != id {
 			return ErrNotFound
 		}
-		if op.State != "failed" {
+		if op.State != OpStateFailed {
 			return ErrBusy
 		}
 		if err := m.quiet(ctx, &s); err != nil {
@@ -322,7 +329,7 @@ func (m *Manager) AbortMigration(ctx context.Context, server, id string) (Operat
 		if op.ID != id {
 			return ErrNotFound
 		}
-		if op.State != "failed" || op.Switched {
+		if op.State != OpStateFailed || op.Switched {
 			return ErrBusy
 		}
 		if s.WorldPVC() != op.SourcePVC || op.TargetPVC == op.SourcePVC {
@@ -331,7 +338,7 @@ func (m *Manager) AbortMigration(ctx context.Context, server, id string) (Operat
 		if err := m.discard(ctx, op); err != nil {
 			return err
 		}
-		op.State = "aborted"
+		op.State = OpStateAborted
 		op.Error = ""
 		return m.save(ctx, &s, op, false)
 	})
@@ -385,7 +392,7 @@ func (m *Manager) ReconcileMigrations(ctx context.Context) error {
 			}
 			continue
 		}
-		if op.State == "failed" {
+		if op.State == OpStateFailed {
 			continue
 		}
 		err = m.advance(ctx, s, &op)
@@ -394,7 +401,7 @@ func (m *Manager) ReconcileMigrations(ctx context.Context) error {
 				continue
 			}
 			op.Stage = op.State
-			op.State = "failed"
+			op.State = OpStateFailed
 			op.Error = err.Error()
 			if saveErr := m.save(ctx, s, op, true); saveErr != nil {
 				errs = append(errs, saveErr)
@@ -558,8 +565,8 @@ func (m *Manager) advance(ctx context.Context, s *v1alpha1.MinecraftServer, op *
 			target.Spec.DesiredState = v1alpha1.DesiredState(op.Resume)
 		}
 		committed.Switched = true
-		committed.State = "succeeded"
-		committed.Stage = "succeeded"
+		committed.State = OpStateSucceeded
+		committed.Stage = OpStateSucceeded
 		committed.Updated = time.Now().UTC()
 		raw, _ := json.Marshal(persistedOperation{Operation: committed, OwnerID: op.Owner})
 		target.Annotations[MigrationAnnotation] = string(raw)

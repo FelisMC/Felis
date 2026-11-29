@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 
+	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/naming"
 )
 
@@ -93,6 +94,19 @@ func (c PlatformCapabilities) ServerStartError(name string) error {
 // ServerVisibleInLists omits a disabled lobby server so lists do not expose stale start controls.
 func (c PlatformCapabilities) ServerVisibleInLists(name string) bool {
 	return name != naming.SystemLobbyServer || c.LobbyEnabled()
+}
+
+func serverIsRunning(info ServerInfo) bool {
+	return info.Phase == string(v1alpha1.PhaseRunning) &&
+		info.DesiredState == string(v1alpha1.DesiredRunning)
+}
+
+func serverAcceptsConsole(info ServerInfo) bool {
+	if info.DesiredState != string(v1alpha1.DesiredRunning) {
+		return false
+	}
+	return info.Phase == string(v1alpha1.PhaseRunning) ||
+		info.Phase == string(v1alpha1.PhaseStarting)
 }
 
 func (a *API) readCapabilities(ctx context.Context) (PlatformCapabilities, error) {

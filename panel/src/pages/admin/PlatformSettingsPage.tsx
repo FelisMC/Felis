@@ -23,7 +23,8 @@ import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/componen
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api, humanizeError } from "@/lib/api";
-import { RefreshContext, useAsync, useConfig, usePageRefresh, useUnsavedGuard } from "@/lib/hooks";
+import { useCapabilities } from "@/lib/features";
+import { RefreshContext, useAsync, usePageRefresh, useUnsavedGuard } from "@/lib/hooks";
 import type { NodeLifecycleAction, WakePolicySettings } from "@/lib/types";
 
 const platformTabs = [
@@ -37,7 +38,7 @@ type PlatformTab = (typeof platformTabs)[number]["key"];
 
 export function PlatformSettingsPage() {
   const { t } = useTranslation("admin");
-  const config = useConfig();
+  const caps = useCapabilities();
   const query = useAsync(api.getWakePolicy, []);
   const reauth = useReauth();
   const cards = usePageRefresh();
@@ -91,7 +92,10 @@ export function PlatformSettingsPage() {
     <BrandingCard />
     </div>
     <div role="tabpanel" id="platform-panel-entry" aria-labelledby="platform-tab-entry" hidden={tab !== "entry"} className="space-y-6">
-    <PlayerEntrySettings onSaved={cards.refresh} />
+    <PlayerEntrySettings
+      onSaved={cards.refresh}
+      onOpenGeneral={() => setParams((p) => { p.set("tab", "general"); return p; }, { replace: true })}
+    />
     <Card><CardHeader><CardTitle>{t("platform_wake_title")}</CardTitle></CardHeader><CardContent className="space-y-6">
       {query.loading && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />{t("platform_loading")}</p>}
       <div className="grid gap-6 md:grid-cols-2">
@@ -126,20 +130,20 @@ export function PlatformSettingsPage() {
     </div>
     <div role="tabpanel" id="platform-panel-nodes" aria-labelledby="platform-tab-nodes" hidden={tab !== "nodes"} className="space-y-6">
     <DistributedNodes
-      distributed={!config || config.fallback ? null : !!config.distributed}
-      controllerHA={!!config?.controllerHA}
+      distributed={caps.distributed}
+      controllerHA={caps.controllerHA}
       showModeHeader
       hostOverview={overview.data}
       onSelectAction={selectNodeAction}
     />
     <div ref={controlPanelRef}>
       <NodeControlPanel
-        distributed={!config || config.fallback ? null : !!config.distributed}
-        controllerHA={!!config?.controllerHA}
+        distributed={caps.distributed}
+        controllerHA={caps.controllerHA}
         preset={nodePreset}
       />
     </div>
-    {config?.distributed && !config.fallback && <FailoverPolicyCard />}
+    {caps.isDistributed && <FailoverPolicyCard />}
     </div>
     {reauth.dialog}
   </div></RefreshContext.Provider>;

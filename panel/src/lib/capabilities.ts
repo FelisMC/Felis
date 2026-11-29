@@ -30,7 +30,21 @@ export interface PlatformCapabilities {
   allowSubmissions: boolean;
   requireAccountLink: boolean;
   nano: boolean;
+  configLoaded: boolean;
+  configFallback: boolean;
+  distributed: boolean | null;
+  isDistributed: boolean;
+  controllerHA: boolean;
   loaded: boolean;
+}
+
+export function isDistributedConfig(config: RuntimeConfig | null): boolean {
+  return config?.distributed === true && config.fallback !== true;
+}
+
+function resolveLobbyState(lobbyInstalled: boolean, useLobby: boolean): LobbyState {
+  if (!lobbyInstalled) return LobbyState.NotInstalled;
+  return useLobby ? LobbyState.Enabled : LobbyState.Disabled;
 }
 
 export function resolvePlatformCapabilities(
@@ -38,13 +52,14 @@ export function resolvePlatformCapabilities(
   features: PlatformFeaturesSettings,
   loaded: boolean,
 ): PlatformCapabilities {
+  const configLoaded = config !== null;
+  const configFallback = config?.fallback === true;
+  const distributed = !config || configFallback ? null : config.distributed === true;
+  const isDistributed = distributed === true;
+  const controllerHA = config?.controllerHA === true;
   const nano = config?.nano === true;
   const lobbyInstalled = config?.noLobby === true ? false : loaded ? features.lobbyAvailable : true;
-  const lobby: LobbyState = !lobbyInstalled
-    ? LobbyState.NotInstalled
-    : features.useLobby
-      ? LobbyState.Enabled
-      : LobbyState.Disabled;
+  const lobby = resolveLobbyState(lobbyInstalled, features.useLobby);
   const mode: PlatformMode = features.mode === PlatformModes.Community ? PlatformModes.Community : PlatformModes.Team;
   const customImages = features.customImages === true;
   return {
@@ -58,6 +73,11 @@ export function resolvePlatformCapabilities(
     allowSubmissions: customImages && features.allowSubmissions === true,
     requireAccountLink: features.requireAccountLink === true,
     nano,
+    configLoaded,
+    configFallback,
+    distributed,
+    isDistributed,
+    controllerHA,
     loaded,
   };
 }

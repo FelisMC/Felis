@@ -125,7 +125,7 @@ func NodeMaintenanceGuard(control NodeControl) func(context.Context) error {
 			return newError(503, "node_control_unavailable", "host node service is unavailable")
 		}
 		for _, task := range tasks {
-			if task.State == "running" && nodecontrol.Blocking(task.Request.Action) {
+			if task.State == nodecontrol.TaskStateRunning && nodecontrol.Blocking(task.Request.Action) {
 				return newError(409, "node_operation_busy", "node maintenance is in progress")
 			}
 		}

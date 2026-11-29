@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { MessageLine } from "@/components/MessageLine";
 import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { api, humanizeError } from "@/lib/api";
+import { isJobFailed, isJobSucceeded, JobStatus } from "@/lib/domain";
 import { saveBlob } from "@/lib/download";
 import { useAsync, usePolling, useRefreshSignal } from "@/lib/hooks";
 import type { HostTaskAction, NodeControlRequest, NodeControlTask } from "@/lib/types";
@@ -21,8 +22,8 @@ export function useHostTask(actions: HostTaskAction[]) {
   const id = chosen ?? latest?.id ?? null;
   const detail = useAsync(() => (id ? api.nodeTask(id) : Promise.resolve(null)), [id], { coalesce: true });
   const task = detail.data;
-  const running = task?.state === "running";
-  const otherRunning = !!list.data?.tasks.some((t) => t.state === "running" && t.id !== id);
+  const running = task?.state === JobStatus.Running;
+  const otherRunning = !!list.data?.tasks.some((t) => t.state === JobStatus.Running && t.id !== id);
   usePolling(() => {
     list.reload();
     if (id) detail.reload();
@@ -69,7 +70,7 @@ export function HostTaskStatus({ task, onRetry, retryDisabled }: { task: NodeCon
   const reauth = useReauth();
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
-  const login = task.state === "running" ? cloudflareLogin.exec(task.log ?? "")?.[0] : undefined;
+  const login = task.state === JobStatus.Running ? cloudflareLogin.exec(task.log ?? "")?.[0] : undefined;
   const stage = t(`host_stage_${task.stage}`, { defaultValue: t(`node_control_stage_${task.stage}`, { defaultValue: task.stage }) });
   async function download() {
     setDownloading(true);
@@ -86,8 +87,8 @@ export function HostTaskStatus({ task, onRetry, retryDisabled }: { task: NodeCon
   return (
     <section aria-label={t("host_task_progress")} className="space-y-3 rounded-lg border border-border p-4">
       <div className="flex flex-wrap items-center gap-3">
-        <Badge variant={task.state === "failed" ? "destructive" : task.state === "succeeded" ? "default" : "muted"}>
-          {task.state === "running" && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
+        <Badge variant={isJobFailed(task.state) ? "destructive" : isJobSucceeded(task.state) ? "default" : "muted"}>
+          {task.state === JobStatus.Running && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
           {t(`node_control_state_${task.state}`)}
         </Badge>
         <span className="text-sm font-medium">{t(`host_action_${task.request.action}`, { defaultValue: t(`node_control_${task.request.action}`) })}</span>
@@ -101,12 +102,12 @@ export function HostTaskStatus({ task, onRetry, retryDisabled }: { task: NodeCon
         <div className="space-y-2 rounded-md border border-primary/30 bg-primary/5 p-3">
           <p className="text-sm">{t("host_cloudflare_login")}</p>
           <Button asChild size="sm">
-            <a href={login} target="_blank" rel="noreferrer"><ExternalLink />{t("host_cloudflare_login_open")}</a>
+            <a href={login} target="_blank" rel="noopener noreferrer"><ExternalLink />{t("host_cloudflare_login_open")}</a>
           </Button>
         </div>
       )}
       {task.error && <MessageLine kind="error" message={task.error} />}
-      {task.state === "succeeded" && task.artifact && (
+      {isJobSucceeded(task.state) && task.artifact && (
         <div className="flex flex-wrap items-center gap-3">
           <Button variant="outline" size="sm" disabled={downloading} onClick={() => void download()}>
             {downloading ? <Loader2 className="animate-spin" /> : <Download />}

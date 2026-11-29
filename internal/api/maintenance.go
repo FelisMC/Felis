@@ -131,7 +131,7 @@ func (a *API) acquireFileWorld(w http.ResponseWriter, r *http.Request, name, kin
 		a.writeLookupError(w, r, err)
 		return nil, false
 	}
-	if info.Phase != "Running" || info.DesiredState != "Running" {
+	if !serverIsRunning(*info) {
 		release, ok := a.acquireWorld(w, r, name, kind, notStopped)
 		if !ok {
 			return nil, false

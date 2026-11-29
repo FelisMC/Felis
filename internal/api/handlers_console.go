@@ -43,7 +43,7 @@ func (a *API) handleCommand(w http.ResponseWriter, r *http.Request) {
 		a.writeLookupError(w, r, err)
 		return
 	}
-	if info.DesiredState != "Running" || info.Phase != "Running" && info.Phase != "Starting" {
+	if !serverAcceptsConsole(*info) {
 		writeError(w, r, newError(http.StatusConflict, "not_running",
 			"start the server before sending console commands"))
 		return

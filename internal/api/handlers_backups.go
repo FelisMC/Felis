@@ -141,7 +141,7 @@ func (a *API) handleDeleteBackup(w http.ResponseWriter, r *http.Request) {
 // restoreMayRead includes unfinished restores and safety snapshots awaiting restoration of this backup.
 func restoreMayRead(jobs []AsyncJob, id string) bool {
 	for _, j := range jobs {
-		if j.Kind == "restore" && j.State == "running" {
+		if j.Kind == "restore" && JobState(j.State) == JobStateRunning {
 			return true
 		}
 		if j.ThenRestore == maintenance.ThenRestorePending && j.RestoreBackupID == id {

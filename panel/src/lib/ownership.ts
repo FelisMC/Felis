@@ -1,6 +1,20 @@
+import { AccessRoles } from "./domain";
 import type { AccessRole, MyServerView, ServerStatus } from "./types";
 
 export type EffectiveAccessRole = AccessRole | "none";
+
+const OPERABLE_ROLES: ReadonlySet<EffectiveAccessRole> = new Set([
+  AccessRoles.Owner,
+  AccessRoles.Admin,
+  AccessRoles.Manager,
+  AccessRoles.Operator,
+]);
+
+const MANAGEABLE_ROLES: ReadonlySet<EffectiveAccessRole> = new Set([
+  AccessRoles.Owner,
+  AccessRoles.Admin,
+  AccessRoles.Manager,
+]);
 
 /** Resolves the caller's effective role on a server from status first, then /me/servers. */
 export function resolveServerAccessRole(
@@ -12,20 +26,20 @@ export function resolveServerAccessRole(
   if (status?.accessRole) return status.accessRole;
   const entry = (mine ?? []).find((s) => s.name === name);
   if (entry?.accessRole) return entry.accessRole;
-  if (entry?.owned) return "owner";
-  return isAdmin ? "admin" : "none";
+  if (entry?.owned) return AccessRoles.Owner;
+  return isAdmin ? AccessRoles.Admin : AccessRoles.None;
 }
 
 export function canOperateRole(role: EffectiveAccessRole): boolean {
-  return role === "owner" || role === "admin" || role === "manager" || role === "operator";
+  return OPERABLE_ROLES.has(role);
 }
 
 export function canManageRole(role: EffectiveAccessRole): boolean {
-  return role === "owner" || role === "admin" || role === "manager";
+  return MANAGEABLE_ROLES.has(role);
 }
 
 export function isReadonlyRole(role: EffectiveAccessRole): boolean {
-  return role === "readonly";
+  return role === AccessRoles.Readonly;
 }
 
 export function canDeleteServer(isOwner: boolean, isAdmin: boolean, isProtected?: boolean): boolean {
@@ -38,7 +52,9 @@ export function canManage(
   name: string,
 ): boolean {
   if (isAdmin) return true;
-  return (mine ?? []).some((s) => s.name === name && (s.owned === true || s.accessRole === "owner" || s.accessRole === "manager"));
+  return (mine ?? []).some(
+    (s) => s.name === name && (s.owned === true || s.accessRole === AccessRoles.Owner || s.accessRole === AccessRoles.Manager),
+  );
 }
 
 /** Reports true while tier or non-admin server ownership has not yet resolved. */

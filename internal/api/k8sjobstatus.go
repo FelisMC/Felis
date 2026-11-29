@@ -17,6 +17,14 @@ import (
 )
 
 // Job label values must match internal/backupjob and internal/restore without reversing their dependency on api.
+type JobState string
+
+const (
+	JobStateRunning   JobState = "running"
+	JobStateSucceeded JobState = "succeeded"
+	JobStateFailed    JobState = "failed"
+)
+
 const (
 	jobServerLabel    = "felis.lolicon.best/server"
 	jobManagedByLabel = "app.kubernetes.io/managed-by"
@@ -63,7 +71,7 @@ func (k *K8sJobStatus) LatestJobs(ctx context.Context, serverName string) ([]Asy
 func (k *K8sJobStatus) explainFailures(ctx context.Context, serverName string, jobs []AsyncJob) {
 	failed := map[string]int{}
 	for i, j := range jobs {
-		if j.State == "failed" {
+		if JobState(j.State) == JobStateFailed {
 			failed[j.Name] = i
 		}
 	}
@@ -222,17 +230,17 @@ func jobOutcome(j *batchv1.Job) (AsyncJob, bool) {
 	default:
 		return AsyncJob{}, false
 	}
-	aj := AsyncJob{Name: j.Name, Kind: kind, State: "running", StartedAt: j.CreationTimestamp.Time}
+	aj := AsyncJob{Name: j.Name, Kind: kind, State: string(JobStateRunning), StartedAt: j.CreationTimestamp.Time}
 	if j.Status.StartTime != nil {
 		aj.StartedAt = j.Status.StartTime.Time
 	}
 	for _, c := range j.Status.Conditions {
 		switch {
 		case c.Type == batchv1.JobComplete && c.Status == corev1.ConditionTrue:
-			aj.State = "succeeded"
+			aj.State = string(JobStateSucceeded)
 			aj.FinishedAt = c.LastTransitionTime.Time
 		case c.Type == batchv1.JobFailed && c.Status == corev1.ConditionTrue:
-			aj.State = "failed"
+			aj.State = string(JobStateFailed)
 			aj.FinishedAt = c.LastTransitionTime.Time
 			aj.Message = c.Message
 			if aj.Message == "" {

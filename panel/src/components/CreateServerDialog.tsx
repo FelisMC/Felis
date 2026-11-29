@@ -35,6 +35,7 @@ import { api, humanizeError } from "@/lib/api";
 import { useFeatures } from "@/lib/features";
 import { formatBytes } from "@/lib/format";
 import { useAsync } from "@/lib/hooks";
+import { isDistributedConfig } from "@/lib/capabilities";
 import { hostFor, type RuntimeConfig } from "@/lib/config";
 import { DISPLAY_NAME_MAX, deriveServerSlug, serverNameIssue, type ServerNameIssue } from "@/lib/naming";
 import { useTier } from "@/lib/tier";
@@ -91,7 +92,8 @@ export function CreateServerDialog({ cfg, onCreated, self, triggerLabel }: Props
   const [open, setOpen] = useState(false);
   const [source, setSource] = useState<"software" | "image">("software");
   const images = useAsync(() => (open && canUseImages ? api.listImages() : Promise.resolve(null)), [open, canUseImages]);
-  const nodes = useAsync(() => (open && staff && cfg.distributed ? api.nodes() : Promise.resolve(null)), [open, staff, cfg.distributed]);
+  const distributed = isDistributedConfig(cfg);
+  const nodes = useAsync(() => (open && staff && distributed ? api.nodes() : Promise.resolve(null)), [open, staff, distributed]);
   const workers = (nodes.data ?? []).filter((n) => n.role === "worker" && n.ready && n.approved);
   const fleetUsage = useAsync(() => (open && staff ? api.fleetUsage({ freeMemory: true }) : Promise.resolve(null)), [open, staff]);
   const { identity, isOwner } = useTier();
@@ -189,7 +191,7 @@ export function CreateServerDialog({ cfg, onCreated, self, triggerLabel }: Props
   const memoryLeft = limits?.max_memory_mb != null && quotaUsage ? limits.max_memory_mb - quotaUsage.memory_mb : Infinity;
   const storageLeft = limits?.max_storage_gb != null && quotaUsage ? limits.max_storage_gb * 1024 - quotaUsage.storage_mb : Infinity;
   const free = (fleetUsage.data?.freeMemory ?? []).filter((n) =>
-    !cfg.distributed || (form.nodeName ? n.node === form.nodeName : workers.some((w) => w.name === n.node)));
+    !distributed || (form.nodeName ? n.node === form.nodeName : workers.some((w) => w.name === n.node)));
   const freeBytes = free.length === 0 ? null : Math.max(...free.map((n) => n.bytes));
   const freeMB = freeBytes === null ? Infinity : freeBytes / 2 ** 20;
   const roomGiB = Math.min(freeMB, memoryLeft) / 1024;
@@ -205,14 +207,14 @@ export function CreateServerDialog({ cfg, onCreated, self, triggerLabel }: Props
   const left = (mb: number) => String(Math.max(0, Math.floor((mb / 1024) * 10) / 10));
   const overFree = memoryIssue === null && memoryGiB !== null && memoryGiB * 1024 > freeMB;
   const hosts = fleetUsage.data?.freeMemory ?? [];
-  const hostTooSmall = !cfg.distributed && hosts.length > 0 && hosts.every((n) => !!n.capacity && n.capacity < MIN_GAME_HOST_BYTES);
+  const hostTooSmall = !distributed && hosts.length > 0 && hosts.every((n) => !!n.capacity && n.capacity < MIN_GAME_HOST_BYTES);
   const ownerId = !showOwner || owner === "none" ? undefined : owner === "me" ? identity?.user_id : ownerUser?.id;
 
   const uploadJar = useSoftware && software.type === "custom" && !!jarFile;
   const canSubmit = created ? !submitting : nameIssue === null &&
     subdomainIssue === null &&
     (useSoftware ? softwareReady(software) && eula : !!image) &&
-    (!staff || !cfg.distributed || workers.some((n) => n.name === form.nodeName)) &&
+    (!staff || !distributed || workers.some((n) => n.name === form.nodeName)) &&
     (!showOwner || owner !== "other" || !!ownerUser) &&
     memoryIssue === null &&
     storageIssue === null &&
@@ -263,7 +265,7 @@ export function CreateServerDialog({ cfg, onCreated, self, triggerLabel }: Props
         name: form.name,
         subdomain: form.subdomain,
         displayName,
-        ...(cfg.distributed ? { nodeName: form.nodeName } : {}),
+        ...(distributed ? { nodeName: form.nodeName } : {}),
         memory: gibQuantity(memoryGiB!),
         storage: gibQuantity(storageGiB!),
         autostartPolicy: form.autostartPolicy,
@@ -460,7 +462,7 @@ export function CreateServerDialog({ cfg, onCreated, self, triggerLabel }: Props
             </div>
           )}
 
-          {staff && cfg.distributed && (
+          {staff && distributed && (
             <div className="grid gap-2">
               <Label htmlFor="cs-node">{t("node")}</Label>
               <Select value={form.nodeName} onValueChange={(v) => set("nodeName", v)}>

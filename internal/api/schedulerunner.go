@@ -412,11 +412,11 @@ func (a *API) advanceBackingUp(ctx context.Context, s *Schedule, pos RunPos, wai
 			return nil
 		case job == nil:
 			result, detail = ScheduleFailed, "the backup Job is gone before it could be checked; see the Backups page"
-		case job.State == "running" && waited < backupWait:
+		case JobState(job.State) == JobStateRunning && waited < backupWait:
 			return nil
-		case job.State == "running":
+		case JobState(job.State) == JobStateRunning:
 			result, detail = ScheduleFailed, "the backup did not finish within 45 minutes"
-		case job.State == "failed":
+		case JobState(job.State) == JobStateFailed:
 			result, detail = ScheduleFailed, strings.TrimSpace("the backup failed: "+job.Message)
 		}
 	}

@@ -191,7 +191,7 @@ func (p *PGRepo) RedeemPlayerBindCode(ctx context.Context, newUserID, code strin
 			mcUUID, mcUUID).Scan(&userID, &role, &dis, &del, &hasLink); err != nil {
 			return "", "", "", fmt.Errorf("create player: %w", err)
 		}
-		if role != "user" {
+		if PlatformRole(role) != RoleUser {
 			return "", "", "", ErrPlayerBindForbidden
 		}
 		if dis || del || (userID != newUserID && !hasLink) {
@@ -206,7 +206,7 @@ func (p *PGRepo) RedeemPlayerBindCode(ctx context.Context, newUserID, code strin
 	case err != nil:
 		return "", "", "", err
 	default:
-		if existingRole != "user" {
+		if PlatformRole(existingRole) != RoleUser {
 			return "", "", "", ErrPlayerBindForbidden
 		}
 		if disabled || deleted {
@@ -2245,7 +2245,7 @@ func (p *PGRepo) UnlinkOwnAccount(ctx context.Context, userID, mcUUID string) er
 	if mine == 0 {
 		return ErrNotFound
 	}
-	if role == "user" && totalLinks == 1 && !emailVerified {
+	if PlatformRole(role) == RoleUser && totalLinks == 1 && !emailVerified {
 		if err := tx.QueryRowContext(ctx,
 			`SELECT count(*) FROM webauthn_credentials WHERE user_id = $1`, userID).Scan(&passkeys); err != nil {
 			return err

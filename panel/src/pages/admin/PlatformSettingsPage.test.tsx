@@ -135,36 +135,26 @@ describe("player entry without a lobby", () => {
   });
 });
 
-describe("player entry lobby toggle", () => {
-  it("switches routing and startup waiting between the login space and lobby after installation", async () => {
-    calls.getEntryPolicy.mockResolvedValue({ useLobby: true, mode: "lobby", defaultServer: "", requireAccountLink: true, offlineAction: "wake", waitingSpace: "lobby", fallbackServer: "", revision: "initial" });
-    calls.setEntryPolicy
-      .mockImplementationOnce(async (body) => ({ ...body, revision: "saved-off" }))
-      .mockImplementationOnce(async (body) => ({ ...body, revision: "saved-on" }));
+describe("player entry lobby toggle consolidation", () => {
+  it("shows a read-only lobby status summary in Entry and routes toggling to the authoritative switch in General", async () => {
+    calls.getEntryPolicy
+      .mockResolvedValueOnce({ useLobby: true, mode: "lobby", defaultServer: "", requireAccountLink: true, offlineAction: "wake", waitingSpace: "lobby", fallbackServer: "", revision: "initial" })
+      .mockResolvedValue({ useLobby: false, mode: "domain", defaultServer: "", requireAccountLink: true, offlineAction: "wake", waitingSpace: "login", fallbackServer: "", revision: "after-off" });
     page("entry");
-    const toggle = await screen.findByRole("switch", { name: "Use lobby server" });
-    await waitFor(() => expect((toggle as HTMLButtonElement).disabled).toBe(false));
+    const manageBtn = await screen.findByRole("button", { name: "Manage in General" });
+    expect(screen.queryByRole("switch", { name: "Use lobby server" })).toBeNull();
     expect(screen.getAllByRole("radio")).toHaveLength(3);
 
-    await userEvent.click(toggle);
-    expect(screen.getAllByRole("radio").map((radio) => radio.textContent)).toEqual([
-      expect.stringContaining("Direct to main server"), expect.stringContaining("Route by hostname"),
-    ]);
-    expect(screen.getByRole("radio", { name: /^Route by hostname/ }).getAttribute("aria-checked")).toBe("true");
+    await userEvent.click(manageBtn);
+    const authoritativeToggle = await screen.findByRole("switch", { name: "Dedicated lobby server" });
+    await waitFor(() => expect((authoritativeToggle as HTMLButtonElement).disabled).toBe(false));
+    await userEvent.click(authoritativeToggle);
+    await userEvent.click(screen.getByRole("button", { name: i18next.t("admin:features_save") }));
+    await waitFor(() => expect(calls.setFeatures).toHaveBeenCalledWith(expect.objectContaining({ useLobby: false })));
+
+    await userEvent.click(screen.getByRole("tab", { name: "Player entry" }));
+    await waitFor(() => expect(screen.getAllByRole("radio")).toHaveLength(2));
     expect(screen.getByText("With the lobby disabled, players wait for startup in the login space.")).toBeTruthy();
-    expect(screen.getByText("The lobby is disabled; web sign-in and startup waits both take place in the login space, and the lobby server stays stopped.")).toBeTruthy();
-
-    await userEvent.click(screen.getByRole("button", { name: "Save entry policy" }));
-    await waitFor(() => expect(calls.setEntryPolicy).toHaveBeenCalledWith({
-      useLobby: false, mode: "domain", defaultServer: "", requireAccountLink: true, offlineAction: "wake", waitingSpace: "login", fallbackServer: "", revision: "initial",
-    }));
-
-    await userEvent.click(toggle);
-    expect(screen.getAllByRole("radio")).toHaveLength(3);
-    await userEvent.click(screen.getByRole("button", { name: "Save entry policy" }));
-    await waitFor(() => expect(calls.setEntryPolicy).toHaveBeenLastCalledWith({
-      useLobby: true, mode: "domain", defaultServer: "", requireAccountLink: true, offlineAction: "wake", waitingSpace: "lobby", fallbackServer: "", revision: "saved-off",
-    }));
   });
 });
 

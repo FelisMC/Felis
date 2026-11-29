@@ -16,6 +16,7 @@ import (
 	"felis.lolicon.best/internal/backupjob"
 	"felis.lolicon.best/internal/distributed"
 	"felis.lolicon.best/internal/nodecontrol"
+	"felis.lolicon.best/internal/placement"
 )
 
 // Automatic failover requires a live controller and exactly one lost, unfenced node to avoid reacting to controller network loss.
@@ -164,8 +165,8 @@ func (a *API) handleFailoverPlan(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case n.Name == node:
 			found = true
-			plan.Lost, plan.Fenced, plan.LostSince = !n.Ready && n.Role == "worker", n.Fenced, n.LostSince
-		case n.Ready && (n.Role == "controller" || (n.Role == "worker" && n.Approved)):
+			plan.Lost, plan.Fenced, plan.LostSince = !n.Ready && n.Role == placement.RoleWorker, n.Fenced, n.LostSince
+		case n.Ready && (n.Role == placement.RoleController || (n.Role == placement.RoleWorker && n.Approved)):
 			plan.Targets = append(plan.Targets, n.Name)
 		}
 	}
@@ -277,7 +278,7 @@ func (a *API) failOver(ctx context.Context, node, target, actor string) (Failove
 		return res, err
 	}
 	for _, p := range placed {
-		if op := p.Operation; op != nil && op.Kind == distributed.KindFailover && op.State != "failed" {
+		if op := p.Operation; op != nil && op.Kind == distributed.KindFailover && op.State != distributed.OpStateFailed {
 			res.Operations = append(res.Operations, *op)
 			continue
 		}
@@ -327,7 +328,7 @@ func (a *API) ensureFence(ctx context.Context, node, actor string) (*nodecontrol
 		return nil, err
 	}
 	for _, t := range tasks {
-		if t.State == "running" && t.Request.Action == "fence" && t.Request.Name == node {
+		if t.State == nodecontrol.TaskStateRunning && t.Request.Action == "fence" && t.Request.Name == node {
 			return nil, nil
 		}
 	}

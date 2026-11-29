@@ -107,7 +107,7 @@ func (u *UsageSampler) Collect(ctx context.Context, servers []ServerInfo, now ti
 	exists := make(map[string]bool, len(servers))
 	for _, server := range servers {
 		exists[server.Name] = true
-		if server.Phase != "Running" || server.DesiredState != "Running" {
+		if !serverIsRunning(server) {
 			continue
 		}
 		point, ok := metrics[server.Name+"-0"]
@@ -142,7 +142,7 @@ func sumRunning(servers []ServerInfo, metrics map[string]UsagePoint) (PlatformUs
 	var total PlatformUsagePoint
 	byNode := make(map[string]*NodeUsage)
 	for _, server := range servers {
-		if server.Phase != "Running" || server.DesiredState != "Running" {
+		if !serverIsRunning(server) {
 			continue
 		}
 		total.Running++
@@ -206,7 +206,7 @@ func (u *UsageSampler) PlatformSnapshot(now time.Time) PlatformUsage {
 }
 
 func (a *API) usageInfo(info ServerInfo) ServerInfo {
-	if a.Usage != nil && info.Phase == "Running" && info.DesiredState == "Running" {
+	if a.Usage != nil && serverIsRunning(info) {
 		if point := a.Usage.Snapshot(info.Name, a.now()).Current; point != nil {
 			info.CPUMilli, info.MemoryBytes = &point.CPUMilli, &point.MemoryBytes
 		}
@@ -229,7 +229,7 @@ func (a *API) handleUsage(w http.ResponseWriter, r *http.Request) {
 	if a.Usage != nil {
 		view = a.Usage.Snapshot(name, a.now())
 	}
-	if info.Phase != "Running" || info.DesiredState != "Running" {
+	if !serverIsRunning(*info) {
 		view.Current = nil
 	}
 	writeJSON(w, http.StatusOK, view)

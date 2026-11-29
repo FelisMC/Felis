@@ -82,13 +82,13 @@ func applyEntryPolicySync(p entryPolicy, noLobby bool, useLobby, requireLink *bo
 		if !next.UseLobby {
 			next = next.withoutLobby()
 		} else if next.RequireAccountLink {
-			next.WaitingSpace = "lobby"
+			next.WaitingSpace = string(WaitingSpaceLobby)
 		}
 	}
 	if requireLink != nil {
 		next.RequireAccountLink = *requireLink
 		if next.UseLobby && next.RequireAccountLink {
-			next.WaitingSpace = "lobby"
+			next.WaitingSpace = string(WaitingSpaceLobby)
 		}
 	}
 	if noLobby {

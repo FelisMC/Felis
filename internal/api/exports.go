@@ -567,7 +567,7 @@ func (a *API) handleExportStatus(w http.ResponseWriter, r *http.Request) {
 	if e.state == exportPending && e.job != "" && a.JobStatus != nil {
 		jobs, _ := a.JobStatus.LatestJobs(r.Context(), e.server)
 		for _, j := range jobs {
-			if j.Name == e.job && j.State == "failed" && reg.fail(e.ticket, j.Message, a.now()) {
+			if j.Name == e.job && JobState(j.State) == JobStateFailed && reg.fail(e.ticket, j.Message, a.now()) {
 				e.state, e.message = exportFailed, j.Message
 			}
 		}

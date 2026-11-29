@@ -6,6 +6,7 @@ import { pendingPower } from "@/components/PhaseBadge";
 import { RetiringBadge } from "@/components/Retirement";
 import { api, humanizeError } from "@/lib/api";
 import { isDisabledLobbyServer } from "@/lib/capabilities";
+import { DesiredState as DesiredStates, isServerLive, ServerPhase } from "@/lib/domain";
 import { useCapabilities } from "@/lib/features";
 import type { DesiredState, Phase, RetireState } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -44,8 +45,24 @@ interface Props {
   className?: string;
 }
 
-function isUp(phase: Phase): boolean {
-  return phase === "Running" || phase === "Starting";
+function isSubmittedCaughtUp(opts: {
+  submitted: "wake" | "stop" | "restart" | null;
+  diskFull: boolean;
+  on: boolean;
+  failed: boolean;
+  phase: Phase;
+}): boolean {
+  if (opts.diskFull && opts.submitted !== "stop") return true;
+  switch (opts.submitted) {
+    case "wake":
+      return opts.on && !opts.failed;
+    case "stop":
+      return !opts.on;
+    case "restart":
+      return opts.phase !== ServerPhase.Running;
+    default:
+      return true;
+  }
 }
 
 // Confirm stops when players may be disconnected, including when the count is unknown.
@@ -79,9 +96,9 @@ export function PowerButton({
   }, [onChanged]);
 
   const pending = pendingPower({ phase, desiredState });
-  const on = desiredState ? desiredState === "Running" : isUp(phase);
+  const on = desiredState ? desiredState === DesiredStates.Running : isServerLive(phase);
 
-  const caughtUp = (diskFull && submitted !== "stop") || (submitted === "wake" ? on && !failed : submitted === "stop" ? !on : submitted === "restart" ? phase !== "Running" : true);
+  const caughtUp = isSubmittedCaughtUp({ submitted, diskFull, on, failed, phase });
   useEffect(() => {
     if (submitted === null) return;
     if (caughtUp) {

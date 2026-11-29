@@ -21,19 +21,27 @@ const (
 	migrateConfirmWindow  = 10 * time.Minute
 )
 
+type migrationState string
+
+const (
+	migrationStateInitiated  migrationState = "initiated"
+	migrationStateConfirmed  migrationState = "confirmed"
+	migrationStateCodeIssued migrationState = "code_issued"
+)
+
 // migrationStage resets expired codes and confirmations from another session or outside migrateConfirmWindow to initiated.
-func migrationStage(m *MigrationView, session string, now time.Time) string {
-	switch m.State {
-	case "confirmed":
+func migrationStage(m *MigrationView, session string, now time.Time) migrationState {
+	switch migrationState(m.State) {
+	case migrationStateConfirmed:
 		if m.ConfirmSession != session || m.ConfirmedAt == nil || !now.Before(m.ConfirmedAt.Add(migrateConfirmWindow)) {
-			return "initiated"
+			return migrationStateInitiated
 		}
-	case "code_issued":
+	case migrationStateCodeIssued:
 		if m.CodeExpiresAt == nil || !now.Before(*m.CodeExpiresAt) {
-			return "initiated"
+			return migrationStateInitiated
 		}
 	}
-	return m.State
+	return migrationState(m.State)
 }
 
 func newMigrationID() (string, error) {
@@ -104,12 +112,12 @@ func (a *API) handleMigrateStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	stage := migrationStage(m, currentSessionHash(r), a.now())
-	resp := map[string]any{"active": true, "state": stage}
+	resp := map[string]any{"active": true, "state": string(stage)}
 	switch stage {
-	case "confirmed":
+	case migrationStateConfirmed:
 		resp["confirm_factor"] = m.ConfirmFactor
 		resp["confirm_expires_at"] = m.ConfirmedAt.Add(migrateConfirmWindow).UTC()
-	case "code_issued":
+	case migrationStateCodeIssued:
 		resp["confirm_factor"] = m.ConfirmFactor
 		resp["target_user_id"] = m.TargetUserID
 		resp["code_expires_at"] = m.CodeExpiresAt.UTC()
@@ -281,7 +289,7 @@ func (a *API) handleMigrateIssueCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	session, now := currentSessionHash(r), a.now()
-	if migrationStage(m, session, now) != "confirmed" {
+	if migrationStage(m, session, now) != migrationStateConfirmed {
 		writeError(w, r, errMigrateNotConfirmed)
 		return
 	}

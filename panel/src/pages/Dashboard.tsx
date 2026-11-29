@@ -19,6 +19,7 @@ import { FleetGrid } from "@/components/FleetGrid";
 import { api, humanizeError } from "@/lib/api";
 import type { RuntimeConfig } from "@/lib/config";
 import { formatAbsolute } from "@/lib/format";
+import { useCapabilities } from "@/lib/features";
 import { useAsync, useConfig, usePolling, type AsyncState } from "@/lib/hooks";
 import { useFeatures } from "@/lib/features";
 import { cpuUsage, memoryUsage } from "@/lib/resourceUsage";
@@ -33,6 +34,7 @@ const RECENT_AUDIT_COUNT = 10;
 
 export function Dashboard() {
   const cfg = useConfig();
+  const caps = useCapabilities();
   const { isAdmin, isOwner } = useTier();
   const { features } = useFeatures();
   const servers = useAsync(() => api.myServers(), []);
@@ -122,7 +124,7 @@ export function Dashboard() {
             teamMode={features.mode === "team"}
             isAdmin={isAdmin}
             isOwner={isOwner}
-            distributed={cfg.distributed === true}
+            distributed={caps.isDistributed}
             onboarding={onboarding}
           />
         </>

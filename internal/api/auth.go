@@ -26,16 +26,46 @@ type Principal struct {
 	APIKey string
 }
 
+type PlatformRole string
+
+const (
+	RoleOwner PlatformRole = "owner"
+	RoleAdmin PlatformRole = "admin"
+	RoleUser  PlatformRole = "user"
+)
+
+func IsStaffRole(role string) bool {
+	switch PlatformRole(role) {
+	case RoleAdmin, RoleOwner:
+		return true
+	default:
+		return false
+	}
+}
+
+func isOwnerRole(role string) bool {
+	return PlatformRole(role) == RoleOwner
+}
+
+func isAssignableRole(role string) bool {
+	switch PlatformRole(role) {
+	case RoleAdmin, RoleUser:
+		return true
+	default:
+		return false
+	}
+}
+
 func staffRole(role string) bool {
-	return role == "admin" || role == "owner"
+	return IsStaffRole(role)
 }
 
 func (p *Principal) IsAdmin() bool {
-	return p != nil && staffRole(p.Role) && p.ViaAdminAccess
+	return p != nil && IsStaffRole(p.Role) && p.ViaAdminAccess
 }
 
 func (p *Principal) IsOwner() bool {
-	return p != nil && p.Role == "owner" && p.ViaAdminAccess
+	return p != nil && isOwnerRole(p.Role) && p.ViaAdminAccess
 }
 
 // Caller scopes an internal service token to the routes allowed for that machine.

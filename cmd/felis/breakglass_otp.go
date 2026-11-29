@@ -128,7 +128,7 @@ func resolveAdmin(ctx context.Context, s ownerStore, username string) (*api.Staf
 		return nil, err
 	}
 	// Staff means admin or owner: the Owner is the primary break-glass identity.
-	if u.Role != "admin" && u.Role != "owner" {
+	if !api.IsStaffRole(u.Role) {
 		return nil, nil
 	}
 	return u, nil

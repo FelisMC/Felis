@@ -129,7 +129,7 @@ func (a *API) handleSetCollaborator(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	if target.Role == "owner" {
+	if isOwnerRole(target.Role) {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "platform owner already has full access"))
 		return
 	}

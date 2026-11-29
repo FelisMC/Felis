@@ -24,6 +24,12 @@ import (
 const Socket = "/run/felis-node-control/control.sock"
 const MaxLog = 64 << 10
 
+const (
+	TaskStateRunning   = "running"
+	TaskStateSucceeded = "succeeded"
+	TaskStateFailed    = "failed"
+)
+
 var ErrBusy = errors.New("a node operation is already running")
 var ErrNotFound = errors.New("node operation not found")
 var namePattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -175,11 +181,11 @@ func Open(ctx context.Context, dir string, execute Executor) (*Manager, error) {
 		if !idPattern.MatchString(t.ID) || filepath.Base(path) != t.ID+".json" {
 			return nil, errors.New("invalid stored task ID")
 		}
-		if t.State == "running" && detached(t.Request.Action) && m.active == "" {
+		if t.State == TaskStateRunning && detached(t.Request.Action) && m.active == "" {
 			m.active = t.ID
 			resume = append(resume, t)
-		} else if t.State == "running" {
-			t.State, t.Error = "failed", "Host execution service restarted. Verify the host state before retrying."
+		} else if t.State == TaskStateRunning {
+			t.State, t.Error = TaskStateFailed, "Host execution service restarted. Verify the host state before retrying."
 			now := time.Now().UTC()
 			t.FinishedAt = &now
 			if err = m.persist(t); err != nil {
@@ -284,7 +290,7 @@ func (m *Manager) Start(r Request, actor string) (Task, error) {
 	}
 	secrets := r.Secrets
 	r.Secrets = nil
-	t := Task{ID: hex.EncodeToString(id[:]), Request: r, Actor: actor, State: "running", Stage: "preflight", StartedAt: time.Now().UTC()}
+	t := Task{ID: hex.EncodeToString(id[:]), Request: r, Actor: actor, State: TaskStateRunning, Stage: "preflight", StartedAt: time.Now().UTC()}
 	if err := m.persist(t); err != nil {
 		return Task{}, err
 	}
@@ -335,12 +341,12 @@ func (m *Manager) run(t Task, secrets map[string]string, resumed bool) {
 	}
 	now := time.Now().UTC()
 	t.FinishedAt = &now
-	t.State = "succeeded"
+	t.State = TaskStateSucceeded
 	o.mu.Lock()
 	t.Result, t.Artifact = o.result, o.artifact
 	o.mu.Unlock()
 	if err != nil {
-		t.State = "failed"
+		t.State = TaskStateFailed
 		t.Error = err.Error()
 		if errors.Is(err, context.DeadlineExceeded) {
 			t.Error = fmt.Sprintf("Host operation exceeded the %s execution limit. Verify the host state before retrying.", limitText(limit))
@@ -350,7 +356,7 @@ func (m *Manager) run(t Task, secrets map[string]string, resumed bool) {
 		}
 	}
 	if persistErr := m.persist(t); persistErr != nil {
-		t.State = "failed"
+		t.State = TaskStateFailed
 		t.Error = "Task result persistence failed: " + persistErr.Error()
 	}
 	m.tasks[t.ID] = t
@@ -528,7 +534,7 @@ func (m *Manager) serveArtifact(w http.ResponseWriter, r *http.Request) {
 	m.mu.Lock()
 	t, ok := m.tasks[r.PathValue("id")]
 	m.mu.Unlock()
-	if !ok || t.State != "succeeded" || t.Artifact == "" {
+	if !ok || t.State != TaskStateSucceeded || t.Artifact == "" {
 		http.Error(w, "no download for this task", 404)
 		return
 	}

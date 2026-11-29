@@ -55,6 +55,24 @@ describe("resolvePlatformCapabilities", () => {
     expect(caps.customImages).toBe(false);
     expect(caps.allowSubmissions).toBe(false);
   });
+
+  it("resolves distributed, controllerHA, and configFallback flags consistently", () => {
+    const unloaded = resolvePlatformCapabilities(null, feats(), false);
+    expect(unloaded.configLoaded).toBe(false);
+    expect(unloaded.distributed).toBeNull();
+    expect(unloaded.isDistributed).toBe(false);
+
+    const fallback = resolvePlatformCapabilities(cfg({ distributed: true, fallback: true }), feats(), true);
+    expect(fallback.configLoaded).toBe(true);
+    expect(fallback.configFallback).toBe(true);
+    expect(fallback.distributed).toBeNull();
+    expect(fallback.isDistributed).toBe(false);
+
+    const dist = resolvePlatformCapabilities(cfg({ distributed: true, controllerHA: true }), feats(), true);
+    expect(dist.distributed).toBe(true);
+    expect(dist.isDistributed).toBe(true);
+    expect(dist.controllerHA).toBe(true);
+  });
 });
 
 describe("capability helpers", () => {

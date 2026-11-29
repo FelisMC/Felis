@@ -393,7 +393,7 @@ func (e nodeExecutor) requireStopped(ctx context.Context, r nodecontrol.Request)
 		if r.Action != "enable" && s.Spec.NodeName != r.Name && s.Status.NodeName != r.Name {
 			continue
 		}
-		if s.Spec.DesiredState != "" && string(s.Spec.DesiredState) != "Stopped" {
+		if s.Spec.DesiredState != "" && s.Spec.DesiredState != v1alpha1.DesiredStopped {
 			return fmt.Errorf("server %s must have stopped intent", s.Name)
 		}
 	}

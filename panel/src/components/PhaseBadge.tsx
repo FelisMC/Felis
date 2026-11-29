@@ -1,3 +1,4 @@
+import { DesiredState, isServerTransient, ServerPhase } from "@/lib/domain";
 import type { Phase } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useTranslation } from "react-i18next";
@@ -38,7 +39,19 @@ const VARIANT: Record<Phase, BadgeVariant> = {
   Hibernated: "muted",
 };
 
-const TRANSIENT: ReadonlySet<Phase> = new Set<Phase>(["Starting", "Stopping", "Hibernating"]);
+const STARTABLE_PHASES: ReadonlySet<Phase> = new Set([
+  ServerPhase.Stopped,
+  ServerPhase.Stopping,
+  ServerPhase.Unknown,
+  ServerPhase.Hibernated,
+]);
+
+const STOPPABLE_PHASES: ReadonlySet<Phase> = new Set([
+  ServerPhase.Running,
+  ServerPhase.Starting,
+  ServerPhase.Hibernated,
+  ServerPhase.Hibernating,
+]);
 
 export function phaseColor(phase: Phase): string {
   return PHASE_COLOR[phase] ?? PHASE_COLOR.Unknown;
@@ -57,17 +70,17 @@ export function startFailure(s: {
   desiredState?: string;
   startGaveUp?: boolean;
 }): StartFailure | null {
-  if (s.phase !== "Failed" || s.desiredState !== "Running") return null;
+  if (s.phase !== ServerPhase.Failed || s.desiredState !== DesiredState.Running) return null;
   return s.startGaveUp ? "gaveUp" : "retrying";
 }
 
 export type PendingPower = "start" | "stop";
 
 export function pendingPower(s: { phase: Phase; desiredState?: string }): PendingPower | null {
-  if (s.desiredState === "Running" && (s.phase === "Stopped" || s.phase === "Stopping" || s.phase === "Unknown" || s.phase === "Hibernated")) {
+  if (s.desiredState === DesiredState.Running && STARTABLE_PHASES.has(s.phase)) {
     return "start";
   }
-  if (s.desiredState === "Stopped" && (s.phase === "Running" || s.phase === "Starting" || s.phase === "Hibernated" || s.phase === "Hibernating")) {
+  if (s.desiredState === DesiredState.Stopped && STOPPABLE_PHASES.has(s.phase)) {
     return "stop";
   }
   return null;
@@ -75,7 +88,22 @@ export function pendingPower(s: { phase: Phase; desiredState?: string }): Pendin
 
 export function shownPhase(s: { phase: Phase; desiredState?: string }): Phase {
   const pending = pendingPower(s);
-  return pending === "start" ? "Starting" : pending === "stop" ? "Stopping" : s.phase;
+  if (pending === "start") return ServerPhase.Starting;
+  if (pending === "stop") return ServerPhase.Stopping;
+  return s.phase;
+}
+
+function phaseFailureHint(
+  phase: Phase,
+  failure: StartFailure | null,
+  autoRestarts: number,
+  t: ReturnType<typeof useTranslation>["t"],
+): string | undefined {
+  if (phase !== ServerPhase.Failed || failure === null) return undefined;
+  if (failure === "retrying") {
+    return t("servers:server_failed_retrying_body", { used: autoRestarts, max: MAX_AUTO_RESTARTS });
+  }
+  return t("servers:server_failed_body");
 }
 
 export function PhaseBadge({
@@ -88,18 +116,13 @@ export function PhaseBadge({
   autoRestarts?: number;
 }) {
   const { t } = useTranslation();
-  const retrying = phase === "Failed" && failure === "retrying";
-  const hint =
-    phase !== "Failed" || failure === null
-      ? undefined
-      : retrying
-        ? t("servers:server_failed_retrying_body", { used: autoRestarts, max: MAX_AUTO_RESTARTS })
-        : t("servers:server_failed_body");
+  const retrying = phase === ServerPhase.Failed && failure === "retrying";
+  const hint = phaseFailureHint(phase, failure, autoRestarts, t);
   return (
     <span
       className={cn(
         "inline-flex items-center gap-1.5 whitespace-nowrap text-xs",
-        phase === "Failed" ? "text-destructive" : "text-muted-foreground",
+        phase === ServerPhase.Failed ? "text-destructive" : "text-muted-foreground",
       )}
       title={hint}
     >
@@ -107,7 +130,7 @@ export function PhaseBadge({
         aria-hidden="true"
         className={cn(
           "h-[5.5px] w-[5.5px] shrink-0 rounded-full",
-          (TRANSIENT.has(phase) || retrying) && "animate-status-breathe",
+          (isServerTransient(phase) || retrying) && "animate-status-breathe",
         )}
         style={{ backgroundColor: phaseColor(phase) }}
       />
