@@ -99,7 +99,8 @@ function MojangSourceCard({
   return (
     <Card className="overflow-hidden">
       <CardHeader className="flex-row flex-wrap items-center justify-between gap-3">
-        <CardTitle className="flex min-w-0 flex-1 items-center gap-2.5 text-sm">
+        <CardTitle className="flex min-w-0 flex-1 items-center gap-2 text-sm">
+          <ShieldCheck aria-hidden="true" className="text-primary" />
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-xs font-semibold text-primary">
             {index + 1}
           </span>
@@ -138,9 +139,10 @@ function MojangSourceCard({
           >
             <ArrowDown />
           </Button>
+          <span aria-hidden="true" className="h-8 w-8 shrink-0" />
         </div>
       </CardHeader>
-      <CardContent className="pt-0 text-xs leading-relaxed text-muted-foreground">
+      <CardContent className="py-2.5 text-xs leading-relaxed text-muted-foreground">
         {t("builtin_hint")}
       </CardContent>
     </Card>
@@ -187,11 +189,11 @@ function CustomSourceCard({
 
   return (
     <Card className="overflow-hidden">
-      <CardHeader className="flex-row flex-wrap items-center justify-between gap-3">
+      <CardHeader className={cn("flex-row flex-wrap items-center justify-between gap-3", !expanded && "border-b-0")}>
         <CardTitle className="min-w-0 flex-1">
           <Button
             variant="ghost"
-            className="h-auto w-full justify-start whitespace-normal border-0 bg-transparent p-0 text-left font-semibold hover:border-0 hover:bg-transparent active:scale-100"
+            className="h-auto w-full justify-start gap-2 whitespace-normal border-0 bg-transparent p-0 text-left text-sm font-semibold text-foreground hover:border-0 hover:bg-transparent active:scale-100"
             aria-expanded={expanded}
             aria-controls={`source-fields-${fieldIndex}`}
             aria-label={t(expanded ? "collapse" : "expand", { name: source.tag || t("new_source") })}
