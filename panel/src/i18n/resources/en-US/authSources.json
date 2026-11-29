@@ -20,6 +20,7 @@
   "move_down_named": "Move {{name}} down",
   "remove": "Remove unsaved source",
   "delete": "Delete source {{name}}",
+  "delete_builtin": "Built-in source cannot be deleted",
   "delete_title": "Delete the source \"{{name}}\"",
   "delete_confirm": "Players of this source can no longer sign in. Their account links, server data and bans are kept. The ID \"{{name}}\" stays reserved: add it again with the same hasJoined endpoint to restore those players' identities; it cannot be used for another provider. The deletion takes effect when you select Save & apply.",
   "delete_action": "Delete",

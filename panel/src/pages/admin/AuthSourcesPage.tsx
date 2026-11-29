@@ -52,6 +52,8 @@ type Draft = {
 
 type CheckStatus = { kind: "success" | "error"; text: string };
 
+const MOJANG_HAS_JOINED_URL = "https://sessionserver.mojang.com/session/minecraft/hasJoined";
+
 const LOADING_ITEMS: UnifiedAuthItem[] = [
   { kind: "mojang", enabled: false },
   { kind: "custom", source: emptyCustomSource() },
@@ -96,18 +98,29 @@ function MojangSourceCard({
   onMove: (offset: number) => void;
 }) {
   const { t } = useTranslation("authSources");
+  const [expanded, setExpanded] = useState(false);
   return (
     <Card className="overflow-hidden">
-      <CardHeader className="flex-row flex-wrap items-center justify-between gap-3">
-        <CardTitle className="flex min-w-0 flex-1 items-center gap-2 text-sm">
-          <ShieldCheck aria-hidden="true" className="text-primary" />
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-xs font-semibold text-primary">
-            {index + 1}
-          </span>
-          <span className="truncate font-semibold">{t("builtin_title")}</span>
-          <Badge variant="muted" className="shrink-0 text-[11px] font-medium">
-            {t("builtin_badge")}
-          </Badge>
+      <CardHeader className={cn("flex-row flex-wrap items-center justify-between gap-3", !expanded && "border-b-0")}>
+        <CardTitle className="min-w-0 flex-1">
+          <Button
+            variant="ghost"
+            className="h-auto w-full justify-start gap-2 whitespace-normal border-0 bg-transparent p-0 text-left text-sm font-semibold text-foreground hover:border-0 hover:bg-transparent active:scale-100"
+            aria-expanded={expanded}
+            aria-controls="source-fields-mojang"
+            aria-label={t(expanded ? "collapse" : "expand", { name: t("builtin_title") })}
+            disabled={!ready}
+            onClick={() => setExpanded((open) => !open)}
+          >
+            <ChevronRight className={cn("transition-transform motion-reduce:transition-none", expanded && "rotate-90")} />
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-xs font-semibold text-primary">
+              {index + 1}
+            </span>
+            <span className="truncate">{t("builtin_title")}</span>
+            <Badge variant="muted" className="shrink-0 text-[11px] font-medium">
+              {t("builtin_badge")}
+            </Badge>
+          </Button>
         </CardTitle>
         <div className="flex items-center gap-2">
           <label className="flex cursor-pointer items-center gap-2 text-xs">
@@ -139,11 +152,24 @@ function MojangSourceCard({
           >
             <ArrowDown />
           </Button>
-          <span aria-hidden="true" className="h-8 w-8 shrink-0" />
+          <Button
+            variant="outline"
+            size="icon"
+            className="h-8 w-8"
+            aria-label={t("delete_builtin")}
+            title={t("delete_builtin")}
+            disabled
+          >
+            <Trash2 />
+          </Button>
         </div>
       </CardHeader>
-      <CardContent className="py-2.5 text-xs leading-relaxed text-muted-foreground">
-        {t("builtin_hint")}
+      <CardContent id="source-fields-mojang" hidden={!expanded} className="space-y-2 text-xs leading-relaxed text-muted-foreground">
+        <p>{t("builtin_hint")}</p>
+        <p className="flex flex-wrap items-baseline gap-2">
+          <span className="font-medium text-foreground">{t("url")}</span>
+          <code className="break-all font-mono text-[11px] text-muted-foreground">{MOJANG_HAS_JOINED_URL}</code>
+        </p>
       </CardContent>
     </Card>
   );
