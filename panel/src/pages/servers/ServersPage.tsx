@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   BookOpen,
@@ -13,6 +13,7 @@ import {
   Square,
   Users,
   Hand,
+  X,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
@@ -44,6 +45,7 @@ import { DistributedNodes, MigrationDialog } from "@/components/DistributedNodes
 import { CreateServerDialog } from "@/components/CreateServerDialog";
 import { CopyAddress } from "@/components/CopyAddress";
 import { PageHeader } from "@/components/PageHeader";
+import { TagFilterPopover, type TagOption } from "@/components/TagFilterPopover";
 import { api, humanizeError } from "@/lib/api";
 import { RefreshContext, useAsync, useConfig, usePageRefresh, usePolling } from "@/lib/hooks";
 import { isDisabledLobbyServer } from "@/lib/capabilities";
@@ -199,7 +201,6 @@ export function ServersPage() {
   const showOwnership = !teamMode;
   const cfg = useConfig();
   const toast = useToast();
-  const tagsId = useId();
 
   const fetchFn = useMemo<() => Promise<FleetServer[] | MyServerView[]>>(
     () => (isAdmin ? api.fleet : api.myServers),
@@ -233,6 +234,11 @@ export function ServersPage() {
 
   function toggleTag(key: string) {
     setTagFilter((keys) => (keys.includes(key) ? keys.filter((k) => k !== key) : [...keys, key]));
+    setPage(1);
+  }
+
+  function clearTags() {
+    setTagFilter([]);
     setPage(1);
   }
 
@@ -321,18 +327,28 @@ export function ServersPage() {
   }, [data, isAdmin, t, caps]);
 
   const availableTags = useMemo(() => {
-    const labels = new Map<string, string>();
+    const map = new Map<string, TagOption>();
     for (const s of servers) {
+      const seen = new Set<string>();
       for (const tag of s.tags ?? []) {
-        if (!labels.has(tag.toLowerCase())) labels.set(tag.toLowerCase(), tag);
+        const key = tag.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const existing = map.get(key);
+        if (existing) existing.count += 1;
+        else map.set(key, { key, label: tag, count: 1 });
       }
     }
-    return [...labels].map(([key, label]) => ({ key, label })).sort((a, b) => labelOrder.compare(a.label, b.label));
+    return [...map.values()].sort((a, b) => labelOrder.compare(a.label, b.label));
   }, [servers]);
   // A tag no server carries any more drops out of the filter instead of hiding every row.
   const activeTags = useMemo(
     () => tagFilter.filter((key) => availableTags.some((tag) => tag.key === key)),
     [tagFilter, availableTags],
+  );
+  const selectedTagItems = useMemo(
+    () => availableTags.filter((tag) => activeTags.includes(tag.key)),
+    [availableTags, activeTags],
   );
 
   const stats = useMemo(() => {
@@ -488,6 +504,15 @@ export function ServersPage() {
                 ))}
               </SelectContent>
             </Select>
+            {availableTags.length > 0 && (
+              <TagFilterPopover
+                tags={availableTags}
+                selected={activeTags}
+                onToggle={toggleTag}
+                onClear={clearTags}
+                className="w-[calc(50%-0.25rem)] sm:w-32"
+              />
+            )}
             <Select
               value={sort}
               onValueChange={(v) => {
@@ -588,30 +613,32 @@ export function ServersPage() {
                       </>
                     )}
                   </div>
-                  {availableTags.length > 0 && (
-                    <div role="group" aria-labelledby={tagsId} className="flex flex-wrap items-center gap-1">
-                      <span id={tagsId} className="mr-0.5 text-[11px] text-muted-foreground">
+                  {selectedTagItems.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span className="mr-0.5 text-[11px] text-muted-foreground">
                         {t("servers:tags_label")}
                       </span>
-                      {availableTags.map(({ key, label }) => {
-                        const on = activeTags.includes(key);
-                        return (
-                          <button
-                            key={key}
-                            type="button"
-                            aria-pressed={on}
-                            onClick={() => toggleTag(key)}
-                            className={cn(
-                              "rounded border px-1.5 py-0.5 text-[11px] leading-none transition-[color,background-color,border-color,transform] duration-150 ease-out active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
-                              on
-                                ? "border-primary/35 bg-primary/15 font-medium text-primary"
-                                : "border-transparent bg-secondary/50 text-muted-foreground hover:bg-secondary hover:text-foreground",
-                            )}
-                          >
-                            {label}
-                          </button>
-                        );
-                      })}
+                      {selectedTagItems.map(({ key, label }) => (
+                        <button
+                          key={key}
+                          type="button"
+                          aria-label={t("servers:tags_remove", { tag: label })}
+                          onClick={() => toggleTag(key)}
+                          className="inline-flex items-center gap-1 rounded border border-primary/35 bg-primary/15 px-1.5 py-0.5 text-[11px] font-medium leading-none text-primary transition-[color,background-color,border-color,transform] duration-150 ease-out hover:bg-primary/20 active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                        >
+                          <span>{label}</span>
+                          <X className="h-2.5 w-2.5" aria-hidden="true" />
+                        </button>
+                      ))}
+                      {selectedTagItems.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={clearTags}
+                          className="ml-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                        >
+                          {t("servers:tags_clear")}
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -681,8 +708,8 @@ export function ServersPage() {
                             {isAdmin && showOwnership && <th className="px-2.5 py-2 font-normal 2xl:px-3">{t("fleet_col_owner")}</th>}
                             <th className="w-[1%] px-2.5 py-2 font-normal 2xl:px-3">{t("fleet_col_players")}</th>
                             <th className={cn("w-[1%] px-2.5 py-2 font-normal 2xl:px-3", isAdmin && "hidden xl:table-cell")}>{t("servers:usage_cpu")} / {t("servers:usage_memory")}</th>
-                            {isAdmin && <th className="hidden w-[1%] px-2.5 py-2 font-normal min-[1400px]:table-cell 2xl:px-3">{t("fleet_col_endpoint")}</th>}
-                            <th className="w-[1%] px-3 py-2 text-right font-normal 2xl:px-3.5">
+                            {isAdmin && <th className="hidden w-[1%] py-2 pl-2.5 pr-5 font-normal min-[1400px]:table-cell 2xl:pl-3 2xl:pr-6">{t("fleet_col_endpoint")}</th>}
+                            <th className="w-[1%] py-2 pl-6 pr-3 text-right font-normal 2xl:pl-8 2xl:pr-3.5">
                               {t("fleet_col_actions")}
                             </th>
                           </tr>
@@ -981,20 +1008,35 @@ function RowSelect({ server, select }: { server: UnifiedServer; select?: RowSele
   );
 }
 
+const INLINE_TAG_LIMIT = 2;
+
 function TagChips({ tags, inline = false }: { tags?: string[]; inline?: boolean }) {
   const { t } = useTranslation("servers");
   if (!tags?.length) return null;
+  const shown = inline ? tags.slice(0, INLINE_TAG_LIMIT) : tags;
+  const hidden = inline ? tags.slice(INLINE_TAG_LIMIT) : [];
   return (
     <ul aria-label={t("tags_label")} className={cn("flex shrink-0 flex-wrap gap-1", !inline && "mt-1")}>
-      {tags.map((tag) => (
+      {shown.map((tag) => (
         <li
           key={tag}
           title={tag}
-          className="max-w-full truncate rounded bg-secondary/70 px-1.5 text-[10.5px] leading-4 text-muted-foreground"
+          className={cn(
+            "truncate rounded bg-secondary/70 px-1.5 text-[10.5px] leading-4 text-muted-foreground",
+            inline ? "max-w-[7rem]" : "max-w-full",
+          )}
         >
           {tag}
         </li>
       ))}
+      {hidden.length > 0 && (
+        <li
+          title={hidden.join(", ")}
+          className="rounded bg-secondary/70 px-1.5 text-[10.5px] leading-4 text-muted-foreground tabular-nums"
+        >
+          +{hidden.length}
+        </li>
+      )}
     </ul>
   );
 }
@@ -1078,11 +1120,11 @@ function ServerRow({
         )}
       </td>
       {isAdmin && (
-        <td className="hidden whitespace-nowrap px-2.5 py-2.5 text-left align-middle min-[1400px]:table-cell 2xl:px-3">
+        <td className="hidden whitespace-nowrap py-2.5 pl-2.5 pr-5 text-left align-middle min-[1400px]:table-cell 2xl:pl-3 2xl:pr-6">
           <EndpointLabel server={server} />
         </td>
       )}
-      <td className="whitespace-nowrap px-3 py-2.5 align-middle 2xl:px-3.5">
+      <td className="whitespace-nowrap py-2.5 pl-6 pr-3 align-middle 2xl:pl-8 2xl:pr-3.5">
         <ServerActions server={server} isAdmin={isAdmin} isOwner={isOwner} teamMode={teamMode} onChanged={onChanged} compact />
       </td>
     </tr>

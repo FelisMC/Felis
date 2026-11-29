@@ -553,14 +553,22 @@ describe("ServersPage page size", () => {
 });
 
 describe("ServersPage tags", () => {
-  const filter = () => screen.getByRole("group", { name: t("servers:tags_label") });
+  const openFilter = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByRole("button", { name: t("servers:tags_filter_label") }));
+    return screen.getByRole("group", { name: t("servers:tags_label") });
+  };
 
-  it("shows a server's tags under its name", async () => {
-    calls.fleet.mockResolvedValue([row("alpha", { tags: ["PvP", "Survival"] }), row("bravo", {})]);
+  it("shows a server's tags under its name and truncates extra inline tags", async () => {
+    calls.fleet.mockResolvedValue([
+      row("alpha", { tags: ["PvP", "Survival", "Modded", "Skyblock"] }),
+      row("bravo", {}),
+    ]);
     renderPage();
 
     const alpha = await tableRow("alpha");
-    expect(alpha.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["PvP", "Survival"]);
+    const items = alpha.getAllByRole("listitem");
+    expect(items.map((li) => li.textContent)).toEqual(["PvP", "Survival", "+2"]);
+    expect(items[2]?.getAttribute("title")).toBe("Modded, Skyblock");
     expect((await tableRow("bravo")).queryByRole("listitem")).toBeNull();
   });
 
@@ -574,15 +582,38 @@ describe("ServersPage tags", () => {
     const user = renderPage();
     expect(await tableOrder()).toEqual(["alpha", "bravo", "charlie", "delta"]);
 
-    await user.click(within(filter()).getByRole("button", { name: "PvP" }));
-    expect(within(filter()).getByRole("button", { name: "PvP" }).getAttribute("aria-pressed")).toBe("true");
+    const group = await openFilter(user);
+    await user.click(within(group).getByRole("button", { name: "PvP" }));
+    expect(within(group).getByRole("button", { name: "PvP" }).getAttribute("aria-pressed")).toBe("true");
     expect(await tableOrder()).toEqual(["alpha", "bravo"]);
 
-    await user.click(within(filter()).getByRole("button", { name: "Survival" }));
+    await user.click(within(group).getByRole("button", { name: "Survival" }));
     expect(await tableOrder()).toEqual(["alpha"]);
 
-    await user.click(within(filter()).getByRole("button", { name: "PvP" }));
+    await user.click(screen.getByRole("button", { name: t("servers:tags_remove", { tag: "PvP" }) }));
     expect(await tableOrder()).toEqual(["alpha", "charlie"]);
+  });
+
+  it("searches tags inside the popover when many tags exist and clears the selection", async () => {
+    const many = Array.from({ length: 9 }, (_, i) => `tag-${String(i + 1).padStart(2, "0")}`);
+    calls.fleet.mockResolvedValue([
+      row("alpha", { tags: many }),
+      row("bravo", { tags: ["tag-10"] }),
+    ]);
+    const user = renderPage();
+    expect(await tableOrder()).toEqual(["alpha", "bravo"]);
+
+    const group = await openFilter(user);
+    const search = screen.getByPlaceholderText(t("servers:tags_search_placeholder"));
+    await user.type(search, "10");
+    expect(within(group).getAllByRole("button")).toHaveLength(1);
+    expect(within(group).getByRole("button", { name: "tag-10" })).toBeTruthy();
+
+    await user.click(within(group).getByRole("button", { name: "tag-10" }));
+    expect(await tableOrder()).toEqual(["bravo"]);
+
+    await user.click(screen.getByRole("button", { name: t("servers:tags_clear") }));
+    expect(await tableOrder()).toEqual(["alpha", "bravo"]);
   });
 
   it("starts again from the first page when the tag filter changes", async () => {
@@ -593,7 +624,8 @@ describe("ServersPage tags", () => {
     await user.click(screen.getByRole("button", { name: /Next/ }));
     expect(await tableOrder()).toEqual(names.slice(10));
 
-    await user.click(within(filter()).getByRole("button", { name: "all" }));
+    const group = await openFilter(user);
+    await user.click(within(group).getByRole("button", { name: "all" }));
     expect(await tableOrder()).toEqual(names.slice(0, 10));
   });
 });
