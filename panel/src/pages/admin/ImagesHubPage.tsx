@@ -33,6 +33,8 @@ export function ImagesHubPage() {
   const [params, setParams] = useSearchParams();
   const requested = params.get("tab");
   const tab: HubTab = HUB_TABS.some((x) => x.key === requested) ? (requested as HubTab) : "images";
+  const [actionsSlot, setActionsSlot] = useState<HTMLDivElement | null>(null);
+  const hasTabAction = tab === "images" || tab === "builds";
   const [savingToggle, setSavingToggle] = useState(false);
   const [toggleError, setToggleError] = useState<string | null>(null);
 
@@ -84,6 +86,7 @@ export function ImagesHubPage() {
         icon={Boxes}
         title={t("images_hub_title")}
         subtitle={t("images_hub_subtitle")}
+        actions={hasTabAction ? <div ref={setActionsSlot} className="flex items-center gap-2 empty:hidden" /> : undefined}
         tabs={
           <PageTabs
             label={t("images_hub_tabs")}
@@ -103,8 +106,8 @@ export function ImagesHubPage() {
         }
       />
 
-      {tab === "images" && <ImageAdmin embedded />}
-      {tab === "builds" && <ImageBuildPage embedded />}
+      {tab === "images" && <ImageAdmin embedded actionsHost={actionsSlot} />}
+      {tab === "builds" && <ImageBuildPage embedded actionsHost={actionsSlot} />}
       {tab === "submissions" && (
         <div className="space-y-4">
           {isOwner && (

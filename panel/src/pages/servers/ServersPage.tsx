@@ -84,9 +84,7 @@ function policyLabelKey(policy: AutostartPolicy, teamMode: boolean): string {
   return POLICY_KEY[policy];
 }
 
-// Twenty stays the default: an even count fills the two-column cards, and a
-// fleet of a dozen or so needs no paging at all.
-const PAGE_SIZES = [20, 50, 100];
+const PAGE_SIZES = [10, 20, 50, 100];
 const PAGE_SIZE_KEY = "felis-servers-page-size";
 
 function savedPageSize(): number {

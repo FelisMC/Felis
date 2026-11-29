@@ -91,6 +91,7 @@ async function sortBy(user: ReturnType<typeof userEvent.setup>, option: string) 
 }
 
 beforeEach(() => {
+  localStorage.removeItem("felis-servers-page-size");
   tier.isAdmin = true;
   runtime.distributed = false;
   calls.nodes.mockReset();
@@ -393,18 +394,18 @@ describe("ServersPage order and paging", () => {
     expect(within(table).getAllByText(/^(alpha|zeta)$/).map((e) => e.textContent)).toEqual(["alpha", "zeta"]);
   });
 
-  it("shows twenty servers to a page", async () => {
-    const names = Array.from({ length: 21 }, (_, i) => `srv-${String(i + 1).padStart(2, "0")}`);
+  it("shows ten servers to a page", async () => {
+    const names = Array.from({ length: 11 }, (_, i) => `srv-${String(i + 1).padStart(2, "0")}`);
     calls.fleet.mockResolvedValue(names.map((n) => row(n, {})));
     const user = renderPage();
 
-    expect(await tableOrder()).toEqual(names.slice(0, 20));
+    expect(await tableOrder()).toEqual(names.slice(0, 10));
     expect(screen.getByText("Page 1 of 2")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: /Next/ }));
-    expect(await tableOrder()).toEqual(["srv-21"]);
+    expect(await tableOrder()).toEqual(["srv-11"]);
     // A new order starts again from its first page.
     await sortBy(user, "Sort by status");
-    expect(await tableOrder()).toEqual(names.slice(0, 20));
+    expect(await tableOrder()).toEqual(names.slice(0, 10));
   });
 });
 
@@ -443,7 +444,7 @@ describe("ServersPage with nothing matching", () => {
 
   it("starts the cleared list from its first page", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const names = Array.from({ length: 21 }, (_, i) => `srv-${String(i + 1).padStart(2, "0")}`);
+    const names = Array.from({ length: 11 }, (_, i) => `srv-${String(i + 1).padStart(2, "0")}`);
     calls.fleet.mockResolvedValue(names.map((n) => row(n, { phase: "Running", ready: true })));
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     render(
@@ -455,13 +456,13 @@ describe("ServersPage with nothing matching", () => {
     await user.click(screen.getByRole("combobox", { name: "Filter by phase" }));
     await user.click(await screen.findByRole("option", { name: "Running" }));
     await user.click(screen.getByRole("button", { name: /Next/ }));
-    expect(await tableOrder()).toEqual(["srv-21"]);
+    expect(await tableOrder()).toEqual(["srv-11"]);
 
     // The next reread finds every server stopped, so the filtered page empties.
     calls.fleet.mockResolvedValue(names.map((n) => row(n, {})));
     await act(() => vi.advanceTimersByTimeAsync(10_000));
     await user.click(await screen.findByRole("button", { name: "Clear filters" }));
-    expect(await tableOrder()).toEqual(names.slice(0, 20));
+    expect(await tableOrder()).toEqual(names.slice(0, 10));
   });
 });
 
@@ -523,7 +524,14 @@ describe("ServersPage page size", () => {
   it("shows the chosen number to a page and keeps the choice for the next visit", async () => {
     calls.fleet.mockResolvedValue(names.map((n) => row(n, {})));
     const user = renderPage();
+    expect(await tableOrder()).toEqual(names.slice(0, 10));
+    expect(screen.getByText("Page 1 of 3")).toBeTruthy();
+
+    await user.click(screen.getByRole("combobox", { name: t("servers:page_size_label") }));
+    await user.click(await screen.findByRole("option", { name: t("servers:page_size_option", { size: 20 }) }));
     expect(await tableOrder()).toEqual(names.slice(0, 20));
+    expect(screen.getByText("Page 1 of 2")).toBeTruthy();
+    expect(localStorage.getItem(key)).toBe("20");
 
     await user.click(screen.getByRole("combobox", { name: t("servers:page_size_label") }));
     await user.click(await screen.findByRole("option", { name: t("servers:page_size_option", { size: 50 }) }));
@@ -536,11 +544,11 @@ describe("ServersPage page size", () => {
     expect(await tableOrder()).toEqual(names);
   });
 
-  it("starts at twenty when the stored size is not one on offer", async () => {
+  it("starts at ten when the stored size is not one on offer", async () => {
     localStorage.setItem(key, "7");
     calls.fleet.mockResolvedValue(names.map((n) => row(n, {})));
     renderPage();
-    expect(await tableOrder()).toEqual(names.slice(0, 20));
+    expect(await tableOrder()).toEqual(names.slice(0, 10));
   });
 });
 
@@ -578,15 +586,15 @@ describe("ServersPage tags", () => {
   });
 
   it("starts again from the first page when the tag filter changes", async () => {
-    const names = Array.from({ length: 25 }, (_, i) => `srv-${String(i + 1).padStart(2, "0")}`);
+    const names = Array.from({ length: 15 }, (_, i) => `srv-${String(i + 1).padStart(2, "0")}`);
     calls.fleet.mockResolvedValue(names.map((n) => row(n, { tags: ["all"] })));
     const user = renderPage();
     await tableOrder();
     await user.click(screen.getByRole("button", { name: /Next/ }));
-    expect(await tableOrder()).toEqual(names.slice(20));
+    expect(await tableOrder()).toEqual(names.slice(10));
 
     await user.click(within(filter()).getByRole("button", { name: "all" }));
-    expect(await tableOrder()).toEqual(names.slice(0, 20));
+    expect(await tableOrder()).toEqual(names.slice(0, 10));
   });
 });
 

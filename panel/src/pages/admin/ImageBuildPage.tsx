@@ -22,7 +22,7 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { LogConsole } from "@/components/LogConsole";
 import { cn } from "@/lib/utils";
-import { PageHeader } from "@/components/PageHeader";
+import { PageHeader, PageHeaderActionPortal } from "@/components/PageHeader";
 import { MessageLine } from "@/components/MessageLine";
 import { Loading, EmptyState, ErrorState } from "@/components/States";
 import { Pagination } from "@/components/Pagination";
@@ -75,7 +75,10 @@ function formatDuration(
   return t("build_duration_minutes", { m: Math.floor(diffSec / 60), s: diffSec % 60 });
 }
 
-export function ImageBuildPage({ embedded = false }: { embedded?: boolean } = {}) {
+export function ImageBuildPage({
+  embedded = false,
+  actionsHost,
+}: { embedded?: boolean; actionsHost?: HTMLElement | null } = {}) {
   const { t, i18n } = useTranslation("admin");
   const locale = i18n.language;
   const now = Date.now();
@@ -419,7 +422,7 @@ export function ImageBuildPage({ embedded = false }: { embedded?: boolean } = {}
   return (
     <div className="space-y-4">
       {embedded ? (
-        <div className="flex items-center justify-end">{triggerDialog}</div>
+        <PageHeaderActionPortal host={actionsHost}>{triggerDialog}</PageHeaderActionPortal>
       ) : (
         <PageHeader icon={Cpu} title={t("builds_title")} subtitle={t("builds_subtitle")} actions={triggerDialog} className="mb-6" />
       )}

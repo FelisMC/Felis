@@ -66,9 +66,9 @@ function SectionGroup({
   const { t } = useTranslation("navigation");
 
   return (
-    <div className={cn("flex flex-col", !isFirst && "mt-3.5")}>
+    <div className={cn("flex flex-col gap-0.5", !isFirst && "mt-3.5")}>
       {section.titleKey && (
-        <div className="px-4 pb-1 text-[10.5px] text-muted-foreground/75">
+        <div className="px-3 pb-1 text-[10.5px] text-muted-foreground/75">
           {t(section.titleKey)}
         </div>
       )}
@@ -80,11 +80,11 @@ function SectionGroup({
           onClick={onNavigate}
           className={({ isActive }) =>
             cn(
-              "group relative z-10 flex items-center gap-2.5 px-4 py-[6.5px] text-[12.5px] transition-[color,background-color,transform] duration-150 ease-out active:scale-[0.98]",
+              "group relative z-10 flex items-center gap-2.5 rounded-md px-3 py-[6.5px] text-[12.5px] transition-[color,background-color,transform] duration-150 ease-out active:scale-[0.98]",
               isActive
                 ? cn(
                     "font-medium text-foreground",
-                    !sliding && "bg-accent before:absolute before:bottom-1 before:left-0 before:top-1 before:w-[2.5px] before:rounded-r-sm before:bg-primary",
+                    !sliding && "bg-accent before:absolute before:inset-y-1.5 before:left-1 before:w-[2.5px] before:rounded-full before:bg-primary",
                   )
                 : "text-muted-foreground hover:bg-accent/55 hover:text-foreground",
             )
@@ -333,7 +333,7 @@ function MobileNav({ sections }: { sections: NavSection[] }) {
               <X className="h-3.5 w-3.5" />
             </DialogPrimitive.Close>
           </div>
-          <nav className="flex flex-1 flex-col overflow-y-auto py-1">
+          <nav className="flex flex-1 flex-col overflow-y-auto px-2 py-1">
             {sections.map((section, i) => (
               <SectionGroup
                 key={section.id}
@@ -437,12 +437,12 @@ export function AppShell() {
             <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
               {/* Contextual slot: ServerLayout portals single-server navigation here. */}
               <div ref={setSidebarSlot} className="empty:hidden [&:not(:empty)+nav]:hidden" />
-              <nav ref={navRef} className="relative flex flex-col">
+              <nav ref={navRef} className="relative flex flex-col gap-0.5 px-2">
                 {navIndicator.ready && (
                   <span
                     aria-hidden="true"
                     className={cn(
-                      "pointer-events-none absolute inset-x-0 top-0 z-0 bg-accent before:absolute before:inset-y-1 before:left-0 before:w-[2.5px] before:rounded-r-sm before:bg-primary motion-reduce:transition-none",
+                      "pointer-events-none absolute inset-x-2 top-0 z-0 rounded-md bg-accent before:absolute before:inset-y-1.5 before:left-1 before:w-[2.5px] before:rounded-full before:bg-primary motion-reduce:transition-none",
                       navIndicator.animate && "transition-glide-y",
                     )}
                     style={{

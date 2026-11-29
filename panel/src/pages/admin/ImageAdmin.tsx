@@ -4,7 +4,7 @@ import { Boxes, CheckCircle2, CircleSlash, Plus, Trash2, Wrench } from "lucide-r
 import { SearchInput } from "@/components/SearchInput";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { StatCard } from "@/components/StatCard";
-import { PageHeader } from "@/components/PageHeader";
+import { PageHeader, PageHeaderActionPortal } from "@/components/PageHeader";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Card, CardContent } from "@/components/ui/card";
@@ -43,7 +43,10 @@ function sourceLabel(source: string, t: TFunction): string {
   return key ? t(key) : source;
 }
 
-export function ImageAdmin({ embedded = false }: { embedded?: boolean } = {}) {
+export function ImageAdmin({
+  embedded = false,
+  actionsHost,
+}: { embedded?: boolean; actionsHost?: HTMLElement | null } = {}) {
   const { t } = useTranslation("admin");
   const { data, error, loading, reload } = useAsync(() => api.listImages(), []);
   const images = useMemo(() => data ?? [], [data]);
@@ -184,7 +187,7 @@ export function ImageAdmin({ embedded = false }: { embedded?: boolean } = {}) {
   return (
     <div className="space-y-4">
       {embedded ? (
-        <div className="flex items-center justify-end">{addDialog}</div>
+        <PageHeaderActionPortal host={actionsHost}>{addDialog}</PageHeaderActionPortal>
       ) : (
         <PageHeader icon={Boxes} title={t("images_title")} subtitle={t("images_subtitle")} actions={addDialog} className="mb-6" />
       )}
