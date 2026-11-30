@@ -336,7 +336,7 @@ type tarStats struct {
 	withheld []string
 }
 
-func writeTarRegularFile(tw *tar.Writer, path, name string, info os.FileInfo, mode int64, filter Filter, st *tarStats) error {
+func writeTarRegularFile(root *os.Root, tw *tar.Writer, rel, name string, info os.FileInfo, mode int64, filter Filter, st *tarStats) error {
 	var rewrite func([]byte) []byte
 	if filter != nil {
 		var withhold bool
@@ -346,7 +346,7 @@ func writeTarRegularFile(tw *tar.Writer, path, name string, info os.FileInfo, mo
 		}
 	}
 	if rewrite != nil {
-		content, ok, err := readRewritable(path)
+		content, ok, err := readRewritable(root, rel)
 		if err != nil {
 			return err
 		}
@@ -365,15 +365,15 @@ func writeTarRegularFile(tw *tar.Writer, path, name string, info os.FileInfo, mo
 		st.entries++
 		return nil
 	}
-	hdr := &tar.Header{Name: name, Mode: mode, ModTime: info.ModTime(), Size: info.Size(), Typeflag: tar.TypeReg}
-	if err := tw.WriteHeader(hdr); err != nil {
-		return err
-	}
-	src, err := os.Open(path)
+	src, err := root.Open(rel)
 	if err != nil {
 		return err
 	}
 	defer src.Close()
+	hdr := &tar.Header{Name: name, Mode: mode, ModTime: info.ModTime(), Size: info.Size(), Typeflag: tar.TypeReg}
+	if err := tw.WriteHeader(hdr); err != nil {
+		return err
+	}
 	if _, err := io.Copy(tw, src); err != nil {
 		return err
 	}
@@ -384,38 +384,42 @@ func writeTarRegularFile(tw *tar.Writer, path, name string, info os.FileInfo, mo
 // writeTarGz preserves regular-file and directory modes and times while stripping special bits and reporting skipped unsupported entries.
 func writeTarGz(ctx context.Context, w io.Writer, srcDir string, filter Filter) (tarStats, error) {
 	var st tarStats
+	root, err := os.OpenRoot(srcDir)
+	if err != nil {
+		return st, fmt.Errorf("backup: open source root: %w", err)
+	}
+	defer root.Close()
+
 	gz := gzip.NewWriter(w)
 	tw := tar.NewWriter(gz)
 
-	root := filepath.Clean(srcDir)
-	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+	err = fs.WalkDir(root.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
 		if rel == "." {
 			return nil
 		}
-		name := filepath.ToSlash(rel)
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
 		mode := int64(info.Mode().Perm())
 		switch {
-		case info.IsDir():
-			hdr := &tar.Header{Name: name + "/", Mode: mode, ModTime: info.ModTime(), Typeflag: tar.TypeDir}
+		case d.IsDir():
+			hdr := &tar.Header{Name: rel + "/", Mode: mode, ModTime: info.ModTime(), Typeflag: tar.TypeDir}
 			if err := tw.WriteHeader(hdr); err != nil {
 				return err
 			}
 			st.entries++
 			return nil
-		case info.Mode().IsRegular():
-			return writeTarRegularFile(tw, path, name, info, mode, filter, &st)
+		case d.Type().IsRegular():
+			return writeTarRegularFile(root, tw, filepath.FromSlash(rel), rel, info, mode, filter, &st)
 		default:
-			st.skipped = append(st.skipped, name)
+			st.skipped = append(st.skipped, rel)
 			return nil
 		}
 	})

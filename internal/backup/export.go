@@ -90,8 +90,8 @@ func FilterTarGz(ctx context.Context, w io.Writer, r io.Reader, filter Filter) (
 	return withheld, nil
 }
 
-func readRewritable(path string) ([]byte, bool, error) {
-	f, err := os.Open(path)
+func readRewritable(root *os.Root, rel string) ([]byte, bool, error) {
+	f, err := root.Open(rel)
 	if err != nil {
 		return nil, false, err
 	}
