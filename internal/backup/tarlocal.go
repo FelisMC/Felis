@@ -27,7 +27,7 @@ const (
 )
 
 func limitPlusOne(remaining int64) int64 {
-	if remaining >= math.MaxInt64 {
+	if remaining == math.MaxInt64 {
 		return math.MaxInt64
 	}
 	return remaining + 1

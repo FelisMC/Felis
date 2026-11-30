@@ -998,8 +998,8 @@ func TestVerifyLinkCodeTakesOverDeletedLink(t *testing.T) {
 		t.Fatalf("disabled holder's link moved to %q, %v; want %q", stillLinked, err, locked.ID)
 	}
 	var codeRows int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM account_link_codes WHERE code = $1`, code2).Scan(&codeRows); err != nil || codeRows != 1 {
-		t.Fatalf("refused code rows = %d, %v; want 1 (not consumed)", codeRows, err)
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM account_link_codes WHERE code = $1`, code2).Scan(&codeRows); err != nil || codeRows != 0 {
+		t.Fatalf("refused code rows = %d, %v; want 0 (invalidated on conflict)", codeRows, err)
 	}
 }
 
