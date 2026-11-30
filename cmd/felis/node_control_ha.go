@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -193,8 +194,19 @@ func (e nodeExecutor) joinController(ctx context.Context, r nodecontrol.Request,
 	if err := stage("label"); err != nil {
 		return err
 	}
-	patch := fmt.Sprintf(`{"metadata":{"labels":{%q:%q,%q:%q,%q:"true"}}}`, placement.LabelRole, placement.RoleController, placement.LabelIdentity, r.Name, longhornDiskLabel)
-	if _, err := e.cs.CoreV1().Nodes().Patch(ctx, r.Name, types.MergePatchType, []byte(patch), metav1.PatchOptions{}); err != nil {
+	patch, err := json.Marshal(map[string]any{
+		"metadata": map[string]any{
+			"labels": map[string]string{
+				placement.LabelRole:     placement.RoleController,
+				placement.LabelIdentity: r.Name,
+				longhornDiskLabel:       "true",
+			},
+		},
+	})
+	if err != nil {
+		return err
+	}
+	if _, err := e.cs.CoreV1().Nodes().Patch(ctx, r.Name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
 		return err
 	}
 	if err := e.recordFelisVersion(ctx, r.Name); err != nil {
