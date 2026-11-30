@@ -136,7 +136,13 @@ func (p *PGRepo) UpsertServerCollaborator(ctx context.Context, name, userID, rol
 }
 
 func (p *PGRepo) DeleteServerCollaborator(ctx context.Context, name, userID string) error {
-	res, err := p.db.ExecContext(ctx,
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after commit
+
+	res, err := tx.ExecContext(ctx,
 		`DELETE FROM server_collaborators WHERE server_name = $1 AND user_id = $2`,
 		name, userID)
 	if err != nil {
@@ -149,5 +155,14 @@ func (p *PGRepo) DeleteServerCollaborator(ctx context.Context, name, userID stri
 	if n == 0 {
 		return ErrNotFound
 	}
-	return nil
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE server_schedules
+		 SET enabled = false, next_run_at = NULL, warned_for = NULL,
+		     run_state = '', run_step = 0, run_resume = false, run_step_at = NULL,
+		     last_result = 'skipped', last_detail = $3, updated_at = now()
+		 WHERE server_name = $1 AND created_by = $2 AND (enabled OR run_state <> '')`,
+		name, userID, staleScheduleDetail); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
