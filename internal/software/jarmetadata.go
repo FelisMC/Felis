@@ -83,126 +83,147 @@ func ReadJarMetadata(src io.ReaderAt, size int64) ([]JarMetadata, error) {
 	return metadata, nil
 }
 
+func parseBukkitPluginYAML(name, body string) ([]JarMetadata, error) {
+	var data struct {
+		Name    string   `json:"name"`
+		Version string   `json:"version"`
+		Author  string   `json:"author"`
+		Authors []string `json:"authors"`
+	}
+	if err := yaml.Unmarshal([]byte(body), &data); err != nil {
+		return nil, err
+	}
+	loader := "bukkit"
+	if name == "paper-plugin.yml" {
+		loader = "paper"
+	}
+	return []JarMetadata{{ID: data.Name, Name: data.Name, Version: data.Version, Authors: append(data.Authors, data.Author), Loaders: []string{loader}}}, nil
+}
+
+func parseFabricModJSON(body string) ([]JarMetadata, error) {
+	var data struct {
+		ID      string            `json:"id"`
+		Name    string            `json:"name"`
+		Version string            `json:"version"`
+		Authors []json.RawMessage `json:"authors"`
+	}
+	if err := json.Unmarshal([]byte(body), &data); err != nil {
+		return nil, err
+	}
+	authors := []string{}
+	for _, raw := range data.Authors {
+		var name string
+		if json.Unmarshal(raw, &name) != nil {
+			var person struct {
+				Name string `json:"name"`
+			}
+			if json.Unmarshal(raw, &person) != nil {
+				continue
+			}
+			name = person.Name
+		}
+		authors = append(authors, name)
+	}
+	return []JarMetadata{{ID: data.ID, Name: data.Name, Version: data.Version, Authors: authors, Loaders: []string{"fabric"}}}, nil
+}
+
+func parseQuiltModJSON(body string) ([]JarMetadata, error) {
+	var data struct {
+		Loader struct {
+			ID       string `json:"id"`
+			Version  string `json:"version"`
+			Metadata struct {
+				Name         string                     `json:"name"`
+				Contributors map[string]json.RawMessage `json:"contributors"`
+			} `json:"metadata"`
+		} `json:"quilt_loader"`
+	}
+	if err := json.Unmarshal([]byte(body), &data); err != nil {
+		return nil, err
+	}
+	authors := []string{}
+	for author := range data.Loader.Metadata.Contributors {
+		authors = append(authors, author)
+	}
+	sort.Strings(authors)
+	return []JarMetadata{{ID: data.Loader.ID, Name: data.Loader.Metadata.Name, Version: data.Loader.Version, Authors: authors, Loaders: []string{"quilt"}}}, nil
+}
+
+func parseForgeModsTOML(zr *zip.Reader, name, body string) ([]JarMetadata, error) {
+	var data struct {
+		Mods []struct {
+			ID      string `toml:"modId"`
+			Name    string `toml:"displayName"`
+			Version string `toml:"version"`
+			Authors string `toml:"authors"`
+		} `toml:"mods"`
+		Dependencies map[string][]struct {
+			ID string `toml:"modId"`
+		} `toml:"dependencies"`
+	}
+	if _, err := toml.Decode(body, &data); err != nil {
+		return nil, err
+	}
+	var implementationVersion string
+	for _, mod := range data.Mods {
+		if mod.Version == "${file.jarVersion}" {
+			if manifest, err := readZipText(zr, "META-INF/MANIFEST.MF"); err == nil {
+				implementationVersion = jarImplementationVersion(manifest)
+			}
+			break
+		}
+	}
+	rows := []JarMetadata{}
+	for _, mod := range data.Mods {
+		loaders := []string{}
+		if name == "META-INF/neoforge.mods.toml" {
+			loaders = append(loaders, "neoforge")
+		}
+		for _, dependency := range data.Dependencies[mod.ID] {
+			if (dependency.ID == "forge" || dependency.ID == "neoforge") && !slices.Contains(loaders, dependency.ID) {
+				loaders = append(loaders, dependency.ID)
+			}
+		}
+		if len(loaders) == 0 {
+			loaders = []string{"forge"}
+		}
+		version := mod.Version
+		if version == "${file.jarVersion}" {
+			version = implementationVersion
+		}
+		rows = append(rows, JarMetadata{ID: mod.ID, Name: mod.Name, Version: version, Authors: []string{mod.Authors}, Loaders: loaders})
+	}
+	return rows, nil
+}
+
+func parseVelocityPluginJSON(body string) ([]JarMetadata, error) {
+	var data struct {
+		ID      string   `json:"id"`
+		Name    string   `json:"name"`
+		Version string   `json:"version"`
+		Authors []string `json:"authors"`
+	}
+	if err := json.Unmarshal([]byte(body), &data); err != nil {
+		return nil, err
+	}
+	return []JarMetadata{{ID: data.ID, Name: data.Name, Version: data.Version, Authors: data.Authors, Loaders: []string{"velocity"}}}, nil
+}
+
 func parseJarMetadata(zr *zip.Reader, name, body string) ([]JarMetadata, error) {
 	switch name {
 	case "plugin.yml", "paper-plugin.yml":
-		var data struct {
-			Name    string   `json:"name"`
-			Version string   `json:"version"`
-			Author  string   `json:"author"`
-			Authors []string `json:"authors"`
-		}
-		if err := yaml.Unmarshal([]byte(body), &data); err != nil {
-			return nil, err
-		}
-		loader := "bukkit"
-		if name == "paper-plugin.yml" {
-			loader = "paper"
-		}
-		return []JarMetadata{{ID: data.Name, Name: data.Name, Version: data.Version, Authors: append(data.Authors, data.Author), Loaders: []string{loader}}}, nil
+		return parseBukkitPluginYAML(name, body)
 	case "fabric.mod.json":
-		var data struct {
-			ID      string            `json:"id"`
-			Name    string            `json:"name"`
-			Version string            `json:"version"`
-			Authors []json.RawMessage `json:"authors"`
-		}
-		if err := json.Unmarshal([]byte(body), &data); err != nil {
-			return nil, err
-		}
-		authors := []string{}
-		for _, raw := range data.Authors {
-			var name string
-			if json.Unmarshal(raw, &name) != nil {
-				var person struct {
-					Name string `json:"name"`
-				}
-				if json.Unmarshal(raw, &person) != nil {
-					continue
-				}
-				name = person.Name
-			}
-			authors = append(authors, name)
-		}
-		return []JarMetadata{{ID: data.ID, Name: data.Name, Version: data.Version, Authors: authors, Loaders: []string{"fabric"}}}, nil
+		return parseFabricModJSON(body)
 	case "quilt.mod.json":
-		var data struct {
-			Loader struct {
-				ID       string `json:"id"`
-				Version  string `json:"version"`
-				Metadata struct {
-					Name         string                     `json:"name"`
-					Contributors map[string]json.RawMessage `json:"contributors"`
-				} `json:"metadata"`
-			} `json:"quilt_loader"`
-		}
-		if err := json.Unmarshal([]byte(body), &data); err != nil {
-			return nil, err
-		}
-		authors := []string{}
-		for author := range data.Loader.Metadata.Contributors {
-			authors = append(authors, author)
-		}
-		sort.Strings(authors)
-		return []JarMetadata{{ID: data.Loader.ID, Name: data.Loader.Metadata.Name, Version: data.Loader.Version, Authors: authors, Loaders: []string{"quilt"}}}, nil
+		return parseQuiltModJSON(body)
 	case "META-INF/mods.toml", "META-INF/neoforge.mods.toml":
-		var data struct {
-			Mods []struct {
-				ID      string `toml:"modId"`
-				Name    string `toml:"displayName"`
-				Version string `toml:"version"`
-				Authors string `toml:"authors"`
-			} `toml:"mods"`
-			Dependencies map[string][]struct {
-				ID string `toml:"modId"`
-			} `toml:"dependencies"`
-		}
-		if _, err := toml.Decode(body, &data); err != nil {
-			return nil, err
-		}
-		var implementationVersion string
-		for _, mod := range data.Mods {
-			if mod.Version == "${file.jarVersion}" {
-				if manifest, err := readZipText(zr, "META-INF/MANIFEST.MF"); err == nil {
-					implementationVersion = jarImplementationVersion(manifest)
-				}
-				break
-			}
-		}
-		rows := []JarMetadata{}
-		for _, mod := range data.Mods {
-			loaders := []string{}
-			if name == "META-INF/neoforge.mods.toml" {
-				loaders = append(loaders, "neoforge")
-			}
-			for _, dependency := range data.Dependencies[mod.ID] {
-				if (dependency.ID == "forge" || dependency.ID == "neoforge") && !slices.Contains(loaders, dependency.ID) {
-					loaders = append(loaders, dependency.ID)
-				}
-			}
-			if len(loaders) == 0 {
-				loaders = []string{"forge"}
-			}
-			version := mod.Version
-			if version == "${file.jarVersion}" {
-				version = implementationVersion
-			}
-			rows = append(rows, JarMetadata{ID: mod.ID, Name: mod.Name, Version: version, Authors: []string{mod.Authors}, Loaders: loaders})
-		}
-		return rows, nil
+		return parseForgeModsTOML(zr, name, body)
 	case "velocity-plugin.json":
-		var data struct {
-			ID      string   `json:"id"`
-			Name    string   `json:"name"`
-			Version string   `json:"version"`
-			Authors []string `json:"authors"`
-		}
-		if err := json.Unmarshal([]byte(body), &data); err != nil {
-			return nil, err
-		}
-		return []JarMetadata{{ID: data.ID, Name: data.Name, Version: data.Version, Authors: data.Authors, Loaders: []string{"velocity"}}}, nil
+		return parseVelocityPluginJSON(body)
+	default:
+		return nil, nil
 	}
-	return nil, nil
 }
 
 func jarImplementationVersion(manifest string) string {

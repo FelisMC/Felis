@@ -269,6 +269,147 @@ func (r *Reconciler) event(server *v1alpha1.MinecraftServer, eventType, reason, 
 	}
 }
 
+func (r *Reconciler) checkExecutionNodeOnline(ctx context.Context, server *v1alpha1.MinecraftServer, pod *corev1.Pod) (ctrl.Result, bool, error) {
+	if r.Nodes == nil {
+		return ctrl.Result{}, false, nil
+	}
+	if pod != nil {
+		server.Status.NodeName = pod.Spec.NodeName
+	}
+	node := resolveExecutionNode(server, pod, r.ControllerNode)
+	if node == "" || r.floats(server) {
+		return ctrl.Result{}, false, nil
+	}
+	var n corev1.Node
+	err := r.Nodes.Get(ctx, types.NamespacedName{Name: node}, &n)
+	if err != nil && !apierrors.IsNotFound(err) {
+		return ctrl.Result{}, false, err
+	}
+	if err == nil && placement.Admitted(&n, r.ControllerNode) {
+		return ctrl.Result{}, false, nil
+	}
+	var svc corev1.Service
+	if err := r.Get(ctx, types.NamespacedName{Namespace: server.Namespace, Name: server.Name}, &svc); err == nil {
+		if svc.Spec.Selector == nil {
+			svc.Spec.Selector = map[string]string{}
+		}
+		svc.Spec.Selector["felis.lolicon.best/node-online"] = "true"
+		if err := r.Update(ctx, &svc); err != nil {
+			return ctrl.Result{}, false, err
+		}
+	} else if !apierrors.IsNotFound(err) {
+		return ctrl.Result{}, false, err
+	}
+	server.Status.Ready = false
+	server.Status.Endpoint = v1alpha1.EndpointStatus{Mode: v1alpha1.EndpointFallback}
+	r.setCondition(server, v1alpha1.ConditionReady, metav1.ConditionFalse, "NodeUnavailable", "execution node is offline; automatic relocation is disabled")
+	return ctrl.Result{RequeueAfter: 10 * time.Second}, true, r.patchStatus(ctx, server)
+}
+
+func (r *Reconciler) reconcilePodNotReady(ctx context.Context, server *v1alpha1.MinecraftServer, current *appsv1.StatefulSet) (ctrl.Result, error) {
+	if replaced, err := r.replaceStalePod(ctx, server, current); err != nil {
+		return ctrl.Result{}, err
+	} else if replaced {
+		server.Status.AutoRestarts = 0
+		server.Status.StartRequestedAt = nil
+		r.markStarting(server, "SpecChanged", "the spec changed while the pod was not ready; recreated the pod from the new spec")
+		if err := r.patchStatus(ctx, server); err != nil {
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{RequeueAfter: requeueStarting}, nil
+	}
+	r.markStarting(server, "PodNotReady", "waiting for pod TCP readiness")
+	if r.startupTimedOut(server) {
+		r.markFailed(server, v1alpha1.ReasonStartupTimeout, "pod did not become ready within startup timeout")
+		if err := r.recoverFailedStart(ctx, server, startupTimeout(server)); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+	if err := r.patchStatus(ctx, server); err != nil {
+		return ctrl.Result{}, err
+	}
+	return ctrl.Result{RequeueAfter: r.startingRequeue(server, startupTimeout(server))}, nil
+}
+
+func (r *Reconciler) probeRunningServer(ctx context.Context, server *v1alpha1.MinecraftServer, pod *corev1.Pod) (PlayerCount, ctrl.Result, bool, error) {
+	if !server.Spec.Rcon.Enabled {
+		return PlayerCount{}, ctrl.Result{}, false, nil
+	}
+	password, err := r.rconPassword(ctx, server)
+	if err != nil {
+		r.markStarting(server, "RconSecretUnavailable", err.Error())
+		if perr := r.patchStatus(ctx, server); perr != nil {
+			return PlayerCount{}, ctrl.Result{}, true, perr
+		}
+		return PlayerCount{}, ctrl.Result{RequeueAfter: requeueSecret}, true, nil
+	}
+	pc, err := r.Prober.Probe(ctx, rconAddress(server), password)
+	if err != nil {
+		// Require consecutive probe misses before demoting a Running server.
+		if server.Status.Phase == v1alpha1.PhaseRunning && r.noteProbeFailure(client.ObjectKeyFromObject(server)) < runningProbeMissesBeforeDegrade {
+			return PlayerCount{}, ctrl.Result{RequeueAfter: requeueProbeRetry}, true, nil
+		}
+		r.markStarting(server, "RconNotReachable", err.Error())
+		if r.readinessTimedOut(server) {
+			r.markFailed(server, v1alpha1.ReasonReadinessTimeout, "RCON probe did not succeed within readiness timeout")
+			if err := r.recoverFailedStart(ctx, server, readinessTimeout(server)); err != nil {
+				return PlayerCount{}, ctrl.Result{}, true, err
+			}
+		}
+		if perr := r.patchStatus(ctx, server); perr != nil {
+			return PlayerCount{}, ctrl.Result{}, true, perr
+		}
+		return PlayerCount{}, ctrl.Result{RequeueAfter: r.startingRequeue(server, readinessTimeout(server))}, true, nil
+	}
+	r.clearProbeFailures(client.ObjectKeyFromObject(server))
+	// With the game's own watchdog off for hibernation, an unanswered list is how a hang shows.
+	if podHibernates(pod) && r.noteStall(client.ObjectKeyFromObject(server), pc.Stalled) >= stallLimit {
+		return PlayerCount{}, ctrl.Result{}, true, r.restartHung(ctx, server, pod)
+	}
+	if pc.Known {
+		r.setCondition(server, v1alpha1.ConditionPlayersCounted, metav1.ConditionTrue, "Counted", "RCON list reply read")
+	} else {
+		r.setCondition(server, v1alpha1.ConditionPlayersCounted, metav1.ConditionFalse, "ListUnreadable",
+			"RCON list failed or its reply matched no known format; idle auto-stop is paused until the player count can be read")
+	}
+	return pc, ctrl.Result{}, false, nil
+}
+
+func (r *Reconciler) reconcileIdleTimer(ctx context.Context, server *v1alpha1.MinecraftServer, pod *corev1.Pod, players PlayerCount) (ctrl.Result, bool, error) {
+	// Unknown player counts must neither start nor clear the empty-server timer.
+	if !players.Known || !idleStopApplies(server) {
+		return ctrl.Result{}, false, nil
+	}
+	if players.Online > 0 {
+		server.Status.EmptySince = nil
+		return ctrl.Result{}, false, nil
+	}
+	if server.Status.EmptySince == nil {
+		if now := r.now(); !arriving(server, now) {
+			server.Status.EmptySince = &now
+		}
+		return ctrl.Result{}, false, nil
+	}
+	if !idleDeadlineReached(server.Status.EmptySince, r.now().Time, server.Spec.Idle.EmptySecondsBeforeStop) {
+		return ctrl.Result{}, false, nil
+	}
+	if liveBackupFreezing(server, r.now().Time) {
+		// Preserve EmptySince while live backup delays stopping so shutdown follows thaw.
+		return ctrl.Result{RequeueAfter: liveBackupPoll}, true, nil
+	}
+	if r.canHibernate(server, pod) {
+		res, err := r.beginHibernate(ctx, server, pod)
+		return res, true, err
+	}
+	if err := r.stopFor(ctx, server, v1alpha1.StopIdle); err != nil {
+		return ctrl.Result{}, true, err
+	}
+	msg := fmt.Sprintf("no players online for %ds; set desiredState to Stopped", server.Spec.Idle.EmptySecondsBeforeStop)
+	log.FromContext(ctx).Info("idle stop", "emptySeconds", server.Spec.Idle.EmptySecondsBeforeStop)
+	r.event(server, corev1.EventTypeNormal, "IdleStop", msg)
+	return ctrl.Result{}, true, nil
+}
+
 func (r *Reconciler) reconcileRunning(ctx context.Context, server *v1alpha1.MinecraftServer) (ctrl.Result, error) {
 	if a := server.Status.AutoStop; a != nil {
 		if server.Generation < a.Generation {
@@ -302,43 +443,14 @@ func (r *Reconciler) reconcileRunning(ctx context.Context, server *v1alpha1.Mine
 	if stopping, err := r.observeRun(ctx, server, pod); err != nil || stopping {
 		return ctrl.Result{}, err
 	}
-
-	if r.Nodes != nil {
-		if pod != nil {
-			server.Status.NodeName = pod.Spec.NodeName
-		}
-		node := resolveExecutionNode(server, pod, r.ControllerNode)
-		if node != "" && !r.floats(server) {
-			var n corev1.Node
-			err := r.Nodes.Get(ctx, types.NamespacedName{Name: node}, &n)
-			if err != nil && !apierrors.IsNotFound(err) {
-				return ctrl.Result{}, err
-			}
-			if err != nil || !placement.Admitted(&n, r.ControllerNode) {
-				var svc corev1.Service
-				if err := r.Get(ctx, types.NamespacedName{Namespace: server.Namespace, Name: server.Name}, &svc); err == nil {
-					if svc.Spec.Selector == nil {
-						svc.Spec.Selector = map[string]string{}
-					}
-					svc.Spec.Selector["felis.lolicon.best/node-online"] = "true"
-					if err := r.Update(ctx, &svc); err != nil {
-						return ctrl.Result{}, err
-					}
-				} else if !apierrors.IsNotFound(err) {
-					return ctrl.Result{}, err
-				}
-				server.Status.Ready = false
-				server.Status.Endpoint = v1alpha1.EndpointStatus{Mode: v1alpha1.EndpointFallback}
-				r.setCondition(server, v1alpha1.ConditionReady, metav1.ConditionFalse, "NodeUnavailable", "execution node is offline; automatic relocation is disabled")
-				return ctrl.Result{RequeueAfter: 10 * time.Second}, r.patchStatus(ctx, server)
-			}
-		}
+	if res, offline, err := r.checkExecutionNodeOnline(ctx, server, pod); err != nil || offline {
+		return res, err
 	}
+
 	endpointAddress, err := r.ensureServices(ctx, server)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-
 	// Create the RCON Secret before the StatefulSet to avoid CreateContainerConfigError from an unresolved secretKeyRef.
 	passwordStamp, err := r.ensureRconSecret(ctx, server)
 	if err != nil {
@@ -365,30 +477,8 @@ func (r *Reconciler) reconcileRunning(ctx context.Context, server *v1alpha1.Mine
 	if err := r.Get(ctx, client.ObjectKeyFromObject(desired), &current); err != nil {
 		return ctrl.Result{}, err
 	}
-
 	if current.Status.ReadyReplicas < 1 || (pod != nil && pod.DeletionTimestamp != nil) {
-		if replaced, err := r.replaceStalePod(ctx, server, &current); err != nil {
-			return ctrl.Result{}, err
-		} else if replaced {
-			server.Status.AutoRestarts = 0
-			server.Status.StartRequestedAt = nil
-			r.markStarting(server, "SpecChanged", "the spec changed while the pod was not ready; recreated the pod from the new spec")
-			if err := r.patchStatus(ctx, server); err != nil {
-				return ctrl.Result{}, err
-			}
-			return ctrl.Result{RequeueAfter: requeueStarting}, nil
-		}
-		r.markStarting(server, "PodNotReady", "waiting for pod TCP readiness")
-		if r.startupTimedOut(server) {
-			r.markFailed(server, v1alpha1.ReasonStartupTimeout, "pod did not become ready within startup timeout")
-			if err := r.recoverFailedStart(ctx, server, startupTimeout(server)); err != nil {
-				return ctrl.Result{}, err
-			}
-		}
-		if err := r.patchStatus(ctx, server); err != nil {
-			return ctrl.Result{}, err
-		}
-		return ctrl.Result{RequeueAfter: r.startingRequeue(server, startupTimeout(server))}, nil
+		return r.reconcilePodNotReady(ctx, server, &current)
 	}
 	if endpointAddress == "" {
 		r.markStarting(server, "ServiceAddressPending", "waiting for the client Service ClusterIP")
@@ -398,74 +488,12 @@ func (r *Reconciler) reconcileRunning(ctx context.Context, server *v1alpha1.Mine
 		return ctrl.Result{RequeueAfter: requeueStarting}, nil
 	}
 
-	var players PlayerCount
-	if server.Spec.Rcon.Enabled {
-		password, err := r.rconPassword(ctx, server)
-		if err != nil {
-			r.markStarting(server, "RconSecretUnavailable", err.Error())
-			if perr := r.patchStatus(ctx, server); perr != nil {
-				return ctrl.Result{}, perr
-			}
-			return ctrl.Result{RequeueAfter: requeueSecret}, nil
-		}
-		pc, err := r.Prober.Probe(ctx, rconAddress(server), password)
-		if err != nil {
-			// Require consecutive probe misses before demoting a Running server.
-			if server.Status.Phase == v1alpha1.PhaseRunning && r.noteProbeFailure(client.ObjectKeyFromObject(server)) < runningProbeMissesBeforeDegrade {
-				return ctrl.Result{RequeueAfter: requeueProbeRetry}, nil
-			}
-			r.markStarting(server, "RconNotReachable", err.Error())
-			if r.readinessTimedOut(server) {
-				r.markFailed(server, v1alpha1.ReasonReadinessTimeout, "RCON probe did not succeed within readiness timeout")
-				if err := r.recoverFailedStart(ctx, server, readinessTimeout(server)); err != nil {
-					return ctrl.Result{}, err
-				}
-			}
-			if perr := r.patchStatus(ctx, server); perr != nil {
-				return ctrl.Result{}, perr
-			}
-			return ctrl.Result{RequeueAfter: r.startingRequeue(server, readinessTimeout(server))}, nil
-		}
-		r.clearProbeFailures(client.ObjectKeyFromObject(server))
-		// With the game's own watchdog off for hibernation, an unanswered list is how a hang shows.
-		if podHibernates(pod) && r.noteStall(client.ObjectKeyFromObject(server), pc.Stalled) >= stallLimit {
-			return ctrl.Result{}, r.restartHung(ctx, server, pod)
-		}
-		players = pc
-		if pc.Known {
-			r.setCondition(server, v1alpha1.ConditionPlayersCounted, metav1.ConditionTrue, "Counted", "RCON list reply read")
-		} else {
-			r.setCondition(server, v1alpha1.ConditionPlayersCounted, metav1.ConditionFalse, "ListUnreadable",
-				"RCON list failed or its reply matched no known format; idle auto-stop is paused until the player count can be read")
-		}
+	players, res, handled, err := r.probeRunningServer(ctx, server, pod)
+	if handled || err != nil {
+		return res, err
 	}
-
-	// Unknown player counts must neither start nor clear the empty-server timer.
-	if players.Known && idleStopApplies(server) {
-		if players.Online == 0 {
-			if server.Status.EmptySince == nil {
-				if now := r.now(); !arriving(server, now) {
-					server.Status.EmptySince = &now
-				}
-			} else if idleDeadlineReached(server.Status.EmptySince, r.now().Time, server.Spec.Idle.EmptySecondsBeforeStop) {
-				if liveBackupFreezing(server, r.now().Time) {
-					// Preserve EmptySince while live backup delays stopping so shutdown follows thaw.
-					return ctrl.Result{RequeueAfter: liveBackupPoll}, nil
-				}
-				if r.canHibernate(server, pod) {
-					return r.beginHibernate(ctx, server, pod)
-				}
-				if err := r.stopFor(ctx, server, v1alpha1.StopIdle); err != nil {
-					return ctrl.Result{}, err
-				}
-				msg := fmt.Sprintf("no players online for %ds; set desiredState to Stopped", server.Spec.Idle.EmptySecondsBeforeStop)
-				log.FromContext(ctx).Info("idle stop", "emptySeconds", server.Spec.Idle.EmptySecondsBeforeStop)
-				r.event(server, corev1.EventTypeNormal, "IdleStop", msg)
-				return ctrl.Result{}, nil
-			}
-		} else if server.Status.EmptySince != nil {
-			server.Status.EmptySince = nil
-		}
+	if res, handled, err := r.reconcileIdleTimer(ctx, server, pod, players); handled || err != nil {
+		return res, err
 	}
 
 	r.markRunningReady(server, players, endpointAddress)

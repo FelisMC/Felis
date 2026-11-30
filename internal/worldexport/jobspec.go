@@ -90,28 +90,17 @@ func exportLabels(p JobParams) map[string]string {
 	}
 }
 
-// ExportJob mounts one volume read-only, disables API credentials, and permits no retry of the single-use token.
-func ExportJob(p JobParams) (*batchv1.Job, error) {
-	if p.Image == "" {
-		return nil, fmt.Errorf("worldexport: image is empty")
-	}
-	if p.ID == "" || p.TargetURL == "" || p.TokenSecretName == "" {
-		return nil, fmt.Errorf("worldexport: an export needs an id, a target URL and a token secret")
-	}
-	var (
-		args   = []string{"--mode", p.Mode, "--server", p.Server, "--target-url", p.TargetURL}
-		volume corev1.Volume
-		mount  corev1.VolumeMount
-	)
+func buildExportModeSpec(p JobParams) ([]string, corev1.Volume, corev1.VolumeMount, error) {
+	args := []string{"--mode", p.Mode, "--server", p.Server, "--target-url", p.TargetURL}
 	switch p.Mode {
 	case ModeWorld, ModeFiles:
 		if p.WorldPVC == "" {
-			return nil, fmt.Errorf("worldexport: world PVC name is required")
+			return nil, corev1.Volume{}, corev1.VolumeMount{}, fmt.Errorf("worldexport: world PVC name is required")
 		}
 		args = append(args, "--worlds-root", p.WorldsRoot)
 		if p.Mode == ModeFiles {
 			if p.Path == "" && len(p.Paths) == 0 {
-				return nil, fmt.Errorf("worldexport: a files export needs a path")
+				return nil, corev1.Volume{}, corev1.VolumeMount{}, fmt.Errorf("worldexport: a files export needs a path")
 			}
 			if len(p.Paths) > 0 {
 				for _, name := range p.Paths {
@@ -124,46 +113,35 @@ func ExportJob(p JobParams) (*batchv1.Job, error) {
 				args = append(args, "--dir")
 			}
 		}
-		volume = readOnlyClaim(worldVolume, p.WorldPVC)
-		mount = corev1.VolumeMount{Name: worldVolume, MountPath: p.WorldsRoot, ReadOnly: true}
+		return args, readOnlyClaim(worldVolume, p.WorldPVC), corev1.VolumeMount{Name: worldVolume, MountPath: p.WorldsRoot, ReadOnly: true}, nil
 	case ModeBackup:
 		if p.BackupPVC == "" || p.BackupRef == "" {
-			return nil, fmt.Errorf("worldexport: backup PVC name and archive ref are required")
+			return nil, corev1.Volume{}, corev1.VolumeMount{}, fmt.Errorf("worldexport: backup PVC name and archive ref are required")
 		}
 		args = append(args, "--ref", p.BackupRef, "--backup-root", p.BackupRoot)
 		if p.BackupSHA256 != "" {
 			args = append(args, "--sha256", p.BackupSHA256)
 		}
-		volume = readOnlyClaim(backupVolume, p.BackupPVC)
-		mount = corev1.VolumeMount{Name: backupVolume, MountPath: p.BackupRoot, ReadOnly: true}
+		return args, readOnlyClaim(backupVolume, p.BackupPVC), corev1.VolumeMount{Name: backupVolume, MountPath: p.BackupRoot, ReadOnly: true}, nil
 	default:
-		return nil, fmt.Errorf("worldexport: unknown mode %q", p.Mode)
+		return nil, corev1.Volume{}, corev1.VolumeMount{}, fmt.Errorf("worldexport: unknown mode %q", p.Mode)
 	}
-	limits, err := resourceLimits(p.CPULimit, p.MemLimit)
-	if err != nil {
-		return nil, err
-	}
-	deadline := int64(p.Deadline / time.Second)
-	if deadline <= 0 {
-		deadline = int64(defaultDeadline / time.Second)
-	}
-	ttl := int32(p.TTLAfterFinished / time.Second)
-	if ttl <= 0 {
-		ttl = int32(defaultTTL / time.Second)
-	}
+}
 
-	container := corev1.Container{
-		Name:    containerName,
-		Image:   p.Image,
-		Command: []string{felisBinaryPath, "export"},
-		Args:    args,
-		Env: []corev1.EnvVar{{
-			Name: TokenEnv,
-			ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
-				LocalObjectReference: corev1.LocalObjectReference{Name: p.TokenSecretName},
-				Key:                  TokenSecretKey,
-			}},
+func buildExportContainer(p JobParams, args []string, mount corev1.VolumeMount, limits corev1.ResourceList) corev1.Container {
+	tokenEnv := corev1.EnvVar{
+		Name: TokenEnv,
+		ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
+			LocalObjectReference: corev1.LocalObjectReference{Name: p.TokenSecretName},
+			Key:                  TokenSecretKey,
 		}},
+	}
+	return corev1.Container{
+		Name:         containerName,
+		Image:        p.Image,
+		Command:      []string{felisBinaryPath, "export"},
+		Args:         args,
+		Env:          []corev1.EnvVar{tokenEnv},
 		VolumeMounts: []corev1.VolumeMount{mount},
 		Resources:    corev1.ResourceRequirements{Limits: limits, Requests: jobRequests(limits)},
 		SecurityContext: &corev1.SecurityContext{
@@ -178,7 +156,32 @@ func ExportJob(p JobParams) (*batchv1.Job, error) {
 		// The terminated state exposes failures through the export status and server jobs API.
 		TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
 	}
+}
 
+// ExportJob mounts one volume read-only, disables API credentials, and permits no retry of the single-use token.
+func ExportJob(p JobParams) (*batchv1.Job, error) {
+	if p.Image == "" {
+		return nil, fmt.Errorf("worldexport: image is empty")
+	}
+	if p.ID == "" || p.TargetURL == "" || p.TokenSecretName == "" {
+		return nil, fmt.Errorf("worldexport: an export needs an id, a target URL and a token secret")
+	}
+	args, volume, mount, err := buildExportModeSpec(p)
+	if err != nil {
+		return nil, err
+	}
+	limits, err := resourceLimits(p.CPULimit, p.MemLimit)
+	if err != nil {
+		return nil, err
+	}
+	deadline := int64(p.Deadline / time.Second)
+	if deadline <= 0 {
+		deadline = int64(defaultDeadline / time.Second)
+	}
+	ttl := int32(p.TTLAfterFinished / time.Second)
+	if ttl <= 0 {
+		ttl = int32(defaultTTL / time.Second)
+	}
 	sc := &corev1.PodSecurityContext{
 		RunAsNonRoot: boolPtr(false),
 		RunAsUser:    int64Ptr(p.RunAsUser),
@@ -187,7 +190,15 @@ func ExportJob(p JobParams) (*batchv1.Job, error) {
 	if p.FSGroup > 0 {
 		sc.FSGroup = int64Ptr(p.FSGroup)
 	}
-
+	podSpec := corev1.PodSpec{
+		RestartPolicy:                corev1.RestartPolicyNever,
+		NodeSelector:                 jobNodeSelector(p.NodeName),
+		ServiceAccountName:           p.ServiceAccount,
+		AutomountServiceAccountToken: boolPtr(false),
+		SecurityContext:              sc,
+		Containers:                   []corev1.Container{buildExportContainer(p, args, mount, limits)},
+		Volumes:                      []corev1.Volume{volume},
+	}
 	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      JobName(p.Server, p.ID),
@@ -200,15 +211,7 @@ func ExportJob(p JobParams) (*batchv1.Job, error) {
 			TTLSecondsAfterFinished: int32Ptr(ttl),
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{Labels: exportLabels(p)},
-				Spec: corev1.PodSpec{
-					RestartPolicy:                corev1.RestartPolicyNever,
-					NodeSelector:                 jobNodeSelector(p.NodeName),
-					ServiceAccountName:           p.ServiceAccount,
-					AutomountServiceAccountToken: boolPtr(false),
-					SecurityContext:              sc,
-					Containers:                   []corev1.Container{container},
-					Volumes:                      []corev1.Volume{volume},
-				},
+				Spec:       podSpec,
 			},
 		},
 	}, nil

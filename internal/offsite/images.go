@@ -664,98 +664,117 @@ type FetchImagesResult struct {
 	Failures     []string
 }
 
+type imageFetchState struct {
+	b           Bucket
+	key         []byte
+	index       *ImageIndex
+	target      ImageTarget
+	bodies      map[string][]byte
+	pushedBlobs map[string]bool
+	res         *FetchImagesResult
+}
+
+func (f *imageFetchState) manifestBody(ctx context.Context, d string) ([]byte, error) {
+	if raw, ok := f.bodies[d]; ok {
+		return raw, nil
+	}
+	raw, err := getSealed(ctx, f.b, f.key, imageManifestKey(d), maxImageManifestBytes)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(raw)
+	if got := "sha256:" + hex.EncodeToString(sum[:]); got != d {
+		return nil, fmt.Errorf("the stored manifest %s hashes to %s", d, got)
+	}
+	f.bodies[d] = raw
+	return raw, nil
+}
+
+func (f *imageFetchState) pushManifest(ctx context.Context, repo, d string, done map[string]bool) error {
+	if done[d] {
+		return nil
+	}
+	m, ok := f.index.Manifests[d]
+	if !ok {
+		return fmt.Errorf("the index names %s but does not describe it", d)
+	}
+	for _, child := range m.Children {
+		if err := f.pushManifest(ctx, repo, child, done); err != nil {
+			return fmt.Errorf("child %s: %w", child, err)
+		}
+	}
+	for _, bl := range m.Blobs {
+		open := func() (io.ReadCloser, error) {
+			if !f.pushedBlobs[repo+"@"+bl.Digest] {
+				f.pushedBlobs[repo+"@"+bl.Digest] = true
+				f.res.BlobsPushed++
+				f.res.BytesPushed += bl.Size
+			}
+			return openSealed(ctx, f.b, f.key, imageBlobKey(bl.Digest))
+		}
+		if err := f.target.PutBlob(ctx, repo, bl.Digest, bl.Size, open); err != nil {
+			return fmt.Errorf("blob %s: %w", bl.Digest, err)
+		}
+	}
+	raw, err := f.manifestBody(ctx, d)
+	if err != nil {
+		return err
+	}
+	if err := f.target.PutManifest(ctx, repo, d, m.MediaType, raw); err != nil {
+		return err
+	}
+	done[d] = true
+	return nil
+}
+
+func (f *imageFetchState) restoreRepository(ctx context.Context, repo string, entry ImageRepo, log io.Writer) error {
+	if reservedRepo(repo) {
+		entry.Tags = nil
+	}
+	done := map[string]bool{}
+	ok := true
+	for _, d := range entry.Manifests {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := f.pushManifest(ctx, repo, d, done); err != nil {
+			f.res.Failures = append(f.res.Failures, fmt.Sprintf("%s@%s: %v", repo, d, err))
+			ok = false
+			continue
+		}
+		f.res.Manifests++
+	}
+	for _, tag := range slices.Sorted(maps.Keys(entry.Tags)) {
+		d := entry.Tags[tag]
+		if !done[d] {
+			continue
+		}
+		if err := f.target.PutManifest(ctx, repo, tag, f.index.Manifests[d].MediaType, f.bodies[d]); err != nil {
+			f.res.Failures = append(f.res.Failures, fmt.Sprintf("%s:%s: %v", repo, tag, err))
+			ok = false
+			continue
+		}
+		f.res.Tags++
+	}
+	if ok {
+		f.res.Repositories++
+		if log != nil {
+			fmt.Fprintf(log, "felis offsite: restored %s (%d images, %d tags)\n", repo, len(entry.Manifests), len(entry.Tags))
+		}
+	}
+	return nil
+}
+
 // FetchImages restores blobs, dependency-ordered manifests and then tags, skipping existing content so interrupted runs can resume.
 func FetchImages(ctx context.Context, b Bucket, key []byte, x *ImageIndex, t ImageTarget, log io.Writer) (FetchImagesResult, error) {
 	var res FetchImagesResult
-	bodies := map[string][]byte{}
-	body := func(d string) ([]byte, error) {
-		if raw, ok := bodies[d]; ok {
-			return raw, nil
-		}
-		raw, err := getSealed(ctx, b, key, imageManifestKey(d), maxImageManifestBytes)
-		if err != nil {
-			return nil, err
-		}
-		sum := sha256.Sum256(raw)
-		if got := "sha256:" + hex.EncodeToString(sum[:]); got != d {
-			return nil, fmt.Errorf("the stored manifest %s hashes to %s", d, got)
-		}
-		bodies[d] = raw
-		return raw, nil
+	st := &imageFetchState{
+		b: b, key: key, index: x, target: t,
+		bodies: map[string][]byte{}, pushedBlobs: map[string]bool{}, res: &res,
 	}
-	pushedBlobs := map[string]bool{}
 	for _, repo := range slices.Sorted(maps.Keys(x.Repositories)) {
-		entry := x.Repositories[repo]
-		if reservedRepo(repo) {
-			entry.Tags = nil
-		}
-		done := map[string]bool{}
-		var push func(d string) error
-		push = func(d string) error {
-			if done[d] {
-				return nil
-			}
-			m, ok := x.Manifests[d]
-			if !ok {
-				return fmt.Errorf("the index names %s but does not describe it", d)
-			}
-			for _, child := range m.Children {
-				if err := push(child); err != nil {
-					return fmt.Errorf("child %s: %w", child, err)
-				}
-			}
-			for _, bl := range m.Blobs {
-				open := func() (io.ReadCloser, error) {
-					if !pushedBlobs[repo+"@"+bl.Digest] {
-						pushedBlobs[repo+"@"+bl.Digest] = true
-						res.BlobsPushed++
-						res.BytesPushed += bl.Size
-					}
-					return openSealed(ctx, b, key, imageBlobKey(bl.Digest))
-				}
-				if err := t.PutBlob(ctx, repo, bl.Digest, bl.Size, open); err != nil {
-					return fmt.Errorf("blob %s: %w", bl.Digest, err)
-				}
-			}
-			raw, err := body(d)
-			if err != nil {
-				return err
-			}
-			if err := t.PutManifest(ctx, repo, d, m.MediaType, raw); err != nil {
-				return err
-			}
-			done[d] = true
-			return nil
-		}
-		ok := true
-		for _, d := range entry.Manifests {
-			if err := ctx.Err(); err != nil {
-				return res, err
-			}
-			if err := push(d); err != nil {
-				res.Failures = append(res.Failures, fmt.Sprintf("%s@%s: %v", repo, d, err))
-				ok = false
-				continue
-			}
-			res.Manifests++
-		}
-		for _, tag := range slices.Sorted(maps.Keys(entry.Tags)) {
-			d := entry.Tags[tag]
-			if !done[d] {
-				continue
-			}
-			if err := t.PutManifest(ctx, repo, tag, x.Manifests[d].MediaType, bodies[d]); err != nil {
-				res.Failures = append(res.Failures, fmt.Sprintf("%s:%s: %v", repo, tag, err))
-				ok = false
-				continue
-			}
-			res.Tags++
-		}
-		if ok {
-			res.Repositories++
-			if log != nil {
-				fmt.Fprintf(log, "felis offsite: restored %s (%d images, %d tags)\n", repo, len(entry.Manifests), len(entry.Tags))
-			}
+		if err := st.restoreRepository(ctx, repo, x.Repositories[repo], log); err != nil {
+			return res, err
 		}
 	}
 	if len(res.Failures) > 0 {

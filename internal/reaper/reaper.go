@@ -353,6 +353,48 @@ func (r *Reaper) evaluate(ctx context.Context, now time.Time, offs []time.Durati
 	return nil
 }
 
+func (r *Reaper) ensureWorldArchive(ctx context.Context, now time.Time, c Candidate, crd ServerCRD, sum *Summary) (string, bool, error) {
+	// Reuse an intact archive of the current world after partial failures instead of creating duplicates.
+	fresh, ok, err := r.Store.FreshBackup(ctx, c.Name, c.worldSince())
+	if err != nil {
+		return "", false, fmt.Errorf("lookup fresh backup: %w", err)
+	}
+	if ok {
+		// Read back a reused archive before it becomes the only copy; corrupt archives are replaced while the world still exists.
+		good, err := r.verifyOne(ctx, now, fresh.ID, fresh.Ref, fresh.SHA256, sum)
+		if err != nil {
+			return "", false, fmt.Errorf("read back archive %s: %w", fresh.ID, err)
+		}
+		if good {
+			return fresh.Ref, fresh.Offsite, nil
+		}
+	}
+	a, err := r.Archiver.Archive(ctx, c.Name, crd.PVC)
+	if err != nil {
+		return "", false, fmt.Errorf("archive: %w", err)
+	}
+	if len(a.Skipped) > 0 {
+		r.log().Warn("reaper: archive leaves out entries that are not plain files or directories",
+			"server", c.Name, "count", len(a.Skipped), "first", a.Skipped[:min(len(a.Skipped), 5)])
+	}
+	reason := ReasonInactive
+	if c.retiring() {
+		reason = ReasonReleased
+	}
+	rec := BackupRecord{
+		ID: r.id(), ServerName: c.Name, FormerOwner: c.OwnerID,
+		BackupRef: string(a.Ref), SizeBytes: a.Size, Reason: reason,
+		ExpiresAt: now.Add(r.Cfg.Retention), SHA256: a.SHA256, SkippedEntries: len(a.Skipped),
+	}
+	if err := r.Store.InsertBackup(ctx, rec); err != nil {
+		if derr := r.Archiver.Delete(ctx, a.Ref); derr != nil {
+			r.log().Error("reaper: orphan archive cleanup failed", "server", c.Name, "ref", a.Ref, "err", derr)
+		}
+		return "", false, fmt.Errorf("insert backup: %w", err)
+	}
+	return string(a.Ref), false, nil
+}
+
 // reap holds the stopped world, writes and records its archive, then deletes the PVC and releases ownership in that order.
 func (r *Reaper) reap(ctx context.Context, now time.Time, c Candidate, crd ServerCRD, sum *Summary) error {
 	held, release, err := r.Cluster.HoldWorld(ctx, c.Name)
@@ -381,53 +423,10 @@ func (r *Reaper) reap(ctx context.Context, now time.Time, c Candidate, crd Serve
 		}
 	}
 
-	// Reuse an intact archive of the current world after partial failures instead of creating duplicates.
-	fresh, ok, err := r.Store.FreshBackup(ctx, c.Name, c.worldSince())
+	ref, offsite, err := r.ensureWorldArchive(ctx, now, c, crd, sum)
 	if err != nil {
-		return fmt.Errorf("lookup fresh backup: %w", err)
+		return err
 	}
-	if ok {
-		// Read back a reused archive before it becomes the only copy; corrupt archives are replaced while the world still exists.
-		good, err := r.verifyOne(ctx, now, fresh.ID, fresh.Ref, fresh.SHA256, sum)
-		if err != nil {
-			return fmt.Errorf("read back archive %s: %w", fresh.ID, err)
-		}
-		ok = good
-	}
-	ref, offsite := fresh.Ref, fresh.Offsite
-	if !ok {
-		a, err := r.Archiver.Archive(ctx, c.Name, crd.PVC)
-		if err != nil {
-			return fmt.Errorf("archive: %w", err)
-		}
-		if len(a.Skipped) > 0 {
-			r.log().Warn("reaper: archive leaves out entries that are not plain files or directories",
-				"server", c.Name, "count", len(a.Skipped), "first", a.Skipped[:min(len(a.Skipped), 5)])
-		}
-		reason := ReasonInactive
-		if c.retiring() {
-			reason = ReasonReleased
-		}
-		rec := BackupRecord{
-			ID:             r.id(),
-			ServerName:     c.Name,
-			FormerOwner:    c.OwnerID,
-			BackupRef:      string(a.Ref),
-			SizeBytes:      a.Size,
-			Reason:         reason,
-			ExpiresAt:      now.Add(r.Cfg.Retention),
-			SHA256:         a.SHA256,
-			SkippedEntries: len(a.Skipped),
-		}
-		if err := r.Store.InsertBackup(ctx, rec); err != nil {
-			if derr := r.Archiver.Delete(ctx, a.Ref); derr != nil {
-				r.log().Error("reaper: orphan archive cleanup failed", "server", c.Name, "ref", a.Ref, "err", derr)
-			}
-			return fmt.Errorf("insert backup: %w", err)
-		}
-		ref, offsite = string(a.Ref), false
-	}
-
 	// With offsite enabled, retain the world until its archive has a recorded remote copy.
 	if r.Cfg.RequireOffsite && !offsite {
 		sum.AwaitingOffsite++

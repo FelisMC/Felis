@@ -128,6 +128,76 @@ func (r *Reconciler) beginHibernate(ctx context.Context, server *v1alpha1.Minecr
 	return ctrl.Result{RequeueAfter: requeueHibernateStep}, nil
 }
 
+func (r *Reconciler) reconcileHibernationFreezing(ctx context.Context, server *v1alpha1.MinecraftServer, pod *corev1.Pod, desired v1alpha1.DesiredState) (ctrl.Result, error) {
+	h := server.Status.Hibernation
+	done, result, err := r.hibernateJobResult(ctx, h.Job)
+	if err != nil || !done {
+		return ctrl.Result{RequeueAfter: requeueHibernateStep}, err
+	}
+	if !result.OK {
+		// The node Job resumes the process before refusing, so the server runs on and stops the ordinary way.
+		server.Status.Hibernation = nil
+		r.thawWorldSaving(ctx, server)
+		r.event(server, corev1.EventTypeWarning, "HibernateFailed", "could not hibernate ("+string(result.Code)+": "+result.Message+"); stopping instead")
+		return ctrl.Result{}, r.stopFor(ctx, server, v1alpha1.StopIdle)
+	}
+	if err := r.resize(ctx, pod, frozenResources(h)); err != nil {
+		return ctrl.Result{}, err
+	}
+	h.Stage, h.Job, h.SwappedBytes = v1alpha1.HibernationFrozen, "", result.SwappedBytes
+	r.markHibernated(server)
+	r.event(server, corev1.EventTypeNormal, "Hibernated", fmt.Sprintf("froze the process and moved %d MiB to swap", result.SwappedBytes>>20))
+	return ctrl.Result{RequeueAfter: r.hibernatedRequeue(desired)}, r.patchStatus(ctx, server)
+}
+
+func (r *Reconciler) reconcileHibernationGrowing(ctx context.Context, server *v1alpha1.MinecraftServer, pod *corev1.Pod) (ctrl.Result, error) {
+	h := server.Status.Hibernation
+	if blocked, msg := resizeBlocked(pod); blocked {
+		if h.Message != msg {
+			h.Message = msg
+			r.setCondition(server, v1alpha1.ConditionReady, metav1.ConditionFalse, "WakeWaitingForMemory", msg)
+			if err := r.patchStatus(ctx, server); err != nil {
+				return ctrl.Result{}, err
+			}
+		}
+		return ctrl.Result{RequeueAfter: requeueWakeBlocked}, nil
+	}
+	if !resized(pod, originalResources(h)) {
+		return ctrl.Result{RequeueAfter: time.Second}, nil
+	}
+	job, err := r.createHibernateJob(ctx, server, h, "thaw", h.SwappedBytes)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	h.Stage, h.Job, h.Message = v1alpha1.HibernationThawing, job, ""
+	return ctrl.Result{RequeueAfter: time.Second}, r.patchStatus(ctx, server)
+}
+
+func (r *Reconciler) reconcileHibernationThawing(ctx context.Context, server *v1alpha1.MinecraftServer, pod *corev1.Pod) (ctrl.Result, error) {
+	h := server.Status.Hibernation
+	done, result, err := r.hibernateJobResult(ctx, h.Job)
+	if err != nil || !done {
+		return ctrl.Result{RequeueAfter: time.Second}, err
+	}
+	if !result.OK && result.Code == hibernate.CodeInsufficientMemory {
+		h.Stage, h.Job, h.Message = v1alpha1.HibernationGrowing, "", result.Message
+		r.setCondition(server, v1alpha1.ConditionReady, metav1.ConditionFalse, "WakeWaitingForMemory", result.Message)
+		return ctrl.Result{RequeueAfter: requeueWakeBlocked}, r.patchStatus(ctx, server)
+	}
+	if !result.OK {
+		// The world was flushed before the freeze, so a cold start loses nothing that was saved.
+		r.event(server, corev1.EventTypeWarning, "WakeFailed", "could not resume the frozen process ("+result.Message+"); starting the server afresh")
+		r.addEvent(server, v1alpha1.ServerEvent{Type: v1alpha1.EventStopped, Reason: v1alpha1.ReasonWakeFailed})
+		_, err := r.killFrozen(ctx, server, pod)
+		return ctrl.Result{RequeueAfter: time.Second}, err
+	}
+	server.Status.Hibernation = nil
+	r.thawWorldSaving(ctx, server)
+	r.event(server, corev1.EventTypeNormal, "Woke", "resumed the frozen process where it stopped")
+	r.markStarting(server, "Woke", "resumed from hibernation")
+	return ctrl.Result{RequeueAfter: time.Second}, r.patchStatus(ctx, server)
+}
+
 // reconcileHibernation drives a freeze, holds a frozen server and wakes it when desiredState goes back to Running.
 func (r *Reconciler) reconcileHibernation(ctx context.Context, server *v1alpha1.MinecraftServer, desired v1alpha1.DesiredState) (ctrl.Result, error) {
 	h := server.Status.Hibernation
@@ -149,25 +219,7 @@ func (r *Reconciler) reconcileHibernation(ctx context.Context, server *v1alpha1.
 	}
 	switch h.Stage {
 	case v1alpha1.HibernationFreezing:
-		done, result, err := r.hibernateJobResult(ctx, h.Job)
-		if err != nil || !done {
-			return ctrl.Result{RequeueAfter: requeueHibernateStep}, err
-		}
-		if !result.OK {
-			// The node Job resumes the process before refusing, so the server runs on and stops the ordinary way.
-			server.Status.Hibernation = nil
-			r.thawWorldSaving(ctx, server)
-			r.event(server, corev1.EventTypeWarning, "HibernateFailed", "could not hibernate ("+string(result.Code)+": "+result.Message+"); stopping instead")
-			return ctrl.Result{}, r.stopFor(ctx, server, v1alpha1.StopIdle)
-		}
-		if err := r.resize(ctx, pod, frozenResources(h)); err != nil {
-			return ctrl.Result{}, err
-		}
-		h.Stage, h.Job, h.SwappedBytes = v1alpha1.HibernationFrozen, "", result.SwappedBytes
-		r.markHibernated(server)
-		r.event(server, corev1.EventTypeNormal, "Hibernated", fmt.Sprintf("froze the process and moved %d MiB to swap", result.SwappedBytes>>20))
-		return ctrl.Result{RequeueAfter: r.hibernatedRequeue(desired)}, r.patchStatus(ctx, server)
-
+		return r.reconcileHibernationFreezing(ctx, server, pod, desired)
 	case v1alpha1.HibernationFrozen:
 		if desired != v1alpha1.DesiredRunning {
 			return ctrl.Result{RequeueAfter: requeueHibernated}, nil
@@ -179,50 +231,10 @@ func (r *Reconciler) reconcileHibernation(ctx context.Context, server *v1alpha1.
 		r.markHibernating(server, "Waking", "asking the node for the server's memory back")
 		server.Status.Phase = v1alpha1.PhaseStarting
 		return ctrl.Result{RequeueAfter: time.Second}, r.patchStatus(ctx, server)
-
 	case v1alpha1.HibernationGrowing:
-		if blocked, msg := resizeBlocked(pod); blocked {
-			if h.Message != msg {
-				h.Message = msg
-				r.setCondition(server, v1alpha1.ConditionReady, metav1.ConditionFalse, "WakeWaitingForMemory", msg)
-				if err := r.patchStatus(ctx, server); err != nil {
-					return ctrl.Result{}, err
-				}
-			}
-			return ctrl.Result{RequeueAfter: requeueWakeBlocked}, nil
-		}
-		if !resized(pod, originalResources(h)) {
-			return ctrl.Result{RequeueAfter: time.Second}, nil
-		}
-		job, err := r.createHibernateJob(ctx, server, h, "thaw", h.SwappedBytes)
-		if err != nil {
-			return ctrl.Result{}, err
-		}
-		h.Stage, h.Job, h.Message = v1alpha1.HibernationThawing, job, ""
-		return ctrl.Result{RequeueAfter: time.Second}, r.patchStatus(ctx, server)
-
+		return r.reconcileHibernationGrowing(ctx, server, pod)
 	case v1alpha1.HibernationThawing:
-		done, result, err := r.hibernateJobResult(ctx, h.Job)
-		if err != nil || !done {
-			return ctrl.Result{RequeueAfter: time.Second}, err
-		}
-		if !result.OK && result.Code == hibernate.CodeInsufficientMemory {
-			h.Stage, h.Job, h.Message = v1alpha1.HibernationGrowing, "", result.Message
-			r.setCondition(server, v1alpha1.ConditionReady, metav1.ConditionFalse, "WakeWaitingForMemory", result.Message)
-			return ctrl.Result{RequeueAfter: requeueWakeBlocked}, r.patchStatus(ctx, server)
-		}
-		if !result.OK {
-			// The world was flushed before the freeze, so a cold start loses nothing that was saved.
-			r.event(server, corev1.EventTypeWarning, "WakeFailed", "could not resume the frozen process ("+result.Message+"); starting the server afresh")
-			r.addEvent(server, v1alpha1.ServerEvent{Type: v1alpha1.EventStopped, Reason: v1alpha1.ReasonWakeFailed})
-			_, err := r.killFrozen(ctx, server, pod)
-			return ctrl.Result{RequeueAfter: time.Second}, err
-		}
-		server.Status.Hibernation = nil
-		r.thawWorldSaving(ctx, server)
-		r.event(server, corev1.EventTypeNormal, "Woke", "resumed the frozen process where it stopped")
-		r.markStarting(server, "Woke", "resumed from hibernation")
-		return ctrl.Result{RequeueAfter: time.Second}, r.patchStatus(ctx, server)
+		return r.reconcileHibernationThawing(ctx, server, pod)
 	}
 	return ctrl.Result{}, nil
 }

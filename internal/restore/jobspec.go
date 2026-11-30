@@ -66,28 +66,8 @@ func restoreLabels(p JobParams) map[string]string {
 	}
 }
 
-// RestoreJob mounts only the world and read-only backup volumes, with no Kubernetes token or database credentials.
-func RestoreJob(p JobParams) (*batchv1.Job, error) {
-	if p.Image == "" {
-		return nil, fmt.Errorf("restore: image is empty")
-	}
-	if p.WorldPVC == "" || (p.BackupPVC == "" && p.SourceURL == "") {
-		return nil, fmt.Errorf("restore: world and backup PVC names are required")
-	}
-	limits, err := resourceLimits(p.CPULimit, p.MemLimit)
-	if err != nil {
-		return nil, err
-	}
-	deadline := int64(p.Deadline / time.Second)
-	if deadline <= 0 {
-		deadline = int64(defaultDeadline / time.Second)
-	}
-	ttl := int32(p.TTLAfterFinished / time.Second)
-	if ttl <= 0 {
-		ttl = int32(defaultTTL / time.Second)
-	}
-
-	container := corev1.Container{
+func buildRestoreContainer(p JobParams, limits corev1.ResourceList) corev1.Container {
+	return corev1.Container{
 		Name:    "restore",
 		Image:   p.Image,
 		Command: []string{felisBinaryPath, "restore"},
@@ -113,18 +93,61 @@ func RestoreJob(p JobParams) (*batchv1.Job, error) {
 				Add:  []corev1.Capability{"DAC_OVERRIDE"},
 			},
 		},
+		TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
 	}
+}
 
-	container.TerminationMessagePolicy = corev1.TerminationMessageFallbackToLogsOnError
+func configureRestoreSource(p JobParams, job *batchv1.Job) error {
+	c := &job.Spec.Template.Spec.Containers[0]
+	if p.SourceURL == "" {
+		if p.SHA256 != "" {
+			c.Args = append(c.Args, "--sha256", p.SHA256)
+		}
+		return nil
+	}
+	if p.TokenSecretName == "" || p.SHA256 == "" || p.MaxBytes <= 0 {
+		return fmt.Errorf("restore: remote archive credentials and bounds required")
+	}
+	c.Args = append(c.Args, "--source-url", p.SourceURL, "--sha256", p.SHA256, "--max-bytes", strconv.FormatInt(p.MaxBytes, 10))
+	c.Env = []corev1.EnvVar{{
+		Name: archivetransfer.TokenEnv,
+		ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
+			LocalObjectReference: corev1.LocalObjectReference{Name: p.TokenSecretName},
+			Key:                  TokenSecretKey,
+		}},
+	}}
+	c.VolumeMounts[1] = corev1.VolumeMount{Name: "tmp", MountPath: "/tmp"}
+	job.Spec.Template.Spec.Volumes[1] = corev1.Volume{Name: "tmp", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}
+	return nil
+}
 
-	volumes := restoreJobVolumes(p.WorldPVC, p.BackupPVC)
+// RestoreJob mounts only the world and read-only backup volumes, with no Kubernetes token or database credentials.
+func RestoreJob(p JobParams) (*batchv1.Job, error) {
+	if p.Image == "" {
+		return nil, fmt.Errorf("restore: image is empty")
+	}
+	if p.WorldPVC == "" || (p.BackupPVC == "" && p.SourceURL == "") {
+		return nil, fmt.Errorf("restore: world and backup PVC names are required")
+	}
+	limits, err := resourceLimits(p.CPULimit, p.MemLimit)
+	if err != nil {
+		return nil, err
+	}
+	deadline := int64(p.Deadline / time.Second)
+	if deadline <= 0 {
+		deadline = int64(defaultDeadline / time.Second)
+	}
+	ttl := int32(p.TTLAfterFinished / time.Second)
+	if ttl <= 0 {
+		ttl = int32(defaultTTL / time.Second)
+	}
 	podSpec := corev1.PodSpec{
 		RestartPolicy:                corev1.RestartPolicyNever,
 		ServiceAccountName:           p.ServiceAccount,
 		AutomountServiceAccountToken: boolPtr(false),
 		SecurityContext:              restorePodSecurityContext(p),
-		Containers:                   []corev1.Container{container},
-		Volumes:                      volumes,
+		Containers:                   []corev1.Container{buildRestoreContainer(p, limits)},
+		Volumes:                      restoreJobVolumes(p.WorldPVC, p.BackupPVC),
 	}
 	job := &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
@@ -143,24 +166,8 @@ func RestoreJob(p JobParams) (*batchv1.Job, error) {
 			},
 		},
 	}
-	if p.SourceURL != "" {
-		if p.TokenSecretName == "" || p.SHA256 == "" || p.MaxBytes <= 0 {
-			return nil, fmt.Errorf("restore: remote archive credentials and bounds required")
-		}
-		c := &job.Spec.Template.Spec.Containers[0]
-		c.Args = append(c.Args, "--source-url", p.SourceURL, "--sha256", p.SHA256, "--max-bytes", strconv.FormatInt(p.MaxBytes, 10))
-		c.Env = []corev1.EnvVar{{
-			Name: archivetransfer.TokenEnv,
-			ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
-				LocalObjectReference: corev1.LocalObjectReference{Name: p.TokenSecretName},
-				Key:                  TokenSecretKey,
-			}},
-		}}
-		c.VolumeMounts[1] = corev1.VolumeMount{Name: "tmp", MountPath: "/tmp"}
-		job.Spec.Template.Spec.Volumes[1] = corev1.Volume{Name: "tmp", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}
-	} else if p.SHA256 != "" {
-		c := &job.Spec.Template.Spec.Containers[0]
-		c.Args = append(c.Args, "--sha256", p.SHA256)
+	if err := configureRestoreSource(p, job); err != nil {
+		return nil, err
 	}
 	return job, nil
 }

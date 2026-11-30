@@ -158,6 +158,70 @@ func (d *Download) WriteTo(ctx context.Context, w io.Writer) error {
 	return d.writeZip(ctx, w)
 }
 
+func (d *Download) writeZipEntry(ctx context.Context, zw *zip.Writer, name, base, p string, de fs.DirEntry) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if InternalPath(p) {
+		if de.IsDir() {
+			return fs.SkipDir
+		}
+		d.Skipped++
+		return nil
+	}
+	entry := base + p[len(name):]
+	info, err := de.Info()
+	if err != nil {
+		return err
+	}
+	switch {
+	case de.IsDir():
+		hdr := &zip.FileHeader{Name: entry + "/", Modified: info.ModTime()}
+		hdr.SetMode(info.Mode().Perm() | fs.ModeDir)
+		_, err := zw.CreateHeader(hdr)
+		return err
+	case !de.Type().IsRegular():
+		d.Skipped++
+		return nil
+	}
+	withhold, redact := d.guard.Rule(info)
+	currentWithhold, currentRedact := NewGuard(d.root).Rule(info)
+	withhold, redact = withhold || currentWithhold, redact || currentRedact
+	if withhold {
+		d.Withheld++
+		return nil
+	}
+	f, err := d.root.Open(p)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	current, err := f.Stat()
+	if err != nil || !os.SameFile(info, current) {
+		return fmt.Errorf("%s changed during the download", p)
+	}
+	var src io.Reader = ctxReader{ctx, f}
+	if redact {
+		b, err := io.ReadAll(io.LimitReader(f, MaxReadBytes+1))
+		if err != nil {
+			return err
+		}
+		if len(b) > MaxReadBytes {
+			d.Withheld++
+			return nil
+		}
+		src = bytes.NewReader(RedactProps(b))
+	}
+	hdr := &zip.FileHeader{Name: entry, Method: zip.Deflate, Modified: info.ModTime()}
+	hdr.SetMode(info.Mode().Perm())
+	fw, err := zw.CreateHeader(hdr)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(fw, src)
+	return err
+}
+
 // writeZip uses fast deflate and excludes links, devices and sockets.
 func (d *Download) writeZip(ctx context.Context, w io.Writer) error {
 	zw := zip.NewWriter(w)
@@ -174,67 +238,7 @@ func (d *Download) writeZip(ctx context.Context, w io.Writer) error {
 			if err != nil {
 				return err
 			}
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			if InternalPath(p) {
-				if de.IsDir() {
-					return fs.SkipDir
-				}
-				d.Skipped++
-				return nil
-			}
-			entry := base + p[len(name):]
-			info, err := de.Info()
-			if err != nil {
-				return err
-			}
-			switch {
-			case de.IsDir():
-				hdr := &zip.FileHeader{Name: entry + "/", Modified: info.ModTime()}
-				hdr.SetMode(info.Mode().Perm() | fs.ModeDir)
-				_, err := zw.CreateHeader(hdr)
-				return err
-			case !de.Type().IsRegular():
-				d.Skipped++
-				return nil
-			}
-			withhold, redact := d.guard.Rule(info)
-			currentWithhold, currentRedact := NewGuard(d.root).Rule(info)
-			withhold, redact = withhold || currentWithhold, redact || currentRedact
-			if withhold {
-				d.Withheld++
-				return nil
-			}
-			f, err := d.root.Open(p)
-			if err != nil {
-				return err
-			}
-			defer f.Close()
-			current, err := f.Stat()
-			if err != nil || !os.SameFile(info, current) {
-				return fmt.Errorf("%s changed during the download", p)
-			}
-			var src io.Reader = ctxReader{ctx, f}
-			if redact {
-				b, err := io.ReadAll(io.LimitReader(f, MaxReadBytes+1))
-				if err != nil {
-					return err
-				}
-				if len(b) > MaxReadBytes {
-					d.Withheld++
-					return nil
-				}
-				src = bytes.NewReader(RedactProps(b))
-			}
-			hdr := &zip.FileHeader{Name: entry, Method: zip.Deflate, Modified: info.ModTime()}
-			hdr.SetMode(info.Mode().Perm())
-			fw, err := zw.CreateHeader(hdr)
-			if err != nil {
-				return err
-			}
-			_, err = io.Copy(fw, src)
-			return err
+			return d.writeZipEntry(ctx, zw, name, base, p, de)
 		})
 		if err != nil {
 			return err

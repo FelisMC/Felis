@@ -411,6 +411,152 @@ func (m *Manager) ReconcileMigrations(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+func (m *Manager) advanceBackingUp(ctx context.Context, s *v1alpha1.MinecraftServer, op *Operation, name string) error {
+	var j batchv1.Job
+	err := m.Client.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: name + "-backup"}, &j)
+	if apierrors.IsNotFound(err) {
+		job, t, secretName, token, err := m.uploadJob(op.Server, op.SourcePVC, op.SourceNode, name+"-backup")
+		if err != nil {
+			return err
+		}
+		raw, _ := json.Marshal(t)
+		job.Annotations = map[string]string{archivetransfer.Annotation: string(raw)}
+		job.Labels[MigrationAnnotation] = op.ID
+		job.Spec.Template.Labels[MigrationAnnotation] = op.ID
+		job.Spec.TTLSecondsAfterFinished = nil
+		return m.createJobWithSecret(ctx, job, secretName, worldexport.TokenSecretKey, token)
+	}
+	if err != nil {
+		return err
+	}
+	if !maintenance.JobFinished(&j) {
+		return nil
+	}
+	if !jobSucceeded(&j) {
+		return errors.New("migration backup job failed")
+	}
+	var t archivetransfer.Ticket
+	if err = json.Unmarshal([]byte(j.Annotations[archivetransfer.Annotation]), &t); err != nil {
+		return err
+	}
+	rec, err := m.Archive.Receipt(ctx, t.ID)
+	if err != nil {
+		return fmt.Errorf("migration backup has no durable receipt: %w", err)
+	}
+	if rec.Ref != t.Ref || rec.SHA256 == "" {
+		return errors.New("migration backup receipt mismatch")
+	}
+	if m.Record == nil {
+		return errors.New("backup recorder unavailable")
+	}
+	if err = m.Record(ctx, Backup{ID: t.ID, Server: op.Server, Owner: op.Owner, Reason: "pre_restore", Receipt: rec}); err != nil {
+		return err
+	}
+	op.Backup = rec
+	op.State = "restoring"
+	op.Stage = op.State
+	return m.save(ctx, s, *op, true)
+}
+
+func (m *Manager) advanceRestoring(ctx context.Context, s *v1alpha1.MinecraftServer, op *Operation, name string) error {
+	if err := m.ensureTarget(ctx, s, op); err != nil {
+		return err
+	}
+	var j batchv1.Job
+	err := m.Client.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: name + "-restore"}, &j)
+	if apierrors.IsNotFound(err) {
+		p := restore.JobParams{Server: op.Server, WorldPVC: op.TargetPVC, BackupRef: op.Backup.Ref, ArchiveStore: "tarLocal", Namespace: m.Namespace, ServiceAccount: "felis-restore", Image: m.Image, WorldsRoot: "/world", BackupRoot: m.Archive.Root, Deadline: 2 * time.Hour}
+		p, err = m.restoreParams(ctx, p)
+		if err != nil {
+			return err
+		}
+		// Record missing legacy digests from the archive store before verifying the restore.
+		if op.Kind == KindFailover && op.Backup.SHA256 == "" {
+			op.Backup.SHA256 = p.SHA256
+			return m.save(ctx, s, *op, true)
+		}
+		if p.SHA256 != op.Backup.SHA256 {
+			return errors.New("migration archive digest changed")
+		}
+		job, err := restore.RestoreJob(p)
+		if err != nil {
+			return err
+		}
+		job.Name = name + "-restore"
+		m.pin(&job.Spec.Template.Spec, op.TargetNode)
+		job.Labels[LabelTransfer] = "true"
+		job.Spec.Template.Labels[LabelTransfer] = "true"
+		job.Labels[MigrationAnnotation] = op.ID
+		job.Spec.Template.Labels[MigrationAnnotation] = op.ID
+		job.Spec.TTLSecondsAfterFinished = nil
+		return m.createJobWithSecret(ctx, job, p.TokenSecretName, restore.TokenSecretKey, p.Token)
+	}
+	if err != nil {
+		return err
+	}
+	if !maintenance.JobFinished(&j) {
+		return nil
+	}
+	if !jobSucceeded(&j) {
+		return errors.New("target restore or read-back verification failed")
+	}
+	// Job Complete alone is not enough for a RWO handoff: all its processes must be gone.
+	if err := m.quiet(ctx, s); err != nil {
+		return nil
+	}
+	var pvc corev1.PersistentVolumeClaim
+	if err = m.Client.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: op.TargetPVC}, &pvc); err != nil {
+		return err
+	}
+	if err = m.volumeOnNode(ctx, pvc.Spec.VolumeName, op.TargetNode); err != nil {
+		return err
+	}
+	op.State = "switching"
+	op.Stage = op.State
+	return m.save(ctx, s, *op, true)
+}
+
+func (m *Manager) advanceSwitching(ctx context.Context, s *v1alpha1.MinecraftServer, op *Operation) error {
+	var sts appsv1.StatefulSet
+	err := m.Client.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: s.Name}, &sts)
+	if err == nil {
+		if sts.Spec.Replicas != nil && *sts.Spec.Replicas != 0 {
+			return ErrBusy
+		}
+		if sts.Status.Replicas != 0 {
+			return nil
+		}
+		policy := metav1.DeletePropagationForeground
+		return m.Client.Delete(ctx, &sts, &client.DeleteOptions{
+			PropagationPolicy: &policy,
+			Preconditions:     &metav1.Preconditions{UID: &sts.UID, ResourceVersion: &sts.ResourceVersion},
+		})
+	}
+	if !apierrors.IsNotFound(err) {
+		return err
+	}
+	// One optimistic CR write commits node, claim and progress. No failure can roll this back.
+	target := s.DeepCopy()
+	committed := *op
+	target.Spec.NodeName = op.TargetNode
+	target.Spec.Storage.ClaimName = op.TargetPVC
+	if op.Resume != "" {
+		target.Spec.DesiredState = v1alpha1.DesiredState(op.Resume)
+	}
+	committed.Switched = true
+	committed.State = OpStateSucceeded
+	committed.Stage = OpStateSucceeded
+	committed.Updated = time.Now().UTC()
+	raw, _ := json.Marshal(persistedOperation{Operation: committed, OwnerID: op.Owner})
+	target.Annotations[MigrationAnnotation] = string(raw)
+	delete(target.Annotations, maintenance.Annotation)
+	if err := m.Client.Patch(ctx, target, client.MergeFromWithOptions(s.DeepCopy(), client.MergeFromWithOptimisticLock{})); err != nil {
+		return err
+	}
+	*s, *op = *target, committed
+	return nil
+}
+
 func (m *Manager) advance(ctx context.Context, s *v1alpha1.MinecraftServer, op *Operation) error {
 	if op.Kind == KindFailover && op.State == "fencing" {
 		return m.fence(ctx, s, op)
@@ -427,9 +573,9 @@ func (m *Manager) advance(ctx context.Context, s *v1alpha1.MinecraftServer, op *
 	if !op.Switched && (s.WorldPVC() != op.SourcePVC || (s.Spec.NodeName != "" && s.Spec.NodeName != op.SourceNode)) {
 		return errors.New("source placement changed during migration")
 	}
-	var source corev1.Node
 	// A failover's source is lost by definition; its world comes from a backup.
 	if !op.Switched && op.Kind != KindFailover {
+		var source corev1.Node
 		if err := m.Client.Get(ctx, types.NamespacedName{Name: op.SourceNode}, &source); err != nil {
 			return err
 		}
@@ -440,142 +586,11 @@ func (m *Manager) advance(ctx context.Context, s *v1alpha1.MinecraftServer, op *
 	name := fmt.Sprintf("migration-%s-%d", op.ID[:16], op.Attempt)
 	switch op.State {
 	case "backing_up":
-		var j batchv1.Job
-		err := m.Client.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: name + "-backup"}, &j)
-		if apierrors.IsNotFound(err) {
-			job, t, secretName, token, err := m.uploadJob(op.Server, op.SourcePVC, op.SourceNode, name+"-backup")
-			if err != nil {
-				return err
-			}
-			raw, _ := json.Marshal(t)
-			job.Annotations = map[string]string{archivetransfer.Annotation: string(raw)}
-			job.Labels[MigrationAnnotation] = op.ID
-			job.Spec.Template.Labels[MigrationAnnotation] = op.ID
-			job.Spec.TTLSecondsAfterFinished = nil
-			return m.createJobWithSecret(ctx, job, secretName, worldexport.TokenSecretKey, token)
-		}
-		if err != nil {
-			return err
-		}
-		if !maintenance.JobFinished(&j) {
-			return nil
-		}
-		if !jobSucceeded(&j) {
-			return errors.New("migration backup job failed")
-		}
-		var t archivetransfer.Ticket
-		if err = json.Unmarshal([]byte(j.Annotations[archivetransfer.Annotation]), &t); err != nil {
-			return err
-		}
-		rec, err := m.Archive.Receipt(ctx, t.ID)
-		if err != nil {
-			return fmt.Errorf("migration backup has no durable receipt: %w", err)
-		}
-		if rec.Ref != t.Ref || rec.SHA256 == "" {
-			return errors.New("migration backup receipt mismatch")
-		}
-		if m.Record == nil {
-			return errors.New("backup recorder unavailable")
-		}
-		if err = m.Record(ctx, Backup{ID: t.ID, Server: op.Server, Owner: op.Owner, Reason: "pre_restore", Receipt: rec}); err != nil {
-			return err
-		}
-		op.Backup = rec
-		op.State = "restoring"
-		op.Stage = op.State
-		return m.save(ctx, s, *op, true)
+		return m.advanceBackingUp(ctx, s, op, name)
 	case "restoring":
-		if err := m.ensureTarget(ctx, s, op); err != nil {
-			return err
-		}
-		var j batchv1.Job
-		err := m.Client.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: name + "-restore"}, &j)
-		if apierrors.IsNotFound(err) {
-			p := restore.JobParams{Server: op.Server, WorldPVC: op.TargetPVC, BackupRef: op.Backup.Ref, ArchiveStore: "tarLocal", Namespace: m.Namespace, ServiceAccount: "felis-restore", Image: m.Image, WorldsRoot: "/world", BackupRoot: m.Archive.Root, Deadline: 2 * time.Hour}
-			p, err = m.restoreParams(ctx, p)
-			if err != nil {
-				return err
-			}
-			// Record missing legacy digests from the archive store before verifying the restore.
-			if op.Kind == KindFailover && op.Backup.SHA256 == "" {
-				op.Backup.SHA256 = p.SHA256
-				return m.save(ctx, s, *op, true)
-			}
-			if p.SHA256 != op.Backup.SHA256 {
-				return errors.New("migration archive digest changed")
-			}
-			job, err := restore.RestoreJob(p)
-			if err != nil {
-				return err
-			}
-			job.Name = name + "-restore"
-			m.pin(&job.Spec.Template.Spec, op.TargetNode)
-			job.Labels[LabelTransfer] = "true"
-			job.Spec.Template.Labels[LabelTransfer] = "true"
-			job.Labels[MigrationAnnotation] = op.ID
-			job.Spec.Template.Labels[MigrationAnnotation] = op.ID
-			job.Spec.TTLSecondsAfterFinished = nil
-			return m.createJobWithSecret(ctx, job, p.TokenSecretName, restore.TokenSecretKey, p.Token)
-		}
-		if err != nil {
-			return err
-		}
-		if !maintenance.JobFinished(&j) {
-			return nil
-		}
-		if !jobSucceeded(&j) {
-			return errors.New("target restore or read-back verification failed")
-		}
-		// Job Complete alone is not enough for a RWO handoff: all its processes must be gone.
-		if err := m.quiet(ctx, s); err != nil {
-			return nil
-		}
-		var pvc corev1.PersistentVolumeClaim
-		if err = m.Client.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: op.TargetPVC}, &pvc); err != nil {
-			return err
-		}
-		if err = m.volumeOnNode(ctx, pvc.Spec.VolumeName, op.TargetNode); err != nil {
-			return err
-		}
-		op.State = "switching"
-		op.Stage = op.State
-		return m.save(ctx, s, *op, true)
+		return m.advanceRestoring(ctx, s, op, name)
 	case "switching":
-		var sts appsv1.StatefulSet
-		err := m.Client.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: s.Name}, &sts)
-		if err == nil {
-			if sts.Spec.Replicas != nil && *sts.Spec.Replicas != 0 {
-				return ErrBusy
-			}
-			if sts.Status.Replicas != 0 {
-				return nil
-			}
-			policy := metav1.DeletePropagationForeground
-			return m.Client.Delete(ctx, &sts, &client.DeleteOptions{PropagationPolicy: &policy, Preconditions: &metav1.Preconditions{UID: &sts.UID, ResourceVersion: &sts.ResourceVersion}})
-		}
-		if !apierrors.IsNotFound(err) {
-			return err
-		}
-		// One optimistic CR write commits node, claim and progress. No failure can roll this back.
-		target := s.DeepCopy()
-		committed := *op
-		target.Spec.NodeName = op.TargetNode
-		target.Spec.Storage.ClaimName = op.TargetPVC
-		if op.Resume != "" {
-			target.Spec.DesiredState = v1alpha1.DesiredState(op.Resume)
-		}
-		committed.Switched = true
-		committed.State = OpStateSucceeded
-		committed.Stage = OpStateSucceeded
-		committed.Updated = time.Now().UTC()
-		raw, _ := json.Marshal(persistedOperation{Operation: committed, OwnerID: op.Owner})
-		target.Annotations[MigrationAnnotation] = string(raw)
-		delete(target.Annotations, maintenance.Annotation)
-		if err := m.Client.Patch(ctx, target, client.MergeFromWithOptions(s.DeepCopy(), client.MergeFromWithOptimisticLock{})); err != nil {
-			return err
-		}
-		*s, *op = *target, committed
-		return nil
+		return m.advanceSwitching(ctx, s, op)
 	default:
 		return fmt.Errorf("unknown migration stage %q", op.State)
 	}

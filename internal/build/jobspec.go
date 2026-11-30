@@ -115,6 +115,192 @@ func buildLabels(p JobParams) map[string]string {
 	}
 }
 
+func buildSecurityContexts() (base, kaniko, gate, push *corev1.SecurityContext) {
+	base = &corev1.SecurityContext{
+		Privileged:               boolPtr(false),
+		AllowPrivilegeEscalation: boolPtr(false),
+		Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+	}
+	// Unpacking base-image layers must chown/chmod files, which fails under drop-ALL.
+	kaniko = base.DeepCopy()
+	kaniko.Capabilities = &corev1.Capabilities{
+		Drop: []corev1.Capability{"ALL"},
+		Add:  []corev1.Capability{"CHOWN", "DAC_OVERRIDE", "FOWNER"},
+	}
+	gate = base.DeepCopy()
+	gate.ReadOnlyRootFilesystem = boolPtr(true)
+	gate.RunAsNonRoot = boolPtr(true)
+	gate.RunAsUser = int64Ptr(nonRootUID)
+
+	push = base.DeepCopy()
+	push.ReadOnlyRootFilesystem = boolPtr(true)
+	return base, kaniko, gate, push
+}
+
+func emptyDirVolume(name string, size resource.Quantity) corev1.Volume {
+	return corev1.Volume{
+		Name: name,
+		VolumeSource: corev1.VolumeSource{
+			EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: quantityPtr(size)},
+		},
+	}
+}
+
+func buildGateContainer(p JobParams, gateSec *corev1.SecurityContext) corev1.Container {
+	// A new pod's NetworkPolicy is programmed asynchronously (~0.7 s on k3s); the gate blocks until a denied destination stops answering.
+	return corev1.Container{
+		Name:  ContainerGate,
+		Image: p.FelisImage,
+		Args:  []string{"egress-gate"},
+		Resources: corev1.ResourceRequirements{
+			Limits: corev1.ResourceList{
+				corev1.ResourceCPU:              resource.MustParse("100m"),
+				corev1.ResourceMemory:           resource.MustParse("64Mi"),
+				corev1.ResourceEphemeralStorage: gateDisk.limit,
+			},
+			Requests: corev1.ResourceList{
+				corev1.ResourceCPU:              resource.MustParse("10m"),
+				corev1.ResourceMemory:           resource.MustParse("16Mi"),
+				corev1.ResourceEphemeralStorage: gateDisk.request,
+			},
+		},
+		SecurityContext: gateSec,
+		// A failed step's last log lines become the build error recorded by Sync.
+		TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
+	}
+}
+
+func buildFetchContainer(p JobParams, limits corev1.ResourceList, baseSec *corev1.SecurityContext) corev1.Container {
+	// Fetch runs as root like kaniko: kaniko chowns its copy of the Dockerfile to the source file's owner, which fails for any other uid.
+	fetchSec := baseSec.DeepCopy()
+	fetchSec.RunAsUser = int64Ptr(0)
+	fetchSec.RunAsGroup = int64Ptr(0)
+	tokenEnv := corev1.EnvVar{
+		Name: "FELIS_SERVICE_TOKEN",
+		ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
+			LocalObjectReference: corev1.LocalObjectReference{Name: naming.BuildTokenSecretName},
+			Key:                  naming.ServiceTokenSecretKey,
+		}},
+	}
+	return corev1.Container{
+		Name:  ContainerFetch,
+		Image: p.FelisImage,
+		Args:  fetchArgs(p),
+		// Only this container gets the context-read token; kaniko runs the untrusted Dockerfile.
+		Env:                      []corev1.EnvVar{tokenEnv},
+		VolumeMounts:             []corev1.VolumeMount{{Name: contextVolume, MountPath: contextMountPath}},
+		Resources:                withDisk(limits, fetchDisk),
+		SecurityContext:          fetchSec,
+		TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
+	}
+}
+
+func buildKanikoContainer(p JobParams, contextPath string, mounts []corev1.VolumeMount, limits corev1.ResourceList, disk diskBounds, kanikoSec *corev1.SecurityContext) corev1.Container {
+	return corev1.Container{
+		Name:  ContainerKaniko,
+		Image: p.KanikoImage,
+		Args: []string{
+			"--dockerfile=Dockerfile",
+			"--context=" + contextPath,
+			// --destination only names the image inside the tarball; --no-push keeps kaniko off the registry.
+			"--destination=" + p.ImageRef,
+			"--no-push",
+			"--tar-path=" + imageTarPath,
+			// The in-cluster registry serves plain HTTP; without these, FROM a platform image fails.
+			"--insecure-pull",
+			"--skip-tls-verify-pull",
+		},
+		VolumeMounts:             mounts,
+		Resources:                withDisk(limits, disk),
+		SecurityContext:          kanikoSec,
+		TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
+	}
+}
+
+func buildScanContainers(p JobParams, limits corev1.ResourceList, baseSec, gateSec *corev1.SecurityContext) []corev1.Container {
+	// The full report (no severity filter) is also the SBOM source; trivy exits 0 on findings and scan-gate applies the policy.
+	trivyArgs := []string{"image", "--input", imageTarPath, "--format", "json", "--output", trivyReportPath, "--no-progress", "--insecure"}
+	// The default DB source is denied by the build egress lock, so an install must mirror the DB; the scan fails closed otherwise.
+	if p.TrivyDBRepository != "" {
+		trivyArgs = append(trivyArgs, "--db-repository", p.TrivyDBRepository)
+	}
+	if p.TrivyJavaDBRepository != "" {
+		trivyArgs = append(trivyArgs, "--java-db-repository", p.TrivyJavaDBRepository)
+	}
+	reportsMount := corev1.VolumeMount{Name: reportsVolume, MountPath: reportsMountPath}
+	trivy := corev1.Container{
+		Name:  ContainerTrivy,
+		Image: p.TrivyImage,
+		Args:  trivyArgs,
+		VolumeMounts: []corev1.VolumeMount{
+			{Name: imageVolume, MountPath: imageMountPath, ReadOnly: true},
+			reportsMount,
+		},
+		Resources:                withDisk(limits, trivyDisk),
+		SecurityContext:          baseSec,
+		TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
+	}
+	sbom := corev1.Container{
+		Name:                     ContainerSBOM,
+		Image:                    p.TrivyImage,
+		Args:                     []string{"convert", "--format", "cyclonedx", "--output", sbomPath, trivyReportPath},
+		VolumeMounts:             []corev1.VolumeMount{reportsMount},
+		Resources:                withDisk(limits, sbomDisk),
+		SecurityContext:          baseSec,
+		TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
+	}
+	failOn := p.ScanFailOn
+	if len(failOn) == 0 {
+		failOn = DefaultScanFailOn
+	}
+	gateArgs := []string{"scan-gate", "--report=" + trivyReportPath, "--sbom=" + sbomPath, "--fail-on=" + strings.Join(failOn, ",")}
+	if p.ScanFailUnfixed {
+		gateArgs = append(gateArgs, "--fail-unfixed")
+	}
+	if len(p.ScanAccept) > 0 {
+		gateArgs = append(gateArgs, "--accept="+strings.Join(p.ScanAccept, ","))
+	}
+	// scan-gate writes its own verdict to the termination log, so no log-tail fallback.
+	scanGate := corev1.Container{
+		Name:            ContainerScanGate,
+		Image:           p.FelisImage,
+		Args:            gateArgs,
+		VolumeMounts:    []corev1.VolumeMount{{Name: reportsVolume, MountPath: reportsMountPath, ReadOnly: true}},
+		Resources:       withDisk(limits, scanGateDisk),
+		SecurityContext: gateSec,
+	}
+	return []corev1.Container{trivy, sbom, scanGate}
+}
+
+func buildPushContainer(p JobParams, limits corev1.ResourceList, pushSec *corev1.SecurityContext) corev1.Container {
+	pushSecret := p.PushSecretName
+	if pushSecret == "" {
+		pushSecret = naming.RegistryPushSecretName
+	}
+	secretEnv := func(name, key string) corev1.EnvVar {
+		return corev1.EnvVar{
+			Name: name,
+			ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
+				LocalObjectReference: corev1.LocalObjectReference{Name: pushSecret},
+				Key:                  key,
+			}},
+		}
+	}
+	return corev1.Container{
+		Name:  ContainerPush,
+		Image: p.FelisImage,
+		Args:  []string{"push-image", "--tar=" + imageTarPath, "--ref=" + p.ImageRef, "--scheme=http"},
+		Env: []corev1.EnvVar{
+			secretEnv("FELIS_REGISTRY_USERNAME", naming.RegistryPushUsernameKey),
+			secretEnv("FELIS_REGISTRY_PASSWORD", naming.RegistryPushPasswordKey),
+		},
+		VolumeMounts:             []corev1.VolumeMount{{Name: imageVolume, MountPath: imageMountPath, ReadOnly: true}},
+		Resources:                withDisk(limits, pushDisk),
+		SecurityContext:          pushSec,
+		TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
+	}
+}
+
 // Publish only after scanning passes; registry credentials belong exclusively to the push container.
 func BuildJob(p JobParams) (*batchv1.Job, error) {
 	limits, err := resourceLimits(p.CPULimit, p.MemLimit)
@@ -141,208 +327,55 @@ func BuildJob(p JobParams) (*batchv1.Job, error) {
 		deadline = int64(defaultDeadline / time.Second)
 	}
 
-	sec := &corev1.SecurityContext{
-		Privileged:               boolPtr(false),
-		AllowPrivilegeEscalation: boolPtr(false),
-		Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
-	}
-	// Unpacking base-image layers must chown/chmod files, which fails under drop-ALL.
-	kanikoSec := sec.DeepCopy()
-	kanikoSec.Capabilities = &corev1.Capabilities{
-		Drop: []corev1.Capability{"ALL"},
-		Add:  []corev1.Capability{"CHOWN", "DAC_OVERRIDE", "FOWNER"},
-	}
+	sec, kanikoSec, gateSec, pushSec := buildSecurityContexts()
+	contextPath := p.ContextRef
+	initContainers := []corev1.Container{buildGateContainer(p, gateSec)}
+	kanikoMounts := []corev1.VolumeMount{{Name: imageVolume, MountPath: imageMountPath}}
+	podVolumes := []corev1.Volume{emptyDirVolume(imageVolume, imageSizeLimit)}
 
 	// An http(s) ref is fetched into a shared emptyDir; any other ref is read by kaniko in place.
-	contextPath := p.ContextRef
-
-	// A new pod's NetworkPolicy is programmed asynchronously (~0.7 s on k3s); the gate blocks until a denied destination stops answering.
-	gateSec := sec.DeepCopy()
-	gateSec.ReadOnlyRootFilesystem = boolPtr(true)
-	gateSec.RunAsNonRoot = boolPtr(true)
-	gateSec.RunAsUser = int64Ptr(nonRootUID)
-	gate := corev1.Container{
-		Name:  ContainerGate,
-		Image: p.FelisImage,
-		Args:  []string{"egress-gate"},
-		Resources: corev1.ResourceRequirements{
-			Limits: corev1.ResourceList{
-				corev1.ResourceCPU:              resource.MustParse("100m"),
-				corev1.ResourceMemory:           resource.MustParse("64Mi"),
-				corev1.ResourceEphemeralStorage: gateDisk.limit,
-			},
-			Requests: corev1.ResourceList{
-				corev1.ResourceCPU:              resource.MustParse("10m"),
-				corev1.ResourceMemory:           resource.MustParse("16Mi"),
-				corev1.ResourceEphemeralStorage: gateDisk.request,
-			},
-		},
-		SecurityContext: gateSec,
-		// A failed step's last log lines become the build error recorded by Sync.
-		TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
-	}
-	initContainers := []corev1.Container{gate}
-	imageMount := corev1.VolumeMount{Name: imageVolume, MountPath: imageMountPath}
-	kanikoMounts := []corev1.VolumeMount{imageMount}
-	podVolumes := []corev1.Volume{{
-		Name: imageVolume,
-		VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{
-			SizeLimit: quantityPtr(imageSizeLimit),
-		}},
-	}}
 	if IsHTTPContextRef(p.ContextRef) {
 		contextPath = contextMountPath
-		// Fetch runs as root like kaniko: kaniko chowns its copy of the Dockerfile to the source file's owner, which fails for any other uid.
-		fetchSec := sec.DeepCopy()
-		fetchSec.RunAsUser = int64Ptr(0)
-		fetchSec.RunAsGroup = int64Ptr(0)
-		fetch := corev1.Container{
-			Name:  ContainerFetch,
-			Image: p.FelisImage,
-			Args:  fetchArgs(p),
-			// Only this container gets the context-read token; kaniko runs the untrusted Dockerfile.
-			Env: []corev1.EnvVar{{
-				Name: "FELIS_SERVICE_TOKEN",
-				ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
-					LocalObjectReference: corev1.LocalObjectReference{Name: naming.BuildTokenSecretName},
-					Key:                  naming.ServiceTokenSecretKey,
-				}},
-			}},
-			VolumeMounts:             []corev1.VolumeMount{{Name: contextVolume, MountPath: contextMountPath}},
-			Resources:                withDisk(limits, fetchDisk),
-			SecurityContext:          fetchSec,
-			TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
-		}
-		initContainers = append(initContainers, fetch)
+		initContainers = append(initContainers, buildFetchContainer(p, limits, sec))
 		kanikoMounts = append(kanikoMounts, corev1.VolumeMount{Name: contextVolume, MountPath: contextMountPath, ReadOnly: true})
-		podVolumes = append(podVolumes, corev1.Volume{
-			Name: contextVolume,
-			VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{
-				SizeLimit: quantityPtr(contextSizeLimit),
-			}},
-		})
+		podVolumes = append(podVolumes, emptyDirVolume(contextVolume, contextSizeLimit))
 	}
 
-	kaniko := corev1.Container{
-		Name:  ContainerKaniko,
-		Image: p.KanikoImage,
-		Args: []string{
-			"--dockerfile=Dockerfile",
-			"--context=" + contextPath,
-			// --destination only names the image inside the tarball; --no-push keeps kaniko off the registry.
-			"--destination=" + p.ImageRef,
-			"--no-push",
-			"--tar-path=" + imageTarPath,
-			// The in-cluster registry serves plain HTTP; without these, FROM a platform image fails.
-			"--insecure-pull",
-			"--skip-tls-verify-pull",
-		},
-		VolumeMounts:             kanikoMounts,
-		Resources:                withDisk(limits, diskBounds{request: kanikoRq, limit: kanikoDisk}),
-		SecurityContext:          kanikoSec,
-		TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
-	}
+	kaniko := buildKanikoContainer(p, contextPath, kanikoMounts, limits, diskBounds{request: kanikoRq, limit: kanikoDisk}, kanikoSec)
 	initContainers = append(initContainers, kaniko)
+	initContainers = append(initContainers, buildScanContainers(p, limits, sec, gateSec)...)
+	podVolumes = append(podVolumes, emptyDirVolume(reportsVolume, reportsSizeLimit))
 
-	// The full report (no severity filter) is also the SBOM source; trivy exits 0 on findings and scan-gate applies the policy.
-	trivyArgs := []string{
-		"image",
-		"--input", imageTarPath,
-		"--format", "json",
-		"--output", trivyReportPath,
-		"--no-progress",
-		"--insecure",
-	}
-	// The default DB source is denied by the build egress lock, so an install must mirror the DB; the scan fails closed otherwise.
-	if p.TrivyDBRepository != "" {
-		trivyArgs = append(trivyArgs, "--db-repository", p.TrivyDBRepository)
-	}
-	if p.TrivyJavaDBRepository != "" {
-		trivyArgs = append(trivyArgs, "--java-db-repository", p.TrivyJavaDBRepository)
-	}
-	reportsMount := corev1.VolumeMount{Name: reportsVolume, MountPath: reportsMountPath}
-	trivy := corev1.Container{
-		Name:  ContainerTrivy,
-		Image: p.TrivyImage,
-		Args:  trivyArgs,
-		VolumeMounts: []corev1.VolumeMount{
-			{Name: imageVolume, MountPath: imageMountPath, ReadOnly: true},
-			reportsMount,
+	// RUN steps execute in kaniko's container; RuntimeDefault blocks kernel-escape syscalls (unshare, mount, keyctl, bpf).
+	podSpec := corev1.PodSpec{
+		RestartPolicy:                corev1.RestartPolicyNever,
+		ServiceAccountName:           p.ServiceAccount,
+		AutomountServiceAccountToken: boolPtr(false),
+		SecurityContext: &corev1.PodSecurityContext{
+			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 		},
-		Resources:                withDisk(limits, trivyDisk),
-		SecurityContext:          sec,
-		TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
+		InitContainers: initContainers,
+		Containers:     []corev1.Container{buildPushContainer(p, limits, pushSec)},
+		Volumes:        podVolumes,
 	}
-	sbom := corev1.Container{
-		Name:                     ContainerSBOM,
-		Image:                    p.TrivyImage,
-		Args:                     []string{"convert", "--format", "cyclonedx", "--output", sbomPath, trivyReportPath},
-		VolumeMounts:             []corev1.VolumeMount{reportsMount},
-		Resources:                withDisk(limits, sbomDisk),
-		SecurityContext:          sec,
-		TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
+	if len(p.NodeSelector) > 0 {
+		sel := make(map[string]string, len(p.NodeSelector))
+		for k, v := range p.NodeSelector {
+			sel[k] = v
+		}
+		podSpec.NodeSelector = sel
 	}
-	failOn := p.ScanFailOn
-	if len(failOn) == 0 {
-		failOn = DefaultScanFailOn
+	if len(p.Tolerations) > 0 {
+		podSpec.Tolerations = append([]corev1.Toleration(nil), p.Tolerations...)
 	}
-	gateArgs := []string{"scan-gate", "--report=" + trivyReportPath, "--sbom=" + sbomPath,
-		"--fail-on=" + strings.Join(failOn, ",")}
-	if p.ScanFailUnfixed {
-		gateArgs = append(gateArgs, "--fail-unfixed")
+	if p.UserNamespaces {
+		podSpec.HostUsers = boolPtr(false)
 	}
-	if len(p.ScanAccept) > 0 {
-		gateArgs = append(gateArgs, "--accept="+strings.Join(p.ScanAccept, ","))
+	if p.RuntimeClass != "" {
+		rc := p.RuntimeClass
+		podSpec.RuntimeClassName = &rc
 	}
-	// scan-gate writes its own verdict to the termination log, so no log-tail fallback.
-	scanGate := corev1.Container{
-		Name:            ContainerScanGate,
-		Image:           p.FelisImage,
-		Args:            gateArgs,
-		VolumeMounts:    []corev1.VolumeMount{{Name: reportsVolume, MountPath: reportsMountPath, ReadOnly: true}},
-		Resources:       withDisk(limits, scanGateDisk),
-		SecurityContext: gateSec,
-	}
-	initContainers = append(initContainers, trivy, sbom, scanGate)
-	podVolumes = append(podVolumes, corev1.Volume{
-		Name: reportsVolume,
-		VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{
-			SizeLimit: quantityPtr(reportsSizeLimit),
-		}},
-	})
-
-	pushSecret := p.PushSecretName
-	if pushSecret == "" {
-		pushSecret = naming.RegistryPushSecretName
-	}
-	pushSec := sec.DeepCopy()
-	pushSec.ReadOnlyRootFilesystem = boolPtr(true)
-	secretEnv := func(name, key string) corev1.EnvVar {
-		return corev1.EnvVar{Name: name, ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
-			LocalObjectReference: corev1.LocalObjectReference{Name: pushSecret},
-			Key:                  key,
-		}}}
-	}
-	push := corev1.Container{
-		Name:  ContainerPush,
-		Image: p.FelisImage,
-		Args: []string{
-			"push-image",
-			"--tar=" + imageTarPath,
-			"--ref=" + p.ImageRef,
-			"--scheme=http",
-		},
-		Env: []corev1.EnvVar{
-			secretEnv("FELIS_REGISTRY_USERNAME", naming.RegistryPushUsernameKey),
-			secretEnv("FELIS_REGISTRY_PASSWORD", naming.RegistryPushPasswordKey),
-		},
-		VolumeMounts:             []corev1.VolumeMount{{Name: imageVolume, MountPath: imageMountPath, ReadOnly: true}},
-		Resources:                withDisk(limits, pushDisk),
-		SecurityContext:          pushSec,
-		TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
-	}
-
-	job := &batchv1.Job{
+	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      BuildJobName(p.BuildID),
 			Namespace: p.Namespace,
@@ -354,39 +387,10 @@ func BuildJob(p JobParams) (*batchv1.Job, error) {
 			TTLSecondsAfterFinished: int32Ptr(int32(buildJobTTL / time.Second)),
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{Labels: buildLabels(p)},
-				Spec: corev1.PodSpec{
-					RestartPolicy:                corev1.RestartPolicyNever,
-					ServiceAccountName:           p.ServiceAccount,
-					AutomountServiceAccountToken: boolPtr(false),
-					// RUN steps execute in kaniko's container; RuntimeDefault blocks kernel-escape syscalls (unshare, mount, keyctl, bpf).
-					SecurityContext: &corev1.PodSecurityContext{
-						SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
-					},
-					InitContainers: initContainers,
-					Containers:     []corev1.Container{push},
-					Volumes:        podVolumes,
-				},
+				Spec:       podSpec,
 			},
 		},
-	}
-	if len(p.NodeSelector) > 0 {
-		sel := make(map[string]string, len(p.NodeSelector))
-		for k, v := range p.NodeSelector {
-			sel[k] = v
-		}
-		job.Spec.Template.Spec.NodeSelector = sel
-	}
-	if len(p.Tolerations) > 0 {
-		job.Spec.Template.Spec.Tolerations = append([]corev1.Toleration(nil), p.Tolerations...)
-	}
-	if p.UserNamespaces {
-		job.Spec.Template.Spec.HostUsers = boolPtr(false)
-	}
-	if p.RuntimeClass != "" {
-		rc := p.RuntimeClass
-		job.Spec.Template.Spec.RuntimeClassName = &rc
-	}
-	return job, nil
+	}, nil
 }
 
 // nonRootUID is the distroless nonroot user the platform image ships as.

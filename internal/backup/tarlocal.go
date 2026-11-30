@@ -298,6 +298,51 @@ type tarStats struct {
 	withheld []string
 }
 
+func writeTarRegularFile(tw *tar.Writer, path, name string, info os.FileInfo, mode int64, filter Filter, st *tarStats) error {
+	var rewrite func([]byte) []byte
+	if filter != nil {
+		var withhold bool
+		if withhold, rewrite = filter(name, info); withhold {
+			st.withheld = append(st.withheld, name)
+			return nil
+		}
+	}
+	if rewrite != nil {
+		content, ok, err := readRewritable(path)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			st.withheld = append(st.withheld, name)
+			return nil
+		}
+		content = rewrite(content)
+		hdr := &tar.Header{Name: name, Mode: mode, ModTime: info.ModTime(), Size: int64(len(content)), Typeflag: tar.TypeReg}
+		if err := tw.WriteHeader(hdr); err != nil {
+			return err
+		}
+		if _, err := tw.Write(content); err != nil {
+			return err
+		}
+		st.entries++
+		return nil
+	}
+	hdr := &tar.Header{Name: name, Mode: mode, ModTime: info.ModTime(), Size: info.Size(), Typeflag: tar.TypeReg}
+	if err := tw.WriteHeader(hdr); err != nil {
+		return err
+	}
+	src, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	if _, err := io.Copy(tw, src); err != nil {
+		return err
+	}
+	st.entries++
+	return nil
+}
+
 // writeTarGz preserves regular-file and directory modes and times while stripping special bits and reporting skipped unsupported entries.
 func writeTarGz(ctx context.Context, w io.Writer, srcDir string, filter Filter) (tarStats, error) {
 	var st tarStats
@@ -320,7 +365,6 @@ func writeTarGz(ctx context.Context, w io.Writer, srcDir string, filter Filter) 
 			return nil
 		}
 		name := filepath.ToSlash(rel)
-
 		mode := int64(info.Mode().Perm())
 		switch {
 		case info.IsDir():
@@ -331,48 +375,7 @@ func writeTarGz(ctx context.Context, w io.Writer, srcDir string, filter Filter) 
 			st.entries++
 			return nil
 		case info.Mode().IsRegular():
-			var rewrite func([]byte) []byte
-			if filter != nil {
-				var withhold bool
-				if withhold, rewrite = filter(name, info); withhold {
-					st.withheld = append(st.withheld, name)
-					return nil
-				}
-			}
-			if rewrite != nil {
-				content, ok, err := readRewritable(path)
-				if err != nil {
-					return err
-				}
-				if !ok {
-					st.withheld = append(st.withheld, name)
-					return nil
-				}
-				content = rewrite(content)
-				hdr := &tar.Header{Name: name, Mode: mode, ModTime: info.ModTime(), Size: int64(len(content)), Typeflag: tar.TypeReg}
-				if err := tw.WriteHeader(hdr); err != nil {
-					return err
-				}
-				if _, err := tw.Write(content); err != nil {
-					return err
-				}
-				st.entries++
-				return nil
-			}
-			hdr := &tar.Header{Name: name, Mode: mode, ModTime: info.ModTime(), Size: info.Size(), Typeflag: tar.TypeReg}
-			if err := tw.WriteHeader(hdr); err != nil {
-				return err
-			}
-			src, err := os.Open(path)
-			if err != nil {
-				return err
-			}
-			defer src.Close()
-			if _, err := io.Copy(tw, src); err != nil {
-				return err
-			}
-			st.entries++
-			return nil
+			return writeTarRegularFile(tw, path, name, info, mode, filter, &st)
 		default:
 			st.skipped = append(st.skipped, name)
 			return nil

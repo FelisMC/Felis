@@ -93,36 +93,26 @@ func backupLabels(p JobParams) map[string]string {
 	return labels
 }
 
-// Backup Jobs mount database config to record archives; restore Jobs remain credential-blind because they extract untrusted archives.
-func BackupJob(p JobParams) (*batchv1.Job, error) {
+func validateBackupJobParams(p JobParams) error {
 	if p.Image == "" {
-		return nil, fmt.Errorf("backup: image is empty")
+		return fmt.Errorf("backup: image is empty")
 	}
 	if p.WorldPVC == "" || p.BackupPVC == "" {
-		return nil, fmt.Errorf("backup: world and backup PVC names are required")
+		return fmt.Errorf("backup: world and backup PVC names are required")
 	}
 	if p.ConfigSecret == "" {
-		return nil, fmt.Errorf("backup: config secret name is required")
+		return fmt.Errorf("backup: config secret name is required")
 	}
 	if p.RestoreRef != "" && p.RestoreBackupID == "" {
-		return nil, fmt.Errorf("backup: a chained restore needs the backup id")
+		return fmt.Errorf("backup: a chained restore needs the backup id")
 	}
 	if p.RestoreRef != "" && p.Scheduled {
-		return nil, fmt.Errorf("backup: a scheduled backup carries no restore")
+		return fmt.Errorf("backup: a scheduled backup carries no restore")
 	}
-	limits, err := resourceLimits(p.CPULimit, p.MemLimit)
-	if err != nil {
-		return nil, err
-	}
-	deadline := int64(p.Deadline / time.Second)
-	if deadline <= 0 {
-		deadline = int64(defaultDeadline / time.Second)
-	}
-	ttl := int32(p.TTLAfterFinished / time.Second)
-	if ttl <= 0 {
-		ttl = int32(defaultTTL / time.Second)
-	}
+	return nil
+}
 
+func buildBackupArgs(p JobParams) []string {
 	args := []string{
 		"--config", p.ConfigMount + "/felis.toml",
 		"--server", p.Server,
@@ -140,12 +130,15 @@ func BackupJob(p JobParams) (*batchv1.Job, error) {
 	if p.Replica {
 		args = append(args, "--reason", ReasonReplica)
 	}
+	return args
+}
 
-	container := corev1.Container{
+func buildBackupContainer(p JobParams, limits corev1.ResourceList) corev1.Container {
+	return corev1.Container{
 		Name:    "backup",
 		Image:   p.Image,
 		Command: []string{felisBinaryPath, "backup"},
-		Args:    args,
+		Args:    buildBackupArgs(p),
 		VolumeMounts: []corev1.VolumeMount{
 			// Read-only world mounts prevent backup processes from modifying the source.
 			{Name: worldVolume, MountPath: p.WorldsRoot, ReadOnly: true},
@@ -164,10 +157,11 @@ func BackupJob(p JobParams) (*batchv1.Job, error) {
 				Add:  []corev1.Capability{"DAC_OVERRIDE"},
 			},
 		},
+		TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
 	}
+}
 
-	container.TerminationMessagePolicy = corev1.TerminationMessageFallbackToLogsOnError
-
+func buildBackupJobMeta(p JobParams) metav1.ObjectMeta {
 	name := p.JobName
 	if name == "" {
 		name = BackupJobName(p.Server)
@@ -194,49 +188,65 @@ func BackupJob(p JobParams) (*batchv1.Job, error) {
 	if p.Replica {
 		meta.Labels[LabelReason] = ReasonReplica
 	}
-	podLabels := backupLabels(p)
-	volumes := []corev1.Volume{
+	return meta
+}
+
+func buildBackupVolumes(p JobParams) []corev1.Volume {
+	return []corev1.Volume{
 		{
 			Name: worldVolume,
 			VolumeSource: corev1.VolumeSource{
-				PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
-					ClaimName: p.WorldPVC,
-					ReadOnly:  true,
-				},
+				PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: p.WorldPVC, ReadOnly: true},
 			},
 		},
 		{
 			Name: backupVolume,
 			VolumeSource: corev1.VolumeSource{
-				PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
-					ClaimName: p.BackupPVC,
-				},
+				PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: p.BackupPVC},
 			},
 		},
 		{
-			Name: configVolume,
-			VolumeSource: corev1.VolumeSource{
-				Secret: &corev1.SecretVolumeSource{SecretName: p.ConfigSecret},
-			},
+			Name:         configVolume,
+			VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: p.ConfigSecret}},
 		},
 		{Name: tmpVolume, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 	}
+}
+
+// Backup Jobs mount database config to record archives; restore Jobs remain credential-blind because they extract untrusted archives.
+func BackupJob(p JobParams) (*batchv1.Job, error) {
+	if err := validateBackupJobParams(p); err != nil {
+		return nil, err
+	}
+	limits, err := resourceLimits(p.CPULimit, p.MemLimit)
+	if err != nil {
+		return nil, err
+	}
+	deadline := int64(p.Deadline / time.Second)
+	if deadline <= 0 {
+		deadline = int64(defaultDeadline / time.Second)
+	}
+	ttl := int32(p.TTLAfterFinished / time.Second)
+	if ttl <= 0 {
+		ttl = int32(defaultTTL / time.Second)
+	}
+	podSpec := corev1.PodSpec{
+		RestartPolicy:                corev1.RestartPolicyNever,
+		ServiceAccountName:           p.ServiceAccount,
+		AutomountServiceAccountToken: boolPtr(false),
+		SecurityContext:              backupPodSecurityContext(p),
+		Containers:                   []corev1.Container{buildBackupContainer(p, limits)},
+		Volumes:                      buildBackupVolumes(p),
+	}
 	job := &batchv1.Job{
-		ObjectMeta: meta,
+		ObjectMeta: buildBackupJobMeta(p),
 		Spec: batchv1.JobSpec{
 			BackoffLimit:            int32Ptr(0),
 			ActiveDeadlineSeconds:   int64Ptr(deadline),
 			TTLSecondsAfterFinished: int32Ptr(ttl),
 			Template: corev1.PodTemplateSpec{
-				ObjectMeta: metav1.ObjectMeta{Labels: podLabels},
-				Spec: corev1.PodSpec{
-					RestartPolicy:                corev1.RestartPolicyNever,
-					ServiceAccountName:           p.ServiceAccount,
-					AutomountServiceAccountToken: boolPtr(false),
-					SecurityContext:              backupPodSecurityContext(p),
-					Containers:                   []corev1.Container{container},
-					Volumes:                      volumes,
-				},
+				ObjectMeta: metav1.ObjectMeta{Labels: backupLabels(p)},
+				Spec:       podSpec,
 			},
 		},
 	}

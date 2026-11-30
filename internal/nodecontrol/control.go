@@ -383,136 +383,150 @@ func (m *Manager) run(t Task, secrets map[string]string, resumed bool) {
 }
 func (m *Manager) Wait() { m.wg.Wait() }
 
+func (m *Manager) handleGetTask(w http.ResponseWriter, r *http.Request) {
+	t, err := m.Get(r.PathValue("id"))
+	if err != nil {
+		http.Error(w, err.Error(), 404)
+		return
+	}
+	json.NewEncoder(w).Encode(t)
+}
+
+func (m *Manager) handleStartTask(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Request Request `json:"request"`
+		Actor   string  `json:"actor"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil {
+		http.Error(w, "invalid task request", 400)
+		return
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		http.Error(w, "invalid trailing task data", 400)
+		return
+	}
+	if err := body.Request.Validate(); err != nil {
+		http.Error(w, err.Error(), 400)
+		return
+	}
+	t, err := m.Start(body.Request, body.Actor)
+	if err != nil {
+		code := 500
+		if errors.Is(err, ErrBusy) {
+			code = 409
+		}
+		http.Error(w, err.Error(), code)
+		return
+	}
+	w.WriteHeader(http.StatusAccepted)
+	json.NewEncoder(w).Encode(t)
+}
+
+func (m *Manager) handleHostOverview(w http.ResponseWriter, r *http.Request) {
+	if m.Host == nil {
+		http.Error(w, "no host overview", 404)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+	v, err := m.Host(ctx)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	json.NewEncoder(w).Encode(v)
+}
+
+func (m *Manager) handleHostFreeMemory(w http.ResponseWriter, r *http.Request) {
+	if m.FreeMemory == nil {
+		http.Error(w, "no memory figures", 404)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	v, err := m.FreeMemory(ctx)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	json.NewEncoder(w).Encode(v)
+}
+
+func (m *Manager) handleHostOffsiteKey(w http.ResponseWriter, r *http.Request) {
+	if m.OffsiteKey == nil {
+		http.Error(w, "no off-site key", 404)
+		return
+	}
+	key, err := m.OffsiteKey()
+	if err != nil {
+		http.Error(w, err.Error(), 404)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	json.NewEncoder(w).Encode(map[string]string{"key": key})
+}
+
+func (m *Manager) handleHostQuiet(w http.ResponseWriter, r *http.Request) {
+	if m.Quiet == nil {
+		http.Error(w, "no watchdog hold", 404)
+		return
+	}
+	var body struct {
+		Until time.Time `json:"until"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil {
+		http.Error(w, "invalid hold request", 400)
+		return
+	}
+	if !body.Until.IsZero() && (body.Until.Before(time.Now()) || body.Until.After(time.Now().Add(7*24*time.Hour))) {
+		http.Error(w, "a hold ends within the next seven days", 400)
+		return
+	}
+	if err := m.Quiet(body.Until); err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (m *Manager) handleHostIgnore(w http.ResponseWriter, r *http.Request) {
+	if m.Ignore == nil {
+		http.Error(w, "no watchdog ignore list", 404)
+		return
+	}
+	var body struct {
+		Key     string `json:"key"`
+		Ignored bool   `json:"ignored"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil || !ValidAlertKey(body.Key) {
+		http.Error(w, "invalid ignore request", 400)
+		return
+	}
+	if err := m.Ignore(body.Key, body.Ignored); err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // Handler is accessible only through the root-owned socket mounted into felis-api.
 func (m *Manager) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /tasks", func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(m.List()) })
-	mux.HandleFunc("GET /tasks/{id}", func(w http.ResponseWriter, r *http.Request) {
-		t, err := m.Get(r.PathValue("id"))
-		if err != nil {
-			http.Error(w, err.Error(), 404)
-			return
-		}
-		json.NewEncoder(w).Encode(t)
-	})
-	mux.HandleFunc("POST /tasks", func(w http.ResponseWriter, r *http.Request) {
-		var body struct {
-			Request Request `json:"request"`
-			Actor   string  `json:"actor"`
-		}
-		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&body); err != nil {
-			http.Error(w, "invalid task request", 400)
-			return
-		}
-		if err := dec.Decode(&struct{}{}); err != io.EOF {
-			http.Error(w, "invalid trailing task data", 400)
-			return
-		}
-		if err := body.Request.Validate(); err != nil {
-			http.Error(w, err.Error(), 400)
-			return
-		}
-		t, err := m.Start(body.Request, body.Actor)
-		if err != nil {
-			code := 500
-			if errors.Is(err, ErrBusy) {
-				code = 409
-			}
-			http.Error(w, err.Error(), code)
-			return
-		}
-		w.WriteHeader(http.StatusAccepted)
-		json.NewEncoder(w).Encode(t)
-	})
+	mux.HandleFunc("GET /tasks/{id}", m.handleGetTask)
+	mux.HandleFunc("POST /tasks", m.handleStartTask)
 	mux.HandleFunc("GET /tasks/{id}/artifact", m.serveArtifact)
-	mux.HandleFunc("GET /host", func(w http.ResponseWriter, r *http.Request) {
-		if m.Host == nil {
-			http.Error(w, "no host overview", 404)
-			return
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
-		defer cancel()
-		v, err := m.Host(ctx)
-		if err != nil {
-			http.Error(w, err.Error(), 500)
-			return
-		}
-		json.NewEncoder(w).Encode(v)
-	})
-	mux.HandleFunc("GET /host/free-memory", func(w http.ResponseWriter, r *http.Request) {
-		if m.FreeMemory == nil {
-			http.Error(w, "no memory figures", 404)
-			return
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-		defer cancel()
-		v, err := m.FreeMemory(ctx)
-		if err != nil {
-			http.Error(w, err.Error(), 500)
-			return
-		}
-		json.NewEncoder(w).Encode(v)
-	})
-	mux.HandleFunc("GET /host/offsite-key", func(w http.ResponseWriter, r *http.Request) {
-		if m.OffsiteKey == nil {
-			http.Error(w, "no off-site key", 404)
-			return
-		}
-		key, err := m.OffsiteKey()
-		if err != nil {
-			http.Error(w, err.Error(), 404)
-			return
-		}
-		w.Header().Set("Cache-Control", "no-store")
-		json.NewEncoder(w).Encode(map[string]string{"key": key})
-	})
-	mux.HandleFunc("POST /host/quiet", func(w http.ResponseWriter, r *http.Request) {
-		if m.Quiet == nil {
-			http.Error(w, "no watchdog hold", 404)
-			return
-		}
-		var body struct {
-			Until time.Time `json:"until"`
-		}
-		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&body); err != nil {
-			http.Error(w, "invalid hold request", 400)
-			return
-		}
-		if !body.Until.IsZero() && (body.Until.Before(time.Now()) || body.Until.After(time.Now().Add(7*24*time.Hour))) {
-			http.Error(w, "a hold ends within the next seven days", 400)
-			return
-		}
-		if err := m.Quiet(body.Until); err != nil {
-			http.Error(w, err.Error(), 500)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	})
-	mux.HandleFunc("POST /host/ignore", func(w http.ResponseWriter, r *http.Request) {
-		if m.Ignore == nil {
-			http.Error(w, "no watchdog ignore list", 404)
-			return
-		}
-		var body struct {
-			Key     string `json:"key"`
-			Ignored bool   `json:"ignored"`
-		}
-		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&body); err != nil || !ValidAlertKey(body.Key) {
-			http.Error(w, "invalid ignore request", 400)
-			return
-		}
-		if err := m.Ignore(body.Key, body.Ignored); err != nil {
-			http.Error(w, err.Error(), 500)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	})
+	mux.HandleFunc("GET /host", m.handleHostOverview)
+	mux.HandleFunc("GET /host/free-memory", m.handleHostFreeMemory)
+	mux.HandleFunc("GET /host/offsite-key", m.handleHostOffsiteKey)
+	mux.HandleFunc("POST /host/quiet", m.handleHostQuiet)
+	mux.HandleFunc("POST /host/ignore", m.handleHostIgnore)
 	return mux
 }
 

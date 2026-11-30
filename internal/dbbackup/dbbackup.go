@@ -400,6 +400,78 @@ func removeStalePartials(dir string) {
 	}
 }
 
+func allocateBundleName(dir, label string, created time.Time) (time.Time, string, error) {
+	// Names have one-second resolution; a second bundle of the same label within that second moves to the next free one.
+	name := BundleName(created, label)
+	for i := 0; ; i++ {
+		if _, err := os.Lstat(filepath.Join(dir, name)); errors.Is(err, fs.ErrNotExist) {
+			return created, name, nil
+		} else if err != nil {
+			return time.Time{}, "", err
+		}
+		if i == 60 {
+			return time.Time{}, "", fmt.Errorf("no free bundle name after %s", name)
+		}
+		created = created.Add(time.Second)
+		name = BundleName(created, label)
+	}
+}
+
+func collectBackupMembers(ctx context.Context, o BackupOptions, dump string, m *Manifest, logw io.Writer) ([]member, error) {
+	dm, err := fileMember(dumpEntry, dump)
+	if err != nil {
+		return nil, err
+	}
+	members := []member{dm}
+	if o.StateDir != "" {
+		sm, err := stateMembers(o.StateDir)
+		if err != nil {
+			return nil, fmt.Errorf("read host state: %w", err)
+		}
+		members = append(members, sm...)
+	}
+	if o.ExportServers != nil {
+		data, err := o.ExportServers(ctx)
+		if err != nil {
+			if o.RequireServers {
+				return nil, fmt.Errorf("export the MinecraftServer objects: %w", err)
+			}
+			m.ServersError = err.Error()
+			fmt.Fprintf(logw, "felis db backup: MinecraftServer objects not included: %v\n", err)
+		} else {
+			members = append(members, bytesMember(serversEntry, data))
+		}
+	}
+	for _, mb := range members {
+		m.Files = append(m.Files, mb.entry)
+	}
+	return members, nil
+}
+
+func recordBackupOutcome(ctx context.Context, c conn, o BackupOptions, final, name string, created time.Time, m Manifest, logw io.Writer) {
+	if info, err := os.Stat(final); err == nil {
+		st := Status{
+			At: created, Name: name, Label: o.Label, SizeBytes: info.Size(),
+			FelisVersion: o.Version, SchemaVersion: m.SchemaVersion, Dir: o.Dir, ServersError: m.ServersError,
+		}
+		if o.Record {
+			if err := record(ctx, c, o.Tools, st); err != nil {
+				fmt.Fprintf(logw, "felis db backup: record the backup for the panel: %v\n", err)
+			}
+		}
+		if o.MetricsFile != "" {
+			if err := writeMetrics(o.MetricsFile, st); err != nil {
+				fmt.Fprintf(logw, "felis db backup: write %s: %v\n", o.MetricsFile, err)
+			}
+		}
+	}
+	if removed, err := Prune(o.Dir, o.Label, o.Keep); err != nil {
+		fmt.Fprintf(logw, "felis db backup: prune old %s bundles: %v\n", o.Label, err)
+	} else if len(removed) > 0 {
+		fmt.Fprintf(logw, "felis db backup: pruned %d old %s bundle(s)\n", len(removed), o.Label)
+	}
+}
+
 // Backup writes one bundle and returns its path; with ErrServersMissing the bundle lacks the MinecraftServer objects.
 func Backup(ctx context.Context, o BackupOptions) (string, error) {
 	if !labelRe.MatchString(o.Label) {
@@ -430,23 +502,11 @@ func Backup(ctx context.Context, o BackupOptions) (string, error) {
 	defer unlock()
 	removeStalePartials(o.Dir)
 
-	// Names have one-second resolution; a second bundle of the same label within that second moves to the next free one.
-	created := now().UTC().Truncate(time.Second)
-	name := BundleName(created, o.Label)
-	for i := 0; ; i++ {
-		if _, err := os.Lstat(filepath.Join(o.Dir, name)); errors.Is(err, fs.ErrNotExist) {
-			break
-		} else if err != nil {
-			return "", err
-		}
-		if i == 60 {
-			return "", fmt.Errorf("no free bundle name after %s", name)
-		}
-		created = created.Add(time.Second)
-		name = BundleName(created, o.Label)
+	created, name, err := allocateBundleName(o.Dir, o.Label, now().UTC().Truncate(time.Second))
+	if err != nil {
+		return "", err
 	}
 	final := filepath.Join(o.Dir, name)
-
 	dump := filepath.Join(o.Dir, "."+name+".dump.partial")
 	defer os.Remove(dump)
 	if err := dumpTo(ctx, c, o.Tools, dump); err != nil {
@@ -463,34 +523,10 @@ func Backup(ctx context.Context, o BackupOptions) (string, error) {
 	m.SchemaVersion = schemaVersion(ctx, c, o.Tools)
 	m.Counts = counts(ctx, c, o.Tools)
 
-	var members []member
-	dm, err := fileMember(dumpEntry, dump)
+	members, err := collectBackupMembers(ctx, o, dump, &m, logw)
 	if err != nil {
 		return "", err
 	}
-	members = append(members, dm)
-	if o.StateDir != "" {
-		sm, err := stateMembers(o.StateDir)
-		if err != nil {
-			return "", fmt.Errorf("read host state: %w", err)
-		}
-		members = append(members, sm...)
-	}
-	if o.ExportServers != nil {
-		if data, err := o.ExportServers(ctx); err != nil {
-			if o.RequireServers {
-				return "", fmt.Errorf("export the MinecraftServer objects: %w", err)
-			}
-			m.ServersError = err.Error()
-			fmt.Fprintf(logw, "felis db backup: MinecraftServer objects not included: %v\n", err)
-		} else {
-			members = append(members, bytesMember(serversEntry, data))
-		}
-	}
-	for _, mb := range members {
-		m.Files = append(m.Files, mb.entry)
-	}
-
 	sum, err := writeBundle(o.Dir, final, m, members)
 	if err != nil {
 		return "", err
@@ -498,25 +534,7 @@ func Backup(ctx context.Context, o BackupOptions) (string, error) {
 	if err := writeFileAtomic(final+sumExt, []byte(sum+"  "+name+"\n")); err != nil {
 		return "", fmt.Errorf("write checksum: %w", err)
 	}
-	if info, err := os.Stat(final); err == nil {
-		st := Status{At: created, Name: name, Label: o.Label, SizeBytes: info.Size(),
-			FelisVersion: o.Version, SchemaVersion: m.SchemaVersion, Dir: o.Dir, ServersError: m.ServersError}
-		if o.Record {
-			if err := record(ctx, c, o.Tools, st); err != nil {
-				fmt.Fprintf(logw, "felis db backup: record the backup for the panel: %v\n", err)
-			}
-		}
-		if o.MetricsFile != "" {
-			if err := writeMetrics(o.MetricsFile, st); err != nil {
-				fmt.Fprintf(logw, "felis db backup: write %s: %v\n", o.MetricsFile, err)
-			}
-		}
-	}
-	if removed, err := Prune(o.Dir, o.Label, o.Keep); err != nil {
-		fmt.Fprintf(logw, "felis db backup: prune old %s bundles: %v\n", o.Label, err)
-	} else if len(removed) > 0 {
-		fmt.Fprintf(logw, "felis db backup: pruned %d old %s bundle(s)\n", len(removed), o.Label)
-	}
+	recordBackupOutcome(ctx, c, o, final, name, created, m, logw)
 	if m.ServersError != "" {
 		return final, fmt.Errorf("%w: %s", ErrServersMissing, m.ServersError)
 	}

@@ -39,11 +39,10 @@ type resolvedImage struct {
 	open      func(ctx context.Context, d descriptor) (io.ReadCloser, error)
 }
 
-// WriteBundle verifies every blob digest and image config platform.
-func WriteBundle(ctx context.Context, s *Source, images []BundleImage, w io.Writer) ([]BundleEntry, error) {
+func resolveBundleImages(ctx context.Context, s *Source, images []BundleImage) ([]*resolvedImage, error) {
 	goos, arch, _ := s.platform()
 	seenRole, seenName := map[string]bool{}, map[string]bool{}
-	var resolved []*resolvedImage
+	resolved := make([]*resolvedImage, 0, len(images))
 	for _, img := range images {
 		if img.Role == "" || img.Name == "" {
 			return nil, fmt.Errorf("imagepush: bundle image %+v needs a role and a name", img)
@@ -79,17 +78,57 @@ func WriteBundle(ctx context.Context, s *Source, images []BundleImage, w io.Writ
 		}
 		resolved = append(resolved, r)
 	}
+	return resolved, nil
+}
 
-	tw := tar.NewWriter(w)
-	written := map[string]int64{}
-	writeBytes := func(name string, b []byte) error {
-		if err := tw.WriteHeader(bundleHeader(name, int64(len(b)))); err != nil {
-			return err
-		}
-		_, err := tw.Write(b)
+func writeTarBytes(tw *tar.Writer, name string, b []byte) error {
+	if err := tw.WriteHeader(bundleHeader(name, int64(len(b)))); err != nil {
 		return err
 	}
-	if err := writeBytes(layoutMarkerFile, []byte(layoutMarkerContent)); err != nil {
+	_, err := tw.Write(b)
+	return err
+}
+
+func writeResolvedImage(ctx context.Context, tw *tar.Writer, r *resolvedImage, written map[string]int64, index *layoutIndex) (BundleEntry, error) {
+	for _, d := range append([]descriptor{r.m.Config}, r.m.Layers...) {
+		if size, ok := written[d.Digest]; ok {
+			if size != d.Size {
+				return BundleEntry{}, fmt.Errorf("imagepush: %s: blob %s is %d bytes here and %d bytes in an earlier image", r.Name, d.Digest, d.Size, size)
+			}
+			continue
+		}
+		if err := copyBlob(ctx, tw, r, d); err != nil {
+			return BundleEntry{}, err
+		}
+		written[d.Digest] = d.Size
+	}
+	digest := digestOf(r.body)
+	if _, ok := written[digest]; !ok {
+		if err := writeTarBytes(tw, blobPath(digest), r.body); err != nil {
+			return BundleEntry{}, err
+		}
+		written[digest] = int64(len(r.body))
+	}
+	desc := layoutDescriptor{MediaType: r.mediaType, Digest: digest, Size: int64(len(r.body))}
+	for _, name := range bundleNames(r.Name, digest) {
+		e := desc
+		e.Annotations = map[string]string{annotationImageName: name}
+		if tag := refTag(name); tag != "" {
+			e.Annotations[annotationRefName] = tag
+		}
+		index.Manifests = append(index.Manifests, e)
+	}
+	return BundleEntry{Role: r.Role, Name: r.Name, Digest: digest, Config: r.m.Config.Digest}, nil
+}
+
+// WriteBundle verifies every blob digest and image config platform.
+func WriteBundle(ctx context.Context, s *Source, images []BundleImage, w io.Writer) ([]BundleEntry, error) {
+	resolved, err := resolveBundleImages(ctx, s, images)
+	if err != nil {
+		return nil, err
+	}
+	tw := tar.NewWriter(w)
+	if err := writeTarBytes(tw, layoutMarkerFile, []byte(layoutMarkerContent)); err != nil {
 		return nil, err
 	}
 	for _, dir := range []string{"blobs/", "blobs/sha256/"} {
@@ -99,46 +138,21 @@ func WriteBundle(ctx context.Context, s *Source, images []BundleImage, w io.Writ
 			return nil, err
 		}
 	}
-	var (
-		index   = layoutIndex{SchemaVersion: 2, MediaType: mediaOCIIndex}
-		entries []BundleEntry
-	)
+	written := map[string]int64{}
+	index := layoutIndex{SchemaVersion: 2, MediaType: mediaOCIIndex}
+	entries := make([]BundleEntry, 0, len(resolved))
 	for _, r := range resolved {
-		for _, d := range append([]descriptor{r.m.Config}, r.m.Layers...) {
-			if size, ok := written[d.Digest]; ok {
-				if size != d.Size {
-					return nil, fmt.Errorf("imagepush: %s: blob %s is %d bytes here and %d bytes in an earlier image", r.Name, d.Digest, d.Size, size)
-				}
-				continue
-			}
-			if err := copyBlob(ctx, tw, r, d); err != nil {
-				return nil, err
-			}
-			written[d.Digest] = d.Size
+		entry, err := writeResolvedImage(ctx, tw, r, written, &index)
+		if err != nil {
+			return nil, err
 		}
-		digest := digestOf(r.body)
-		if _, ok := written[digest]; !ok {
-			if err := writeBytes(blobPath(digest), r.body); err != nil {
-				return nil, err
-			}
-			written[digest] = int64(len(r.body))
-		}
-		desc := layoutDescriptor{MediaType: r.mediaType, Digest: digest, Size: int64(len(r.body))}
-		for _, name := range bundleNames(r.Name, digest) {
-			e := desc
-			e.Annotations = map[string]string{annotationImageName: name}
-			if tag := refTag(name); tag != "" {
-				e.Annotations[annotationRefName] = tag
-			}
-			index.Manifests = append(index.Manifests, e)
-		}
-		entries = append(entries, BundleEntry{Role: r.Role, Name: r.Name, Digest: digest, Config: r.m.Config.Digest})
+		entries = append(entries, entry)
 	}
 	body, err := json.Marshal(index)
 	if err != nil {
 		return nil, err
 	}
-	if err := writeBytes(layoutIndexFile, body); err != nil {
+	if err := writeTarBytes(tw, layoutIndexFile, body); err != nil {
 		return nil, err
 	}
 	if err := tw.Close(); err != nil {

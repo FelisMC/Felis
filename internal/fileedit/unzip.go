@@ -396,8 +396,12 @@ func extractOne(r *os.Root, at string, zf zipFile, open func() (io.ReadCloser, e
 	return Result{}
 }
 
-// placeAll moves existing files aside before replacing them so rollback can restore them.
-func placeAll(r *os.Root, dest, staged, old string, p unzipPlan, present, replaced map[string]bool) (Result, bool) {
+type placementMove struct {
+	from, to string
+	info     fs.FileInfo
+}
+
+func buildPlacementTree(p unzipPlan, present map[string]bool) map[string][]string {
 	kids := map[string][]string{}
 	add := func(name string) {
 		if parent := path.Dir(name); parent == "." || present[parent] {
@@ -410,12 +414,29 @@ func placeAll(r *os.Root, dest, staged, old string, p unzipPlan, present, replac
 	for _, zf := range p.files {
 		add(zf.name)
 	}
+	return kids
+}
 
-	type move struct {
-		from, to string
-		info     fs.FileInfo
+func rollbackPlacementMoves(r *os.Root, journal []placementMove) bool {
+	rolledBack := true
+	for i := len(journal) - 1; i >= 0; i-- {
+		entry := journal[i]
+		info, statErr := r.Lstat(entry.to)
+		if statErr != nil || !os.SameFile(entry.info, info) {
+			rolledBack = false
+			continue
+		}
+		if err := renameNoReplace(r, entry.to, entry.from); err != nil {
+			rolledBack = false
+		}
 	}
-	var journal []move
+	return rolledBack
+}
+
+// placeAll moves existing files aside before replacing them so rollback can restore them.
+func placeAll(r *os.Root, dest, staged, old string, p unzipPlan, present, replaced map[string]bool) (Result, bool) {
+	kids := buildPlacementTree(p, present)
+	var journal []placementMove
 	mv := func(from, to string) error {
 		info, err := r.Lstat(from)
 		if err != nil {
@@ -424,7 +445,7 @@ func placeAll(r *os.Root, dest, staged, old string, p unzipPlan, present, replac
 		if err := renameEntry(r, from, to); err != nil {
 			return err
 		}
-		journal = append(journal, move{from: from, to: to, info: info})
+		journal = append(journal, placementMove{from: from, to: to, info: info})
 		return nil
 	}
 	var place func(dir string) error
@@ -457,18 +478,7 @@ func placeAll(r *os.Root, dest, staged, old string, p unzipPlan, present, replac
 	}
 
 	if err := place("."); err != nil {
-		rolledBack := true
-		for i := len(journal) - 1; i >= 0; i-- {
-			entry := journal[i]
-			info, statErr := r.Lstat(entry.to)
-			if statErr != nil || !os.SameFile(entry.info, info) {
-				rolledBack = false
-				continue
-			}
-			if err := renameNoReplace(r, entry.to, entry.from); err != nil {
-				rolledBack = false
-			}
-		}
+		rolledBack := rollbackPlacementMoves(r, journal)
 		result := unzipWriteFailure(err, dest)
 		if !rolledBack {
 			result.Code = CodeRecovery
@@ -476,7 +486,6 @@ func placeAll(r *os.Root, dest, staged, old string, p unzipPlan, present, replac
 		}
 		return result, rolledBack
 	}
-
 	syncDir(r, dest)
 	for d := range present {
 		syncDir(r, path.Join(dest, d))

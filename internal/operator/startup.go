@@ -81,35 +81,82 @@ type restartTarget struct {
 	StopAttempted bool      `json:"stop_attempted,omitempty"`
 }
 
+func (r *Reconciler) resolveRestartTarget(ctx context.Context, server *v1alpha1.MinecraftServer, annotation, raw string, explicit bool) (restartTarget, bool, error) {
+	var target restartTarget
+	if strings.HasPrefix(raw, "{") {
+		if len(raw) > 4096 || json.Unmarshal([]byte(raw), &target) != nil || target.Request == "" || len(target.Request) > 256 || len(target.PodUID) > 128 {
+			return restartTarget{}, false, errors.New("invalid pinned restart request")
+		}
+		return target, true, nil
+	}
+	if server.Status.Phase != v1alpha1.PhaseFailed && (!explicit || server.Status.Phase != v1alpha1.PhaseRunning) {
+		return restartTarget{}, false, r.clearRestartRequest(ctx, server, annotation)
+	}
+	if len(raw) > 256 {
+		return restartTarget{}, false, errors.New("restart request is too large")
+	}
+	pod, err := r.gamePod(ctx, server)
+	if err != nil {
+		return restartTarget{}, false, err
+	}
+	target.Request = raw
+	if pod != nil {
+		target.PodUID = pod.UID
+	}
+	if err := r.persistRestartTarget(ctx, server, annotation, target); err != nil {
+		return restartTarget{}, false, err
+	}
+	return target, true, nil
+}
+
+func (r *Reconciler) syncRestartStatefulSet(ctx context.Context, server *v1alpha1.MinecraftServer, workload *appsv1.StatefulSet, stamp, annotation string, explicit bool, target *restartTarget) (appsv1.StatefulSet, error) {
+	var current appsv1.StatefulSet
+	err := r.Get(ctx, client.ObjectKeyFromObject(server), &current)
+	if err != nil && !apierrors.IsNotFound(err) {
+		return appsv1.StatefulSet{}, err
+	}
+	if apierrors.IsNotFound(err) {
+		workload.Annotations = map[string]string{PodTemplateAnnotation: stamp}
+		if err := r.Create(ctx, workload); err != nil {
+			return appsv1.StatefulSet{}, err
+		}
+		return *workload, nil
+	}
+	if !target.StopAttempted && explicit && len(server.Spec.Lifecycle.StopCommands) > 0 && target.PodUID != "" {
+		pod, err := r.gamePod(ctx, server)
+		if err != nil {
+			return appsv1.StatefulSet{}, err
+		}
+		if pod != nil && pod.UID == target.PodUID && pod.DeletionTimestamp == nil {
+			r.saveBeforeStop(ctx, server, &current)
+			target.StopAttempted = true
+			if err := r.persistRestartTarget(ctx, server, annotation, *target); err != nil {
+				return appsv1.StatefulSet{}, err
+			}
+		}
+	}
+	current.Labels = workload.Labels
+	current.Spec.Replicas = workload.Spec.Replicas
+	current.Spec.Template = workload.Spec.Template
+	if current.Annotations == nil {
+		current.Annotations = map[string]string{}
+	}
+	current.Annotations[PodTemplateAnnotation] = stamp
+	if err := r.Update(ctx, &current); err != nil {
+		return appsv1.StatefulSet{}, err
+	}
+	return current, nil
+}
+
 func (r *Reconciler) takeRestartRequest(ctx context.Context, server *v1alpha1.MinecraftServer, desired v1alpha1.DesiredState, annotation string) (bool, error) {
 	raw := server.Annotations[annotation]
 	if desired != v1alpha1.DesiredRunning || raw == "" {
 		return false, r.clearRestartRequest(ctx, server, annotation)
 	}
-	var target restartTarget
-	resuming := strings.HasPrefix(raw, "{")
-	if resuming && (len(raw) > 4096 || json.Unmarshal([]byte(raw), &target) != nil || target.Request == "" || len(target.Request) > 256 || len(target.PodUID) > 128) {
-		return false, errors.New("invalid pinned restart request")
-	}
 	explicit := annotation == v1alpha1.AnnotationRestart
-	if !resuming && server.Status.Phase != v1alpha1.PhaseFailed && (!explicit || server.Status.Phase != v1alpha1.PhaseRunning) {
-		return false, r.clearRestartRequest(ctx, server, annotation)
-	}
-	if !resuming {
-		if len(raw) > 256 {
-			return false, errors.New("restart request is too large")
-		}
-		pod, err := r.gamePod(ctx, server)
-		if err != nil {
-			return false, err
-		}
-		target.Request = raw
-		if pod != nil {
-			target.PodUID = pod.UID
-		}
-		if err := r.persistRestartTarget(ctx, server, annotation, target); err != nil {
-			return false, err
-		}
+	target, proceed, err := r.resolveRestartTarget(ctx, server, annotation, raw, explicit)
+	if err != nil || !proceed {
+		return false, err
 	}
 	passwordStamp, err := r.ensureRconSecret(ctx, server)
 	if err != nil {
@@ -126,41 +173,9 @@ func (r *Reconciler) takeRestartRequest(ctx context.Context, server *v1alpha1.Mi
 	if err != nil {
 		return false, err
 	}
-	var current appsv1.StatefulSet
-	err = r.Get(ctx, client.ObjectKeyFromObject(server), &current)
-	if err != nil && !apierrors.IsNotFound(err) {
+	current, err := r.syncRestartStatefulSet(ctx, server, workload, stamp, annotation, explicit, &target)
+	if err != nil {
 		return false, err
-	}
-	if apierrors.IsNotFound(err) {
-		workload.Annotations = map[string]string{PodTemplateAnnotation: stamp}
-		if err := r.Create(ctx, workload); err != nil {
-			return false, err
-		}
-		current = *workload
-	} else {
-		if !target.StopAttempted && explicit && len(server.Spec.Lifecycle.StopCommands) > 0 && target.PodUID != "" {
-			pod, err := r.gamePod(ctx, server)
-			if err != nil {
-				return false, err
-			}
-			if pod != nil && pod.UID == target.PodUID && pod.DeletionTimestamp == nil {
-				r.saveBeforeStop(ctx, server, &current)
-				target.StopAttempted = true
-				if err := r.persistRestartTarget(ctx, server, annotation, target); err != nil {
-					return false, err
-				}
-			}
-		}
-		current.Labels = workload.Labels
-		current.Spec.Replicas = workload.Spec.Replicas
-		current.Spec.Template = workload.Spec.Template
-		if current.Annotations == nil {
-			current.Annotations = map[string]string{}
-		}
-		current.Annotations[PodTemplateAnnotation] = stamp
-		if err := r.Update(ctx, &current); err != nil {
-			return false, err
-		}
 	}
 	if current.Status.ObservedGeneration < current.Generation {
 		return true, nil

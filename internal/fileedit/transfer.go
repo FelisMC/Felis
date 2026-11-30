@@ -207,6 +207,21 @@ func transfer(r *os.Root, rootPath string, req Request) Result {
 	return moveSelected(r, dest, names, p, req.Overwrite, req.Progress)
 }
 
+func restoreFrozenMoves(r *os.Root, staged string, frozen []string) bool {
+	restored := true
+	for i := len(frozen) - 1; i >= 0; i-- {
+		name := frozen[i]
+		if _, err := r.Lstat(name); !os.IsNotExist(err) {
+			restored = false
+			continue
+		}
+		if err := renameNoReplace(r, path.Join(staged, path.Base(name)), name); err != nil {
+			restored = false
+		}
+	}
+	return restored
+}
+
 // moveSelected renames source inodes, keeping writes made during the move.
 func moveSelected(r *os.Root, dest string, names []string, p unzipPlan, overwrite bool, progress func(int64, int64)) Result {
 	present, replaced, res := checkTargets(r, dest, p)
@@ -229,25 +244,11 @@ func moveSelected(r *os.Root, dest string, names []string, p unzipPlan, overwrit
 		}
 	}
 	guard := NewGuard(r)
-	frozen := []string{}
-	restore := func() bool {
-		restored := true
-		for i := len(frozen) - 1; i >= 0; i-- {
-			name := frozen[i]
-			if _, err := r.Lstat(name); !os.IsNotExist(err) {
-				restored = false
-				continue
-			}
-			if err := renameNoReplace(r, path.Join(staged, path.Base(name)), name); err != nil {
-				restored = false
-			}
-		}
-		return restored
-	}
+	frozen := make([]string, 0, len(names))
 	for _, name := range names {
 		if err := renameNoReplace(r, name, path.Join(staged, path.Base(name))); err != nil {
 			result := writeFailure(err, name)
-			if restore() {
+			if restoreFrozenMoves(r, staged, frozen) {
 				_ = r.RemoveAll(tmp)
 			} else {
 				result = preservePlacement(r, dest, tmp, staged, old, suffix, "move-recovery-", guard, result)
@@ -272,8 +273,7 @@ func moveSelected(r *os.Root, dest string, names []string, p unzipPlan, overwrit
 		res, rolledBack = placeAll(r, dest, staged, old, p, present, replaced)
 	}
 	if res.Code != "" {
-		restored := restore()
-		if restored && rolledBack {
+		if restoreFrozenMoves(r, staged, frozen) && rolledBack {
 			_ = r.RemoveAll(tmp)
 		} else {
 			res = preservePlacement(r, dest, tmp, staged, old, suffix, "move-recovery-", guard, res)

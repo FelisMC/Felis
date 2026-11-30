@@ -86,10 +86,10 @@ func filesLabels(p JobParams) map[string]string {
 	return l
 }
 
-func FilesJob(p JobParams) (*batchv1.Job, error) {
+func validateFilesJobParams(p *JobParams) error {
 	if p.Op == OpDiskUsage {
 		if p.BrowserURL != "" || p.Path != "" || p.To != "" {
-			return nil, fmt.Errorf("fileedit: disk usage requires a one-shot world-root Job")
+			return fmt.Errorf("fileedit: disk usage requires a one-shot world-root Job")
 		}
 		if p.Deadline <= 0 || p.Deadline > diskUsageJobDeadline {
 			p.Deadline = diskUsageJobDeadline
@@ -97,53 +97,37 @@ func FilesJob(p JobParams) (*batchv1.Job, error) {
 		p.CPULimit, p.MemLimit = diskUsageCPU, diskUsageMemory
 	}
 	if p.BrowserURL != "" && (mutates(p.Op) || p.BrowserToken == "" || p.Async) {
-		return nil, fmt.Errorf("fileedit: a browser must be read-only and have a token")
+		return fmt.Errorf("fileedit: a browser must be read-only and have a token")
 	}
 	if p.Image == "" {
-		return nil, fmt.Errorf("fileedit: image is empty")
+		return fmt.Errorf("fileedit: image is empty")
 	}
 	if p.WorldPVC == "" {
-		return nil, fmt.Errorf("fileedit: world PVC name is required")
+		return fmt.Errorf("fileedit: world PVC name is required")
 	}
 	if p.OpID == "" {
-		return nil, fmt.Errorf("fileedit: op id is required")
+		return fmt.Errorf("fileedit: op id is required")
 	}
 	if !validOp(p.Op) {
-		return nil, fmt.Errorf("fileedit: unknown op %q", p.Op)
+		return fmt.Errorf("fileedit: unknown op %q", p.Op)
 	}
 	if len(p.Content) > MaxInlineWriteBytes {
-		return nil, fmt.Errorf("fileedit: content is %d bytes, over the %d limit", len(p.Content), MaxInlineWriteBytes)
+		return fmt.Errorf("fileedit: content is %d bytes, over the %d limit", len(p.Content), MaxInlineWriteBytes)
 	}
 	if (p.Op == OpPaperGlobalRead || p.Op == OpPaperGlobalPatch) && (p.Path != "" || p.To != "" || p.SourceURL != "" || len(p.Content) > MaxPaperGlobalPatchBytes) {
-		return nil, fmt.Errorf("fileedit: invalid protected configuration operation")
+		return fmt.Errorf("fileedit: invalid protected configuration operation")
 	}
 	if (p.Op == OpUpload || p.Op == OpWrite && p.SourceURL != "") && (p.SourceURL == "" || p.UploadToken == "") {
-		return nil, fmt.Errorf("fileedit: an upload needs a source URL and a token")
+		return fmt.Errorf("fileedit: an upload needs a source URL and a token")
 	}
 	if p.Async && p.Op != OpUpload && p.Op != OpUnzip && p.Op != OpCopy && p.Op != OpMove && p.Op != OpZip {
-		return nil, fmt.Errorf("fileedit: this operation cannot run in the background, not %s", p.Op)
+		return fmt.Errorf("fileedit: this operation cannot run in the background, not %s", p.Op)
 	}
-	limits, err := resourceLimits(p.CPULimit, p.MemLimit)
-	if err != nil {
-		return nil, err
-	}
-	deadline := int64(p.Deadline / time.Second)
-	if deadline <= 0 {
-		deadline = int64(defaultDeadline / time.Second)
-	}
-	ttl := int32(p.TTLAfterFinished / time.Second)
-	if ttl <= 0 {
-		ttl = int32(defaultTTL / time.Second)
-	}
+	return nil
+}
 
-	// Mount read operations read-only so the kernel enforces their inability to alter the world.
-	readOnlyWorld := !mutates(p.Op)
-
-	args := []string{
-		"--op", p.Op,
-		"--path", p.Path,
-		"--worlds-root", p.WorldsRoot,
-	}
+func buildFilesJobArgs(p JobParams) []string {
+	args := []string{"--op", p.Op, "--path", p.Path, "--worlds-root", p.WorldsRoot}
 	// Expected hashes may travel in argv; file content uses the environment channel.
 	switch p.Op {
 	case OpWrite, OpPaperGlobalPatch:
@@ -187,11 +171,37 @@ func FilesJob(p JobParams) (*batchv1.Job, error) {
 			args = append(args, "--overwrite")
 		}
 	}
+	return args
+}
+
+func buildFilesJobEnv(p JobParams) []corev1.EnvVar {
+	// Split base64 content across environment variables; write content and upload or browser tokens appear only in Jobs that need them.
+	switch p.Op {
+	case OpWrite, OpPaperGlobalPatch:
+		if p.SourceURL != "" {
+			return []corev1.EnvVar{{Name: UploadTokenEnv, Value: p.UploadToken}}
+		}
+		parts := splitContent(p.Content)
+		env := make([]corev1.EnvVar, 0, len(parts)+1)
+		env = append(env, corev1.EnvVar{Name: ContentPartsEnv, Value: strconv.Itoa(len(parts))})
+		for i, part := range parts {
+			env = append(env, corev1.EnvVar{Name: contentPartEnv(i), Value: part})
+		}
+		return env
+	case OpUpload:
+		return []corev1.EnvVar{{Name: UploadTokenEnv, Value: p.UploadToken}}
+	default:
+		return nil
+	}
+}
+
+func buildFilesContainer(p JobParams, limits corev1.ResourceList, readOnlyWorld bool) corev1.Container {
 	container := corev1.Container{
 		Name:    containerName,
 		Image:   p.Image,
 		Command: []string{felisBinaryPath, "files"},
-		Args:    args,
+		Args:    buildFilesJobArgs(p),
+		Env:     buildFilesJobEnv(p),
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: worldVolume, MountPath: p.WorldsRoot, ReadOnly: readOnlyWorld},
 		},
@@ -206,29 +216,55 @@ func FilesJob(p JobParams) (*batchv1.Job, error) {
 			},
 		},
 	}
-
-	// Split base64 content across environment variables; write content and upload or browser tokens appear only in Jobs that need them.
-	switch p.Op {
-	case OpWrite, OpPaperGlobalPatch:
-		if p.SourceURL != "" {
-			container.Env = []corev1.EnvVar{{Name: UploadTokenEnv, Value: p.UploadToken}}
-			break
-		}
-		parts := splitContent(p.Content)
-		container.Env = []corev1.EnvVar{{Name: ContentPartsEnv, Value: strconv.Itoa(len(parts))}}
-		for i, part := range parts {
-			container.Env = append(container.Env, corev1.EnvVar{Name: contentPartEnv(i), Value: part})
-		}
-	case OpUpload:
-		container.Env = []corev1.EnvVar{{Name: UploadTokenEnv, Value: p.UploadToken}}
-	}
 	if p.BrowserURL != "" {
 		container.Args = []string{"--browse-url", p.BrowserURL, "--worlds-root", p.WorldsRoot}
 		container.Env = []corev1.EnvVar{{Name: BrowserTokenEnv, Value: p.BrowserToken}}
-		container.Resources.Requests = corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("10m"), corev1.ResourceMemory: resource.MustParse("32Mi")}
+		container.Resources.Requests = corev1.ResourceList{
+			corev1.ResourceCPU:    resource.MustParse("10m"),
+			corev1.ResourceMemory: resource.MustParse("32Mi"),
+		}
 	}
+	return container
+}
 
-	job := &batchv1.Job{
+func FilesJob(p JobParams) (*batchv1.Job, error) {
+	if err := validateFilesJobParams(&p); err != nil {
+		return nil, err
+	}
+	limits, err := resourceLimits(p.CPULimit, p.MemLimit)
+	if err != nil {
+		return nil, err
+	}
+	deadline := int64(p.Deadline / time.Second)
+	if deadline <= 0 {
+		deadline = int64(defaultDeadline / time.Second)
+	}
+	ttl := int32(p.TTLAfterFinished / time.Second)
+	if ttl <= 0 {
+		ttl = int32(defaultTTL / time.Second)
+	}
+	// Mount read operations read-only so the kernel enforces their inability to alter the world.
+	readOnlyWorld := !mutates(p.Op)
+	volume := corev1.Volume{
+		Name: worldVolume,
+		VolumeSource: corev1.VolumeSource{
+			PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
+				ClaimName: p.WorldPVC,
+				ReadOnly:  readOnlyWorld,
+			},
+		},
+	}
+	podSpec := corev1.PodSpec{
+		RestartPolicy:                corev1.RestartPolicyNever,
+		ActiveDeadlineSeconds:        int64Ptr(deadline),
+		NodeSelector:                 jobNodeSelector(p.NodeName),
+		ServiceAccountName:           p.ServiceAccount,
+		AutomountServiceAccountToken: boolPtr(false),
+		SecurityContext:              filesPodSecurityContext(p),
+		Containers:                   []corev1.Container{buildFilesContainer(p, limits, readOnlyWorld)},
+		Volumes:                      []corev1.Volume{volume},
+	}
+	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:        FilesJobName(p.Server, p.OpID),
 			Namespace:   p.Namespace,
@@ -242,28 +278,10 @@ func FilesJob(p JobParams) (*batchv1.Job, error) {
 			TTLSecondsAfterFinished: int32Ptr(ttl),
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{Labels: filesLabels(p)},
-				Spec: corev1.PodSpec{
-					RestartPolicy:                corev1.RestartPolicyNever,
-					ActiveDeadlineSeconds:        int64Ptr(deadline),
-					NodeSelector:                 jobNodeSelector(p.NodeName),
-					ServiceAccountName:           p.ServiceAccount,
-					AutomountServiceAccountToken: boolPtr(false),
-					SecurityContext:              filesPodSecurityContext(p),
-					Containers:                   []corev1.Container{container},
-					Volumes: []corev1.Volume{{
-						Name: worldVolume,
-						VolumeSource: corev1.VolumeSource{
-							PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
-								ClaimName: p.WorldPVC,
-								ReadOnly:  readOnlyWorld,
-							},
-						},
-					}},
-				},
+				Spec:       podSpec,
 			},
 		},
-	}
-	return job, nil
+	}, nil
 }
 
 func FilesResourceQuota(namespace string) *corev1.ResourceQuota {

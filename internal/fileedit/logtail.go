@@ -61,6 +61,73 @@ func logTailIdentity(info fs.FileInfo) (logTailCursor, bool) {
 	return logTailCursor{Version: 1, Device: uint64(stat.Dev), Inode: uint64(stat.Ino), Size: info.Size(), Modified: info.ModTime().UnixNano(), Before: info.Size()}, true
 }
 
+func openVerifiedLogFile(r *os.Root, guard Guard, encoded string, empty, changed Result) (*os.File, logTailCursor, Result, bool) {
+	if res := noLinks(r, logTailPath); res.Code != "" {
+		if res.Code == CodeNotFound {
+			if encoded != "" {
+				return nil, logTailCursor{}, changed, false
+			}
+			return nil, logTailCursor{}, empty, false
+		}
+		return nil, logTailCursor{}, res, false
+	}
+	info, err := r.Lstat(logTailPath)
+	if err != nil {
+		return nil, logTailCursor{}, changed, false
+	}
+	if !info.Mode().IsRegular() {
+		return nil, logTailCursor{}, Result{Code: CodeBadPath, Error: "the log must be a regular file"}, false
+	}
+	f, err := r.OpenFile(logTailPath, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, logTailCursor{}, changed, false
+		}
+		return nil, logTailCursor{}, failure(err, logTailPath), false
+	}
+	current, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, logTailCursor{}, failure(err, logTailPath), false
+	}
+	if !current.Mode().IsRegular() || !os.SameFile(info, current) || noLinks(r, logTailPath).Code != "" {
+		f.Close()
+		return nil, logTailCursor{}, changed, false
+	}
+	withhold, redact := guard.Rule(current)
+	currentWithhold, currentRedact := NewGuard(r).Rule(current)
+	if withhold || redact || currentWithhold || currentRedact {
+		f.Close()
+		return nil, logTailCursor{}, Result{Code: CodeBadPath, Error: "protected configuration cannot be read as a log"}, false
+	}
+	snapshot, ok := logTailIdentity(current)
+	if !ok {
+		f.Close()
+		return nil, logTailCursor{}, Result{Code: CodeBadPath, Error: "the log file identity is unavailable"}, false
+	}
+	return f, snapshot, Result{}, true
+}
+
+func verifyLogTailUnchanged(r *os.Root, f *os.File, snapshot logTailCursor, changed Result) Result {
+	after, err := f.Stat()
+	if err != nil {
+		return failure(err, logTailPath)
+	}
+	identity, ok := logTailIdentity(after)
+	if !ok || identity != snapshot {
+		return changed
+	}
+	landed, err := r.Lstat(logTailPath)
+	if err != nil || !landed.Mode().IsRegular() || !os.SameFile(after, landed) || noLinks(r, logTailPath).Code != "" {
+		return changed
+	}
+	withhold, redact := NewGuard(r).Rule(after)
+	if withhold || redact {
+		return Result{Code: CodeBadPath, Error: "protected configuration cannot be read as a log"}
+	}
+	return Result{}
+}
+
 func logTail(r *os.Root, encoded string) Result {
 	cursor, err := parseLogTailCursor(encoded)
 	if err != nil {
@@ -69,49 +136,13 @@ func logTail(r *os.Root, encoded string) Result {
 	result := Result{LogTail: &LogTailPage{Content: []byte{}, ContentSHA256: digest(nil)}}
 	changed := Result{Code: CodeConflict, Error: "the log file changed; reload its latest page"}
 	guard := NewGuard(r)
-	if res := noLinks(r, logTailPath); res.Code != "" {
-		if res.Code == CodeNotFound {
-			if encoded != "" {
-				return changed
-			}
-			return result
-		}
-		return res
-	}
-	info, err := r.Lstat(logTailPath)
-	if err != nil {
-		return changed
-	}
-	if !info.Mode().IsRegular() {
-		return Result{Code: CodeBadPath, Error: "the log must be a regular file"}
-	}
-	f, err := r.OpenFile(logTailPath, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return changed
-		}
-		return failure(err, logTailPath)
+
+	f, snapshot, early, ok := openVerifiedLogFile(r, guard, encoded, result, changed)
+	if !ok {
+		return early
 	}
 	defer f.Close()
-	current, err := f.Stat()
-	if err != nil {
-		return failure(err, logTailPath)
-	}
-	if !current.Mode().IsRegular() || !os.SameFile(info, current) {
-		return changed
-	}
-	if res := noLinks(r, logTailPath); res.Code != "" {
-		return changed
-	}
-	withhold, redact := guard.Rule(current)
-	currentWithhold, currentRedact := NewGuard(r).Rule(current)
-	if withhold || redact || currentWithhold || currentRedact {
-		return Result{Code: CodeBadPath, Error: "protected configuration cannot be read as a log"}
-	}
-	snapshot, ok := logTailIdentity(current)
-	if !ok {
-		return Result{Code: CodeBadPath, Error: "the log file identity is unavailable"}
-	}
+
 	before := snapshot.Before
 	if encoded != "" {
 		expected := snapshot
@@ -128,24 +159,8 @@ func logTail(r *os.Root, encoded string) Result {
 	if err != nil {
 		return failure(err, logTailPath)
 	}
-	after, err := f.Stat()
-	if err != nil {
-		return failure(err, logTailPath)
-	}
-	identity, ok := logTailIdentity(after)
-	if !ok || identity != snapshot {
-		return changed
-	}
-	landed, err := r.Lstat(logTailPath)
-	if err != nil || !landed.Mode().IsRegular() || !os.SameFile(after, landed) {
-		return changed
-	}
-	if res := noLinks(r, logTailPath); res.Code != "" {
-		return changed
-	}
-	withhold, redact = NewGuard(r).Rule(after)
-	if withhold || redact {
-		return Result{Code: CodeBadPath, Error: "protected configuration cannot be read as a log"}
+	if res := verifyLogTailUnchanged(r, f, snapshot, changed); res.Code != "" {
+		return res
 	}
 	page := result.LogTail
 	page.Content, page.ContentSHA256 = content, digest(content)

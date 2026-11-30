@@ -162,106 +162,150 @@ func sortVersionsDesc(vs []Version) {
 	})
 }
 
+func (r *Resolver) paperBuilds(ctx context.Context, mc string) ([]Build, error) {
+	var builds []struct {
+		ID      int    `json:"id"`
+		Channel string `json:"channel"`
+	}
+	if err := r.getJSON(ctx, fmt.Sprintf("%s/v3/projects/paper/versions/%s/builds", r.url(r.Fill, FillURL), url.PathEscape(mc)), &builds); err != nil {
+		return nil, err
+	}
+	sort.Slice(builds, func(i, j int) bool { return builds[i].ID > builds[j].ID })
+	out := make([]Build, 0, len(builds))
+	for _, b := range builds {
+		out = append(out, Build{ID: strconv.Itoa(b.ID), Stable: b.Channel == "STABLE"})
+	}
+	return out, nil
+}
+
+func (r *Resolver) purpurBuilds(ctx context.Context, mc string) ([]Build, error) {
+	var v struct {
+		Builds struct {
+			Latest string   `json:"latest"`
+			All    []string `json:"all"`
+		} `json:"builds"`
+	}
+	if err := r.getJSON(ctx, fmt.Sprintf("%s/v2/purpur/%s", r.url(r.Purpur, PurpurURL), url.PathEscape(mc)), &v); err != nil {
+		return nil, err
+	}
+	out := make([]Build, 0, len(v.Builds.All))
+	for i := len(v.Builds.All) - 1; i >= 0; i-- {
+		out = append(out, Build{ID: v.Builds.All[i], Stable: true})
+	}
+	return out, nil
+}
+
+func (r *Resolver) fabricBuilds(ctx context.Context, mc string) ([]Build, error) {
+	var loaders []struct {
+		Loader struct {
+			Version string `json:"version"`
+			Stable  bool   `json:"stable"`
+		} `json:"loader"`
+	}
+	if err := r.getJSON(ctx, fmt.Sprintf("%s/v2/versions/loader/%s", r.url(r.FabricMeta, FabricMetaURL), url.PathEscape(mc)), &loaders); err != nil {
+		return nil, err
+	}
+	out := make([]Build, 0, len(loaders))
+	for _, l := range loaders {
+		out = append(out, Build{ID: l.Loader.Version, Stable: l.Loader.Stable})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return semverLess(out[j].ID, out[i].ID) })
+	return out, nil
+}
+
+func (r *Resolver) quiltBuilds(ctx context.Context, mc string) ([]Build, error) {
+	var loaders []struct {
+		Loader struct {
+			Version string `json:"version"`
+		} `json:"loader"`
+	}
+	if err := r.getJSON(ctx, fmt.Sprintf("%s/v3/versions/loader/%s", r.url(r.QuiltMeta, QuiltMetaURL), url.PathEscape(mc)), &loaders); err != nil {
+		return nil, err
+	}
+	out := make([]Build, 0, len(loaders))
+	for _, l := range loaders {
+		out = append(out, Build{ID: l.Loader.Version, Stable: !prereleaseTag(l.Loader.Version)})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return semverLess(out[j].ID, out[i].ID) })
+	return out, nil
+}
+
+func (r *Resolver) forgeBuilds(ctx context.Context, mc string) ([]Build, bool, error) {
+	index, err := r.forgeIndex(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	promos, err := r.forgePromotions(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	ids := index[mc]
+	out := make([]Build, 0, len(ids))
+	for i := len(ids) - 1; i >= 0; i-- {
+		if b, ok := strings.CutPrefix(ids[i], mc+"-"); ok {
+			out = append(out, Build{ID: b, Stable: true})
+		}
+	}
+	pick := promos[mc+"-recommended"]
+	if pick == "" {
+		pick = promos[mc+"-latest"]
+	}
+	if pick != "" {
+		for i := range out {
+			if out[i].ID == pick {
+				out[i].Recommended = true
+				return out, true, nil
+			}
+		}
+	}
+	return out, false, nil
+}
+
+func (r *Resolver) neoForgeBuilds(ctx context.Context, mc string) ([]Build, error) {
+	builds, err := r.neoForgeVersions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []Build
+	for _, b := range builds {
+		if m, ok := neoForgeMinecraft(b); ok && m == mc {
+			out = append(out, Build{ID: b, Stable: neoForgeStable(b)})
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return semverLess(out[j].ID, out[i].ID) })
+	return out, nil
+}
+
 func (r *Resolver) Builds(ctx context.Context, t Type, mc string) ([]Build, error) {
 	if !versionPattern(mc) {
 		return nil, fmt.Errorf("%w: invalid minecraft version %q", ErrInvalid, mc)
 	}
-	var out []Build
+	var (
+		out         []Build
+		recommended bool
+		err         error
+	)
 	switch t {
 	case Paper:
-		var builds []struct {
-			ID      int    `json:"id"`
-			Channel string `json:"channel"`
-		}
-		if err := r.getJSON(ctx, fmt.Sprintf("%s/v3/projects/paper/versions/%s/builds", r.url(r.Fill, FillURL), url.PathEscape(mc)), &builds); err != nil {
-			return nil, err
-		}
-		sort.Slice(builds, func(i, j int) bool { return builds[i].ID > builds[j].ID })
-		for _, b := range builds {
-			out = append(out, Build{ID: strconv.Itoa(b.ID), Stable: b.Channel == "STABLE"})
-		}
+		out, err = r.paperBuilds(ctx, mc)
 	case Purpur:
-		var v struct {
-			Builds struct {
-				Latest string   `json:"latest"`
-				All    []string `json:"all"`
-			} `json:"builds"`
-		}
-		if err := r.getJSON(ctx, fmt.Sprintf("%s/v2/purpur/%s", r.url(r.Purpur, PurpurURL), url.PathEscape(mc)), &v); err != nil {
-			return nil, err
-		}
-		for i := len(v.Builds.All) - 1; i >= 0; i-- {
-			out = append(out, Build{ID: v.Builds.All[i], Stable: true})
-		}
+		out, err = r.purpurBuilds(ctx, mc)
 	case Fabric:
-		var loaders []struct {
-			Loader struct {
-				Version string `json:"version"`
-				Stable  bool   `json:"stable"`
-			} `json:"loader"`
-		}
-		if err := r.getJSON(ctx, fmt.Sprintf("%s/v2/versions/loader/%s", r.url(r.FabricMeta, FabricMetaURL), url.PathEscape(mc)), &loaders); err != nil {
-			return nil, err
-		}
-		for _, l := range loaders {
-			out = append(out, Build{ID: l.Loader.Version, Stable: l.Loader.Stable})
-		}
-		sort.SliceStable(out, func(i, j int) bool { return semverLess(out[j].ID, out[i].ID) })
+		out, err = r.fabricBuilds(ctx, mc)
 	case Quilt:
-		var loaders []struct {
-			Loader struct {
-				Version string `json:"version"`
-			} `json:"loader"`
-		}
-		if err := r.getJSON(ctx, fmt.Sprintf("%s/v3/versions/loader/%s", r.url(r.QuiltMeta, QuiltMetaURL), url.PathEscape(mc)), &loaders); err != nil {
-			return nil, err
-		}
-		for _, l := range loaders {
-			out = append(out, Build{ID: l.Loader.Version, Stable: !prereleaseTag(l.Loader.Version)})
-		}
-		sort.SliceStable(out, func(i, j int) bool { return semverLess(out[j].ID, out[i].ID) })
+		out, err = r.quiltBuilds(ctx, mc)
 	case Forge:
-		index, err := r.forgeIndex(ctx)
-		if err != nil {
-			return nil, err
-		}
-		promos, err := r.forgePromotions(ctx)
-		if err != nil {
-			return nil, err
-		}
-		ids := index[mc]
-		for i := len(ids) - 1; i >= 0; i-- {
-			b, ok := strings.CutPrefix(ids[i], mc+"-")
-			if !ok {
-				continue
-			}
-			out = append(out, Build{ID: b, Stable: true})
-		}
-		pick := promos[mc+"-recommended"]
-		if pick == "" {
-			pick = promos[mc+"-latest"]
-		}
-		if pick != "" {
-			for i := range out {
-				if out[i].ID == pick {
-					out[i].Recommended = true
-					return out, nil
-				}
-			}
-		}
+		out, recommended, err = r.forgeBuilds(ctx, mc)
 	case NeoForge:
-		builds, err := r.neoForgeVersions(ctx)
-		if err != nil {
-			return nil, err
-		}
-		for _, b := range builds {
-			if m, ok := neoForgeMinecraft(b); ok && m == mc {
-				out = append(out, Build{ID: b, Stable: neoForgeStable(b)})
-			}
-		}
-		sort.SliceStable(out, func(i, j int) bool { return semverLess(out[j].ID, out[i].ID) })
+		out, err = r.neoForgeBuilds(ctx, mc)
 	default:
 		return nil, fmt.Errorf("%w: %s has no builds", ErrInvalid, t)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if recommended {
+		return out, nil
 	}
 	if len(out) == 0 {
 		return nil, &NotFoundError{What: fmt.Sprintf("%s builds for Minecraft %s", t, mc)}

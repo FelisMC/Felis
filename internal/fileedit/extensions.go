@@ -36,75 +36,94 @@ type ExtensionList struct {
 	Truncated bool        `json:"truncated"`
 }
 
+func listExtensionFolder(r *os.Root, folder string) ([]fs.DirEntry, bool, Result) {
+	info, err := r.Lstat(folder)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, false, Result{}
+	}
+	if err != nil {
+		return nil, false, failure(err, folder)
+	}
+	if !info.IsDir() {
+		return nil, false, Result{}
+	}
+	dir, err := r.Open(folder)
+	if err != nil {
+		return nil, false, failure(err, folder)
+	}
+	defer dir.Close()
+	current, err := dir.Stat()
+	if err != nil || !os.SameFile(info, current) {
+		return nil, false, Result{Code: CodeConflict, Error: "the extensions folder changed while being listed"}
+	}
+	entries, err := dir.ReadDir(MaxEntries + 1)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, false, failure(err, folder)
+	}
+	truncated := len(entries) > MaxEntries
+	if truncated {
+		entries = entries[:MaxEntries]
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+	return entries, truncated, Result{}
+}
+
+func readExtensionEntry(r *os.Root, guard Guard, folder string, candidate fs.DirEntry) (Extension, bool) {
+	filename := candidate.Name()
+	lower := strings.ToLower(filename)
+	if InternalPath(filename) || (!strings.HasSuffix(lower, ".jar") && !strings.HasSuffix(lower, ".jar.disabled")) {
+		return Extension{}, false
+	}
+	info, err := candidate.Info()
+	if err != nil || !info.Mode().IsRegular() {
+		return Extension{}, false
+	}
+	withheld, redact := guard.Rule(info)
+	currentWithheld, currentRedact := NewGuard(r).Rule(info)
+	if withheld || redact || currentWithheld || currentRedact {
+		return Extension{}, false
+	}
+	entry := Extension{
+		Path: path.Join(folder, filename), Filename: filename, Size: info.Size(),
+		Enabled: !strings.HasSuffix(lower, ".disabled"), Kind: "plugin",
+		MetadataStatus: "unavailable", Metadata: []ExtensionMetadata{},
+	}
+	if folder == "mods" {
+		entry.Kind = "mod"
+	}
+	if f, err := r.Open(entry.Path); err == nil {
+		if current, statErr := f.Stat(); statErr == nil && os.SameFile(info, current) {
+			if metadata, readErr := software.ReadJarMetadata(f, current.Size()); readErr == nil && len(metadata) > 0 {
+				entry.Metadata, entry.MetadataStatus = metadata, "ok"
+			}
+		}
+		f.Close()
+	}
+	entry.ConfigPath = extensionConfigPath(r, entry)
+	return entry, true
+}
+
 func extensions(r *os.Root) Result {
 	result := Result{Extensions: []Extension{}}
 	bytes := 128
 	guard := NewGuard(r)
 	for _, folder := range []string{"plugins", "mods"} {
-		info, err := r.Lstat(folder)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
+		entries, truncated, res := listExtensionFolder(r, folder)
+		if res.Code != "" {
+			return res
 		}
-		if err != nil {
-			return failure(err, folder)
-		}
-		if !info.IsDir() {
-			continue
-		}
-		dir, err := r.Open(folder)
-		if err != nil {
-			return failure(err, folder)
-		}
-		current, err := dir.Stat()
-		if err != nil || !os.SameFile(info, current) {
-			dir.Close()
-			return Result{Code: CodeConflict, Error: "the extensions folder changed while being listed"}
-		}
-		entries, err := dir.ReadDir(MaxEntries + 1)
-		dir.Close()
-		if err != nil && !errors.Is(err, io.EOF) {
-			return failure(err, folder)
-		}
-		if len(entries) > MaxEntries {
-			entries = entries[:MaxEntries]
+		if truncated {
 			result.Truncated = true
 		}
-		sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 		for _, candidate := range entries {
-			filename := candidate.Name()
-			lower := strings.ToLower(filename)
-			if InternalPath(filename) || !strings.HasSuffix(lower, ".jar") && !strings.HasSuffix(lower, ".jar.disabled") {
-				continue
-			}
-			info, err := candidate.Info()
-			if err != nil || !info.Mode().IsRegular() {
-				continue
-			}
-			withheld, redact := guard.Rule(info)
-			currentWithheld, currentRedact := NewGuard(r).Rule(info)
-			if withheld || redact || currentWithheld || currentRedact {
+			entry, ok := readExtensionEntry(r, guard, folder, candidate)
+			if !ok {
 				continue
 			}
 			if len(result.Extensions) == MaxExtensions {
 				result.Truncated = true
 				return result
 			}
-			entry := Extension{Path: path.Join(folder, filename), Filename: filename, Size: info.Size(), Enabled: !strings.HasSuffix(lower, ".disabled"), Kind: "plugin", MetadataStatus: "unavailable", Metadata: []ExtensionMetadata{}}
-			if folder == "mods" {
-				entry.Kind = "mod"
-			}
-			f, err := r.Open(entry.Path)
-			if err == nil {
-				current, statErr := f.Stat()
-				if statErr == nil && os.SameFile(info, current) {
-					metadata, readErr := software.ReadJarMetadata(f, current.Size())
-					if readErr == nil && len(metadata) > 0 {
-						entry.Metadata, entry.MetadataStatus = metadata, "ok"
-					}
-				}
-				f.Close()
-			}
-			entry.ConfigPath = extensionConfigPath(r, entry)
 			encoded, _ := json.Marshal(entry)
 			if bytes+len(encoded)+1 > MaxExtensionsResponseBytes {
 				result.Truncated = true

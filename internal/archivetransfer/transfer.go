@@ -121,80 +121,80 @@ type Server struct {
 	freeBytes func() (int64, error)
 }
 
-func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path == "/healthz" && r.Method == http.MethodGet {
-		w.WriteHeader(http.StatusNoContent)
+func (s *Server) bearerAuthorized(r *http.Request) bool {
+	return len(s.Key) >= 32 && hmac.Equal([]byte(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")), []byte(s.Key))
+}
+
+func (s *Server) handleDeleteArchive(w http.ResponseWriter, r *http.Request) {
+	if !s.bearerAuthorized(r) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if r.URL.Path == "/archives" && r.Method == http.MethodDelete {
-		if len(s.Key) < 32 || !hmac.Equal([]byte(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")), []byte(s.Key)) {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		var q struct {
-			Ref string `json:"ref"`
-		}
-		if json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&q) != nil || filepath.Dir(q.Ref) != filepath.Clean(s.Root) {
-			http.Error(w, "bad ref", 400)
-			return
-		}
-		if err := os.Remove(q.Ref); err != nil && !errors.Is(err, os.ErrNotExist) {
-			http.Error(w, "archive delete failed", 500)
-			return
-		}
-		if err := syncDir(s.Root); err != nil {
-			http.Error(w, "archive delete commit failed", 500)
-			return
-		}
-		w.WriteHeader(204)
+	var q struct {
+		Ref string `json:"ref"`
+	}
+	if json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&q) != nil || filepath.Dir(q.Ref) != filepath.Clean(s.Root) {
+		http.Error(w, "bad ref", 400)
 		return
 	}
-	if r.URL.Path == "/inspect" && r.Method == http.MethodPost {
-		if len(s.Key) < 32 || !hmac.Equal([]byte(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")), []byte(s.Key)) {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		var q struct {
-			Ref string `json:"ref"`
-		}
-		if json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&q) != nil || filepath.Dir(q.Ref) != filepath.Clean(s.Root) {
-			http.Error(w, "bad archive ref", 400)
-			return
-		}
-		local := &backup.TarLocal{BackupRoot: s.Root}
-		sum, err := local.Verify(r.Context(), backup.ArchiveRef(q.Ref), "")
-		if err != nil {
-			http.Error(w, "archive is absent or corrupt", http.StatusUnprocessableEntity)
-			return
-		}
-		st, err := os.Stat(q.Ref)
-		if err != nil {
-			http.Error(w, "archive absent", 404)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(Receipt{Ref: q.Ref, SHA256: sum, Size: st.Size()})
+	if err := os.Remove(q.Ref); err != nil && !errors.Is(err, os.ErrNotExist) {
+		http.Error(w, "archive delete failed", 500)
 		return
 	}
-	if strings.HasPrefix(r.URL.Path, "/receipts/") && r.Method == http.MethodGet {
-		if len(s.Key) < 32 || !hmac.Equal([]byte(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")), []byte(s.Key)) {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		id := strings.TrimPrefix(r.URL.Path, "/receipts/")
-		if !idRE.MatchString(id) {
-			http.NotFound(w, r)
-			return
-		}
-		rec, err := s.receipt(r.Context(), id)
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(rec)
+	if err := syncDir(s.Root); err != nil {
+		http.Error(w, "archive delete commit failed", 500)
 		return
 	}
+	w.WriteHeader(204)
+}
+
+func (s *Server) handleInspectArchive(w http.ResponseWriter, r *http.Request) {
+	if !s.bearerAuthorized(r) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	var q struct {
+		Ref string `json:"ref"`
+	}
+	if json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&q) != nil || filepath.Dir(q.Ref) != filepath.Clean(s.Root) {
+		http.Error(w, "bad archive ref", 400)
+		return
+	}
+	local := &backup.TarLocal{BackupRoot: s.Root}
+	sum, err := local.Verify(r.Context(), backup.ArchiveRef(q.Ref), "")
+	if err != nil {
+		http.Error(w, "archive is absent or corrupt", http.StatusUnprocessableEntity)
+		return
+	}
+	st, err := os.Stat(q.Ref)
+	if err != nil {
+		http.Error(w, "archive absent", 404)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(Receipt{Ref: q.Ref, SHA256: sum, Size: st.Size()})
+}
+
+func (s *Server) handleGetReceipt(w http.ResponseWriter, r *http.Request) {
+	if !s.bearerAuthorized(r) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	id := strings.TrimPrefix(r.URL.Path, "/receipts/")
+	if !idRE.MatchString(id) {
+		http.NotFound(w, r)
+		return
+	}
+	rec, err := s.receipt(r.Context(), id)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(rec)
+}
+
+func (s *Server) handleTransfer(w http.ResponseWriter, r *http.Request) {
 	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	payload, signature, ok := strings.Cut(token, ".")
 	mac := hmac.New(sha256.New, []byte(s.Key))
@@ -234,6 +234,21 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	switch {
+	case r.URL.Path == "/healthz" && r.Method == http.MethodGet:
+		w.WriteHeader(http.StatusNoContent)
+	case r.URL.Path == "/archives" && r.Method == http.MethodDelete:
+		s.handleDeleteArchive(w, r)
+	case r.URL.Path == "/inspect" && r.Method == http.MethodPost:
+		s.handleInspectArchive(w, r)
+	case strings.HasPrefix(r.URL.Path, "/receipts/") && r.Method == http.MethodGet:
+		s.handleGetReceipt(w, r)
+	default:
+		s.handleTransfer(w, r)
+	}
 }
 
 func syncDir(path string) error {
