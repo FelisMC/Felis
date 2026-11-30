@@ -458,3 +458,95 @@ func TestTarLocalSweep(t *testing.T) {
 		t.Errorf("Sweep of a missing root: %v", err)
 	}
 }
+
+func TestTarLocalRestoreReplacesPreexistingSymlinks(t *testing.T) {
+	src, dst, backupRoot, outside := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	writeTree(t, src, map[string]string{
+		"level.dat":        "restored-seed",
+		"region/r.0.0.mca": "restored-chunk",
+	})
+	if err := os.Chmod(filepath.Join(src, "level.dat"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	outsideFile := filepath.Join(outside, "secret.txt")
+	if err := os.WriteFile(outsideFile, []byte("untouched"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outsideDir := filepath.Join(outside, "dir")
+	if err := os.MkdirAll(outsideDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideFile, filepath.Join(dst, "level.dat")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideDir, filepath.Join(dst, "region")); err != nil {
+		t.Fatal(err)
+	}
+
+	archiver := &backup.TarLocal{
+		BackupRoot: backupRoot,
+		Resolve:    backup.StaticResolver(map[string]string{"src": src, "dst": dst}),
+	}
+	ctx := context.Background()
+	a, err := archiver.Archive(ctx, "survival", "src")
+	if err != nil {
+		t.Fatalf("Archive: %v", err)
+	}
+	if err := archiver.Restore(ctx, a.Ref, "dst"); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+
+	gotOutside, err := os.ReadFile(outsideFile)
+	if err != nil || string(gotOutside) != "untouched" {
+		t.Fatalf("outside file modified through symlink: %q, %v", gotOutside, err)
+	}
+	info, err := os.Lstat(outsideFile)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("outside file mode changed: %v, %v", info.Mode(), err)
+	}
+	if ents, err := os.ReadDir(outsideDir); err != nil || len(ents) != 0 {
+		t.Fatalf("outside dir written through symlink: %v, %v", ents, err)
+	}
+
+	lstatFile, err := os.Lstat(filepath.Join(dst, "level.dat"))
+	if err != nil || !lstatFile.Mode().IsRegular() {
+		t.Fatalf("dst/level.dat not replaced with regular file: %v, %v", lstatFile, err)
+	}
+	gotRestored, err := os.ReadFile(filepath.Join(dst, "region", "r.0.0.mca"))
+	if err != nil || string(gotRestored) != "restored-chunk" {
+		t.Fatalf("restored chunk = %q, %v", gotRestored, err)
+	}
+}
+
+func TestTarLocalRestoreRejectsOversizedDecompression(t *testing.T) {
+	src, dst, backupRoot := t.TempDir(), t.TempDir(), t.TempDir()
+	writeTree(t, src, map[string]string{"region/big.mca": string(make([]byte, 4096))})
+	writeTree(t, dst, map[string]string{"level.dat": "live"})
+
+	archiver := &backup.TarLocal{
+		BackupRoot: backupRoot,
+		Resolve:    backup.StaticResolver(map[string]string{"src": src, "dst": dst}),
+	}
+	ctx := context.Background()
+	a, err := archiver.Archive(ctx, "survival", "src")
+	if err != nil {
+		t.Fatalf("Archive: %v", err)
+	}
+
+	limited := &backup.TarLocal{
+		BackupRoot:      backupRoot,
+		Resolve:         archiver.Resolve,
+		MaxRestoreBytes: 1024,
+	}
+	if _, err := limited.Verify(ctx, a.Ref, a.SHA256); !errors.Is(err, backup.ErrCorrupt) {
+		t.Fatalf("Verify = %v, want ErrCorrupt", err)
+	}
+	if err := limited.Restore(ctx, a.Ref, "dst"); !errors.Is(err, backup.ErrCorrupt) {
+		t.Fatalf("Restore = %v, want ErrCorrupt", err)
+	}
+	got, err := os.ReadFile(filepath.Join(dst, "level.dat"))
+	if err != nil || string(got) != "live" {
+		t.Fatalf("target modified after rejected restore: %q, %v", got, err)
+	}
+}

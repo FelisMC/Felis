@@ -20,10 +20,20 @@ import (
 	"time"
 )
 
+const defaultMaxRestoreBytes int64 = 128 << 30 // 128 GiB
+
 type TarLocal struct {
-	BackupRoot string
-	Resolve    PVCResolver
-	Now        func() time.Time
+	BackupRoot      string
+	Resolve         PVCResolver
+	Now             func() time.Time
+	MaxRestoreBytes int64
+}
+
+func (t *TarLocal) maxRestoreBytes() int64 {
+	if t.MaxRestoreBytes > 0 {
+		return t.MaxRestoreBytes
+	}
+	return defaultMaxRestoreBytes
 }
 
 func (t *TarLocal) now() time.Time {
@@ -73,7 +83,7 @@ func (t *TarLocal) Archive(ctx context.Context, server, pvc string) (Archived, e
 	}
 	sum := hex.EncodeToString(h.Sum(nil))
 
-	entries, _, err := verifyArchive(ctx, tmp, sum)
+	entries, _, err := verifyArchive(ctx, tmp, sum, t.maxRestoreBytes())
 	if err == nil && entries != st.entries {
 		err = fmt.Errorf("%w: %s: %d entries read back, %d written", ErrCorrupt, tmp, entries, st.entries)
 	}
@@ -97,12 +107,15 @@ func (t *TarLocal) Archive(ctx context.Context, server, pvc string) (Archived, e
 }
 
 func (t *TarLocal) Verify(ctx context.Context, ref ArchiveRef, want string) (string, error) {
-	_, sum, err := verifyArchive(ctx, string(ref), want)
+	_, sum, err := verifyArchive(ctx, string(ref), want, t.maxRestoreBytes())
 	return sum, err
 }
 
 // verifyArchive reads through gzip EOF and validates tar entries and optional digest; open or cancellation errors remain distinct from corruption.
-func verifyArchive(ctx context.Context, p, want string) (int, string, error) {
+func verifyArchive(ctx context.Context, p, want string, maxBytes int64) (int, string, error) {
+	if maxBytes <= 0 {
+		maxBytes = defaultMaxRestoreBytes
+	}
 	f, err := os.Open(p)
 	if errors.Is(err, fs.ErrNotExist) {
 		return 0, "", fmt.Errorf("%w: %s is missing", ErrCorrupt, p)
@@ -126,6 +139,7 @@ func verifyArchive(ctx context.Context, p, want string) (int, string, error) {
 	}
 	tr := tar.NewReader(gz)
 	entries := 0
+	remaining := maxBytes
 	for {
 		if ctx.Err() != nil {
 			return 0, "", ctx.Err()
@@ -137,14 +151,23 @@ func verifyArchive(ctx context.Context, p, want string) (int, string, error) {
 		if err != nil {
 			return corrupt(err)
 		}
-		if _, err := io.Copy(io.Discard, tr); err != nil {
+		n, err := io.Copy(io.Discard, io.LimitReader(tr, remaining+1))
+		if err != nil {
 			return corrupt(err)
 		}
+		if n > remaining {
+			return corrupt(fmt.Errorf("decompressed size exceeds limit (%d bytes)", maxBytes))
+		}
+		remaining -= n
 		entries++
 	}
 	// Read past the tar end marker to verify the gzip trailer CRC and length.
-	if _, err := io.Copy(io.Discard, gz); err != nil {
+	n, err := io.Copy(io.Discard, io.LimitReader(gz, remaining+1))
+	if err != nil {
 		return corrupt(err)
+	}
+	if n > remaining {
+		return corrupt(fmt.Errorf("decompressed size exceeds limit (%d bytes)", maxBytes))
 	}
 	if err := gz.Close(); err != nil {
 		return corrupt(err)
@@ -232,23 +255,30 @@ func (t *TarLocal) RestoreVerified(ctx context.Context, ref ArchiveRef, targetPV
 	if err := os.MkdirAll(dstDir, 0o750); err != nil {
 		return fmt.Errorf("backup: mkdir restore target: %w", err)
 	}
-	if _, _, err := verifyArchive(ctx, string(ref), wantSHA256); err != nil {
+	maxBytes := t.maxRestoreBytes()
+	if _, _, err := verifyArchive(ctx, string(ref), wantSHA256, maxBytes); err != nil {
 		return err
 	}
+	root, err := os.OpenRoot(dstDir)
+	if err != nil {
+		return fmt.Errorf("backup: open restore target: %w", err)
+	}
+	defer root.Close()
+
 	f, err := os.Open(string(ref))
 	if err != nil {
 		return fmt.Errorf("backup: open archive: %w", err)
 	}
 	defer f.Close()
 
-	keep, dirs, err := readTarGz(ctx, f, dstDir)
+	keep, dirs, err := readTarGz(ctx, f, root, maxBytes)
 	if err != nil {
 		return err
 	}
 	if err := pruneToManifest(dstDir, keep); err != nil {
 		return err
 	}
-	return restoreDirMeta(dirs)
+	return restoreDirMeta(root, dirs)
 }
 
 // pruneToManifest preserves the mount root, top-level lost+found and ancestors of every kept archive entry.
@@ -395,13 +425,106 @@ func writeTarGz(ctx context.Context, w io.Writer, srcDir string, filter Filter) 
 
 // Apply directory metadata only after all extraction and pruning writes finish.
 type dirMeta struct {
-	path  string
+	rel   string
 	mode  fs.FileMode
 	mtime time.Time
 }
 
+func cleanTarRel(name string) (string, error) {
+	norm := strings.TrimSuffix(strings.ReplaceAll(name, "\\", "/"), "/")
+	if norm == "" || norm == "." {
+		return ".", nil
+	}
+	cleaned := path.Clean(norm)
+	if cleaned == "." {
+		return ".", nil
+	}
+	if strings.HasPrefix(cleaned, "/") || !fs.ValidPath(cleaned) {
+		return "", fmt.Errorf("backup: archive entry escapes target: %q", name)
+	}
+	return cleaned, nil
+}
+
+// ensureRootDir creates rel and its parents inside root, replacing any pre-existing symlinks or non-directories along the path.
+func ensureRootDir(root *os.Root, rel string) error {
+	if rel == "" || rel == "." {
+		return nil
+	}
+	cur := ""
+	for _, seg := range strings.Split(rel, "/") {
+		if cur == "" {
+			cur = seg
+		} else {
+			cur = cur + "/" + seg
+		}
+		native := filepath.FromSlash(cur)
+		info, err := root.Lstat(native)
+		if err == nil {
+			if info.IsDir() {
+				continue
+			}
+			if err := root.Remove(native); err != nil {
+				return err
+			}
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if err := root.Mkdir(native, 0o750); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func extractTarReg(root *os.Root, rel string, hdr *tar.Header, tr *tar.Reader, remaining *int64, maxBytes int64) error {
+	if err := ensureRootDir(root, path.Dir(rel)); err != nil {
+		return err
+	}
+	native := filepath.FromSlash(rel)
+	if info, err := root.Lstat(native); err == nil && !info.Mode().IsRegular() {
+		if err := root.RemoveAll(native); err != nil {
+			return err
+		}
+	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+
+	out, err := root.OpenFile(native, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	n, err := io.Copy(out, io.LimitReader(tr, *remaining+1))
+	if err != nil {
+		out.Close()
+		return err
+	}
+	if n > *remaining {
+		out.Close()
+		_ = root.Remove(native)
+		return fmt.Errorf("backup: decompressed size exceeds limit (%d bytes)", maxBytes)
+	}
+	*remaining -= n
+	// Chmod on the open handle because umask filters creation permissions and truncation retains existing modes.
+	if err := out.Chmod(fs.FileMode(hdr.Mode).Perm()); err != nil {
+		out.Close()
+		return err
+	}
+	if err := out.Close(); err != nil {
+		return err
+	}
+	if recordedTime(hdr.ModTime) {
+		if err := root.Chtimes(native, hdr.ModTime, hdr.ModTime); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // readTarGz returns an incomplete keep-set on failure; never prune from it, and apply directory metadata only after extraction.
-func readTarGz(ctx context.Context, r io.Reader, dstDir string) (map[string]struct{}, []dirMeta, error) {
+func readTarGz(ctx context.Context, r io.Reader, root *os.Root, maxBytes int64) (map[string]struct{}, []dirMeta, error) {
+	if maxBytes <= 0 {
+		maxBytes = defaultMaxRestoreBytes
+	}
 	gz, err := gzip.NewReader(r)
 	if err != nil {
 		return nil, nil, fmt.Errorf("backup: open gzip: %w", err)
@@ -411,7 +534,7 @@ func readTarGz(ctx context.Context, r io.Reader, dstDir string) (map[string]stru
 
 	keep := make(map[string]struct{})
 	var dirs []dirMeta
-	cleanDst := filepath.Clean(dstDir)
+	remaining := maxBytes
 	for {
 		if ctx.Err() != nil {
 			return nil, nil, ctx.Err()
@@ -424,45 +547,28 @@ func readTarGz(ctx context.Context, r io.Reader, dstDir string) (map[string]stru
 			return nil, nil, fmt.Errorf("backup: read tar: %w", err)
 		}
 
-		target := filepath.Join(cleanDst, filepath.FromSlash(hdr.Name))
-		if target != cleanDst && !strings.HasPrefix(target, cleanDst+string(os.PathSeparator)) {
-			return nil, nil, fmt.Errorf("backup: archive entry escapes target: %q", hdr.Name)
+		rel, err := cleanTarRel(hdr.Name)
+		if err != nil {
+			return nil, nil, err
 		}
-
-		rememberKept(keep, hdr.Name)
+		rememberKept(keep, rel)
 
 		mode := fs.FileMode(hdr.Mode).Perm()
 		switch hdr.Typeflag {
 		case tar.TypeDir:
-			if err := os.MkdirAll(target, 0o750); err != nil {
+			if rel == "." {
+				continue
+			}
+			if err := ensureRootDir(root, rel); err != nil {
 				return nil, nil, err
 			}
-			if target != cleanDst {
-				dirs = append(dirs, dirMeta{path: target, mode: mode, mtime: hdr.ModTime})
-			}
+			dirs = append(dirs, dirMeta{rel: filepath.FromSlash(rel), mode: mode, mtime: hdr.ModTime})
 		case tar.TypeReg:
-			if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
-				return nil, nil, err
+			if rel == "." {
+				return nil, nil, fmt.Errorf("backup: archive regular entry targets root: %q", hdr.Name)
 			}
-			out, err := os.OpenFile(target, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
-			if err != nil {
+			if err := extractTarReg(root, rel, hdr, tr, &remaining, maxBytes); err != nil {
 				return nil, nil, err
-			}
-			if _, err := io.Copy(out, tr); err != nil {
-				out.Close()
-				return nil, nil, err
-			}
-			if err := out.Close(); err != nil {
-				return nil, nil, err
-			}
-			// Chmod explicitly because umask filters creation permissions and truncation retains existing file modes.
-			if err := os.Chmod(target, mode); err != nil {
-				return nil, nil, err
-			}
-			if recordedTime(hdr.ModTime) {
-				if err := os.Chtimes(target, hdr.ModTime, hdr.ModTime); err != nil {
-					return nil, nil, err
-				}
 			}
 		default:
 		}
@@ -470,15 +576,15 @@ func readTarGz(ctx context.Context, r io.Reader, dstDir string) (map[string]stru
 }
 
 // restoreDirMeta visits deepest directories first so parent timestamps survive child updates.
-func restoreDirMeta(dirs []dirMeta) error {
-	sort.SliceStable(dirs, func(i, j int) bool { return len(dirs[i].path) > len(dirs[j].path) })
+func restoreDirMeta(root *os.Root, dirs []dirMeta) error {
+	sort.SliceStable(dirs, func(i, j int) bool { return len(dirs[i].rel) > len(dirs[j].rel) })
 	for _, d := range dirs {
-		if err := os.Chmod(d.path, d.mode); err != nil {
-			return fmt.Errorf("backup: restore mode of %s: %w", d.path, err)
+		if err := root.Chmod(d.rel, d.mode); err != nil {
+			return fmt.Errorf("backup: restore mode of %s: %w", d.rel, err)
 		}
 		if recordedTime(d.mtime) {
-			if err := os.Chtimes(d.path, d.mtime, d.mtime); err != nil {
-				return fmt.Errorf("backup: restore time of %s: %w", d.path, err)
+			if err := root.Chtimes(d.rel, d.mtime, d.mtime); err != nil {
+				return fmt.Errorf("backup: restore time of %s: %w", d.rel, err)
 			}
 		}
 	}
