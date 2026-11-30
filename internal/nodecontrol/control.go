@@ -147,8 +147,9 @@ type Manager struct {
 	Quiet      func(time.Time) error
 	Ignore     func(key string, ignored bool) error
 	OffsiteKey func() (string, error)
-	// FreeMemory answers 404 when nil.
+	// FreeMemory and IO answer 404 when nil.
 	FreeMemory func(context.Context) ([]NodeMemory, error)
+	IO         func(context.Context) ([]NodeIO, error)
 }
 
 // NodeMemory is the memory a schedulable node can still promise a new pod: its allocatable memory less what the pods on it request.
@@ -157,6 +158,13 @@ type NodeMemory struct {
 	Bytes int64  `json:"bytes"`
 	// Capacity is the node's total memory; zero when a host service too old to report it answered.
 	Capacity int64 `json:"capacity,omitempty"`
+}
+
+// NodeIO is a node's block-device average IO latency and kernel IO stall pressure.
+type NodeIO struct {
+	Node        string   `json:"node"`
+	LatencyMs   *float64 `json:"latencyMs,omitempty"`
+	PressurePct *float64 `json:"pressurePct,omitempty"`
 }
 
 func Open(ctx context.Context, dir string, execute Executor) (*Manager, error) {
@@ -454,6 +462,21 @@ func (m *Manager) handleHostFreeMemory(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(v)
 }
 
+func (m *Manager) handleHostIO(w http.ResponseWriter, r *http.Request) {
+	if m.IO == nil {
+		http.Error(w, "no IO figures", 404)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	v, err := m.IO(ctx)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	json.NewEncoder(w).Encode(v)
+}
+
 func (m *Manager) handleHostOffsiteKey(w http.ResponseWriter, r *http.Request) {
 	if m.OffsiteKey == nil {
 		http.Error(w, "no off-site key", 404)
@@ -524,6 +547,7 @@ func (m *Manager) Handler() http.Handler {
 	mux.HandleFunc("GET /tasks/{id}/artifact", m.serveArtifact)
 	mux.HandleFunc("GET /host", m.handleHostOverview)
 	mux.HandleFunc("GET /host/free-memory", m.handleHostFreeMemory)
+	mux.HandleFunc("GET /host/io", m.handleHostIO)
 	mux.HandleFunc("GET /host/offsite-key", m.handleHostOffsiteKey)
 	mux.HandleFunc("POST /host/quiet", m.handleHostQuiet)
 	mux.HandleFunc("POST /host/ignore", m.handleHostIgnore)
@@ -642,6 +666,12 @@ func (c *Client) Host(ctx context.Context) (json.RawMessage, error) {
 func (c *Client) FreeMemory(ctx context.Context) ([]NodeMemory, error) {
 	var out []NodeMemory
 	err := c.call(ctx, "GET", "/host/free-memory", nil, &out)
+	return out, err
+}
+
+func (c *Client) IO(ctx context.Context) ([]NodeIO, error) {
+	var out []NodeIO
+	err := c.call(ctx, "GET", "/host/io", nil, &out)
 	return out, err
 }
 

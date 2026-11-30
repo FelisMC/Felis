@@ -143,6 +143,8 @@ func configureNodeControlManager(manager *nodecontrol.Manager, execute nodeExecu
 	manager.ArtifactDirs = []string{supportBundleDir}
 	manager.Host = execute.overview
 	manager.FreeMemory = execute.freeMemory
+	ioSampler := newHostIOSampler(execute.selfName)
+	manager.IO = ioSampler.sample
 	manager.OffsiteKey = offsiteKey
 	quiet, ignore := "/run/felis/watchdog-quiet-until", defaultIgnoreFile
 	if w, found, err := watchdogUnitFlags(filepath.Join(systemdUnitDir, "felis-watchdog.service")); err == nil && found {

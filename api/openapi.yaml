@@ -1379,6 +1379,8 @@ components:
         cpuMilli: { type: integer, format: int64, minimum: 0, description: Sum over the running servers that have metrics. }
         memoryBytes: { type: integer, format: int64, minimum: 0, description: Sum over the running servers that have metrics. }
         running: { type: integer, minimum: 0, description: Servers that are running and meant to run; those without metrics are counted too. }
+        ioLatencyMs: { type: number, minimum: 0, description: Average host block-device IO wait latency in milliseconds over the last sampling window; absent when unavailable. }
+        ioPressurePct: { type: number, minimum: 0, maximum: 100, description: Linux PSI io some avg10 percentage; absent when unavailable. }
 
     NodeUsage:
       type: object
@@ -1389,6 +1391,8 @@ components:
         cpuMilli: { type: integer, format: int64, minimum: 0 }
         memoryBytes: { type: integer, format: int64, minimum: 0 }
         running: { type: integer, minimum: 1 }
+        ioLatencyMs: { type: number, minimum: 0, description: Average block-device IO wait latency in milliseconds over the last sampling window; absent when unavailable. }
+        ioPressurePct: { type: number, minimum: 0, maximum: 100, description: Linux PSI io some avg10 percentage; absent when unavailable. }
 
     PlatformUsage:
       type: object

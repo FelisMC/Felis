@@ -1,4 +1,5 @@
 import { formatBytes } from "./format";
+import type { PlatformUsagePoint } from "./types";
 
 export function cpuUsage(milli: number | undefined, limit?: string): string {
   if (milli === undefined) return "—";
@@ -20,4 +21,26 @@ export function memoryUsage(bytes: number | undefined, limit?: string): string {
   if (bytes === undefined) return "—";
   const max = memoryLimit(limit);
   return max ? `${formatBytes(bytes)} / ${formatBytes(max)}` : formatBytes(bytes);
+}
+
+export type UsageTone = "default" | "warn" | "danger";
+
+export function ioLatencyTone(latencyMs?: number, pressurePct?: number): UsageTone {
+  if ((pressurePct != null && pressurePct >= 30) || (latencyMs != null && latencyMs >= 25)) return "danger";
+  if ((pressurePct != null && pressurePct >= 10) || (latencyMs != null && latencyMs >= 10)) return "warn";
+  return "default";
+}
+
+export function formatLatencyMs(ms: number): string {
+  return `${ms < 100 ? ms.toFixed(1) : Math.round(ms)} ms`;
+}
+
+export function formatPressurePct(pct: number): string {
+  return pct > 0 && pct < 1 ? `${pct.toFixed(1)}%` : `${Math.round(pct)}%`;
+}
+
+export function extractIoLatencySeries(
+  history: readonly PlatformUsagePoint[],
+): { at: string; value: number }[] {
+  return history.flatMap((p) => (p.ioLatencyMs == null ? [] : [{ at: p.at, value: p.ioLatencyMs }]));
 }

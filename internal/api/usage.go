@@ -28,17 +28,21 @@ type ServerUsage struct {
 
 // PlatformUsagePoint sums the running servers; Running counts them even when they have no metrics yet.
 type PlatformUsagePoint struct {
-	At          time.Time `json:"at"`
-	CPUMilli    int64     `json:"cpuMilli"`
-	MemoryBytes int64     `json:"memoryBytes"`
-	Running     int       `json:"running"`
+	At            time.Time `json:"at"`
+	CPUMilli      int64     `json:"cpuMilli"`
+	MemoryBytes   int64     `json:"memoryBytes"`
+	Running       int       `json:"running"`
+	IOLatencyMs   *float64  `json:"ioLatencyMs,omitempty"`
+	IOPressurePct *float64  `json:"ioPressurePct,omitempty"`
 }
 
 type NodeUsage struct {
-	Name        string `json:"name"`
-	CPUMilli    int64  `json:"cpuMilli"`
-	MemoryBytes int64  `json:"memoryBytes"`
-	Running     int    `json:"running"`
+	Name          string   `json:"name"`
+	CPUMilli      int64    `json:"cpuMilli"`
+	MemoryBytes   int64    `json:"memoryBytes"`
+	Running       int      `json:"running"`
+	IOLatencyMs   *float64 `json:"ioLatencyMs,omitempty"`
+	IOPressurePct *float64 `json:"ioPressurePct,omitempty"`
 }
 
 // PlatformUsage is GET /api/v1/fleet/usage; the handler fills LoginFailures24h and FreeMemory.
@@ -84,6 +88,7 @@ type usageSeries = ring[UsagePoint]
 
 type UsageSampler struct {
 	read     func(context.Context) (map[string]UsagePoint, error)
+	ReadIO   func(context.Context) ([]nodecontrol.NodeIO, error)
 	mu       sync.RWMutex
 	series   map[string]*usageSeries
 	current  map[string]UsagePoint
@@ -98,12 +103,16 @@ func NewUsageSampler(read func(context.Context) (map[string]UsagePoint, error)) 
 // Collect samples the metrics once; now stamps the platform point.
 func (u *UsageSampler) Collect(ctx context.Context, servers []ServerInfo, now time.Time) error {
 	metrics, err := u.read(ctx)
+	if err != nil {
+		u.mu.Lock()
+		u.current = make(map[string]UsagePoint)
+		u.mu.Unlock()
+		return err
+	}
+	ioSamples := readNodeIO(ctx, u.ReadIO)
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.current = make(map[string]UsagePoint)
-	if err != nil {
-		return err
-	}
 	exists := make(map[string]bool, len(servers))
 	for _, server := range servers {
 		exists[server.Name] = true
@@ -131,10 +140,57 @@ func (u *UsageSampler) Collect(ctx context.Context, servers []ServerInfo, now ti
 		}
 	}
 	platform, nodes := sumRunning(servers, metrics)
+	attachNodeIO(&platform, nodes, ioSamples)
 	platform.At = now.UTC()
 	u.platform.push(platform)
 	u.nodes = nodes
 	return nil
+}
+
+func readNodeIO(ctx context.Context, read func(context.Context) ([]nodecontrol.NodeIO, error)) []nodecontrol.NodeIO {
+	if read == nil {
+		return nil
+	}
+	samples, err := read(ctx)
+	if err != nil {
+		return nil
+	}
+	return samples
+}
+
+func copyFloatPtr(v *float64) *float64 {
+	if v == nil {
+		return nil
+	}
+	c := *v
+	return &c
+}
+
+func maxFloatPtr(cur, next *float64) *float64 {
+	if next == nil {
+		return cur
+	}
+	if cur == nil || *next > *cur {
+		return copyFloatPtr(next)
+	}
+	return cur
+}
+
+func attachNodeIO(total *PlatformUsagePoint, nodes []NodeUsage, ioSamples []nodecontrol.NodeIO) {
+	byNode := make(map[string]nodecontrol.NodeIO, len(ioSamples))
+	for _, sample := range ioSamples {
+		total.IOLatencyMs = maxFloatPtr(total.IOLatencyMs, sample.LatencyMs)
+		total.IOPressurePct = maxFloatPtr(total.IOPressurePct, sample.PressurePct)
+		if sample.Node != "" {
+			byNode[sample.Node] = sample
+		}
+	}
+	for i := range nodes {
+		if sample, ok := byNode[nodes[i].Name]; ok {
+			nodes[i].IOLatencyMs = copyFloatPtr(sample.LatencyMs)
+			nodes[i].IOPressurePct = copyFloatPtr(sample.PressurePct)
+		}
+	}
 }
 
 // sumRunning totals the running servers, overall and per node; servers without metrics add to the counts only.

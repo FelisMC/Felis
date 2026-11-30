@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"felis.lolicon.best/internal/nodecontrol"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -286,5 +287,48 @@ func TestPlatformUsageHistoryAndFreshness(t *testing.T) {
 	}
 	if later := u.PlatformSnapshot(last.Add(time.Hour)); len(later.History) != 1 {
 		t.Fatalf("history kept %d points beyond an hour, want only the newest", len(later.History))
+	}
+}
+
+func TestPlatformUsageAttachesNodeAndPlatformIO(t *testing.T) {
+	now := time.Date(2026, 11, 30, 8, 0, 0, 0, time.UTC)
+	u := NewUsageSampler(func(context.Context) (map[string]UsagePoint, error) {
+		return map[string]UsagePoint{"a-0": {At: now, CPUMilli: 300, MemoryBytes: 1 << 30}}, nil
+	})
+	var ioErr error
+	latA, psiA := 2.4, 3.1
+	latB, psiB := 18.5, 22.0
+	u.ReadIO = func(context.Context) ([]nodecontrol.NodeIO, error) {
+		if ioErr != nil {
+			return nil, ioErr
+		}
+		return []nodecontrol.NodeIO{
+			{Node: "worker-a", LatencyMs: &latA, PressurePct: &psiA},
+			{Node: "worker-b", LatencyMs: &latB, PressurePct: &psiB},
+		}, nil
+	}
+	servers := []ServerInfo{{Name: "a", Phase: "Running", DesiredState: "Running", NodeName: "worker-a"}}
+	if err := u.Collect(context.Background(), servers, now); err != nil {
+		t.Fatal(err)
+	}
+	got := u.PlatformSnapshot(now)
+	if got.Current == nil || got.Current.IOLatencyMs == nil || *got.Current.IOLatencyMs != 18.5 || got.Current.IOPressurePct == nil || *got.Current.IOPressurePct != 22.0 {
+		t.Fatalf("platform IO = %+v, want max latency 18.5 and psi 22.0", got.Current)
+	}
+	if len(got.History) != 1 || got.History[0].IOLatencyMs == nil || *got.History[0].IOLatencyMs != 18.5 {
+		t.Fatalf("history IO = %+v", got.History)
+	}
+	if len(got.Nodes) != 1 || got.Nodes[0].IOLatencyMs == nil || *got.Nodes[0].IOLatencyMs != 2.4 || got.Nodes[0].IOPressurePct == nil || *got.Nodes[0].IOPressurePct != 3.1 {
+		t.Fatalf("node IO = %+v, want worker-a latency 2.4 and psi 3.1", got.Nodes)
+	}
+
+	ioErr = errors.New("io probe offline")
+	later := now.Add(UsageInterval)
+	if err := u.Collect(context.Background(), servers, later); err != nil {
+		t.Fatalf("IO error broke usage collection: %v", err)
+	}
+	degraded := u.PlatformSnapshot(later)
+	if degraded.Current == nil || degraded.Current.CPUMilli != 300 || degraded.Current.IOLatencyMs != nil {
+		t.Fatalf("degraded snapshot = %+v, want CPU kept and IO omitted", degraded.Current)
 	}
 }

@@ -494,6 +494,7 @@ func buildAPIHandler(d apiBuildDeps, stderr io.Writer) *api.API {
 		hostOps := nodecontrol.NewClient(socket)
 		a.NodeControl = hostOps
 		a.FreeMemory = hostOps.FreeMemory
+		a.Usage.ReadIO = hostOps.IO
 		d.cluster.NodeMaintenanceGuard = api.NodeMaintenanceGuard(a.NodeControl)
 	}
 	return a

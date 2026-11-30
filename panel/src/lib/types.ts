@@ -200,6 +200,8 @@ export interface PlatformUsagePoint {
   cpuMilli: number;
   memoryBytes: number;
   running: number;
+  ioLatencyMs?: number;
+  ioPressurePct?: number;
 }
 
 export interface NodeUsage {
@@ -207,6 +209,8 @@ export interface NodeUsage {
   cpuMilli: number;
   memoryBytes: number;
   running: number;
+  ioLatencyMs?: number;
+  ioPressurePct?: number;
 }
 
 /** NodeFreeMemory is what one schedulable node can still promise a new server. */

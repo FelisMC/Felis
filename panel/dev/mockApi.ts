@@ -2764,6 +2764,8 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
         cpuMilli: Math.round(1500 + 600 * Math.sin(i / 25) + 150 * Math.sin(i / 7)),
         memoryBytes: Math.round((6 + 0.8 * Math.sin(i / 40)) * 1024 ** 3),
         running: 3 + Math.round(Math.sin(i / 60) + 0.5),
+        ioLatencyMs: Number((1.4 + 0.6 * Math.sin(i / 22) + (i % 45 === 0 ? 0.9 : 0)).toFixed(1)),
+        ioPressurePct: Number((1.5 + 0.8 * Math.sin(i / 28)).toFixed(1)),
       }));
       const fleet = fleetView(ctx.state, ctx.account);
       let nodes: NodeUsage[] = [];
@@ -2778,7 +2780,9 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
           const cpuMilli = baseCpu + hosted.reduce((sum, s) => sum + (s.cpuMilli ?? 0), 0);
           const cap = nodeCapacityBytes(n.name);
           const memoryBytes = Math.min(cap - GiB, baseMem + hosted.reduce((sum, s) => sum + (s.memoryBytes ?? 0), 0));
-          nodes.push({ name: n.name, cpuMilli, memoryBytes, running });
+          const ioLatencyMs = Number((1.1 + running * 0.35 + (n.role === "controller" ? 0.2 : 0.4)).toFixed(1));
+          const ioPressurePct = Number((1.0 + running * 0.4).toFixed(1));
+          nodes.push({ name: n.name, cpuMilli, memoryBytes, running, ioLatencyMs, ioPressurePct });
           freeMemory.push({ node: n.name, bytes: Math.max(0, cap - memoryBytes), capacity: cap });
         }
       } else {
@@ -2786,7 +2790,8 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
         const cpuMilli = 320 + fleet.reduce((sum, s) => sum + (s.cpuMilli ?? 0), 0);
         const cap = 16 * GiB;
         const used = 7 * GiB;
-        nodes = [{ name: "felis-mock", cpuMilli, memoryBytes: used, running }];
+        const latest = history[history.length - 1];
+        nodes = [{ name: "felis-mock", cpuMilli, memoryBytes: used, running, ioLatencyMs: latest.ioLatencyMs, ioPressurePct: latest.ioPressurePct }];
         freeMemory = [{ node: "felis-mock", bytes: cap - used, capacity: cap }];
       }
       sendJSON(ctx.res, 200, {

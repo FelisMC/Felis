@@ -220,14 +220,14 @@ describe("Dashboard platform data", () => {
   });
   const at = (secondsAgo: number) => new Date(Date.now() - secondsAgo * 1000).toISOString();
   const usage: PlatformUsage = {
-    current: { at: at(5), cpuMilli: 1250, memoryBytes: 3 * 1024 ** 3, running: 7 },
+    current: { at: at(5), cpuMilli: 1250, memoryBytes: 3 * 1024 ** 3, running: 7, ioLatencyMs: 1.8, ioPressurePct: 2.0 },
     history: [
-      { at: at(35), cpuMilli: 1000, memoryBytes: 2 * 1024 ** 3, running: 6 },
-      { at: at(20), cpuMilli: 1100, memoryBytes: 2 * 1024 ** 3, running: 7 },
-      { at: at(5), cpuMilli: 1250, memoryBytes: 3 * 1024 ** 3, running: 7 },
+      { at: at(35), cpuMilli: 1000, memoryBytes: 2 * 1024 ** 3, running: 6, ioLatencyMs: 1.4, ioPressurePct: 1.2 },
+      { at: at(20), cpuMilli: 1100, memoryBytes: 2 * 1024 ** 3, running: 7, ioLatencyMs: 2.1, ioPressurePct: 2.5 },
+      { at: at(5), cpuMilli: 1250, memoryBytes: 3 * 1024 ** 3, running: 7, ioLatencyMs: 1.8, ioPressurePct: 2.0 },
     ],
     nodes: [
-      { name: "worker-a", cpuMilli: 750, memoryBytes: 1024 ** 3, running: 3 },
+      { name: "worker-a", cpuMilli: 750, memoryBytes: 1024 ** 3, running: 3, ioLatencyMs: 1.5, ioPressurePct: 1.0 },
       { name: "worker-b", cpuMilli: 500, memoryBytes: 2 * 1024 ** 3, running: 4 },
     ],
     loginFailures24h: 6,
@@ -239,18 +239,37 @@ describe("Dashboard platform data", () => {
     renderDashboard();
 
     expect(await screen.findByText(t("platform_title"))).toBeTruthy();
-    for (const curve of ["platform_cpu_curve", "platform_memory_curve", "platform_running_curve"]) {
+    for (const curve of ["platform_cpu_curve", "platform_memory_curve", "platform_io_curve"]) {
       expect(screen.getByRole("img", { name: t(curve) })).toBeTruthy();
     }
     expect(screen.getByText(t("platform_cpu_value", { cores: "1.25" }))).toBeTruthy();
     expect(screen.getByText("3.0 GiB")).toBeTruthy();
+    expect(screen.getByText("1.8 ms")).toBeTruthy();
+    expect(screen.getByText(t("platform_io_pressure", { pct: "2%" }))).toBeTruthy();
     expect(screen.getByText("7")).toBeTruthy();
     const nodes = within(screen.getByRole("table"));
     expect(nodes.getByText("worker-a")).toBeTruthy();
     expect(nodes.getByText(t("platform_cpu_value", { cores: "0.75" }))).toBeTruthy();
     expect(nodes.getByText("2.0 GiB")).toBeTruthy();
+    expect(nodes.getByText(/1\.5 ms/)).toBeTruthy();
     expect(nodes.getByText("4")).toBeTruthy();
     expect(screen.getByText("6")).toBeTruthy();
+  });
+
+  it("highlights elevated disk IO latency and PSI pressure", async () => {
+    tier.isAdmin = true;
+    calls.fleetUsage.mockResolvedValue({
+      ...usage,
+      current: { ...usage.current!, ioLatencyMs: 38.5, ioPressurePct: 42 },
+      history: usage.history.map((p, i) => ({ ...p, ioLatencyMs: 20 + i * 9, ioPressurePct: 35 })),
+    });
+    renderDashboard();
+
+    const valueEl = await screen.findByText("38.5 ms");
+    expect(valueEl.closest(".text-destructive")).toBeTruthy();
+    expect(screen.getByText(t("platform_io_pressure", { pct: "42%" }))).toBeTruthy();
+    const ioChart = screen.getByRole("img", { name: t("platform_io_curve") });
+    expect(ioChart.getAttribute("class")).toContain("text-destructive");
   });
 
   it("says so when nothing is known yet or nothing runs, and still draws the curves", async () => {
@@ -261,7 +280,7 @@ describe("Dashboard platform data", () => {
     expect(await screen.findByText(t("platform_nodes_empty"))).toBeTruthy();
     expect(screen.getAllByText(t("platform_no_data"))).toHaveLength(3);
     expect(screen.getByRole("img", { name: t("platform_cpu_curve") })).toBeTruthy();
-    expect(screen.getByRole("img", { name: t("platform_running_curve") })).toBeTruthy();
+    expect(screen.getByRole("img", { name: t("platform_io_curve") })).toBeTruthy();
     expect(screen.queryByRole("table")).toBeNull();
   });
 

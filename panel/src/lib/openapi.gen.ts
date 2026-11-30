@@ -4961,6 +4961,10 @@ export interface components {
             memoryBytes: number;
             /** @description Servers that are running and meant to run; those without metrics are counted too. */
             running: number;
+            /** @description Average host block-device IO wait latency in milliseconds over the last sampling window; absent when unavailable. */
+            ioLatencyMs?: number;
+            /** @description Linux PSI io some avg10 percentage; absent when unavailable. */
+            ioPressurePct?: number;
         };
         /** @description The running servers of one node added together at the latest sampling. */
         NodeUsage: {
@@ -4970,6 +4974,10 @@ export interface components {
             /** Format: int64 */
             memoryBytes: number;
             running: number;
+            /** @description Average block-device IO wait latency in milliseconds over the last sampling window; absent when unavailable. */
+            ioLatencyMs?: number;
+            /** @description Linux PSI io some avg10 percentage; absent when unavailable. */
+            ioPressurePct?: number;
         };
         PlatformUsage: {
             /** @description Null before the first sample, or when the latest one is older than 45 seconds. */
