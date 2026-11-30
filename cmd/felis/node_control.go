@@ -710,13 +710,36 @@ func (e nodeExecutor) enable(ctx context.Context, r nodecontrol.Request, control
 	if err := stage("configure_controller"); err != nil {
 		return err
 	}
-	patch := fmt.Sprintf(`{"metadata":{"labels":{"%s":"%s","%s":"controller"}}}`, placement.LabelIdentity, controller.Name, placement.LabelRole)
-	if _, err := e.cs.CoreV1().Nodes().Patch(ctx, controller.Name, types.MergePatchType, []byte(patch), metav1.PatchOptions{}); err != nil {
+	patch, err := json.Marshal(map[string]any{
+		"metadata": map[string]any{
+			"labels": map[string]string{
+				placement.LabelIdentity: controller.Name,
+				placement.LabelRole:     "controller",
+			},
+		},
+	})
+	if err != nil {
+		return err
+	}
+	if _, err := e.cs.CoreV1().Nodes().Patch(ctx, controller.Name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+		return err
+	}
+	body, err := json.Marshal(map[string]any{
+		"spec": map[string]any{
+			"template": map[string]any{
+				"spec": map[string]any{
+					"nodeSelector": map[string]string{
+						placement.LabelIdentity: controller.Name,
+					},
+				},
+			},
+		},
+	})
+	if err != nil {
 		return err
 	}
 	for _, name := range []string{platform.SAAPI, platform.SAOperator, platform.PostgresName, "registry"} {
-		body := fmt.Sprintf(`{"spec":{"template":{"spec":{"nodeSelector":{"%s":"%s"}}}}}`, placement.LabelIdentity, controller.Name)
-		if _, err := e.cs.AppsV1().Deployments(e.controlNamespace).Patch(ctx, name, types.MergePatchType, []byte(body), metav1.PatchOptions{}); err != nil {
+		if _, err := e.cs.AppsV1().Deployments(e.controlNamespace).Patch(ctx, name, types.MergePatchType, body, metav1.PatchOptions{}); err != nil {
 			return err
 		}
 	}
