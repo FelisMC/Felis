@@ -55,9 +55,11 @@ func cmdFiles(args []string, stdout, stderr io.Writer) int {
 	req := fileedit.Request{
 		Op: *op, Path: *path, To: *to, Query: *query, Cursor: *cursor, Paths: selected, Expect: *expect, CreateOnly: *createOnly, Overwrite: *overwrite,
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	if code := attachFileRequestPayload(ctx, &req, *sourceURL, *sum, *size, stderr); code != 0 {
+	stop, code := attachFileRequestPayload(&req, *sourceURL, *sum, *size, stderr)
+	if stop != nil {
+		defer stop()
+	}
+	if code != 0 {
 		return code
 	}
 	// Progress lines let asynchronous upload and extraction Jobs report without blocking API requests.
@@ -77,18 +79,18 @@ func cmdFiles(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func attachFileRequestPayload(ctx context.Context, req *fileedit.Request, sourceURL, sum string, size int64, stderr io.Writer) int {
+func attachFileRequestPayload(req *fileedit.Request, sourceURL, sum string, size int64, stderr io.Writer) (func(), int) {
 	// Pass base64 content through the environment to keep file secrets out of process argv.
 	switch req.Op {
 	case fileedit.OpPaperGlobalPatch:
 		if sourceURL != "" || sum == "" {
 			fmt.Fprintln(stderr, "felis files: a protected configuration patch needs inline content and --sha256")
-			return 2
+			return nil, 2
 		}
 		content, err := fileedit.ContentFromEnv(os.LookupEnv)
 		if err != nil {
 			fmt.Fprintln(stderr, "felis files: invalid protected configuration patch input")
-			return 2
+			return nil, 2
 		}
 		req.Content, req.ContentSHA256 = content, sum
 	case fileedit.OpWrite:
@@ -96,26 +98,29 @@ func attachFileRequestPayload(ctx context.Context, req *fileedit.Request, source
 		// to this Job are refused rather than written (Request.ContentSHA256).
 		if sum == "" {
 			fmt.Fprintln(stderr, "felis files: a write needs --sha256")
-			return 2
+			return nil, 2
 		}
 		var content []byte
 		var err error
 		if sourceURL != "" {
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			content, err = fetchWrite(ctx, sourceURL, os.Getenv(fileedit.UploadTokenEnv), size)
+			stop()
 		} else {
 			content, err = fileedit.ContentFromEnv(os.LookupEnv)
 		}
 		if err != nil {
 			fmt.Fprintf(stderr, "felis files: %v\n", err)
-			return 2
+			return nil, 2
 		}
 		req.Content, req.ContentSHA256 = content, sum
 	case fileedit.OpUpload:
 		token := os.Getenv(fileedit.UploadTokenEnv)
 		if sourceURL == "" || token == "" {
 			fmt.Fprintf(stderr, "felis files: an upload needs --source-url and %s\n", fileedit.UploadTokenEnv)
-			return 2
+			return nil, 2
 		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		req.Upload = &fileedit.Upload{
 			Size: size, SHA256: sum,
 			Open: func() (io.ReadCloser, error) { return fetchUpload(ctx, sourceURL, token) },
@@ -127,8 +132,9 @@ func attachFileRequestPayload(ctx context.Context, req *fileedit.Request, source
 				}
 			},
 		}
+		return stop, 0
 	}
-	return 0
+	return nil, 0
 }
 
 func fetchWrite(ctx context.Context, url, token string, size int64) ([]byte, error) {
