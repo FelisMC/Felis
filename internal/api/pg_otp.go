@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"crypto/subtle"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -91,7 +92,7 @@ func (p *PGRepo) VerifyEmailOTP(ctx context.Context, userID, purpose, codeHash s
 	if attempts >= otpMaxAttempts {
 		return "", ErrOTPLocked
 	}
-	if storedHash != codeHash {
+	if subtle.ConstantTimeCompare([]byte(storedHash), []byte(codeHash)) != 1 {
 		return "", chargeOTPMismatch(ctx, tx, userID, purpose, now)
 	}
 
@@ -171,7 +172,9 @@ func (p *PGRepo) ConsumeLoginEmailOTP(ctx context.Context, userID, purpose, code
 		live++
 		if attempts < otpMaxAttempts {
 			open++
-			matched = matched || storedHash == codeHash
+			if subtle.ConstantTimeCompare([]byte(storedHash), []byte(codeHash)) == 1 {
+				matched = true
+			}
 		}
 	}
 	rows.Close()

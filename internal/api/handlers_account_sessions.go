@@ -1,6 +1,7 @@
 package api
 
 import (
+	"crypto/subtle"
 	"errors"
 	"log"
 	"net/http"
@@ -20,7 +21,7 @@ func (a *API) handleListMySessions(w http.ResponseWriter, r *http.Request) {
 	}
 	if cur := callerSessionHash(r, p); cur != "" {
 		for i := range sessions {
-			sessions[i].Current = sessions[i].TokenHash == cur
+			sessions[i].Current = subtle.ConstantTimeCompare([]byte(sessions[i].TokenHash), []byte(cur)) == 1
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"sessions": sessions})
@@ -42,7 +43,8 @@ func (a *API) handleRevokeMySession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	current := hash == callerSessionHash(r, p)
+	cur := callerSessionHash(r, p)
+	current := cur != "" && subtle.ConstantTimeCompare([]byte(hash), []byte(cur)) == 1
 	if current {
 		clearSessionCookie(w)
 	}
