@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
@@ -20,7 +21,17 @@ import (
 	"time"
 )
 
-const defaultMaxRestoreBytes int64 = 128 << 30 // 128 GiB
+const (
+	defaultMaxRestoreBytes   int64 = 128 << 30 // 128 GiB
+	defaultMaxRestoreEntries       = 500_000
+)
+
+func limitPlusOne(remaining int64) int64 {
+	if remaining >= math.MaxInt64 {
+		return math.MaxInt64
+	}
+	return remaining + 1
+}
 
 type TarLocal struct {
 	BackupRoot      string
@@ -151,7 +162,10 @@ func verifyArchive(ctx context.Context, p, want string, maxBytes int64) (int, st
 		if err != nil {
 			return corrupt(err)
 		}
-		n, err := io.Copy(io.Discard, io.LimitReader(tr, remaining+1))
+		if entries >= defaultMaxRestoreEntries {
+			return corrupt(fmt.Errorf("archive entry count exceeds limit (%d)", defaultMaxRestoreEntries))
+		}
+		n, err := io.Copy(io.Discard, io.LimitReader(tr, limitPlusOne(remaining)))
 		if err != nil {
 			return corrupt(err)
 		}
@@ -162,7 +176,7 @@ func verifyArchive(ctx context.Context, p, want string, maxBytes int64) (int, st
 		entries++
 	}
 	// Read past the tar end marker to verify the gzip trailer CRC and length.
-	n, err := io.Copy(io.Discard, io.LimitReader(gz, remaining+1))
+	n, err := io.Copy(io.Discard, io.LimitReader(gz, limitPlusOne(remaining)))
 	if err != nil {
 		return corrupt(err)
 	}
@@ -275,41 +289,35 @@ func (t *TarLocal) RestoreVerified(ctx context.Context, ref ArchiveRef, targetPV
 	if err != nil {
 		return err
 	}
-	if err := pruneToManifest(dstDir, keep); err != nil {
+	if err := pruneToManifest(root, keep); err != nil {
 		return err
 	}
 	return restoreDirMeta(root, dirs)
 }
 
 // pruneToManifest preserves the mount root, top-level lost+found and ancestors of every kept archive entry.
-func pruneToManifest(dstDir string, keep map[string]struct{}) error {
-	cleanDst := filepath.Clean(dstDir)
-	return filepath.WalkDir(cleanDst, func(p string, d fs.DirEntry, err error) error {
+func pruneToManifest(root *os.Root, keep map[string]struct{}) error {
+	return fs.WalkDir(root.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if p == cleanDst {
+		if rel == "." {
 			return nil
 		}
-		relNative, err := filepath.Rel(cleanDst, p)
-		if err != nil {
-			return err
-		}
-		rel := filepath.ToSlash(relNative)
 		if rel == "lost+found" {
 			if d.IsDir() {
-				return filepath.SkipDir
+				return fs.SkipDir
 			}
 			return nil
 		}
 		if _, ok := keep[rel]; ok {
 			return nil
 		}
-		if err := os.RemoveAll(p); err != nil {
+		if err := root.RemoveAll(filepath.FromSlash(rel)); err != nil {
 			return fmt.Errorf("backup: prune stale entry %q: %w", rel, err)
 		}
 		if d.IsDir() {
-			return filepath.SkipDir
+			return fs.SkipDir
 		}
 		return nil
 	})
@@ -493,7 +501,7 @@ func extractTarReg(root *os.Root, rel string, hdr *tar.Header, tr *tar.Reader, r
 	if err != nil {
 		return err
 	}
-	n, err := io.Copy(out, io.LimitReader(tr, *remaining+1))
+	n, err := io.Copy(out, io.LimitReader(tr, limitPlusOne(*remaining)))
 	if err != nil {
 		out.Close()
 		return err
@@ -535,6 +543,7 @@ func readTarGz(ctx context.Context, r io.Reader, root *os.Root, maxBytes int64) 
 	keep := make(map[string]struct{})
 	var dirs []dirMeta
 	remaining := maxBytes
+	entries := 0
 	for {
 		if ctx.Err() != nil {
 			return nil, nil, ctx.Err()
@@ -546,12 +555,15 @@ func readTarGz(ctx context.Context, r io.Reader, root *os.Root, maxBytes int64) 
 		if err != nil {
 			return nil, nil, fmt.Errorf("backup: read tar: %w", err)
 		}
+		if entries >= defaultMaxRestoreEntries {
+			return nil, nil, fmt.Errorf("backup: archive entry count exceeds limit (%d)", defaultMaxRestoreEntries)
+		}
+		entries++
 
 		rel, err := cleanTarRel(hdr.Name)
 		if err != nil {
 			return nil, nil, err
 		}
-		rememberKept(keep, rel)
 
 		mode := fs.FileMode(hdr.Mode).Perm()
 		switch hdr.Typeflag {
@@ -562,6 +574,7 @@ func readTarGz(ctx context.Context, r io.Reader, root *os.Root, maxBytes int64) 
 			if err := ensureRootDir(root, rel); err != nil {
 				return nil, nil, err
 			}
+			rememberKept(keep, rel)
 			dirs = append(dirs, dirMeta{rel: filepath.FromSlash(rel), mode: mode, mtime: hdr.ModTime})
 		case tar.TypeReg:
 			if rel == "." {
@@ -570,6 +583,7 @@ func readTarGz(ctx context.Context, r io.Reader, root *os.Root, maxBytes int64) 
 			if err := extractTarReg(root, rel, hdr, tr, &remaining, maxBytes); err != nil {
 				return nil, nil, err
 			}
+			rememberKept(keep, rel)
 		default:
 		}
 	}
