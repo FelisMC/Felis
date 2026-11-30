@@ -240,12 +240,16 @@ func (p *PGRepo) CreateOpLoginRequest(ctx context.Context, req NewOpLoginRequest
 	defer tx.Rollback() //nolint:errcheck // no-op after commit
 
 	if _, err := tx.ExecContext(ctx,
+		`SELECT pg_advisory_xact_lock(hashtext('op-login:' || $1))`, req.UserID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM op_login_requests
 		 WHERE user_id = $1 AND consumed_at IS NULL AND approved_at IS NULL
-		   AND id NOT IN (
+		   AND (expires_at <= now() OR id NOT IN (
 		       SELECT id FROM op_login_requests
-		       WHERE user_id = $1 AND consumed_at IS NULL AND approved_at IS NULL
-		       ORDER BY created_at DESC, id DESC LIMIT $2)`,
+		       WHERE user_id = $1 AND consumed_at IS NULL AND approved_at IS NULL AND expires_at > now()
+		       ORDER BY created_at DESC, id DESC LIMIT $2))`,
 		req.UserID, maxPendingOpLoginsPerUser-1); err != nil {
 		return err
 	}
