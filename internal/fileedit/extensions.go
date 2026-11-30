@@ -68,24 +68,28 @@ func listExtensionFolder(r *os.Root, folder string) ([]fs.DirEntry, bool, Result
 	return entries, truncated, Result{}
 }
 
-func readExtensionEntry(r *os.Root, guard Guard, folder string, candidate fs.DirEntry) (Extension, bool) {
+func matchExtensionCandidate(r *os.Root, guard Guard, candidate fs.DirEntry) (fs.FileInfo, bool) {
 	filename := candidate.Name()
 	lower := strings.ToLower(filename)
 	if InternalPath(filename) || (!strings.HasSuffix(lower, ".jar") && !strings.HasSuffix(lower, ".jar.disabled")) {
-		return Extension{}, false
+		return nil, false
 	}
 	info, err := candidate.Info()
 	if err != nil || !info.Mode().IsRegular() {
-		return Extension{}, false
+		return nil, false
 	}
 	withheld, redact := guard.Rule(info)
 	currentWithheld, currentRedact := NewGuard(r).Rule(info)
 	if withheld || redact || currentWithheld || currentRedact {
-		return Extension{}, false
+		return nil, false
 	}
+	return info, true
+}
+
+func buildExtensionEntry(r *os.Root, folder, filename string, info fs.FileInfo) Extension {
 	entry := Extension{
 		Path: path.Join(folder, filename), Filename: filename, Size: info.Size(),
-		Enabled: !strings.HasSuffix(lower, ".disabled"), Kind: "plugin",
+		Enabled: !strings.HasSuffix(strings.ToLower(filename), ".disabled"), Kind: "plugin",
 		MetadataStatus: "unavailable", Metadata: []ExtensionMetadata{},
 	}
 	if folder == "mods" {
@@ -100,7 +104,7 @@ func readExtensionEntry(r *os.Root, guard Guard, folder string, candidate fs.Dir
 		f.Close()
 	}
 	entry.ConfigPath = extensionConfigPath(r, entry)
-	return entry, true
+	return entry
 }
 
 func extensions(r *os.Root) Result {
@@ -116,7 +120,7 @@ func extensions(r *os.Root) Result {
 			result.Truncated = true
 		}
 		for _, candidate := range entries {
-			entry, ok := readExtensionEntry(r, guard, folder, candidate)
+			info, ok := matchExtensionCandidate(r, guard, candidate)
 			if !ok {
 				continue
 			}
@@ -124,6 +128,7 @@ func extensions(r *os.Root) Result {
 				result.Truncated = true
 				return result
 			}
+			entry := buildExtensionEntry(r, folder, candidate.Name(), info)
 			encoded, _ := json.Marshal(entry)
 			if bytes+len(encoded)+1 > MaxExtensionsResponseBytes {
 				result.Truncated = true
