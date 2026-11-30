@@ -45,7 +45,6 @@ func cmdReaper(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "felis reaper: %v\n", err)
 		return 1
 	}
-
 	rcfg, err := reaperConfig(cfg)
 	if err != nil {
 		fmt.Fprintf(stderr, "felis reaper: %v\n", err)
@@ -66,24 +65,10 @@ func cmdReaper(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	archiver, err := buildArchiver(ctx, cfg, *worldsRoot, cl)
+	archiver, err := buildReaperArchiver(ctx, cfg, *worldsRoot, cl, *retentionOnly)
 	if err != nil {
-		fmt.Fprintf(stderr, "felis reaper: %v\n", err)
+		fmt.Fprintln(stderr, err)
 		return 1
-	}
-
-	if os.Getenv("FELIS_DISTRIBUTED") == "true" && !*retentionOnly {
-		m, err := distributionManager(cl, cfg, os.Getenv("FELIS_IMAGE"))
-		if err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
-		local, ok := archiver.(*backup.TarLocal)
-		if !ok {
-			fmt.Fprintln(stderr, "remote reaper requires tarLocal")
-			return 1
-		}
-		archiver = &distributed.RemoteArchiver{TarLocal: local, Manager: m}
 	}
 	drv, err := openPodStore(ctx, cfg.Database.URL, "reaper", stderr)
 	if err != nil {
@@ -107,29 +92,7 @@ func cmdReaper(args []string, stdout, stderr io.Writer) int {
 		return reportReaperRun(r.RunRetention(ctx), stdout, stderr)
 	}
 	r.Cluster = reaper.NewK8sCluster(cl, cfg.K8s.Namespace).WithDistributed(os.Getenv("FELIS_DISTRIBUTED") == "true")
-
-	// Without SMTP, leave warnings unstamped so configuring mail later still sends them.
-	if notifier := reaperNotifier(ctx, drv.DB(), cfg.SMTP, stderr); notifier != nil {
-		db := drv.DB()
-		r.Warner = &mailWarner{
-			lookupEmail: func(ctx context.Context, ownerID string) (string, error) {
-				var email string
-				switch err := db.QueryRowContext(ctx,
-					`SELECT email FROM users
-					 WHERE id = $1 AND email_verified = true AND COALESCE(email, '') <> ''`,
-					ownerID).Scan(&email); {
-				case errors.Is(err, sql.ErrNoRows):
-					return "", fmt.Errorf("owner %s has no verified email", ownerID)
-				case err != nil:
-					return "", err
-				}
-				return email, nil
-			},
-			notifier: notifier,
-		}
-	} else {
-		fmt.Fprintln(stderr, "felis reaper: no mail relay (panel or [smtp]) — pre-reap warnings are logged and NOT marked sent")
-	}
+	r.Warner = newReaperWarner(ctx, drv.DB(), cfg.SMTP, stderr)
 
 	sum, err := r.RunOnce(ctx)
 	if err != nil {
@@ -137,6 +100,50 @@ func cmdReaper(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return reportReaperRun(sum, stdout, stderr)
+}
+
+func buildReaperArchiver(ctx context.Context, cfg *config.Config, worldsRoot string, cl client.Client, retentionOnly bool) (backup.WorldArchiver, error) {
+	archiver, err := buildArchiver(ctx, cfg, worldsRoot, cl)
+	if err != nil {
+		return nil, fmt.Errorf("felis reaper: %w", err)
+	}
+	if os.Getenv("FELIS_DISTRIBUTED") != "true" || retentionOnly {
+		return archiver, nil
+	}
+	m, err := distributionManager(cl, cfg, os.Getenv("FELIS_IMAGE"))
+	if err != nil {
+		return nil, err
+	}
+	local, ok := archiver.(*backup.TarLocal)
+	if !ok {
+		return nil, errors.New("remote reaper requires tarLocal")
+	}
+	return &distributed.RemoteArchiver{TarLocal: local, Manager: m}, nil
+}
+
+func newReaperWarner(ctx context.Context, db *sql.DB, smtp config.SMTPConfig, stderr io.Writer) reaper.Warner {
+	// Without SMTP, leave warnings unstamped so configuring mail later still sends them.
+	notifier := reaperNotifier(ctx, db, smtp, stderr)
+	if notifier == nil {
+		fmt.Fprintln(stderr, "felis reaper: no mail relay (panel or [smtp]) — pre-reap warnings are logged and NOT marked sent")
+		return nil
+	}
+	return &mailWarner{
+		lookupEmail: func(ctx context.Context, ownerID string) (string, error) {
+			var email string
+			switch err := db.QueryRowContext(ctx,
+				`SELECT email FROM users
+				 WHERE id = $1 AND email_verified = true AND COALESCE(email, '') <> ''`,
+				ownerID).Scan(&email); {
+			case errors.Is(err, sql.ErrNoRows):
+				return "", fmt.Errorf("owner %s has no verified email", ownerID)
+			case err != nil:
+				return "", err
+			}
+			return email, nil
+		},
+		notifier: notifier,
+	}
 }
 
 // Exit unsuccessfully on incomplete work so Job failure alerts expose unreaped worlds.

@@ -147,28 +147,7 @@ func runRestoreHost(ctx context.Context, r restoreRunner, o restoreOptions, st *
 		st.Done[stepFetchDB] = false
 	}
 	if err := step(stepFetchDB, "fetching the newest database bundle from the bucket", func() error {
-		name := o.bundle
-		if name == "" {
-			name = "latest"
-		}
-		if err := r.felis(ctx, "offsite", "fetch-db", "-dir", o.dir, name); err != nil {
-			return err
-		}
-		// fetch-db writes the bundle under its own name; the directory may hold one fetched
-		// before, so a named bundle is taken by its name.
-		if o.bundle != "" {
-			if _, err := os.Stat(filepath.Join(o.dir, o.bundle)); err != nil {
-				return err
-			}
-			st.Bundle = o.bundle
-			return nil
-		}
-		found, err := newestBundle(o.dir)
-		if err != nil {
-			return err
-		}
-		st.Bundle = found
-		return nil
+		return restoreFetchDBBundle(ctx, r, o, st)
 	}); err != nil {
 		return err
 	}
@@ -187,40 +166,12 @@ func runRestoreHost(ctx context.Context, r restoreRunner, o restoreOptions, st *
 		return err
 	}
 	if err := step(stepDatabase, "restoring the database", func() error {
-		for _, d := range []string{platform.SAAPI, platform.SAOperator} {
-			if err := r.kubectl(ctx, nil, "-n", platform.DefaultControlNamespace, "scale", "deployment", d, "--replicas=0"); err != nil {
-				return err
-			}
-		}
-		if err := r.felis(ctx, "db", "restore", "-yes", "-no-safety-backup", bundle); err != nil {
-			return err
-		}
-		if err := r.felis(ctx, "migrate", "up", "-config", hostSetupConfigPath); err != nil {
-			return err
-		}
-		for _, d := range []string{platform.SAAPI, platform.SAOperator} {
-			if err := r.kubectl(ctx, nil, "-n", platform.DefaultControlNamespace, "scale", "deployment", d, "--replicas=1"); err != nil {
-				return err
-			}
-		}
-		return r.kubectl(ctx, nil, "-n", platform.DefaultControlNamespace, "rollout", "status", "deployment/"+platform.SAAPI, "--timeout=300s")
+		return restoreDatabaseBundle(ctx, r, bundle)
 	}); err != nil {
 		return err
 	}
 	if err := step(stepServers, "bringing the servers back", func() error {
-		raw, err := bundleEntry(bundle, "k8s/minecraftservers.json")
-		if err != nil {
-			return err
-		}
-		list, names, err := restorableServers(raw)
-		if err != nil {
-			return err
-		}
-		st.Servers = names
-		if len(names) == 0 {
-			return nil
-		}
-		return r.kubectl(ctx, list, "apply", "-f", "-")
+		return restoreMinecraftServers(ctx, r, bundle, st)
 	}); err != nil {
 		return err
 	}
@@ -236,30 +187,7 @@ func runRestoreHost(ctx context.Context, r restoreRunner, o restoreOptions, st *
 		return err
 	}
 	if err := step(stepRestoreWorlds, "restoring each server's newest backup", func() error {
-		for _, name := range st.Servers {
-			if _, done := st.Restored[name]; done {
-				continue
-			}
-			id, err := r.restoreWorld(ctx, name)
-			if err != nil {
-				st.Failed[name] = err.Error()
-				fmt.Fprintf(stdout, "  %s: %v\n", name, err)
-			} else {
-				delete(st.Failed, name)
-				if id == "" {
-					id = "none"
-				}
-				st.Restored[name] = id
-				fmt.Fprintf(stdout, "  %s: restored backup %s\n", name, id)
-			}
-			if err := st.save(o.dir); err != nil {
-				return err
-			}
-		}
-		if len(st.Failed) > 0 {
-			return fmt.Errorf("%d servers could not be restored; run felis restore-host again to retry them", len(st.Failed))
-		}
-		return nil
+		return restoreAllServerWorlds(ctx, r, o.dir, st, stdout)
 	}); err != nil {
 		return err
 	}
@@ -269,6 +197,94 @@ func runRestoreHost(ctx context.Context, r restoreRunner, o restoreOptions, st *
 		}); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func restoreFetchDBBundle(ctx context.Context, r restoreRunner, o restoreOptions, st *restoreState) error {
+	name := o.bundle
+	if name == "" {
+		name = "latest"
+	}
+	if err := r.felis(ctx, "offsite", "fetch-db", "-dir", o.dir, name); err != nil {
+		return err
+	}
+	// fetch-db writes the bundle under its own name; the directory may hold one fetched
+	// before, so a named bundle is taken by its name.
+	if o.bundle != "" {
+		if _, err := os.Stat(filepath.Join(o.dir, o.bundle)); err != nil {
+			return err
+		}
+		st.Bundle = o.bundle
+		return nil
+	}
+	found, err := newestBundle(o.dir)
+	if err != nil {
+		return err
+	}
+	st.Bundle = found
+	return nil
+}
+
+func restoreDatabaseBundle(ctx context.Context, r restoreRunner, bundle string) error {
+	for _, d := range []string{platform.SAAPI, platform.SAOperator} {
+		if err := r.kubectl(ctx, nil, "-n", platform.DefaultControlNamespace, "scale", "deployment", d, "--replicas=0"); err != nil {
+			return err
+		}
+	}
+	if err := r.felis(ctx, "db", "restore", "-yes", "-no-safety-backup", bundle); err != nil {
+		return err
+	}
+	if err := r.felis(ctx, "migrate", "up", "-config", hostSetupConfigPath); err != nil {
+		return err
+	}
+	for _, d := range []string{platform.SAAPI, platform.SAOperator} {
+		if err := r.kubectl(ctx, nil, "-n", platform.DefaultControlNamespace, "scale", "deployment", d, "--replicas=1"); err != nil {
+			return err
+		}
+	}
+	return r.kubectl(ctx, nil, "-n", platform.DefaultControlNamespace, "rollout", "status", "deployment/"+platform.SAAPI, "--timeout=300s")
+}
+
+func restoreMinecraftServers(ctx context.Context, r restoreRunner, bundle string, st *restoreState) error {
+	raw, err := bundleEntry(bundle, "k8s/minecraftservers.json")
+	if err != nil {
+		return err
+	}
+	list, names, err := restorableServers(raw)
+	if err != nil {
+		return err
+	}
+	st.Servers = names
+	if len(names) == 0 {
+		return nil
+	}
+	return r.kubectl(ctx, list, "apply", "-f", "-")
+}
+
+func restoreAllServerWorlds(ctx context.Context, r restoreRunner, dir string, st *restoreState, stdout io.Writer) error {
+	for _, name := range st.Servers {
+		if _, done := st.Restored[name]; done {
+			continue
+		}
+		id, err := r.restoreWorld(ctx, name)
+		if err != nil {
+			st.Failed[name] = err.Error()
+			fmt.Fprintf(stdout, "  %s: %v\n", name, err)
+		} else {
+			delete(st.Failed, name)
+			if id == "" {
+				id = "none"
+			}
+			st.Restored[name] = id
+			fmt.Fprintf(stdout, "  %s: restored backup %s\n", name, id)
+		}
+		if err := st.save(dir); err != nil {
+			return err
+		}
+	}
+	if len(st.Failed) > 0 {
+		return fmt.Errorf("%d servers could not be restored; run felis restore-host again to retry them", len(st.Failed))
 	}
 	return nil
 }

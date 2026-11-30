@@ -48,31 +48,11 @@ func cmdServerMigrate(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cfg, err := clientcmd.BuildConfigFromFlags("", *kube)
+	m, err := buildMigrationManager(ctx, *kube, *ns)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	scheme := runtime.NewScheme()
-	clientgoscheme.AddToScheme(scheme)
-	v1alpha1.AddToScheme(scheme)
-	cl, err := client.New(cfg, client.Options{Scheme: scheme})
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	m := &distributed.Manager{Client: cl, Namespace: *ns, Resolve: placement.Resolve(cl, *ns)}
-	var nodes corev1.NodeList
-	if err = cl.List(ctx, &nodes); err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	m.Controller = homeController(ctx, cl, platform.DefaultControlNamespace, nodes.Items)
-	if m.Controller == "" {
-		fmt.Fprintln(stderr, "distributed controller identity is not configured")
-		return 1
-	}
-	m.Resolve = placement.Resolve(cl, *ns, m.Controller)
 	// The API refuses migration changes while a host node operation runs; so does this.
 	if args[0] != "status" {
 		if err := nodeMaintenanceBusy(ctx, nodecontrol.Socket); err != nil {
@@ -80,50 +60,87 @@ func cmdServerMigrate(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 	}
-	var op distributed.Operation
-	switch args[0] {
-	case "start":
-		host, cfgErr := config.Load(*cfgPath)
-		if cfgErr != nil {
-			fmt.Fprintln(stderr, cfgErr)
-			return 1
-		}
-		drv, dbErr := openPodStore(ctx, host.Database.URL, "migration", stderr)
-		if dbErr != nil {
-			fmt.Fprintln(stderr, dbErr)
-			return 1
-		}
-		defer drv.Close()
-		var owner sql.NullString
-		if err := drv.DB().QueryRowContext(ctx, "SELECT owner_id FROM servers WHERE name=$1 AND deleted_at IS NULL AND retire_requested_at IS NULL", *name).Scan(&owner); err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
-		op, err = m.BeginMigration(ctx, *name, *target, owner.String)
-	case "status":
-		op, err = m.Migration(ctx, *name, *id)
-	case "retry":
-		if *id == "" {
-			fmt.Fprintln(stderr, "retry requires --id")
-			return 2
-		}
-		op, err = m.RetryMigration(ctx, *name, *id)
-	case "abort":
-		if *id == "" {
-			fmt.Fprintln(stderr, "abort requires --id")
-			return 2
-		}
-		op, err = m.AbortMigration(ctx, *name, *id)
-	default:
-		fmt.Fprintln(stderr, "unknown migration operation")
-		return 2
-	}
+	op, code, err := runMigrationAction(ctx, m, args[0], *name, *target, *id, *cfgPath, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
-		return 1
+		return code
 	}
 	json.NewEncoder(stdout).Encode(op)
 	return 0
+}
+
+func buildMigrationManager(ctx context.Context, kube, ns string) (*distributed.Manager, error) {
+	cfg, err := clientcmd.BuildConfigFromFlags("", kube)
+	if err != nil {
+		return nil, err
+	}
+	scheme := runtime.NewScheme()
+	clientgoscheme.AddToScheme(scheme)
+	v1alpha1.AddToScheme(scheme)
+	cl, err := client.New(cfg, client.Options{Scheme: scheme})
+	if err != nil {
+		return nil, err
+	}
+	var nodes corev1.NodeList
+	if err := cl.List(ctx, &nodes); err != nil {
+		return nil, err
+	}
+	ctrlNode := homeController(ctx, cl, platform.DefaultControlNamespace, nodes.Items)
+	if ctrlNode == "" {
+		return nil, errors.New("distributed controller identity is not configured")
+	}
+	return &distributed.Manager{
+		Client:     cl,
+		Namespace:  ns,
+		Controller: ctrlNode,
+		Resolve:    placement.Resolve(cl, ns, ctrlNode),
+	}, nil
+}
+
+func runMigrationAction(ctx context.Context, m *distributed.Manager, action, name, target, id, cfgPath string, stderr io.Writer) (distributed.Operation, int, error) {
+	switch action {
+	case "start":
+		owner, err := lookupMigrationServerOwner(ctx, cfgPath, name, stderr)
+		if err != nil {
+			return distributed.Operation{}, 1, err
+		}
+		op, err := m.BeginMigration(ctx, name, target, owner)
+		return op, 1, err
+	case "status":
+		op, err := m.Migration(ctx, name, id)
+		return op, 1, err
+	case "retry":
+		if id == "" {
+			return distributed.Operation{}, 2, errors.New("retry requires --id")
+		}
+		op, err := m.RetryMigration(ctx, name, id)
+		return op, 1, err
+	case "abort":
+		if id == "" {
+			return distributed.Operation{}, 2, errors.New("abort requires --id")
+		}
+		op, err := m.AbortMigration(ctx, name, id)
+		return op, 1, err
+	default:
+		return distributed.Operation{}, 2, errors.New("unknown migration operation")
+	}
+}
+
+func lookupMigrationServerOwner(ctx context.Context, cfgPath, name string, stderr io.Writer) (string, error) {
+	host, err := config.Load(cfgPath)
+	if err != nil {
+		return "", err
+	}
+	drv, err := openPodStore(ctx, host.Database.URL, "migration", stderr)
+	if err != nil {
+		return "", err
+	}
+	defer drv.Close()
+	var owner sql.NullString
+	if err := drv.DB().QueryRowContext(ctx, "SELECT owner_id FROM servers WHERE name=$1 AND deleted_at IS NULL AND retire_requested_at IS NULL", name).Scan(&owner); err != nil {
+		return "", err
+	}
+	return owner.String, nil
 }
 
 // Absent node-control permits migration; an unreachable configured service refuses admission.

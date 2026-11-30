@@ -49,10 +49,11 @@ func controllerCIDRs(nodes []corev1.Node, extra ...string) []string {
 			continue
 		}
 		for _, a := range n.Status.Addresses {
-			if a.Type == corev1.NodeExternalIP || a.Type == corev1.NodeInternalIP {
-				if cidr, err := exactCIDR(a.Address); err == nil {
-					out = append(out, cidr)
-				}
+			if a.Type != corev1.NodeExternalIP && a.Type != corev1.NodeInternalIP {
+				continue
+			}
+			if cidr, err := exactCIDR(a.Address); err == nil {
+				out = append(out, cidr)
 			}
 		}
 	}
@@ -159,12 +160,9 @@ func (e nodeExecutor) joinController(ctx context.Context, r nodecontrol.Request,
 		return err
 	}
 	defer os.RemoveAll(temp)
-	etc := e.path(e.etcDir, felisEtcDir)
-	bundle := filepath.Join(temp, "etc-felis.tar")
-	tar := exec.CommandContext(ctx, "tar", "-C", filepath.Dir(etc), "-cf", bundle, filepath.Base(etc))
-	tar.Stdout, tar.Stderr = out, out
-	if err := tar.Run(); err != nil {
-		return fmt.Errorf("pack %s: %w", etc, err)
+	bundle, err := packEtcBundle(ctx, e.path(e.etcDir, felisEtcDir), temp, out)
+	if err != nil {
+		return err
 	}
 	remoteDir := "/var/tmp/felis-node-" + filepath.Base(temp)
 	defer func() {
@@ -172,27 +170,7 @@ func (e nodeExecutor) joinController(ctx context.Context, r nodecontrol.Request,
 		defer cancel()
 		e.ssh(cleanup, r.SSHTarget, rootCommand, strings.NewReader("rm -rf -- "+shellQuote(remoteDir)), io.Discard)
 	}()
-	if err := e.ssh(ctx, r.SSHTarget, rootCommand, strings.NewReader("set -eu; umask 077; mkdir "+shellQuote(remoteDir)), out); err != nil {
-		return err
-	}
-	// Each file goes over stdin, so no secret is in a command line, a task record or a log.
-	for _, f := range []struct{ local, remote string }{
-		{e.path(e.serverToken, k3sServerTokenPath), "server-token"},
-		{e.path(e.agentToken, k3sAgentTokenPath), "agent-token"},
-		{bundle, "etc-felis.tar"},
-	} {
-		in, err := os.Open(f.local)
-		if err != nil {
-			return err
-		}
-		script := "set -eu; umask 077; cat > " + shellQuote(remoteDir+"/"+f.remote)
-		err = e.ssh(ctx, r.SSHTarget, "if [ \"$(id -u)\" = 0 ]; then "+script+"; else sudo -n sh -c "+shellQuote(script)+"; fi", in, out)
-		in.Close()
-		if err != nil {
-			return err
-		}
-	}
-	if err := e.pushBinary(ctx, r.SSHTarget, remoteDir, out); err != nil {
+	if err := e.transferControllerArtifacts(ctx, r.SSHTarget, remoteDir, bundle, out); err != nil {
 		return err
 	}
 	if err := stage("install_controller"); err != nil {
@@ -202,16 +180,7 @@ func (e nodeExecutor) joinController(ctx context.Context, r nodecontrol.Request,
 	if err != nil {
 		return err
 	}
-	script := "set -eu\nexport FELIS_K3S_VERSION=" + shellQuote(controller.Status.NodeInfo.KubeletVersion) + "\n" +
-		shellQuote(remoteDir+"/felis") + " node join-controller --name " + shellQuote(r.Name) +
-		" --server " + shellQuote("https://"+net.JoinHostPort(controllerIP(controller), "6443")) +
-		" --external-ip " + shellQuote(r.ExternalIP) +
-		" --server-token-file " + shellQuote(remoteDir+"/server-token") +
-		" --agent-token-file " + shellQuote(remoteDir+"/agent-token") +
-		" --etc-bundle " + shellQuote(remoteDir+"/etc-felis.tar") +
-		" --registry-ip " + shellQuote(registry.Spec.ClusterIP) +
-		" --peers " + shellQuote(strings.Join(peers, ",")) +
-		" --controller-peers " + shellQuote(strings.Join(controllers, ",")) + "\n"
+	script := controllerJoinScript(remoteDir, controller.Status.NodeInfo.KubeletVersion, r.Name, controllerIP(controller), r.ExternalIP, registry.Spec.ClusterIP, peers, controllers)
 	if err := e.ssh(ctx, r.SSHTarget, rootCommand, strings.NewReader(script), out); err != nil {
 		return fmt.Errorf("controller installation failed: %w", err)
 	}
@@ -232,4 +201,51 @@ func (e nodeExecutor) joinController(ctx context.Context, r nodecontrol.Request,
 		return err
 	}
 	return stage("complete")
+}
+
+func packEtcBundle(ctx context.Context, etc, temp string, out io.Writer) (string, error) {
+	bundle := filepath.Join(temp, "etc-felis.tar")
+	tar := exec.CommandContext(ctx, "tar", "-C", filepath.Dir(etc), "-cf", bundle, filepath.Base(etc))
+	tar.Stdout, tar.Stderr = out, out
+	if err := tar.Run(); err != nil {
+		return "", fmt.Errorf("pack %s: %w", etc, err)
+	}
+	return bundle, nil
+}
+
+func (e nodeExecutor) transferControllerArtifacts(ctx context.Context, target, remoteDir, bundle string, out io.Writer) error {
+	if err := e.ssh(ctx, target, rootCommand, strings.NewReader("set -eu; umask 077; mkdir "+shellQuote(remoteDir)), out); err != nil {
+		return err
+	}
+	// Each file goes over stdin, so no secret is in a command line, a task record or a log.
+	for _, f := range []struct{ local, remote string }{
+		{e.path(e.serverToken, k3sServerTokenPath), "server-token"},
+		{e.path(e.agentToken, k3sAgentTokenPath), "agent-token"},
+		{bundle, "etc-felis.tar"},
+	} {
+		in, err := os.Open(f.local)
+		if err != nil {
+			return err
+		}
+		script := "set -eu; umask 077; cat > " + shellQuote(remoteDir+"/"+f.remote)
+		err = e.ssh(ctx, target, "if [ \"$(id -u)\" = 0 ]; then "+script+"; else sudo -n sh -c "+shellQuote(script)+"; fi", in, out)
+		in.Close()
+		if err != nil {
+			return err
+		}
+	}
+	return e.pushBinary(ctx, target, remoteDir, out)
+}
+
+func controllerJoinScript(remoteDir, kubeletVersion, name, ctrlIP, externalIP, registryIP string, peers, controllers []string) string {
+	return "set -eu\nexport FELIS_K3S_VERSION=" + shellQuote(kubeletVersion) + "\n" +
+		shellQuote(remoteDir+"/felis") + " node join-controller --name " + shellQuote(name) +
+		" --server " + shellQuote("https://"+net.JoinHostPort(ctrlIP, "6443")) +
+		" --external-ip " + shellQuote(externalIP) +
+		" --server-token-file " + shellQuote(remoteDir+"/server-token") +
+		" --agent-token-file " + shellQuote(remoteDir+"/agent-token") +
+		" --etc-bundle " + shellQuote(remoteDir+"/etc-felis.tar") +
+		" --registry-ip " + shellQuote(registryIP) +
+		" --peers " + shellQuote(strings.Join(peers, ",")) +
+		" --controller-peers " + shellQuote(strings.Join(controllers, ",")) + "\n"
 }

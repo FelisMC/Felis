@@ -69,71 +69,18 @@ func cmdNodeControl(args []string, stdout, stderr io.Writer) int {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	execute := nodeExecutor{cs: cs, binary: exe, kubeconfig: *kubeconfig, config: *config, namespace: *ns, controlNamespace: *controlNS, stateDir: *dir}
-	socketDir := filepath.Dir(*socket)
-	if err = os.MkdirAll(socketDir, 0750); err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	if err = os.Chown(socketDir, 0, 65532); err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	if err = os.Chmod(socketDir, 0750); err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-
-	if existing, err := os.Lstat(*socket); err == nil {
-		if existing.Mode()&os.ModeSocket == 0 {
-			fmt.Fprintln(stderr, "refusing to replace non-socket path")
-			return 1
-		}
-		conn, err := net.DialTimeout("unix", *socket, time.Second)
-		if err == nil {
-			conn.Close()
-			fmt.Fprintln(stderr, "node-control is already running")
-			return 1
-		}
-		if err = os.Remove(*socket); err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
-	}
-	listener, err := net.Listen("unix", *socket)
+	listener, err := listenNodeControlSocket(*socket)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
 	defer listener.Close()
-	if err = os.Chown(*socket, 0, 65532); err == nil {
-		err = os.Chmod(*socket, 0660)
-	}
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	// /run is recreated at boot; label both the directory and the new socket inode.
-	if os.Getenv("FELIS_NODE_CONTROL_SELINUX") == "1" {
-		if err := exec.Command("chcon", "-R", "-t", "felis_node_control_socket_t", socketDir).Run(); err != nil {
-			fmt.Fprintln(stderr, "node-control socket labeling failed:", err)
-			return 1
-		}
-	}
 	manager, err := nodecontrol.Open(ctx, *dir, execute.run)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	manager.ArtifactDirs = []string{supportBundleDir}
-	manager.Host = execute.overview
-	manager.FreeMemory = execute.freeMemory
-	manager.OffsiteKey = offsiteKey
-	quiet, ignore := "/run/felis/watchdog-quiet-until", defaultIgnoreFile
-	if w, found, err := watchdogUnitFlags(filepath.Join(systemdUnitDir, "felis-watchdog.service")); err == nil && found {
-		quiet, ignore = w.quietPath, w.ignorePath
-	}
-	manager.Quiet = hostQuiet(quiet)
-	manager.Ignore = hostIgnore(ignore)
+	configureNodeControlManager(manager, execute)
 	server := &http.Server{Handler: manager.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second}
 	go func() { <-ctx.Done(); server.Close() }()
 	fmt.Fprintln(stdout, "node-control listening on", *socket)
@@ -145,6 +92,64 @@ func cmdNodeControl(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+func listenNodeControlSocket(socketPath string) (net.Listener, error) {
+	socketDir := filepath.Dir(socketPath)
+	if err := os.MkdirAll(socketDir, 0750); err != nil {
+		return nil, err
+	}
+	if err := os.Chown(socketDir, 0, 65532); err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(socketDir, 0750); err != nil {
+		return nil, err
+	}
+	if existing, err := os.Lstat(socketPath); err == nil {
+		if existing.Mode()&os.ModeSocket == 0 {
+			return nil, errors.New("refusing to replace non-socket path")
+		}
+		if conn, err := net.DialTimeout("unix", socketPath, time.Second); err == nil {
+			conn.Close()
+			return nil, errors.New("node-control is already running")
+		}
+		if err := os.Remove(socketPath); err != nil {
+			return nil, err
+		}
+	}
+	listener, err := net.Listen("unix", socketPath)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chown(socketPath, 0, 65532); err != nil {
+		listener.Close()
+		return nil, err
+	}
+	if err := os.Chmod(socketPath, 0660); err != nil {
+		listener.Close()
+		return nil, err
+	}
+	// /run is recreated at boot; label both the directory and the new socket inode.
+	if os.Getenv("FELIS_NODE_CONTROL_SELINUX") == "1" {
+		if err := exec.Command("chcon", "-R", "-t", "felis_node_control_socket_t", socketDir).Run(); err != nil {
+			listener.Close()
+			return nil, fmt.Errorf("node-control socket labeling failed: %w", err)
+		}
+	}
+	return listener, nil
+}
+
+func configureNodeControlManager(manager *nodecontrol.Manager, execute nodeExecutor) {
+	manager.ArtifactDirs = []string{supportBundleDir}
+	manager.Host = execute.overview
+	manager.FreeMemory = execute.freeMemory
+	manager.OffsiteKey = offsiteKey
+	quiet, ignore := "/run/felis/watchdog-quiet-until", defaultIgnoreFile
+	if w, found, err := watchdogUnitFlags(filepath.Join(systemdUnitDir, "felis-watchdog.service")); err == nil && found {
+		quiet, ignore = w.quietPath, w.ignorePath
+	}
+	manager.Quiet = hostQuiet(quiet)
+	manager.Ignore = hostIgnore(ignore)
 }
 
 // nodeControlUncordon lifts the scheduling quarantine an approval task put on a node.
@@ -186,24 +191,11 @@ func (e nodeExecutor) run(ctx context.Context, r nodecontrol.Request, stage func
 	}
 	admitting := false
 	if r.Action == "approve" {
-		node, err := e.cs.CoreV1().Nodes().Get(ctx, r.Name, metav1.GetOptions{})
+		uncordonOnEarlyErr, err := e.prepareApproveCordon(ctx, r.Name, out)
 		if err != nil {
 			return err
 		}
-		if node.Labels[placement.LabelRole] != placement.RoleWorker {
-			return errors.New("only worker nodes can be approved")
-		}
-		patch := []byte(`{"spec":{"unschedulable":true}}`)
-		if !node.Spec.Unschedulable {
-			patch = []byte(`{"spec":{"unschedulable":true},"metadata":{"annotations":{"felis.lolicon.best/node-control-cordon":"true"}}}`)
-		}
-		if _, err = e.cs.CoreV1().Nodes().Patch(ctx, r.Name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
-			return err
-		}
-		if err := e.liftFence(ctx, r.Name, out); err != nil {
-			return err
-		}
-		if !node.Spec.Unschedulable {
+		if uncordonOnEarlyErr {
 			defer func() {
 				if resultErr == nil || admitting {
 					return
@@ -230,65 +222,15 @@ func (e nodeExecutor) run(ctx context.Context, r nodecontrol.Request, stage func
 	if err != nil {
 		return err
 	}
-	deployment, err := e.cs.AppsV1().Deployments(e.controlNamespace).Get(ctx, platform.SAAPI, metav1.GetOptions{})
+	image, err := e.apiImage(ctx)
 	if err != nil {
 		return err
 	}
-	if len(deployment.Spec.Template.Spec.Containers) == 0 {
-		return errors.New("the Felis API image is unavailable")
-	}
-	image := deployment.Spec.Template.Spec.Containers[0].Image
 	if r.Action == "enable-ha" {
 		return e.enableHA(ctx, r, controller, peers, stage, out)
 	}
 	if r.Action == "enable" {
-		if err := stage("pause_operator"); err != nil {
-			return err
-		}
-		scale, err := e.cs.AppsV1().Deployments(e.controlNamespace).GetScale(ctx, platform.SAOperator, metav1.GetOptions{})
-		if err != nil {
-			return err
-		}
-		replicas := scale.Spec.Replicas
-		if replicas < 1 {
-			replicas = 1
-		}
-		scale.Spec.Replicas = 0
-		if _, err = e.cs.AppsV1().Deployments(e.controlNamespace).UpdateScale(ctx, platform.SAOperator, scale, metav1.UpdateOptions{}); err != nil {
-			return err
-		}
-		defer func() {
-			cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			latest, err := e.cs.AppsV1().Deployments(e.controlNamespace).GetScale(cleanup, platform.SAOperator, metav1.GetOptions{})
-			if err == nil {
-				latest.Spec.Replicas = replicas
-				_, err = e.cs.AppsV1().Deployments(e.controlNamespace).UpdateScale(cleanup, platform.SAOperator, latest, metav1.UpdateOptions{})
-			}
-			if err != nil {
-				fmt.Fprintln(out, "Operator restoration failed:", err)
-				resultErr = fmt.Errorf("operator restoration failed: %w", err)
-			}
-		}()
-		// Drain the old reconciler before the second stopped-state check.
-		for {
-			pods, err := e.cs.CoreV1().Pods(e.controlNamespace).List(ctx, metav1.ListOptions{LabelSelector: platform.LabelComponent + "=" + platform.ComponentOperator})
-			if err != nil {
-				return err
-			}
-			if len(pods.Items) == 0 {
-				break
-			}
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(time.Second):
-			}
-		}
-		if err = e.requireStopped(ctx, r); err != nil {
-			return err
-		}
-		return e.enable(ctx, r, controller, peers, stage, out)
+		return e.runEnableDistributed(ctx, r, controller, peers, stage, out)
 	}
 	if controller.Labels[placement.LabelRole] != placement.RoleController {
 		return errors.New("distributed mode is not configured on the controller")
@@ -297,24 +239,8 @@ func (e nodeExecutor) run(ctx context.Context, r nodecontrol.Request, stage func
 		return errors.New("worker name must differ from the controller")
 	}
 	// SSH trust and keys are configured on A; no password, key or bootstrap token crosses the API.
-	if err := stage("ssh_check"); err != nil {
+	if err := e.runWorkerPreflight(ctx, r, stage, out); err != nil {
 		return err
-	}
-	arch := map[string]string{"amd64": "x86_64", "arm64": "aarch64"}[runtime.GOARCH]
-	if arch == "" {
-		return errors.New("unsupported host architecture")
-	}
-	check := "set -eu\n[ \"$(uname -s)\" = Linux ] || { echo 'worker requires Linux' >&2; exit 1; }\n[ \"$(uname -m)\" = " + shellQuote(arch) + " ] || { echo 'worker architecture differs from controller' >&2; exit 1; }\n"
-	if r.Action == "join" || r.Action == "join-controller" {
-		check += "[ ! -e /etc/rancher/k3s/k3s.yaml ] && [ ! -e /var/lib/rancher/k3s/agent ] || { echo 'k3s is already installed; enrollment will not overwrite an existing node' >&2; exit 1; }\n"
-		check += "ip -o address show | awk '{print $4}' | cut -d/ -f1 | grep -Fx -- " + shellQuote(r.ExternalIP) + " >/dev/null || { echo 'fixed node IP is not assigned to the worker' >&2; exit 1; }\n"
-	}
-	if r.Action == "upgrade" {
-		check += "[ -d /var/lib/rancher/k3s/agent ] && [ ! -e /var/lib/rancher/k3s/server ] || { echo 'this host is not a Felis worker' >&2; exit 1; }\n"
-	}
-
-	if err = e.ssh(ctx, r.SSHTarget, "if [ \"$(id -u)\" = 0 ]; then bash -s; else sudo -n bash -s; fi", strings.NewReader(check), out); err != nil {
-		return fmt.Errorf("worker preflight or SSH connection failed: %w", err)
 	}
 	if r.Action == "upgrade" {
 		return e.upgrade(ctx, r, nodes.Items, controller, peers, stage, out)
@@ -332,14 +258,127 @@ func (e nodeExecutor) run(ctx context.Context, r nodecontrol.Request, stage func
 			return err
 		}
 	}
-	if err = stage("approval"); err != nil {
+	return e.runNodeApproval(ctx, r, image, stage, out, &admitting)
+}
+
+func (e nodeExecutor) prepareApproveCordon(ctx context.Context, name string, out io.Writer) (bool, error) {
+	node, err := e.cs.CoreV1().Nodes().Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return false, err
+	}
+	if node.Labels[placement.LabelRole] != placement.RoleWorker {
+		return false, errors.New("only worker nodes can be approved")
+	}
+	patch := []byte(`{"spec":{"unschedulable":true}}`)
+	if !node.Spec.Unschedulable {
+		patch = []byte(`{"spec":{"unschedulable":true},"metadata":{"annotations":{"felis.lolicon.best/node-control-cordon":"true"}}}`)
+	}
+	if _, err = e.cs.CoreV1().Nodes().Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+		return false, err
+	}
+	if err := e.liftFence(ctx, name, out); err != nil {
+		return false, err
+	}
+	return !node.Spec.Unschedulable, nil
+}
+
+func (e nodeExecutor) apiImage(ctx context.Context) (string, error) {
+	deployment, err := e.cs.AppsV1().Deployments(e.controlNamespace).Get(ctx, platform.SAAPI, metav1.GetOptions{})
+	if err != nil {
+		return "", err
+	}
+	if len(deployment.Spec.Template.Spec.Containers) == 0 {
+		return "", errors.New("the Felis API image is unavailable")
+	}
+	return deployment.Spec.Template.Spec.Containers[0].Image, nil
+}
+
+func (e nodeExecutor) runEnableDistributed(ctx context.Context, r nodecontrol.Request, controller *corev1.Node, peers []string, stage func(string) error, out io.Writer) (resultErr error) {
+	if err := stage("pause_operator"); err != nil {
 		return err
 	}
-	admitting = true
+	scale, err := e.cs.AppsV1().Deployments(e.controlNamespace).GetScale(ctx, platform.SAOperator, metav1.GetOptions{})
+	if err != nil {
+		return err
+	}
+	replicas := scale.Spec.Replicas
+	if replicas < 1 {
+		replicas = 1
+	}
+	scale.Spec.Replicas = 0
+	if _, err = e.cs.AppsV1().Deployments(e.controlNamespace).UpdateScale(ctx, platform.SAOperator, scale, metav1.UpdateOptions{}); err != nil {
+		return err
+	}
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		latest, err := e.cs.AppsV1().Deployments(e.controlNamespace).GetScale(cleanup, platform.SAOperator, metav1.GetOptions{})
+		if err == nil {
+			latest.Spec.Replicas = replicas
+			_, err = e.cs.AppsV1().Deployments(e.controlNamespace).UpdateScale(cleanup, platform.SAOperator, latest, metav1.UpdateOptions{})
+		}
+		if err != nil {
+			fmt.Fprintln(out, "Operator restoration failed:", err)
+			resultErr = fmt.Errorf("operator restoration failed: %w", err)
+		}
+	}()
+	// Drain the old reconciler before the second stopped-state check.
+	for {
+		pods, err := e.cs.CoreV1().Pods(e.controlNamespace).List(ctx, metav1.ListOptions{LabelSelector: platform.LabelComponent + "=" + platform.ComponentOperator})
+		if err != nil {
+			return err
+		}
+		if len(pods.Items) == 0 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+	if err = e.requireStopped(ctx, r); err != nil {
+		return err
+	}
+	return e.enable(ctx, r, controller, peers, stage, out)
+}
+
+func (e nodeExecutor) runWorkerPreflight(ctx context.Context, r nodecontrol.Request, stage func(string) error, out io.Writer) error {
+	if err := stage("ssh_check"); err != nil {
+		return err
+	}
+	arch := map[string]string{"amd64": "x86_64", "arm64": "aarch64"}[runtime.GOARCH]
+	if arch == "" {
+		return errors.New("unsupported host architecture")
+	}
+	check := workerPreflightScript(r.Action, arch, r.ExternalIP)
+	if err := e.ssh(ctx, r.SSHTarget, "if [ \"$(id -u)\" = 0 ]; then bash -s; else sudo -n bash -s; fi", strings.NewReader(check), out); err != nil {
+		return fmt.Errorf("worker preflight or SSH connection failed: %w", err)
+	}
+	return nil
+}
+
+func workerPreflightScript(action, arch, externalIP string) string {
+	check := "set -eu\n[ \"$(uname -s)\" = Linux ] || { echo 'worker requires Linux' >&2; exit 1; }\n[ \"$(uname -m)\" = " + shellQuote(arch) + " ] || { echo 'worker architecture differs from controller' >&2; exit 1; }\n"
+	if action == "join" || action == "join-controller" {
+		check += "[ ! -e /etc/rancher/k3s/k3s.yaml ] && [ ! -e /var/lib/rancher/k3s/agent ] || { echo 'k3s is already installed; enrollment will not overwrite an existing node' >&2; exit 1; }\n"
+		check += "ip -o address show | awk '{print $4}' | cut -d/ -f1 | grep -Fx -- " + shellQuote(externalIP) + " >/dev/null || { echo 'fixed node IP is not assigned to the worker' >&2; exit 1; }\n"
+	}
+	if action == "upgrade" {
+		check += "[ -d /var/lib/rancher/k3s/agent ] && [ ! -e /var/lib/rancher/k3s/server ] || { echo 'this host is not a Felis worker' >&2; exit 1; }\n"
+	}
+	return check
+}
+
+func (e nodeExecutor) runNodeApproval(ctx context.Context, r nodecontrol.Request, image string, stage func(string) error, out io.Writer, admitting *bool) error {
+	if err := stage("approval"); err != nil {
+		return err
+	}
+	*admitting = true
 	cmd := exec.CommandContext(ctx, e.binary, "node", "approve", "--name", r.Name, "--ssh-target", r.SSHTarget, "--image", image, "--kubeconfig", e.kubeconfig, "--namespace", e.namespace, "--control-namespace", e.controlNamespace)
 	cmd.Stdout = out
 	cmd.Stderr = out
-	if err = cmd.Run(); err != nil {
+	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("node approval failed; node remains quarantined: %w", err)
 	}
 	// Admission succeeded; release only the task's scheduling quarantine.
@@ -413,15 +452,11 @@ func nodeController(nodes []corev1.Node, ip string, extra []string, self string)
 				controller = n
 			}
 		}
-		for _, a := range n.Status.Addresses {
-			if a.Type == corev1.NodeExternalIP || a.Type == corev1.NodeInternalIP {
-				cidr, err := exactCIDR(a.Address)
-				if err != nil {
-					return nil, nil, err
-				}
-				peers = append(peers, cidr)
-			}
+		cidrs, err := nodeExactCIDRs(n)
+		if err != nil {
+			return nil, nil, err
 		}
+		peers = append(peers, cidrs...)
 	}
 	if controller == nil {
 		return nil, nil, errors.New("no controller is online")
@@ -434,8 +469,22 @@ func nodeController(nodes []corev1.Node, ip string, extra []string, self string)
 		peers = append(peers, cidr)
 	}
 	slices.Sort(peers)
-	peers = slices.Compact(peers)
-	return controller, peers, nil
+	return controller, slices.Compact(peers), nil
+}
+
+func nodeExactCIDRs(n *corev1.Node) ([]string, error) {
+	var cidrs []string
+	for _, a := range n.Status.Addresses {
+		if a.Type != corev1.NodeExternalIP && a.Type != corev1.NodeInternalIP {
+			continue
+		}
+		cidr, err := exactCIDR(a.Address)
+		if err != nil {
+			return nil, err
+		}
+		cidrs = append(cidrs, cidr)
+	}
+	return cidrs, nil
 }
 func controllerIP(n *corev1.Node) string {
 	for _, kind := range []corev1.NodeAddressType{corev1.NodeExternalIP, corev1.NodeInternalIP} {
@@ -478,46 +527,38 @@ func (e nodeExecutor) join(ctx context.Context, r nodecontrol.Request, controlle
 		return err
 	}
 	defer os.RemoveAll(temp)
-	tokenPath := filepath.Join(temp, "bootstrap")
-	tokenCmd := exec.CommandContext(ctx, e.binary, "node", "token", "--name", r.Name, "--ttl", "1h", "--out", tokenPath)
-	tokenCmd.Stdout = out
-	tokenCmd.Stderr = out
-	if err = tokenCmd.Run(); err != nil {
-		return err
-	}
-	// Revoke even on failure. The worker exchanges bootstrap credentials for its node identity.
-	token, err := os.ReadFile(tokenPath)
+	token, err := e.issueBootstrapToken(ctx, r.Name, filepath.Join(temp, "bootstrap"), out)
 	if err != nil {
 		return err
 	}
+	// Revoke even on failure. The worker exchanges bootstrap credentials for its node identity.
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		exec.CommandContext(cleanup, "k3s", "token", "delete", bootstrapTokenID(string(token))).Run()
+		exec.CommandContext(cleanup, "k3s", "token", "delete", bootstrapTokenID(token)).Run()
 	}()
 	remoteDir := "/var/tmp/felis-node-" + filepath.Base(temp)
 	if err = stage("transfer"); err != nil {
 		return err
 	}
-	script := "set -eu; umask 077; mkdir " + shellQuote(remoteDir) + "; cat > " + shellQuote(remoteDir+"/bootstrap")
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		e.ssh(cleanup, r.SSHTarget, rootCommand, strings.NewReader("rm -rf -- "+shellQuote(remoteDir)), io.Discard)
 	}()
 	// stdin carries the token; it is never in command arguments, task records or logs.
-	if err = e.ssh(ctx, r.SSHTarget, "if [ \"$(id -u)\" = 0 ]; then "+script+"; else sudo -n sh -c "+shellQuote(script)+"; fi", strings.NewReader(string(token)), out); err != nil {
+	transferScript := "set -eu; umask 077; mkdir " + shellQuote(remoteDir) + "; cat > " + shellQuote(remoteDir+"/bootstrap")
+	if err = e.ssh(ctx, r.SSHTarget, "if [ \"$(id -u)\" = 0 ]; then "+transferScript+"; else sudo -n sh -c "+shellQuote(transferScript)+"; fi", strings.NewReader(token), out); err != nil {
 		return err
 	}
-
 	if err = e.pushBinary(ctx, r.SSHTarget, remoteDir, out); err != nil {
 		return err
 	}
 	if err = stage("install_worker"); err != nil {
 		return err
 	}
-	script = "set -eu\nexport FELIS_K3S_VERSION=" + shellQuote(controller.Status.NodeInfo.KubeletVersion) + "\n" + shellQuote(remoteDir+"/felis") + " node join --name " + shellQuote(r.Name) + " --server " + shellQuote("https://"+net.JoinHostPort(controllerIP(controller), "6443")) + " --external-ip " + shellQuote(r.ExternalIP) + " --token-file " + shellQuote(remoteDir+"/bootstrap") + " --registry-ip " + shellQuote(registry.Spec.ClusterIP) + " --peers " + shellQuote(strings.Join(peers, ",")) + "\n"
-	if err = e.ssh(ctx, r.SSHTarget, rootCommand, strings.NewReader(script), out); err != nil {
+	joinCmd := workerJoinScript(remoteDir, controller.Status.NodeInfo.KubeletVersion, r.Name, controllerIP(controller), r.ExternalIP, registry.Spec.ClusterIP, peers)
+	if err = e.ssh(ctx, r.SSHTarget, rootCommand, strings.NewReader(joinCmd), out); err != nil {
 		return fmt.Errorf("worker installation failed: %w", err)
 	}
 	if err = stage("wait_ready"); err != nil {
@@ -527,6 +568,30 @@ func (e nodeExecutor) join(ctx context.Context, r nodecontrol.Request, controlle
 		return err
 	}
 	return e.recordFelisVersion(ctx, r.Name)
+}
+
+func (e nodeExecutor) issueBootstrapToken(ctx context.Context, name, tokenPath string, out io.Writer) (string, error) {
+	tokenCmd := exec.CommandContext(ctx, e.binary, "node", "token", "--name", name, "--ttl", "1h", "--out", tokenPath)
+	tokenCmd.Stdout = out
+	tokenCmd.Stderr = out
+	if err := tokenCmd.Run(); err != nil {
+		return "", err
+	}
+	token, err := os.ReadFile(tokenPath)
+	if err != nil {
+		return "", err
+	}
+	return string(token), nil
+}
+
+func workerJoinScript(remoteDir, kubeletVersion, name, ctrlIP, externalIP, registryIP string, peers []string) string {
+	return "set -eu\nexport FELIS_K3S_VERSION=" + shellQuote(kubeletVersion) + "\n" +
+		shellQuote(remoteDir+"/felis") + " node join --name " + shellQuote(name) +
+		" --server " + shellQuote("https://"+net.JoinHostPort(ctrlIP, "6443")) +
+		" --external-ip " + shellQuote(externalIP) +
+		" --token-file " + shellQuote(remoteDir+"/bootstrap") +
+		" --registry-ip " + shellQuote(registryIP) +
+		" --peers " + shellQuote(strings.Join(peers, ",")) + "\n"
 }
 
 // rootCommand runs the script on stdin as root over SSH, through sudo -n for a non-root
@@ -716,61 +781,72 @@ func (e nodeExecutor) fence(ctx context.Context, name string, stage func(string)
 	if err := stage("fence"); err != nil {
 		return err
 	}
-	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		node, err := e.cs.CoreV1().Nodes().Get(ctx, name, metav1.GetOptions{})
-		if err != nil {
-			return err
-		}
-		if placement.Online(node) {
-			return errors.New("the node is online: stop or move its servers instead of fencing it")
-		}
-		switch node.Labels[placement.LabelRole] {
-		case placement.RoleWorker:
-		case placement.RoleController:
-			// With controller high availability a lost controller is fenced from another
-			// one, never from itself and never the last one standing.
-			if name == e.selfName() {
-				return errors.New("a controller cannot fence itself")
-			}
-			nodes, err := e.cs.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
-			if err != nil {
-				return err
-			}
-			others := false
-			for i := range nodes.Items {
-				n := &nodes.Items[i]
-				if n.Name != name && n.Labels[placement.LabelRole] == placement.RoleController && placement.Online(n) {
-					others = true
-				}
-			}
-			if !others {
-				return errors.New("the last controller cannot be fenced")
-			}
-		default:
-			return errors.New("only a worker or, with controller high availability, a controller can be fenced")
-		}
-		node.Spec.Unschedulable = true
-		delete(node.Labels, placement.LabelApproved)
-		if node.Annotations == nil {
-			node.Annotations = map[string]string{}
-		}
-		now := metav1.Now()
-		if node.Annotations[distributed.AnnotationFenced] == "" {
-			node.Annotations[distributed.AnnotationFenced] = now.UTC().Format(time.RFC3339)
-		}
-		if !slices.ContainsFunc(node.Spec.Taints, isOutOfService) {
-			node.Spec.Taints = append(node.Spec.Taints, corev1.Taint{Key: distributed.TaintOutOfService, Value: "nodeshutdown", Effect: corev1.TaintEffectNoExecute, TimeAdded: &now})
-		}
-		_, err = e.cs.CoreV1().Nodes().Update(ctx, node, metav1.UpdateOptions{})
-		return err
-	})
-	if err != nil {
+	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error { return e.markNodeFenced(ctx, name) }); err != nil {
 		return err
 	}
 	fmt.Fprintf(out, "Node %s is cordoned, no longer approved, and out of service.\n", name)
 	if err := stage("release_pods"); err != nil {
 		return err
 	}
+	if err := e.releaseNodePods(ctx, name, out); err != nil {
+		return err
+	}
+	return stage("complete")
+}
+
+func (e nodeExecutor) markNodeFenced(ctx context.Context, name string) error {
+	node, err := e.cs.CoreV1().Nodes().Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return err
+	}
+	if placement.Online(node) {
+		return errors.New("the node is online: stop or move its servers instead of fencing it")
+	}
+	switch node.Labels[placement.LabelRole] {
+	case placement.RoleWorker:
+	case placement.RoleController:
+		if err := e.verifyControllerFenceAllowed(ctx, name); err != nil {
+			return err
+		}
+	default:
+		return errors.New("only a worker or, with controller high availability, a controller can be fenced")
+	}
+	node.Spec.Unschedulable = true
+	delete(node.Labels, placement.LabelApproved)
+	if node.Annotations == nil {
+		node.Annotations = map[string]string{}
+	}
+	now := metav1.Now()
+	if node.Annotations[distributed.AnnotationFenced] == "" {
+		node.Annotations[distributed.AnnotationFenced] = now.UTC().Format(time.RFC3339)
+	}
+	if !slices.ContainsFunc(node.Spec.Taints, isOutOfService) {
+		node.Spec.Taints = append(node.Spec.Taints, corev1.Taint{Key: distributed.TaintOutOfService, Value: "nodeshutdown", Effect: corev1.TaintEffectNoExecute, TimeAdded: &now})
+	}
+	_, err = e.cs.CoreV1().Nodes().Update(ctx, node, metav1.UpdateOptions{})
+	return err
+}
+
+func (e nodeExecutor) verifyControllerFenceAllowed(ctx context.Context, name string) error {
+	// With controller high availability a lost controller is fenced from another
+	// one, never from itself and never the last one standing.
+	if name == e.selfName() {
+		return errors.New("a controller cannot fence itself")
+	}
+	nodes, err := e.cs.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return err
+	}
+	for i := range nodes.Items {
+		n := &nodes.Items[i]
+		if n.Name != name && n.Labels[placement.LabelRole] == placement.RoleController && placement.Online(n) {
+			return nil
+		}
+	}
+	return errors.New("the last controller cannot be fenced")
+}
+
+func (e nodeExecutor) releaseNodePods(ctx context.Context, name string, out io.Writer) error {
 	pods, err := e.cs.CoreV1().Pods(e.namespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return err
@@ -785,7 +861,7 @@ func (e nodeExecutor) fence(ctx context.Context, name string, stage func(string)
 		}
 		fmt.Fprintf(out, "Released pod %s.\n", p.Name)
 	}
-	return stage("complete")
+	return nil
 }
 
 // Remove Kubernetes' persistent out-of-service taint when readmitting a worker.

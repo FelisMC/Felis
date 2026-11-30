@@ -41,43 +41,16 @@ func approveNode(ctx context.Context, cl client.Client, cs kubernetes.Interface,
 	if err := cl.List(ctx, &nodes); err != nil {
 		return err
 	}
-	var controller *corev1.Node
-	var controllers []*corev1.Node
-	var peers []string
-	var denied []string
-	for i := range nodes.Items {
-		node := &nodes.Items[i]
-		if node.Labels[placement.LabelRole] == placement.RoleController {
-			controllers = append(controllers, node)
-		}
-		for _, addr := range node.Status.Addresses {
-			if addr.Type == corev1.NodeInternalIP || addr.Type == corev1.NodeExternalIP {
-				cidr, err := exactCIDR(addr.Address)
-				if err != nil {
-					return err
-				}
-				peers = append(peers, cidr)
-				for _, p := range []string{"6443", "10250", "5000", "30443"} {
-					denied = append(denied, net.JoinHostPort(addr.Address, p))
-				}
-			}
-		}
+	controllers, peers, denied, err := collectClusterPeers(nodes.Items)
+	if err != nil {
+		return err
 	}
 	// Probe from the admitting controller's actual interfaces before adjusting production policy.
-	var aCIDRs []string
-	if addrs, err := net.InterfaceAddrs(); err == nil {
-		for _, a := range addrs {
-			ip, _, err := net.ParseCIDR(a.String())
-			if err == nil && !ip.IsLoopback() {
-				cidr, _ := exactCIDR(ip.String())
-				aCIDRs = append(aCIDRs, cidr)
-			}
-		}
+	aCIDRs, err := localInterfaceCIDRs()
+	if err != nil {
+		return err
 	}
-	if len(aCIDRs) == 0 {
-		return fmt.Errorf("cannot determine A's exact interface addresses")
-	}
-	controller = localController(controllers, aCIDRs)
+	controller := localController(controllers, aCIDRs)
 	if controller == nil {
 		return fmt.Errorf("run admission on an online controller")
 	}
@@ -87,39 +60,115 @@ func approveNode(ctx context.Context, cl client.Client, cs kubernetes.Interface,
 	if n.Status.NodeInfo.KubeletVersion != controller.Status.NodeInfo.KubeletVersion {
 		return fmt.Errorf("candidate k3s version must match A")
 	}
-	var apiSvc, registrySvc, archiveSvc, kubernetesSvc corev1.Service
-	for _, svc := range []struct {
-		obj      *corev1.Service
-		ns, name string
-	}{{&kubernetesSvc, "default", "kubernetes"}, {&apiSvc, controlNS, platform.SAAPI}, {&registrySvc, controlNS, "registry"}, {&archiveSvc, ns, platform.ArchiveName}} {
-		if err := cl.Get(ctx, types.NamespacedName{Namespace: svc.ns, Name: svc.name}, svc.obj); err != nil {
-			return err
-		}
-	}
-	if len(apiSvc.Spec.Ports) == 0 || apiSvc.Spec.Ports[0].NodePort == 0 {
-		return fmt.Errorf("controller API NodePort is absent")
+	kubernetesSvc, apiSvc, registrySvc, archiveSvc, err := fetchAdmissionServices(ctx, cl, ns, controlNS)
+	if err != nil {
+		return err
 	}
 	// Quarantine first. Approval is the final write, after all checks have succeeded.
-	before := n.DeepCopy()
-	if n.Labels == nil {
-		n.Labels = map[string]string{}
-	}
-	delete(n.Labels, placement.LabelApproved)
-	found := false
-	for _, t := range n.Spec.Taints {
-		if t.Key == "felis.lolicon.best/unapproved" {
-			found = true
-		}
-	}
-	if !found {
-		n.Spec.Taints = append(n.Spec.Taints, corev1.Taint{Key: "felis.lolicon.best/unapproved", Value: "true", Effect: corev1.TaintEffectNoSchedule})
-	}
-	if err := cl.Patch(ctx, &n, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
+	if err := quarantineCandidateNode(ctx, cl, &n); err != nil {
 		return err
 	}
 	if err := denyNodeAddresses(ctx, cl, ns, nodes.Items); err != nil {
 		return err
 	}
+	if err := allowRegistryPullSources(ctx, cl, controlNS, &n, peers); err != nil {
+		return err
+	}
+	ctrlIP := nodeInternalIP(controller)
+	if ctrlIP == "" {
+		return fmt.Errorf("controller has no address")
+	}
+	if err := runWorkerHostPreflight(ctx, remote, name, image, ctrlIP, ns, controlNS, kubernetesSvc.Spec.ClusterIP, apiSvc.Spec.Ports[0].NodePort, peers, controllerCIDRs(nodes.Items), stdout); err != nil {
+		return err
+	}
+	observed, err := runAdmissionProbes(ctx, cl, cs, ns, name, image, nodes.Items, aCIDRs, denied, &apiSvc, &registrySvc, &archiveSvc)
+	if err != nil {
+		return err
+	}
+	if err := allowVelocitySources(ctx, cl, ns, observed); err != nil {
+		return err
+	}
+	if err := finalizeNodeApproval(ctx, cl, name); err != nil {
+		return err
+	}
+	fmt.Fprintln(stdout, "approved worker", name, "Velocity sources", strings.Join(observed, ","))
+	return nil
+}
+
+func collectClusterPeers(nodes []corev1.Node) (controllers []*corev1.Node, peers, denied []string, err error) {
+	for i := range nodes {
+		node := &nodes[i]
+		if node.Labels[placement.LabelRole] == placement.RoleController {
+			controllers = append(controllers, node)
+		}
+		for _, addr := range node.Status.Addresses {
+			if addr.Type != corev1.NodeInternalIP && addr.Type != corev1.NodeExternalIP {
+				continue
+			}
+			cidr, err := exactCIDR(addr.Address)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			peers = append(peers, cidr)
+			for _, p := range []string{"6443", "10250", "5000", "30443"} {
+				denied = append(denied, net.JoinHostPort(addr.Address, p))
+			}
+		}
+	}
+	return controllers, peers, denied, nil
+}
+
+func localInterfaceCIDRs() ([]string, error) {
+	addrs, err := net.InterfaceAddrs()
+	var cidrs []string
+	if err == nil {
+		for _, a := range addrs {
+			ip, _, err := net.ParseCIDR(a.String())
+			if err == nil && !ip.IsLoopback() {
+				cidr, _ := exactCIDR(ip.String())
+				cidrs = append(cidrs, cidr)
+			}
+		}
+	}
+	if len(cidrs) == 0 {
+		return nil, fmt.Errorf("cannot determine A's exact interface addresses")
+	}
+	return cidrs, nil
+}
+
+func fetchAdmissionServices(ctx context.Context, cl client.Client, ns, controlNS string) (kubernetesSvc, apiSvc, registrySvc, archiveSvc corev1.Service, err error) {
+	for _, svc := range []struct {
+		obj      *corev1.Service
+		ns, name string
+	}{
+		{&kubernetesSvc, "default", "kubernetes"},
+		{&apiSvc, controlNS, platform.SAAPI},
+		{&registrySvc, controlNS, "registry"},
+		{&archiveSvc, ns, platform.ArchiveName},
+	} {
+		if err := cl.Get(ctx, types.NamespacedName{Namespace: svc.ns, Name: svc.name}, svc.obj); err != nil {
+			return kubernetesSvc, apiSvc, registrySvc, archiveSvc, err
+		}
+	}
+	if len(apiSvc.Spec.Ports) == 0 || apiSvc.Spec.Ports[0].NodePort == 0 {
+		return kubernetesSvc, apiSvc, registrySvc, archiveSvc, fmt.Errorf("controller API NodePort is absent")
+	}
+	return kubernetesSvc, apiSvc, registrySvc, archiveSvc, nil
+}
+
+func quarantineCandidateNode(ctx context.Context, cl client.Client, n *corev1.Node) error {
+	before := n.DeepCopy()
+	if n.Labels == nil {
+		n.Labels = map[string]string{}
+	}
+	delete(n.Labels, placement.LabelApproved)
+	if !slices.ContainsFunc(n.Spec.Taints, func(t corev1.Taint) bool { return t.Key == "felis.lolicon.best/unapproved" }) {
+		n.Spec.Taints = append(n.Spec.Taints, corev1.Taint{Key: "felis.lolicon.best/unapproved", Value: "true", Effect: corev1.TaintEffectNoSchedule})
+	}
+	return cl.Patch(ctx, n, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
+}
+
+func allowRegistryPullSources(ctx context.Context, cl client.Client, controlNS string, n *corev1.Node, peers []string) error {
 	// The host's Service dial may be masqueraded to its bridge gateway. Permit exact host addresses only.
 	pullSources := append([]string{}, peers...)
 	if ip, network, err := net.ParseCIDR(n.Spec.PodCIDR); err == nil && ip.To4() != nil {
@@ -139,23 +188,23 @@ func approveNode(ctx context.Context, cl client.Client, cs kubernetes.Interface,
 	for _, cidr := range pullSources {
 		registryNP.Spec.Ingress[0].From = append(registryNP.Spec.Ingress[0].From, networkingv1.NetworkPolicyPeer{IPBlock: &networkingv1.IPBlock{CIDR: cidr}})
 	}
-	if err := cl.Patch(ctx, &registryNP, client.MergeFrom(prev)); err != nil {
-		return err
-	}
-	ctrlIP := ""
-	for _, a := range controller.Status.Addresses {
+	return cl.Patch(ctx, &registryNP, client.MergeFrom(prev))
+}
+
+func nodeInternalIP(n *corev1.Node) string {
+	for _, a := range n.Status.Addresses {
 		if a.Type == corev1.NodeInternalIP {
-			ctrlIP = a.Address
-			break
+			return a.Address
 		}
 	}
-	if ctrlIP == "" {
-		return fmt.Errorf("controller has no address")
-	}
+	return ""
+}
+
+func runWorkerHostPreflight(ctx context.Context, remote, name, image, ctrlIP, ns, controlNS, apiClusterIP string, apiNodePort int32, peers, ctrlCIDRs []string, stdout io.Writer) error {
 	script := "set -euo pipefail\numask 077\n" +
 		"systemctl is-active --quiet k3s-agent\n! systemctl is-active --quiet k3s\ntest ! -f /etc/rancher/k3s/k3s.yaml\n" +
 		"ip -d link show flannel-wg | grep -q wireguard\n" +
-		"/usr/local/bin/felis node firewall --peers " + shellQuote(strings.Join(peers, ",")) + " --controller-ip " + shellQuote(ctrlIP) + " --controller-peers " + shellQuote(strings.Join(controllerCIDRs(nodes.Items), ",")) + " --api-service-ip " + shellQuote(kubernetesSvc.Spec.ClusterIP) + " --node-port " + strconv.Itoa(int(apiSvc.Spec.Ports[0].NodePort)) + " --namespace " + shellQuote(ns) + " --control-namespace " + shellQuote(controlNS) + "\n" +
+		"/usr/local/bin/felis node firewall --peers " + shellQuote(strings.Join(peers, ",")) + " --controller-ip " + shellQuote(ctrlIP) + " --controller-peers " + shellQuote(strings.Join(ctrlCIDRs, ",")) + " --api-service-ip " + shellQuote(apiClusterIP) + " --node-port " + strconv.Itoa(int(apiNodePort)) + " --namespace " + shellQuote(ns) + " --control-namespace " + shellQuote(controlNS) + "\n" +
 		"kubeconfig=/var/lib/rancher/k3s/agent/kubelet.kubeconfig\n" +
 		"/usr/local/bin/k3s kubectl --kubeconfig \"$kubeconfig\" get node " + shellQuote(name) + " -o name >/dev/null\n" +
 		"proof=$(mktemp); trap 'rm -f \"$proof\"' EXIT\n" +
@@ -168,6 +217,10 @@ func approveNode(ctx context.Context, cl client.Client, cs kubernetes.Interface,
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("worker host, NodeRestriction or uncached registry pull check failed: %w", err)
 	}
+	return nil
+}
+
+func runAdmissionProbes(ctx context.Context, cl client.Client, cs kubernetes.Interface, ns, name, image string, nodes []corev1.Node, aCIDRs, denied []string, apiSvc, registrySvc, archiveSvc *corev1.Service) ([]string, error) {
 	id := "felis-probe-" + archivetransfer.ID()[:12]
 	var objects []client.Object
 	defer func() {
@@ -184,126 +237,175 @@ func approveNode(ctx context.Context, cl client.Client, cs kubernetes.Interface,
 		objects = append(objects, o)
 		return nil
 	}
-	var endpoints []string
+	echoPods, endpoints, err := createProbeEchoTargets(id, ns, name, image, nodes, create)
+	if err != nil {
+		return nil, err
+	}
+	if err := create(probeEchoPolicy(id, ns, aCIDRs)); err != nil {
+		return nil, err
+	}
+	for _, p := range echoPods {
+		if err := waitProbePod(ctx, cl, p); err != nil {
+			return nil, err
+		}
+	}
+	// Positive probes need temporary, narrowly scoped ingress grants where the
+	// production fence admits only the controller or archive-transfer jobs.
+	for _, svc := range []*corev1.Service{apiSvc, registrySvc, archiveSvc} {
+		allow, err := probeServiceAllowPolicy(id, ns, svc)
+		if err != nil {
+			return nil, err
+		}
+		if err := create(allow); err != nil {
+			return nil, err
+		}
+	}
+	open := append([]string{}, endpoints...)
+	open = append(open, net.JoinHostPort(apiSvc.Spec.ClusterIP, "443"), net.JoinHostPort(registrySvc.Spec.ClusterIP, "5000"), net.JoinHostPort(archiveSvc.Spec.ClusterIP, "8090"))
+	positive := probeJob(id+"-positive", ns, name, image, probeArgs("--open", open), false)
+	positive.Spec.Template.Labels["felis.lolicon.best/probe-source"] = id
+	if err := create(positive); err != nil {
+		return nil, err
+	}
+	if err := waitProbeJob(ctx, cl, positive); err != nil {
+		return nil, err
+	}
+	closed := append(append([]string{}, denied...), open...)
+	closed = append(closed, "169.254.169.254:80", "169.254.170.2:80")
+	negative := probeJob(id+"-negative", ns, name, image, probeArgs("--closed", closed), true)
+	negative.Spec.Template.Spec.InitContainers = []corev1.Container{{Name: "egress-gate", Image: image, Command: []string{"/usr/local/bin/felis", "egress-gate", "--probe", net.JoinHostPort(apiSvc.Spec.ClusterIP, "443"), "--wait", "2m"}, SecurityContext: negative.Spec.Template.Spec.Containers[0].SecurityContext}}
+	if err := create(negative); err != nil {
+		return nil, err
+	}
+	if err := waitProbeJob(ctx, cl, negative); err != nil {
+		return nil, err
+	}
+	return probeVelocitySources(ctx, cs, ns, echoPods, endpoints, aCIDRs)
+}
+
+func createProbeEchoTargets(id, ns, candidateName, image string, nodes []corev1.Node, create func(client.Object) error) ([]*corev1.Pod, []string, error) {
 	var echoPods []*corev1.Pod
-	for i := range nodes.Items {
-		node := &nodes.Items[i]
-		if !placement.Online(node) || (node.Name != name && node.Labels[placement.LabelRole] != placement.RoleController && node.Labels[placement.LabelApproved] != "true") {
+	var endpoints []string
+	for i := range nodes {
+		node := &nodes[i]
+		if !placement.Online(node) || (node.Name != candidateName && node.Labels[placement.LabelRole] != placement.RoleController && node.Labels[placement.LabelApproved] != "true") {
 			continue
 		}
 		echoName := fmt.Sprintf("%s-%d", id, i)
 		p := probePod(echoName, ns, node.Name, image, []string{"--listen", ":25565"}, true)
 		p.Labels["felis.lolicon.best/probe-echo"] = id
 		if err := create(p); err != nil {
-			return err
+			return nil, nil, err
 		}
 		echoPods = append(echoPods, p)
 		svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: echoName, Namespace: ns}, Spec: corev1.ServiceSpec{Selector: map[string]string{"felis.lolicon.best/probe-name": echoName}, Ports: []corev1.ServicePort{{Port: 25565, TargetPort: intstr.FromInt32(25565)}}}}
 		if err := create(svc); err != nil {
-			return err
+			return nil, nil, err
 		}
 		endpoints = append(endpoints, net.JoinHostPort(svc.Spec.ClusterIP, "25565"))
 	}
+	return echoPods, endpoints, nil
+}
+
+func probeEchoPolicy(id, ns string, aCIDRs []string) *networkingv1.NetworkPolicy {
 	tcp := corev1.ProtocolTCP
 	port := intstr.FromInt32(25565)
-	policy := &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: id, Namespace: ns}, Spec: networkingv1.NetworkPolicySpec{PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{"felis.lolicon.best/probe-echo": id}}, PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress}, Ingress: []networkingv1.NetworkPolicyIngressRule{{From: []networkingv1.NetworkPolicyPeer{{PodSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"felis.lolicon.best/probe-source": id}}}}, Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &port}}}}}}
+	from := []networkingv1.NetworkPolicyPeer{{PodSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"felis.lolicon.best/probe-source": id}}}}
 	for _, cidr := range aCIDRs {
-		policy.Spec.Ingress[0].From = append(policy.Spec.Ingress[0].From, networkingv1.NetworkPolicyPeer{IPBlock: &networkingv1.IPBlock{CIDR: cidr}})
+		from = append(from, networkingv1.NetworkPolicyPeer{IPBlock: &networkingv1.IPBlock{CIDR: cidr}})
 	}
-	if err := create(policy); err != nil {
-		return err
+	return &networkingv1.NetworkPolicy{
+		ObjectMeta: metav1.ObjectMeta{Name: id, Namespace: ns},
+		Spec: networkingv1.NetworkPolicySpec{
+			PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{"felis.lolicon.best/probe-echo": id}},
+			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress},
+			Ingress:     []networkingv1.NetworkPolicyIngressRule{{From: from, Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &port}}}},
+		},
 	}
-	for _, p := range echoPods {
-		if err := waitProbePod(ctx, cl, p); err != nil {
-			return err
-		}
+}
+
+func probeServiceAllowPolicy(id, ns string, svc *corev1.Service) (*networkingv1.NetworkPolicy, error) {
+	if len(svc.Spec.Selector) == 0 || len(svc.Spec.Ports) == 0 {
+		return nil, fmt.Errorf("probe Service %s has no backend", svc.Name)
 	}
-	open := append([]string{}, endpoints...)
-	open = append(open, net.JoinHostPort(apiSvc.Spec.ClusterIP, "443"), net.JoinHostPort(registrySvc.Spec.ClusterIP, "5000"), net.JoinHostPort(archiveSvc.Spec.ClusterIP, "8090"))
-	// Positive probes need temporary, narrowly scoped ingress grants where the
-	// production fence admits only the controller or archive-transfer jobs.
-	for _, svc := range []*corev1.Service{&apiSvc, &registrySvc, &archiveSvc} {
-		if len(svc.Spec.Selector) == 0 || len(svc.Spec.Ports) == 0 {
-			return fmt.Errorf("probe Service %s has no backend", svc.Name)
-		}
-		targetPort := svc.Spec.Ports[0].TargetPort
-		if targetPort.IntVal == 0 && targetPort.StrVal == "" {
-			targetPort = intstr.FromInt32(svc.Spec.Ports[0].Port)
-		}
-		allow := &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: id + "-" + svc.Name, Namespace: svc.Namespace}, Spec: networkingv1.NetworkPolicySpec{
-			PodSelector: metav1.LabelSelector{MatchLabels: svc.Spec.Selector}, PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress},
-			Ingress: []networkingv1.NetworkPolicyIngressRule{{From: []networkingv1.NetworkPolicyPeer{{
-				NamespaceSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"kubernetes.io/metadata.name": ns}},
-				PodSelector:       &metav1.LabelSelector{MatchLabels: map[string]string{"felis.lolicon.best/probe-source": id}},
-			}}, Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &targetPort}}}},
-		}}
-		if err := create(allow); err != nil {
-			return err
-		}
+	tcp := corev1.ProtocolTCP
+	targetPort := svc.Spec.Ports[0].TargetPort
+	if targetPort.IntVal == 0 && targetPort.StrVal == "" {
+		targetPort = intstr.FromInt32(svc.Spec.Ports[0].Port)
 	}
-	positive := probeJob(id+"-positive", ns, name, image, probeArgs("--open", open), false)
-	positive.Spec.Template.Labels["felis.lolicon.best/probe-source"] = id
-	if err := create(positive); err != nil {
-		return err
-	}
-	if err := waitProbeJob(ctx, cl, positive); err != nil {
-		return err
-	}
-	denied = append(denied, open...)
-	denied = append(denied, "169.254.169.254:80", "169.254.170.2:80")
-	negative := probeJob(id+"-negative", ns, name, image, probeArgs("--closed", denied), true)
-	negative.Spec.Template.Spec.InitContainers = []corev1.Container{{Name: "egress-gate", Image: image, Command: []string{"/usr/local/bin/felis", "egress-gate", "--probe", net.JoinHostPort(apiSvc.Spec.ClusterIP, "443"), "--wait", "2m"}, SecurityContext: negative.Spec.Template.Spec.Containers[0].SecurityContext}}
-	if err := create(negative); err != nil {
-		return err
-	}
-	if err := waitProbeJob(ctx, cl, negative); err != nil {
-		return err
-	}
+	return &networkingv1.NetworkPolicy{
+		ObjectMeta: metav1.ObjectMeta{Name: id + "-" + svc.Name, Namespace: svc.Namespace},
+		Spec: networkingv1.NetworkPolicySpec{
+			PodSelector: metav1.LabelSelector{MatchLabels: svc.Spec.Selector},
+			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress},
+			Ingress: []networkingv1.NetworkPolicyIngressRule{{
+				From: []networkingv1.NetworkPolicyPeer{{
+					NamespaceSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"kubernetes.io/metadata.name": ns}},
+					PodSelector:       &metav1.LabelSelector{MatchLabels: map[string]string{"felis.lolicon.best/probe-source": id}},
+				}},
+				Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &targetPort}},
+			}},
+		},
+	}, nil
+}
+
+func probeVelocitySources(ctx context.Context, cs kubernetes.Interface, ns string, echoPods []*corev1.Pod, endpoints, aCIDRs []string) ([]string, error) {
 	// Dial from Velocity's host namespace and record the address observed inside each backend.
 	for _, endpoint := range endpoints {
 		c, err := net.DialTimeout("tcp", endpoint, 5*time.Second)
 		if err != nil {
-			return fmt.Errorf("velocity host cannot dial backend Service %s: %w", endpoint, err)
+			return nil, fmt.Errorf("velocity host cannot dial backend Service %s: %w", endpoint, err)
 		}
 		c.Close()
 	}
 	var observed []string
 	time.Sleep(500 * time.Millisecond)
 	for _, p := range echoPods {
-		foundA := false
 		stream, err := cs.CoreV1().Pods(ns).GetLogs(p.Name, &corev1.PodLogOptions{}).Stream(ctx)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		scan := bufio.NewScanner(stream)
-		for scan.Scan() {
-			line := scan.Text()
-			if strings.HasPrefix(line, "felis-probe-source ") {
-				host, _, err := net.SplitHostPort(strings.TrimPrefix(line, "felis-probe-source "))
-				if err == nil {
-					cidr, _ := exactCIDR(host)
-					for _, a := range aCIDRs {
-						if cidr == a {
-							observed = append(observed, cidr)
-							foundA = true
-						}
-					}
-				}
-			}
-		}
-		if !foundA {
-			stream.Close()
-			return fmt.Errorf("backend %s did not observe A as an exact source", p.Name)
-		}
-		err = scan.Err()
+		matched, foundA, scanErr := extractObservedACIDRs(stream, aCIDRs)
 		stream.Close()
-		if err != nil {
-			return err
+		if !foundA {
+			return nil, fmt.Errorf("backend %s did not observe A as an exact source", p.Name)
 		}
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		observed = append(observed, matched...)
 	}
 	if len(observed) < len(echoPods) {
-		return fmt.Errorf("backend observed a source outside A's exact interfaces")
+		return nil, fmt.Errorf("backend observed a source outside A's exact interfaces")
 	}
+	return observed, nil
+}
+
+func extractObservedACIDRs(r io.Reader, aCIDRs []string) ([]string, bool, error) {
+	var matched []string
+	foundA := false
+	scan := bufio.NewScanner(r)
+	for scan.Scan() {
+		line := scan.Text()
+		if !strings.HasPrefix(line, "felis-probe-source ") {
+			continue
+		}
+		host, _, err := net.SplitHostPort(strings.TrimPrefix(line, "felis-probe-source "))
+		if err != nil {
+			continue
+		}
+		cidr, _ := exactCIDR(host)
+		for _, a := range aCIDRs {
+			if cidr == a {
+				matched = append(matched, cidr)
+				foundA = true
+			}
+		}
+	}
+	return matched, foundA, scan.Err()
+}
+
+func allowVelocitySources(ctx context.Context, cl client.Client, ns string, observed []string) error {
 	var game networkingv1.NetworkPolicy
 	if err := cl.Get(ctx, types.NamespacedName{Namespace: ns, Name: "felis-allow-game-from-velocity"}, &game); err != nil {
 		return err
@@ -313,29 +415,26 @@ func approveNode(ctx context.Context, cl client.Client, cs kubernetes.Interface,
 	}
 	prevGame := game.DeepCopy()
 	for _, cidr := range observed {
-		exists := false
-		for _, peer := range game.Spec.Ingress[0].From {
-			if peer.IPBlock != nil && peer.IPBlock.CIDR == cidr {
-				exists = true
-				break
-			}
+		exists := slices.ContainsFunc(game.Spec.Ingress[0].From, func(peer networkingv1.NetworkPolicyPeer) bool {
+			return peer.IPBlock != nil && peer.IPBlock.CIDR == cidr
+		})
+		if !exists {
+			game.Spec.Ingress[0].From = append(game.Spec.Ingress[0].From, networkingv1.NetworkPolicyPeer{IPBlock: &networkingv1.IPBlock{CIDR: cidr}})
 		}
-		if exists {
-			continue
-		}
-		game.Spec.Ingress[0].From = append(game.Spec.Ingress[0].From, networkingv1.NetworkPolicyPeer{IPBlock: &networkingv1.IPBlock{CIDR: cidr}})
 	}
-	if err := cl.Patch(ctx, &game, client.MergeFrom(prevGame)); err != nil {
-		return err
-	}
+	return cl.Patch(ctx, &game, client.MergeFrom(prevGame))
+}
+
+func finalizeNodeApproval(ctx context.Context, cl client.Client, name string) error {
 	// Read fresh resourceVersion so concurrent node health writes cannot be overwritten.
+	var n corev1.Node
 	if err := cl.Get(ctx, types.NamespacedName{Name: name}, &n); err != nil {
 		return err
 	}
 	if !placement.Online(&n) {
 		return fmt.Errorf("worker became offline during validation")
 	}
-	before = n.DeepCopy()
+	before := n.DeepCopy()
 	n.Labels[placement.LabelIdentity] = name
 	n.Labels[placement.LabelRole] = placement.RoleWorker
 	n.Labels[placement.LabelApproved] = "true"
@@ -346,11 +445,7 @@ func approveNode(ctx context.Context, cl client.Client, cs kubernetes.Interface,
 		}
 	}
 	n.Spec.Taints = taints
-	if err := cl.Patch(ctx, &n, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
-		return err
-	}
-	fmt.Fprintln(stdout, "approved worker", name, "Velocity sources", strings.Join(observed, ","))
-	return nil
+	return cl.Patch(ctx, &n, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
 }
 
 func probeArgs(flag string, addresses []string) []string {
@@ -440,17 +535,25 @@ func denyNodeAddresses(ctx context.Context, cl client.Client, ns string, nodes [
 			if err != nil {
 				return err
 			}
-			for i := range np.Spec.Egress {
-				for k := range np.Spec.Egress[i].To {
-					block := np.Spec.Egress[i].To[k].IPBlock
-					if block != nil && ((strings.Contains(cidr, ":") && block.CIDR == "::/0") || (!strings.Contains(cidr, ":") && block.CIDR == "0.0.0.0/0")) {
-						block.Except = append(block.Except, cidr)
-					}
-				}
-			}
+			appendEgressCIDRExcept(&np, cidr)
 		}
 	}
 	return cl.Patch(ctx, &np, client.MergeFrom(before))
+}
+
+func appendEgressCIDRExcept(np *networkingv1.NetworkPolicy, cidr string) {
+	target := "0.0.0.0/0"
+	if strings.Contains(cidr, ":") {
+		target = "::/0"
+	}
+	for i := range np.Spec.Egress {
+		for k := range np.Spec.Egress[i].To {
+			block := np.Spec.Egress[i].To[k].IPBlock
+			if block != nil && block.CIDR == target {
+				block.Except = append(block.Except, cidr)
+			}
+		}
+	}
 }
 
 // localController is the online controller one of whose addresses is this host's: the

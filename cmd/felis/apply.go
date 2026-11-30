@@ -130,57 +130,14 @@ func buildMinecraftServerFromApplyRequest(req applyRequest, namespace string) (*
 	if strings.TrimSpace(req.Image) == "" {
 		return nil, fmt.Errorf("image is required")
 	}
-
 	policy, err := parseApplyAutostartPolicy(req.AutostartPolicy)
 	if err != nil {
 		return nil, err
 	}
-
-	memQ, err := parseApplyPositiveQuantity(req.Memory, "memory")
+	resources, memLim, err := parseApplyResources(req.Memory, req.Resources)
 	if err != nil {
 		return nil, err
 	}
-	limits := corev1.ResourceList{corev1.ResourceMemory: memQ}
-	requests := corev1.ResourceList{corev1.ResourceMemory: memQ}
-
-	if req.Resources != nil {
-		if req.Resources.Memory != "" {
-			q, err := parseApplyPositiveQuantity(req.Resources.Memory, "resources.memory")
-			if err != nil {
-				return nil, err
-			}
-			limits[corev1.ResourceMemory] = q
-		}
-		if req.Resources.MemoryRequest != "" {
-			q, err := parseApplyPositiveQuantity(req.Resources.MemoryRequest, "resources.memoryRequest")
-			if err != nil {
-				return nil, err
-			}
-			requests[corev1.ResourceMemory] = q
-		}
-		if req.Resources.CPU != "" {
-			q, err := parseApplyPositiveQuantity(req.Resources.CPU, "resources.cpu")
-			if err != nil {
-				return nil, err
-			}
-			limits[corev1.ResourceCPU] = q
-		}
-		if req.Resources.CPURequest != "" {
-			q, err := parseApplyPositiveQuantity(req.Resources.CPURequest, "resources.cpuRequest")
-			if err != nil {
-				return nil, err
-			}
-			requests[corev1.ResourceCPU] = q
-		}
-	}
-	if err := validateResourceCeilings(requests, limits); err != nil {
-		return nil, err
-	}
-	memLim, ok := limits[corev1.ResourceMemory]
-	if !ok || memLim.IsZero() {
-		return nil, fmt.Errorf("internal error: refusing to create a server without a memory ceiling")
-	}
-
 	storageQ, err := parseApplyPositiveQuantity(req.Storage, "storage")
 	if err != nil {
 		return nil, err
@@ -199,7 +156,7 @@ func buildMinecraftServerFromApplyRequest(req applyRequest, namespace string) (*
 			DesiredState:    v1alpha1.DesiredStopped,
 			AutostartPolicy: policy,
 			Storage:         v1alpha1.StorageSpec{Size: storageQ.String()},
-			Resources:       corev1.ResourceRequirements{Limits: limits, Requests: requests},
+			Resources:       resources,
 			// Matches felis-api's create: login-gate fallback while stopped, RCON on, default idle stop.
 			FallbackServer: naming.SystemLoginServer,
 			Rcon: v1alpha1.RconSpec{
@@ -212,6 +169,46 @@ func buildMinecraftServerFromApplyRequest(req applyRequest, namespace string) (*
 			Idle: v1alpha1.DefaultIdle(),
 		},
 	}, nil
+}
+
+func parseApplyResources(baseMemory string, overrides *resourceRequest) (corev1.ResourceRequirements, resource.Quantity, error) {
+	memQ, err := parseApplyPositiveQuantity(baseMemory, "memory")
+	if err != nil {
+		return corev1.ResourceRequirements{}, resource.Quantity{}, err
+	}
+	limits := corev1.ResourceList{corev1.ResourceMemory: memQ}
+	requests := corev1.ResourceList{corev1.ResourceMemory: memQ}
+
+	if overrides != nil {
+		for _, field := range []struct {
+			raw   string
+			label string
+			dest  corev1.ResourceList
+			key   corev1.ResourceName
+		}{
+			{overrides.Memory, "resources.memory", limits, corev1.ResourceMemory},
+			{overrides.MemoryRequest, "resources.memoryRequest", requests, corev1.ResourceMemory},
+			{overrides.CPU, "resources.cpu", limits, corev1.ResourceCPU},
+			{overrides.CPURequest, "resources.cpuRequest", requests, corev1.ResourceCPU},
+		} {
+			if field.raw == "" {
+				continue
+			}
+			q, err := parseApplyPositiveQuantity(field.raw, field.label)
+			if err != nil {
+				return corev1.ResourceRequirements{}, resource.Quantity{}, err
+			}
+			field.dest[field.key] = q
+		}
+	}
+	if err := validateResourceCeilings(requests, limits); err != nil {
+		return corev1.ResourceRequirements{}, resource.Quantity{}, err
+	}
+	memLim, ok := limits[corev1.ResourceMemory]
+	if !ok || memLim.IsZero() {
+		return corev1.ResourceRequirements{}, resource.Quantity{}, fmt.Errorf("internal error: refusing to create a server without a memory ceiling")
+	}
+	return corev1.ResourceRequirements{Limits: limits, Requests: requests}, memLim, nil
 }
 
 func checkSubdomainUnique(ctx context.Context, cl client.Client, namespace, subdomain string) error {

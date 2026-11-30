@@ -181,19 +181,19 @@ func cmdBackupNow(args []string, stdout, stderr io.Writer) int {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
+	r, cleanup := newBackupNowRunner(cl, cfg, accountableOSUser(), stdout, stderr)
+	defer cleanup()
+	return r.run(ctx, fs.Args(), *yes, *stop)
+}
+
+func newBackupNowRunner(cl client.Client, cfg *config.Config, osUser string, stdout, stderr io.Writer) (*backupNowRun, func()) {
 	ns := cfg.K8s.Namespace
-	osUser := accountableOSUser()
 	jobs := api.NewK8sJobStatus(cl, ns)
 	var baseURL, token string
 	var repo ownerStore
 	var drv *store.PostgresDriver
-	defer func() {
-		if drv != nil {
-			_ = drv.Close()
-		}
-	}()
 	hc := &http.Client{Timeout: backupRequestTimeout}
-	r := backupNowRun{
+	r := &backupNowRun{
 		out:  stdout,
 		errw: stderr,
 		ns:   ns,
@@ -237,7 +237,12 @@ func cmdBackupNow(args []string, stdout, stderr io.Writer) int {
 		now:   time.Now,
 		sleep: func(ctx context.Context, d time.Duration) { sleepCtx(ctx, d) },
 	}
-	return r.run(ctx, fs.Args(), *yes, *stop)
+	cleanup := func() {
+		if drv != nil {
+			_ = drv.Close()
+		}
+	}
+	return r, cleanup
 }
 
 // sleepCtx waits d or until ctx ends.
@@ -395,6 +400,19 @@ func (r *backupNowRun) run(ctx context.Context, names []string, yes, stop bool) 
 	// The stopped worlds go first, so a felis-api that cannot take a backup is
 	// found before any server is stopped for one.
 	sort.SliceStable(worlds, func(i, j int) bool { return worlds[i].stopped && !worlds[j].stopped })
+	work := r.printPlan(worlds, stop)
+	if !yes {
+		if work == 0 {
+			fmt.Fprintln(r.out, "Nothing to back up.")
+		} else {
+			fmt.Fprintln(r.out, "Nothing changed. Run again with -yes to back them up.")
+		}
+		return 0
+	}
+	return r.executeWorlds(ctx, worlds, stop)
+}
+
+func (r *backupNowRun) printPlan(worlds []backupNowWorld, stop bool) int {
 	width := 0
 	for _, w := range worlds {
 		width = max(width, len(w.name))
@@ -414,19 +432,14 @@ func (r *backupNowRun) run(ctx context.Context, names []string, yes, stop bool) 
 	if stopping {
 		fmt.Fprintln(r.out, "Stopping disconnects the players on those servers, and they stay stopped afterwards.")
 	}
-	if !yes {
-		if work == 0 {
-			fmt.Fprintln(r.out, "Nothing to back up.")
-		} else {
-			fmt.Fprintln(r.out, "Nothing changed. Run again with -yes to back them up.")
-		}
-		return 0
-	}
+	return work
+}
 
+func (r *backupNowRun) executeWorlds(ctx context.Context, worlds []backupNowWorld, stop bool) int {
 	var done, failed, busy, empty int
 	var leftStopped []string
 	for _, w := range worlds {
-		if err := ctx.Err(); err != nil {
+		if ctx.Err() != nil {
 			break
 		}
 		switch {
@@ -462,8 +475,10 @@ func (r *backupNowRun) run(ctx context.Context, names []string, yes, stop bool) 
 		}
 		done++
 	}
+	return r.printSummary(done, failed, busy, empty, leftStopped, ctx.Err() != nil)
+}
 
-	interrupted := ctx.Err() != nil
+func (r *backupNowRun) printSummary(done, failed, busy, empty int, leftStopped []string, interrupted bool) int {
 	if interrupted {
 		fmt.Fprintln(r.out, "Interrupted: a backup Job already started runs to its end.")
 	}

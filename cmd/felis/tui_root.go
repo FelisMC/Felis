@@ -179,157 +179,45 @@ func (m *rootModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		m.pushSize()
 		return m, nil
-
 	case preflightDoneMsg:
 		if m.adminExists {
 			return m.startOwnerSetup()
 		}
 		return m.openConnectChooser()
-
 	case setupReadyMsg:
 		m.result.username = msg.username
 		return m.showStatus()
-
 	case menuChoiceMsg:
-		// The break-glass menu picked an account operation; build its screen. Both reuse
-		// stageOwner (the rail is suppressed in break-glass, so the stage is only a label).
-		m.stage = stageOwner
-		switch msg.op {
-		case bgAddOperator:
-			return m.adopt(newOperatorModel(m.ctx, m.store, m.osUser).withRecovery(m.recovery))
-		case bgHaltServer:
-			return m.adopt(newHaltModel(m.ctx, m.store, m.namespace, m.osUser))
-		case bgSyncBackup:
-			// The picker lists workload servers (m.namespace); the felis-api-internal
-			// Service + service token the peer dials live in the control namespace.
-			return m.adopt(newBackupModel(m.ctx, m.namespace, platform.DefaultControlNamespace, m.osUser))
-		default:
-			return m.adopt(newOwnerModel(m.ctx, m.store, m.osUser, m.adminExists).withRecovery(m.recovery))
-		}
-
+		return m.handleMenuChoice(msg)
 	case haltResultMsg:
-		// Recovery halts terminate the TUI after recording the durable summary.
-		if msg.err != nil {
-			m.err = msg.err
-			return m, tea.Quit
-		}
-		if msg.done {
-			m.result.halted = true
-			m.result.haltServer = msg.outcome.name
-			m.result.haltNamespace = msg.outcome.namespace
-			m.result.haltAlreadyStopped = msg.outcome.alreadyStopped
-			m.result.haltSystemServer = msg.outcome.system
-			if msg.outcome.auditErr != nil {
-				m.result.haltAuditWarning = msg.outcome.auditErr.Error()
-			}
-		}
-		return m, tea.Quit
-
+		return m.handleHaltResult(msg)
 	case backupResultMsg:
-		// Record recovery-backup results before quitting; cancellation and an empty fleet make no change.
-		if msg.err != nil {
-			m.err = msg.err
-			return m, tea.Quit
-		}
-		if msg.done {
-			m.result.backedUp = true
-			m.result.backupServer = msg.outcome.name
-			m.result.backupStatus = msg.outcome.status
-		}
-		return m, tea.Quit
-
+		return m.handleBackupResult(msg)
 	case ownerResultMsg:
-		if msg.err != nil {
-			m.err = msg.err
-			return m, tea.Quit
-		}
-		m.result.provisioned = true
-		m.result.isOperator = msg.isOperator
-		m.result.username = msg.username
-		m.result.setupTokenURL = msg.setupTokenURL
-		m.result.mode = msg.mode
-		m.result.accountable = msg.accountable
-		m.result.auditWarning = msg.auditWarning
-		if m.mode == consoleModeBreakGlass {
-			return m, tea.Quit
-		}
-		m.adminExists = true
-		if m.result.alreadySetUp {
-			return m.showStatus()
-		}
-		return m.showSummary()
-
+		return m.handleOwnerResult(msg)
 	case connectResultMsg:
-		m.applyConnectResult(msg)
-		if m.reconfiguringConnect {
-			m.reconfiguringConnect = false
-			if stage, screen, ok := m.takeReturn(); ok {
-				switch stage {
-				case stageOwner:
-					return m.startOwnerSetup()
-				case stageSummary:
-					if m.result.setupTokenURL != "" {
-						return m.startOwnerSetup()
-					}
-					return m.showSummary()
-				default:
-					m.stage = stage
-					m.screen = screen
-					m.reviewing = -1
-					m.pushSize()
-					return m, nil
-				}
-			}
-			if m.result.setupTokenURL != "" {
-				return m.startOwnerSetup()
-			}
-			return m.showSummary()
-		}
-		m.stage = stageMail
-		return m.adopt(newMailStepModel(currentSMTPInputs()))
-
+		return m.handleConnectResult(msg)
 	case smtpResultMsg:
-		if msg.configured {
-			m.mailDetail = msg.detail
-		}
-		if m.reconfiguringMail {
-			m.reconfiguringMail = false
-			return m.backFromDetour()
-		}
-		if m.stage != stageMail {
-			return m.backFromDetour()
-		}
-		m.mailDetail = msg.detail
-		if !m.adminExists {
-			return m.startOwnerSetup()
-		}
-		return m.showSummary()
-
+		return m.handleSMTPResult(msg)
 	case reconfigureSMTPMsg:
 		m.returnStage, m.returnScreen = 0, nil
 		return m.adopt(newSMTPModel(currentSMTPInputs()))
-
 	case reconfigureStorageMsg, storageBackMsg:
 		// Upload storage is a summary detour: the chooser opens on the current backend with the non-secret S3 fields filled in.
 		method, prefill := currentStorageInputs()
 		return m.adopt(newStorageChooserModel(m.rootDomain, method, prefill))
-
 	case storageResultMsg:
 		m.result.storageMethod = msg.method
 		m.result.storageDetail = msg.detail
 		return m.backFromDetour()
-
 	case storageCancelMsg:
 		return m.backFromDetour()
-
 	case goBackMsg:
 		return m.openConnectChooser()
-
 	case reconfigureConnectMsg:
 		m.returnStage, m.returnScreen = 0, nil
 		m.reconfiguringConnect = true
 		return m.openConnectChooser()
-
 	case connectCancelMsg:
 		m.reconfiguringConnect = false
 		return m.backFromDetour()
@@ -344,6 +232,127 @@ func (m *rootModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	}
 	return m, nil
+}
+
+func (m *rootModel) handleMenuChoice(msg menuChoiceMsg) (tea.Model, tea.Cmd) {
+	// The break-glass menu picked an account operation; build its screen. Both reuse
+	// stageOwner (the rail is suppressed in break-glass, so the stage is only a label).
+	m.stage = stageOwner
+	switch msg.op {
+	case bgAddOperator:
+		return m.adopt(newOperatorModel(m.ctx, m.store, m.osUser).withRecovery(m.recovery))
+	case bgHaltServer:
+		return m.adopt(newHaltModel(m.ctx, m.store, m.namespace, m.osUser))
+	case bgSyncBackup:
+		// The picker lists workload servers (m.namespace); the felis-api-internal
+		// Service + service token the peer dials live in the control namespace.
+		return m.adopt(newBackupModel(m.ctx, m.namespace, platform.DefaultControlNamespace, m.osUser))
+	default:
+		return m.adopt(newOwnerModel(m.ctx, m.store, m.osUser, m.adminExists).withRecovery(m.recovery))
+	}
+}
+
+func (m *rootModel) handleHaltResult(msg haltResultMsg) (tea.Model, tea.Cmd) {
+	// Recovery halts terminate the TUI after recording the durable summary.
+	if msg.err != nil {
+		m.err = msg.err
+		return m, tea.Quit
+	}
+	if msg.done {
+		m.result.halted = true
+		m.result.haltServer = msg.outcome.name
+		m.result.haltNamespace = msg.outcome.namespace
+		m.result.haltAlreadyStopped = msg.outcome.alreadyStopped
+		m.result.haltSystemServer = msg.outcome.system
+		if msg.outcome.auditErr != nil {
+			m.result.haltAuditWarning = msg.outcome.auditErr.Error()
+		}
+	}
+	return m, tea.Quit
+}
+
+func (m *rootModel) handleBackupResult(msg backupResultMsg) (tea.Model, tea.Cmd) {
+	// Record recovery-backup results before quitting; cancellation and an empty fleet make no change.
+	if msg.err != nil {
+		m.err = msg.err
+		return m, tea.Quit
+	}
+	if msg.done {
+		m.result.backedUp = true
+		m.result.backupServer = msg.outcome.name
+		m.result.backupStatus = msg.outcome.status
+	}
+	return m, tea.Quit
+}
+
+func (m *rootModel) handleOwnerResult(msg ownerResultMsg) (tea.Model, tea.Cmd) {
+	if msg.err != nil {
+		m.err = msg.err
+		return m, tea.Quit
+	}
+	m.result.provisioned = true
+	m.result.isOperator = msg.isOperator
+	m.result.username = msg.username
+	m.result.setupTokenURL = msg.setupTokenURL
+	m.result.mode = msg.mode
+	m.result.accountable = msg.accountable
+	m.result.auditWarning = msg.auditWarning
+	if m.mode == consoleModeBreakGlass {
+		return m, tea.Quit
+	}
+	m.adminExists = true
+	if m.result.alreadySetUp {
+		return m.showStatus()
+	}
+	return m.showSummary()
+}
+
+func (m *rootModel) handleConnectResult(msg connectResultMsg) (tea.Model, tea.Cmd) {
+	m.applyConnectResult(msg)
+	if !m.reconfiguringConnect {
+		m.stage = stageMail
+		return m.adopt(newMailStepModel(currentSMTPInputs()))
+	}
+	m.reconfiguringConnect = false
+	if stage, screen, ok := m.takeReturn(); ok {
+		switch stage {
+		case stageOwner:
+			return m.startOwnerSetup()
+		case stageSummary:
+			if m.result.setupTokenURL != "" {
+				return m.startOwnerSetup()
+			}
+			return m.showSummary()
+		default:
+			m.stage = stage
+			m.screen = screen
+			m.reviewing = -1
+			m.pushSize()
+			return m, nil
+		}
+	}
+	if m.result.setupTokenURL != "" {
+		return m.startOwnerSetup()
+	}
+	return m.showSummary()
+}
+
+func (m *rootModel) handleSMTPResult(msg smtpResultMsg) (tea.Model, tea.Cmd) {
+	if msg.configured {
+		m.mailDetail = msg.detail
+	}
+	if m.reconfiguringMail {
+		m.reconfiguringMail = false
+		return m.backFromDetour()
+	}
+	if m.stage != stageMail {
+		return m.backFromDetour()
+	}
+	m.mailDetail = msg.detail
+	if !m.adminExists {
+		return m.startOwnerSetup()
+	}
+	return m.showSummary()
 }
 
 // Size each replacement screen before its first render.

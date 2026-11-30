@@ -55,60 +55,10 @@ func cmdFiles(args []string, stdout, stderr io.Writer) int {
 	req := fileedit.Request{
 		Op: *op, Path: *path, To: *to, Query: *query, Cursor: *cursor, Paths: selected, Expect: *expect, CreateOnly: *createOnly, Overwrite: *overwrite,
 	}
-
-	// Pass base64 content through the environment to keep file secrets out of process argv.
-	switch *op {
-	case fileedit.OpPaperGlobalPatch:
-		if *sourceURL != "" || *sum == "" {
-			fmt.Fprintln(stderr, "felis files: a protected configuration patch needs inline content and --sha256")
-			return 2
-		}
-		content, err := fileedit.ContentFromEnv(os.LookupEnv)
-		if err != nil {
-			fmt.Fprintln(stderr, "felis files: invalid protected configuration patch input")
-			return 2
-		}
-		req.Content, req.ContentSHA256 = content, *sum
-	case fileedit.OpWrite:
-		// The content's SHA-256 comes with it, so bytes that changed on the way
-		// to this Job are refused rather than written (Request.ContentSHA256).
-		if *sum == "" {
-			fmt.Fprintln(stderr, "felis files: a write needs --sha256")
-			return 2
-		}
-		var content []byte
-		var err error
-		if *sourceURL != "" {
-			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-			defer stop()
-			content, err = fetchWrite(ctx, *sourceURL, os.Getenv(fileedit.UploadTokenEnv), *size)
-		} else {
-			content, err = fileedit.ContentFromEnv(os.LookupEnv)
-		}
-		if err != nil {
-			fmt.Fprintf(stderr, "felis files: %v\n", err)
-			return 2
-		}
-		req.Content, req.ContentSHA256 = content, *sum
-	case fileedit.OpUpload:
-		token := os.Getenv(fileedit.UploadTokenEnv)
-		if *sourceURL == "" || token == "" {
-			fmt.Fprintf(stderr, "felis files: an upload needs --source-url and %s\n", fileedit.UploadTokenEnv)
-			return 2
-		}
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer stop()
-		req.Upload = &fileedit.Upload{
-			Size: *size, SHA256: *sum,
-			Open: func() (io.ReadCloser, error) { return fetchUpload(ctx, *sourceURL, token) },
-			Landed: func() {
-				if err := reportLanded(ctx, *sourceURL, token); err != nil {
-					// The file is in place; felis-api drops its copy when it
-					// has sat idle long enough, and the panel cancels it too.
-					fmt.Fprintf(stderr, "felis files: tell felis-api the upload landed: %v\n", err)
-				}
-			},
-		}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if code := attachFileRequestPayload(ctx, &req, *sourceURL, *sum, *size, stderr); code != 0 {
+		return code
 	}
 	// Progress lines let asynchronous upload and extraction Jobs report without blocking API requests.
 	req.Progress = fileedit.ThrottledProgress(stdout, time.Second, time.Now)
@@ -123,6 +73,60 @@ func cmdFiles(args []string, stdout, stderr io.Writer) int {
 		// The result exists but could not be delivered. Exiting non-zero is the only signal left: felis-api would otherwise find no marked line and have to guess why.
 		fmt.Fprintf(stderr, "felis files: %v\n", err)
 		return 1
+	}
+	return 0
+}
+
+func attachFileRequestPayload(ctx context.Context, req *fileedit.Request, sourceURL, sum string, size int64, stderr io.Writer) int {
+	// Pass base64 content through the environment to keep file secrets out of process argv.
+	switch req.Op {
+	case fileedit.OpPaperGlobalPatch:
+		if sourceURL != "" || sum == "" {
+			fmt.Fprintln(stderr, "felis files: a protected configuration patch needs inline content and --sha256")
+			return 2
+		}
+		content, err := fileedit.ContentFromEnv(os.LookupEnv)
+		if err != nil {
+			fmt.Fprintln(stderr, "felis files: invalid protected configuration patch input")
+			return 2
+		}
+		req.Content, req.ContentSHA256 = content, sum
+	case fileedit.OpWrite:
+		// The content's SHA-256 comes with it, so bytes that changed on the way
+		// to this Job are refused rather than written (Request.ContentSHA256).
+		if sum == "" {
+			fmt.Fprintln(stderr, "felis files: a write needs --sha256")
+			return 2
+		}
+		var content []byte
+		var err error
+		if sourceURL != "" {
+			content, err = fetchWrite(ctx, sourceURL, os.Getenv(fileedit.UploadTokenEnv), size)
+		} else {
+			content, err = fileedit.ContentFromEnv(os.LookupEnv)
+		}
+		if err != nil {
+			fmt.Fprintf(stderr, "felis files: %v\n", err)
+			return 2
+		}
+		req.Content, req.ContentSHA256 = content, sum
+	case fileedit.OpUpload:
+		token := os.Getenv(fileedit.UploadTokenEnv)
+		if sourceURL == "" || token == "" {
+			fmt.Fprintf(stderr, "felis files: an upload needs --source-url and %s\n", fileedit.UploadTokenEnv)
+			return 2
+		}
+		req.Upload = &fileedit.Upload{
+			Size: size, SHA256: sum,
+			Open: func() (io.ReadCloser, error) { return fetchUpload(ctx, sourceURL, token) },
+			Landed: func() {
+				if err := reportLanded(ctx, sourceURL, token); err != nil {
+					// The file is in place; felis-api drops its copy when it
+					// has sat idle long enough, and the panel cancels it too.
+					fmt.Fprintf(stderr, "felis files: tell felis-api the upload landed: %v\n", err)
+				}
+			},
+		}
 	}
 	return 0
 }

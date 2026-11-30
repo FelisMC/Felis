@@ -258,44 +258,8 @@ func (m *edgeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyMsg:
-		switch m.step {
-		case egIntro:
-			return m.handleIntroKey(msg)
-		case egWorking:
-			if msg.String() == "ctrl+c" {
-				return m, tea.Quit
-			}
-			return m, nil
-		case egDone:
-			switch msg.String() {
-			case "ctrl+c", "esc", "enter":
-				return m, m.sendEdgeResult()
-			}
-			return m, nil
-		case egError:
-			switch msg.String() {
-			case "ctrl+c":
-				return m, tea.Quit
-			case "enter":
-				// Re-run with the same (still-valid) inputs. Setup is idempotent,
-				// so a retry recovers cleanly from a transient failure.
-				return m, m.startSetup()
-			case "esc":
-				m.step = egForm
-				m.lastErr, m.prog = nil, nil
-				m.form = m.build()
-				return m, m.form.Init()
-			}
-			return m, nil
-		case egForm:
-			// Intercept Esc and Ctrl+C separately because huh reports both as StateAborted.
-			switch msg.String() {
-			case "ctrl+c":
-				return m, tea.Quit
-			case "esc":
-				m.step = egIntro
-				return m, nil
-			}
+		if handled, model, cmd := m.handleKey(msg); handled {
+			return model, cmd
 		}
 	}
 
@@ -315,6 +279,50 @@ func (m *edgeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	}
 	return m, nil
+}
+
+func (m *edgeModel) handleKey(msg tea.KeyMsg) (bool, tea.Model, tea.Cmd) {
+	key := msg.String()
+	switch m.step {
+	case egIntro:
+		model, cmd := m.handleIntroKey(msg)
+		return true, model, cmd
+	case egWorking:
+		if key == "ctrl+c" {
+			return true, m, tea.Quit
+		}
+		return true, m, nil
+	case egDone:
+		if key == "ctrl+c" || key == "esc" || key == "enter" {
+			return true, m, m.sendEdgeResult()
+		}
+		return true, m, nil
+	case egError:
+		switch key {
+		case "ctrl+c":
+			return true, m, tea.Quit
+		case "enter":
+			// Re-run with the same (still-valid) inputs. Setup is idempotent,
+			// so a retry recovers cleanly from a transient failure.
+			return true, m, m.startSetup()
+		case "esc":
+			m.step = egForm
+			m.lastErr, m.prog = nil, nil
+			m.form = m.build()
+			return true, m, m.form.Init()
+		}
+		return true, m, nil
+	case egForm:
+		// Intercept Esc and Ctrl+C separately because huh reports both as StateAborted.
+		switch key {
+		case "ctrl+c":
+			return true, m, tea.Quit
+		case "esc":
+			m.step = egIntro
+			return true, m, nil
+		}
+	}
+	return false, m, nil
 }
 
 func (m *edgeModel) View() string {

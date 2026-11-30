@@ -91,15 +91,26 @@ func check(addr, secret, name, id string, timeout time.Duration) (Result, error)
 	_ = conn.SetDeadline(deadline)
 	c := &mcConn{rw: conn, threshold: -1}
 
+	if err := c.send(0x00, encodeLoginHandshake(proto, addr)); err != nil {
+		return res, err
+	}
+	if err := c.send(0x00, encodeLoginStart(proto, name, uuid)); err != nil {
+		return res, err
+	}
+	return readLoginOutcome(c, proto, secret, name, uuid, res)
+}
+
+func encodeLoginHandshake(proto int, addr string) []byte {
 	host, port, _ := net.SplitHostPort(addr)
 	var hs bytes.Buffer
 	writeVarInt(&hs, proto)
 	writeString(&hs, host)
 	_ = binary.Write(&hs, binary.BigEndian, uint16(atoiPort(port)))
 	writeVarInt(&hs, 2)
-	if err := c.send(0x00, hs.Bytes()); err != nil {
-		return res, err
-	}
+	return hs.Bytes()
+}
+
+func encodeLoginStart(proto int, name string, uuid [16]byte) []byte {
 	var ls bytes.Buffer
 	writeString(&ls, name)
 	switch {
@@ -115,10 +126,10 @@ func check(addr, secret, name, id string, timeout time.Duration) (Result, error)
 	case proto == 759: // 1.19: name, no signature data
 		ls.WriteByte(0)
 	}
-	if err := c.send(0x00, ls.Bytes()); err != nil {
-		return res, err
-	}
+	return ls.Bytes()
+}
 
+func readLoginOutcome(c *mcConn, proto int, secret, name string, uuid [16]byte, res Result) (Result, error) {
 	for {
 		pid, body, err := c.recv()
 		if err != nil {
@@ -138,54 +149,66 @@ func check(addr, secret, name, id string, timeout time.Duration) (Result, error)
 			}
 			c.threshold = t
 		case 0x04: // login plugin request
-			msgID, err := readVarInt(r)
+			forwarded, err := handleLoginPluginRequest(c, r, secret, uuid, name)
 			if err != nil {
 				return res, err
 			}
-			channel, err := readString(r)
-			if err != nil {
-				return res, err
-			}
-			var reply bytes.Buffer
-			writeVarInt(&reply, msgID)
-			if channel != "velocity:player_info" || secret == "" {
-				reply.WriteByte(0) // not understood
-			} else {
+			if forwarded {
 				res.Forwarded = true
-				reply.WriteByte(1)
-				reply.Write(forwardingData(secret, uuid, name))
-			}
-			if err := c.send(0x02, reply.Bytes()); err != nil {
-				return res, err
 			}
 		case 0x02: // login success
-			if proto >= 735 { // 1.16+: binary UUID
-				var got [16]byte
-				if _, err := io.ReadFull(r, got[:]); err != nil {
-					return res, err
-				}
-				res.UUID = formatUUID(got)
-			} else {
-				s, err := readString(r)
-				if err != nil {
-					return res, err
-				}
-				res.UUID = strings.ToLower(s)
-			}
-			res.Name, _ = readString(r)
-			switch res.UUID {
-			case formatUUID(uuid):
-				res.Identity = "forwarded"
-			case formatUUID(offlineUUID(name)):
-				res.Identity = "offline"
-			default:
-				res.Identity = "other"
-			}
-			return res, nil
+			return parseLoginSuccess(r, proto, uuid, name, res)
 		default:
 			return res, fmt.Errorf("unexpected login packet 0x%02x", pid)
 		}
 	}
+}
+
+func handleLoginPluginRequest(c *mcConn, r *bytes.Reader, secret string, uuid [16]byte, name string) (bool, error) {
+	msgID, err := readVarInt(r)
+	if err != nil {
+		return false, err
+	}
+	channel, err := readString(r)
+	if err != nil {
+		return false, err
+	}
+	var reply bytes.Buffer
+	writeVarInt(&reply, msgID)
+	forwarded := channel == "velocity:player_info" && secret != ""
+	if !forwarded {
+		reply.WriteByte(0) // not understood
+	} else {
+		reply.WriteByte(1)
+		reply.Write(forwardingData(secret, uuid, name))
+	}
+	return forwarded, c.send(0x02, reply.Bytes())
+}
+
+func parseLoginSuccess(r *bytes.Reader, proto int, uuid [16]byte, name string, res Result) (Result, error) {
+	if proto >= 735 { // 1.16+: binary UUID
+		var got [16]byte
+		if _, err := io.ReadFull(r, got[:]); err != nil {
+			return res, err
+		}
+		res.UUID = formatUUID(got)
+	} else {
+		s, err := readString(r)
+		if err != nil {
+			return res, err
+		}
+		res.UUID = strings.ToLower(s)
+	}
+	res.Name, _ = readString(r)
+	switch res.UUID {
+	case formatUUID(uuid):
+		res.Identity = "forwarded"
+	case formatUUID(offlineUUID(name)):
+		res.Identity = "offline"
+	default:
+		res.Identity = "other"
+	}
+	return res, nil
 }
 
 // forwardingData is Velocity's MODERN_DEFAULT (version 1) player info, signed.

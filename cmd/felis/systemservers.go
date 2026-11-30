@@ -262,75 +262,68 @@ func systemServerPlans(images systemImages, apiBaseURL, rootDomain, panelHostnam
 // ensureSystemServers creates missing login and lobby servers; existing ones are never overwritten and a service with no image is skipped.
 func ensureSystemServers(ctx context.Context, cl client.Client, namespace string, images systemImages, apiBaseURL, rootDomain, panelHostname string) []systemServerOutcome {
 	plans := systemServerPlans(images, apiBaseURL, rootDomain, panelHostname)
-
 	outcomes := make([]systemServerOutcome, 0, len(plans))
 	for _, p := range plans {
-		if p.image == "" {
-			outcomes = append(outcomes, systemServerOutcome{name: p.name, skipped: "image not configured"})
-			continue
-		}
-		ms, err := p.build(p.image, namespace)
-		if err != nil {
-			outcomes = append(outcomes, systemServerOutcome{name: p.name, err: err})
-			continue
-		}
-		// An existing service is a skip, not an AlreadyExists error; a user server on a reserved name is never adopted.
-		var existing v1alpha1.MinecraftServer
-		getErr := cl.Get(ctx, client.ObjectKeyFromObject(ms), &existing)
-		if getErr == nil {
-			if existing.Labels[v1alpha1.LabelSystemRole] != p.name {
-				outcomes = append(outcomes, systemServerOutcome{
-					name: p.name,
-					err: fmt.Errorf(
-						"existing MinecraftServer %s/%s is not marked as the Felis %q system role; remove or rename it, then rerun setup",
-						namespace, p.name, p.name,
-					),
-				})
-				continue
-			}
-			refreshed, err := refreshDerivedEnv(ctx, cl, &existing, ms)
-			if err != nil {
-				outcomes = append(outcomes, systemServerOutcome{name: p.name, err: err})
-				continue
-			}
-			skipped := "already exists"
-			if refreshed {
-				skipped = "already exists; refreshed the console hostnames it points players at"
-			}
-			outcomes = append(outcomes, systemServerOutcome{name: p.name, available: true, skipped: skipped})
-			continue
-		}
-		if !apierrors.IsNotFound(getErr) {
-			outcomes = append(outcomes, systemServerOutcome{name: p.name, err: getErr})
-			continue
-		}
-		if err := cl.Create(ctx, ms); err != nil {
-			if apierrors.IsAlreadyExists(err) {
-				// Close the Get/Create race without trusting the object that won it.
-				var raced v1alpha1.MinecraftServer
-				if getErr := cl.Get(ctx, client.ObjectKeyFromObject(ms), &raced); getErr != nil {
-					outcomes = append(outcomes, systemServerOutcome{name: p.name, err: getErr})
-					continue
-				}
-				if raced.Labels[v1alpha1.LabelSystemRole] != p.name {
-					outcomes = append(outcomes, systemServerOutcome{
-						name: p.name,
-						err: fmt.Errorf(
-							"concurrent MinecraftServer %s/%s is not marked as the Felis %q system role; refusing to adopt it",
-							namespace, p.name, p.name,
-						),
-					})
-					continue
-				}
-				outcomes = append(outcomes, systemServerOutcome{name: p.name, available: true, skipped: "already exists"})
-				continue
-			}
-			outcomes = append(outcomes, systemServerOutcome{name: p.name, err: err})
-			continue
-		}
-		outcomes = append(outcomes, systemServerOutcome{name: p.name, created: true, available: true, desiredState: ms.Spec.DesiredState})
+		outcomes = append(outcomes, ensureOneSystemServer(ctx, cl, namespace, p))
 	}
 	return outcomes
+}
+
+func ensureOneSystemServer(ctx context.Context, cl client.Client, namespace string, p systemServerPlan) systemServerOutcome {
+	if p.image == "" {
+		return systemServerOutcome{name: p.name, skipped: "image not configured"}
+	}
+	ms, err := p.build(p.image, namespace)
+	if err != nil {
+		return systemServerOutcome{name: p.name, err: err}
+	}
+	// An existing service is a skip, not an AlreadyExists error; a user server on a reserved name is never adopted.
+	var existing v1alpha1.MinecraftServer
+	getErr := cl.Get(ctx, client.ObjectKeyFromObject(ms), &existing)
+	if getErr == nil {
+		if existing.Labels[v1alpha1.LabelSystemRole] != p.name {
+			return systemServerOutcome{
+				name: p.name,
+				err: fmt.Errorf(
+					"existing MinecraftServer %s/%s is not marked as the Felis %q system role; remove or rename it, then rerun setup",
+					namespace, p.name, p.name,
+				),
+			}
+		}
+		refreshed, err := refreshDerivedEnv(ctx, cl, &existing, ms)
+		if err != nil {
+			return systemServerOutcome{name: p.name, err: err}
+		}
+		skipped := "already exists"
+		if refreshed {
+			skipped = "already exists; refreshed the console hostnames it points players at"
+		}
+		return systemServerOutcome{name: p.name, available: true, skipped: skipped}
+	}
+	if !apierrors.IsNotFound(getErr) {
+		return systemServerOutcome{name: p.name, err: getErr}
+	}
+	if err := cl.Create(ctx, ms); err != nil {
+		if !apierrors.IsAlreadyExists(err) {
+			return systemServerOutcome{name: p.name, err: err}
+		}
+		// Close the Get/Create race without trusting the object that won it.
+		var raced v1alpha1.MinecraftServer
+		if getErr := cl.Get(ctx, client.ObjectKeyFromObject(ms), &raced); getErr != nil {
+			return systemServerOutcome{name: p.name, err: getErr}
+		}
+		if raced.Labels[v1alpha1.LabelSystemRole] != p.name {
+			return systemServerOutcome{
+				name: p.name,
+				err: fmt.Errorf(
+					"concurrent MinecraftServer %s/%s is not marked as the Felis %q system role; refusing to adopt it",
+					namespace, p.name, p.name,
+				),
+			}
+		}
+		return systemServerOutcome{name: p.name, available: true, skipped: "already exists"}
+	}
+	return systemServerOutcome{name: p.name, created: true, available: true, desiredState: ms.Spec.DesiredState}
 }
 
 // derivedSystemEnv lists env vars computed from config. Unlike the rest of an existing system server they are
@@ -500,80 +493,26 @@ func provisionSecretReplicas(ctx context.Context, cl client.Client, controlNS, m
 // Replicate only Type and Data; preserve existing values unless refreshExisting requests replacement.
 func ensureSecretReplica(ctx context.Context, cl client.Client, controlNamespace, minecraftNamespace, secretName, secretKey, label, where string, refreshExisting bool) systemServerOutcome {
 	name := label + " (" + where + ")"
-	validate := func(secret *corev1.Secret, location, skipped string) systemServerOutcome {
-		if len(secret.Data[secretKey]) == 0 {
-			return systemServerOutcome{name: name, skipped: fmt.Sprintf(
-				"Secret %s/%s has no non-empty %q key", location, secretName, secretKey)}
-		}
-		return systemServerOutcome{name: name, available: true, skipped: skipped}
-	}
-	refreshFromControl := func(existing *corev1.Secret) systemServerOutcome {
-		var src corev1.Secret
-		if err := cl.Get(ctx, client.ObjectKey{Namespace: controlNamespace, Name: secretName}, &src); err != nil {
-			if apierrors.IsNotFound(err) {
-				return systemServerOutcome{name: name, skipped: fmt.Sprintf(
-					"source Secret %s/%s not found — provision it (deploy/bootstrap.sh), then re-run setup",
-					controlNamespace, secretName)}
-			}
-			return systemServerOutcome{name: name, err: err}
-		}
-		if out := validate(&src, controlNamespace, ""); !out.available {
-			return out
-		}
-		changed, err := patchOnConflictRetry(ctx, cl, existing, func() bool {
-			if bytes.Equal(existing.Data[secretKey], src.Data[secretKey]) {
-				return false
-			}
-			if existing.Data == nil {
-				existing.Data = map[string][]byte{}
-			}
-			existing.Data[secretKey] = src.Data[secretKey]
-			return true
-		})
-		if err != nil {
-			return systemServerOutcome{name: name, err: err}
-		}
-		if !changed {
-			return validate(existing, minecraftNamespace, "already current")
-		}
-		return systemServerOutcome{name: name, updated: true, available: true}
-	}
 	if controlNamespace == minecraftNamespace {
 		// Same namespace needs no replica, but the source must exist.
 		var existing corev1.Secret
 		err := cl.Get(ctx, client.ObjectKey{Namespace: minecraftNamespace, Name: secretName}, &existing)
 		if err == nil {
-			return validate(&existing, minecraftNamespace, "control and minecraft namespaces coincide")
+			return validateSecretKey(name, &existing, minecraftNamespace, secretName, secretKey, "control and minecraft namespaces coincide")
 		}
-		if apierrors.IsNotFound(err) {
-			return systemServerOutcome{name: name, skipped: fmt.Sprintf(
-				"source Secret %s/%s not found — provision it (deploy/bootstrap.sh), then re-run setup",
-				controlNamespace, secretName)}
-		}
-		return systemServerOutcome{name: name, err: err}
+		return missingSourceSecretOutcome(name, controlNamespace, secretName, err)
 	}
 	// Never overwrite an existing replica (it may hold a rotated value).
 	var existing corev1.Secret
 	getErr := cl.Get(ctx, client.ObjectKey{Namespace: minecraftNamespace, Name: secretName}, &existing)
 	if getErr == nil {
-		if refreshExisting {
-			return refreshFromControl(&existing)
-		}
-		return validate(&existing, minecraftNamespace, "already exists")
+		return handleExistingSecretReplica(ctx, cl, name, controlNamespace, minecraftNamespace, secretName, secretKey, refreshExisting, &existing)
 	}
 	if !apierrors.IsNotFound(getErr) {
 		return systemServerOutcome{name: name, err: getErr}
 	}
-	var src corev1.Secret
-	if err := cl.Get(ctx, client.ObjectKey{Namespace: controlNamespace, Name: secretName}, &src); err != nil {
-		if apierrors.IsNotFound(err) {
-			return systemServerOutcome{name: name, skipped: fmt.Sprintf(
-				"source Secret %s/%s not found — provision it (deploy/bootstrap.sh), then re-run setup",
-				controlNamespace, secretName)}
-		}
-		return systemServerOutcome{name: name, err: err}
-	}
-	if out := validate(&src, controlNamespace, ""); !out.available {
+	src, out := readControlSecretSource(ctx, cl, name, controlNamespace, secretName, secretKey)
+	if !out.available {
 		return out
 	}
 	replica := &corev1.Secret{
@@ -582,16 +521,69 @@ func ensureSecretReplica(ctx context.Context, cl client.Client, controlNamespace
 		Data:       src.Data,
 	}
 	if err := cl.Create(ctx, replica); err != nil {
-		if apierrors.IsAlreadyExists(err) {
-			if getErr := cl.Get(ctx, client.ObjectKey{Namespace: minecraftNamespace, Name: secretName}, &existing); getErr != nil {
-				return systemServerOutcome{name: name, err: getErr}
-			}
-			if refreshExisting {
-				return refreshFromControl(&existing)
-			}
-			return validate(&existing, minecraftNamespace, "already exists")
+		if !apierrors.IsAlreadyExists(err) {
+			return systemServerOutcome{name: name, err: err}
 		}
-		return systemServerOutcome{name: name, err: err}
+		if getErr := cl.Get(ctx, client.ObjectKey{Namespace: minecraftNamespace, Name: secretName}, &existing); getErr != nil {
+			return systemServerOutcome{name: name, err: getErr}
+		}
+		return handleExistingSecretReplica(ctx, cl, name, controlNamespace, minecraftNamespace, secretName, secretKey, refreshExisting, &existing)
 	}
 	return systemServerOutcome{name: name, created: true, available: true}
+}
+
+func validateSecretKey(name string, secret *corev1.Secret, location, secretName, secretKey, skipped string) systemServerOutcome {
+	if len(secret.Data[secretKey]) == 0 {
+		return systemServerOutcome{name: name, skipped: fmt.Sprintf(
+			"Secret %s/%s has no non-empty %q key", location, secretName, secretKey)}
+	}
+	return systemServerOutcome{name: name, available: true, skipped: skipped}
+}
+
+func missingSourceSecretOutcome(name, controlNamespace, secretName string, err error) systemServerOutcome {
+	if apierrors.IsNotFound(err) {
+		return systemServerOutcome{name: name, skipped: fmt.Sprintf(
+			"source Secret %s/%s not found — provision it (deploy/bootstrap.sh), then re-run setup",
+			controlNamespace, secretName)}
+	}
+	return systemServerOutcome{name: name, err: err}
+}
+
+func readControlSecretSource(ctx context.Context, cl client.Client, name, controlNamespace, secretName, secretKey string) (*corev1.Secret, systemServerOutcome) {
+	var src corev1.Secret
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: controlNamespace, Name: secretName}, &src); err != nil {
+		return nil, missingSourceSecretOutcome(name, controlNamespace, secretName, err)
+	}
+	out := validateSecretKey(name, &src, controlNamespace, secretName, secretKey, "")
+	if !out.available {
+		return nil, out
+	}
+	return &src, out
+}
+
+func handleExistingSecretReplica(ctx context.Context, cl client.Client, name, controlNamespace, minecraftNamespace, secretName, secretKey string, refreshExisting bool, existing *corev1.Secret) systemServerOutcome {
+	if !refreshExisting {
+		return validateSecretKey(name, existing, minecraftNamespace, secretName, secretKey, "already exists")
+	}
+	src, out := readControlSecretSource(ctx, cl, name, controlNamespace, secretName, secretKey)
+	if !out.available {
+		return out
+	}
+	changed, err := patchOnConflictRetry(ctx, cl, existing, func() bool {
+		if bytes.Equal(existing.Data[secretKey], src.Data[secretKey]) {
+			return false
+		}
+		if existing.Data == nil {
+			existing.Data = map[string][]byte{}
+		}
+		existing.Data[secretKey] = src.Data[secretKey]
+		return true
+	})
+	if err != nil {
+		return systemServerOutcome{name: name, err: err}
+	}
+	if !changed {
+		return validateSecretKey(name, existing, minecraftNamespace, secretName, secretKey, "already current")
+	}
+	return systemServerOutcome{name: name, updated: true, available: true}
 }

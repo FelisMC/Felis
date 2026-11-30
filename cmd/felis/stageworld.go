@@ -47,22 +47,16 @@ type copyOptions struct {
 	owner, replace bool
 }
 
+type stagedDirTime struct {
+	path string
+	mod  time.Time
+	perm fs.FileMode
+}
+
 func copyTree(from, to string, opt copyOptions) (stageStats, error) {
 	var st stageStats
-	entries, err := os.ReadDir(to)
-	if err != nil {
+	if err := prepareStageDest(to, opt.replace); err != nil {
 		return st, err
-	}
-	if len(entries) > 0 && opt.replace {
-		for _, e := range entries {
-			if err := os.RemoveAll(filepath.Join(to, e.Name())); err != nil {
-				return st, err
-			}
-		}
-		entries = nil
-	}
-	if len(entries) > 0 {
-		return st, fmt.Errorf("%s is not empty", to)
 	}
 	need, err := treeSize(from)
 	if err != nil {
@@ -71,76 +65,9 @@ func copyTree(from, to string, opt copyOptions) (stageStats, error) {
 	if free, err := stageFreeBytes(to); err == nil && free < need {
 		return st, fmt.Errorf("the scratch space has %d bytes free and the world holds %d", free, need)
 	}
-	type dirTime struct {
-		path string
-		mod  time.Time
-		perm fs.FileMode
-	}
-	var dirs []dirTime
+	var dirs []stagedDirTime
 	err = filepath.WalkDir(from, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			// A file deleted between the listing and the copy is not part of the
-			// frozen world: the server only deletes while saving is on.
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil
-			}
-			return err
-		}
-		rel, err := filepath.Rel(from, path)
-		if err != nil {
-			return err
-		}
-		dest := filepath.Join(to, rel)
-		info, err := d.Info()
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		switch mode := info.Mode(); {
-		case mode.IsDir():
-			if rel != "." {
-				if err := os.Mkdir(dest, mode.Perm()|0o700); err != nil {
-					return err
-				}
-			}
-			if opt.owner {
-				if err := keepOwner(dest, info); err != nil {
-					return err
-				}
-			}
-			dirs = append(dirs, dirTime{dest, info.ModTime(), mode.Perm()})
-		case mode&fs.ModeSymlink != 0:
-			target, err := os.Readlink(path)
-			if err != nil {
-				return err
-			}
-			if err := os.Symlink(target, dest); err != nil || !opt.owner {
-				return err
-			}
-			return keepOwner(dest, info)
-		case mode.IsRegular():
-			cloned, n, err := copyFile(path, dest, mode.Perm())
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			st.files++
-			st.bytes += n
-			if cloned {
-				st.cloned++
-			}
-			if opt.owner {
-				if err := keepOwner(dest, info); err != nil {
-					return err
-				}
-			}
-			return os.Chtimes(dest, info.ModTime(), info.ModTime())
-		}
-		return nil
+		return copyTreeEntry(from, to, path, d, err, opt, &st, &dirs)
 	})
 	if err != nil {
 		return st, err
@@ -158,6 +85,91 @@ func copyTree(from, to string, opt copyOptions) (stageStats, error) {
 		}
 	}
 	return st, nil
+}
+
+func prepareStageDest(to string, replace bool) error {
+	entries, err := os.ReadDir(to)
+	if err != nil {
+		return err
+	}
+	if len(entries) == 0 {
+		return nil
+	}
+	if !replace {
+		return fmt.Errorf("%s is not empty", to)
+	}
+	for _, e := range entries {
+		if err := os.RemoveAll(filepath.Join(to, e.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func copyTreeEntry(from, to, path string, d fs.DirEntry, walkErr error, opt copyOptions, st *stageStats, dirs *[]stagedDirTime) error {
+	if walkErr != nil {
+		// A file deleted between the listing and the copy is not part of the
+		// frozen world: the server only deletes while saving is on.
+		if errors.Is(walkErr, fs.ErrNotExist) {
+			return nil
+		}
+		return walkErr
+	}
+	rel, err := filepath.Rel(from, path)
+	if err != nil {
+		return err
+	}
+	dest := filepath.Join(to, rel)
+	info, err := d.Info()
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	switch mode := info.Mode(); {
+	case mode.IsDir():
+		if rel != "." {
+			if err := os.Mkdir(dest, mode.Perm()|0o700); err != nil {
+				return err
+			}
+		}
+		if opt.owner {
+			if err := keepOwner(dest, info); err != nil {
+				return err
+			}
+		}
+		*dirs = append(*dirs, stagedDirTime{dest, info.ModTime(), mode.Perm()})
+	case mode&fs.ModeSymlink != 0:
+		target, err := os.Readlink(path)
+		if err != nil {
+			return err
+		}
+		if err := os.Symlink(target, dest); err != nil || !opt.owner {
+			return err
+		}
+		return keepOwner(dest, info)
+	case mode.IsRegular():
+		cloned, n, err := copyFile(path, dest, mode.Perm())
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		st.files++
+		st.bytes += n
+		if cloned {
+			st.cloned++
+		}
+		if opt.owner {
+			if err := keepOwner(dest, info); err != nil {
+				return err
+			}
+		}
+		return os.Chtimes(dest, info.ModTime(), info.ModTime())
+	}
+	return nil
 }
 
 // keepOwner gives dest the owner of the entry info describes (not following a link).

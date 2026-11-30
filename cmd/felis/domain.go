@@ -623,19 +623,9 @@ func (h domainHost) set(ctx context.Context, arg string, apply bool) (int, error
 	if err != nil {
 		return 1, err
 	}
-	edited := make(map[string][]byte, len(targets))
-	for _, t := range targets {
-		raw, err := os.ReadFile(t.real)
-		if err != nil {
-			return 1, err
-		}
-		out, err := editTOMLStrings(raw, domainTOMLEdits(plan.to))
-		if err != nil {
-			return 1, fmt.Errorf("%s: %w; set [server] root_domain and [auth] panel_hostname / admin_hostname there by hand, then run this again", t.path, err)
-		}
-		if !bytes.Equal(raw, out) {
-			edited[t.real] = out
-		}
+	edited, err := prepareDomainTOMLEdits(targets, plan.to)
+	if err != nil {
+		return 1, err
 	}
 	action, oldCert, err := h.certPlan(plan.to)
 	if err != nil {
@@ -653,22 +643,9 @@ func (h domainHost) set(ctx context.Context, arg string, apply bool) (int, error
 	}
 
 	fmt.Fprintln(h.out, "\nApplying:")
-	for _, t := range targets {
-		out, ok := edited[t.real]
-		if !ok {
-			fmt.Fprintf(h.out, "  - %s: already on %s\n", t.path, plan.to.root)
-			continue
-		}
-		info, err := os.Stat(t.real)
-		if err != nil {
-			return 1, err
-		}
-		if err := replaceFileKeepingMode(t.real, info, out); err != nil {
-			return 1, fmt.Errorf("write %s: %w", t.path, err)
-		}
-		fmt.Fprintf(h.out, "  - %s: updated\n", t.path)
+	if err := h.writeDomainTOMLEdits(targets, edited, plan.to.root); err != nil {
+		return 1, err
 	}
-
 	if action == certReissue {
 		if err := h.reissueCert(plan.to, oldCert); err != nil {
 			return 1, err
@@ -689,21 +666,9 @@ func (h domainHost) set(ctx context.Context, arg string, apply bool) (int, error
 	if err != nil {
 		return 1, err
 	}
-
-	roll := secretsChanged
-	if !roll {
-		live, err := h.liveAPI(ctx, plan.to.panel)
-		roll = err != nil || live.names != plan.to || live.cert == nil || !certCovers(live.cert, plan.to.panel, plan.to.admin)
+	if err := h.rollAPIIfStale(ctx, secretsChanged, plan.to); err != nil {
+		return 1, err
 	}
-	if roll {
-		if err := h.rollAPI(ctx); err != nil {
-			return 1, fmt.Errorf("roll felis-api: %w", err)
-		}
-		fmt.Fprintln(h.out, "  - felis-api: rolled out on the new config and certificate (everyone signs in again)")
-	} else {
-		fmt.Fprintln(h.out, "  - felis-api: already serving the new names")
-	}
-
 	if hostProxy {
 		if err := h.restartProxyIfStale(ctx, propsChanged); err != nil {
 			return 1, err
@@ -715,6 +680,60 @@ func (h domainHost) set(ctx context.Context, arg string, apply bool) (int, error
 
 	fmt.Fprintln(h.out)
 	return h.check(ctx), nil
+}
+
+func prepareDomainTOMLEdits(targets []tomlTarget, to domainNames) (map[string][]byte, error) {
+	edited := make(map[string][]byte, len(targets))
+	for _, t := range targets {
+		raw, err := os.ReadFile(t.real)
+		if err != nil {
+			return nil, err
+		}
+		out, err := editTOMLStrings(raw, domainTOMLEdits(to))
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w; set [server] root_domain and [auth] panel_hostname / admin_hostname there by hand, then run this again", t.path, err)
+		}
+		if !bytes.Equal(raw, out) {
+			edited[t.real] = out
+		}
+	}
+	return edited, nil
+}
+
+func (h domainHost) writeDomainTOMLEdits(targets []tomlTarget, edited map[string][]byte, root string) error {
+	for _, t := range targets {
+		out, ok := edited[t.real]
+		if !ok {
+			fmt.Fprintf(h.out, "  - %s: already on %s\n", t.path, root)
+			continue
+		}
+		info, err := os.Stat(t.real)
+		if err != nil {
+			return err
+		}
+		if err := replaceFileKeepingMode(t.real, info, out); err != nil {
+			return fmt.Errorf("write %s: %w", t.path, err)
+		}
+		fmt.Fprintf(h.out, "  - %s: updated\n", t.path)
+	}
+	return nil
+}
+
+func (h domainHost) rollAPIIfStale(ctx context.Context, secretsChanged bool, to domainNames) error {
+	roll := secretsChanged
+	if !roll {
+		live, err := h.liveAPI(ctx, to.panel)
+		roll = err != nil || live.names != to || live.cert == nil || !certCovers(live.cert, to.panel, to.admin)
+	}
+	if !roll {
+		fmt.Fprintln(h.out, "  - felis-api: already serving the new names")
+		return nil
+	}
+	if err := h.rollAPI(ctx); err != nil {
+		return fmt.Errorf("roll felis-api: %w", err)
+	}
+	fmt.Fprintln(h.out, "  - felis-api: rolled out on the new config and certificate (everyone signs in again)")
+	return nil
 }
 
 func (h domainHost) printPlan(ctx context.Context, p domainPlan, action certAction, smtp bool) {
@@ -1112,31 +1131,46 @@ func (h domainHost) checks(ctx context.Context, cfg *config.Config, want domainN
 	add := func(status, surface, format string, a ...any) {
 		out = append(out, domainCheck{status, surface, fmt.Sprintf(format, a...)})
 	}
-	match := func(surface string, got domainNames) {
-		if got == want {
-			add("ok", surface, "on the names")
-		} else {
-			add("FAIL", surface, "has %s", namesDetail(got))
-		}
-	}
+	h.checkTOMLConfigs(want, add)
+	h.checkConfigSecrets(ctx, cfg.K8s.Namespace, want, add)
+	h.checkCertAndAPI(ctx, want, add)
+	h.checkProxy(ctx, want, add)
+	h.checkLoginGate(ctx, cfg.K8s.Namespace, want, add)
+	h.checkTunnel(want, add)
+	h.checkDNS(ctx, want, add)
+	return out
+}
 
+func recordDomainMatch(want domainNames, surface string, got domainNames, add func(status, surface, format string, a ...any)) {
+	if got == want {
+		add("ok", surface, "on the names")
+	} else {
+		add("FAIL", surface, "has %s", namesDetail(got))
+	}
+}
+
+func (h domainHost) checkTOMLConfigs(want domainNames, add func(status, surface, format string, a ...any)) {
 	targets, err := h.tomlTargets()
 	if err != nil {
 		add("FAIL", "config files", "%v", err)
 	}
 	for _, t := range targets {
 		raw, err := os.ReadFile(t.real)
-		if err == nil {
-			var got domainNames
-			if got, err = tomlDomainNames(raw); err == nil {
-				match(t.path, got)
-				continue
-			}
+		if err != nil {
+			add("FAIL", t.path, "%v", err)
+			continue
 		}
-		add("FAIL", t.path, "%v", err)
+		got, err := tomlDomainNames(raw)
+		if err != nil {
+			add("FAIL", t.path, "%v", err)
+			continue
+		}
+		recordDomainMatch(want, t.path, got, add)
 	}
+}
 
-	for _, ns := range h.configNamespaces(cfg.K8s.Namespace) {
+func (h domainHost) checkConfigSecrets(ctx context.Context, minecraftNS string, want domainNames, add func(status, surface, format string, a ...any)) {
+	for _, ns := range h.configNamespaces(minecraftNS) {
 		surface := "Secret " + ns + "/" + platform.ConfigSecretName
 		var sec corev1.Secret
 		if err := h.cl.Get(ctx, client.ObjectKey{Namespace: ns, Name: platform.ConfigSecretName}, &sec); err != nil {
@@ -1148,9 +1182,11 @@ func (h domainHost) checks(ctx context.Context, cfg *config.Config, want domainN
 			add("FAIL", surface, "%v", err)
 			continue
 		}
-		match(surface, got)
+		recordDomainMatch(want, surface, got, add)
 	}
+}
 
+func (h domainHost) checkCertAndAPI(ctx context.Context, want domainNames, add func(status, surface, format string, a ...any)) {
 	certOK := false
 	switch c, err := readCertFile(h.paths.cert); {
 	case err != nil:
@@ -1164,13 +1200,14 @@ func (h domainHost) checks(ctx context.Context, cfg *config.Config, want domainN
 	var tlsSec corev1.Secret
 	certPEM, _ := os.ReadFile(h.paths.cert)
 	keyPEM, _ := os.ReadFile(h.paths.key)
+	tlsSurface := "Secret " + h.controlNS + "/" + platform.APITLSSecretName
 	switch err := h.cl.Get(ctx, client.ObjectKey{Namespace: h.controlNS, Name: platform.APITLSSecretName}, &tlsSec); {
 	case err != nil:
-		add("FAIL", "Secret "+h.controlNS+"/"+platform.APITLSSecretName, "%v", err)
+		add("FAIL", tlsSurface, "%v", err)
 	case !bytes.Equal(tlsSec.Data[corev1.TLSCertKey], certPEM) || !bytes.Equal(tlsSec.Data[corev1.TLSPrivateKeyKey], keyPEM):
-		add("FAIL", "Secret "+h.controlNS+"/"+platform.APITLSSecretName, "differs from %s / %s", h.paths.cert, h.paths.key)
+		add("FAIL", tlsSurface, "differs from %s / %s", h.paths.cert, h.paths.key)
 	default:
-		add("ok", "Secret "+h.controlNS+"/"+platform.APITLSSecretName, "matches the certificate files")
+		add("ok", tlsSurface, "matches the certificate files")
 	}
 
 	switch live, err := h.liveAPI(ctx, want.panel); {
@@ -1185,11 +1222,11 @@ func (h domainHost) checks(ctx context.Context, cfg *config.Config, want domainN
 	default:
 		add("ok", "felis-api", "serves the names and a certificate that covers them")
 	}
+}
 
-	h.checkProxy(ctx, want, add)
-
+func (h domainHost) checkLoginGate(ctx context.Context, minecraftNS string, want domainNames, add func(status, surface, format string, a ...any)) {
 	var ms v1alpha1.MinecraftServer
-	switch err := h.cl.Get(ctx, client.ObjectKey{Namespace: cfg.K8s.Namespace, Name: naming.SystemLoginServer}, &ms); {
+	switch err := h.cl.Get(ctx, client.ObjectKey{Namespace: minecraftNS, Name: naming.SystemLoginServer}, &ms); {
 	case apierrors.IsNotFound(err):
 		add("-", "login gate", "not installed")
 	case err != nil:
@@ -1201,9 +1238,9 @@ func (h domainHost) checks(ctx context.Context, cfg *config.Config, want domainN
 		}
 		if env[envRootDomain] != want.root || env[envPanelHostname] != want.panel {
 			add("FAIL", "login gate", "the MinecraftServer env has %s=%q, %s=%q", envRootDomain, env[envRootDomain], envPanelHostname, env[envPanelHostname])
-			break
+			return
 		}
-		switch envOK, ready, err := h.loginPodState(ctx, cfg.K8s.Namespace, want); {
+		switch envOK, ready, err := h.loginPodState(ctx, minecraftNS, want); {
 		case err != nil:
 			add("FAIL", "login gate", "env is right; its pod: %v", err)
 		case !envOK:
@@ -1214,10 +1251,6 @@ func (h domainHost) checks(ctx context.Context, cfg *config.Config, want domainN
 			add("ok", "login gate", "env and running pod on the names")
 		}
 	}
-
-	h.checkTunnel(want, add)
-	h.checkDNS(ctx, want, add)
-	return out
 }
 
 func mustCertDER(certPEM []byte) []byte {

@@ -126,13 +126,7 @@ func cmdUpdate(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if *windowCheck {
-		other := false
-		fs.Visit(func(f *flag.Flag) { other = other || (f.Name != "window-check" && f.Name != "config") })
-		if other {
-			fmt.Fprintln(stderr, "felis update: --window-check takes only --config")
-			return 2
-		}
-		return checkWindowNow(context.Background(), opts.cfgPath, time.Now(), stderr)
+		return runUpdateWindowCheck(fs, opts.cfgPath, stderr)
 	}
 	if nanoHost(nanoUnitPath, hostBootstrapDonePath) {
 		fmt.Fprintln(stderr, "felis update: this host runs Felis-nano, which the installer updates; rerun it in nano mode:")
@@ -144,23 +138,9 @@ func cmdUpdate(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	opts.followMain(*dev, resolvedVersion())
-	opts.selected = map[string]bool{}
-	for sel, on := range flags {
-		if *on || opts.all {
-			opts.selected[sel] = true
-		}
-	}
+	opts.selected = collectSelectedUpdateTargets(flags, opts.all)
 	if len(opts.selected) == 1 && opts.selected["mc"] {
-		if opts.apply {
-			fmt.Fprintln(stderr, "felis update: Minecraft is managed through each server's image, not a platform update")
-			return 2
-		}
-		for _, t := range updateTargets {
-			if t.selector == "mc" {
-				fmt.Fprintln(stdout, t.note)
-			}
-		}
-		return 0
+		return handleMinecraftOnlyUpdate(opts.apply, stdout, stderr)
 	}
 	if opts.apply && os.Geteuid() != 0 {
 		fmt.Fprintln(stderr, "felis update: --apply must run as root (use sudo)")
@@ -176,6 +156,43 @@ func cmdUpdate(args []string, stdout, stderr io.Writer) int {
 			return 0
 		}
 	}
+	return runPreparedUpdate(ctx, opts, stdout, stderr)
+}
+
+func runUpdateWindowCheck(fs *flag.FlagSet, cfgPath string, stderr io.Writer) int {
+	other := false
+	fs.Visit(func(f *flag.Flag) { other = other || (f.Name != "window-check" && f.Name != "config") })
+	if other {
+		fmt.Fprintln(stderr, "felis update: --window-check takes only --config")
+		return 2
+	}
+	return checkWindowNow(context.Background(), cfgPath, time.Now(), stderr)
+}
+
+func collectSelectedUpdateTargets(flags map[string]*bool, all bool) map[string]bool {
+	selected := map[string]bool{}
+	for sel, on := range flags {
+		if *on || all {
+			selected[sel] = true
+		}
+	}
+	return selected
+}
+
+func handleMinecraftOnlyUpdate(apply bool, stdout, stderr io.Writer) int {
+	if apply {
+		fmt.Fprintln(stderr, "felis update: Minecraft is managed through each server's image, not a platform update")
+		return 2
+	}
+	for _, t := range updateTargets {
+		if t.selector == "mc" {
+			fmt.Fprintln(stdout, t.note)
+		}
+	}
+	return 0
+}
+
+func runPreparedUpdate(ctx context.Context, opts updateOptions, stdout, stderr io.Writer) int {
 	source, err := updater.NewInstallerSource(os.Getenv("FELIS_REPO_URL"))
 	if err != nil {
 		fmt.Fprintf(stderr, "felis update: %v\n", err)

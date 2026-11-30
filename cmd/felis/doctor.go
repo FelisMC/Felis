@@ -157,7 +157,18 @@ func collectDoctor(ctx context.Context, env doctorEnv) doctorReport {
 	w, found, unitErr := watchdogUnitFlags(unit)
 	var report watchdog.Report
 	var notes []string
-	out := doctorReport{host: env.host, at: env.now}
+	out := doctorReport{host: env.host, at: env.now, source: doctorWatchdogSource(unit, w.cfgPath, found, unitErr, &report)}
+
+	skip := map[string]string{}
+	panelBeat := collectDoctorConfigChecks(ctx, env, w, &report, skip)
+	report.Findings = append(report.Findings, unitFindings(ctx, env)...)
+	collectDoctorHeartbeatAndQuiet(w, env.now, panelBeat, &report, &notes)
+
+	out.findings, out.skip, out.notes = report.Findings, skip, notes
+	return out
+}
+
+func doctorWatchdogSource(unit, cfgPath string, found bool, unitErr error, report *watchdog.Report) string {
 	switch {
 	case unitErr != nil:
 		report.Findings = append(report.Findings, watchdog.Finding{
@@ -165,20 +176,20 @@ func collectDoctor(ctx context.Context, env doctorEnv) doctorReport {
 			SummaryEN: fmt.Sprintf("cannot read the watchdog's settings: %v", unitErr),
 			Hint:      "rerun the installer (deploy/bootstrap.sh) to rewrite felis-watchdog.service",
 		})
-		out.source = fmt.Sprintf("checks run with the watchdog's defaults (config %s)", w.cfgPath)
+		return fmt.Sprintf("checks run with the watchdog's defaults (config %s)", cfgPath)
 	case !found:
 		report.Findings = append(report.Findings, watchdog.Finding{
 			Key: "watchdog/unit", Severity: watchdog.Critical,
 			SummaryEN: fmt.Sprintf("%s is not installed: nothing checks this host or mails anyone when it breaks", unit),
 			Hint:      "rerun the installer (deploy/bootstrap.sh), which installs felis-watchdog.timer",
 		})
-		out.source = fmt.Sprintf("checks run with the watchdog's defaults (config %s)", w.cfgPath)
+		return fmt.Sprintf("checks run with the watchdog's defaults (config %s)", cfgPath)
 	default:
-		out.source = fmt.Sprintf("checks run as %s runs them (config %s)", unit, w.cfgPath)
+		return fmt.Sprintf("checks run as %s runs them (config %s)", unit, cfgPath)
 	}
+}
 
-	skip := map[string]string{}
-	panelRelay, panelBeat := false, false
+func collectDoctorConfigChecks(ctx context.Context, env doctorEnv, w watchdogFlags, report *watchdog.Report, skip map[string]string) bool {
 	cfg, cfgErr := config.Load(w.cfgPath)
 	if cfgErr != nil {
 		report.Findings = append(report.Findings, watchdog.Finding{
@@ -193,44 +204,47 @@ func collectDoctor(ctx context.Context, env doctorEnv) doctorReport {
 				skip[a.key] = "the configuration did not load"
 			}
 		}
-	} else {
-		// What the database does not yield leaves felis.toml and the heartbeat file to judge
-		// by; PostgreSQL's own finding says why it could not be read.
-		if env.panel != nil {
-			relay, beat, _ := env.panel(ctx, cfg.Database.URL)
-			panelRelay, panelBeat = relay != nil, beat != nil
-		}
-		_, owners, ownersErr := watchdogProbes(ctx, w, cfg, env.now, &report)
-		report.Findings = append(report.Findings, alertReachFindings(cfg, panelRelay, owners, ownersErr)...)
-		if w.proxyAddr == "" {
-			skip["proxy"] = "no -proxy-addr"
-		}
-		if w.backupDir == "" {
-			skip["db-backup"] = "no -backup-dir"
-		}
-		if !cfg.Offsite.Enabled() {
-			skip["offsite"] = "not configured"
-		}
-		customImages := effectiveCustomImages(ctx, cfg, readCustomImages)
-		if !usesMirroredScanDB(cfg, customImages) {
-			if cfg.Registry.URL != "" && !customImages {
-				skip["scan-db"] = "custom images are disabled"
-			} else {
-				skip["scan-db"] = "builds do not scan against the registry's copy"
-			}
-		}
-		if len(splitList(w.certDirs)) == 0 {
-			skip["k3s-certs"] = "no -k3s-cert-dirs"
-		}
-		if w.nodeIP == "" {
-			skip["host-address"] = "no -node-ip"
-		}
-		if cfg.Auth.DirectAccess() || len(cfg.Auth.TrustedProxies) > 0 {
-			skip["edge-fence"] = "panel is not fronted by a local tunnel or reverse proxy"
+		return false
+	}
+	// What the database does not yield leaves felis.toml and the heartbeat file to judge
+	// by; PostgreSQL's own finding says why it could not be read.
+	panelRelay, panelBeat := false, false
+	if env.panel != nil {
+		relay, beat, _ := env.panel(ctx, cfg.Database.URL)
+		panelRelay, panelBeat = relay != nil, beat != nil
+	}
+	_, owners, ownersErr := watchdogProbes(ctx, w, cfg, env.now, report)
+	report.Findings = append(report.Findings, alertReachFindings(cfg, panelRelay, owners, ownersErr)...)
+	if w.proxyAddr == "" {
+		skip["proxy"] = "no -proxy-addr"
+	}
+	if w.backupDir == "" {
+		skip["db-backup"] = "no -backup-dir"
+	}
+	if !cfg.Offsite.Enabled() {
+		skip["offsite"] = "not configured"
+	}
+	customImages := effectiveCustomImages(ctx, cfg, readCustomImages)
+	if !usesMirroredScanDB(cfg, customImages) {
+		if cfg.Registry.URL != "" && !customImages {
+			skip["scan-db"] = "custom images are disabled"
+		} else {
+			skip["scan-db"] = "builds do not scan against the registry's copy"
 		}
 	}
-	report.Findings = append(report.Findings, unitFindings(ctx, env)...)
+	if len(splitList(w.certDirs)) == 0 {
+		skip["k3s-certs"] = "no -k3s-cert-dirs"
+	}
+	if w.nodeIP == "" {
+		skip["host-address"] = "no -node-ip"
+	}
+	if cfg.Auth.DirectAccess() || len(cfg.Auth.TrustedProxies) > 0 {
+		skip["edge-fence"] = "panel is not fronted by a local tunnel or reverse proxy"
+	}
+	return panelBeat
+}
 
+func collectDoctorHeartbeatAndQuiet(w watchdogFlags, now time.Time, panelBeat bool, report *watchdog.Report, notes *[]string) {
 	switch url, err := readHeartbeatURL(w.heartbeatFile); {
 	case panelBeat:
 		// The panel's heartbeat wins: the file is not read by the watchdog then.
@@ -241,16 +255,14 @@ func collectDoctor(ctx context.Context, env doctorEnv) doctorReport {
 			Hint:      "set one in the panel (Platform settings → Monitoring heartbeat), or rerun the installer with FELIS_WATCHDOG_HEARTBEAT_URL (https://docs.felismc.com/en/operations/monitoring#heartbeat)",
 		})
 	case url == "":
-		notes = append(notes, "no heartbeat URL is set: a host that goes down entirely, or a watchdog that stops running, alerts no one. "+
+		*notes = append(*notes, "no heartbeat URL is set: a host that goes down entirely, or a watchdog that stops running, alerts no one. "+
 			"Set one in the panel (Platform settings → Monitoring heartbeat), or rerun the installer with FELIS_WATCHDOG_HEARTBEAT_URL (https://docs.felismc.com/en/operations/monitoring#heartbeat)")
 	}
-	if until := watchdog.QuietUntil(w.quietPath); env.now.Before(until) {
-		notes = append(notes, fmt.Sprintf("the watchdog mails nothing until %s (%s): the installer holds it while it restarts things on purpose, "+
+	if until := watchdog.QuietUntil(w.quietPath); now.Before(until) {
+		*notes = append(*notes, fmt.Sprintf("the watchdog mails nothing until %s (%s): the installer holds it while it restarts things on purpose, "+
 			"and a marker an installer killed mid-run left behind holds it until then",
 			until.UTC().Format("2006-01-02 15:04 UTC"), w.quietPath))
 	}
-	out.findings, out.skip, out.notes = report.Findings, skip, notes
-	return out
 }
 
 func printDoctorReport(stdout io.Writer, findings []watchdog.Finding, skip map[string]string, notes []string) int {

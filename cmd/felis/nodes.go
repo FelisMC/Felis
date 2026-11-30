@@ -61,91 +61,83 @@ func cmdNode(args []string, stdout, stderr io.Writer) int {
 	defer cancel()
 	switch args[0] {
 	case "token":
-		if *name == "" || *out == "" || *ttl <= 0 || *ttl > time.Hour {
-			fmt.Fprintln(stderr, "node token: name, output file and lifetime <=1h required")
-			return 2
-		}
-		cmd := exec.CommandContext(ctx, "k3s", "token", "create", "--ttl", ttl.String(), "--description", "Felis worker "+*name)
-		cmd.Stderr = stderr
-		raw, err := cmd.Output()
-		if err != nil {
-			fmt.Fprintln(stderr, "node token: creation failed:", err)
-			return 1
-		}
-		f, err := os.OpenFile(*out, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-		if err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
-		_, err = f.Write(raw)
-		if err == nil {
-			err = f.Sync()
-		}
-		f.Close()
-		if err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
-		fmt.Fprintln(stdout, "limited bootstrap token written to", *out)
-		return 0
+		return runNodeToken(ctx, *name, *out, *ttl, stdout, stderr)
 	case "join":
-		exe, err := os.Executable()
-		if err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
-		cmd := exec.CommandContext(ctx, "bash", "-s")
-		cmd.Stdin = strings.NewReader(felis.BootstrapScript())
-		cmd.Stdout = stdout
-		cmd.Stderr = stderr
-		cmd.Env = append(os.Environ(), "FELIS_INSTALL_MODE=worker", "FELIS_BOOTSTRAP_FROM_TUI=1", "FELIS_BOOTSTRAP_BINARY="+exe, "FELIS_NODE_NAME="+*name, "FELIS_SERVER_URL="+*server, "FELIS_BOOTSTRAP_TOKEN_FILE="+*tokenFile, "FELIS_REGISTRY_CLUSTER_IP="+*registry, "FELIS_PEER_CIDRS="+*peers, "FELIS_NODE_EXTERNAL_IP="+*external)
-		if err = cmd.Run(); err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
-		return 0
+		return runNodeBootstrap(ctx, "worker", []string{
+			"FELIS_NODE_NAME=" + *name, "FELIS_SERVER_URL=" + *server, "FELIS_BOOTSTRAP_TOKEN_FILE=" + *tokenFile,
+			"FELIS_REGISTRY_CLUSTER_IP=" + *registry, "FELIS_PEER_CIDRS=" + *peers, "FELIS_NODE_EXTERNAL_IP=" + *external,
+		}, stdout, stderr)
 	case "join-controller":
-		exe, err := os.Executable()
-		if err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
-		cmd := exec.CommandContext(ctx, "bash", "-s")
-		cmd.Stdin = strings.NewReader(felis.BootstrapScript())
-		cmd.Stdout = stdout
-		cmd.Stderr = stderr
-		cmd.Env = append(os.Environ(), "FELIS_INSTALL_MODE=controller-join", "FELIS_BOOTSTRAP_FROM_TUI=1", "FELIS_BOOTSTRAP_BINARY="+exe, "FELIS_NODE_NAME="+*name,
-			"FELIS_SERVER_URL="+*server, "FELIS_SERVER_TOKEN_FILE="+*serverToken, "FELIS_AGENT_TOKEN_FILE="+*agentToken, "FELIS_ETC_BUNDLE="+*etcBundle,
-			"FELIS_REGISTRY_CLUSTER_IP="+*registry, "FELIS_PEER_CIDRS="+*peers, "FELIS_CONTROLLER_PEERS="+*controllerPeers, "FELIS_NODE_EXTERNAL_IP="+*external)
-		if err = cmd.Run(); err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
-		return 0
+		return runNodeBootstrap(ctx, "controller-join", []string{
+			"FELIS_NODE_NAME=" + *name, "FELIS_SERVER_URL=" + *server, "FELIS_SERVER_TOKEN_FILE=" + *serverToken,
+			"FELIS_AGENT_TOKEN_FILE=" + *agentToken, "FELIS_ETC_BUNDLE=" + *etcBundle, "FELIS_REGISTRY_CLUSTER_IP=" + *registry,
+			"FELIS_PEER_CIDRS=" + *peers, "FELIS_CONTROLLER_PEERS=" + *controllerPeers, "FELIS_NODE_EXTERNAL_IP=" + *external,
+		}, stdout, stderr)
 	case "upgrade":
 		// Runs on the worker, sent there by the controller's node-control: the installer's
 		// worker-upgrade mode moves felis and k3s-agent to the controller's versions.
-		exe, err := os.Executable()
-		if err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
-		cmd := exec.CommandContext(ctx, "bash", "-s")
-		cmd.Stdin = strings.NewReader(felis.BootstrapScript())
-		cmd.Stdout = stdout
-		cmd.Stderr = stderr
-		cmd.Env = append(os.Environ(), "FELIS_INSTALL_MODE=worker-upgrade", "FELIS_BOOTSTRAP_FROM_TUI=1", "FELIS_BOOTSTRAP_BINARY="+exe, "FELIS_NODE_NAME="+*name, "FELIS_SERVER_URL="+*server, "FELIS_PEER_CIDRS="+*peers)
-		if err = cmd.Run(); err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
-		return 0
+		return runNodeBootstrap(ctx, "worker-upgrade", []string{
+			"FELIS_NODE_NAME=" + *name, "FELIS_SERVER_URL=" + *server, "FELIS_PEER_CIDRS=" + *peers,
+		}, stdout, stderr)
 	case "list", "approve":
+		return runNodeClusterOp(ctx, args[0], *kubeconfig, *ns, *controlNS, *name, *image, *remote, stdout, stderr)
 	default:
 		fmt.Fprintln(stderr, "unknown node operation")
 		return 2
 	}
-	cfg, err := clientcmd.BuildConfigFromFlags("", *kubeconfig)
+}
+
+func runNodeToken(ctx context.Context, name, out string, ttl time.Duration, stdout, stderr io.Writer) int {
+	if name == "" || out == "" || ttl <= 0 || ttl > time.Hour {
+		fmt.Fprintln(stderr, "node token: name, output file and lifetime <=1h required")
+		return 2
+	}
+	cmd := exec.CommandContext(ctx, "k3s", "token", "create", "--ttl", ttl.String(), "--description", "Felis worker "+name)
+	cmd.Stderr = stderr
+	raw, err := cmd.Output()
+	if err != nil {
+		fmt.Fprintln(stderr, "node token: creation failed:", err)
+		return 1
+	}
+	f, err := os.OpenFile(out, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	_, err = f.Write(raw)
+	if err == nil {
+		err = f.Sync()
+	}
+	f.Close()
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintln(stdout, "limited bootstrap token written to", out)
+	return 0
+}
+
+func runNodeBootstrap(ctx context.Context, mode string, extraEnv []string, stdout, stderr io.Writer) int {
+	exe, err := os.Executable()
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	cmd := exec.CommandContext(ctx, "bash", "-s")
+	cmd.Stdin = strings.NewReader(felis.BootstrapScript())
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	cmd.Env = append(os.Environ(), "FELIS_INSTALL_MODE="+mode, "FELIS_BOOTSTRAP_FROM_TUI=1", "FELIS_BOOTSTRAP_BINARY="+exe)
+	cmd.Env = append(cmd.Env, extraEnv...)
+	if err := cmd.Run(); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	return 0
+}
+
+func runNodeClusterOp(ctx context.Context, op, kubeconfig, ns, controlNS, name, image, remote string, stdout, stderr io.Writer) int {
+	cfg, err := clientcmd.BuildConfigFromFlags("", kubeconfig)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -158,8 +150,8 @@ func cmdNode(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	m := &distributed.Manager{Client: cl, Namespace: *ns}
-	if args[0] == "list" {
+	if op == "list" {
+		m := &distributed.Manager{Client: cl, Namespace: ns}
 		nodes, err := m.Nodes(ctx)
 		if err != nil {
 			fmt.Fprintln(stderr, err)
@@ -168,7 +160,7 @@ func cmdNode(args []string, stdout, stderr io.Writer) int {
 		json.NewEncoder(stdout).Encode(nodes)
 		return 0
 	}
-	if *name == "" || *image == "" || *remote == "" || strings.HasPrefix(*remote, "-") {
+	if name == "" || image == "" || remote == "" || strings.HasPrefix(remote, "-") {
 		fmt.Fprintln(stderr, "node approve requires name, image and SSH target")
 		return 2
 	}
@@ -177,7 +169,7 @@ func cmdNode(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	if err = approveNode(ctx, cl, cs, *ns, *controlNS, *name, *image, *remote, stdout); err != nil {
+	if err = approveNode(ctx, cl, cs, ns, controlNS, name, image, remote, stdout); err != nil {
 		fmt.Fprintln(stderr, "node remains quarantined:", err)
 		return 1
 	}

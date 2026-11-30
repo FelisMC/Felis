@@ -233,41 +233,8 @@ func (m *storageModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyMsg:
-		switch m.step {
-		case ssForm:
-			switch msg.String() {
-			case "ctrl+c":
-				return m, tea.Quit
-			case "esc":
-				return m, goBackStorage()
-			}
-		case ssDone:
-			switch msg.String() {
-			case "ctrl+c", "esc", "enter":
-				return m, m.emit()
-			}
-			return m, nil
-		case ssError:
-			switch msg.String() {
-			case "ctrl+c":
-				return m, tea.Quit
-			case "esc":
-				if m.method == storageS3 {
-					m.step, m.err = ssForm, nil
-					m.form = m.build()
-					return m, m.form.Init()
-				}
-				return m, goBackStorage()
-			case "enter":
-				m.step, m.err = ssWorking, nil
-				return m, tea.Batch(m.sp.Tick, m.apply())
-			}
-			return m, nil
-		case ssWorking:
-			if msg.String() == "ctrl+c" {
-				return m, tea.Quit
-			}
-			return m, nil
+		if handled, model, cmd := m.handleKey(msg); handled {
+			return model, cmd
 		}
 	}
 
@@ -287,6 +254,47 @@ func (m *storageModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	}
 	return m, nil
+}
+
+func (m *storageModel) handleKey(msg tea.KeyMsg) (bool, tea.Model, tea.Cmd) {
+	key := msg.String()
+	switch m.step {
+	case ssForm:
+		switch key {
+		case "ctrl+c":
+			return true, m, tea.Quit
+		case "esc":
+			return true, m, goBackStorage()
+		}
+		return false, m, nil
+	case ssDone:
+		if key == "ctrl+c" || key == "esc" || key == "enter" {
+			return true, m, m.emit()
+		}
+		return true, m, nil
+	case ssError:
+		switch key {
+		case "ctrl+c":
+			return true, m, tea.Quit
+		case "esc":
+			if m.method == storageS3 {
+				m.step, m.err = ssForm, nil
+				m.form = m.build()
+				return true, m, m.form.Init()
+			}
+			return true, m, goBackStorage()
+		case "enter":
+			m.step, m.err = ssWorking, nil
+			return true, m, tea.Batch(m.sp.Tick, m.apply())
+		}
+		return true, m, nil
+	case ssWorking:
+		if key == "ctrl+c" {
+			return true, m, tea.Quit
+		}
+		return true, m, nil
+	}
+	return false, m, nil
 }
 
 func (m *storageModel) apply() tea.Cmd {

@@ -14,6 +14,16 @@ import (
 // nodePeersFile records the peer list the host firewall last installed.
 const nodePeersFile = "/etc/felis/node-peers"
 
+type nodeFirewallSpec struct {
+	main       bool
+	pod        string
+	apiIP      string
+	controller string
+	port       int
+	v4, v6     []string
+	c4, c6     []string
+}
+
 func nodeFirewall(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("node firewall", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -53,87 +63,11 @@ func nodeFirewall(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 	}
-	script := "#!/bin/bash\nset -euo pipefail\n"
-	for _, f := range []struct {
-		bin         string
-		peers       []string
-		controllers []string
-		metadata    string
-	}{{"iptables", v4, c4, "169.254.0.0/16"}, {"ip6tables", v6, c6, "fe80::/10"}} {
-		if f.bin == "ip6tables" && len(f.peers) == 0 {
-			continue
-		}
-		b := f.bin + " -w 10"
-		script += b + " -N FELIS-HOST 2>/dev/null || true\n" + b + " -F FELIS-HOST\n"
-		script += b + " -N FELIS-FORWARD 2>/dev/null || true\n" + b + " -F FELIS-FORWARD\n"
-		script += b + " -t raw -N FELIS-NODEPORT 2>/dev/null || true\n" + b + " -t raw -F FELIS-NODEPORT\n"
-		for _, c := range []struct{ table, parent, chain string }{{"filter", "INPUT", "FELIS-HOST"}, {"filter", "FORWARD", "FELIS-FORWARD"}, {"raw", "PREROUTING", "FELIS-NODEPORT"}} {
-			script += "while " + b + " -t " + c.table + " -D " + c.parent + " -j " + c.chain + " 2>/dev/null; do :; done\n" + b + " -t " + c.table + " -I " + c.parent + " 1 -j " + c.chain + "\n"
-		}
-		script += b + " -A FELIS-HOST -i lo -j RETURN\n"
-		if *main {
-			script += b + " -N FELIS-CONTROL 2>/dev/null || true\n" + b + " -A FELIS-HOST -j FELIS-CONTROL\n"
-			script += b + " -t raw -N FELIS-CONTROL 2>/dev/null || true\n" + b + " -t raw -A FELIS-NODEPORT -j FELIS-CONTROL\n"
-		}
-		script += b + " -A FELIS-HOST -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN\n" + b + " -A FELIS-FORWARD -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN\n"
-		family := 4
-		if f.bin == "ip6tables" {
-			family = 6
-		}
-		podIP, _, _ := net.ParseCIDR(*pod)
-		podFamily := 6
-		if podIP.To4() != nil {
-			podFamily = 4
-		}
-		if family == podFamily {
-			script += b + " -A FELIS-HOST -s " + *pod + " -j DROP\n"
-			// raw precedes DNAT and kube-router's filter ACCEPT rules. Block new
-			// host connections while preserving established Velocity/RCON replies.
-			script += b + " -t raw -A FELIS-NODEPORT -s " + *pod + " -m addrtype --dst-type LOCAL -p tcp --syn -j DROP\n"
-			script += b + " -t raw -A FELIS-NODEPORT -s " + *pod + " -m addrtype --dst-type LOCAL -p udp -j DROP\n"
-			if (net.ParseIP(*apiIP).To4() != nil) == (family == 4) {
-				script += b + " -t raw -A FELIS-NODEPORT -s " + *pod + " -d " + *apiIP + " -p tcp --dport 443 --syn -j DROP\n"
-			}
-
-			script += b + " -t raw -A FELIS-NODEPORT -s " + *pod + " -m addrtype --dst-type LOCAL -p tcp --dport " + strconv.Itoa(*port) + " -j DROP\n"
-			script += b + " -A FELIS-FORWARD -s " + *pod + " -d " + f.metadata + " -j DROP\n"
-			script += b + " -t raw -A FELIS-NODEPORT -s " + *pod + " -d " + f.metadata + " -j DROP\n"
-			for _, p := range f.peers {
-				script += b + " -A FELIS-FORWARD -s " + *pod + " -d " + p + " -j DROP\n"
-				script += b + " -t raw -A FELIS-NODEPORT -s " + *pod + " -d " + p + " -p tcp --syn -j DROP\n"
-				script += b + " -t raw -A FELIS-NODEPORT -s " + *pod + " -d " + p + " -p udp -j DROP\n"
-			}
-		}
-		if !*main {
-			script += b + " -t raw -A FELIS-NODEPORT -m addrtype --dst-type LOCAL -p tcp --dport " + strconv.Itoa(*port) + " -j DROP\n"
-		}
-		for _, p := range f.peers {
-			script += b + " -A FELIS-HOST -s " + p + " -p udp --dport 51820:51821 -j RETURN\n"
-		}
-		script += b + " -A FELIS-HOST -p udp --dport 51820:51821 -j DROP\n"
-		ctrlIP := net.ParseIP(*controller)
-		ctrlFamily := 6
-		if ctrlIP.To4() != nil {
-			ctrlFamily = 4
-		}
-		if *main {
-			for _, p := range f.peers {
-				script += b + " -A FELIS-HOST -s " + p + " -p tcp --dport 6443 -j RETURN\n"
-			}
-		}
-		if ctrlFamily == family {
-			script += b + " -A FELIS-HOST -s " + ctrlIP.String() + " -p tcp --dport 10250 -j RETURN\n"
-		}
-		// With controller high availability every controller's API server reaches the
-		// kubelet, and the controllers reach each other's etcd and supervisor.
-		for _, c := range f.controllers {
-			script += b + " -A FELIS-HOST -s " + c + " -p tcp --dport 10250 -j RETURN\n"
-			if *main {
-				script += b + " -A FELIS-HOST -s " + c + " -p tcp -m multiport --dports 2379,2380,6444 -j RETURN\n"
-			}
-		}
-		script += b + " -A FELIS-HOST -p tcp -m multiport --dports 6443,6444,10250,10255,2379,2380,5000,5001,15432 -j DROP\n"
+	spec := nodeFirewallSpec{
+		main: *main, pod: *pod, apiIP: *apiIP, controller: *controller,
+		port: *port, v4: v4, v6: v6, c4: c4, c6: c6,
 	}
+	script := renderNodeFirewallScript(spec)
 	if *dryRun {
 		fmt.Fprint(stdout, script)
 		if *main {
@@ -141,6 +75,107 @@ func nodeFirewall(args []string, stdout, stderr io.Writer) int {
 		}
 		return 0
 	}
+	return installNodeFirewall(script, v4, v6, *main, *controlNS, *minecraftNS, stdout, stderr)
+}
+
+func renderNodeFirewallScript(spec nodeFirewallSpec) string {
+	var sb strings.Builder
+	sb.WriteString("#!/bin/bash\nset -euo pipefail\n")
+	for _, f := range []struct {
+		bin         string
+		family      int
+		peers       []string
+		controllers []string
+		metadata    string
+	}{
+		{"iptables", 4, spec.v4, spec.c4, "169.254.0.0/16"},
+		{"ip6tables", 6, spec.v6, spec.c6, "fe80::/10"},
+	} {
+		if f.family == 6 && len(f.peers) == 0 {
+			continue
+		}
+		renderFamilyFirewallRules(&sb, f.bin+" -w 10", f.family, f.peers, f.controllers, f.metadata, spec)
+	}
+	return sb.String()
+}
+
+func renderFamilyFirewallRules(sb *strings.Builder, b string, family int, peers, controllers []string, metadata string, spec nodeFirewallSpec) {
+	sb.WriteString(b + " -N FELIS-HOST 2>/dev/null || true\n" + b + " -F FELIS-HOST\n")
+	sb.WriteString(b + " -N FELIS-FORWARD 2>/dev/null || true\n" + b + " -F FELIS-FORWARD\n")
+	sb.WriteString(b + " -t raw -N FELIS-NODEPORT 2>/dev/null || true\n" + b + " -t raw -F FELIS-NODEPORT\n")
+	for _, c := range []struct{ table, parent, chain string }{
+		{"filter", "INPUT", "FELIS-HOST"},
+		{"filter", "FORWARD", "FELIS-FORWARD"},
+		{"raw", "PREROUTING", "FELIS-NODEPORT"},
+	} {
+		sb.WriteString("while " + b + " -t " + c.table + " -D " + c.parent + " -j " + c.chain + " 2>/dev/null; do :; done\n" + b + " -t " + c.table + " -I " + c.parent + " 1 -j " + c.chain + "\n")
+	}
+	sb.WriteString(b + " -A FELIS-HOST -i lo -j RETURN\n")
+	if spec.main {
+		sb.WriteString(b + " -N FELIS-CONTROL 2>/dev/null || true\n" + b + " -A FELIS-HOST -j FELIS-CONTROL\n")
+		sb.WriteString(b + " -t raw -N FELIS-CONTROL 2>/dev/null || true\n" + b + " -t raw -A FELIS-NODEPORT -j FELIS-CONTROL\n")
+	}
+	sb.WriteString(b + " -A FELIS-HOST -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN\n" + b + " -A FELIS-FORWARD -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN\n")
+
+	if ipFamily(spec.pod) == family {
+		renderPodDropRules(sb, b, family, peers, metadata, spec)
+	}
+	if !spec.main {
+		sb.WriteString(b + " -t raw -A FELIS-NODEPORT -m addrtype --dst-type LOCAL -p tcp --dport " + strconv.Itoa(spec.port) + " -j DROP\n")
+	}
+	for _, p := range peers {
+		sb.WriteString(b + " -A FELIS-HOST -s " + p + " -p udp --dport 51820:51821 -j RETURN\n")
+	}
+	sb.WriteString(b + " -A FELIS-HOST -p udp --dport 51820:51821 -j DROP\n")
+
+	ctrlIP := net.ParseIP(spec.controller)
+	if spec.main {
+		for _, p := range peers {
+			sb.WriteString(b + " -A FELIS-HOST -s " + p + " -p tcp --dport 6443 -j RETURN\n")
+		}
+	}
+	if (ctrlIP.To4() != nil) == (family == 4) {
+		sb.WriteString(b + " -A FELIS-HOST -s " + ctrlIP.String() + " -p tcp --dport 10250 -j RETURN\n")
+	}
+	// With controller high availability every controller's API server reaches the
+	// kubelet, and the controllers reach each other's etcd and supervisor.
+	for _, c := range controllers {
+		sb.WriteString(b + " -A FELIS-HOST -s " + c + " -p tcp --dport 10250 -j RETURN\n")
+		if spec.main {
+			sb.WriteString(b + " -A FELIS-HOST -s " + c + " -p tcp -m multiport --dports 2379,2380,6444 -j RETURN\n")
+		}
+	}
+	sb.WriteString(b + " -A FELIS-HOST -p tcp -m multiport --dports 6443,6444,10250,10255,2379,2380,5000,5001,15432 -j DROP\n")
+}
+
+func renderPodDropRules(sb *strings.Builder, b string, family int, peers []string, metadata string, spec nodeFirewallSpec) {
+	sb.WriteString(b + " -A FELIS-HOST -s " + spec.pod + " -j DROP\n")
+	// raw precedes DNAT and kube-router's filter ACCEPT rules. Block new
+	// host connections while preserving established Velocity/RCON replies.
+	sb.WriteString(b + " -t raw -A FELIS-NODEPORT -s " + spec.pod + " -m addrtype --dst-type LOCAL -p tcp --syn -j DROP\n")
+	sb.WriteString(b + " -t raw -A FELIS-NODEPORT -s " + spec.pod + " -m addrtype --dst-type LOCAL -p udp -j DROP\n")
+	if (net.ParseIP(spec.apiIP).To4() != nil) == (family == 4) {
+		sb.WriteString(b + " -t raw -A FELIS-NODEPORT -s " + spec.pod + " -d " + spec.apiIP + " -p tcp --dport 443 --syn -j DROP\n")
+	}
+	sb.WriteString(b + " -t raw -A FELIS-NODEPORT -s " + spec.pod + " -m addrtype --dst-type LOCAL -p tcp --dport " + strconv.Itoa(spec.port) + " -j DROP\n")
+	sb.WriteString(b + " -A FELIS-FORWARD -s " + spec.pod + " -d " + metadata + " -j DROP\n")
+	sb.WriteString(b + " -t raw -A FELIS-NODEPORT -s " + spec.pod + " -d " + metadata + " -j DROP\n")
+	for _, p := range peers {
+		sb.WriteString(b + " -A FELIS-FORWARD -s " + spec.pod + " -d " + p + " -j DROP\n")
+		sb.WriteString(b + " -t raw -A FELIS-NODEPORT -s " + spec.pod + " -d " + p + " -p tcp --syn -j DROP\n")
+		sb.WriteString(b + " -t raw -A FELIS-NODEPORT -s " + spec.pod + " -d " + p + " -p udp -j DROP\n")
+	}
+}
+
+func ipFamily(cidr string) int {
+	ip, _, _ := net.ParseCIDR(cidr)
+	if ip != nil && ip.To4() != nil {
+		return 4
+	}
+	return 6
+}
+
+func installNodeFirewall(script string, v4, v6 []string, main bool, controlNS, minecraftNS string, stdout, stderr io.Writer) int {
 	if err := os.MkdirAll("/etc/felis", 0700); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -160,8 +195,8 @@ func nodeFirewall(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	if *main {
-		refresh := controlFirewallScript(*controlNS, *minecraftNS)
+	if main {
+		refresh := controlFirewallScript(controlNS, minecraftNS)
 		if err := os.WriteFile("/etc/felis/control-firewall.sh", []byte(refresh), 0700); err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
@@ -175,16 +210,15 @@ func nodeFirewall(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 	}
-	for _, cmd := range []*exec.Cmd{exec.Command("systemctl", "daemon-reload"), exec.Command("systemctl", "enable", "felis-node-firewall.service"), exec.Command("bash", "/etc/felis/node-firewall.sh")} {
-		cmd.Stdout = stdout
-		cmd.Stderr = stderr
-		if err := cmd.Run(); err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
+	cmds := []*exec.Cmd{
+		exec.Command("systemctl", "daemon-reload"),
+		exec.Command("systemctl", "enable", "felis-node-firewall.service"),
+		exec.Command("bash", "/etc/felis/node-firewall.sh"),
 	}
-	if *main {
-		cmd := exec.Command("systemctl", "enable", "--now", "felis-control-firewall.timer")
+	if main {
+		cmds = append(cmds, exec.Command("systemctl", "enable", "--now", "felis-control-firewall.timer"))
+	}
+	for _, cmd := range cmds {
 		cmd.Stdout = stdout
 		cmd.Stderr = stderr
 		if err := cmd.Run(); err != nil {

@@ -338,34 +338,9 @@ func (r tokenRotator) rotateCaller(ctx context.Context, ct naming.CallerToken, a
 		namespaces = append(namespaces, replica)
 	}
 	key := installerTokenKeys[ct.Caller]
-
-	fmt.Fprintf(r.out, "felis rotate-token %s: a new internal token for the %s caller\n", ct.Caller, ct.Caller)
-	secrets := make([]string, len(namespaces))
-	for i, ns := range namespaces {
-		secrets[i] = "Secret " + ns + "/" + ct.Secret
-	}
-	writes := append([]string{r.secretsEnv + " (" + key + ")"}, secrets...)
 	hostProxy := ct.Caller == "velocity" && fileExists(r.linkProps)
-	if hostProxy {
-		writes = append(writes, r.linkProps+" (service-token)")
-	}
-	fmt.Fprintf(r.out, "  - writes %s\n", strings.Join(writes, ", "))
-	fmt.Fprintf(r.out, "  - %s\n", apiRestartNote)
-	switch ct.Caller {
-	case "velocity":
-		if hostProxy {
-			fmt.Fprintf(r.out, "  - the proxy re-reads its token from the file and keeps its players; if it has not within %s of felis-api's restart, it is restarted, which disconnects everyone online\n", r.reloadWait)
-		} else {
-			fmt.Fprintf(r.out, "  - no proxy on this host (%s): set service-token in your proxy's felis-link.properties to the value in Secret %s/%s afterwards; it re-reads the file without a restart\n",
-				r.linkProps, r.controlNS, ct.Secret)
-		}
-	case "limbo":
-		fmt.Fprintln(r.out, "  - the login gate's pod restarts: a player signing in at that moment reconnects")
-	case "build":
-		fmt.Fprintln(r.out, "  - a build fetching its context at that moment fails and can be submitted again")
-	case "ops":
-		fmt.Fprintln(r.out, "  - felis backup-now presents the new token on its next run")
-	}
+
+	r.printCallerRotationPlan(ct, namespaces, key, hostProxy)
 	if !r.confirm(ct.Caller, apply) {
 		return nil
 	}
@@ -391,19 +366,50 @@ func (r tokenRotator) rotateCaller(ctx context.Context, ct naming.CallerToken, a
 		}
 		fmt.Fprintf(r.out, "  - %s: service-token updated\n", r.linkProps)
 	}
-
 	if err := r.rollAPI(ctx); err != nil {
 		return err
 	}
+	return r.finishCallerRollout(ctx, ct.Caller, hostProxy, since, tok)
+}
 
+func (r tokenRotator) printCallerRotationPlan(ct naming.CallerToken, namespaces []string, key string, hostProxy bool) {
+	fmt.Fprintf(r.out, "felis rotate-token %s: a new internal token for the %s caller\n", ct.Caller, ct.Caller)
+	secrets := make([]string, len(namespaces))
+	for i, ns := range namespaces {
+		secrets[i] = "Secret " + ns + "/" + ct.Secret
+	}
+	writes := append([]string{r.secretsEnv + " (" + key + ")"}, secrets...)
+	if hostProxy {
+		writes = append(writes, r.linkProps+" (service-token)")
+	}
+	fmt.Fprintf(r.out, "  - writes %s\n", strings.Join(writes, ", "))
+	fmt.Fprintf(r.out, "  - %s\n", apiRestartNote)
 	switch ct.Caller {
 	case "velocity":
+		if hostProxy {
+			fmt.Fprintf(r.out, "  - the proxy re-reads its token from the file and keeps its players; if it has not within %s of felis-api's restart, it is restarted, which disconnects everyone online\n", r.reloadWait)
+		} else {
+			fmt.Fprintf(r.out, "  - no proxy on this host (%s): set service-token in your proxy's felis-link.properties to the value in Secret %s/%s afterwards; it re-reads the file without a restart\n",
+				r.linkProps, r.controlNS, ct.Secret)
+		}
+	case "limbo":
+		fmt.Fprintln(r.out, "  - the login gate's pod restarts: a player signing in at that moment reconnects")
+	case "build":
+		fmt.Fprintln(r.out, "  - a build fetching its context at that moment fails and can be submitted again")
+	case "ops":
+		fmt.Fprintln(r.out, "  - felis backup-now presents the new token on its next run")
+	}
+}
+
+func (r tokenRotator) finishCallerRollout(ctx context.Context, caller string, hostProxy bool, since time.Time, tok string) error {
+	switch caller {
+	case "velocity":
 		if !hostProxy {
-			break
+			return nil
 		}
 		if r.proxyReloaded(ctx, since, tokenFingerprint(tok)) {
 			fmt.Fprintf(r.out, "  - %s: took the new token from its properties; players stayed connected\n", velocityUnit)
-			break
+			return nil
 		}
 		if err := r.restartUnit(ctx, velocityUnit); err != nil {
 			return fmt.Errorf("restart %s: %w", velocityUnit, err)
@@ -618,19 +624,7 @@ func (r tokenRotator) rotateDB(ctx context.Context, apply bool) error {
 	if err != nil {
 		return err
 	}
-	paths := make([]string, len(targets))
-	for i, t := range targets {
-		paths[i] = t.path
-	}
-	secrets := []string{}
-	for _, ns := range r.withMinecraft() {
-		secrets = append(secrets, ns+"/"+platform.ConfigSecretName)
-	}
-	fmt.Fprintf(r.out, "felis rotate-token %s: a new password for the database role %q\n", kindDB, role)
-	fmt.Fprintf(r.out, "  - writes %s (%s), the role in %s, [database] url in %s, Secret %s\n",
-		r.secretsEnv, installerDBKey, cfg.Database.Deployment, strings.Join(paths, " and "), strings.Join(secrets, " and "))
-	fmt.Fprintf(r.out, "  - %s\n", apiRestartNote)
-	fmt.Fprintln(r.out, "  - a backup, restore or file Job that connects in the seconds between the password change and felis-api's restart fails and can be run again; the host's timers read the new config on their next run")
+	r.printDBRotationPlan(cfg.Database.Deployment, role, targets)
 	if !r.confirm(kindDB, apply) {
 		return nil
 	}
@@ -641,40 +635,10 @@ func (r tokenRotator) rotateDB(ctx context.Context, apply bool) error {
 	}
 	// Every config copy is edited in memory first, so one this cannot edit stops
 	// the rotation before the role's password changes.
-	edited := make([][]byte, len(targets))
-	var hostURL string
-	var podConfig []byte
-	for i, t := range targets {
-		raw, err := os.ReadFile(t.real)
-		if err != nil {
-			return err
-		}
-		var doc struct {
-			Database struct {
-				URL string `toml:"url"`
-			} `toml:"database"`
-		}
-		if _, err := toml.Decode(string(raw), &doc); err != nil {
-			return fmt.Errorf("%s: %w", t.path, err)
-		}
-		next, err := withPassword(doc.Database.URL, password)
-		if err != nil {
-			return fmt.Errorf("%s: %w", t.path, err)
-		}
-		if edited[i], err = editTOMLStrings(raw, []tomlStringEdit{{"database", "url", next}}); err != nil {
-			return fmt.Errorf("%s: %w; set the password in its [database] url by hand", t.path, err)
-		}
-		switch t.path {
-		case r.hostTOML:
-			hostURL = next
-		case r.podTOML:
-			podConfig = edited[i]
-		}
+	edited, hostURL, podConfig, err := r.prepareDBConfigEdits(targets, password)
+	if err != nil {
+		return err
 	}
-	if podConfig == nil {
-		return fmt.Errorf("%s resolves to the same file as %s; the pods reach the database at another address and need a copy of their own", r.podTOML, r.hostTOML)
-	}
-
 	if err := r.record([2]string{installerDBKey, password}); err != nil {
 		return err
 	}
@@ -709,6 +673,59 @@ func (r tokenRotator) rotateDB(ctx context.Context, apply bool) error {
 		}
 	}
 	return r.rollAPI(ctx)
+}
+
+func (r tokenRotator) printDBRotationPlan(deployment, role string, targets []tomlTarget) {
+	paths := make([]string, len(targets))
+	for i, t := range targets {
+		paths[i] = t.path
+	}
+	secrets := make([]string, 0, 2)
+	for _, ns := range r.withMinecraft() {
+		secrets = append(secrets, ns+"/"+platform.ConfigSecretName)
+	}
+	fmt.Fprintf(r.out, "felis rotate-token %s: a new password for the database role %q\n", kindDB, role)
+	fmt.Fprintf(r.out, "  - writes %s (%s), the role in %s, [database] url in %s, Secret %s\n",
+		r.secretsEnv, installerDBKey, deployment, strings.Join(paths, " and "), strings.Join(secrets, " and "))
+	fmt.Fprintf(r.out, "  - %s\n", apiRestartNote)
+	fmt.Fprintln(r.out, "  - a backup, restore or file Job that connects in the seconds between the password change and felis-api's restart fails and can be run again; the host's timers read the new config on their next run")
+}
+
+func (r tokenRotator) prepareDBConfigEdits(targets []tomlTarget, password string) ([][]byte, string, []byte, error) {
+	edited := make([][]byte, len(targets))
+	var hostURL string
+	var podConfig []byte
+	for i, t := range targets {
+		raw, err := os.ReadFile(t.real)
+		if err != nil {
+			return nil, "", nil, err
+		}
+		var doc struct {
+			Database struct {
+				URL string `toml:"url"`
+			} `toml:"database"`
+		}
+		if _, err := toml.Decode(string(raw), &doc); err != nil {
+			return nil, "", nil, fmt.Errorf("%s: %w", t.path, err)
+		}
+		next, err := withPassword(doc.Database.URL, password)
+		if err != nil {
+			return nil, "", nil, fmt.Errorf("%s: %w", t.path, err)
+		}
+		if edited[i], err = editTOMLStrings(raw, []tomlStringEdit{{"database", "url", next}}); err != nil {
+			return nil, "", nil, fmt.Errorf("%s: %w; set the password in its [database] url by hand", t.path, err)
+		}
+		switch t.path {
+		case r.hostTOML:
+			hostURL = next
+		case r.podTOML:
+			podConfig = edited[i]
+		}
+	}
+	if podConfig == nil {
+		return nil, "", nil, fmt.Errorf("%s resolves to the same file as %s; the pods reach the database at another address and need a copy of their own", r.podTOML, r.hostTOML)
+	}
+	return edited, hostURL, podConfig, nil
 }
 
 // withPassword is a database URL with its password replaced.
@@ -866,6 +883,15 @@ func rewriteKeyValueLines(path, sep string, kv [][2]string, keepModTime bool) er
 	if readErr != nil {
 		return readErr
 	}
+	updated := upsertKeyValueLines(raw, sep, kv)
+	mode, uid, gid, err := keyValueFilePolicy(path, base)
+	if err != nil {
+		return err
+	}
+	return writeAtomicRootFile(root, base, updated, mode, uid, gid, keepModTime, info.ModTime())
+}
+
+func upsertKeyValueLines(raw []byte, sep string, kv [][2]string) []byte {
 	lines := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
 	for _, p := range kv {
 		key, value := p[0], p[1]
@@ -881,10 +907,10 @@ func rewriteKeyValueLines(path, sep string, kv [][2]string, keepModTime bool) er
 			lines = append(lines, key+sep+value)
 		}
 	}
-	mode, uid, gid, err := keyValueFilePolicy(path, base)
-	if err != nil {
-		return err
-	}
+	return []byte(strings.Join(lines, "\n") + "\n")
+}
+
+func writeAtomicRootFile(root *os.Root, base string, data []byte, mode os.FileMode, uid, gid int, keepModTime bool, modTime time.Time) error {
 	var rnd [8]byte
 	if _, err := rand.Read(rnd[:]); err != nil {
 		return err
@@ -905,7 +931,7 @@ func rewriteKeyValueLines(path, sep string, kv [][2]string, keepModTime bool) er
 			return err
 		}
 	}
-	if _, err := tmp.Write([]byte(strings.Join(lines, "\n") + "\n")); err != nil {
+	if _, err := tmp.Write(data); err != nil {
 		tmp.Close()
 		return err
 	}
@@ -914,7 +940,7 @@ func rewriteKeyValueLines(path, sep string, kv [][2]string, keepModTime bool) er
 		return err
 	}
 	if keepModTime {
-		tv := unix.NsecToTimeval(info.ModTime().UnixNano())
+		tv := unix.NsecToTimeval(modTime.UnixNano())
 		if err := unix.Futimes(int(tmp.Fd()), []unix.Timeval{tv, tv}); err != nil {
 			tmp.Close()
 			return err

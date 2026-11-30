@@ -122,10 +122,42 @@ func (e nodeExecutor) overview(ctx context.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	v := hostOverview{Host: env.host, At: env.now.UTC(), Version: resolvedVersion(), Units: []hostUnit{}, Alerts: []hostAlert{}, DatabaseBackups: []hostBundle{}}
+	v := hostOverview{
+		Host:            env.host,
+		At:              env.now.UTC(),
+		Version:         resolvedVersion(),
+		Disks:           collectHostDisks(env.w.diskPaths),
+		Units:           hostUnits(ctx, env),
+		Alerts:          []hostAlert{},
+		DatabaseBackups: []hostBundle{},
+	}
+	if total, avail, ok := readMeminfo(env.meminfo); ok {
+		v.Memory = &hostMemory{Total: total, Available: avail}
+	}
+	v.Proxy = probeHostProxy(ctx, env.w.proxyAddr)
+	v.Alerts, v.Ignored, v.AlertsError = collectHostAlerts(env.w)
+	if until := watchdog.QuietUntil(env.w.quietPath); until.After(env.now) {
+		v.QuietUntil = &until
+	}
+	if bundles, err := dbbackup.List(dbbackup.DefaultDir); err != nil {
+		v.DatabaseBackupsError = err.Error()
+	} else {
+		for _, b := range bundles {
+			v.DatabaseBackups = append(v.DatabaseBackups, hostBundle{Name: b.Name, Label: b.Label, Size: b.Size, Created: b.Created})
+		}
+	}
+	v.Offsite = collectHostOffsite(env.cfg.Offsite, env.w.offsiteStatus)
+	v.Settings = currentHostSettings(systemdUnitDir)
+	v.Connection = connectionOf(env.cfg)
+	v.Storage = storageOf(env.cfg)
+	v.RootDomain = env.cfg.Server.RootDomain
+	return v, nil
+}
 
+func collectHostDisks(paths string) []hostDisk {
+	var disks []hostDisk
 	seen := map[uint64]bool{}
-	for _, p := range splitList(env.w.diskPaths) {
+	for _, p := range splitList(paths) {
 		var st syscall.Stat_t
 		if syscall.Stat(p, &st) != nil || seen[uint64(st.Dev)] {
 			continue
@@ -136,77 +168,69 @@ func (e nodeExecutor) overview(ctx context.Context) (any, error) {
 			continue
 		}
 		bsize := uint64(fs.Bsize)
-		v.Disks = append(v.Disks, hostDisk{Path: p, Total: uint64(fs.Blocks) * bsize, Available: uint64(fs.Bavail) * bsize})
+		disks = append(disks, hostDisk{Path: p, Total: uint64(fs.Blocks) * bsize, Available: uint64(fs.Bavail) * bsize})
 	}
-	if total, avail, ok := readMeminfo(env.meminfo); ok {
-		v.Memory = &hostMemory{Total: total, Available: avail}
-	}
-	v.Units = hostUnits(ctx, env)
+	return disks
+}
 
-	if env.w.proxyAddr != "" {
-		reachable := false
-		if conn, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "tcp", env.w.proxyAddr); err == nil {
-			conn.Close()
-			reachable = true
-		}
-		v.Proxy = hostProxy{Address: env.w.proxyAddr, Reachable: &reachable}
+func probeHostProxy(ctx context.Context, addr string) hostProxy {
+	if addr == "" {
+		return hostProxy{}
 	}
+	reachable := false
+	if conn, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "tcp", addr); err == nil {
+		conn.Close()
+		reachable = true
+	}
+	return hostProxy{Address: addr, Reachable: &reachable}
+}
 
-	ignored, err := watchdog.LoadIgnored(env.w.ignorePath)
+func collectHostAlerts(w watchdogFlags) ([]hostAlert, []string, string) {
+	var errMsg string
+	ignored, err := watchdog.LoadIgnored(w.ignorePath)
 	if err != nil {
-		v.AlertsError = err.Error()
+		errMsg = err.Error()
 	}
-	v.Ignored = []string{}
+	ignoredKeys := []string{}
 	for key := range ignored {
-		v.Ignored = append(v.Ignored, key)
+		ignoredKeys = append(ignoredKeys, key)
 	}
-	sort.Strings(v.Ignored)
-	if state, err := watchdog.LoadState(watchdog.NewestState(env.w.statePath, env.w.fallbackState)); err != nil {
-		v.AlertsError = err.Error()
-	} else {
-		for _, a := range state.Alerts {
-			if !a.ClearedAt.IsZero() {
-				continue
-			}
-			alert := hostAlert{Finding: a.Finding, FirstSeen: a.FirstSeen, Ignored: ignored[a.Key]}
-			if !a.Notified.IsZero() {
-				n := a.Notified
-				alert.Notified = &n
-			}
-			v.Alerts = append(v.Alerts, alert)
-		}
-		sort.Slice(v.Alerts, func(i, j int) bool { return v.Alerts[i].Key < v.Alerts[j].Key })
-	}
-	if until := watchdog.QuietUntil(env.w.quietPath); until.After(env.now) {
-		v.QuietUntil = &until
-	}
+	sort.Strings(ignoredKeys)
 
-	if bundles, err := dbbackup.List(dbbackup.DefaultDir); err != nil {
-		v.DatabaseBackupsError = err.Error()
-	} else {
-		for _, b := range bundles {
-			v.DatabaseBackups = append(v.DatabaseBackups, hostBundle{Name: b.Name, Label: b.Label, Size: b.Size, Created: b.Created})
-		}
+	alerts := []hostAlert{}
+	state, err := watchdog.LoadState(watchdog.NewestState(w.statePath, w.fallbackState))
+	if err != nil {
+		return alerts, ignoredKeys, err.Error()
 	}
+	for _, a := range state.Alerts {
+		if !a.ClearedAt.IsZero() {
+			continue
+		}
+		alert := hostAlert{Finding: a.Finding, FirstSeen: a.FirstSeen, Ignored: ignored[a.Key]}
+		if !a.Notified.IsZero() {
+			n := a.Notified
+			alert.Notified = &n
+		}
+		alerts = append(alerts, alert)
+	}
+	sort.Slice(alerts, func(i, j int) bool { return alerts[i].Key < alerts[j].Key })
+	return alerts, ignoredKeys, errMsg
+}
 
-	o := env.cfg.Offsite
-	v.Offsite = hostOffsite{Configured: o.Enabled(), Endpoint: o.Endpoint, Bucket: o.Bucket, Region: o.Region, Prefix: o.Prefix, DBKeep: o.DBKeep}
+func collectHostOffsite(o config.OffsiteConfig, statusPath string) hostOffsite {
+	out := hostOffsite{Configured: o.Enabled(), Endpoint: o.Endpoint, Bucket: o.Bucket, Region: o.Region, Prefix: o.Prefix, DBKeep: o.DBKeep}
 	if _, err := offsiteKey(); err == nil {
-		v.Offsite.KeyKept = true
+		out.KeyKept = true
 	}
-	if o.Enabled() {
-		if st, err := offsite.ReadStatus(env.w.offsiteStatus); err != nil {
-			v.Offsite.Error = err.Error()
-		} else {
-			v.Offsite.Status = st
-		}
+	if !o.Enabled() {
+		return out
 	}
-
-	v.Settings = currentHostSettings(systemdUnitDir)
-	v.Connection = connectionOf(env.cfg)
-	v.Storage = storageOf(env.cfg)
-	v.RootDomain = env.cfg.Server.RootDomain
-	return v, nil
+	if st, err := offsite.ReadStatus(statusPath); err != nil {
+		out.Error = err.Error()
+	} else {
+		out.Status = st
+	}
+	return out
 }
 
 // hostUnits reads the installer's long-running services and timers: whether each is

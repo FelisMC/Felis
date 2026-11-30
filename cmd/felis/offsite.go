@@ -534,7 +534,10 @@ func offsiteStatus(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) in
 		fmt.Fprintln(stdout, "last sync:    never (sudo systemctl start felis-offsite.service)")
 		return 1
 	}
-	now := time.Now()
+	return printOffsiteStatus(st, time.Now(), stdout)
+}
+
+func printOffsiteStatus(st *offsite.Status, now time.Time, stdout io.Writer) int {
 	fmt.Fprintf(stdout, "key id:       %s\n", st.KeyID)
 	fmt.Fprintf(stdout, "last attempt: %s (%s ago)\n", st.LastAttempt.Local().Format(time.DateTime), dbbackup.Age(now.Sub(st.LastAttempt)))
 	if st.LastSuccess.IsZero() {
@@ -555,17 +558,25 @@ func offsiteStatus(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) in
 		return 1
 	}
 	if st.Standby {
-		switch w := st.StandsBy(now); {
-		case w != nil:
-			fmt.Fprintf(stdout, "\nThis host stands by: %s writes the bucket (last at %s). This host was built from its backup, copies nothing into the bucket and, while that host keeps writing, mails no watchdog alert.", w, w.At.Local().Format(time.DateTime))
-		case st.Writer != nil:
-			fmt.Fprintf(stdout, "\nThis host copies nothing into the bucket: %s wrote it, last at %s, and this host was built from its backup.", st.Writer, st.Writer.At.Local().Format(time.DateTime))
-		default:
-			fmt.Fprint(stdout, "\nThis host copies nothing into the bucket: it holds copies this host did not write, and names no host writing it.")
-		}
-		fmt.Fprintln(stdout, " Once this host replaces that one for good: sudo felis offsite take-over -yes")
+		printOffsiteStandbyNotice(st, now, stdout)
 		return 1
 	}
+	return printOffsiteSyncSummary(st, now, stdout)
+}
+
+func printOffsiteStandbyNotice(st *offsite.Status, now time.Time, stdout io.Writer) {
+	switch w := st.StandsBy(now); {
+	case w != nil:
+		fmt.Fprintf(stdout, "\nThis host stands by: %s writes the bucket (last at %s). This host was built from its backup, copies nothing into the bucket and, while that host keeps writing, mails no watchdog alert.", w, w.At.Local().Format(time.DateTime))
+	case st.Writer != nil:
+		fmt.Fprintf(stdout, "\nThis host copies nothing into the bucket: %s wrote it, last at %s, and this host was built from its backup.", st.Writer, st.Writer.At.Local().Format(time.DateTime))
+	default:
+		fmt.Fprint(stdout, "\nThis host copies nothing into the bucket: it holds copies this host did not write, and names no host writing it.")
+	}
+	fmt.Fprintln(stdout, " Once this host replaces that one for good: sudo felis offsite take-over -yes")
+}
+
+func printOffsiteSyncSummary(st *offsite.Status, now time.Time, stdout io.Writer) int {
 	r := st.Result
 	fmt.Fprintf(stdout, "bucket holds: %d world archives (%s), %d database bundles, newest %s\n",
 		r.RemoteWorlds, offsite.HumanBytes(r.RemoteBytes), r.RemoteDB, orNone(r.NewestDB))

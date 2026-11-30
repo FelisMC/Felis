@@ -297,44 +297,8 @@ func (m *reverseProxyModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyMsg:
-		switch m.step {
-		case rpForm:
-			switch msg.String() {
-			case "ctrl+c":
-				return m, tea.Quit
-			case "esc":
-				return m, goBack()
-			}
-		case rpGuide:
-			switch msg.String() {
-			case "ctrl+c", "esc", "enter":
-				return m, func() tea.Msg {
-					return connectResultMsg{
-						method:        connectReverseProxy,
-						panelHostname: m.panelHost,
-						adminHostname: m.adminHost,
-						guide:         reverseProxyGuide(m.panelHost, m.adminHost),
-					}
-				}
-			}
-			return m, nil
-		case rpError:
-			switch msg.String() {
-			case "ctrl+c":
-				return m, tea.Quit
-			case "esc":
-				m.step, m.err = rpForm, nil
-				m.form = m.build()
-				return m, m.form.Init()
-			case "enter":
-				return m, m.apply()
-			}
-			return m, nil
-		case rpWorking:
-			if msg.String() == "ctrl+c" {
-				return m, tea.Quit
-			}
-			return m, nil
+		if handled, model, cmd := m.handleKey(msg); handled {
+			return model, cmd
 		}
 	}
 
@@ -355,6 +319,50 @@ func (m *reverseProxyModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	}
 	return m, nil
+}
+
+func (m *reverseProxyModel) handleKey(msg tea.KeyMsg) (bool, tea.Model, tea.Cmd) {
+	key := msg.String()
+	switch m.step {
+	case rpForm:
+		switch key {
+		case "ctrl+c":
+			return true, m, tea.Quit
+		case "esc":
+			return true, m, goBack()
+		}
+		return false, m, nil
+	case rpGuide:
+		if key == "ctrl+c" || key == "esc" || key == "enter" {
+			return true, m, func() tea.Msg {
+				return connectResultMsg{
+					method:        connectReverseProxy,
+					panelHostname: m.panelHost,
+					adminHostname: m.adminHost,
+					guide:         reverseProxyGuide(m.panelHost, m.adminHost),
+				}
+			}
+		}
+		return true, m, nil
+	case rpError:
+		switch key {
+		case "ctrl+c":
+			return true, m, tea.Quit
+		case "esc":
+			m.step, m.err = rpForm, nil
+			m.form = m.build()
+			return true, m, m.form.Init()
+		case "enter":
+			return true, m, m.apply()
+		}
+		return true, m, nil
+	case rpWorking:
+		if key == "ctrl+c" {
+			return true, m, tea.Quit
+		}
+		return true, m, nil
+	}
+	return false, m, nil
 }
 
 func (m *reverseProxyModel) apply() tea.Cmd {

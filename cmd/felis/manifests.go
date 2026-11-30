@@ -53,76 +53,103 @@ func cmdManifests(args []string, stdout, stderr io.Writer) int {
 	backupStorage := fs.String("backup-storage", "", "capacity the world-archive PVC requests (default 10Gi; k3s local-path does not enforce it)")
 	artifactsStorage := fs.String("artifacts-storage", "", "capacity the server-software download cache PVC requests (default 10Gi; the cache evicts to stay within 90% of it)")
 	reaperNode := fs.String("reaper-node", "", "node that holds --worlds-host-path: pins the reaper CronJob's pod there via nodeSelector kubernetes.io/hostname (multi-node clusters need this, or the reaper may schedule where the hostPath is empty)")
-	var velocityCIDRs multiFlag
+	var velocityCIDRs, packageCIDRs, serverDenyCIDRs, serverAllowCIDRs multiFlag
 	fs.Var(&velocityCIDRs, "velocity-cidr", "CIDR of a Velocity proxy host allowed to reach game port 25565 (repeatable, REQUIRED)")
-	var packageCIDRs multiFlag
 	fs.Var(&packageCIDRs, "package-cidr", "CIDR of a package mirror build Pods may reach (repeatable; default none = no internet egress)")
-	var serverDenyCIDRs multiFlag
 	fs.Var(&serverDenyCIDRs, "server-egress-deny-cidr", "extra CIDR game server pods may never reach, e.g. the node's public address (repeatable)")
-	var serverAllowCIDRs multiFlag
 	fs.Var(&serverAllowCIDRs, "server-egress-allow-cidr", "private CIDR game server pods may reach despite the private-range block, e.g. a LAN database (repeatable)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	switch *only {
-	case "":
-	case "postgres":
-		return renderManifests(stdout, stderr, platform.PostgresObjects(platform.Params{
-			ControllerNode:         *controller,
-			Distributed:            *distributed,
-			ControllerHA:           *controllerHA,
-			ReplicatedStorageClass: *replicatedClass,
-			PostgresStorage:        *postgresStorage,
-			ControlNamespace:       *controlNS,
-			MinecraftNamespace:     *minecraftNS,
-			PostgresImage:          *postgresImage,
-		}))
-	case "replicated-class":
-		return renderManifests(stdout, stderr, []platform.Object{platform.ReplicatedStorageClass(platform.Params{ControllerHA: true, ReplicatedStorageClass: *replicatedClass})})
-	default:
-		fmt.Fprintf(stderr, "felis manifests: --only %q: the parts that render alone are \"postgres\" and \"replicated-class\"\n", *only)
+	if *only != "" {
+		return renderPartialManifest(*only, platform.Params{
+			ControllerNode: *controller, Distributed: *distributed, ControllerHA: *controllerHA,
+			ReplicatedStorageClass: *replicatedClass, PostgresStorage: *postgresStorage,
+			ControlNamespace: *controlNS, MinecraftNamespace: *minecraftNS, PostgresImage: *postgresImage,
+		}, stdout, stderr)
+	}
+	params := platform.Params{
+		NodeControlSocket: *socket, NodeControlNode: *nodeControlNode,
+		Distributed: *distributed, ControllerNode: *controller, ControllerHA: *controllerHA, ReplicatedStorageClass: *replicatedClass, PostgresStorage: *postgresStorage, EgressProbe: *probe, RegistryNodeCIDRs: registryNodes,
+		ControlNamespace: *controlNS, MinecraftNamespace: *minecraftNS, BuildNamespace: *buildNS, RegistryNamespace: *registryNS,
+		RegistryPort: int32(*registryPort), PanelNodePort: int32(*panelNodePort),
+		FelisImage: *felisImage, RegistryImage: *registryImage, PostgresImage: *postgresImage,
+		BackupPVC: *backupPVC, WorldsHostPath: *worldsHostPath, ReaperNode: *reaperNode, ArchiveLocalPath: *archiveLocalPath,
+		VelocityCIDRs: []string(velocityCIDRs), PackageSourceCIDRs: []string(packageCIDRs),
+		ServerEgressDenyCIDRs: []string(serverDenyCIDRs), ServerEgressAllowCIDRs: []string(serverAllowCIDRs),
+		RegistryStorage: *registryStorage, UploadsStorage: *uploadsStorage, BackupStorage: *backupStorage, ArtifactsStorage: *artifactsStorage,
+	}
+	if code := validateManifestFlags(params, stderr); code != 0 {
+		return code
+	}
+	if err := params.Validate(); err != nil {
+		fmt.Fprintf(stderr, "felis manifests: %v\n", err)
 		return 2
 	}
+	return renderManifests(stdout, stderr, platform.Objects(params))
+}
 
+func renderPartialManifest(only string, params platform.Params, stdout, stderr io.Writer) int {
+	switch only {
+	case "postgres":
+		return renderManifests(stdout, stderr, platform.PostgresObjects(params))
+	case "replicated-class":
+		return renderManifests(stdout, stderr, []platform.Object{platform.ReplicatedStorageClass(platform.Params{ControllerHA: true, ReplicatedStorageClass: params.ReplicatedStorageClass})})
+	default:
+		fmt.Fprintf(stderr, "felis manifests: --only %q: the parts that render alone are \"postgres\" and \"replicated-class\"\n", only)
+		return 2
+	}
+}
+
+func validateManifestFlags(p platform.Params, stderr io.Writer) int {
 	// Keep proxy placement explicit. This matters for remote proxies and documents
 	// the expected source even when Velocity runs on the resident node.
-	if len(velocityCIDRs) == 0 {
+	if len(p.VelocityCIDRs) == 0 {
 		fmt.Fprintln(stderr, "felis manifests: at least one --velocity-cidr is required "+
 			"(pass the Velocity proxy host CIDR, e.g. --velocity-cidr 10.0.0.5/32)")
 		return 2
 	}
-
 	// Require --felis-image for workloads and the restore image passthrough.
-	if *felisImage == "" {
+	if p.FelisImage == "" {
 		fmt.Fprintln(stderr, "felis manifests: --felis-image is required "+
 			"(the felis-api/operator Deployments run it and it is passed through as FELIS_IMAGE, e.g. --felis-image registry.felis.svc:5000/felis:v1)")
 		return 2
 	}
-	allCIDRs := append(append([]string{}, velocityCIDRs...), packageCIDRs...)
-	allCIDRs = append(append(allCIDRs, serverDenyCIDRs...), serverAllowCIDRs...)
-	for _, cidr := range allCIDRs {
-		if _, _, err := net.ParseCIDR(cidr); err != nil {
-			fmt.Fprintf(stderr, "felis manifests: invalid CIDR %q: %v\n", cidr, err)
-			return 2
+	for _, group := range [][]string{p.VelocityCIDRs, p.PackageSourceCIDRs, p.ServerEgressDenyCIDRs, p.ServerEgressAllowCIDRs} {
+		for _, cidr := range group {
+			if _, _, err := net.ParseCIDR(cidr); err != nil {
+				fmt.Fprintf(stderr, "felis manifests: invalid CIDR %q: %v\n", cidr, err)
+				return 2
+			}
 		}
 	}
-	if *panelNodePort < 30000 || *panelNodePort > 32767 {
-		fmt.Fprintf(stderr, "felis manifests: --panel-node-port must be in Kubernetes NodePort range 30000-32767 (got %d)\n", *panelNodePort)
+	if p.PanelNodePort < 30000 || p.PanelNodePort > 32767 {
+		fmt.Fprintf(stderr, "felis manifests: --panel-node-port must be in Kubernetes NodePort range 30000-32767 (got %d)\n", p.PanelNodePort)
 		return 2
 	}
 	// The node pin exists only for the reaper's hostPath: naming a node without the
 	// worlds root would be silently dropped (no CronJob renders), so fail loud like
 	// the storage-trio check below.
-	if *reaperNode != "" && *worldsHostPath == "" && !*distributed {
+	if p.ReaperNode != "" && p.WorldsHostPath == "" && !p.Distributed {
 		fmt.Fprintln(stderr, "felis manifests: --reaper-node requires --worlds-host-path "+
 			"(it pins the reaper CronJob, which renders only with the retention storage trio)")
 		return 2
 	}
+	if code := validateManifestReaperStorage(p, stderr); code != 0 {
+		return code
+	}
+	if p.NodeControlSocket != "" && (!filepath.IsAbs(p.NodeControlSocket) || p.NodeControlNode == "") {
+		fmt.Fprintln(stderr, "node-control requires an absolute socket and its controller hostname")
+		return 2
+	}
+	return 0
+}
 
+func validateManifestReaperStorage(p platform.Params, stderr io.Writer) int {
 	// Retention requires world storage, a backup PVC, and a mount path matching archive.local_path.
 	// The backup PVC defaults to felis-backups; retention additionally needs --worlds-host-path.
-	if *worldsHostPath != "" {
-		if *backupPVC == "" || *archiveLocalPath == "" {
+	if p.WorldsHostPath != "" {
+		if p.BackupPVC == "" || p.ArchiveLocalPath == "" {
 			fmt.Fprintln(stderr, "felis manifests: --worlds-host-path enables the reaper CronJob and requires "+
 				"--archive-local-path (must equal felis.toml [archive] local_path) and a non-empty --backup-pvc "+
 				"(the archive store; default felis-backups)")
@@ -132,9 +159,9 @@ func cmdManifests(args []string, stdout, stderr io.Writer) int {
 		pin := "the CronJob sets NO nodeSelector: a single-node starter pins it to the worlds implicitly, but on a " +
 			"multi-node cluster you MUST pass --reaper-node <name> (or add a nodeSelector) for the node holding the " +
 			"worlds, or the reaper may schedule where the hostPath is empty"
-		if *reaperNode != "" {
+		if p.ReaperNode != "" {
 			pin = fmt.Sprintf("the CronJob and its worlds-root PV are pinned to node %q via kubernetes.io/hostname — "+
-				"keep this pointed at the node that actually holds the world volumes", *reaperNode)
+				"keep this pointed at the node that actually holds the world volumes", p.ReaperNode)
 		}
 		fmt.Fprintf(stderr, "felis manifests: note: rendering the retention reaper CronJob (worlds hostPath %q). "+
 			"These points are NOT verified here:\n"+
@@ -142,62 +169,29 @@ func cmdManifests(args []string, stdout, stderr io.Writer) int {
 			"%s/<pvc>, then as the stock local-path directory <path>/<pv-name>_<ns>_<pvc-name> (what k3s "+
 			"writes under /var/lib/rancher/k3s/storage). Any other provisioner needs its volumes exposed as "+
 			"<path>/<pvc>, or each candidate's archive fails and the world is preserved;\n"+
-			"  - %s.\n", *worldsHostPath, *worldsHostPath, *worldsHostPath, pin)
-	} else if !*distributed {
-		switch {
-		case *archiveLocalPath != "" && *backupPVC == "":
-			fmt.Fprintln(stderr, "felis manifests: --archive-local-path names where the backup PVC is mounted, "+
-				"but --backup-pvc is empty (no archive store renders); drop one or the other")
-			return 2
-		case *archiveLocalPath != "":
-			fmt.Fprintln(stderr, "felis manifests: note: rendering the reaper CronJob retention-only: backups past "+
-				"their expiry are deleted daily, idle worlds are never archived or deleted "+
-				"(pass --worlds-host-path to reap them too)")
-		case *backupPVC != "":
-			fmt.Fprintln(stderr, "felis manifests: note: reaper CronJob not rendered: backups are never expired, so "+
-				"the archive store only grows until the disk fills (pass --archive-local-path, equal to felis.toml "+
-				"[archive] local_path, for the retention-only CronJob, and --worlds-host-path as well to reap idle worlds)")
-		default:
-			fmt.Fprintln(stderr, "felis manifests: note: reaper CronJob not rendered (backups are disabled)")
-		}
+			"  - %s.\n", p.WorldsHostPath, p.WorldsHostPath, p.WorldsHostPath, pin)
+		return 0
 	}
-
-	if *socket != "" && (!filepath.IsAbs(*socket) || *nodeControlNode == "") {
-		fmt.Fprintln(stderr, "node-control requires an absolute socket and its controller hostname")
+	if p.Distributed {
+		return 0
+	}
+	switch {
+	case p.ArchiveLocalPath != "" && p.BackupPVC == "":
+		fmt.Fprintln(stderr, "felis manifests: --archive-local-path names where the backup PVC is mounted, "+
+			"but --backup-pvc is empty (no archive store renders); drop one or the other")
 		return 2
+	case p.ArchiveLocalPath != "":
+		fmt.Fprintln(stderr, "felis manifests: note: rendering the reaper CronJob retention-only: backups past "+
+			"their expiry are deleted daily, idle worlds are never archived or deleted "+
+			"(pass --worlds-host-path to reap them too)")
+	case p.BackupPVC != "":
+		fmt.Fprintln(stderr, "felis manifests: note: reaper CronJob not rendered: backups are never expired, so "+
+			"the archive store only grows until the disk fills (pass --archive-local-path, equal to felis.toml "+
+			"[archive] local_path, for the retention-only CronJob, and --worlds-host-path as well to reap idle worlds)")
+	default:
+		fmt.Fprintln(stderr, "felis manifests: note: reaper CronJob not rendered (backups are disabled)")
 	}
-	params := platform.Params{
-		NodeControlSocket: *socket, NodeControlNode: *nodeControlNode,
-		Distributed: *distributed, ControllerNode: *controller, ControllerHA: *controllerHA, ReplicatedStorageClass: *replicatedClass, PostgresStorage: *postgresStorage, EgressProbe: *probe, RegistryNodeCIDRs: registryNodes,
-		ControlNamespace:   *controlNS,
-		MinecraftNamespace: *minecraftNS,
-		BuildNamespace:     *buildNS,
-		RegistryNamespace:  *registryNS,
-		RegistryPort:       int32(*registryPort),
-		PanelNodePort:      int32(*panelNodePort),
-		FelisImage:         *felisImage,
-		RegistryImage:      *registryImage,
-		PostgresImage:      *postgresImage,
-		BackupPVC:          *backupPVC,
-		WorldsHostPath:     *worldsHostPath,
-		ReaperNode:         *reaperNode,
-		ArchiveLocalPath:   *archiveLocalPath,
-		VelocityCIDRs:      []string(velocityCIDRs),
-		PackageSourceCIDRs: []string(packageCIDRs),
-
-		ServerEgressDenyCIDRs:  []string(serverDenyCIDRs),
-		ServerEgressAllowCIDRs: []string(serverAllowCIDRs),
-
-		RegistryStorage:  *registryStorage,
-		UploadsStorage:   *uploadsStorage,
-		BackupStorage:    *backupStorage,
-		ArtifactsStorage: *artifactsStorage,
-	}
-	if err := params.Validate(); err != nil {
-		fmt.Fprintf(stderr, "felis manifests: %v\n", err)
-		return 2
-	}
-	return renderManifests(stdout, stderr, platform.Objects(params))
+	return 0
 }
 
 func renderManifests(stdout, stderr io.Writer, objs []platform.Object) int {

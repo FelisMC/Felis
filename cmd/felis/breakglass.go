@@ -105,12 +105,15 @@ func cmdBreakGlass(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "felis break-glass: %v\n", err)
 		return 1
 	}
+	printBreakGlassSummary(res, *cfgPath, stdout)
+	return 0
+}
 
+func printBreakGlassSummary(res breakGlassResult, cfgPath string, stdout io.Writer) {
 	if !res.provisioned && !res.edgeConfigured && !res.halted && !res.backedUp {
 		fmt.Fprintln(stdout, "felis break-glass: cancelled — no changes made.")
-		return 0
+		return
 	}
-
 	// The alt screen vanishes on exit; reprint the outcome and setup URL to the normal screen.
 	if res.provisioned {
 		if res.isOperator {
@@ -133,7 +136,6 @@ func cmdBreakGlass(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stdout, "Admin console: %s\n", url)
 		}
 	}
-
 	if res.edgeConfigured {
 		// felis.toml is left alone; the operator sets the Access audience and runs the tunnel.
 		fmt.Fprintf(stdout, "\nfelis break-glass: Cloudflare Tunnel + Access edge configured.\n")
@@ -144,11 +146,10 @@ func cmdBreakGlass(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stdout, "Wrote tunnel config: %s\n", res.edgeConfigPath)
 		}
 		fmt.Fprintf(stdout, "\nACTION REQUIRED — make felis-api trust the edge:\n")
-		fmt.Fprintf(stdout, "  in %s under [auth], set: access_jwt_aud = %q\n", *cfgPath, res.edgeAud)
+		fmt.Fprintf(stdout, "  in %s under [auth], set: access_jwt_aud = %q\n", cfgPath, res.edgeAud)
 		fmt.Fprintln(stdout, "Then start the tunnel:  cloudflared tunnel run")
 		fmt.Fprintln(stdout, "Verify the Access app actually guards the admin face before relying on it.")
 	}
-
 	if res.halted {
 		verb := "is now stopping"
 		if res.haltAlreadyStopped {
@@ -164,12 +165,10 @@ func cmdBreakGlass(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintf(stdout, "Restart it from the panel, or set the MinecraftServer's spec.desiredState back to Running.\n")
 	}
-
 	if res.backedUp {
 		fmt.Fprintf(stdout, "\nfelis break-glass: backup of %q started (status: %s).\n", res.backupServer, res.backupStatus)
 		fmt.Fprintln(stdout, "A one-shot Job writes the archive asynchronously; it appears in the panel's backups list when finished.")
 	}
-	return 0
 }
 
 // accountableOSUser returns $SUDO_USER, or "root" for a direct root shell; attribution only, the environment can be forged.

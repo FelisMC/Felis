@@ -201,32 +201,8 @@ func (m *ownerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyMsg:
-		switch m.step {
-		case owDone:
-			switch msg.String() {
-			case "ctrl+c", "esc", "enter":
-				return m, m.ownerResultCmd()
-			}
-			return m, nil
-		case owWorking:
-			if msg.String() == "ctrl+c" {
-				return m, tea.Quit
-			}
-			return m, nil
-		default: // form steps — intercept cancel/back, let huh handle the rest
-			switch msg.String() {
-			case "ctrl+c":
-				return m, tea.Quit
-			case "esc":
-				if m.step == owOverride || m.step == owCode {
-					// Start over: a code mailed for the old attempt dies with it.
-					m.admin, m.code, m.skip, m.skipDetail = nil, nil, "", ""
-					m.step = owAuth
-					m.form = m.sized(m.buildAuthForm())
-					return m, m.form.Init()
-				}
-				return m, tea.Quit
-			}
+		if handled, model, cmd := m.handleKey(msg); handled {
+			return model, cmd
 		}
 	}
 
@@ -245,6 +221,37 @@ func (m *ownerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	}
 	return m, nil
+}
+
+func (m *ownerModel) handleKey(msg tea.KeyMsg) (bool, tea.Model, tea.Cmd) {
+	key := msg.String()
+	switch m.step {
+	case owDone:
+		if key == "ctrl+c" || key == "esc" || key == "enter" {
+			return true, m, m.ownerResultCmd()
+		}
+		return true, m, nil
+	case owWorking:
+		if key == "ctrl+c" {
+			return true, m, tea.Quit
+		}
+		return true, m, nil
+	default: // form steps — intercept cancel/back, let huh handle the rest
+		switch key {
+		case "ctrl+c":
+			return true, m, tea.Quit
+		case "esc":
+			if m.step == owOverride || m.step == owCode {
+				// Start over: a code mailed for the old attempt dies with it.
+				m.admin, m.code, m.skip, m.skipDetail = nil, nil, "", ""
+				m.step = owAuth
+				m.form = m.sized(m.buildAuthForm())
+				return true, m, m.form.Init()
+			}
+			return true, m, tea.Quit
+		}
+	}
+	return false, m, nil
 }
 
 func (m *ownerModel) onFormComplete() (tea.Model, tea.Cmd) {
