@@ -36,7 +36,7 @@ func (p *PGRepo) BackupsForUser(ctx context.Context, userID string, opts BackupL
 			SELECT 1 FROM server_collaborators sc
 			JOIN servers s ON s.name = sc.server_name
 			WHERE sc.server_name = world_backups.server_name AND sc.user_id = $2 AND s.deleted_at IS NULL
-			  AND (world_backups.former_owner IS NULL OR world_backups.former_owner = '' OR world_backups.former_owner = s.owner_id)
+			  AND s.owner_id IS NOT NULL AND s.owner_id <> '' AND world_backups.former_owner = s.owner_id
 		)
 	)`, opts, userID)
 }

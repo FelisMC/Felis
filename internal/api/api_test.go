@@ -973,7 +973,7 @@ func (f *fakeRepo) BackupsForUser(_ context.Context, userID string, opts BackupL
 		rec := f.byName[b.view.ServerName]
 		collab := f.collaborators[b.view.ServerName][userID] != ""
 		if collab && rec != nil {
-			return b.view.FormerOwner == "" || b.view.FormerOwner == rec.OwnerID
+			return rec.OwnerID != "" && b.view.FormerOwner == rec.OwnerID
 		}
 		if b.view.FormerOwner != userID {
 			return false

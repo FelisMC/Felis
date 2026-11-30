@@ -70,7 +70,7 @@ func backupAccessible(p *Principal, rec *ServerRecord, collabRole string, backup
 	if p.UserID != "" && backup.FormerOwner == p.UserID {
 		return true
 	}
-	return collabRole == CollabRoleManager && rec != nil && (backup.FormerOwner == "" || backup.FormerOwner == rec.OwnerID)
+	return collabRole == CollabRoleManager && rec != nil && rec.OwnerID != "" && backup.FormerOwner == rec.OwnerID
 }
 
 // handleDeleteBackup expires the row immediately; running restores block deletion, and retention later removes the archive.
