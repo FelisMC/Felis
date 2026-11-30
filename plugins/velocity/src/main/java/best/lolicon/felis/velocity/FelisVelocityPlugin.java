@@ -105,20 +105,20 @@ public final class FelisVelocityPlugin {
             return;
         }
         this.linkClient = new LinkClient(config.linkConfig());
-        registerLinkCommand();
         registerFelisCommand();
-        if (!config.nano()) {
-            registerInviteCommand();
-        }
 
         warnIfBungeeChannelOpen();
 
         this.onlineMode = proxy.getConfiguration().isOnlineMode();
         if (!onlineMode) {
-            logger.error("Felis routing DISABLED: the proxy is in offline mode (online-mode=false). "
-                    + "Domain autostart and the allowlist trust Mojang-verified UUIDs; refusing to route on "
-                    + "spoofable identities. /link remains available. Set online-mode=true to enable routing.");
+            logger.error("Felis routing and /link DISABLED: the proxy is in offline mode (online-mode=false). "
+                    + "Domain autostart, the allowlist and /link trust verified UUIDs; refusing to operate on "
+                    + "spoofable identities. Set online-mode=true to enable Felis.");
             return;
+        }
+        registerLinkCommand();
+        if (!config.nano()) {
+            registerInviteCommand();
         }
         if (config.nano()) {
             this.apiClient = new FelisApiClient(config.linkConfig());

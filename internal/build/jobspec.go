@@ -482,6 +482,9 @@ func BuildNetworkPolicy(p NetPolParams) *networkingv1.NetworkPolicy {
 				NamespaceSelector: &metav1.LabelSelector{
 					MatchLabels: map[string]string{"kubernetes.io/metadata.name": controlNS},
 				},
+				PodSelector: &metav1.LabelSelector{
+					MatchLabels: map[string]string{"app.kubernetes.io/component": "api"},
+				},
 			}},
 			Ports: []networkingv1.NetworkPolicyPort{
 				{Protocol: &dnsTCP, Port: &ctxPort},

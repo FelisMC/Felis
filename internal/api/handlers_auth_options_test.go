@@ -37,43 +37,30 @@ func optionsMethods(t *testing.T, w *httptest.ResponseRecorder) []string {
 	return out
 }
 
-func TestAuthOptionsMethodsByState(t *testing.T) {
-	t.Run("account with no passkey -> email_otp only", func(t *testing.T) {
-		api, _ := seedAuthOptionsAPI(t)
-		w := do(api.ExternalHandler(), "POST", authOptionsPath, `{"email":"player@example.net"}`, jsonHeader)
+func TestAuthOptionsMethodsUniform(t *testing.T) {
+	api, _ := seedAuthOptionsAPI(t)
+	eh := api.ExternalHandler()
+	for _, addr := range []string{"player@example.net", "boss@example.net", "ghost@example.net"} {
+		w := do(eh, "POST", authOptionsPath, `{"email":"`+addr+`"}`, jsonHeader)
 		if w.Code != http.StatusOK {
-			t.Fatalf("code = %d, want 200 (%s)", w.Code, w.Body.String())
+			t.Fatalf("%s: code = %d, want 200 (%s)", addr, w.Code, w.Body.String())
 		}
-		if got := optionsMethods(t, w); !reflect.DeepEqual(got, []string{"email_otp"}) {
-			t.Errorf("methods = %v, want [email_otp]", got)
-		}
-	})
-	t.Run("account with a passkey (verifier wired) -> passkey + email_otp", func(t *testing.T) {
-		api, repo := seedAuthOptionsAPI(t)
-		repo.passkeyCreds["row1"] = PasskeyCredential{ID: "row1", UserID: "u1", CredentialID: "cred-1", PublicKey: "k", CreatedAt: frozenNow}
-		w := do(api.ExternalHandler(), "POST", authOptionsPath, `{"email":"player@example.net"}`, jsonHeader)
-		if w.Code != http.StatusOK {
-			t.Fatalf("code = %d, want 200 (%s)", w.Code, w.Body.String())
-		}
-		// Deterministic order (passkey before email_otp) so clients and this assertion
-		// can compare without sorting.
 		if got := optionsMethods(t, w); !reflect.DeepEqual(got, []string{"passkey", "email_otp"}) {
-			t.Errorf("methods = %v, want [passkey email_otp]", got)
+			t.Errorf("%s: methods = %v, want [passkey email_otp]", addr, got)
 		}
-	})
+	}
 }
 
-func TestAuthOptionsUnknownEmail(t *testing.T) {
+func TestAuthOptionsNoMethodsReturnsEmptyArray(t *testing.T) {
 	api, _ := seedAuthOptionsAPI(t)
+	api.Passkey = nil
+	api.Mailer = nil
 	w := do(api.ExternalHandler(), "POST", authOptionsPath, `{"email":"ghost@example.net"}`, jsonHeader)
 	if w.Code != http.StatusOK {
 		t.Fatalf("code = %d, want 200 (%s)", w.Code, w.Body.String())
 	}
-	if got := optionsMethods(t, w); len(got) != 0 {
-		t.Errorf("methods = %v, want []", got)
-	}
 	if body := w.Body.String(); !strings.Contains(body, `"methods":[]`) {
-		t.Errorf("unknown-email body = %s, want an explicit \"methods\":[] (not null)", body)
+		t.Errorf("no-methods body = %s, want an explicit \"methods\":[] (not null)", body)
 	}
 }
 
@@ -107,15 +94,13 @@ func TestAuthOptionsDoesNotRevealStaffness(t *testing.T) {
 }
 
 func TestAuthOptionsEmailRequiresMailRelay(t *testing.T) {
-	api, repo := seedAuthOptionsAPI(t)
+	api, _ := seedAuthOptionsAPI(t)
 	api.Mailer = nil
-	repo.passkeyCreds["a"] = PasskeyCredential{ID: "a", UserID: "a1", CredentialID: "c-a1", PublicKey: "k", CreatedAt: frozenNow}
 	eh := api.ExternalHandler()
-	if w := do(eh, "POST", authOptionsPath, `{"email":"boss@example.net"}`, jsonHeader); w.Body.String() != `{"methods":["passkey"]}`+"\n" {
-		t.Errorf("passkey account body = %q, want only passkey", w.Body.String())
-	}
-	if w := do(eh, "POST", authOptionsPath, `{"email":"player@example.net"}`, jsonHeader); w.Body.String() != `{"methods":[]}`+"\n" {
-		t.Errorf("email-only account body = %q, want no methods", w.Body.String())
+	for _, addr := range []string{"boss@example.net", "player@example.net", "ghost@example.net"} {
+		if w := do(eh, "POST", authOptionsPath, `{"email":"`+addr+`"}`, jsonHeader); w.Body.String() != `{"methods":["passkey"]}`+"\n" {
+			t.Errorf("%s body = %q, want only passkey", addr, w.Body.String())
+		}
 	}
 }
 
