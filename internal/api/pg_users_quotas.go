@@ -403,7 +403,7 @@ func (p *PGRepo) DeleteUser(ctx context.Context, userID, _ string, clearPorts fu
 		`DELETE FROM webauthn_credentials WHERE user_id = $1`,
 		`DELETE FROM account_links WHERE user_id = $1`,
 		`DELETE FROM server_collaborators WHERE user_id = $1`,
-		`UPDATE users SET disabled = true, deleted_at = now() WHERE id = $1`,
+		`UPDATE users SET disabled = true, deleted_at = now(), email_verified = false WHERE id = $1`,
 	}
 	for _, stmt := range cleanupStmts {
 		if _, err := tx.ExecContext(ctx, stmt, userID); err != nil {
