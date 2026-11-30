@@ -56,8 +56,6 @@ func (a *API) handleSetupRedeem(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	setSessionCookie(w, sessionToken, session.ExpiresAt)
-
 	u, err := a.Repo.UserByID(r.Context(), userID)
 	if err != nil {
 		writeError(w, r, err)
@@ -69,8 +67,9 @@ func (a *API) handleSetupRedeem(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	hasPasskey := len(creds) > 0
+	hasPasskey := hasVerifiedPasskey(creds)
 
+	setSessionCookie(w, sessionToken, session.ExpiresAt)
 	a.auditAccount(r, u, "auth.setup_redeem", "")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"user_id":        u.ID,
@@ -101,7 +100,7 @@ func (a *API) handleSetupStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	hasPasskey := len(creds) > 0
+	hasPasskey := hasVerifiedPasskey(creds)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"user_id":        u.ID,
 		"username":       u.Username,
