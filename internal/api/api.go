@@ -152,6 +152,8 @@ type API struct {
 	ServerNoticeLimit    RateLimit
 	serverNoticeOnce     sync.Once
 	serverNoticeBuckets  *bucketSet
+	linkVerifyOnce       sync.Once
+	linkVerifyBuckets    *bucketSet
 	BrandingImageLimit   RateLimit
 	brandingImageOnce    sync.Once
 	brandingImageBuckets *bucketSet

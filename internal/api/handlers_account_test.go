@@ -203,8 +203,22 @@ func TestLinkVerifyRejections(t *testing.T) {
 		if w.Code != http.StatusConflict || decodeErr(t, w) != "already_linked" {
 			t.Fatalf("code = %d body %s", w.Code, w.Body.String())
 		}
-		if _, ok := repo.linkCodes["FRESHCOD"]; !ok {
-			t.Error("a conflicting verify must not consume the code")
+		if _, ok := repo.linkCodes["FRESHCOD"]; ok {
+			t.Error("a conflicting verify must invalidate the code")
+		}
+	})
+	t.Run("repeated failed verifies hit per-user rate limit", func(t *testing.T) {
+		repo := newFakeRepo()
+		h := mk(repo)
+		for i := 0; i < defaultLinkVerifyLimit.Burst; i++ {
+			w := do(h, "POST", "/api/v1/account/link/verify", `{"code":"WRONGCOD"}`, nil)
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("attempt %d: code = %d, want 400", i+1, w.Code)
+			}
+		}
+		w := do(h, "POST", "/api/v1/account/link/verify", `{"code":"WRONGCOD"}`, nil)
+		if w.Code != http.StatusTooManyRequests || decodeErr(t, w) != "rate_limited" {
+			t.Fatalf("after burst: code = %d (%s), want 429 rate_limited", w.Code, w.Body.String())
 		}
 	})
 }

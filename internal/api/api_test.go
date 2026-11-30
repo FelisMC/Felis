@@ -314,6 +314,7 @@ func (f *fakeRepo) VerifyLinkCode(_ context.Context, userID, code string, now ti
 	if existing, ok := f.links[rec.mcUUID]; ok && existing != userID {
 		// A soft-deleted link can be taken over; a disabled one stays a conflict (takeover would bypass the lockout).
 		if !f.seededDeleted(existing) {
+			delete(f.linkCodes, code)
 			return "", "", ErrConflict
 		}
 	}

@@ -166,7 +166,17 @@ const (
 	serverNoticeGateKey  = "notice:server"
 )
 
-var defaultServerNoticeLimit = RateLimit{Burst: 4, PerMinute: 0.1}
+var (
+	defaultServerNoticeLimit = RateLimit{Burst: 4, PerMinute: 0.1}
+	defaultLinkVerifyLimit   = RateLimit{Burst: 10, PerMinute: 0.5}
+)
+
+func (a *API) linkVerifyGate() *bucketSet {
+	a.linkVerifyOnce.Do(func() {
+		a.linkVerifyBuckets = newBucketSet(defaultLinkVerifyLimit, a.now)
+	})
+	return a.linkVerifyBuckets
+}
 
 func (a *API) serverNoticeGate() *bucketSet {
 	a.serverNoticeOnce.Do(func() {

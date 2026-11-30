@@ -58,6 +58,12 @@ func (p *PGRepo) VerifyLinkCode(ctx context.Context, userID, code string, now ti
 				return "", "", err
 			}
 			if !linkedDeleted {
+				if _, err := tx.ExecContext(ctx, `DELETE FROM account_link_codes WHERE code = $1`, code); err != nil {
+					return "", "", fmt.Errorf("invalidate conflicted link code: %w", err)
+				}
+				if err := tx.Commit(); err != nil {
+					return "", "", err
+				}
 				return "", "", ErrConflict
 			}
 			if _, err := tx.ExecContext(ctx,
