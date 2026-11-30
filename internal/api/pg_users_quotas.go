@@ -307,6 +307,13 @@ func (p *PGRepo) UpdateUser(ctx context.Context, userID string, patch UpdateUser
 		}
 		return nil, err
 	}
+	if patch.Role != nil && !staffRole(*patch.Role) {
+		if _, err := p.db.ExecContext(ctx,
+			`UPDATE api_tokens SET revoked_at = now() WHERE user_id = $1 AND admin = true AND revoked_at IS NULL`,
+			userID); err != nil {
+			return nil, err
+		}
+	}
 	return &v, nil
 }
 
