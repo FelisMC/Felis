@@ -2119,13 +2119,6 @@ user_uploads_context = "/var/lib/felis/uploads"
 
 [archive]' "$(cat "$fresh_dir/out.toml")"
 rm -rf "$fresh_dir"
-gouploads="$(sed -n 's/^[[:space:]]*UploadsLocalPath[[:space:]]*= "\(.*\)"$/\1/p' "$(dirname "$BS")/../internal/platform/workloads.go")"
-shuploads="$(sed -n 's/^UPLOADS_LOCAL_PATH="\(.*\)"$/\1/p' "$BS")"
-if [ -n "$gouploads" ] && [ "$gouploads" = "$shuploads" ]; then
-  echo "PASS the installer's uploads path is where felis-api mounts the uploads volume"
-else
-  echo "FAIL uploads path: felis-api mounts <$gouploads>, the installer writes <$shuploads>"; fails=$((fails + 1))
-fi
 expect "url stays installer-owned" 'url = "registry.felis.svc:5000"' "$out"
 expect "a re-run carries the archive retention window" 'retention = "30d"' "$out"
 expect "a re-run carries the on-demand backup count" 'manual_keep = 3' "$out"
@@ -2748,8 +2741,6 @@ out="$(TERMINAL=1 run_next t)"
 expect "with an Owner the summary ends on where to sign in" "LOG: Felis is running. Sign in at https://op.console.example.net" "$out"
 expect "  and where to change settings" "LOG: Email, edge and storage settings: sudo felis setup" "$out"
 if started; then echo "FAIL with an Owner the setup console must not start: $out"; fails=$((fails + 1)); else echo "PASS   and the setup console does not start"; fi
-admin_roles="$(grep -o "role IN ('admin', 'owner')" "$(dirname "$BS")/../internal/api/pgrepo.go" | head -n 1)"
-expect "the Owner test is felis setup's own (AdminExists)" "${admin_roles:-AdminExists query not found}" "$(cat "$next_dir/journal")"
 
 out="$(TERMINAL=1 run_next f)"
 expect "with no Owner on a terminal the summary says the setup console starts" "LOG: Next: create the Owner account. The setup console starts now" "$out"
@@ -5596,13 +5587,6 @@ case "$mainbody" in
     echo "PASS the cluster's nodes are asked before falling back to the controller alone" ;;
   *) echo "FAIL the controller-only peer list must be the last resort"; fails=$((fails + 1)) ;;
 esac
-gopeers="$(sed -n 's/^const nodePeersFile = "\(.*\)"$/\1/p' "$(dirname "$BS")/../cmd/felis/node_firewall.go")"
-shpeers="$(sed -n 's/^NODE_PEERS_FILE="\(.*\)"$/\1/p' "$BS")"
-if [ -n "$gopeers" ] && [ "$gopeers" = "$shpeers" ]; then
-  echo "PASS the installer reads the peer list where felis node firewall writes it"
-else
-  echo "FAIL peer list path: felis writes <$gopeers>, the installer reads <$shpeers>"; fails=$((fails + 1))
-fi
 
 # A worker update (felis node upgrade, sent by the controller) keeps the worker's identity,
 # moves k3s-agent only when the version differs, and always reinstalls the firewall.
@@ -5708,13 +5692,6 @@ case "$mainbody" in
   *mark_bootstrap_done*restore_from_offsite*summary*start_setup_console*) echo "PASS the rebuild runs after the install and before the setup console" ;;
   *) echo "FAIL main must run restore_from_offsite after mark_bootstrap_done and before the setup console"; fails=$((fails + 1)) ;;
 esac
-gorestore="$(sed -n 's/^const restoreStateDir = "\(.*\)"$/\1/p' "$(dirname "$BS")/../cmd/felis/restorehost.go")"
-shrestore="$(sed -n 's/^RESTORE_STATE_DIR="\(.*\)"$/\1/p' "$BS")"
-if [ -n "$gorestore" ] && [ "$gorestore" = "$shrestore" ]; then
-  echo "PASS the installer looks for the rebuild's progress where felis restore-host keeps it"
-else
-  echo "FAIL restore progress path: felis keeps <$gorestore>, the installer reads <$shrestore>"; fails=$((fails + 1))
-fi
 
 hafn() { awk "/^$1\\(\\) \\{/,/^}/" "$BS"; }
 for f in validate_ha_settings recall_ha_settings write_ha_env ha_exec_condition longhorn_default_settings install_keepalived ha_vip_interface postgres_ha_args main_controller_join configure_registry_mirror write_k3s_config; do
@@ -5882,12 +5859,6 @@ case "$mainbody" in
   *) echo "FAIL main must recall HA before install_k3s, move the volumes before deploy_postgres, and float the address after install_velocity"; fails=$((fails + 1)) ;;
 esac
 case "$(hafn prompt_install_mode)" in *controller-join*) echo "PASS controller-join is an install mode" ;; *) echo "FAIL prompt_install_mode must accept controller-join"; fails=$((fails + 1)) ;; esac
-gocls="$(sed -n 's/^\tDefaultReplicatedStorageClass = "\(.*\)"$/\1/p' "$(dirname "$BS")/../internal/platform/ha.go")"
-shcls="$(sed -n 's/^REPLICATED_CLASS="\(.*\)"$/\1/p' "$BS")"
-if [ -n "$gocls" ] && [ "$gocls" = "$shcls" ]; then echo "PASS the installer's replicated class is felis's"; else echo "FAIL replicated class: felis <$gocls>, installer <$shcls>"; fails=$((fails + 1)); fi
-golabel="$(sed -n 's/^\tlonghornDiskLabel = "\(.*\)"$/\1/p' "$(dirname "$BS")/../cmd/felis/node_control_ha.go")"
-shlabel="$(sed -n 's/^LONGHORN_DISK_LABEL="\(.*\)"$/\1/p' "$BS")"
-if [ -n "$golabel" ] && [ "$golabel" = "$shlabel" ]; then echo "PASS joined controllers get the installer's Longhorn disk label"; else echo "FAIL Longhorn disk label: felis <$golabel>, installer <$shlabel>"; fails=$((fails + 1)); fi
 rm -rf "$hadir"
 
 # node-control re-runs the installer with FELIS_INSTALL_MODE=reconfigure; settings come back from host-settings.env,

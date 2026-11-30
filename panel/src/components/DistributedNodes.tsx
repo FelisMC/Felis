@@ -312,24 +312,29 @@ export function DistributedNodes({
     [mode],
     { coalesce: true },
   );
+  const hasExternalServers = servers !== undefined;
   const fetchedFleet = useAsync(
     () =>
-      mode === "unknown" || servers !== undefined || typeof api.fleet !== "function"
+      mode === "unknown" || hasExternalServers || typeof api.fleet !== "function"
         ? Promise.resolve(null)
         : Promise.resolve()
             .then(() => api.fleet())
             .catch(() => null),
-    [mode, servers !== undefined],
+    [mode, hasExternalServers],
     { coalesce: true },
   );
 
+  const { reload: reloadNodes } = nodes;
+  const { reload: reloadFleetUsage } = fleetUsage;
+  const { reload: reloadFetchedFleet } = fetchedFleet;
+
   const reloadAll = useCallback(() => {
-    if (mode === "distributed") nodes.reload();
+    if (mode === "distributed") reloadNodes();
     if (mode !== "unknown") {
-      fleetUsage.reload();
-      if (servers === undefined) fetchedFleet.reload();
+      reloadFleetUsage();
+      if (!hasExternalServers) reloadFetchedFleet();
     }
-  }, [mode, servers !== undefined, nodes.reload, fleetUsage.reload, fetchedFleet.reload]);
+  }, [mode, hasExternalServers, reloadNodes, reloadFleetUsage, reloadFetchedFleet]);
 
   usePolling(reloadAll, 10_000);
   useRefreshSignal(reloadAll);
@@ -339,7 +344,7 @@ export function DistributedNodes({
   const [page, setPage] = useState(1);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
-  const allFleetServers = servers ?? fetchedFleet.data ?? [];
+  const allFleetServers = useMemo(() => servers ?? fetchedFleet.data ?? [], [servers, fetchedFleet.data]);
   const serversByNode = useMemo(() => groupServersByNode(allFleetServers), [allFleetServers]);
   const localSortedServers = useMemo(() => [...allFleetServers].sort(compareNodeServers), [allFleetServers]);
 
@@ -447,8 +452,8 @@ export function DistributedNodes({
   const toggleExpand = (nodeName: string) =>
     setExpanded((prev) => ({ ...prev, [nodeName]: !prev[nodeName] }));
 
-  const showTable = mode === "single" || (!nodes.loading && !nodes.error && sortedNodes.length > 0);
-  const showDistributedSummary = mode === "distributed" && !nodes.loading && !nodes.error && sortedNodes.length > 0;
+  const showTable = mode === "single" || (!nodes.error && sortedNodes.length > 0);
+  const showDistributedSummary = mode === "distributed" && !nodes.error && sortedNodes.length > 0;
   const showPager = mode === "distributed" && filteredNodes.length > NODE_PAGE_SIZE;
 
   const modeBadge =
@@ -503,7 +508,7 @@ export function DistributedNodes({
           </p>
         )}
 
-        {mode === "distributed" && nodes.loading && (
+        {mode === "distributed" && nodes.loading && sortedNodes.length === 0 && (
           <p role="status" className="flex items-center gap-2 p-4 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" />
             {t("nodes_loading")}

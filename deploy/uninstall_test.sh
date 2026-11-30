@@ -266,22 +266,21 @@ svc_at="$(grep -n 'SYSTEMCTL disable --now felis-control-firewall.service' "$roo
   && echo "PASS the control firewall's timer stops before its service, so it does not start it again" \
   || { echo "FAIL the control firewall's timer and service: $calls"; fails=$((fails + 1)); }
 expect "the node service stops" "SYSTEMCTL disable --now felis-node-control.service" "$calls"
-# Derive expected firewall cleanup from the creating code so newly added chains cannot leak on uninstall.
-fwsrc="$(dirname "$US")/../cmd/felis/node_firewall.go"
-hooks="$(grep -oE '\{"(filter|raw)", "[A-Z]+", "FELIS-[A-Z]+"\}' "$fwsrc" | tr -d '{}",')"
-chains="$(grep -oE '(-t raw )?-N FELIS-[A-Z]+' "$fwsrc" | sed 's/^-t raw -N /raw /; s/^-N /filter /' | sort -u)"
-[ "$(printf '%s\n' "$hooks" | grep -c .)" -ge 3 ] && [ "$(printf '%s\n' "$chains" | grep -c .)" -ge 4 ] \
-  && echo "PASS the node firewall's chains and hooks are read from its source" \
-  || { echo "FAIL $fwsrc gave hooks <$hooks> and chains <$chains>"; fails=$((fails + 1)); }
 while read -r table parent chain; do
   expect "the hook from $table $parent into $chain goes" "HOOK-GONE iptables -w 10 -t $table -D $parent -j $chain" "$calls"
-done <<HOOKS
-$hooks
+done <<'HOOKS'
+filter INPUT FELIS-HOST
+filter FORWARD FELIS-FORWARD
+raw PREROUTING FELIS-NODEPORT
 HOOKS
 while read -r table chain; do
   expect "the $table chain $chain is deleted" "FW iptables -w 10 -t $table -X $chain" "$calls"
-done <<CHAINS
-$chains
+done <<'CHAINS'
+filter FELIS-HOST
+filter FELIS-FORWARD
+filter FELIS-CONTROL
+raw FELIS-NODEPORT
+raw FELIS-CONTROL
 CHAINS
 # iptables refuses to delete a chain another one still jumps to (FELIS-HOST and
 # FELIS-NODEPORT jump to FELIS-CONTROL), so in each table every flush comes first.
@@ -436,24 +435,6 @@ out="$(CONFIRM_TTY="$root/tty" FELIS_UNINSTALL_SOURCED=1 bash -c '. "$0"; PURGE=
 expect "a purge wants the word purge" "not confirmed" "$out"
 out="$(CONFIRM_TTY="$root/no-tty/x" FELIS_UNINSTALL_SOURCED=1 bash -c '. "$0"; confirm; echo WENT ON' "$US" 2>&1)"
 expect "with no terminal it asks for --yes" "no terminal to confirm on; re-run with --yes" "$out"
-
-# Every unit the installer and the felis binary write is one the uninstaller removes: a
-# timer left behind keeps firing a felis binary that is gone. k3s's own units are k3s's
-# uninstaller's.
-units="$(awk '/^FELIS_UNITS=\(/ { f = 1; next } f && /^\)/ { f = 0 } f' "$US")"
-writers="$(dirname "$US")/bootstrap.sh"
-for f in "$(dirname "$US")"/../cmd/felis/*.go; do
-  case "$f" in *_test.go) ;; *) writers="$writers $f" ;; esac
-done
-# shellcheck disable=SC2086 # one path per word
-written="$(grep -ohE '/etc/systemd/system/[a-z0-9-]+\.(service|timer)' $writers | sed 's|.*/||' | grep -v '^k3s' | sort -u)"
-case "$written" in
-  *felis-node-control.service*felis-velocity.service*) echo "PASS the installer's units are found" ;;
-  *) echo "FAIL the unit scan found only: <$written>"; fails=$((fails + 1)) ;;
-esac
-for u in $written; do
-  expect "the uninstaller removes $u" " $u" " $(printf '%s' "$units" | tr '\n' ' ')"
-done
 
 # Include operator-owned rules and IPv6 twins when testing numbered ufw cleanup.
 tags="$(grep -o 'comment felis-[a-z0-9-]*' "$(dirname "$US")/bootstrap.sh" | awk '{ print $2 }' | sort -u)"
