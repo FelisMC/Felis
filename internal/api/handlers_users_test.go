@@ -263,3 +263,35 @@ func TestClearQuotas(t *testing.T) {
 		t.Fatalf("clear for an unknown user = %d, want 404", w.Code)
 	}
 }
+
+func TestAPIKeyRefusedForUserIdentityMutations(t *testing.T) {
+	ownerKey := &Principal{UserID: "usr-root", Role: "owner", ViaAdminAccess: true, EmailVerified: true, APIKey: "felis_pat_12345678"}
+	repo := newFakeRepo()
+	repo.seedUser(UserView{ID: "usr-root", Username: "root", Role: "owner"})
+	repo.seedUser(UserView{ID: "u2", Username: "alice", Role: "user"})
+	api := newTestAPI(repo, newFakeCluster())
+	api.External = staticExternal{p: ownerKey}
+	eh := api.ExternalHandler()
+
+	cases := []struct{ name, method, path, body string }{
+		{"create admin", "POST", "/api/v1/users", `{"username":"evil","role":"admin"}`},
+		{"promote user", "PATCH", "/api/v1/users/u2", `{"role":"admin"}`},
+		{"delete user", "DELETE", "/api/v1/users/u2", ""},
+		{"disable user", "POST", "/api/v1/users/u2/disable", `{"disabled":true}`},
+		{"revoke sessions", "DELETE", "/api/v1/users/u2/sessions", ""},
+		{"unbind passkeys", "DELETE", "/api/v1/users/u2/passkeys", ""},
+		{"link account", "POST", "/api/v1/users/u2/links", `{"mc_uuid":"069a79f4-44e9-4726-a5be-fca90e38aaf5"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var h map[string]string
+			if tc.body != "" {
+				h = jsonHeader
+			}
+			w := do(eh, tc.method, tc.path, tc.body, h)
+			if w.Code != http.StatusForbidden || decodeErr(t, w) != "session_required" {
+				t.Fatalf("code = %d (%s), want 403 session_required", w.Code, w.Body.String())
+			}
+		})
+	}
+}
