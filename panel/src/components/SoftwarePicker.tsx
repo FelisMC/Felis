@@ -245,7 +245,7 @@ export function EulaCheckbox({ checked, onChange, disabled }: { checked: boolean
       <Checkbox className="mt-0.5" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
       <span>
         {t("software_eula")}{" "}
-        <a href="https://aka.ms/MinecraftEULA" target="_blank" rel="noreferrer" className="text-primary underline-offset-2 hover:underline">
+        <a href="https://aka.ms/MinecraftEULA" target="_blank" rel="noopener noreferrer" className="text-primary underline-offset-2 hover:underline">
           {t("software_eula_link")}
         </a>
       </span>
