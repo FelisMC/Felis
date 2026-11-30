@@ -188,7 +188,7 @@ func (a *API) lookupProfile(ctx context.Context, source, input string) (*linkedP
 	if err != nil {
 		return nil, newError(http.StatusServiceUnavailable, "auth_source_unavailable", "the selected authentication source is unavailable")
 	}
-	defer resp.Body.Close()
+	defer drainAndClose(resp.Body)
 	if resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusNotFound {
 		return nil, newError(http.StatusNotFound, "minecraft_profile_not_found", "no role matched in the selected source")
 	}
