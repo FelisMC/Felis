@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 )
@@ -523,7 +522,7 @@ func TestLoginEmailPurposeSeparation(t *testing.T) {
 func TestStaffSignInWithEmailCode(t *testing.T) {
 	for _, role := range []string{"admin", "owner"} {
 		t.Run(role+" with a passkey is refused", func(t *testing.T) { staffEmailSignIn(t, role, true) })
-		t.Run(role+" without a passkey signs in and is told", func(t *testing.T) { staffEmailSignIn(t, role, false) })
+		t.Run(role+" without a passkey is refused and directed to op-login", func(t *testing.T) { staffEmailSignIn(t, role, false) })
 	}
 }
 
@@ -532,7 +531,7 @@ func staffEmailSignIn(t *testing.T, role string, hasPasskey bool) {
 	repo.settings[LocalAuthEnabledKey] = []byte("true")
 	repo.staff["owner"] = &StaffUser{ID: "a1", Username: "owner", Email: "boss@example.net", Role: role, EmailVerified: true}
 	if hasPasskey {
-		repo.passkeyCreds["pk"] = PasskeyCredential{ID: "pk", UserID: "a1", CredentialID: "c1"}
+		repo.passkeyCreds["pk"] = PasskeyCredential{ID: "pk", UserID: "a1", CredentialID: "c1", UserVerified: true}
 	}
 	mailer := &noticeMailer{}
 	api := newTestAPI(repo, newFakeCluster())
@@ -545,24 +544,19 @@ func staffEmailSignIn(t *testing.T, role string, hasPasskey bool) {
 	good := mailer.code
 	w := do(eh, "POST", "/api/v1/auth/email/verify", `{"email":"boss@example.net","code":"`+good+`"}`, jsonHeader)
 
+	wantCode := "staff_op_login"
 	if hasPasskey {
-		if w.Code != http.StatusForbidden || decodeErr(t, w) != "staff_passkey" {
-			t.Fatalf("staff with a passkey: code = %d body %s, want 403 staff_passkey", w.Code, w.Body.String())
-		}
-		if len(w.Result().Cookies()) != 0 || len(repo.sessions) != 0 {
-			t.Error("a refused staff login must not open a session")
-		}
-		// The refusal comes after the code is spent, so the reply cannot be used to find staff accounts.
-		if w := do(eh, "POST", "/api/v1/auth/email/verify", `{"email":"boss@example.net","code":"`+good+`"}`, jsonHeader); decodeErr(t, w) != "invalid_code" {
-			t.Fatalf("replay after the refusal = %s, want invalid_code", w.Body.String())
-		}
-		return
+		wantCode = "staff_passkey"
 	}
-	if w.Code != http.StatusOK || len(repo.sessions) != 1 {
-		t.Fatalf("staff without a passkey: code = %d body %s sessions %d, want 200 and one session", w.Code, w.Body.String(), len(repo.sessions))
+	if w.Code != http.StatusForbidden || decodeErr(t, w) != wantCode {
+		t.Fatalf("staff (hasPasskey=%v): code = %d body %s, want 403 %s", hasPasskey, w.Code, w.Body.String(), wantCode)
 	}
-	if len(mailer.notices) != 1 || !strings.HasPrefix(mailer.notices[0], "boss@example.net|") {
-		t.Fatalf("notices = %q, want one security notice to boss@example.net", mailer.notices)
+	if len(w.Result().Cookies()) != 0 || len(repo.sessions) != 0 {
+		t.Error("a refused staff login must not open a session")
+	}
+	// The refusal comes after the code is spent, so the reply cannot be used to find staff accounts.
+	if w := do(eh, "POST", "/api/v1/auth/email/verify", `{"email":"boss@example.net","code":"`+good+`"}`, jsonHeader); decodeErr(t, w) != "invalid_code" {
+		t.Fatalf("replay after the refusal = %s, want invalid_code", w.Body.String())
 	}
 }
 

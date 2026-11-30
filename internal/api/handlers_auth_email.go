@@ -111,7 +111,7 @@ type loginEmailVerifyRequest struct {
 }
 
 func (a *API) checkLoginEmailEligibility(w http.ResponseWriter, r *http.Request, u *StaffUser) (staff bool, ok bool) {
-	// Staff with a passkey must use it; the check follows consumption so the response cannot reveal staff accounts.
+	// Staff cannot sign in with a single-factor email code; the check follows consumption so the response cannot reveal staff accounts.
 	staff = staffRole(u.Role)
 	if staff {
 		creds, err := a.Repo.PasskeyCredentialsForUser(r.Context(), u.ID)
@@ -119,12 +119,16 @@ func (a *API) checkLoginEmailEligibility(w http.ResponseWriter, r *http.Request,
 			writeError(w, r, err)
 			return false, false
 		}
-		if len(creds) > 0 {
+		if hasVerifiedPasskey(creds) {
 			a.authFailure(r, "login_email", "staff_passkey", u)
 			writeError(w, r, newError(http.StatusForbidden, "staff_passkey",
 				"this staff account has a passkey; sign in with it"))
 			return false, false
 		}
+		a.authFailure(r, "login_email", "staff_op_login", u)
+		writeError(w, r, newError(http.StatusForbidden, "staff_op_login",
+			"staff accounts without a passkey must sign in via operator login"))
+		return false, false
 	}
 	allowed, err := a.panelPortalAllowed(r.Context(), u.ID, u.Role)
 	if err != nil {
