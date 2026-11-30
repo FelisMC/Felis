@@ -176,6 +176,34 @@ type fileFromURLRequest struct {
 	Overwrite bool   `json:"overwrite,omitempty"`
 }
 
+func (a *API) fetchPublicFile(ctx context.Context, rawURL string) (*http.Response, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil || len(rawURL) > 8192 || publicFileURL(u) != nil {
+		return nil, newError(http.StatusBadRequest, "bad_url", "url must be an HTTP or HTTPS URL on a public host without credentials")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return nil, newError(http.StatusBadRequest, "bad_url", "url is invalid")
+	}
+	client := newFileDownloadClient()
+	if a.FileDownloadClient != nil {
+		client = *a.FileDownloadClient
+	}
+	client.CheckRedirect = checkFileRedirect
+	resp, err := client.Do(req)
+	if err != nil {
+		if errors.Is(err, errFileURL) || errors.Is(err, netguard.ErrNotPublic) {
+			return nil, newError(http.StatusBadRequest, "bad_url", "the source redirected or resolved to a destination that is not public")
+		}
+		return nil, newError(http.StatusBadGateway, "download_failed", "the source could not be downloaded")
+	}
+	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
+		return nil, newError(http.StatusBadGateway, "download_failed", "the source returned HTTP %d", resp.StatusCode)
+	}
+	return resp, nil
+}
+
 func (a *API) handleFileFromURL(w http.ResponseWriter, r *http.Request) {
 	name, ok := a.authorizeFileOp(w, r)
 	if !ok {
@@ -194,37 +222,15 @@ func (a *API) handleFileFromURL(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	u, err := url.Parse(body.URL)
-	if err != nil || len(body.URL) > 8192 || publicFileURL(u) != nil {
-		writeError(w, r, newError(http.StatusBadRequest, "bad_url", "url must be an HTTP or HTTPS URL on a public host without credentials"))
-		return
-	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Minute)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	resp, err := a.fetchPublicFile(ctx, body.URL)
 	if err != nil {
-		writeError(w, r, newError(http.StatusBadRequest, "bad_url", "url is invalid"))
-		return
-	}
-	client := newFileDownloadClient()
-	if a.FileDownloadClient != nil {
-		client = *a.FileDownloadClient
-	}
-	client.CheckRedirect = checkFileRedirect
-	resp, err := client.Do(req)
-	if err != nil {
-		if errors.Is(err, errFileURL) || errors.Is(err, netguard.ErrNotPublic) {
-			writeError(w, r, newError(http.StatusBadRequest, "bad_url", "the source redirected or resolved to a destination that is not public"))
-			return
-		}
-		writeError(w, r, newError(http.StatusBadGateway, "download_failed", "the source could not be downloaded"))
+		writeError(w, r, err)
 		return
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		writeError(w, r, newError(http.StatusBadGateway, "download_failed", "the source returned HTTP %d", resp.StatusCode))
-		return
-	}
+
 	staged, drop, err := a.FileStage.Receive(user, name, body.Path, resp.Body, resp.ContentLength)
 	if err != nil {
 		writeFileSessionError(w, r, err)

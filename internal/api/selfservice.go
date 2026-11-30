@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/http"
 	"strings"
+	"time"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/naming"
@@ -214,6 +215,30 @@ type selfCreateRequest struct {
 	AcceptEULA      bool            `json:"acceptEula"`
 }
 
+func (a *API) seedSelfOwnedServer(w http.ResponseWriter, r *http.Request, body selfCreateRequest, userID string, res ResourceSpec) (time.Time, bool) {
+	seededAt, err := a.Repo.SeedOwnedServer(r.Context(), body.Name, body.Subdomain, userID, res)
+	switch {
+	case errors.Is(err, ErrSelfServiceDisabled):
+		writeError(w, r, newError(http.StatusForbidden, "self_service_disabled",
+			"creating servers is not enabled for your account; ask the platform owner for a quota"))
+		return time.Time{}, false
+	case errors.Is(err, ErrQuotaExceeded):
+		writeError(w, r, newError(http.StatusForbidden, "quota_exceeded", "this server does not fit in your quota"))
+		return time.Time{}, false
+	case errors.Is(err, ErrServerExists):
+		writeError(w, r, newError(http.StatusConflict, "already_exists", "a server named %q already exists", body.Name))
+		return time.Time{}, false
+	case errors.Is(err, ErrConflict):
+		writeError(w, r, newError(http.StatusConflict, "subdomain_taken", "subdomain %q is already in use", body.Subdomain))
+		return time.Time{}, false
+	case err != nil:
+		writeError(w, r, err)
+		return time.Time{}, false
+	default:
+		return seededAt, true
+	}
+}
+
 // handleSelfCreateServer checks quota and inserts ownership in one transaction to prevent concurrent quota overshoot.
 func (a *API) handleSelfCreateServer(w http.ResponseWriter, r *http.Request) {
 	if !a.requireCommunityMode(w, r) {
@@ -236,17 +261,9 @@ func (a *API) handleSelfCreateServer(w http.ResponseWriter, r *http.Request) {
 			"link your Minecraft account before creating a server (see /api/v1/account/link/start)"))
 		return
 	}
-	if err := naming.ValidateServerName(body.Name); err != nil {
-		writeError(w, r, newError(http.StatusBadRequest, "bad_name", "invalid server name: %v", err))
-		return
-	}
-	if err := naming.ValidateServerName(body.Subdomain); err != nil {
-		writeError(w, r, newError(http.StatusBadRequest, "bad_subdomain", "invalid subdomain: %v", err))
-		return
-	}
-	displayName, err := naming.CleanDisplayName(body.DisplayName)
+	displayName, err := parseServerCreateIdentity(body.Name, body.Subdomain, body.DisplayName)
 	if err != nil {
-		writeError(w, r, newError(http.StatusBadRequest, "bad_display_name", "invalid display name: %v", err))
+		writeError(w, r, err)
 		return
 	}
 	policy, err := parseAutostartPolicy(body.AutostartPolicy)
@@ -299,36 +316,15 @@ func (a *API) handleSelfCreateServer(w http.ResponseWriter, r *http.Request) {
 		MemoryMB:  quantityToMB(resources.Limits[corev1.ResourceMemory]),
 		StorageMB: quantityToMB(storQ),
 	}
-	seededAt, err := a.Repo.SeedOwnedServer(ctx, body.Name, body.Subdomain, p.UserID, res)
-	switch {
-	case errors.Is(err, ErrSelfServiceDisabled):
-		writeError(w, r, newError(http.StatusForbidden, "self_service_disabled",
-			"creating servers is not enabled for your account; ask the platform owner for a quota"))
-		return
-	case errors.Is(err, ErrQuotaExceeded):
-		writeError(w, r, newError(http.StatusForbidden, "quota_exceeded", "this server does not fit in your quota"))
-		return
-	case errors.Is(err, ErrServerExists):
-		writeError(w, r, newError(http.StatusConflict, "already_exists", "a server named %q already exists", body.Name))
-		return
-	case errors.Is(err, ErrConflict):
-		writeError(w, r, newError(http.StatusConflict, "subdomain_taken", "subdomain %q is already in use", body.Subdomain))
-		return
-	case err != nil:
-		writeError(w, r, err)
+	seededAt, ok := a.seedSelfOwnedServer(w, r, body, p.UserID, res)
+	if !ok {
 		return
 	}
+
 	in := CreateServerInput{
-		NodeName:        node,
-		Name:            body.Name,
-		Subdomain:       body.Subdomain,
-		DisplayName:     displayName,
-		Image:           image,
-		JavaMemory:      javaMemory,
-		StorageSize:     storage,
-		AutostartPolicy: policy,
-		Resources:       resources,
-		Software:        sw,
+		NodeName: node, Name: body.Name, Subdomain: body.Subdomain,
+		DisplayName: displayName, Image: image, JavaMemory: javaMemory,
+		StorageSize: storage, AutostartPolicy: policy, Resources: resources, Software: sw,
 	}
 	if err := a.Cluster.CreateServer(ctx, in); err != nil {
 		if errors.Is(err, ErrConflict) {

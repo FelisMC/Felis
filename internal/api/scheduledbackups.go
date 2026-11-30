@@ -50,6 +50,65 @@ type BackupScheduler struct {
 	full  bool
 }
 
+func (s *BackupScheduler) storeIsFull(ctx context.Context) (bool, error) {
+	limit := s.API.backupStoreCap(ctx)
+	if limit <= 0 {
+		return false, nil
+	}
+	used, err := s.API.Repo.BackupStoreBytes(ctx)
+	if err != nil {
+		return false, fmt.Errorf("read the backup store size: %w", err)
+	}
+	full := used >= limit
+	if full != s.full {
+		if full {
+			log.Printf("api: scheduled backups paused: the backup store holds %d of its %d bytes ([archive] max_local_bytes)", used, limit)
+		} else {
+			log.Printf("api: scheduled backups resumed: the backup store is below [archive] max_local_bytes")
+		}
+		s.full = full
+	}
+	return full, nil
+}
+
+func (s *BackupScheduler) tryCandidate(ctx context.Context, b ScheduledBackuper, c ScheduledCandidate, now time.Time) (bool, error) {
+	exists, err := s.API.Cluster.WorldVolumeExists(ctx, c.Name)
+	if err != nil {
+		return false, fmt.Errorf("look up the world volume of %s: %w", c.Name, err)
+	}
+	if !exists {
+		s.tried[c.Name] = now
+		return false, nil
+	}
+	var busy *MaintenanceBusyError
+	switch err := s.API.Cluster.AcquireMaintenance(ctx, c.Name, maintenance.KindBackup); {
+	case errors.Is(err, ErrNotStopped):
+		return s.startLive(ctx, c, now)
+	case errors.As(err, &busy), errors.Is(err, ErrMaintenanceInProgress):
+		return false, nil
+	case errors.Is(err, ErrNotFound):
+		s.tried[c.Name] = now
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("lock the world of %s: %w", c.Name, err)
+	}
+	err = b.BackupScheduled(ctx, c.Name, c.OwnerID)
+	// The Job holds the volume after creation; the annotation protects only the admission gap.
+	if rerr := s.API.Cluster.ReleaseMaintenance(context.WithoutCancel(ctx), c.Name); rerr != nil {
+		log.Printf("api: release the maintenance lock on %s: %v (it lapses after %s)", c.Name, rerr, maintenance.Grace)
+	}
+	s.tried[c.Name] = now
+	if err != nil {
+		return false, fmt.Errorf("start the scheduled backup of %s: %w", c.Name, err)
+	}
+	log.Printf("api: started the scheduled backup of %s", c.Name)
+	s.API.writeAudit(ctx, AuditEntry{
+		Actor: scheduledBackupActor, Source: scheduledBackupActor,
+		Action: scheduledBackupAction, ServerName: c.Name,
+	})
+	return true, nil
+}
+
 func (s *BackupScheduler) Tick(ctx context.Context) error {
 	b, ok := s.API.Backuper.(ScheduledBackuper)
 	every := s.Every
@@ -68,25 +127,9 @@ func (s *BackupScheduler) Tick(ctx context.Context) error {
 	if running > 0 {
 		return nil
 	}
-
 	// Let the reaper evict from a full store instead of displacing another owner's backup with a scheduled one.
-	if limit := s.API.backupStoreCap(ctx); limit > 0 {
-		used, err := s.API.Repo.BackupStoreBytes(ctx)
-		if err != nil {
-			return fmt.Errorf("read the backup store size: %w", err)
-		}
-		full := used >= limit
-		if full != s.full {
-			if full {
-				log.Printf("api: scheduled backups paused: the backup store holds %d of its %d bytes ([archive] max_local_bytes)", used, limit)
-			} else {
-				log.Printf("api: scheduled backups resumed: the backup store is below [archive] max_local_bytes")
-			}
-			s.full = full
-		}
-		if full {
-			return nil
-		}
+	if full, err := s.storeIsFull(ctx); err != nil || full {
+		return err
 	}
 
 	due, err := s.Store.ScheduledBackupCandidates(ctx, now.Add(-every))
@@ -105,44 +148,9 @@ func (s *BackupScheduler) Tick(ctx context.Context) error {
 		if at, ok := s.tried[c.Name]; ok && now.Sub(at) < every/4 {
 			continue
 		}
-		exists, err := s.API.Cluster.WorldVolumeExists(ctx, c.Name)
-		if err != nil {
-			return fmt.Errorf("look up the world volume of %s: %w", c.Name, err)
+		if started, err := s.tryCandidate(ctx, b, c, now); started || err != nil {
+			return err
 		}
-		if !exists {
-			s.tried[c.Name] = now
-			continue
-		}
-		var busy *MaintenanceBusyError
-		switch err := s.API.Cluster.AcquireMaintenance(ctx, c.Name, maintenance.KindBackup); {
-		case errors.Is(err, ErrNotStopped):
-			if started, err := s.startLive(ctx, c, now); started || err != nil {
-				return err
-			}
-			continue
-		case errors.As(err, &busy), errors.Is(err, ErrMaintenanceInProgress):
-			continue
-		case errors.Is(err, ErrNotFound):
-			s.tried[c.Name] = now
-			continue
-		case err != nil:
-			return fmt.Errorf("lock the world of %s: %w", c.Name, err)
-		}
-		err = b.BackupScheduled(ctx, c.Name, c.OwnerID)
-		// The Job holds the volume after creation; the annotation protects only the admission gap.
-		if rerr := s.API.Cluster.ReleaseMaintenance(context.WithoutCancel(ctx), c.Name); rerr != nil {
-			log.Printf("api: release the maintenance lock on %s: %v (it lapses after %s)", c.Name, rerr, maintenance.Grace)
-		}
-		s.tried[c.Name] = now
-		if err != nil {
-			return fmt.Errorf("start the scheduled backup of %s: %w", c.Name, err)
-		}
-		log.Printf("api: started the scheduled backup of %s", c.Name)
-		s.API.writeAudit(ctx, AuditEntry{
-			Actor: scheduledBackupActor, Source: scheduledBackupActor,
-			Action: scheduledBackupAction, ServerName: c.Name,
-		})
-		return nil
 	}
 	return nil
 }

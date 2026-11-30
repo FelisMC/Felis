@@ -1,10 +1,12 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // Staff op-login requires a mailbox code and approval from an in-game staff identity.
@@ -16,11 +18,42 @@ type opLoginStartRequest struct {
 	Email string `json:"email"`
 }
 
+func (a *API) createOpLoginRecord(r *http.Request, u *StaffUser, expiresAt time.Time) (string, error) {
+	id, err := newOTPID()
+	if err != nil {
+		return "", err
+	}
+	origin := ""
+	if addr := a.clientIP(r); addr.IsValid() {
+		origin = addr.String()
+	}
+	err = a.Repo.CreateOpLoginRequest(r.Context(), NewOpLoginRequest{
+		ID: id, UserID: u.ID, Email: u.Email, ExpiresAt: expiresAt,
+		ClientIP: origin, UserAgent: truncateUTF8(r.UserAgent(), maxSessionUserAgent),
+	})
+	return id, err
+}
+
+func (a *API) issueOpLoginOTP(ctx context.Context, u *StaffUser, expiresAt time.Time) error {
+	code, err := newEmailOTP()
+	if err != nil {
+		return err
+	}
+	otpID, err := newOTPID()
+	if err != nil {
+		return err
+	}
+	// Deliver to the stored address; lookup is case-insensitive.
+	if err := a.Repo.AddLoginEmailOTP(ctx, otpID, u.ID, u.Email, otpCodeHash(code), otpPurposeOpLogin, a.now(), expiresAt); err != nil {
+		return err
+	}
+	return a.deliverOTP(ctx, u.Email, code)
+}
+
 // handleOpLoginStart preserves existing codes and returns indistinguishable responses for unknown or non-staff addresses.
 func (a *API) handleOpLoginStart(w http.ResponseWriter, r *http.Request) {
 	if !localAuthEnabled(r.Context(), a.Repo) {
-		writeError(w, r, newError(http.StatusForbidden, "local_auth_disabled",
-			"session login is disabled"))
+		writeError(w, r, newError(http.StatusForbidden, "local_auth_disabled", "session login is disabled"))
 		return
 	}
 	if err := requireJSONContentType(r); err != nil {
@@ -37,7 +70,6 @@ func (a *API) handleOpLoginStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "a valid email is required"))
 		return
 	}
-
 	// Check the mail budget before resolving the address so every address receives the same 429.
 	if err := a.checkMailBudget(r.Context()); err != nil {
 		writeError(w, r, err)
@@ -56,8 +88,6 @@ func (a *API) handleOpLoginStart(w http.ResponseWriter, r *http.Request) {
 			}
 		}()
 	}
-
-	// Use the reservation's expiry for responses, requests and OTPs, including starts within the cooldown.
 	expiresAt := emailAt.Add(otpTTL)
 
 	// Unknown addresses retain the cooldown and receive a random, unpersisted handle to prevent enumeration.
@@ -68,19 +98,16 @@ func (a *API) handleOpLoginStart(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		committed = true
-		writeJSON(w, http.StatusAccepted, map[string]any{
-			"request_id": fakeID, "expires_at": expiresAt.UTC(),
-		})
+		writeJSON(w, http.StatusAccepted, map[string]any{"request_id": fakeID, "expires_at": expiresAt.UTC()})
 	}
 
 	u, err := a.Repo.UserByEmail(r.Context(), email)
-	switch {
-	case errors.Is(err, ErrNotFound):
+	if errors.Is(err, ErrNotFound) {
 		a.authFailure(r, "op_login", "no_account", nil)
 		neutral()
 		return
-	case err != nil:
-		// Release the cooldown on store failures so an outage does not consume it.
+	}
+	if err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -89,64 +116,33 @@ func (a *API) handleOpLoginStart(w http.ResponseWriter, r *http.Request) {
 		neutral()
 		return
 	}
-	// Locked accounts receive the same response without a request or email.
-	switch until, err := a.Repo.OTPLockedUntil(r.Context(), u.ID, otpPurposeOpLogin, a.now()); {
-	case err != nil:
+	until, err := a.Repo.OTPLockedUntil(r.Context(), u.ID, otpPurposeOpLogin, a.now())
+	if err != nil {
 		writeError(w, r, err)
 		return
-	case !until.IsZero():
+	}
+	if !until.IsZero() {
 		neutral()
 		return
 	}
 
-	id, err := newOTPID()
+	id, err := a.createOpLoginRecord(r, u, expiresAt)
 	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	origin := ""
-	if addr := a.clientIP(r); addr.IsValid() {
-		origin = addr.String()
-	}
-	if err := a.Repo.CreateOpLoginRequest(r.Context(), NewOpLoginRequest{
-		ID: id, UserID: u.ID, Email: u.Email, ExpiresAt: expiresAt,
-		ClientIP: origin, UserAgent: truncateUTF8(r.UserAgent(), maxSessionUserAgent),
-	}); err != nil {
 		writeError(w, r, err)
 		return
 	}
 	if !fresh {
-		// Requests created within the cooldown share the existing code and its expiry.
 		a.auditAccount(r, u, "auth.op_login.requested", "")
-		writeJSON(w, http.StatusAccepted, map[string]any{
-			"request_id": id, "expires_at": expiresAt.UTC(),
-		})
+		writeJSON(w, http.StatusAccepted, map[string]any{"request_id": id, "expires_at": expiresAt.UTC()})
 		return
 	}
-	code, err := newEmailOTP()
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	otpID, err := newOTPID()
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	// Deliver to the stored address; lookup is case-insensitive.
-	if err := a.Repo.AddLoginEmailOTP(r.Context(), otpID, u.ID, u.Email, otpCodeHash(code), otpPurposeOpLogin, a.now(), expiresAt); err != nil {
-		writeError(w, r, err)
-		return
-	}
-	if err := a.deliverOTP(r.Context(), u.Email, code); err != nil {
+	if err := a.issueOpLoginOTP(r.Context(), u, expiresAt); err != nil {
 		writeError(w, r, err)
 		return
 	}
 	committed = true
 	a.auditAccount(r, u, "auth.op_login.otp_sent", "")
-	writeJSON(w, http.StatusAccepted, map[string]any{
-		"request_id": id, "expires_at": expiresAt.UTC(),
-	})
+	writeJSON(w, http.StatusAccepted, map[string]any{"request_id": id, "expires_at": expiresAt.UTC()})
 }
 
 // handleOpLoginStatus returns approved:false for unknown, expired, denied or consumed requests.
@@ -181,11 +177,64 @@ type opLoginFinishRequest struct {
 	Code      string `json:"code"`
 }
 
+func (a *API) consumeOpLoginFactors(w http.ResponseWriter, r *http.Request, requestID, code string, now time.Time) (*OpLoginRequest, bool) {
+	invalid := newError(http.StatusBadRequest, "op_login_invalid",
+		"this operator login could not be completed; restart the sign-in")
+
+	loginReq, err := a.Repo.OpLoginRequestByID(r.Context(), requestID)
+	if errors.Is(err, ErrNotFound) {
+		a.authFailure(r, "op_login", "unknown_request", nil)
+		writeError(w, r, invalid)
+		return nil, false
+	}
+	if err != nil {
+		writeError(w, r, err)
+		return nil, false
+	}
+	// Check approval before consuming the code so an early submission can retry.
+	if opLoginStatus(loginReq.Status) != opLoginStatusApproved || loginReq.Consumed || !loginReq.ExpiresAt.After(now) {
+		a.authFailure(r, "op_login", "not_approved", a.opLoginAccount(r, loginReq.UserID))
+		writeError(w, r, invalid)
+		return nil, false
+	}
+	// Recheck account status before consuming the code; the account may have been disabled since start.
+	d, err := a.Repo.UserDetail(r.Context(), loginReq.UserID)
+	if err != nil {
+		writeError(w, r, err)
+		return nil, false
+	}
+	if d.Disabled {
+		a.authFailure(r, "op_login", "account_retired", a.opLoginAccount(r, loginReq.UserID))
+		writeError(w, r, invalid)
+		return nil, false
+	}
+	// A failed code attempt leaves the approved request available for retry.
+	switch err := a.Repo.ConsumeLoginEmailOTP(r.Context(), loginReq.UserID, otpPurposeOpLogin, otpCodeHash(code), now); {
+	case errors.Is(err, ErrOTPInvalid), errors.Is(err, ErrOTPLocked), errors.Is(err, ErrOTPAccountLocked):
+		a.noteOTPLock(r, err, loginReq.UserID, otpPurposeOpLogin)
+		a.authFailure(r, "op_login", otpFailureReason(err), a.opLoginAccount(r, loginReq.UserID))
+		writeError(w, r, invalid)
+		return nil, false
+	case err != nil:
+		writeError(w, r, err)
+		return nil, false
+	}
+	// Atomically consume the request so concurrent finishes cannot mint multiple sessions.
+	switch err := a.Repo.ConsumeOpLoginRequest(r.Context(), requestID, now); {
+	case errors.Is(err, ErrNotFound):
+		writeError(w, r, invalid)
+		return nil, false
+	case err != nil:
+		writeError(w, r, err)
+		return nil, false
+	}
+	return loginReq, true
+}
+
 // handleOpLoginFinish requires both factors and returns one uniform failure for invalid, locked or raced requests.
 func (a *API) handleOpLoginFinish(w http.ResponseWriter, r *http.Request) {
 	if !localAuthEnabled(r.Context(), a.Repo) {
-		writeError(w, r, newError(http.StatusForbidden, "local_auth_disabled",
-			"session login is disabled"))
+		writeError(w, r, newError(http.StatusForbidden, "local_auth_disabled", "session login is disabled"))
 		return
 	}
 	if err := requireJSONContentType(r); err != nil {
@@ -197,62 +246,14 @@ func (a *API) handleOpLoginFinish(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	requestID := strings.TrimSpace(req.RequestID)
-	code := strings.TrimSpace(req.Code)
+	requestID, code := strings.TrimSpace(req.RequestID), strings.TrimSpace(req.Code)
 	if requestID == "" || code == "" {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "request_id and code are required"))
 		return
 	}
 
-	invalid := newError(http.StatusBadRequest, "op_login_invalid",
-		"this operator login could not be completed; restart the sign-in")
-
-	now := a.now()
-	loginReq, err := a.Repo.OpLoginRequestByID(r.Context(), requestID)
-	switch {
-	case errors.Is(err, ErrNotFound):
-		a.authFailure(r, "op_login", "unknown_request", nil)
-		writeError(w, r, invalid)
-		return
-	case err != nil:
-		writeError(w, r, err)
-		return
-	}
-	// Check approval before consuming the code so an early submission can retry.
-	if opLoginStatus(loginReq.Status) != opLoginStatusApproved || loginReq.Consumed || !loginReq.ExpiresAt.After(now) {
-		a.authFailure(r, "op_login", "not_approved", a.opLoginAccount(r, loginReq.UserID))
-		writeError(w, r, invalid)
-		return
-	}
-	// Recheck account status before consuming the code; the account may have been disabled since start.
-	d, err := a.Repo.UserDetail(r.Context(), loginReq.UserID)
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	if d.Disabled {
-		a.authFailure(r, "op_login", "account_retired", a.opLoginAccount(r, loginReq.UserID))
-		writeError(w, r, invalid)
-		return
-	}
-	// A failed code attempt leaves the approved request available for retry.
-	switch err := a.Repo.ConsumeLoginEmailOTP(r.Context(), loginReq.UserID, otpPurposeOpLogin, otpCodeHash(code), now); {
-	case errors.Is(err, ErrOTPInvalid), errors.Is(err, ErrOTPLocked), errors.Is(err, ErrOTPAccountLocked):
-		a.noteOTPLock(r, err, loginReq.UserID, otpPurposeOpLogin)
-		a.authFailure(r, "op_login", otpFailureReason(err), a.opLoginAccount(r, loginReq.UserID))
-		writeError(w, r, invalid)
-		return
-	case err != nil:
-		writeError(w, r, err)
-		return
-	}
-	// Atomically consume the request so concurrent finishes cannot mint multiple sessions.
-	switch err := a.Repo.ConsumeOpLoginRequest(r.Context(), requestID, now); {
-	case errors.Is(err, ErrNotFound):
-		writeError(w, r, invalid)
-		return
-	case err != nil:
-		writeError(w, r, err)
+	loginReq, ok := a.consumeOpLoginFactors(w, r, requestID, code, a.now())
+	if !ok {
 		return
 	}
 	// Recheck the staff role before minting a session, even for an approved request.

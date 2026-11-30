@@ -141,6 +141,71 @@ func scheduleWarning(step string, minutes int, live bool) string {
 	}
 }
 
+func (a *API) beginCommandStep(ctx context.Context, s *Schedule, pos RunPos, step ScheduleStep, info *ServerInfo) error {
+	if !info.Ready {
+		return a.endRun(ctx, s, pos, ScheduleSkipped, "the server was not running")
+	}
+	if a.Console == nil {
+		return a.failRun(ctx, s, pos, "the console is not configured")
+	}
+	out, err := a.Console.RunCommand(ctx, s.Server, step.Command)
+	if errors.Is(err, ErrConsoleUnavailable) {
+		return a.failRun(ctx, s, pos, "the server console could not be reached")
+	}
+	if err != nil {
+		return a.failRun(ctx, s, pos, "the command failed: "+err.Error())
+	}
+	return a.stepDone(ctx, s, pos, stripFormatting(out))
+}
+
+func (a *API) beginPowerDownStep(ctx context.Context, s *Schedule, pos RunPos, step ScheduleStep, info *ServerInfo, running bool) error {
+	if !running && step.Type == StepRestart {
+		return a.alreadyThere(ctx, s, pos, "the server was not running")
+	}
+	if !running && !info.hibernated() {
+		return a.alreadyThere(ctx, s, pos, "the server was already stopped")
+	}
+	if step.Type != StepRestart && lastStep(s) {
+		if err := a.takeDown(ctx, s.Server, step.Type); err != nil {
+			return a.failRun(ctx, s, pos, "could not stop the server: "+err.Error())
+		}
+		return a.endRun(ctx, s, pos, ScheduleOK, "")
+	}
+	return a.downThen(ctx, s, pos, phaseStopping, step.Type)
+}
+
+func (a *API) beginBackupStep(ctx context.Context, s *Schedule, pos RunPos, running bool) error {
+	if _, ok := a.Backuper.(ScheduledBackuper); !ok {
+		return a.failRun(ctx, s, pos, "backups are not configured")
+	}
+	if a.backupStoreCap(ctx) > 0 {
+		owner := ""
+		if rec, err := a.Repo.ServerByName(ctx, s.Server); err == nil {
+			owner = rec.OwnerID
+		}
+		if err := a.backupStoreAllowance(ctx, owner); err != nil {
+			if he, ok := err.(*apiError); ok && he.status == http.StatusInsufficientStorage {
+				return a.failRun(ctx, s, pos, he.msg)
+			}
+			return a.failRun(ctx, s, pos, "could not read the backup store size: "+err.Error())
+		}
+	}
+	exists, err := a.Cluster.WorldVolumeExists(ctx, s.Server)
+	if err != nil {
+		return a.failRun(ctx, s, pos, "could not look up the world volume: "+err.Error())
+	}
+	if !exists {
+		return a.endRun(ctx, s, pos, ScheduleSkipped, "the server has no world yet")
+	}
+	if running {
+		return a.backUpRunning(ctx, s, pos)
+	}
+	if err := a.moveRun(ctx, s, pos, RunPos{s.RunStep, phaseBackupWaiting}, "", ""); err != nil || s.RunState != phaseBackupWaiting {
+		return err
+	}
+	return a.advanceStopping(ctx, s, RunPos{s.RunStep, phaseBackupWaiting}, 0)
+}
+
 // beginStep runs step s.RunStep from its claimed phase.
 func (a *API) beginStep(ctx context.Context, s *Schedule) error {
 	pos := RunPos{s.RunStep, phaseClaimed}
@@ -159,36 +224,9 @@ func (a *API) beginStep(ctx context.Context, s *Schedule) error {
 
 	switch step.Type {
 	case StepCommand:
-		if !info.Ready {
-			return a.endRun(ctx, s, pos, ScheduleSkipped, "the server was not running")
-		}
-		if a.Console == nil {
-			return a.failRun(ctx, s, pos, "the console is not configured")
-		}
-		out, err := a.Console.RunCommand(ctx, s.Server, step.Command)
-		if errors.Is(err, ErrConsoleUnavailable) {
-			return a.failRun(ctx, s, pos, "the server console could not be reached")
-		}
-		if err != nil {
-			return a.failRun(ctx, s, pos, "the command failed: "+err.Error())
-		}
-		return a.stepDone(ctx, s, pos, stripFormatting(out))
-
+		return a.beginCommandStep(ctx, s, pos, step, info)
 	case StepStop, StepKill, StepRestart:
-		if !running && step.Type == StepRestart {
-			return a.alreadyThere(ctx, s, pos, "the server was not running")
-		}
-		if !running && !info.hibernated() {
-			return a.alreadyThere(ctx, s, pos, "the server was already stopped")
-		}
-		if step.Type != StepRestart && lastStep(s) {
-			if err := a.takeDown(ctx, s.Server, step.Type); err != nil {
-				return a.failRun(ctx, s, pos, "could not stop the server: "+err.Error())
-			}
-			return a.endRun(ctx, s, pos, ScheduleOK, "")
-		}
-		return a.downThen(ctx, s, pos, phaseStopping, step.Type)
-
+		return a.beginPowerDownStep(ctx, s, pos, step, info, running)
 	case StepStart:
 		if running && info.Phase != string(v1alpha1.PhaseFailed) {
 			return a.alreadyThere(ctx, s, pos, "the server was already running")
@@ -197,39 +235,11 @@ func (a *API) beginStep(ctx context.Context, s *Schedule) error {
 			return err
 		}
 		return a.advanceStarting(ctx, s, RunPos{s.RunStep, phaseStarting}, 0)
-
 	case StepBackup:
-		if _, ok := a.Backuper.(ScheduledBackuper); !ok {
-			return a.failRun(ctx, s, pos, "backups are not configured")
-		}
-		if a.backupStoreCap(ctx) > 0 {
-			owner := ""
-			if rec, err := a.Repo.ServerByName(ctx, s.Server); err == nil {
-				owner = rec.OwnerID
-			}
-			if err := a.backupStoreAllowance(ctx, owner); err != nil {
-				if he, ok := err.(*apiError); ok && he.status == http.StatusInsufficientStorage {
-					return a.failRun(ctx, s, pos, he.msg)
-				}
-				return a.failRun(ctx, s, pos, "could not read the backup store size: "+err.Error())
-			}
-		}
-		exists, err := a.Cluster.WorldVolumeExists(ctx, s.Server)
-		if err != nil {
-			return a.failRun(ctx, s, pos, "could not look up the world volume: "+err.Error())
-		}
-		if !exists {
-			return a.endRun(ctx, s, pos, ScheduleSkipped, "the server has no world yet")
-		}
-		if running {
-			return a.backUpRunning(ctx, s, pos)
-		}
-		if err := a.moveRun(ctx, s, pos, RunPos{s.RunStep, phaseBackupWaiting}, "", ""); err != nil || s.RunState != phaseBackupWaiting {
-			return err
-		}
-		return a.advanceStopping(ctx, s, RunPos{s.RunStep, phaseBackupWaiting}, 0)
+		return a.beginBackupStep(ctx, s, pos, running)
+	default:
+		return a.failRun(ctx, s, pos, "unknown step "+step.Type)
 	}
-	return a.failRun(ctx, s, pos, "unknown step "+step.Type)
 }
 
 func lastStep(s *Schedule) bool { return s.RunStep == len(s.Steps)-1 }

@@ -240,6 +240,40 @@ func (k *K8sCluster) CreateServer(ctx context.Context, in CreateServerInput) err
 	return nil
 }
 
+func systemLobbyServerObject(namespace, image string) *v1alpha1.MinecraftServer {
+	memQ := resource.MustParse("1Gi")
+	return &v1alpha1.MinecraftServer{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      naming.SystemLobbyServer,
+			Namespace: namespace,
+			Labels:    map[string]string{v1alpha1.LabelSystemRole: naming.SystemLobbyServer},
+		},
+		Spec: v1alpha1.MinecraftServerSpec{
+			Subdomain:       naming.SystemLobbyServer,
+			DisplayName:     "Lobby",
+			Image:           image,
+			JavaMemory:      "512M",
+			DesiredState:    v1alpha1.DesiredRunning,
+			AutostartPolicy: v1alpha1.AutostartPublic,
+			ReaperExempt:    true,
+			FallbackServer:  naming.SystemLoginServer,
+			OnlineMode:      false,
+			Rcon: v1alpha1.RconSpec{
+				Enabled: true,
+				SecretRef: v1alpha1.SecretKeyRef{
+					Name: naming.RconSecretName(naming.SystemLobbyServer),
+					Key:  naming.RconSecretKey,
+				},
+			},
+			Storage: v1alpha1.StorageSpec{Size: "2Gi"},
+			Resources: corev1.ResourceRequirements{
+				Limits:   corev1.ResourceList{corev1.ResourceMemory: memQ},
+				Requests: corev1.ResourceList{corev1.ResourceMemory: memQ},
+			},
+		},
+	}
+}
+
 func (k *K8sCluster) EnsureSystemLobby(ctx context.Context, image string) error {
 	var ms v1alpha1.MinecraftServer
 	err := k.getServer(ctx, naming.SystemLobbyServer, &ms)
@@ -252,38 +286,7 @@ func (k *K8sCluster) EnsureSystemLobby(ctx context.Context, image string) error 
 				return err
 			}
 		}
-		memQ := resource.MustParse("1Gi")
-		lobby := &v1alpha1.MinecraftServer{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      naming.SystemLobbyServer,
-				Namespace: k.namespace,
-				Labels:    map[string]string{v1alpha1.LabelSystemRole: naming.SystemLobbyServer},
-			},
-			Spec: v1alpha1.MinecraftServerSpec{
-				Subdomain:       naming.SystemLobbyServer,
-				DisplayName:     "Lobby",
-				Image:           image,
-				JavaMemory:      "512M",
-				DesiredState:    v1alpha1.DesiredRunning,
-				AutostartPolicy: v1alpha1.AutostartPublic,
-				ReaperExempt:    true,
-				FallbackServer:  naming.SystemLoginServer,
-				OnlineMode:      false,
-				Rcon: v1alpha1.RconSpec{
-					Enabled: true,
-					SecretRef: v1alpha1.SecretKeyRef{
-						Name: naming.RconSecretName(naming.SystemLobbyServer),
-						Key:  naming.RconSecretKey,
-					},
-				},
-				Storage: v1alpha1.StorageSpec{Size: "2Gi"},
-				Resources: corev1.ResourceRequirements{
-					Limits:   corev1.ResourceList{corev1.ResourceMemory: memQ},
-					Requests: corev1.ResourceList{corev1.ResourceMemory: memQ},
-				},
-			},
-		}
-		createErr := k.c.Create(ctx, lobby)
+		createErr := k.c.Create(ctx, systemLobbyServerObject(k.namespace, image))
 		if createErr == nil {
 			return nil
 		}
@@ -350,6 +353,72 @@ func (k *K8sCluster) KillServer(ctx context.Context, name string) error {
 	})
 }
 
+func (k *K8sCluster) checkTargetNodeReady(ctx context.Context, ms *v1alpha1.MinecraftServer) error {
+	node := ms.Spec.NodeName
+	if node == "" {
+		node = ms.Status.NodeName
+	}
+	if node == "" {
+		node = k.controller
+	}
+	if !k.distributed || node == "" {
+		return nil
+	}
+	var n corev1.Node
+	if err := k.c.Get(ctx, types.NamespacedName{Name: node}, &n); err != nil {
+		return err
+	}
+	if !placement.Admitted(&n, k.controller) || n.Spec.Unschedulable {
+		return newError(503, "node_unavailable", "execution node is offline")
+	}
+	return nil
+}
+
+func (k *K8sCluster) startAttempt(ctx context.Context, name, annotation string) error {
+	var ms v1alpha1.MinecraftServer
+	if err := k.getServer(ctx, name, &ms); err != nil {
+		return err
+	}
+	if _, pending := ms.Annotations[v1alpha1.AnnotationKill]; pending {
+		return newError(http.StatusConflict, "conflict", "wait for force stop to finish before starting")
+	}
+	if annotation == v1alpha1.AnnotationRestart && (ms.Spec.DesiredState != v1alpha1.DesiredRunning || ms.Status.Phase != v1alpha1.PhaseRunning) {
+		return newError(http.StatusConflict, "not_running", "start the server before restarting it")
+	}
+	if err := k.checkTargetNodeReady(ctx, &ms); err != nil {
+		return err
+	}
+	kind, held, err := k.maintenanceHolder(ctx, &ms)
+	if err != nil {
+		return err
+	}
+	if held {
+		return &MaintenanceBusyError{Kind: kind}
+	}
+	if err := k.checkDiskQuota(ctx, &ms); err != nil {
+		return err
+	}
+	if ms.Spec.DesiredState == v1alpha1.DesiredRunning &&
+		(ms.Annotations[v1alpha1.AnnotationRestart] != "" || ms.Annotations[v1alpha1.AnnotationStartRetry] != "") {
+		return nil
+	}
+	patch := client.MergeFromWithOptions(ms.DeepCopy(), client.MergeFromWithOptimisticLock{})
+	ms.Spec.DesiredState = v1alpha1.DesiredRunning
+	delete(ms.Annotations, maintenance.Annotation)
+	if annotation != "" {
+		if ms.Annotations == nil {
+			ms.Annotations = map[string]string{}
+		}
+		ms.Annotations[annotation] = k.clock().UTC().Format(time.RFC3339Nano)
+	}
+	if k.NodeMaintenanceGuard != nil {
+		if err := k.NodeMaintenanceGuard(ctx); err != nil {
+			return err
+		}
+	}
+	return k.c.Patch(ctx, &ms, patch)
+}
+
 func (k *K8sCluster) startWith(ctx context.Context, name, annotation string) error {
 	if k.NodeMaintenanceGuard != nil {
 		if err := k.NodeMaintenanceGuard(ctx); err != nil {
@@ -357,61 +426,7 @@ func (k *K8sCluster) startWith(ctx context.Context, name, annotation string) err
 		}
 	}
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		var ms v1alpha1.MinecraftServer
-		if err := k.getServer(ctx, name, &ms); err != nil {
-			return err
-		}
-		if _, pending := ms.Annotations[v1alpha1.AnnotationKill]; pending {
-			return newError(http.StatusConflict, "conflict", "wait for force stop to finish before starting")
-		}
-		if annotation == v1alpha1.AnnotationRestart && (ms.Spec.DesiredState != v1alpha1.DesiredRunning || ms.Status.Phase != v1alpha1.PhaseRunning) {
-			return newError(http.StatusConflict, "not_running", "start the server before restarting it")
-		}
-		node := ms.Spec.NodeName
-		if node == "" {
-			node = ms.Status.NodeName
-		}
-		if node == "" {
-			node = k.controller
-		}
-		if k.distributed && node != "" {
-			var n corev1.Node
-			if err := k.c.Get(ctx, types.NamespacedName{Name: node}, &n); err != nil {
-				return err
-			}
-			if !placement.Admitted(&n, k.controller) || n.Spec.Unschedulable {
-				return newError(503, "node_unavailable", "execution node is offline")
-			}
-		}
-		kind, held, err := k.maintenanceHolder(ctx, &ms)
-		if err != nil {
-			return err
-		}
-		if held {
-			return &MaintenanceBusyError{Kind: kind}
-		}
-		if err := k.checkDiskQuota(ctx, &ms); err != nil {
-			return err
-		}
-		if ms.Spec.DesiredState == v1alpha1.DesiredRunning &&
-			(ms.Annotations[v1alpha1.AnnotationRestart] != "" || ms.Annotations[v1alpha1.AnnotationStartRetry] != "") {
-			return nil
-		}
-		patch := client.MergeFromWithOptions(ms.DeepCopy(), client.MergeFromWithOptimisticLock{})
-		ms.Spec.DesiredState = v1alpha1.DesiredRunning
-		delete(ms.Annotations, maintenance.Annotation)
-		if annotation != "" {
-			if ms.Annotations == nil {
-				ms.Annotations = map[string]string{}
-			}
-			ms.Annotations[annotation] = k.clock().UTC().Format(time.RFC3339Nano)
-		}
-		if k.NodeMaintenanceGuard != nil {
-			if err := k.NodeMaintenanceGuard(ctx); err != nil {
-				return err
-			}
-		}
-		return k.c.Patch(ctx, &ms, patch)
+		return k.startAttempt(ctx, name, annotation)
 	})
 }
 
@@ -547,10 +562,80 @@ func (k *K8sCluster) clock() time.Time {
 	return time.Now()
 }
 
+func applyServerSpecPatch(spec *v1alpha1.MinecraftServerSpec, p ServerSpecPatch) error {
+	if p.setsStartupSettings() {
+		if err := applyStartupSettings(spec, p); err != nil {
+			return err
+		}
+	}
+	if p.DisplayName != nil {
+		spec.DisplayName = *p.DisplayName
+	}
+	if p.AutostartPolicy != nil {
+		spec.AutostartPolicy = *p.AutostartPolicy
+	}
+	if p.Image != nil {
+		spec.Image = *p.Image
+	}
+	if p.Software != nil {
+		s := *p.Software
+		spec.Software = &s
+	} else if p.ClearSoftware {
+		spec.Software = nil
+	}
+	if p.JavaMemory != nil {
+		spec.JavaMemory = *p.JavaMemory
+	}
+	if p.StorageSize != nil {
+		spec.Storage.Size = *p.StorageSize
+	}
+	if p.Resources != nil {
+		spec.Resources = *p.Resources
+	}
+	if p.ResumeAfterHostRestart != nil {
+		spec.Recovery.ResumeAfterHostRestart = p.ResumeAfterHostRestart
+	}
+	if p.RestartOnCrash != nil {
+		spec.Recovery.RestartOnCrash = p.RestartOnCrash
+	}
+	if p.MaxCrashRestarts != nil {
+		spec.Recovery.MaxCrashRestarts = *p.MaxCrashRestarts
+	}
+	if p.NotifyStarted != nil {
+		spec.Notify.Started = *p.NotifyStarted
+	}
+	if p.NotifyStopped != nil {
+		spec.Notify.Stopped = *p.NotifyStopped
+	}
+	if p.NotifyProblems != nil {
+		spec.Notify.Problems = p.NotifyProblems
+	}
+	if p.IdleAction != nil {
+		spec.Idle.Action = *p.IdleAction
+	}
+	if p.IdleStopSeconds != nil {
+		// Keep a duration when disabling so an explicit off differs from unset.
+		if *p.IdleStopSeconds == 0 {
+			spec.Idle.AutoStopEnabled = false
+			if spec.Idle.EmptySecondsBeforeStop <= 0 {
+				spec.Idle.EmptySecondsBeforeStop = v1alpha1.DefaultEmptySecondsBeforeStop
+			}
+		} else {
+			spec.Idle.AutoStopEnabled, spec.Idle.EmptySecondsBeforeStop = true, *p.IdleStopSeconds
+		}
+	}
+	if p.ExtraPorts != nil {
+		spec.ExtraPorts = append([]v1alpha1.ExtraPort(nil), (*p.ExtraPorts)...)
+		if err := v1alpha1.ValidateExtraPorts(*spec); err != nil {
+			return newError(http.StatusBadRequest, "bad_extra_ports", "%s", err)
+		}
+	}
+	return nil
+}
+
 func (k *K8sCluster) PatchServerSpec(ctx context.Context, name string, p ServerSpecPatch) error {
-	startup := p.setsStartupSettings()
 	sized := p.Resources != nil || p.StorageSize != nil
-	checked := startup || p.ExtraPorts != nil || sized
+	checked := p.setsStartupSettings() || p.ExtraPorts != nil || sized
 	var (
 		baseCaptured  bool
 		baseResources corev1.ResourceRequirements
@@ -578,72 +663,8 @@ func (k *K8sCluster) PatchServerSpec(ctx context.Context, name string, p ServerS
 		if checked {
 			patch = client.MergeFromWithOptions(original, client.MergeFromWithOptimisticLock{})
 		}
-		if startup {
-			if err := applyStartupSettings(&ms.Spec, p); err != nil {
-				return err
-			}
-		}
-		if p.DisplayName != nil {
-			ms.Spec.DisplayName = *p.DisplayName
-		}
-		if p.AutostartPolicy != nil {
-			ms.Spec.AutostartPolicy = *p.AutostartPolicy
-		}
-		if p.Image != nil {
-			ms.Spec.Image = *p.Image
-		}
-		if p.Software != nil {
-			s := *p.Software
-			ms.Spec.Software = &s
-		} else if p.ClearSoftware {
-			ms.Spec.Software = nil
-		}
-		if p.JavaMemory != nil {
-			ms.Spec.JavaMemory = *p.JavaMemory
-		}
-		if p.StorageSize != nil {
-			ms.Spec.Storage.Size = *p.StorageSize
-		}
-		if p.Resources != nil {
-			ms.Spec.Resources = *p.Resources
-		}
-		if p.ResumeAfterHostRestart != nil {
-			ms.Spec.Recovery.ResumeAfterHostRestart = p.ResumeAfterHostRestart
-		}
-		if p.RestartOnCrash != nil {
-			ms.Spec.Recovery.RestartOnCrash = p.RestartOnCrash
-		}
-		if p.MaxCrashRestarts != nil {
-			ms.Spec.Recovery.MaxCrashRestarts = *p.MaxCrashRestarts
-		}
-		if p.NotifyStarted != nil {
-			ms.Spec.Notify.Started = *p.NotifyStarted
-		}
-		if p.NotifyStopped != nil {
-			ms.Spec.Notify.Stopped = *p.NotifyStopped
-		}
-		if p.NotifyProblems != nil {
-			ms.Spec.Notify.Problems = p.NotifyProblems
-		}
-		if p.IdleAction != nil {
-			ms.Spec.Idle.Action = *p.IdleAction
-		}
-		if p.IdleStopSeconds != nil {
-			// Keep a duration when disabling so an explicit off differs from unset.
-			if *p.IdleStopSeconds == 0 {
-				ms.Spec.Idle.AutoStopEnabled = false
-				if ms.Spec.Idle.EmptySecondsBeforeStop <= 0 {
-					ms.Spec.Idle.EmptySecondsBeforeStop = v1alpha1.DefaultEmptySecondsBeforeStop
-				}
-			} else {
-				ms.Spec.Idle.AutoStopEnabled, ms.Spec.Idle.EmptySecondsBeforeStop = true, *p.IdleStopSeconds
-			}
-		}
-		if p.ExtraPorts != nil {
-			ms.Spec.ExtraPorts = append([]v1alpha1.ExtraPort(nil), (*p.ExtraPorts)...)
-			if err := v1alpha1.ValidateExtraPorts(ms.Spec); err != nil {
-				return newError(http.StatusBadRequest, "bad_extra_ports", "%s", err)
-			}
+		if err := applyServerSpecPatch(&ms.Spec, p); err != nil {
+			return err
 		}
 		return k.c.Patch(ctx, &ms, patch)
 	}

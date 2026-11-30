@@ -463,6 +463,60 @@ type resourceRequest struct {
 	MemoryRequest string `json:"memoryRequest,omitempty"`
 }
 
+func parseServerCreateIdentity(name, subdomain, rawDisplayName string) (string, error) {
+	if err := naming.ValidateServerName(name); err != nil {
+		return "", newError(http.StatusBadRequest, "bad_name", "invalid server name: %v", err)
+	}
+	if err := naming.ValidateServerName(subdomain); err != nil {
+		return "", newError(http.StatusBadRequest, "bad_subdomain", "invalid subdomain: %v", err)
+	}
+	displayName, err := naming.CleanDisplayName(rawDisplayName)
+	if err != nil {
+		return "", newError(http.StatusBadRequest, "bad_display_name", "invalid display name: %v", err)
+	}
+	return displayName, nil
+}
+
+func (a *API) resolveCreateServerImage(ctx context.Context, body createServerRequest) (string, *v1alpha1.SoftwareSpec, error) {
+	if body.Software == nil {
+		image, err := a.admitImage(ctx, body.Image)
+		return image, nil, err
+	}
+	if strings.TrimSpace(body.Image) != "" {
+		return "", nil, newError(http.StatusBadRequest, "bad_request", "give either an image or server software, not both")
+	}
+	if !body.AcceptEULA {
+		return "", nil, errEULARequired
+	}
+	sw, image, err := a.resolveSoftware(ctx, *body.Software)
+	return image, sw, err
+}
+
+func (a *API) seedAndAssignServer(w http.ResponseWriter, r *http.Request, body createServerRequest, res ResourceSpec) ([]QuotaExcess, bool) {
+	if err := a.Repo.SeedServer(r.Context(), body.Name, body.Subdomain, res.CPUMilli, res.MemoryMB, res.StorageMB); err != nil {
+		if errors.Is(err, ErrConflict) {
+			writeError(w, r, newError(http.StatusConflict, "subdomain_taken", "subdomain %q is already in use", body.Subdomain))
+			return nil, false
+		}
+		writeError(w, r, err)
+		return nil, false
+	}
+	if body.OwnerID == "" {
+		return nil, true
+	}
+	// Staff choose the owner deliberately, so the owner's self-service quota does not refuse it.
+	_, over, err := a.Repo.AssignServer(r.Context(), body.Name, body.OwnerID, res, true, nil)
+	if err != nil {
+		if derr := a.Repo.DiscardSeededServer(context.WithoutCancel(r.Context()), body.Name, "", time.Time{}); derr != nil {
+			log.Printf("api: server %s could not be given to its owner and its row could not be discarded (request_id=%s): %v",
+				body.Name, requestIDFromContext(r.Context()), derr)
+		}
+		a.writeAssignError(w, r, err, over)
+		return nil, false
+	}
+	return over, true
+}
+
 func (a *API) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 	var body createServerRequest
 	if err := decodeJSON(w, r, &body); err != nil {
@@ -483,7 +537,6 @@ func (a *API) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusForbidden, "forbidden", "only the platform owner can create a server for another account"))
 		return
 	}
-
 	if a.Distribution != nil {
 		if err := a.Distribution.ValidateNode(r.Context(), body.NodeName); err != nil {
 			writeError(w, r, newError(400, "bad_node", "select an approved worker: %v", err))
@@ -493,20 +546,12 @@ func (a *API) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(400, "bad_node", "node selection requires distributed deployment"))
 		return
 	}
-	if err := naming.ValidateServerName(body.Name); err != nil {
-		writeError(w, r, newError(http.StatusBadRequest, "bad_name", "invalid server name: %v", err))
-		return
-	}
-	if err := naming.ValidateServerName(body.Subdomain); err != nil {
-		writeError(w, r, newError(http.StatusBadRequest, "bad_subdomain", "invalid subdomain: %v", err))
-		return
-	}
-	displayName, err := naming.CleanDisplayName(body.DisplayName)
-	if err != nil {
-		writeError(w, r, newError(http.StatusBadRequest, "bad_display_name", "invalid display name: %v", err))
-		return
-	}
 
+	displayName, err := parseServerCreateIdentity(body.Name, body.Subdomain, body.DisplayName)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
 	rawPolicy := body.AutostartPolicy
 	if rawPolicy == "" && mode == ModeTeam {
 		rawPolicy = string(v1alpha1.AutostartPublic)
@@ -516,13 +561,11 @@ func (a *API) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-
 	javaMemory, resources, err := resolveResources(body.Memory, body.Resources)
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
-
 	storage, err := parseStorageSize(body.Storage)
 	if err != nil {
 		writeError(w, r, err)
@@ -532,77 +575,35 @@ func (a *API) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-
-	var (
-		image string
-		sw    *v1alpha1.SoftwareSpec
-	)
-	if body.Software != nil {
-		if strings.TrimSpace(body.Image) != "" {
-			writeError(w, r, newError(http.StatusBadRequest, "bad_request", "give either an image or server software, not both"))
-			return
-		}
-		if !body.AcceptEULA {
-			writeError(w, r, errEULARequired)
-			return
-		}
-		if sw, image, err = a.resolveSoftware(r.Context(), *body.Software); err != nil {
-			writeError(w, r, err)
-			return
-		}
-	} else if image, err = a.admitImage(r.Context(), body.Image); err != nil {
+	image, sw, err := a.resolveCreateServerImage(r.Context(), body)
+	if err != nil {
 		writeError(w, r, err)
 		return
 	}
-
 	if err := a.checkNewServerName(r.Context(), body.Name, body.Subdomain); err != nil {
 		writeError(w, r, err)
 		return
 	}
 
-	cpuMilli := quantityToMilli(resources.Limits[corev1.ResourceCPU])
-	memMB := quantityToMB(resources.Limits[corev1.ResourceMemory])
 	storQ, _ := resource.ParseQuantity(storage)
-	storMB := quantityToMB(storQ)
-	if err := a.Repo.SeedServer(r.Context(), body.Name, body.Subdomain, cpuMilli, memMB, storMB); err != nil {
-		if errors.Is(err, ErrConflict) {
-			writeError(w, r, newError(http.StatusConflict, "subdomain_taken",
-				"subdomain %q is already in use", body.Subdomain))
-			return
-		}
-		writeError(w, r, err)
-		return
+	res := ResourceSpec{
+		CPUMilli:  quantityToMilli(resources.Limits[corev1.ResourceCPU]),
+		MemoryMB:  quantityToMB(resources.Limits[corev1.ResourceMemory]),
+		StorageMB: quantityToMB(storQ),
 	}
-	// Staff choose the owner deliberately, so the owner's self-service quota does not refuse it.
-	var over []QuotaExcess
-	if body.OwnerID != "" {
-		res := ResourceSpec{CPUMilli: cpuMilli, MemoryMB: memMB, StorageMB: storMB}
-		if _, over, err = a.Repo.AssignServer(r.Context(), body.Name, body.OwnerID, res, true, nil); err != nil {
-			if derr := a.Repo.DiscardSeededServer(context.WithoutCancel(r.Context()), body.Name, "", time.Time{}); derr != nil {
-				log.Printf("api: server %s could not be given to its owner and its row could not be discarded (request_id=%s): %v",
-					body.Name, requestIDFromContext(r.Context()), derr)
-			}
-			a.writeAssignError(w, r, err, over)
-			return
-		}
+	over, ok := a.seedAndAssignServer(w, r, body, res)
+	if !ok {
+		return
 	}
 
 	in := CreateServerInput{
-		NodeName:        body.NodeName,
-		Name:            body.Name,
-		Subdomain:       body.Subdomain,
-		DisplayName:     displayName,
-		Image:           image,
-		JavaMemory:      javaMemory,
-		StorageSize:     storage,
-		AutostartPolicy: policy,
-		Resources:       resources,
-		Software:        sw,
+		NodeName: body.NodeName, Name: body.Name, Subdomain: body.Subdomain,
+		DisplayName: displayName, Image: image, JavaMemory: javaMemory,
+		StorageSize: storage, AutostartPolicy: policy, Resources: resources, Software: sw,
 	}
 	if err := a.Cluster.CreateServer(r.Context(), in); err != nil {
 		if errors.Is(err, ErrConflict) {
-			writeError(w, r, newError(http.StatusConflict, "already_exists",
-				"a server named %q already exists", body.Name))
+			writeError(w, r, newError(http.StatusConflict, "already_exists", "a server named %q already exists", body.Name))
 			return
 		}
 		// An owned row with no server behind it would count against the owner's quota.
@@ -944,38 +945,13 @@ func validateStoragePatch(raw string, disk *ServerDiskUsage) (string, error) {
 	return q.String(), nil
 }
 
-func (a *API) patchServer(w http.ResponseWriter, r *http.Request, rec *ServerRecord, body patchServerRequest) {
-	name := rec.Name
-	if name == naming.SystemLoginServer && body.setsLoginExecutable() && !principalFromContext(r.Context()).IsOwner() {
-		writeError(w, r, errForbidden)
-		return
+func buildScalarServerPatch(body patchServerRequest) (ServerSpecPatch, []string, error) {
+	patch := ServerSpecPatch{
+		JavaFlags: body.JavaFlags, Args: body.Args, Env: body.Env,
+		StopCommands: body.StopCommands, ExtraPorts: body.ExtraPorts,
 	}
-	if err := validateSystemServerPatch(name, body); err != nil {
-		writeError(w, r, err)
-		return
-	}
-	if isEmptyServerPatch(body) {
-		writeError(w, r, newError(http.StatusBadRequest, "bad_request",
-			"patch must set at least one field"))
-		return
-	}
-
-	var patch ServerSpecPatch
 	// Keep changed non-nil so no-op patches serialize as an empty array.
 	changed := []string{}
-	var imageFrom string
-	var cur *ServerInfo
-	current := func() (*ServerInfo, error) {
-		if cur != nil {
-			return cur, nil
-		}
-		info, err := a.Cluster.GetServer(r.Context(), name)
-		cur = info
-		return info, err
-	}
-
-	patch.JavaFlags, patch.Args, patch.Env, patch.StopCommands = body.JavaFlags, body.Args, body.Env, body.StopCommands
-	patch.ExtraPorts = body.ExtraPorts
 	if body.ExtraPorts != nil {
 		changed = append(changed, "extraPorts")
 	}
@@ -991,38 +967,30 @@ func (a *API) patchServer(w http.ResponseWriter, r *http.Request, rec *ServerRec
 	if body.StopCommands != nil {
 		changed = append(changed, "stop_commands")
 	}
-
 	if body.DisplayName != nil {
 		displayName, err := naming.CleanDisplayName(*body.DisplayName)
 		if err != nil {
-			writeError(w, r, newError(http.StatusBadRequest, "bad_display_name", "invalid display name: %v", err))
-			return
+			return ServerSpecPatch{}, nil, newError(http.StatusBadRequest, "bad_display_name", "invalid display name: %v", err)
 		}
 		patch.DisplayName = &displayName
 		changed = append(changed, "displayName")
 	}
-
 	if body.AutostartPolicy != nil {
 		// Patch policies reject explicit empty values instead of applying creation defaults.
 		if *body.AutostartPolicy == "" {
-			writeError(w, r, newError(http.StatusBadRequest, "bad_request",
-				"autostartPolicy cannot be empty"))
-			return
+			return ServerSpecPatch{}, nil, newError(http.StatusBadRequest, "bad_request", "autostartPolicy cannot be empty")
 		}
 		policy, err := parseAutostartPolicy(*body.AutostartPolicy)
 		if err != nil {
-			writeError(w, r, err)
-			return
+			return ServerSpecPatch{}, nil, err
 		}
 		patch.AutostartPolicy = &policy
 		changed = append(changed, "autostartPolicy")
 	}
-
 	if body.IdleStopSeconds != nil {
 		if s := *body.IdleStopSeconds; s != 0 && (s < minIdleStopSeconds || s > maxIdleStopSeconds) {
-			writeError(w, r, newError(http.StatusBadRequest, "bad_idle_stop",
-				"idleStopSeconds must be 0 (off) or between %d and %d", minIdleStopSeconds, maxIdleStopSeconds))
-			return
+			return ServerSpecPatch{}, nil, newError(http.StatusBadRequest, "bad_idle_stop",
+				"idleStopSeconds must be 0 (off) or between %d and %d", minIdleStopSeconds, maxIdleStopSeconds)
 		}
 		patch.IdleStopSeconds = body.IdleStopSeconds
 		changed = append(changed, "idleStopSeconds")
@@ -1030,13 +998,11 @@ func (a *API) patchServer(w http.ResponseWriter, r *http.Request, rec *ServerRec
 	if body.IdleAction != nil {
 		action := v1alpha1.IdleAction(*body.IdleAction)
 		if action != v1alpha1.IdleHibernate && action != v1alpha1.IdleStop {
-			writeError(w, r, newError(http.StatusBadRequest, "bad_request", "idleAction must be hibernate or stop"))
-			return
+			return ServerSpecPatch{}, nil, newError(http.StatusBadRequest, "bad_request", "idleAction must be hibernate or stop")
 		}
 		patch.IdleAction = &action
 		changed = append(changed, "idleAction")
 	}
-
 	if body.ResumeAfterHostRestart != nil {
 		patch.ResumeAfterHostRestart = body.ResumeAfterHostRestart
 		changed = append(changed, "resumeAfterHostRestart")
@@ -1047,9 +1013,8 @@ func (a *API) patchServer(w http.ResponseWriter, r *http.Request, rec *ServerRec
 	}
 	if body.MaxCrashRestarts != nil {
 		if n := *body.MaxCrashRestarts; n < 1 || n > v1alpha1.MaxCrashRestartsLimit {
-			writeError(w, r, newError(http.StatusBadRequest, "bad_crash_restarts",
-				"maxCrashRestarts must be between 1 and %d", v1alpha1.MaxCrashRestartsLimit))
-			return
+			return ServerSpecPatch{}, nil, newError(http.StatusBadRequest, "bad_crash_restarts",
+				"maxCrashRestarts must be between 1 and %d", v1alpha1.MaxCrashRestartsLimit)
 		}
 		patch.MaxCrashRestarts = body.MaxCrashRestarts
 		changed = append(changed, "maxCrashRestarts")
@@ -1058,137 +1023,146 @@ func (a *API) patchServer(w http.ResponseWriter, r *http.Request, rec *ServerRec
 		patch.NotifyStarted, patch.NotifyStopped, patch.NotifyProblems = n.Started, n.Stopped, n.Problems
 		changed = append(changed, "notify")
 	}
+	return patch, changed, nil
+}
 
+func (a *API) applyImagePatch(w http.ResponseWriter, r *http.Request, body patchServerRequest, current func() (*ServerInfo, error), patch *ServerSpecPatch, changed *[]string) (string, bool) {
+	if body.Image == nil {
+		return "", true
+	}
+	if !a.requireCustomImages(w, r) {
+		return "", false
+	}
+	if a.Builder == nil {
+		writeError(w, r, errBuildUnavailable)
+		return "", false
+	}
+	if strings.TrimSpace(*body.Image) == "" {
+		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "image cannot be empty"))
+		return "", false
+	}
+	admitted, err := a.Builder.ImageAdmitted(r.Context(), *body.Image)
+	if err != nil {
+		writeError(w, r, err)
+		return "", false
+	}
+	if !admitted {
+		writeError(w, r, newError(http.StatusBadRequest, "image_not_whitelisted", "image %q is not on the whitelist", *body.Image))
+		return "", false
+	}
+	image, err := a.pinImage(r.Context(), *body.Image)
+	if err != nil {
+		writeError(w, r, err)
+		return "", false
+	}
+	info, err := current()
+	if err != nil {
+		a.writeLookupError(w, r, err)
+		return "", false
+	}
+	// Selecting the original tag again may resolve to a newer digest; only matching the current digest is a no-op.
+	if image == info.Image {
+		return "", true
+	}
+	if !body.ConfirmImageChange {
+		writeError(w, r, newError(http.StatusConflict, "image_change_unconfirmed",
+			"changing the image from %q to %q opens this world with the new image's Minecraft version, "+
+				"and chunks it upgrades cannot be opened by the old one again; back the world up first, "+
+				"then resend with confirmImageChange", info.Image, image))
+		return "", false
+	}
+	patch.Image = &image
+	*changed = append(*changed, "image")
+	patch.ClearSoftware = info.Software != nil
+	return info.Image, true
+}
+
+func (a *API) applySoftwarePatch(w http.ResponseWriter, r *http.Request, body patchServerRequest, current func() (*ServerInfo, error), patch *ServerSpecPatch, changed *[]string) bool {
+	if body.Software == nil {
+		return true
+	}
 	if body.Image != nil {
-		if !a.requireCustomImages(w, r) {
-			return
-		}
-		if a.Builder == nil {
-			writeError(w, r, errBuildUnavailable)
-			return
-		}
-		if strings.TrimSpace(*body.Image) == "" {
-			writeError(w, r, newError(http.StatusBadRequest, "bad_request", "image cannot be empty"))
-			return
-		}
-		admitted, err := a.Builder.ImageAdmitted(r.Context(), *body.Image)
-		if err != nil {
-			writeError(w, r, err)
-			return
-		}
-		if !admitted {
-			writeError(w, r, newError(http.StatusBadRequest, "image_not_whitelisted",
-				"image %q is not on the whitelist", *body.Image))
-			return
-		}
-		image, err := a.pinImage(r.Context(), *body.Image)
-		if err != nil {
-			writeError(w, r, err)
-			return
-		}
-		info, err := current()
-		if err != nil {
-			a.writeLookupError(w, r, err)
-			return
-		}
-		// Selecting the original tag again may resolve to a newer digest; only matching the current digest is a no-op.
-		if image != info.Image {
-			if !body.ConfirmImageChange {
-				writeError(w, r, newError(http.StatusConflict, "image_change_unconfirmed",
-					"changing the image from %q to %q opens this world with the new image's Minecraft version, "+
-						"and chunks it upgrades cannot be opened by the old one again; back the world up first, "+
-						"then resend with confirmImageChange", info.Image, image))
-				return
-			}
-			patch.Image = &image
-			changed = append(changed, "image")
-			imageFrom = info.Image
-			patch.ClearSoftware = info.Software != nil
-		}
+		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "give either an image or server software, not both"))
+		return false
 	}
-
-	if body.Software != nil {
-		if body.Image != nil {
-			writeError(w, r, newError(http.StatusBadRequest, "bad_request", "give either an image or server software, not both"))
-			return
-		}
-		info, err := current()
-		if err != nil {
-			a.writeLookupError(w, r, err)
-			return
-		}
-		if info.Software == nil && !body.AcceptEULA {
-			writeError(w, r, errEULARequired)
-			return
-		}
-		sw, image, err := a.resolveSoftware(r.Context(), *body.Software)
-		if err != nil {
-			writeError(w, r, err)
-			return
-		}
-		// Type or Minecraft-version changes may irreversibly upgrade chunks; same-version build or Java changes do not require confirmation.
-		moves := info.Software == nil || info.Software.Type != sw.Type || info.Software.MinecraftVersion != sw.MinecraftVersion
-		if moves && !body.ConfirmSoftwareChange {
-			writeError(w, r, newError(http.StatusConflict, "software_change_unconfirmed",
-				"moving this server to %s %s opens its world with that software and version, and chunks it upgrades "+
-					"cannot be opened by an older version again; back the world up first, then resend with confirmSoftwareChange",
-				sw.Type, sw.MinecraftVersion))
-			return
-		}
-		patch.Software = sw
-		if image != info.Image {
-			patch.Image = &image
-		}
-		changed = append(changed, "software")
+	info, err := current()
+	if err != nil {
+		a.writeLookupError(w, r, err)
+		return false
 	}
+	if info.Software == nil && !body.AcceptEULA {
+		writeError(w, r, errEULARequired)
+		return false
+	}
+	sw, image, err := a.resolveSoftware(r.Context(), *body.Software)
+	if err != nil {
+		writeError(w, r, err)
+		return false
+	}
+	// Type or Minecraft-version changes may irreversibly upgrade chunks; same-version build or Java changes do not require confirmation.
+	moves := info.Software == nil || info.Software.Type != sw.Type || info.Software.MinecraftVersion != sw.MinecraftVersion
+	if moves && !body.ConfirmSoftwareChange {
+		writeError(w, r, newError(http.StatusConflict, "software_change_unconfirmed",
+			"moving this server to %s %s opens its world with that software and version, and chunks it upgrades "+
+				"cannot be opened by an older version again; back the world up first, then resend with confirmSoftwareChange",
+			sw.Type, sw.MinecraftVersion))
+		return false
+	}
+	patch.Software = sw
+	if image != info.Image {
+		patch.Image = &image
+	}
+	*changed = append(*changed, "software")
+	return true
+}
 
+func (a *API) applyResourceAndStoragePatch(w http.ResponseWriter, r *http.Request, body patchServerRequest, current func() (*ServerInfo, error), patch *ServerSpecPatch, changed *[]string) (corev1.ResourceRequirements, bool, bool) {
 	if body.Storage != nil {
 		if _, err := parsePositiveQuantity(*body.Storage, "storage"); err != nil {
 			writeError(w, r, err)
-			return
+			return corev1.ResourceRequirements{}, false, false
 		}
 		info, err := current()
 		if err != nil {
 			a.writeLookupError(w, r, err)
-			return
+			return corev1.ResourceRequirements{}, false, false
 		}
 		size, err := validateStoragePatch(*body.Storage, info.Disk)
 		if err != nil {
 			writeError(w, r, err)
-			return
+			return corev1.ResourceRequirements{}, false, false
 		}
 		patch.StorageSize = &size
-		changed = append(changed, "storage")
+		*changed = append(*changed, "storage")
 	}
+	if body.Memory == nil && body.Resources == nil {
+		return corev1.ResourceRequirements{}, false, true
+	}
+	info, err := current()
+	if err != nil {
+		a.writeLookupError(w, r, err)
+		return corev1.ResourceRequirements{}, false, false
+	}
+	javaMemory, memMoved, resources, err := mergeResources(info.Resources, body.Memory, body.Resources)
+	if err != nil {
+		writeError(w, r, err)
+		return corev1.ResourceRequirements{}, false, false
+	}
+	if body.Memory != nil || memMoved {
+		patch.JavaMemory = &javaMemory
+	}
+	patch.Resources = &resources
+	if body.Memory != nil {
+		*changed = append(*changed, "memory")
+	}
+	if body.Resources != nil {
+		*changed = append(*changed, "resources")
+	}
+	return resources, true, true
+}
 
-	var (
-		newResources corev1.ResourceRequirements
-		resUpdated   bool
-	)
-	if body.Memory != nil || body.Resources != nil {
-		info, err := current()
-		if err != nil {
-			a.writeLookupError(w, r, err)
-			return
-		}
-		javaMemory, memMoved, resources, err := mergeResources(info.Resources, body.Memory, body.Resources)
-		if err != nil {
-			writeError(w, r, err)
-			return
-		}
-		if body.Memory != nil || memMoved {
-			patch.JavaMemory = &javaMemory
-		}
-		patch.Resources = &resources
-		if body.Memory != nil {
-			changed = append(changed, "memory")
-		}
-		if body.Resources != nil {
-			changed = append(changed, "resources")
-		}
-		newResources = resources
-		resUpdated = true
-	}
+func (a *API) commitServerPatch(w http.ResponseWriter, r *http.Request, rec *ServerRecord, current func() (*ServerInfo, error), patch ServerSpecPatch, newResources corev1.ResourceRequirements, resUpdated bool) bool {
+	name := rec.Name
 	applyPatch := func() error {
 		apply := func() error { return a.Cluster.PatchServerSpec(r.Context(), name, patch) }
 		if naming.IsSystemServer(name) {
@@ -1203,52 +1177,99 @@ func (a *API) patchServer(w http.ResponseWriter, r *http.Request, rec *ServerRec
 		}
 		return a.Repo.PatchServerPorts(r.Context(), name, ownerID, apply)
 	}
-
+	if (!resUpdated && patch.StorageSize == nil) || naming.IsSystemServer(name) {
+		if err := applyPatch(); err != nil {
+			a.writeLookupError(w, r, err)
+			return false
+		}
+		return true
+	}
 	// Resize the quota cache under the owner's claim lock before cluster writes; shrink-only changes remain allowed above quota.
-	if (resUpdated || patch.StorageSize != nil) && !naming.IsSystemServer(name) {
-		info, err := current()
-		if err != nil {
-			a.writeLookupError(w, r, err)
-			return
-		}
-		limits, storage := info.Resources.Limits, info.StorageSize
-		if resUpdated {
-			limits = newResources.Limits
-		}
-		if patch.StorageSize != nil {
-			storage = *patch.StorageSize
-		}
-		prev, err := a.Repo.ResizeServer(r.Context(), name, ResourceSpec{
-			CPUMilli:  quantityToMilli(limits[corev1.ResourceCPU]),
-			MemoryMB:  quantityToMB(limits[corev1.ResourceMemory]),
-			StorageMB: worldStorageMB(storage),
-		})
-		if errors.Is(err, ErrQuotaExceeded) {
-			writeError(w, r, newError(http.StatusForbidden, "quota_exceeded",
-				"this change would exceed the server owner's resource quota"))
-			return
-		}
-		if err != nil {
-			writeError(w, r, err)
-			return
-		}
-		if err := applyPatch(); err != nil {
-			// On cluster-write failure restore the cache from the cluster or, if unreadable, its previous values.
-			ctx := context.WithoutCancel(r.Context())
-			if rerr := a.refreshServerResources(ctx, name); rerr != nil {
-				if rerr := a.Repo.UpdateServerResources(ctx, name, prev.CPUMilli, prev.MemoryMB, prev.StorageMB); rerr != nil {
-					log.Printf("api: resize of %s refused by the cluster, resource cache left at the new size (request_id=%s): %v",
-						name, requestIDFromContext(ctx), rerr)
-				}
+	info, err := current()
+	if err != nil {
+		a.writeLookupError(w, r, err)
+		return false
+	}
+	limits, storage := info.Resources.Limits, info.StorageSize
+	if resUpdated {
+		limits = newResources.Limits
+	}
+	if patch.StorageSize != nil {
+		storage = *patch.StorageSize
+	}
+	prev, err := a.Repo.ResizeServer(r.Context(), name, ResourceSpec{
+		CPUMilli:  quantityToMilli(limits[corev1.ResourceCPU]),
+		MemoryMB:  quantityToMB(limits[corev1.ResourceMemory]),
+		StorageMB: worldStorageMB(storage),
+	})
+	if errors.Is(err, ErrQuotaExceeded) {
+		writeError(w, r, newError(http.StatusForbidden, "quota_exceeded",
+			"this change would exceed the server owner's resource quota"))
+		return false
+	}
+	if err != nil {
+		writeError(w, r, err)
+		return false
+	}
+	if err := applyPatch(); err != nil {
+		// On cluster-write failure restore the cache from the cluster or, if unreadable, its previous values.
+		ctx := context.WithoutCancel(r.Context())
+		if rerr := a.refreshServerResources(ctx, name); rerr != nil {
+			if rerr := a.Repo.UpdateServerResources(ctx, name, prev.CPUMilli, prev.MemoryMB, prev.StorageMB); rerr != nil {
+				log.Printf("api: resize of %s refused by the cluster, resource cache left at the new size (request_id=%s): %v",
+					name, requestIDFromContext(ctx), rerr)
 			}
-			a.writeLookupError(w, r, err)
-			return
 		}
-	} else {
-		if err := applyPatch(); err != nil {
-			a.writeLookupError(w, r, err)
-			return
+		a.writeLookupError(w, r, err)
+		return false
+	}
+	return true
+}
+
+func (a *API) patchServer(w http.ResponseWriter, r *http.Request, rec *ServerRecord, body patchServerRequest) {
+	name := rec.Name
+	if name == naming.SystemLoginServer && body.setsLoginExecutable() && !principalFromContext(r.Context()).IsOwner() {
+		writeError(w, r, errForbidden)
+		return
+	}
+	if err := validateSystemServerPatch(name, body); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if isEmptyServerPatch(body) {
+		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "patch must set at least one field"))
+		return
+	}
+
+	patch, changed, err := buildScalarServerPatch(body)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+
+	var cur *ServerInfo
+	current := func() (*ServerInfo, error) {
+		if cur != nil {
+			return cur, nil
 		}
+		info, err := a.Cluster.GetServer(r.Context(), name)
+		cur = info
+		return info, err
+	}
+
+	imageFrom, ok := a.applyImagePatch(w, r, body, current, &patch, &changed)
+	if !ok {
+		return
+	}
+	if !a.applySoftwarePatch(w, r, body, current, &patch, &changed) {
+		return
+	}
+	newResources, resUpdated, ok := a.applyResourceAndStoragePatch(w, r, body, current, &patch, &changed)
+	if !ok {
+		return
+	}
+	if !a.commitServerPatch(w, r, rec, current, patch, newResources, resUpdated) {
+		return
 	}
 
 	switch {
@@ -1259,10 +1280,7 @@ func (a *API) patchServer(w http.ResponseWriter, r *http.Request, rec *ServerRec
 	default:
 		a.auditDetail(r, "server.patch", name, map[string]any{"fields": changed})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"name":    name,
-		"patched": changed,
-	})
+	writeJSON(w, http.StatusOK, map[string]any{"name": name, "patched": changed})
 }
 
 func (a *API) authorizeWake(ctx context.Context, p *Principal, info *ServerInfo, rec *ServerRecord) error {

@@ -420,10 +420,40 @@ type passkeyLoginFinishRequest struct {
 	Assertion json.RawMessage `json:"assertion"` // raw bytes; re-marshaling could alter the signed payload
 }
 
+var errPasskeyLoginInvalid = newError(http.StatusBadRequest, "passkey_login_invalid",
+	"passkey login could not be completed; begin again")
+
+func (a *API) finishPasskeySession(w http.ResponseWriter, r *http.Request, door, auditAction string, u *StaffUser, va VerifiedAssertion, creds []PasskeyCredential) {
+	// Refusals get the same opaque envelope as other failures but are audited distinctly.
+	if err := a.applyAssertion(r.Context(), va, creds); err != nil {
+		if a.passkeyAssertionRejected(r, door, u, va.CredentialID, err) {
+			writeError(w, r, errPasskeyLoginInvalid)
+			return
+		}
+		writeError(w, r, err)
+		return
+	}
+	allowed, err := a.panelPortalAllowed(r.Context(), u.ID, u.Role)
+	if err != nil {
+		writeError(w, r, errAuthUnavailable)
+		return
+	}
+	if !allowed {
+		a.authFailure(r, door, "team_mode_staff_only", u)
+		writeError(w, r, errTeamModeOnly)
+		return
+	}
+	if err := a.startSession(w, r, u.ID, provenSignIn); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	a.auditAccount(r, u, auditAction, "")
+	writeJSON(w, http.StatusOK, map[string]any{"user_id": u.ID, "role": u.Role})
+}
+
 func (a *API) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request) {
 	if !localAuthEnabled(r.Context(), a.Repo) {
-		writeError(w, r, newError(http.StatusForbidden, "local_auth_disabled",
-			"session login is disabled"))
+		writeError(w, r, newError(http.StatusForbidden, "local_auth_disabled", "session login is disabled"))
 		return
 	}
 	if a.Passkey == nil {
@@ -453,8 +483,7 @@ func (a *API) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
 			a.authFailure(r, "passkey", "no_account", nil)
-			writeError(w, r, newError(http.StatusBadRequest, "passkey_login_invalid",
-				"passkey login could not be completed; begin again"))
+			writeError(w, r, errPasskeyLoginInvalid)
 			return
 		}
 		writeError(w, r, err)
@@ -464,16 +493,14 @@ func (a *API) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request) {
 	challenge, err := assertionChallenge(req.Assertion)
 	if err != nil {
 		a.authFailure(r, "passkey", "bad_assertion", u)
-		writeError(w, r, newError(http.StatusBadRequest, "passkey_login_invalid",
-			"passkey login could not be completed; begin again"))
+		writeError(w, r, errPasskeyLoginInvalid)
 		return
 	}
 	sessionData, err := a.Repo.ConsumePasskeyLoginChallenge(r.Context(), u.ID, passkeyPurposeLogin, challenge, a.now())
 	if err != nil {
 		if errors.Is(err, ErrPasskeyChallengeInvalid) {
 			a.authFailure(r, "passkey", "challenge_invalid", u)
-			writeError(w, r, newError(http.StatusBadRequest, "passkey_login_invalid",
-				"passkey login could not be completed; begin again"))
+			writeError(w, r, errPasskeyLoginInvalid)
 			return
 		}
 		writeError(w, r, err)
@@ -485,48 +512,12 @@ func (a *API) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	user := PasskeyUser{
-		ID:          u.ID,
-		Name:        email,
-		DisplayName: u.Username,
-		Credentials: creds,
-	}
+	user := PasskeyUser{ID: u.ID, Name: email, DisplayName: u.Username, Credentials: creds}
 	va, err := a.Passkey.FinishLogin(user, sessionData, bytes.NewReader(req.Assertion))
 	if err != nil {
 		a.authFailure(r, "passkey", "bad_assertion", u)
-		writeError(w, r, newError(http.StatusBadRequest, "passkey_login_invalid",
-			"passkey login could not be completed; begin again"))
+		writeError(w, r, errPasskeyLoginInvalid)
 		return
 	}
-	// Refusals get the same opaque envelope as other failures but are audited distinctly.
-	if err := a.applyAssertion(r.Context(), va, creds); err != nil {
-		if a.passkeyAssertionRejected(r, "passkey", u, va.CredentialID, err) {
-			writeError(w, r, newError(http.StatusBadRequest, "passkey_login_invalid",
-				"passkey login could not be completed; begin again"))
-			return
-		}
-		writeError(w, r, err)
-		return
-	}
-
-	allowed, err := a.panelPortalAllowed(r.Context(), u.ID, u.Role)
-	if err != nil {
-		writeError(w, r, errAuthUnavailable)
-		return
-	}
-	if !allowed {
-		a.authFailure(r, "passkey", "team_mode_staff_only", u)
-		writeError(w, r, errTeamModeOnly)
-		return
-	}
-
-	if err := a.startSession(w, r, u.ID, provenSignIn); err != nil {
-		writeError(w, r, err)
-		return
-	}
-	a.auditAccount(r, u, "auth.passkey_login", "")
-	writeJSON(w, http.StatusOK, map[string]any{
-		"user_id": u.ID,
-		"role":    u.Role,
-	})
+	a.finishPasskeySession(w, r, "passkey", "auth.passkey_login", u, va, creds)
 }

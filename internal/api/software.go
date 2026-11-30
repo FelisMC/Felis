@@ -44,6 +44,59 @@ func softwareError(err error) error {
 	}
 }
 
+func selectJavaRuntime(reqJava, required int, mcVersion string) (int, error) {
+	runtime, err := software.RuntimeFor(required)
+	if err != nil {
+		return 0, newError(http.StatusBadRequest, "java_unavailable", "%v", err)
+	}
+	if reqJava == 0 {
+		return runtime, nil
+	}
+	if !software.ValidRuntime(reqJava) {
+		return 0, newError(http.StatusBadRequest, "bad_software", "java must be one of %v", software.Runtimes)
+	}
+	if reqJava < required {
+		return 0, newError(http.StatusBadRequest, "java_too_old", "Minecraft %s needs Java %d or newer", mcVersion, required)
+	}
+	return reqJava, nil
+}
+
+func (a *API) resolveManagedSoftware(ctx context.Context, req softwareRequest, s software.Spec) (software.Spec, error) {
+	vs, err := a.Software.Versions(ctx, s.Type)
+	if err != nil {
+		return software.Spec{}, softwareError(err)
+	}
+	if !slices.ContainsFunc(vs, func(v software.Version) bool { return v.ID == s.MinecraftVersion }) {
+		return software.Spec{}, newError(http.StatusBadRequest, "software_not_found", "%s does not offer Minecraft %q", s.Type, s.MinecraftVersion)
+	}
+	if s.Type.HasBuilds() {
+		builds, err := a.Software.Builds(ctx, s.Type, s.MinecraftVersion)
+		if err != nil {
+			return software.Spec{}, softwareError(err)
+		}
+		if s.Build == "" {
+			s.Build = recommendedBuild(builds)
+		} else if !slices.ContainsFunc(builds, func(b software.Build) bool { return b.ID == s.Build }) {
+			return software.Spec{}, newError(http.StatusBadRequest, "software_not_found",
+				"%s has no build %q for Minecraft %s", s.Type, s.Build, s.MinecraftVersion)
+		}
+	}
+	required, err := a.Software.RequiredJava(ctx, s.Type, s.MinecraftVersion)
+	if err != nil {
+		return software.Spec{}, softwareError(err)
+	}
+	if s.Java, err = selectJavaRuntime(req.Java, required, s.MinecraftVersion); err != nil {
+		return software.Spec{}, err
+	}
+	if s.Forwarding, err = a.Software.ForwardingFor(ctx, s); err != nil {
+		return software.Spec{}, softwareError(err)
+	}
+	if err := s.Validate(); err != nil {
+		return software.Spec{}, softwareError(err)
+	}
+	return s, nil
+}
+
 func (a *API) resolveSoftware(ctx context.Context, req softwareRequest) (*v1alpha1.SoftwareSpec, string, error) {
 	if a.Software == nil {
 		return nil, "", errSoftwareUnavailable
@@ -63,50 +116,9 @@ func (a *API) resolveSoftware(ctx context.Context, req softwareRequest) (*v1alph
 			return nil, "", softwareError(err)
 		}
 	} else {
-		vs, err := a.Software.Versions(ctx, t)
-		if err != nil {
-			return nil, "", softwareError(err)
-		}
-		if !slices.ContainsFunc(vs, func(v software.Version) bool { return v.ID == s.MinecraftVersion }) {
-			return nil, "", newError(http.StatusBadRequest, "software_not_found",
-				"%s does not offer Minecraft %q", t, s.MinecraftVersion)
-		}
-		if t.HasBuilds() {
-			builds, err := a.Software.Builds(ctx, t, s.MinecraftVersion)
-			if err != nil {
-				return nil, "", softwareError(err)
-			}
-			if s.Build == "" {
-				s.Build = recommendedBuild(builds)
-			} else if !slices.ContainsFunc(builds, func(b software.Build) bool { return b.ID == s.Build }) {
-				return nil, "", newError(http.StatusBadRequest, "software_not_found",
-					"%s has no build %q for Minecraft %s", t, s.Build, s.MinecraftVersion)
-			}
-		}
-		required, err := a.Software.RequiredJava(ctx, t, s.MinecraftVersion)
-		if err != nil {
-			return nil, "", softwareError(err)
-		}
-		runtime, err := software.RuntimeFor(required)
-		if err != nil {
-			return nil, "", newError(http.StatusBadRequest, "java_unavailable", "%v", err)
-		}
-		s.Java = runtime
-		if req.Java != 0 {
-			if !software.ValidRuntime(req.Java) {
-				return nil, "", newError(http.StatusBadRequest, "bad_software", "java must be one of %v", software.Runtimes)
-			}
-			if req.Java < required {
-				return nil, "", newError(http.StatusBadRequest, "java_too_old",
-					"Minecraft %s needs Java %d or newer", s.MinecraftVersion, required)
-			}
-			s.Java = req.Java
-		}
-		if s.Forwarding, err = a.Software.ForwardingFor(ctx, s); err != nil {
-			return nil, "", softwareError(err)
-		}
-		if err := s.Validate(); err != nil {
-			return nil, "", softwareError(err)
+		var err error
+		if s, err = a.resolveManagedSoftware(ctx, req, s); err != nil {
+			return nil, "", err
 		}
 	}
 	ref := build.RuntimeImageRef(a.RuntimeRegistry, s.Java)
@@ -123,12 +135,8 @@ func (a *API) resolveSoftware(ctx context.Context, req softwareRequest) (*v1alph
 		return nil, "", err
 	}
 	return &v1alpha1.SoftwareSpec{
-		Type:             string(s.Type),
-		MinecraftVersion: s.MinecraftVersion,
-		Build:            s.Build,
-		Java:             int32(s.Java),
-		Jar:              s.Jar,
-		Forwarding:       s.Forwarding,
+		Type: string(s.Type), MinecraftVersion: s.MinecraftVersion, Build: s.Build,
+		Java: int32(s.Java), Jar: s.Jar, Forwarding: s.Forwarding,
 	}, image, nil
 }
 

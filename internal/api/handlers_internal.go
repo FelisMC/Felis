@@ -92,6 +92,44 @@ type internalWakeRequest struct {
 	MCUUID string `json:"mc_uuid"`
 }
 
+func (a *API) checkInternalWakeGate(w http.ResponseWriter, r *http.Request, name string, info *ServerInfo, rec *ServerRecord) bool {
+	if rec != nil && rec.Retire != nil {
+		writeError(w, r, errServerRetiring)
+		return false
+	}
+	// Exhausted restarts require human intervention; joins must not reset the restart budget or enqueue players.
+	if info.StartGaveUp && info.DesiredState == string(v1alpha1.DesiredRunning) {
+		writeError(w, r, newError(http.StatusConflict, "start_failed",
+			"the server failed to start and its automatic retries are spent; its owner can retry from the panel"))
+		return false
+	}
+	if info.CrashStopped {
+		writeError(w, r, errCrashStopped)
+		return false
+	}
+	policy, _, err := a.readWakePolicy(r.Context())
+	if err != nil {
+		writeError(w, r, err)
+		return false
+	}
+	if !a.limiter().allowed(name, policy.cooldown(a.WakeCooldown)) {
+		writeError(w, r, newError(http.StatusTooManyRequests, "cooldown", "wake is cooling down, retry shortly"))
+		return false
+	}
+	// Capacity refusal is 503, distinct from cooldown's 429; Velocity must not enqueue players when no startup is pending.
+	ok, err := a.withinRunningCap(r.Context(), info, policy.MaxRunningServers)
+	if err != nil {
+		writeError(w, r, err)
+		return false
+	}
+	if !ok {
+		writeError(w, r, newError(http.StatusServiceUnavailable, "at_capacity",
+			"the cluster is at its running-server cap; retry once a server stops"))
+		return false
+	}
+	return true
+}
+
 // handleInternalWake shares the external wake cooldown; 429 means Velocity can keep waiting for the existing start.
 func (a *API) handleInternalWake(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
@@ -128,43 +166,11 @@ func (a *API) handleInternalWake(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-
 	if err := a.authorizeWakeByUUID(r.Context(), mcUUID, info, rec); err != nil {
 		writeError(w, r, err)
 		return
 	}
-	if rec != nil && rec.Retire != nil {
-		writeError(w, r, errServerRetiring)
-		return
-	}
-	// Exhausted restarts require human intervention; joins must not reset the restart budget or enqueue players.
-	if info.StartGaveUp && info.DesiredState == string(v1alpha1.DesiredRunning) {
-		writeError(w, r, newError(http.StatusConflict, "start_failed",
-			"the server failed to start and its automatic retries are spent; its owner can retry from the panel"))
-		return
-	}
-	if info.CrashStopped {
-		writeError(w, r, errCrashStopped)
-		return
-	}
-	policy, _, err := a.readWakePolicy(r.Context())
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	if !a.limiter().allowed(name, policy.cooldown(a.WakeCooldown)) {
-		writeError(w, r, newError(http.StatusTooManyRequests, "cooldown", "wake is cooling down, retry shortly"))
-		return
-	}
-	// Capacity refusal is 503, distinct from cooldown's 429; Velocity must not enqueue players when no startup is pending.
-	ok, err := a.withinRunningCap(r.Context(), info, policy.MaxRunningServers)
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	if !ok {
-		writeError(w, r, newError(http.StatusServiceUnavailable, "at_capacity",
-			"the cluster is at its running-server cap; retry once a server stops"))
+	if !a.checkInternalWakeGate(w, r, name, info, rec) {
 		return
 	}
 
@@ -180,9 +186,7 @@ func (a *API) handleInternalWake(w http.ResponseWriter, r *http.Request) {
 	}
 	// Consume the cooldown only after a successful wake so capacity refusals and write failures do not throttle retries.
 	a.limiter().record(name)
-	a.auditEntry(r, AuditEntry{
-		Actor: "velocity", Source: internalSource(r), Action: "wake", ServerName: name,
-	})
+	a.auditEntry(r, AuditEntry{Actor: "velocity", Source: internalSource(r), Action: "wake", ServerName: name})
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"name": name, "desiredState": "Running",
 		"phase": info.Phase, "ready": info.Ready,

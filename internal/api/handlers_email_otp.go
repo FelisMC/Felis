@@ -74,6 +74,39 @@ type emailOTPStartRequest struct {
 	Email string `json:"email"`
 }
 
+func (a *API) reserveOnboardOTPCooldown(userID, email string) (release func(), ok bool) {
+	userKey, emailKey := "user:"+userID, "email:"+strings.ToLower(email)
+	lim := a.otpLimiter()
+	userAt, ok := lim.reserve(userKey, otpResendCooldown)
+	if !ok {
+		return nil, false
+	}
+	emailAt, ok := lim.reserve(emailKey, otpResendCooldown)
+	if !ok {
+		lim.release(userKey, userAt)
+		return nil, false
+	}
+	return func() {
+		lim.release(userKey, userAt)
+		lim.release(emailKey, emailAt)
+	}, true
+}
+
+func (a *API) issueOnboardEmailOTP(ctx context.Context, userID, email string, expiresAt time.Time) error {
+	code, err := newEmailOTP()
+	if err != nil {
+		return err
+	}
+	id, err := newOTPID()
+	if err != nil {
+		return err
+	}
+	if err := a.Repo.CreateEmailOTP(ctx, id, userID, email, otpCodeHash(code), otpPurposeOnboard, expiresAt); err != nil {
+		return err
+	}
+	return a.deliverOTP(ctx, email, code)
+}
+
 // handleEmailOTPStart supersedes the previous onboarding code and delivers it only by email.
 func (a *API) handleEmailOTPStart(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
@@ -95,25 +128,17 @@ func (a *API) handleEmailOTPStart(w http.ResponseWriter, r *http.Request) {
 	if !a.requireReauth(w, r, p) {
 		return
 	}
-	// Reserve principal and recipient cooldowns atomically; failures release both, and locked accounts receive no new code.
-	if until, err := a.Repo.OTPLockedUntil(r.Context(), p.UserID, otpPurposeOnboard, a.now()); err != nil {
+	until, err := a.Repo.OTPLockedUntil(r.Context(), p.UserID, otpPurposeOnboard, a.now())
+	if err != nil {
 		writeError(w, r, err)
 		return
-	} else if !until.IsZero() {
+	}
+	if !until.IsZero() {
 		writeOTPAccountLocked(w, r, until, a.now())
 		return
 	}
-	userKey, emailKey := "user:"+p.UserID, "email:"+strings.ToLower(email)
-	lim := a.otpLimiter()
-	userAt, ok := lim.reserve(userKey, otpResendCooldown)
+	release, ok := a.reserveOnboardOTPCooldown(p.UserID, email)
 	if !ok {
-		writeError(w, r, newError(http.StatusTooManyRequests, "otp_resend_cooldown",
-			"a code was sent recently; wait a moment before requesting another"))
-		return
-	}
-	emailAt, ok := lim.reserve(emailKey, otpResendCooldown)
-	if !ok {
-		lim.release(userKey, userAt)
 		writeError(w, r, newError(http.StatusTooManyRequests, "otp_resend_cooldown",
 			"a code was sent recently; wait a moment before requesting another"))
 		return
@@ -121,35 +146,18 @@ func (a *API) handleEmailOTPStart(w http.ResponseWriter, r *http.Request) {
 	committed := false
 	defer func() {
 		if !committed {
-			lim.release(userKey, userAt)
-			lim.release(emailKey, emailAt)
+			release()
 		}
 	}()
-	code, err := newEmailOTP()
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	id, err := newOTPID()
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
+
 	expiresAt := a.now().Add(otpTTL)
-	if err := a.Repo.CreateEmailOTP(r.Context(), id, p.UserID, email, otpCodeHash(code), otpPurposeOnboard, expiresAt); err != nil {
-		writeError(w, r, err)
-		return
-	}
-	if err := a.deliverOTP(r.Context(), email, code); err != nil {
+	if err := a.issueOnboardEmailOTP(r.Context(), p.UserID, email, expiresAt); err != nil {
 		writeError(w, r, err)
 		return
 	}
 	committed = true
 	a.audit(r, "account.email.otp_sent", "")
-	writeJSON(w, http.StatusAccepted, map[string]any{
-		"sent":       true,
-		"expires_at": expiresAt.UTC(),
-	})
+	writeJSON(w, http.StatusAccepted, map[string]any{"sent": true, "expires_at": expiresAt.UTC()})
 }
 
 type emailOTPVerifyRequest struct {

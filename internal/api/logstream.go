@@ -82,6 +82,23 @@ func podLogOptions(ctx context.Context, container string, tail int64) *corev1.Po
 	return opts
 }
 
+func startLogLineScanner(ctx context.Context, src io.Reader) <-chan string {
+	lines := make(chan string)
+	go func() {
+		defer close(lines)
+		scanner := bufio.NewScanner(src)
+		scanner.Buffer(make([]byte, 0, 64*1024), maxLogLineBytes)
+		for scanner.Scan() {
+			select {
+			case lines <- scanner.Text():
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return lines
+}
+
 // relayLogStream commits SSE headers; validate JSON error conditions before calling it.
 func relayLogStream(w http.ResponseWriter, r *http.Request, src io.ReadCloser, still streamGuard, closing <-chan struct{}) {
 	defer src.Close()
@@ -110,20 +127,7 @@ func relayLogStream(w http.ResponseWriter, r *http.Request, src io.ReadCloser, s
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
-	lines := make(chan string)
-	go func() {
-		defer close(lines)
-		scanner := bufio.NewScanner(src)
-		scanner.Buffer(make([]byte, 0, 64*1024), maxLogLineBytes)
-		for scanner.Scan() {
-			select {
-			case lines <- scanner.Text():
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
-
+	lines := startLogLineScanner(ctx, src)
 	ticker := time.NewTicker(heartbeatInterval)
 	defer ticker.Stop()
 	recheck := time.NewTicker(streamRecheckEvery)

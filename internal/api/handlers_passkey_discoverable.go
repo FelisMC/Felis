@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -62,11 +63,27 @@ type passkeyDiscoverableFinishRequest struct {
 	Assertion json.RawMessage `json:"assertion"`
 }
 
+func (a *API) resolveDiscoverableAccount(ctx context.Context, userHandle []byte) (*StaffUser, []PasskeyCredential, PasskeyUser, error) {
+	u, err := a.Repo.UserByID(ctx, string(userHandle))
+	if err != nil {
+		return nil, nil, PasskeyUser{}, err
+	}
+	// UserByID is unfiltered; reject disabled or deleted accounts with the same opaque failure.
+	if d, err := a.Repo.UserDetail(ctx, u.ID); err != nil || d.Disabled || d.DeletedAt != nil {
+		return nil, nil, PasskeyUser{}, ErrNotFound
+	}
+	creds, err := a.Repo.PasskeyCredentialsForUser(ctx, u.ID)
+	if err != nil {
+		return nil, nil, PasskeyUser{}, err
+	}
+	// Name and DisplayName are cosmetic during assertion; a verified email is unnecessary.
+	return u, creds, PasskeyUser{ID: u.ID, Name: u.Username, DisplayName: u.Username, Credentials: creds}, nil
+}
+
 // handlePasskeyLoginDiscoverableFinish mints a session for the verified userHandle and returns uniform rejection responses.
 func (a *API) handlePasskeyLoginDiscoverableFinish(w http.ResponseWriter, r *http.Request) {
 	if !localAuthEnabled(r.Context(), a.Repo) {
-		writeError(w, r, newError(http.StatusForbidden, "local_auth_disabled",
-			"session login is disabled"))
+		writeError(w, r, newError(http.StatusForbidden, "local_auth_disabled", "session login is disabled"))
 		return
 	}
 	if a.Passkey == nil {
@@ -95,78 +112,34 @@ func (a *API) handlePasskeyLoginDiscoverableFinish(w http.ResponseWriter, r *htt
 	if err != nil {
 		if errors.Is(err, ErrPasskeyChallengeInvalid) {
 			a.authFailure(r, "passkey_discoverable", "challenge_invalid", nil)
-			writeError(w, r, newError(http.StatusBadRequest, "passkey_login_invalid",
-				"passkey login could not be completed; begin again"))
+			writeError(w, r, errPasskeyLoginInvalid)
 			return
 		}
 		writeError(w, r, err)
 		return
 	}
 
-	// Resolve the stable userHandle to its account and credentials before verifying the assertion signature.
 	var resolved *StaffUser
 	var resolvedCreds []PasskeyCredential
 	resolve := func(userHandle []byte) (PasskeyUser, error) {
-		u, err := a.Repo.UserByID(r.Context(), string(userHandle))
-		if err != nil {
-			return PasskeyUser{}, err
-		}
-		// UserByID is unfiltered; reject disabled or deleted accounts with the same opaque failure.
-		if d, err := a.Repo.UserDetail(r.Context(), u.ID); err != nil || d.Disabled || d.DeletedAt != nil {
-			return PasskeyUser{}, ErrNotFound
-		}
-		creds, err := a.Repo.PasskeyCredentialsForUser(r.Context(), u.ID)
+		u, creds, pu, err := a.resolveDiscoverableAccount(r.Context(), userHandle)
 		if err != nil {
 			return PasskeyUser{}, err
 		}
 		resolved, resolvedCreds = u, creds
-		// Name and DisplayName are cosmetic during assertion; a verified email is unnecessary.
-		return PasskeyUser{ID: u.ID, Name: u.Username, DisplayName: u.Username, Credentials: creds}, nil
+		return pu, nil
 	}
 	va, err := a.Passkey.FinishDiscoverableLogin(resolve, sessionData, bytes.NewReader(req.Assertion))
 	if err != nil {
-		// Retain the live account for audit even if credential binding or signature verification fails.
 		a.authFailure(r, "passkey_discoverable", "bad_assertion", resolved)
-		writeError(w, r, newError(http.StatusBadRequest, "passkey_login_invalid",
-			"passkey login could not be completed; begin again"))
+		writeError(w, r, errPasskeyLoginInvalid)
 		return
 	}
 	if resolved == nil {
-		writeError(w, r, newError(http.StatusBadRequest, "passkey_login_invalid",
-			"passkey login could not be completed; begin again"))
+		writeError(w, r, errPasskeyLoginInvalid)
 		return
 	}
-	// Apply the same user-verification, clone and counter policy as email-first login.
-	if err := a.applyAssertion(r.Context(), va, resolvedCreds); err != nil {
-		if a.passkeyAssertionRejected(r, "passkey_discoverable", resolved, va.CredentialID, err) {
-			writeError(w, r, newError(http.StatusBadRequest, "passkey_login_invalid",
-				"passkey login could not be completed; begin again"))
-			return
-		}
-		writeError(w, r, err)
-		return
-	}
-
-	allowed, err := a.panelPortalAllowed(r.Context(), resolved.ID, resolved.Role)
-	if err != nil {
-		writeError(w, r, errAuthUnavailable)
-		return
-	}
-	if !allowed {
-		a.authFailure(r, "passkey_discoverable", "team_mode_staff_only", resolved)
-		writeError(w, r, errTeamModeOnly)
-		return
-	}
-
-	if err := a.startSession(w, r, resolved.ID, provenSignIn); err != nil {
-		writeError(w, r, err)
-		return
-	}
-	a.auditAccount(r, resolved, "auth.passkey_login_discoverable", "")
-	writeJSON(w, http.StatusOK, map[string]any{
-		"user_id": resolved.ID,
-		"role":    resolved.Role,
-	})
+	a.finishPasskeySession(w, r, "passkey_discoverable", "auth.passkey_login_discoverable", resolved, va, resolvedCreds)
 }
 
 func mergeLoginID(options json.RawMessage, id string) (json.RawMessage, error) {

@@ -328,6 +328,23 @@ func (p *PGRepo) userView(ctx context.Context, userID string) (*UserView, error)
 	return &v, nil
 }
 
+func lockOwnedServerNamesTx(ctx context.Context, tx *sql.Tx, userID string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT name FROM servers WHERE owner_id = $1 AND deleted_at IS NULL ORDER BY name FOR UPDATE`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var servers []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		servers = append(servers, name)
+	}
+	return servers, rows.Err()
+}
+
 func (p *PGRepo) DeleteUser(ctx context.Context, userID, _ string, clearPorts func(context.Context, string) error) error {
 	tx, err := p.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -347,24 +364,10 @@ func (p *PGRepo) DeleteUser(ctx context.Context, userID, _ string, clearPorts fu
 	if !exists {
 		return ErrNotFound
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT name FROM servers WHERE owner_id = $1 AND deleted_at IS NULL ORDER BY name FOR UPDATE`, userID)
+	servers, err := lockOwnedServerNamesTx(ctx, tx, userID)
 	if err != nil {
 		return err
 	}
-	var servers []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			rows.Close()
-			return err
-		}
-		servers = append(servers, name)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
 	for _, name := range servers {
 		if err := clearPorts(ctx, name); err != nil {
 			return err
@@ -387,31 +390,18 @@ func (p *PGRepo) DeleteUser(ctx context.Context, userID, _ string, clearPorts fu
 		}
 	}
 
-	if _, err := tx.ExecContext(ctx,
+	cleanupStmts := []string{
 		`UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
-		userID); err != nil {
-		return err
-	}
-
-	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM webauthn_credentials WHERE user_id = $1`, userID); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM account_links WHERE user_id = $1`, userID); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM server_collaborators WHERE user_id = $1`, userID); err != nil {
-		return err
-	}
-
-	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM webauthn_credentials WHERE user_id = $1`,
+		`DELETE FROM account_links WHERE user_id = $1`,
+		`DELETE FROM server_collaborators WHERE user_id = $1`,
 		`UPDATE users SET disabled = true, deleted_at = now() WHERE id = $1`,
-		userID); err != nil {
-		return err
 	}
-
+	for _, stmt := range cleanupStmts {
+		if _, err := tx.ExecContext(ctx, stmt, userID); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
 }
 

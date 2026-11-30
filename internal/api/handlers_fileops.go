@@ -159,6 +159,15 @@ type startFileOpRequest struct {
 	Overwrite bool `json:"overwrite"`
 }
 
+func hasRunningUploadOp(ops []fileedit.OpState, path string) bool {
+	for _, op := range ops {
+		if op.Op == fileedit.OpUpload && op.State == fileedit.OpRunning && op.Path == path {
+			return true
+		}
+	}
+	return false
+}
+
 // Claim the session before checking running Jobs or rotating its fetch token.
 func (a *API) handleCommitFileUpload(w http.ResponseWriter, r *http.Request) {
 	name, ok := a.authorizeFileOp(w, r)
@@ -199,11 +208,9 @@ func (a *API) handleCommitFileUpload(w http.ResponseWriter, r *http.Request) {
 		writeFileEditError(w, r, err)
 		return
 	}
-	for _, op := range ops {
-		if op.Op == fileedit.OpUpload && op.State == fileedit.OpRunning && op.Path == s.Path {
-			writeFileSessionError(w, r, fileedit.ErrUploadBusy)
-			return
-		}
+	if hasRunningUploadOp(ops, s.Path) {
+		writeFileSessionError(w, r, fileedit.ErrUploadBusy)
+		return
 	}
 	staged, err := a.FileStage.Seal(user, name, id)
 	if err != nil {

@@ -17,6 +17,38 @@ type StartupStatus struct {
 	LogsAvailable bool   `json:"logsAvailable"`
 }
 
+func latestActivePod(pods []corev1.Pod) *corev1.Pod {
+	var latest *corev1.Pod
+	for i := range pods {
+		if pods[i].DeletionTimestamp == nil && (latest == nil || pods[i].CreationTimestamp.After(latest.CreationTimestamp.Time)) {
+			latest = &pods[i]
+		}
+	}
+	return latest
+}
+
+func applyContainerStartupStatus(s *StartupStatus, c corev1.ContainerStatus) {
+	if c.State.Waiting != nil {
+		switch c.State.Waiting.Reason {
+		case "CrashLoopBackOff", "ImagePullBackOff", "ErrImagePull", "CreateContainerConfigError", "RunContainerError":
+			s.Stage, s.Reason, s.Message = "failed", c.State.Waiting.Reason, c.State.Waiting.Message
+		default:
+			if s.Stage != "failed" {
+				s.Reason, s.Message = c.State.Waiting.Reason, c.State.Waiting.Message
+			}
+		}
+	}
+	if c.State.Terminated != nil && (c.State.Terminated.ExitCode != 0 || c.Name == serverLogContainer) {
+		s.Stage, s.Reason, s.Message = "failed", c.State.Terminated.Reason, c.State.Terminated.Message
+		if s.Message == "" {
+			s.Message = fmt.Sprintf("Container %s exited with code %d", c.Name, c.State.Terminated.ExitCode)
+		}
+	}
+	if c.Name == serverLogContainer && c.State.Running != nil && s.Stage != "failed" {
+		s.Stage = "booting"
+	}
+}
+
 func startupStatus(ms *v1alpha1.MinecraftServer, pods []corev1.Pod) *StartupStatus {
 	s := &StartupStatus{Stage: "creating"}
 	if ms.Status.Phase == v1alpha1.PhaseFailed {
@@ -28,12 +60,7 @@ func startupStatus(ms *v1alpha1.MinecraftServer, pods []corev1.Pod) *StartupStat
 	if c := meta.FindStatusCondition(ms.Status.Conditions, v1alpha1.ConditionReady); c != nil {
 		s.Reason, s.Message = c.Reason, c.Message
 	}
-	var p *corev1.Pod
-	for i := range pods {
-		if pods[i].DeletionTimestamp == nil && (p == nil || pods[i].CreationTimestamp.After(p.CreationTimestamp.Time)) {
-			p = &pods[i]
-		}
-	}
+	p := latestActivePod(pods)
 	if p == nil {
 		if ms.Status.Phase == v1alpha1.PhaseRunning {
 			s.Stage, s.Reason, s.Message = "failed", "GamePodMissing", "game Pod is missing; recorded Running status is no longer confirmed"
@@ -56,27 +83,7 @@ func startupStatus(ms *v1alpha1.MinecraftServer, pods []corev1.Pod) *StartupStat
 	}
 	s.LogsAvailable = p.Status.Phase == corev1.PodRunning
 	for _, c := range slices.Concat(p.Status.InitContainerStatuses, p.Status.ContainerStatuses) {
-		if c.State.Waiting != nil {
-			switch c.State.Waiting.Reason {
-			case "CrashLoopBackOff", "ImagePullBackOff", "ErrImagePull", "CreateContainerConfigError", "RunContainerError":
-				s.Stage, s.Reason, s.Message = "failed", c.State.Waiting.Reason, c.State.Waiting.Message
-			default:
-				if s.Stage != "failed" {
-					s.Reason, s.Message = c.State.Waiting.Reason, c.State.Waiting.Message
-				}
-			}
-		}
-		if c.State.Terminated != nil && (c.State.Terminated.ExitCode != 0 || c.Name == serverLogContainer) {
-			s.Stage, s.Reason, s.Message = "failed", c.State.Terminated.Reason, c.State.Terminated.Message
-			if s.Message == "" {
-				s.Message = fmt.Sprintf("Container %s exited with code %d", c.Name, c.State.Terminated.ExitCode)
-			}
-		}
-		if c.Name == serverLogContainer && c.State.Running != nil {
-			if s.Stage != "failed" {
-				s.Stage = "booting"
-			}
-		}
+		applyContainerStartupStatus(s, c)
 	}
 	return s
 }

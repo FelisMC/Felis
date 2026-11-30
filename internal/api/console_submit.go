@@ -60,6 +60,47 @@ func consoleAcceptsInput(ms *v1alpha1.MinecraftServer) bool {
 		(ms.Status.Phase == v1alpha1.PhaseStarting || ms.Status.Phase == v1alpha1.PhaseRunning)
 }
 
+func (k *K8sConsole) recheckConsoleServer(ctx context.Context, name string, ms *v1alpha1.MinecraftServer) error {
+	current, err := k.consoleServer(ctx, name)
+	if err != nil {
+		return err
+	}
+	if current.UID != ms.UID || !consoleAcceptsInput(current) {
+		return ErrConsoleNotRunning
+	}
+	return nil
+}
+
+// submitViaRCON returns handled=false only when RCON failed before sending so the caller may fall back to stdin.
+func (k *K8sConsole) submitViaRCON(ctx context.Context, name string, ms *v1alpha1.MinecraftServer, command string) (ConsoleCommandResult, bool, error) {
+	var (
+		output   string
+		checkErr error
+		sent     bool
+	)
+	rconErr := k.withRCON(ctx, ms, func(conn consoleRCON) error {
+		if checkErr = k.recheckConsoleServer(ctx, name, ms); checkErr != nil {
+			return checkErr
+		}
+		sent = true
+		var err error
+		output, err = conn.ExecuteContext(ctx, command)
+		return err
+	})
+	switch {
+	case sent && rconErr != nil:
+		return ConsoleCommandResult{}, true, ErrConsoleOutcomeUnknown
+	case sent:
+		return ConsoleCommandResult{Name: name, Output: output, Transport: "rcon"}, true, nil
+	case checkErr != nil:
+		return ConsoleCommandResult{}, true, checkErr
+	case ctx.Err() != nil:
+		return ConsoleCommandResult{}, true, ErrConsoleUnavailable
+	default:
+		return ConsoleCommandResult{}, false, nil
+	}
+}
+
 // SubmitCommand switches transport only while the first one has delivered nothing, so nothing runs twice.
 func (k *K8sConsole) SubmitCommand(ctx context.Context, name, command string, preferStdin bool) (ConsoleCommandResult, error) {
 	command, err := normalizeConsoleCommand(command)
@@ -72,6 +113,7 @@ func (k *K8sConsole) SubmitCommand(ctx context.Context, name, command string, pr
 	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
+
 	release, err := k.acquireSubmit(ctx, name)
 	if err != nil {
 		return ConsoleCommandResult{}, err
@@ -87,6 +129,7 @@ func (k *K8sConsole) SubmitCommand(ctx context.Context, name, command string, pr
 	if !consoleAcceptsInput(ms) {
 		return ConsoleCommandResult{}, ErrConsoleNotRunning
 	}
+
 	if preferStdin {
 		err := k.submitStdin(ctx, name, command)
 		if err == nil {
@@ -96,40 +139,11 @@ func (k *K8sConsole) SubmitCommand(ctx context.Context, name, command string, pr
 			return ConsoleCommandResult{}, err
 		}
 	}
-	// The handshake can take seconds, so recheck the server before sending input.
-	recheck := func() error {
-		current, err := k.consoleServer(ctx, name)
-		if err != nil {
-			return err
-		}
-		if current.UID != ms.UID || !consoleAcceptsInput(current) {
-			return ErrConsoleNotRunning
-		}
-		return nil
+
+	if res, handled, err := k.submitViaRCON(ctx, name, ms, command); handled {
+		return res, err
 	}
-	var output string
-	var checkErr error
-	sent := false
-	rconErr := k.withRCON(ctx, ms, func(conn consoleRCON) error {
-		if checkErr = recheck(); checkErr != nil {
-			return checkErr
-		}
-		sent = true
-		var err error
-		output, err = conn.ExecuteContext(ctx, command)
-		return err
-	})
-	switch {
-	case sent && rconErr != nil:
-		return ConsoleCommandResult{}, ErrConsoleOutcomeUnknown
-	case sent:
-		return ConsoleCommandResult{Name: name, Output: output, Transport: "rcon"}, nil
-	case checkErr != nil:
-		return ConsoleCommandResult{}, checkErr
-	case ctx.Err() != nil:
-		return ConsoleCommandResult{}, ErrConsoleUnavailable
-	}
-	if err := recheck(); err != nil {
+	if err := k.recheckConsoleServer(ctx, name, ms); err != nil {
 		return ConsoleCommandResult{}, err
 	}
 	if preferStdin {
@@ -152,6 +166,38 @@ func (s *consoleStdin) Read(p []byte) (int, error) {
 	return n, err
 }
 
+func findWritableGamePod(pods []corev1.Pod, name string) string {
+	want := name + "-0"
+	for _, pod := range pods {
+		if pod.Name != want || pod.DeletionTimestamp != nil ||
+			pod.Labels[v1alpha1.LabelServer] != name || pod.Labels[v1alpha1.LabelComponent] != gamePodComponent {
+			continue
+		}
+		if gameContainerRunning(pod.Status.ContainerStatuses) && gameContainerStdinWritable(pod.Spec.Containers) {
+			return pod.Name
+		}
+	}
+	return ""
+}
+
+func gameContainerRunning(statuses []corev1.ContainerStatus) bool {
+	for _, status := range statuses {
+		if status.Name == serverLogContainer && status.State.Running != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func gameContainerStdinWritable(containers []corev1.Container) bool {
+	for _, container := range containers {
+		if container.Name == serverLogContainer && container.Stdin && !container.StdinOnce && !container.TTY {
+			return true
+		}
+	}
+	return false
+}
+
 func (k *K8sConsole) submitStdin(ctx context.Context, name, command string) error {
 	pods, err := k.clientset.CoreV1().Pods(k.namespace).List(ctx, metav1.ListOptions{
 		FieldSelector: "metadata.name=" + name + "-0",
@@ -160,28 +206,7 @@ func (k *K8sConsole) submitStdin(ctx context.Context, name, command string) erro
 	if err != nil {
 		return ErrConsoleUnavailable
 	}
-	podName := ""
-	for _, pod := range pods.Items {
-		if pod.Name != name+"-0" || pod.DeletionTimestamp != nil ||
-			pod.Labels[v1alpha1.LabelServer] != name || pod.Labels[v1alpha1.LabelComponent] != gamePodComponent {
-			continue
-		}
-		running, writable := false, false
-		for _, status := range pod.Status.ContainerStatuses {
-			if status.Name == serverLogContainer && status.State.Running != nil {
-				running = true
-			}
-		}
-		for _, container := range pod.Spec.Containers {
-			if container.Name == serverLogContainer && container.Stdin && !container.StdinOnce && !container.TTY {
-				writable = true
-			}
-		}
-		if running && writable {
-			podName = pod.Name
-			break
-		}
-	}
+	podName := findWritableGamePod(pods.Items, name)
 	if podName == "" || ctx.Err() != nil {
 		return ErrConsoleUnavailable
 	}

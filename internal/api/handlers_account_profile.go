@@ -99,32 +99,24 @@ func (a *API) handleLinkProfile(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"linked": true, "mc_uuid": profile.MCUUID, "auth_source": profile.AuthSource})
 }
 
-func (a *API) lookupProfile(ctx context.Context, source, input string) (*linkedProfile, error) {
-	input = strings.TrimSpace(input)
-	id, idErr := uuid.Parse(input)
-	if idErr != nil && !mcUsernameRe.MatchString(input) {
-		return nil, newError(http.StatusBadRequest, "bad_request", "provide a Minecraft role name or UUID")
-	}
-	var src AuthSource
-	found := false
-	sources, err := a.currentAuthSources(ctx)
-	if err != nil {
-		return nil, err
-	}
+func findAuthSourceByTag(sources []AuthSource, tag string) (AuthSource, bool) {
 	for _, candidate := range sources {
-		if candidate.Tag == source {
-			src, found = candidate, true
-			break
+		if candidate.Tag == tag {
+			return candidate, true
 		}
 	}
-	if !found {
-		return nil, newError(http.StatusBadRequest, "auth_source_unknown", "select a configured authentication source")
-	}
-	var target, method string
-	var body io.Reader
+	return AuthSource{}, false
+}
+
+func buildProfileLookupRequest(ctx context.Context, src AuthSource, input string, id uuid.UUID, isUUID bool) (*http.Request, error) {
+	var (
+		method string
+		target string
+		body   io.Reader
+	)
 	if src.Identity {
 		method = http.MethodGet
-		if idErr == nil {
+		if isUUID {
 			target = strings.TrimSuffix(src.URL, "/hasJoined") + "/profile/" + strings.ReplaceAll(id.String(), "-", "")
 		} else {
 			target = mojangProfileAPI + url.PathEscape(input)
@@ -134,7 +126,7 @@ func (a *API) lookupProfile(ctx context.Context, source, input string) (*linkedP
 		if base == "" {
 			return nil, newError(http.StatusBadRequest, "auth_source_lookup_unsupported", "this source needs api_url for role lookup; game-code linking is still available")
 		}
-		if idErr == nil {
+		if isUUID {
 			method, target = http.MethodGet, base+"/sessionserver/session/minecraft/profile/"+strings.ReplaceAll(id.String(), "-", "")
 		} else {
 			method, target = http.MethodPost, base+"/api/profiles/minecraft"
@@ -149,6 +141,49 @@ func (a *API) lookupProfile(ctx context.Context, source, input string) (*linkedP
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	return req, nil
+}
+
+func decodeProfileLookupResponse(method, input string, body io.Reader) (sessionProfile, error) {
+	decoder := json.NewDecoder(io.LimitReader(body, 1<<16))
+	if method != http.MethodPost {
+		var profile sessionProfile
+		if err := decoder.Decode(&profile); err != nil {
+			return sessionProfile{}, newError(http.StatusBadGateway, "auth_source_unavailable", "invalid profile response")
+		}
+		return profile, nil
+	}
+	var profiles []sessionProfile
+	if err := decoder.Decode(&profiles); err != nil {
+		return sessionProfile{}, newError(http.StatusBadGateway, "auth_source_unavailable", "invalid profile response")
+	}
+	for _, candidate := range profiles {
+		if strings.EqualFold(candidate.Name, input) {
+			return candidate, nil
+		}
+	}
+	return sessionProfile{}, newError(http.StatusNotFound, "minecraft_profile_not_found", "no role matched in the selected source")
+}
+
+func (a *API) lookupProfile(ctx context.Context, source, input string) (*linkedProfile, error) {
+	input = strings.TrimSpace(input)
+	id, idErr := uuid.Parse(input)
+	isUUID := idErr == nil
+	if !isUUID && !mcUsernameRe.MatchString(input) {
+		return nil, newError(http.StatusBadRequest, "bad_request", "provide a Minecraft role name or UUID")
+	}
+	sources, err := a.currentAuthSources(ctx)
+	if err != nil {
+		return nil, err
+	}
+	src, found := findAuthSourceByTag(sources, source)
+	if !found {
+		return nil, newError(http.StatusBadRequest, "auth_source_unknown", "select a configured authentication source")
+	}
+	req, err := buildProfileLookupRequest(ctx, src, input, id, isUUID)
+	if err != nil {
+		return nil, err
+	}
 	resp, err := authHTTPClient.Do(req)
 	if err != nil {
 		return nil, newError(http.StatusServiceUnavailable, "auth_source_unavailable", "the selected authentication source is unavailable")
@@ -160,28 +195,13 @@ func (a *API) lookupProfile(ctx context.Context, source, input string) (*linkedP
 	if resp.StatusCode != http.StatusOK {
 		return nil, newError(http.StatusServiceUnavailable, "auth_source_unavailable", "the selected authentication source returned HTTP %d", resp.StatusCode)
 	}
-	decoder := json.NewDecoder(io.LimitReader(resp.Body, 1<<16))
-	var profile sessionProfile
-	if method == http.MethodPost {
-		var profiles []sessionProfile
-		if err := decoder.Decode(&profiles); err != nil {
-			return nil, newError(http.StatusBadGateway, "auth_source_unavailable", "invalid profile response")
-		}
-		for _, candidate := range profiles {
-			if strings.EqualFold(candidate.Name, input) {
-				profile = candidate
-				break
-			}
-		}
-		if profile.ID == "" {
-			return nil, newError(http.StatusNotFound, "minecraft_profile_not_found", "no role matched in the selected source")
-		}
-	} else if err := decoder.Decode(&profile); err != nil {
-		return nil, newError(http.StatusBadGateway, "auth_source_unavailable", "invalid profile response")
+	profile, err := decodeProfileLookupResponse(req.Method, input, resp.Body)
+	if err != nil {
+		return nil, err
 	}
 	profileID, err := uuid.Parse(profile.ID)
 	if err != nil || !mcUsernameRe.MatchString(profile.Name) ||
-		(idErr == nil && profileID != id) || (idErr != nil && !strings.EqualFold(profile.Name, input)) {
+		(isUUID && profileID != id) || (!isUUID && !strings.EqualFold(profile.Name, input)) {
 		return nil, newError(http.StatusBadGateway, "auth_source_unavailable", "the source returned a mismatched or invalid role")
 	}
 	canonical, err := canonicalProfileUUID(src, profile.ID)

@@ -198,6 +198,40 @@ func parseSteps(in []ScheduleStep) ([]ScheduleStep, error) {
 	return out, nil
 }
 
+func validateScheduleTiming(in *scheduleInput, probe Schedule, enabled bool, now time.Time) (minuteOfDay, weekdays int, err error) {
+	minuteOfDay, weekdays = in.MinuteOfDay, in.Weekdays
+	if in.RunOnceAt != nil {
+		switch {
+		case in.EveryMinutes != 0:
+			return 0, 0, badSchedule("a one-time schedule does not repeat")
+		case in.MaxRuns != 0:
+			return 0, 0, badSchedule("a one-time schedule runs once; leave max_runs at 0")
+		case enabled && !in.RunOnceAt.After(now):
+			return 0, 0, badSchedule("run_once_at must be in the future")
+		}
+		minuteOfDay, weekdays = 0, 0x7f
+	}
+	switch {
+	case in.EveryMinutes == 0:
+		if minuteOfDay < 0 || minuteOfDay > 24*60-1 {
+			return 0, 0, badSchedule("minute_of_day must be between 0 and 1439")
+		}
+	case !slices.Contains(scheduleEveryMinutes, in.EveryMinutes):
+		return 0, 0, badSchedule("every_minutes must be 0 or one of 1, 5, 10, 15, 30, 60, 120, 180, 240, 360, 480, 720")
+	case in.EveryMinutes < minPowerEveryMinutes && probe.powers():
+		return 0, 0, badSchedule("a schedule that starts, stops or backs up repeats at most every %d minutes", minPowerEveryMinutes)
+	case minuteOfDay != 0:
+		return 0, 0, badSchedule("a repeating schedule has no minute_of_day")
+	}
+	if weekdays < 1 || weekdays > 0x7f {
+		return 0, 0, badSchedule("weekdays must name at least one day (bits 0 to 6, Sunday first)")
+	}
+	if in.MaxRuns < 0 || in.MaxRuns > maxScheduleRuns {
+		return 0, 0, badSchedule("max_runs must be between 0 and %d", maxScheduleRuns)
+	}
+	return minuteOfDay, weekdays, nil
+}
+
 func (in *scheduleInput) apply(s *Schedule, now time.Time) error {
 	label := strings.TrimSpace(in.Label)
 	if utf8.RuneCountInString(label) > maxScheduleLabel {
@@ -213,37 +247,10 @@ func (in *scheduleInput) apply(s *Schedule, now time.Time) error {
 	probe := Schedule{Steps: steps}
 	enabled := in.Enabled == nil || *in.Enabled
 
-	minuteOfDay, weekdays := in.MinuteOfDay, in.Weekdays
-	if in.RunOnceAt != nil {
-		switch {
-		case in.EveryMinutes != 0:
-			return badSchedule("a one-time schedule does not repeat")
-		case in.MaxRuns != 0:
-			return badSchedule("a one-time schedule runs once; leave max_runs at 0")
-		case enabled && !in.RunOnceAt.After(now):
-			return badSchedule("run_once_at must be in the future")
-		}
-		minuteOfDay, weekdays = 0, 0x7f
+	minuteOfDay, weekdays, err := validateScheduleTiming(in, probe, enabled, now)
+	if err != nil {
+		return err
 	}
-	switch {
-	case in.EveryMinutes == 0:
-		if minuteOfDay < 0 || minuteOfDay > 24*60-1 {
-			return badSchedule("minute_of_day must be between 0 and 1439")
-		}
-	case !slices.Contains(scheduleEveryMinutes, in.EveryMinutes):
-		return badSchedule("every_minutes must be 0 or one of 1, 5, 10, 15, 30, 60, 120, 180, 240, 360, 480, 720")
-	case in.EveryMinutes < minPowerEveryMinutes && probe.powers():
-		return badSchedule("a schedule that starts, stops or backs up repeats at most every %d minutes", minPowerEveryMinutes)
-	case minuteOfDay != 0:
-		return badSchedule("a repeating schedule has no minute_of_day")
-	}
-	if weekdays < 1 || weekdays > 0x7f {
-		return badSchedule("weekdays must name at least one day (bits 0 to 6, Sunday first)")
-	}
-	if in.MaxRuns < 0 || in.MaxRuns > maxScheduleRuns {
-		return badSchedule("max_runs must be between 0 and %d", maxScheduleRuns)
-	}
-
 	tz := strings.TrimSpace(in.Timezone)
 	if tz == "" || tz == "Local" {
 		return badSchedule("timezone must be an IANA zone name such as Asia/Shanghai")
@@ -251,7 +258,6 @@ func (in *scheduleInput) apply(s *Schedule, now time.Time) error {
 	if _, err := time.LoadLocation(tz); err != nil {
 		return badSchedule("unknown timezone %q", tz)
 	}
-
 	if !slices.Contains(scheduleWarnMinutes, in.WarnMinutes) {
 		return badSchedule("warn_minutes must be one of 0, 1, 5, 10, 15, 30")
 	}

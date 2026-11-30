@@ -106,6 +106,39 @@ func (p *PGRepo) IssueMigrationCode(ctx context.Context, sourceUserID, targetUse
 	return nil
 }
 
+func ownerResourceUsageTx(ctx context.Context, tx *sql.Tx, ownerID string) (int64, ResourceSpec, error) {
+	var count, cpu, mem, stor int64
+	err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*), COALESCE(SUM(cached_cpu_milli), 0), COALESCE(SUM(cached_memory_mb), 0), COALESCE(SUM(cached_storage_mb), 0)
+		 FROM servers WHERE owner_id = $1 AND deleted_at IS NULL`,
+		ownerID).Scan(&count, &cpu, &mem, &stor)
+	return count, ResourceSpec{CPUMilli: int(cpu), MemoryMB: int(mem), StorageMB: int(stor)}, err
+}
+
+func transferOwnedServersTx(ctx context.Context, tx *sql.Tx, sourceUserID, targetUserID string, now time.Time) ([]string, error) {
+	rows, err := tx.QueryContext(ctx,
+		`UPDATE servers SET owner_id = $2, claimed_at = $3
+		 WHERE owner_id = $1 AND deleted_at IS NULL
+		 RETURNING name`,
+		sourceUserID, targetUserID, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var moved []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		moved = append(moved, name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return moved, nil
+}
+
 func (p *PGRepo) RedeemMigration(ctx context.Context, targetUserID, codeHash string, now time.Time) (string, []string, error) {
 	tx, err := p.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -139,11 +172,8 @@ func (p *PGRepo) RedeemMigration(ctx context.Context, targetUserID, codeHash str
 	}
 
 	// Quota failure rolls back without consuming the code; an empty source may retire even when the target is already over quota.
-	var n, cpu, mem, stor int64
-	if err := tx.QueryRowContext(ctx,
-		`SELECT COUNT(*), COALESCE(SUM(cached_cpu_milli), 0), COALESCE(SUM(cached_memory_mb), 0), COALESCE(SUM(cached_storage_mb), 0)
-		 FROM servers WHERE owner_id = $1 AND deleted_at IS NULL`,
-		sourceUserID).Scan(&n, &cpu, &mem, &stor); err != nil {
+	n, srcUsage, err := ownerResourceUsageTx(ctx, tx, sourceUserID)
+	if err != nil {
 		return "", nil, err
 	}
 	if n > 0 {
@@ -151,49 +181,25 @@ func (p *PGRepo) RedeemMigration(ctx context.Context, targetUserID, codeHash str
 		if err != nil {
 			return "", nil, err
 		}
-		maxServers, maxCPU, maxMem, maxStor := caps.MaxServers, caps.MaxCPU, caps.MaxMem, caps.MaxStor
-		var count, cpuSum, memSum, storSum int64
-		if err := tx.QueryRowContext(ctx,
-			`SELECT COUNT(*), COALESCE(SUM(cached_cpu_milli), 0), COALESCE(SUM(cached_memory_mb), 0), COALESCE(SUM(cached_storage_mb), 0)
-			 FROM servers WHERE owner_id = $1 AND deleted_at IS NULL`,
-			targetUserID).Scan(&count, &cpuSum, &memSum, &storSum); err != nil {
+		count, targetUsage, err := ownerResourceUsageTx(ctx, tx, targetUserID)
+		if err != nil {
 			return "", nil, err
 		}
-		if !quotaAllows(maxServers, maxCPU, maxMem, maxStor, count, cpuSum, memSum, storSum,
-			n, ResourceSpec{CPUMilli: int(cpu), MemoryMB: int(mem), StorageMB: int(stor)}) {
+		if !quotaAllows(caps.MaxServers, caps.MaxCPU, caps.MaxMem, caps.MaxStor,
+			count, int64(targetUsage.CPUMilli), int64(targetUsage.MemoryMB), int64(targetUsage.StorageMB), n, srcUsage) {
 			return "", nil, ErrQuotaExceeded
 		}
 	}
 
-	rows, err := tx.QueryContext(ctx,
-		`UPDATE servers SET owner_id = $2, claimed_at = $3
-		 WHERE owner_id = $1 AND deleted_at IS NULL
-		 RETURNING name`,
-		sourceUserID, targetUserID, now)
+	moved, err := transferOwnedServersTx(ctx, tx, sourceUserID, targetUserID, now)
 	if err != nil {
 		return "", nil, err
 	}
-	var moved []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			rows.Close()
-			return "", nil, err
-		}
-		moved = append(moved, name)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return "", nil, err
-	}
-	rows.Close()
-
 	for _, name := range moved {
 		if err := disableServerSchedulesTx(ctx, tx, name); err != nil {
 			return "", nil, err
 		}
 	}
-
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE sessions SET revoked_at = $2 WHERE user_id = $1 AND revoked_at IS NULL`,
 		sourceUserID, now); err != nil {
@@ -204,13 +210,11 @@ func (p *PGRepo) RedeemMigration(ctx context.Context, targetUserID, codeHash str
 		sourceUserID, now); err != nil {
 		return "", nil, err
 	}
-
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE account_migrations SET state = 'redeemed', redeemed_at = $2 WHERE id = $1`,
 		migID, now); err != nil {
 		return "", nil, err
 	}
-
 	if err := tx.Commit(); err != nil {
 		return "", nil, err
 	}

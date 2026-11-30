@@ -166,6 +166,28 @@ func (a *API) handleListAPITokens(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func validateCreateAPIToken(rawName string, expiresAt *time.Time, admin bool, now time.Time) (string, error) {
+	name := strings.TrimSpace(rawName)
+	maxLife := apiTokenMaxLife
+	if admin {
+		maxLife = adminTokenMaxLife
+	}
+	switch {
+	case name == "" || utf8.RuneCountInString(name) > maxAPITokenName:
+		return "", newError(http.StatusBadRequest, "bad_api_token", "name must be 1 to %d characters", maxAPITokenName)
+	case strings.IndexFunc(name, func(c rune) bool { return c < 0x20 || c == 0x7f }) >= 0:
+		return "", newError(http.StatusBadRequest, "bad_api_token", "name must be a single line")
+	case admin && expiresAt == nil:
+		return "", newError(http.StatusBadRequest, "bad_api_token", "an admin key needs an expiry date")
+	case expiresAt != nil && !expiresAt.After(now):
+		return "", newError(http.StatusBadRequest, "bad_api_token", "expires_at must be in the future")
+	case expiresAt != nil && expiresAt.Sub(now) > maxLife:
+		return "", newError(http.StatusBadRequest, "bad_api_token", "a key lasts at most %d days", int(maxLife/(24*time.Hour)))
+	default:
+		return name, nil
+	}
+}
+
 func (a *API) handleCreateAPIToken(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
 	if !requireSessionCaller(w, r, p) {
@@ -194,26 +216,9 @@ func (a *API) handleCreateAPIToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := a.now()
-	name := strings.TrimSpace(body.Name)
-	maxLife := apiTokenMaxLife
-	if body.Admin {
-		maxLife = adminTokenMaxLife
-	}
-	switch {
-	case name == "" || utf8.RuneCountInString(name) > maxAPITokenName:
-		writeError(w, r, newError(http.StatusBadRequest, "bad_api_token", "name must be 1 to %d characters", maxAPITokenName))
-		return
-	case strings.IndexFunc(name, func(c rune) bool { return c < 0x20 || c == 0x7f }) >= 0:
-		writeError(w, r, newError(http.StatusBadRequest, "bad_api_token", "name must be a single line"))
-		return
-	case body.Admin && body.ExpiresAt == nil:
-		writeError(w, r, newError(http.StatusBadRequest, "bad_api_token", "an admin key needs an expiry date"))
-		return
-	case body.ExpiresAt != nil && !body.ExpiresAt.After(now):
-		writeError(w, r, newError(http.StatusBadRequest, "bad_api_token", "expires_at must be in the future"))
-		return
-	case body.ExpiresAt != nil && body.ExpiresAt.Sub(now) > maxLife:
-		writeError(w, r, newError(http.StatusBadRequest, "bad_api_token", "a key lasts at most %d days", int(maxLife/(24*time.Hour))))
+	name, err := validateCreateAPIToken(body.Name, body.ExpiresAt, body.Admin, now)
+	if err != nil {
+		writeError(w, r, err)
 		return
 	}
 	if body.Admin {

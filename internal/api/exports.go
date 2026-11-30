@@ -450,6 +450,46 @@ func (a *API) handleExportWorld(w http.ResponseWriter, r *http.Request) {
 
 const archiveContentType = "application/gzip"
 
+type fileDownloadTarget struct {
+	path  string
+	dir   bool
+	paths []string
+	base  string
+}
+
+func parseFileDownloadTarget(w http.ResponseWriter, r *http.Request, serverName string) (fileDownloadTarget, bool) {
+	path := r.URL.Query().Get("path")
+	dir := r.URL.Query().Get("dir") == "true"
+	if r.ContentLength != 0 {
+		var body struct {
+			Paths []string `json:"paths"`
+		}
+		if err := decodeJSON(w, r, &body); err != nil {
+			writeError(w, r, err)
+			return fileDownloadTarget{}, false
+		}
+		if path != "" || r.URL.Query().Has("dir") {
+			writeError(w, r, newError(http.StatusBadRequest, "bad_request", "selected paths cannot be combined with path or dir"))
+			return fileDownloadTarget{}, false
+		}
+		if err := selectedFilePaths(body.Paths); err != nil {
+			writeError(w, r, err)
+			return fileDownloadTarget{}, false
+		}
+		return fileDownloadTarget{dir: true, paths: body.Paths, base: serverName + "-files"}, true
+	}
+	if _, ok := requirePath(w, r); !ok {
+		return fileDownloadTarget{}, false
+	}
+	base := pathpkg.Base(pathpkg.Clean("/" + path))
+	if base == "/" {
+		writeError(w, r, newError(http.StatusBadRequest, "bad_path",
+			"the whole world is not a file download; export the world from the backups page instead"))
+		return fileDownloadTarget{}, false
+	}
+	return fileDownloadTarget{path: path, dir: dir, base: base}, true
+}
+
 // handleDownloadFile delegates containment to the Job's os.Root and holds the world volume for the download.
 func (a *API) handleDownloadFile(w http.ResponseWriter, r *http.Request) {
 	name, ok := a.authorizeFileOp(w, r)
@@ -461,45 +501,18 @@ func (a *API) handleDownloadFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, errForbidden)
 		return
 	}
-	path := r.URL.Query().Get("path")
-	dir := r.URL.Query().Get("dir") == "true"
-	var paths []string
-	base := pathpkg.Base(pathpkg.Clean("/" + path))
-	if r.ContentLength != 0 {
-		var body struct {
-			Paths []string `json:"paths"`
-		}
-		if err := decodeJSON(w, r, &body); err != nil {
-			writeError(w, r, err)
-			return
-		}
-		if path != "" || r.URL.Query().Has("dir") {
-			writeError(w, r, newError(http.StatusBadRequest, "bad_request", "selected paths cannot be combined with path or dir"))
-			return
-		}
-		if err := selectedFilePaths(body.Paths); err != nil {
-			writeError(w, r, err)
-			return
-		}
-		paths, dir, base = body.Paths, true, name+"-files"
-	} else {
-		if _, ok := requirePath(w, r); !ok {
-			return
-		}
-		if base == "/" {
-			writeError(w, r, newError(http.StatusBadRequest, "bad_path",
-				"the whole world is not a file download; export the world from the backups page instead"))
-			return
-		}
+	target, ok := parseFileDownloadTarget(w, r, name)
+	if !ok {
+		return
 	}
 	if a.Exporter == nil || a.InternalBaseURL == "" {
 		writeError(w, r, errExportUnavailable())
 		return
 	}
 	e := &exportEntry{userID: p.UserID, server: name, mode: worldexport.ModeFiles, files: true,
-		filename: base, contentType: fileedit.DownloadFileType}
-	if dir {
-		e.filename, e.contentType = base+".zip", fileedit.DownloadZipType
+		filename: target.base, contentType: fileedit.DownloadFileType}
+	if target.dir {
+		e.filename, e.contentType = target.base+".zip", fileedit.DownloadZipType
 	}
 	reg := a.exportTickets()
 	token, err := reg.admit(e, a.now())
@@ -513,14 +526,14 @@ func (a *API) handleDownloadFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	if !a.startExport(w, r, e, token, worldexport.Request{Path: path, Dir: dir, Paths: paths}) {
+	if !a.startExport(w, r, e, token, worldexport.Request{Path: target.path, Dir: target.dir, Paths: target.paths}) {
 		return
 	}
-	extra := map[string]any{"dir": dir}
-	if len(paths) > 0 {
-		extra["paths"] = paths
+	extra := map[string]any{"dir": target.dir}
+	if len(target.paths) > 0 {
+		extra["paths"] = target.paths
 	}
-	a.auditFile(r, "file.download", name, path, extra)
+	a.auditFile(r, "file.download", name, target.path, extra)
 	writeJSON(w, http.StatusAccepted, exportTicketView{Ticket: e.ticket, State: exportPending, Filename: e.filename})
 }
 

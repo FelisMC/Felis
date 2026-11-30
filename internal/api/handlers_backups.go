@@ -151,6 +151,90 @@ func restoreMayRead(jobs []AsyncJob, id string) bool {
 	return false
 }
 
+func (a *API) resolveRestorableBackup(w http.ResponseWriter, r *http.Request, p *Principal, rec *ServerRecord, collabRole string, backupID string) (*BackupRecord, bool) {
+	var (
+		backup *BackupRecord
+		err    error
+	)
+	if backupID != "" {
+		backup, err = a.Repo.BackupByID(r.Context(), backupID)
+		if errors.Is(err, ErrNotFound) {
+			writeError(w, r, newError(http.StatusNotFound, "no_backup", "no matching backup exists"))
+			return nil, false
+		}
+		if err != nil {
+			writeError(w, r, err)
+			return nil, false
+		}
+		if backup.ServerName != rec.Name {
+			writeError(w, r, errForbidden)
+			return nil, false
+		}
+		// Reject known-corrupt archives before acquiring the world-volume lock.
+		if backup.Corrupt {
+			writeError(w, r, newError(http.StatusConflict, "backup_corrupt",
+				"this backup did not read back intact and cannot be restored; pick another"))
+			return nil, false
+		}
+	} else {
+		backup, err = a.Repo.LatestBackup(r.Context(), rec.Name)
+		if errors.Is(err, ErrNotFound) {
+			writeError(w, r, newError(http.StatusNotFound, "no_backup", "no restorable backup exists for this server"))
+			return nil, false
+		}
+		if err != nil {
+			writeError(w, r, err)
+			return nil, false
+		}
+	}
+	// A new claimant must not gain access to a previous owner's backup.
+	if !backupAccessible(p, rec, collabRole, backup) {
+		writeError(w, r, errForbidden)
+		return nil, false
+	}
+	return backup, true
+}
+
+func (a *API) checkRestorePreconditions(w http.ResponseWriter, r *http.Request, p *Principal, rec *ServerRecord, snapshot bool) bool {
+	// The Job can mount beside a live server on the same node; acquireWorld makes the stopped check atomic.
+	info, err := a.Cluster.GetServer(r.Context(), rec.Name)
+	if err != nil {
+		a.writeLookupError(w, r, err)
+		return false
+	}
+	if info.Ready || info.DesiredState != string(v1alpha1.DesiredStopped) {
+		writeError(w, r, newError(http.StatusConflict, "not_stopped", "stop the server before restoring a backup"))
+		return false
+	}
+	exists, err := a.Cluster.WorldVolumeExists(r.Context(), rec.Name)
+	if err != nil {
+		writeError(w, r, err)
+		return false
+	}
+	if !exists {
+		writeError(w, r, errNoWorldVolume())
+		return false
+	}
+	if a.Restorer == nil {
+		writeError(w, r, newError(http.StatusServiceUnavailable, "restore_unavailable", "restore subsystem is not configured"))
+		return false
+	}
+	if p.IsAdmin() {
+		return true
+	}
+	if err := a.backupCooldownAllowance(r.Context(), rec.Name); err != nil {
+		writeError(w, r, err)
+		return false
+	}
+	if snapshot {
+		if err := a.backupStoreAllowance(r.Context(), rec.OwnerID); err != nil {
+			writeError(w, r, err)
+			return false
+		}
+	}
+	return true
+}
+
 // handleRestoreBackup defaults to the latest backup and a safety snapshot; clients never supply storage references.
 func (a *API) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
@@ -176,76 +260,11 @@ func (a *API) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	var (
-		backup *BackupRecord
-		err    error
-	)
-	if body.BackupID != "" {
-		backup, err = a.Repo.BackupByID(r.Context(), body.BackupID)
-		if err != nil {
-			if errors.Is(err, ErrNotFound) {
-				writeError(w, r, newError(http.StatusNotFound, "no_backup",
-					"no matching backup exists"))
-				return
-			}
-			writeError(w, r, err)
-			return
-		}
-		if backup.ServerName != name {
-			writeError(w, r, errForbidden)
-			return
-		}
-		// Reject known-corrupt archives before acquiring the world-volume lock.
-		if backup.Corrupt {
-			writeError(w, r, newError(http.StatusConflict, "backup_corrupt",
-				"this backup did not read back intact and cannot be restored; pick another"))
-			return
-		}
-	} else {
-		backup, err = a.Repo.LatestBackup(r.Context(), name)
-		if err != nil {
-			if errors.Is(err, ErrNotFound) {
-				writeError(w, r, newError(http.StatusNotFound, "no_backup",
-					"no restorable backup exists for this server"))
-				return
-			}
-			writeError(w, r, err)
-			return
-		}
-	}
-
-	// A new claimant must not gain access to a previous owner's backup.
-	if !backupAccessible(p, rec, collabRole, backup) {
-		writeError(w, r, errForbidden)
+	backup, ok := a.resolveRestorableBackup(w, r, p, rec, collabRole, body.BackupID)
+	if !ok {
 		return
 	}
 	if _, ok := a.recheckAuthorizedServer(w, r, name); !ok {
-		return
-	}
-
-	// The Job can mount beside a live server on the same node; acquireWorld makes the stopped check atomic.
-	info, err := a.Cluster.GetServer(r.Context(), name)
-	if err != nil {
-		a.writeLookupError(w, r, err)
-		return
-	}
-	if info.Ready || info.DesiredState != string(v1alpha1.DesiredStopped) {
-		writeError(w, r, newError(http.StatusConflict, "not_stopped",
-			"stop the server before restoring a backup"))
-		return
-	}
-
-	if exists, err := a.Cluster.WorldVolumeExists(r.Context(), name); err != nil {
-		writeError(w, r, err)
-		return
-	} else if !exists {
-		writeError(w, r, errNoWorldVolume())
-		return
-	}
-
-	if a.Restorer == nil {
-		writeError(w, r, newError(http.StatusServiceUnavailable, "restore_unavailable",
-			"restore subsystem is not configured"))
 		return
 	}
 
@@ -253,17 +272,8 @@ func (a *API) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	if body.SafetySnapshot != nil && !*body.SafetySnapshot {
 		snapshot = false
 	}
-	if !p.IsAdmin() {
-		if err := a.backupCooldownAllowance(r.Context(), name); err != nil {
-			writeError(w, r, err)
-			return
-		}
-		if snapshot {
-			if err := a.backupStoreAllowance(r.Context(), rec.OwnerID); err != nil {
-				writeError(w, r, err)
-				return
-			}
-		}
+	if !a.checkRestorePreconditions(w, r, p, rec, snapshot) {
+		return
 	}
 
 	// Hold the world-volume lock until restoration finishes to prevent startup on a partially extracted world.
@@ -278,6 +288,7 @@ func (a *API) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 
+	var err error
 	if snapshot {
 		err = snapshotter.BackupThenRestore(r.Context(), name, cur.OwnerID, backup.ID, backup.BackupRef, backup.SHA256)
 	} else {
@@ -404,6 +415,32 @@ func (a *API) handleInternalBackup(w http.ResponseWriter, r *http.Request) {
 	a.enqueueBackup(w, r, name, rec, actor, internalSource(r))
 }
 
+func (a *API) auditBackupCreate(r *http.Request, actor, source, name string, payload []byte) {
+	e := AuditEntry{Actor: actor, Source: source, Action: "backup.create", ServerName: name, Payload: payload}
+	if p := principalFromContext(r.Context()); p != nil {
+		e.ActorUserID = p.UserID
+	}
+	a.auditEntry(r, e)
+}
+
+func (a *API) enqueueLiveBackup(w http.ResponseWriter, r *http.Request, info *ServerInfo, name string, rec *ServerRecord, actor, source string) {
+	// Use live backup only for running servers; transitional states cannot provide a consistent world.
+	if !info.Ready || info.DesiredState != string(v1alpha1.DesiredRunning) || a.Backuper == nil {
+		writeError(w, r, newError(http.StatusConflict, "not_stopped",
+			"the server is starting or stopping; back it up once it is running or stopped"))
+		return
+	}
+	if err := a.startLiveBackup(r.Context(), name, rec.OwnerID, ""); err != nil {
+		if errors.Is(err, ErrNotRunning) {
+			err = newError(http.StatusConflict, "not_stopped", "the server is starting or stopping; back it up once it is running or stopped")
+		}
+		a.writeLookupError(w, r, maintenanceError(err, "stop the server before backing up its world"))
+		return
+	}
+	a.auditBackupCreate(r, actor, source, name, []byte(`{"live":true}`))
+	writeJSON(w, http.StatusAccepted, map[string]any{"name": name, "status": "backing_up"})
+}
+
 // enqueueBackup shares volume gating and asynchronous handoff between user and internal backup routes.
 func (a *API) enqueueBackup(w http.ResponseWriter, r *http.Request, name string, rec *ServerRecord, actor, source string) {
 	info, err := a.Cluster.GetServer(r.Context(), name)
@@ -417,39 +454,21 @@ func (a *API) enqueueBackup(w http.ResponseWriter, r *http.Request, name string,
 		return
 	}
 	if !info.hibernated() && (info.Ready || info.DesiredState != string(v1alpha1.DesiredStopped)) {
-		// Use live backup only for running servers; transitional states cannot provide a consistent world.
-		if !info.Ready || info.DesiredState != string(v1alpha1.DesiredRunning) || a.Backuper == nil {
-			writeError(w, r, newError(http.StatusConflict, "not_stopped",
-				"the server is starting or stopping; back it up once it is running or stopped"))
-			return
-		}
-		if err := a.startLiveBackup(r.Context(), name, rec.OwnerID, ""); err != nil {
-			if errors.Is(err, ErrNotRunning) {
-				err = newError(http.StatusConflict, "not_stopped", "the server is starting or stopping; back it up once it is running or stopped")
-			}
-			a.writeLookupError(w, r, maintenanceError(err, "stop the server before backing up its world"))
-			return
-		}
-		e := AuditEntry{Actor: actor, Source: source, Action: "backup.create", ServerName: name, Payload: []byte(`{"live":true}`)}
-		if p := principalFromContext(r.Context()); p != nil {
-			e.ActorUserID = p.UserID
-		}
-		a.auditEntry(r, e)
-		writeJSON(w, http.StatusAccepted, map[string]any{"name": name, "status": "backing_up"})
+		a.enqueueLiveBackup(w, r, info, name, rec, actor, source)
 		return
 	}
 
-	if exists, err := a.Cluster.WorldVolumeExists(r.Context(), name); err != nil {
+	exists, err := a.Cluster.WorldVolumeExists(r.Context(), name)
+	if err != nil {
 		writeError(w, r, err)
 		return
-	} else if !exists {
+	}
+	if !exists {
 		writeError(w, r, errNoWorldVolume())
 		return
 	}
-
 	if a.Backuper == nil {
-		writeError(w, r, newError(http.StatusServiceUnavailable, "backup_unavailable",
-			"backup subsystem is not configured"))
+		writeError(w, r, newError(http.StatusServiceUnavailable, "backup_unavailable", "backup subsystem is not configured"))
 		return
 	}
 
@@ -464,16 +483,8 @@ func (a *API) enqueueBackup(w http.ResponseWriter, r *http.Request, name string,
 		a.writeLookupError(w, r, err)
 		return
 	}
-
-	e := AuditEntry{Actor: actor, Source: source, Action: "backup.create", ServerName: name}
-	if p := principalFromContext(r.Context()); p != nil {
-		e.ActorUserID = p.UserID
-	}
-	a.auditEntry(r, e)
-	writeJSON(w, http.StatusAccepted, map[string]any{
-		"name":   name,
-		"status": "backing_up",
-	})
+	a.auditBackupCreate(r, actor, source, name, nil)
+	writeJSON(w, http.StatusAccepted, map[string]any{"name": name, "status": "backing_up"})
 }
 
 // handleInternalRestore creates the PVC and restores without a safety snapshot on a rebuilt host; the server must be stopped.

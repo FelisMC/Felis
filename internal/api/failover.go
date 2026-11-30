@@ -145,6 +145,39 @@ func validNode(name string) bool {
 	return nodecontrol.Request{Action: "fence", Name: name, ConfirmMaintenance: true}.Validate() == nil
 }
 
+func buildFailoverPlanBase(nodes []distributed.Node, node string) (FailoverPlan, bool) {
+	plan := FailoverPlan{Node: node, Servers: []FailoverServer{}, Targets: []string{}}
+	found := false
+	for _, n := range nodes {
+		switch {
+		case n.Name == node:
+			found = true
+			plan.Lost, plan.Fenced, plan.LostSince = !n.Ready && n.Role == placement.RoleWorker, n.Fenced, n.LostSince
+		case n.Ready && (n.Role == placement.RoleController || (n.Role == placement.RoleWorker && n.Approved)):
+			plan.Targets = append(plan.Targets, n.Name)
+		}
+	}
+	return plan, found
+}
+
+func (a *API) latestFailoverBackup(ctx context.Context, serverName string) (*FailoverBackup, error) {
+	rec, err := a.Repo.ServerByName(ctx, serverName)
+	if errors.Is(err, ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	b, err := a.Repo.LatestBackupForOwner(ctx, serverName, rec.OwnerID)
+	if errors.Is(err, ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &FailoverBackup{ID: b.ID, CreatedAt: b.CreatedAt, SizeBytes: b.SizeBytes}, nil
+}
+
 func (a *API) handleFailoverPlan(w http.ResponseWriter, r *http.Request) {
 	if !a.distributedReady(w, r) {
 		return
@@ -159,17 +192,7 @@ func (a *API) handleFailoverPlan(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	plan := FailoverPlan{Node: node, Servers: []FailoverServer{}, Targets: []string{}}
-	found := false
-	for _, n := range nodes {
-		switch {
-		case n.Name == node:
-			found = true
-			plan.Lost, plan.Fenced, plan.LostSince = !n.Ready && n.Role == placement.RoleWorker, n.Fenced, n.LostSince
-		case n.Ready && (n.Role == placement.RoleController || (n.Role == placement.RoleWorker && n.Approved)):
-			plan.Targets = append(plan.Targets, n.Name)
-		}
-	}
+	plan, found := buildFailoverPlanBase(nodes, node)
 	if !found {
 		writeError(w, r, newError(http.StatusNotFound, "not_found", "no such node"))
 		return
@@ -180,22 +203,14 @@ func (a *API) handleFailoverPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, p := range placed {
-		s := FailoverServer{Name: p.Name, DesiredState: p.DesiredState, Operation: p.Operation}
-		rec, err := a.Repo.ServerByName(r.Context(), p.Name)
-		if err != nil && !errors.Is(err, ErrNotFound) {
+		backup, err := a.latestFailoverBackup(r.Context(), p.Name)
+		if err != nil {
 			writeError(w, r, err)
 			return
 		}
-		if err == nil {
-			switch b, err := a.Repo.LatestBackupForOwner(r.Context(), p.Name, rec.OwnerID); {
-			case err == nil:
-				s.Backup = &FailoverBackup{ID: b.ID, CreatedAt: b.CreatedAt, SizeBytes: b.SizeBytes}
-			case !errors.Is(err, ErrNotFound):
-				writeError(w, r, err)
-				return
-			}
-		}
-		plan.Servers = append(plan.Servers, s)
+		plan.Servers = append(plan.Servers, FailoverServer{
+			Name: p.Name, DesiredState: p.DesiredState, Operation: p.Operation, Backup: backup,
+		})
 	}
 	writeJSON(w, http.StatusOK, plan)
 }

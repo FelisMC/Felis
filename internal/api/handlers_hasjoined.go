@@ -57,6 +57,25 @@ type sessionProfile struct {
 	Properties []json.RawMessage `json:"properties"`
 }
 
+func normalizeHasJoinedProfile(ctx context.Context, sources []AuthSource, src AuthSource, prof *sessionProfile) (uuid.UUID, bool) {
+	// Keep Mojang UUIDs unchanged and namespace third-party UUIDs before returning them downstream.
+	canonical, err := canonicalProfileUUID(src, prof.ID)
+	if err != nil {
+		return uuid.UUID{}, false
+	}
+	if !src.Identity {
+		// Treat third-party profile names as untrusted even after upstream resolution.
+		if !mcUsernameRe.MatchString(prof.Name) {
+			return uuid.UUID{}, false
+		}
+		// Rename collisions against official accounts only while Mojang login is active.
+		if hasIdentitySource(sources) && isPremiumName(ctx, prof.Name) {
+			prof.Name = prefixedName(src.Prefix, prof.Name)
+		}
+	}
+	return canonical, true
+}
+
 // handleHasJoined accepts the tokenless sessionserver protocol; rejected sessions return 204.
 func (a *API) handleHasJoined(w http.ResponseWriter, r *http.Request) {
 	// Close requests with unexpected bodies so net/http cannot block draining a body that never arrives.
@@ -81,7 +100,6 @@ func (a *API) handleHasJoined(w http.ResponseWriter, r *http.Request) {
 	}
 	prof, src, failed := resolveHasJoinedFromSources(r.Context(), sources, username, serverID, ip)
 	if prof == nil {
-		// An unavailable source is not a rejected session; return 503 so Velocity reports an authentication outage.
 		if failed {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
@@ -90,23 +108,10 @@ func (a *API) handleHasJoined(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Keep Mojang UUIDs unchanged and namespace third-party UUIDs before returning them downstream.
-	canonical, err := canonicalProfileUUID(src, prof.ID)
-	if err != nil {
+	canonical, ok := normalizeHasJoinedProfile(r.Context(), sources, src, prof)
+	if !ok {
 		w.WriteHeader(http.StatusNoContent)
 		return
-	}
-	if !src.Identity {
-		// Treat third-party profile names as untrusted even after upstream resolution.
-		if !mcUsernameRe.MatchString(prof.Name) {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-
-		// Rename collisions against official accounts only while Mojang login is active.
-		if hasIdentitySource(sources) && isPremiumName(r.Context(), prof.Name) {
-			prof.Name = prefixedName(src.Prefix, prof.Name)
-		}
 	}
 
 	// Apply the reclaim blacklist to the canonical dashed UUID on every login, including clients without the limbo plugin.
@@ -121,8 +126,6 @@ func (a *API) handleHasJoined(w http.ResponseWriter, r *http.Request) {
 	}
 
 	a.recordRecentHasJoined(canonical.String())
-
-	// Velocity expects the canonical UUID as 32 undashed hex characters.
 	prof.ID = hex.EncodeToString(canonical[:])
 	if prof.Properties == nil {
 		prof.Properties = []json.RawMessage{} // encode an array instead of null
@@ -278,58 +281,63 @@ func (a *API) resolveHasJoined(ctx context.Context, username, serverID, ip strin
 	return resolveHasJoinedFromSources(ctx, sources, username, serverID, ip)
 }
 
+func queryHasJoinedSource(ctx context.Context, src AuthSource, username, serverID, ip string) (prof *sessionProfile, failed bool) {
+	u := src.URL + "?username=" + url.QueryEscape(username) + "&serverId=" + url.QueryEscape(serverID)
+	if ip != "" {
+		u += "&ip=" + url.QueryEscape(ip)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		log.Printf("hasJoined: source %q: %v", src.Tag, err)
+		return nil, true
+	}
+	resp, err := authHTTPClient.Do(req)
+	if err != nil {
+		log.Printf("hasJoined: source %q: %v", src.Tag, err)
+		return nil, true
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNoContent {
+		return nil, false
+	}
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		log.Printf("hasJoined: source %q answered %s with Location %q; redirects are not followed, so set its url to the final endpoint", src.Tag, resp.Status, resp.Header.Get("Location"))
+		return nil, true
+	}
+	if resp.StatusCode != http.StatusOK {
+		log.Printf("hasJoined: source %q answered %s", src.Tag, resp.Status)
+		return nil, true
+	}
+
+	var p sessionProfile
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&p); err != nil || p.ID == "" {
+		log.Printf("hasJoined: source %q answered 200 without a usable profile (err=%v)", src.Tag, err)
+		return nil, true
+	}
+	// Validate a profile before accepting its source so an unusable response cannot hide later valid sources.
+	if src.Identity {
+		if _, err := uuid.Parse(p.ID); err != nil {
+			log.Printf("hasJoined: identity source %q answered 200 with an unparseable profile id %q", src.Tag, p.ID)
+			return nil, true
+		}
+	} else if !mcUsernameRe.MatchString(p.Name) {
+		log.Printf("hasJoined: source %q answered 200 with an unusable profile name %q", src.Tag, p.Name)
+		return nil, true
+	}
+	return &p, false
+}
+
 func resolveHasJoinedFromSources(ctx context.Context, sources []AuthSource, username, serverID, ip string) (prof *sessionProfile, src AuthSource, failed bool) {
 	for _, src := range sources {
-		u := src.URL + "?username=" + url.QueryEscape(username) + "&serverId=" + url.QueryEscape(serverID)
-		if ip != "" {
-			u += "&ip=" + url.QueryEscape(ip)
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-		if err != nil {
-			log.Printf("hasJoined: source %q: %v", src.Tag, err)
+		p, srcFailed := queryHasJoinedSource(ctx, src, username, serverID, ip)
+		if srcFailed {
 			failed = true
 			continue
 		}
-		resp, err := authHTTPClient.Do(req)
-		if err != nil {
-			log.Printf("hasJoined: source %q: %v", src.Tag, err)
-			failed = true
-			continue
+		if p != nil {
+			return p, src, failed
 		}
-		if resp.StatusCode != http.StatusOK {
-			resp.Body.Close()
-			switch {
-			case resp.StatusCode == http.StatusNoContent:
-			case resp.StatusCode >= 300 && resp.StatusCode < 400:
-				log.Printf("hasJoined: source %q answered %s with Location %q; redirects are not followed, so set its url to the final endpoint", src.Tag, resp.Status, resp.Header.Get("Location"))
-				failed = true
-			default:
-				log.Printf("hasJoined: source %q answered %s", src.Tag, resp.Status)
-				failed = true
-			}
-			continue
-		}
-		var p sessionProfile
-		err = json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&p)
-		resp.Body.Close()
-		if err != nil || p.ID == "" {
-			log.Printf("hasJoined: source %q answered 200 without a usable profile (err=%v)", src.Tag, err)
-			failed = true
-			continue
-		}
-		// Validate a profile before accepting its source so an unusable response cannot hide later valid sources.
-		if src.Identity {
-			if _, perr := uuid.Parse(p.ID); perr != nil {
-				log.Printf("hasJoined: identity source %q answered 200 with an unparseable profile id %q", src.Tag, p.ID)
-				failed = true
-				continue
-			}
-		} else if !mcUsernameRe.MatchString(p.Name) {
-			log.Printf("hasJoined: source %q answered 200 with an unusable profile name %q", src.Tag, p.Name)
-			failed = true
-			continue
-		}
-		return &p, src, failed
 	}
 	return nil, AuthSource{}, failed
 }

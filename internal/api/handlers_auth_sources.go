@@ -105,6 +105,30 @@ func validateAuthSourceEntries(entries []authSourceEntry) error {
 	return config.ValidateAuthSources(sources)
 }
 
+func defaultAuthSourceEntries(defaults []AuthSource) []authSourceEntry {
+	entries := make([]authSourceEntry, 0, len(defaults))
+	for _, source := range defaults {
+		if source.Identity {
+			continue
+		}
+		entries = append(entries, authSourceEntry{
+			AuthSourceConfig: config.AuthSourceConfig{
+				Tag: source.Tag, Prefix: source.Prefix, URL: source.URL, APIURL: source.APIURL,
+			},
+			Enabled: true,
+		})
+	}
+	return entries
+}
+
+func decodeStoredAuthSources(raw []byte) (storedAuthSources, error) {
+	var stored storedAuthSources
+	if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 && trimmed[0] == '[' {
+		return stored, json.Unmarshal(raw, &stored.Sources)
+	}
+	return stored, json.Unmarshal(raw, &stored)
+}
+
 func (s *AuthSourceSettings) read(ctx context.Context) (authSourcesView, []byte, error) {
 	view := authSourcesView{
 		Mojang:  defaultMojangConfig(false),
@@ -115,24 +139,12 @@ func (s *AuthSourceSettings) read(ctx context.Context) (authSourcesView, []byte,
 	switch {
 	case errors.Is(err, ErrNotFound):
 		view.Mojang = defaultMojangConfig(s.DefaultMojangDisabled)
-		for _, source := range s.Defaults {
-			if !source.Identity {
-				view.Sources = append(view.Sources, authSourceEntry{AuthSourceConfig: config.AuthSourceConfig{
-					Tag: source.Tag, Prefix: source.Prefix, URL: source.URL, APIURL: source.APIURL,
-				}, Enabled: true})
-			}
-		}
+		view.Sources = defaultAuthSourceEntries(s.Defaults)
 		raw = nil
 	case err != nil:
 		return view, nil, err
 	default:
-		var stored storedAuthSources
-		var err error
-		if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 && trimmed[0] == '[' {
-			err = json.Unmarshal(raw, &stored.Sources)
-		} else {
-			err = json.Unmarshal(raw, &stored)
-		}
+		stored, err := decodeStoredAuthSources(raw)
 		if err != nil {
 			return view, nil, fmt.Errorf("auth sources: invalid stored configuration: %w", err)
 		}
