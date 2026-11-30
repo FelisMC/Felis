@@ -714,7 +714,7 @@ func (a *API) requireOnboarded(h http.HandlerFunc) http.HandlerFunc {
 				writeError(w, r, errAuthUnavailable)
 				return
 			}
-			if len(creds) == 0 {
+			if !hasVerifiedPasskey(creds) {
 				writeError(w, r, newError(http.StatusForbidden, "setup_required",
 					"passkey enrollment is required before this action is available"))
 				return
@@ -722,6 +722,15 @@ func (a *API) requireOnboarded(h http.HandlerFunc) http.HandlerFunc {
 		}
 		h(w, r)
 	}
+}
+
+func hasVerifiedPasskey(creds []PasskeyCredential) bool {
+	for _, c := range creds {
+		if c.UserVerified {
+			return true
+		}
+	}
+	return false
 }
 
 // setupRequired must match requireOnboarded: staff need a verified email or a passkey, players can always sign in again from the game.

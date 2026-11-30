@@ -36,7 +36,7 @@ func TestBindCodePlayerUsesThePanelWithoutAPasskey(t *testing.T) {
 func TestAdvRequireOnboardedPredicate(t *testing.T) {
 	repo := newFakeRepo()
 	api := newTestAPI(repo, newFakeCluster())
-	repo.passkeyCreds["pk-enrolled"] = PasskeyCredential{ID: "pk-enrolled", UserID: "has-pk", CredentialID: "c1"}
+	repo.passkeyCreds["pk-enrolled"] = PasskeyCredential{ID: "pk-enrolled", UserID: "has-pk", CredentialID: "c1", UserVerified: true}
 
 	const passed = http.StatusTeapot // the wrapped handler ran
 	h := api.requireOnboarded(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(passed) })

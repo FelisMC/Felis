@@ -58,7 +58,7 @@ func TestSetupNoSMTPFlow(t *testing.T) {
 	}
 
 	// 5. Enroll a passkey (the Owner's only pre-SMTP credential).
-	repo.passkeyCreds["pk1"] = PasskeyCredential{ID: "pk1", UserID: "o1", CredentialID: "cred1"}
+	repo.passkeyCreds["pk1"] = PasskeyCredential{ID: "pk1", UserID: "o1", CredentialID: "cred1", UserVerified: true}
 
 	if s := status(t); s["setup_required"] != false || s["has_passkey"] != true {
 		t.Fatalf("post-passkey status = %v, want setup_required=false has_passkey=true", s)
