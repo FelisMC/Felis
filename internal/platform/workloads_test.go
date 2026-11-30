@@ -323,6 +323,9 @@ func TestAPIService_NodePort(t *testing.T) {
 	if svc.Spec.Type != corev1.ServiceTypeNodePort {
 		t.Errorf("api Service type = %s, want NodePort", svc.Spec.Type)
 	}
+	if svc.Spec.ExternalTrafficPolicy != corev1.ServiceExternalTrafficPolicyLocal {
+		t.Errorf("api Service externalTrafficPolicy = %q, want Local", svc.Spec.ExternalTrafficPolicy)
+	}
 	if !mapSelectorMatches(svc.Spec.Selector, dep.Spec.Template.Labels) {
 		t.Errorf("api Service selector %v does not select api pod labels %v", svc.Spec.Selector, dep.Spec.Template.Labels)
 	}
