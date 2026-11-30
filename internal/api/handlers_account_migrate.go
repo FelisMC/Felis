@@ -145,6 +145,16 @@ func (a *API) requireInitiatedMigration(w http.ResponseWriter, r *http.Request, 
 	return m, true
 }
 
+// requireMigrationSession rejects API keys so migration stays bound to a browser session.
+func requireMigrationSession(w http.ResponseWriter, r *http.Request, p *Principal) bool {
+	if p == nil || p.APIKey != "" {
+		writeError(w, r, newError(http.StatusForbidden, "session_required",
+			"account migration requires a signed-in browser session"))
+		return false
+	}
+	return true
+}
+
 func (a *API) userHasPasskey(ctx context.Context, userID string) (bool, error) {
 	creds, err := a.Repo.PasskeyCredentialsForUser(ctx, userID)
 	if err != nil {
@@ -156,6 +166,9 @@ func (a *API) userHasPasskey(ctx context.Context, userID string) (bool, error) {
 // handleMigrateConfirmOTPStart refuses email when a passkey is enrolled to prevent factor downgrade.
 func (a *API) handleMigrateConfirmOTPStart(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
+	if !requireMigrationSession(w, r, p) {
+		return
+	}
 	if _, ok := a.requireInitiatedMigration(w, r, p.UserID); !ok {
 		return
 	}
@@ -180,6 +193,9 @@ func (a *API) handleMigrateConfirmOTPStart(w http.ResponseWriter, r *http.Reques
 // handleMigrateConfirmOTPVerify consumes proof without changing the verified email address.
 func (a *API) handleMigrateConfirmOTPVerify(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
+	if !requireMigrationSession(w, r, p) {
+		return
+	}
 	var req stepUpOTPVerifyRequest
 	if err := decodeJSON(w, r, &req); err != nil {
 		writeError(w, r, err)
@@ -191,6 +207,16 @@ func (a *API) handleMigrateConfirmOTPVerify(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if _, ok := a.requireInitiatedMigration(w, r, p.UserID); !ok {
+		return
+	}
+	hasPk, err := a.userHasPasskey(r.Context(), p.UserID)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if hasPk {
+		writeError(w, r, newError(http.StatusConflict, "passkey_required",
+			"this account has a passkey; confirm the migration with your passkey"))
 		return
 	}
 	if !a.verifyStepUpOTP(w, r, p, otpPurposeMigrate, "migrate_confirm", code) {
@@ -211,6 +237,9 @@ func (a *API) handleMigrateConfirmOTPVerify(w http.ResponseWriter, r *http.Reque
 
 func (a *API) handleMigrateConfirmPasskeyBegin(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
+	if !requireMigrationSession(w, r, p) {
+		return
+	}
 	if a.Passkey == nil {
 		writeError(w, r, errPasskeyUnavailable)
 		return
@@ -224,6 +253,9 @@ func (a *API) handleMigrateConfirmPasskeyBegin(w http.ResponseWriter, r *http.Re
 
 func (a *API) handleMigrateConfirmPasskeyFinish(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
+	if !requireMigrationSession(w, r, p) {
+		return
+	}
 	if a.Passkey == nil {
 		writeError(w, r, errPasskeyUnavailable)
 		return
@@ -263,6 +295,9 @@ type migrateIssueCodeRequest struct {
 // handleMigrateIssueCode binds the target and requires fresh proof from this session; only the code hash is stored.
 func (a *API) handleMigrateIssueCode(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
+	if !requireMigrationSession(w, r, p) {
+		return
+	}
 	var req migrateIssueCodeRequest
 	if err := decodeJSON(w, r, &req); err != nil {
 		writeError(w, r, err)
@@ -341,6 +376,9 @@ type migrateRedeemRequest struct {
 // handleMigrateRedeem requires the named target's session and atomically transfers servers and retires the source.
 func (a *API) handleMigrateRedeem(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
+	if !requireMigrationSession(w, r, p) {
+		return
+	}
 	var req migrateRedeemRequest
 	if err := decodeJSON(w, r, &req); err != nil {
 		writeError(w, r, err)
