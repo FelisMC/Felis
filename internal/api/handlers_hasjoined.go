@@ -251,6 +251,11 @@ func premiumTTL(taken bool) time.Duration {
 	return premiumFreeTTL
 }
 
+func drainAndClose(body io.ReadCloser) {
+	_, _ = io.Copy(io.Discard, io.LimitReader(body, 4096))
+	body.Close()
+}
+
 // lookupPremiumName treats only 404 or legacy 204 as free; outages and throttling are errors.
 func lookupPremiumName(ctx context.Context, username string) (bool, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, mojangProfileAPI+url.PathEscape(username), nil)
@@ -261,7 +266,7 @@ func lookupPremiumName(ctx context.Context, username string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	defer resp.Body.Close()
+	defer drainAndClose(resp.Body)
 	switch resp.StatusCode {
 	case http.StatusOK:
 		return true, nil
@@ -296,7 +301,7 @@ func queryHasJoinedSource(ctx context.Context, src AuthSource, username, serverI
 		log.Printf("hasJoined: source %q: %v", src.Tag, err)
 		return nil, true
 	}
-	defer resp.Body.Close()
+	defer drainAndClose(resp.Body)
 
 	if resp.StatusCode == http.StatusNoContent {
 		return nil, false

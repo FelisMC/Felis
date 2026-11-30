@@ -323,6 +323,6 @@ func (a *API) handleTestAuthSource(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusServiceUnavailable, "auth_source_unavailable", "the authentication endpoint could not be reached"))
 		return
 	}
-	resp.Body.Close()
+	drainAndClose(resp.Body)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": resp.StatusCode == http.StatusNoContent, "status": resp.StatusCode, "elapsed_ms": time.Since(started).Milliseconds()})
 }
