@@ -210,6 +210,15 @@ func (p *PGRepo) RedeemMigration(ctx context.Context, targetUserID, codeHash str
 		sourceUserID, now); err != nil {
 		return "", nil, err
 	}
+	for _, stmt := range []string{
+		`DELETE FROM webauthn_credentials WHERE user_id = $1`,
+		`DELETE FROM account_links WHERE user_id = $1`,
+		`DELETE FROM server_collaborators WHERE user_id = $1`,
+	} {
+		if _, err := tx.ExecContext(ctx, stmt, sourceUserID); err != nil {
+			return "", nil, err
+		}
+	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE users SET disabled = true, deleted_at = $2, email_verified = false WHERE id = $1 AND deleted_at IS NULL`,
 		sourceUserID, now); err != nil {
