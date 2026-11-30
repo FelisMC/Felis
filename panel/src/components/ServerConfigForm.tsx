@@ -1,10 +1,9 @@
 import { Checkbox } from "@/components/ui/checkbox";
-import { createContext, useState, useEffect, useRef, useCallback, useContext, useId, type ReactNode } from "react";
+import { useState, useEffect, useRef, useCallback, useId, type ReactNode } from "react";
 import { ChevronRight, AlertTriangle, Loader2, Plus, Trash2, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ConfirmFooter } from "@/components/ConfirmFooter";
 import { CopyAddress } from "@/components/CopyAddress";
-import { Card } from "@/components/ui/card";
 import {
   Select,
   SelectContent,
@@ -39,152 +38,34 @@ import {
   softwareRequest,
   type SoftwareChoice,
 } from "@/components/SoftwarePicker";
+import {
+  choiceOf,
+  cpuValid,
+  crashLimit,
+  DEFAULT_IDLE_STOP,
+  DEFAULT_NOTIFY,
+  IDLE_OPTIONS,
+  idleLabel,
+  MAX_CRASH_RESTARTS,
+  MAX_EXTRA_PORTS,
+  NO_TAGS,
+  NOTIFY_KEYS,
+  policyOptions,
+  softwareSummary,
+  STARTUP_KEYS,
+  STARTUP_LISTS,
+  type EditServerForm,
+  type ExtraPortDraft,
+} from "./server-config/config.utils";
+import {
+  ImageLabel,
+  InDialog,
+  SettingRow,
+  SettingsSection,
+  StartupArgumentList,
+} from "./server-config/SettingsLayout";
 
-/** cpuValid accepts what the API takes as a CPU limit: a positive number of
- *  cores ("2", "1.5") or millicores ("500m"). Empty is valid too: no limit. */
-function cpuValid(cpu: string): boolean {
-  if (cpu === "") return true;
-  const m = /^(\d+(?:\.\d+)?)(m?)$/.exec(cpu);
-  return m !== null && Number(m[1]) > 0 && (m[2] === "" || !m[1].includes("."));
-}
-
-/** Idle auto-stop presets in seconds once it is on; the server default is 600. */
-const IDLE_OPTIONS = ["300", "600", "900", "1800", "3600", "7200"];
-const DEFAULT_IDLE_STOP = "600";
-
-/** idleLabel renders an idle-stop duration the way a person says it. */
-export function idleLabel(t: (key: string, opts?: Record<string, unknown>) => string, seconds: number): string {
-  if (seconds <= 0) return t("idle_stop_never");
-  if (seconds % 3600 === 0) return t("idle_stop_hours", { count: seconds / 3600 });
-  if (seconds % 60 === 0) return t("idle_stop_minutes", { count: seconds / 60 });
-  return t("idle_stop_seconds", { count: seconds });
-}
-
-/** ImageLabel shows an image ref as the tag it was picked by, plus the short id of
- *  the build a pinned ref is locked to. */
-function ImageLabel({ imageRef, t }: { imageRef: string; t: (key: string, opts?: Record<string, unknown>) => string }) {
-  const { tag, short } = splitImageRef(imageRef);
-  return (
-    <>
-      {tag}
-      {short && (
-        <span className="ml-2 font-mono text-xs text-muted-foreground">
-          {t("edit_server_image_build", { id: short })}
-        </span>
-      )}
-    </>
-  );
-}
-
-export function policyOptions(t: (key: string) => string, teamMode = false): { value: AutostartPolicy; label: string }[] {
-  return [
-    { value: "ownerOnly", label: t(teamMode ? "create_server_policy_manual" : "create_server_policy_owner") },
-    { value: "public", label: t("create_server_policy_public") },
-    { value: "allowlist", label: t("create_server_policy_allowlist") },
-  ];
-}
-
-interface EditServerForm {
-  displayName: string;
-  tags: string[];
-  autostartPolicy: AutostartPolicy;
-  image: string;
-  memory: string;
-  storage: string;
-  cpu: string;
-  /** Idle auto-stop seconds as a Select value; "0" is Never. */
-  idleStop: string;
-  idleAction: IdleAction;
-  resume: boolean;
-  crashRestart: boolean;
-  maxCrash: string;
-  notify: ServerNotify;
-}
-
-const MAX_CRASH_RESTARTS = 20;
-
-function crashLimit(text: string): number | null {
-  const n = Number(text.trim());
-  return /^\d+$/.test(text.trim()) && n >= 1 && n <= MAX_CRASH_RESTARTS ? n : null;
-}
-
-const DEFAULT_NOTIFY: ServerNotify = { started: false, stopped: false, problems: true };
-const NO_TAGS: string[] = [];
-const NOTIFY_KEYS = ["problems", "started", "stopped"] as const;
-const STARTUP_KEYS = ["java_flags", "args", "env", "stop_commands"] as const;
-const STARTUP_LISTS = [{ key: "java_flags", max: 128 }, { key: "args", max: 128 }, { key: "stop_commands", max: 16 }] as const;
-const MAX_EXTRA_PORTS = 5;
-type ExtraPortDraft = { protocol: ServerExtraPort["protocol"]; port: string };
-
-function StartupArgumentList({ label, hint, values, max, onChange }: {
-  label: string; hint: string; values: string[]; max: number; onChange: (values: string[]) => void;
-}) {
-  const { t } = useTranslation("servers");
-  const id = useId();
-  return <fieldset className="min-w-0 space-y-2 rounded-md border border-border p-3">
-    <legend className="px-1 text-sm font-medium">{label}</legend>
-    <p id={`${id}-hint`} className="text-xs leading-relaxed text-muted-foreground">{hint}</p>
-    {values.map((value, index) => <div key={index} className="flex min-w-0 items-start gap-2">
-      <div className="min-w-0 flex-1 space-y-1">
-        <Label htmlFor={`${id}-${index}`} className="text-xs">{t("edit_startup_item", { label, number: index + 1 })}</Label>
-        <Textarea id={`${id}-${index}`} rows={2} className="min-h-16 font-mono text-base sm:text-sm" value={value}
-          aria-describedby={`${id}-hint`} spellCheck={false}
-          onChange={(event) => onChange(values.map((item, at) => at === index ? event.target.value : item))} />
-      </div>
-      <Button type="button" variant="ghost" size="icon" className="mt-5 shrink-0"
-        aria-label={t("edit_startup_remove_item", { label, number: index + 1 })} onClick={() => onChange(values.filter((_, at) => at !== index))}>
-        <Trash2 className="h-4 w-4" />
-      </Button>
-    </div>)}
-    <Button type="button" variant="outline" size="sm" disabled={values.length >= max} onClick={() => onChange([...values, ""])}>
-      <Plus className="h-4 w-4" />{t("edit_startup_add_item", { label })}
-    </Button>
-    <p className="text-xs text-muted-foreground">{t("edit_startup_count", { count: values.length, max })}</p>
-  </fieldset>;
-}
-
-// InDialog stacks every row, since a dialog has no room for the label and control side by side.
-const InDialog = createContext(false);
-
-/** SettingsSection groups related parameters under a title; inside a dialog it drops the card. */
-export function SettingsSection({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
-  const inDialog = useContext(InDialog);
-  const titleId = useId();
-  const header = (
-    <div className={cn("space-y-1", !inDialog && "border-b border-border px-5 py-4")}>
-      <h2 id={titleId} className="text-sm font-semibold">{title}</h2>
-      {description && <p className="text-xs leading-relaxed text-muted-foreground">{description}</p>}
-    </div>
-  );
-  return inDialog ? (
-    <section aria-labelledby={titleId} className="grid gap-3 border-t border-border pt-4 first:border-t-0 first:pt-0">
-      {header}
-      <div className="grid gap-4">{children}</div>
-    </section>
-  ) : (
-    <Card role="region" aria-labelledby={titleId}>
-      {header}
-      <div className="divide-y divide-border">{children}</div>
-    </Card>
-  );
-}
-
-/** SettingRow puts a parameter's name and explanation beside its control; block puts the control underneath. */
-export function SettingRow({ label, hint, htmlFor, block = false, children }: {
-  label: ReactNode; hint?: ReactNode; htmlFor?: string; block?: boolean; children: ReactNode;
-}) {
-  const inDialog = useContext(InDialog);
-  const side = !inDialog && !block;
-  return (
-    <div className={cn("grid gap-2", !inDialog && "px-5 py-4", side && "lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)] lg:items-center lg:gap-8")}>
-      <div className="min-w-0 space-y-1">
-        {htmlFor ? <Label htmlFor={htmlFor} className="text-sm font-medium">{label}</Label> : <p className="text-sm font-medium">{label}</p>}
-        {hint && <div className="text-xs leading-relaxed text-muted-foreground">{hint}</div>}
-      </div>
-      <div className="min-w-0">{children}</div>
-    </div>
-  );
-}
+export { idleLabel, policyOptions, softwareSummary, SettingsSection, SettingRow };
 
 export interface ServerConfigProps {
   serverName: string;
@@ -215,18 +96,6 @@ export interface ServerConfigProps {
   onUpdated: () => void;
 }
 
-/** choiceOf turns a server's software into the picker's value. */
-function choiceOf(s?: ServerSoftware): SoftwareChoice {
-  if (!s) return EMPTY_SOFTWARE;
-  return { type: s.type, minecraftVersion: s.minecraftVersion ?? "", build: s.build ?? "", java: s.java, jar: s.jar ?? "" };
-}
-
-/** softwareSummary names a server's software the way the panel lists it. */
-export function softwareSummary(t: (key: string, opts?: Record<string, unknown>) => string, s: ServerSoftware): string {
-  const name = t(`software_type_${s.type}`);
-  if (s.type === "custom") return `${name} · ${s.jar ?? ""}`;
-  return [name, s.minecraftVersion, s.build].filter(Boolean).join(" ");
-}
 
 /** ServerConfigForm edits a server's parameters in place: on the settings page with a save bar, or inside a dialog with its footer. */
 export function ServerConfigForm({

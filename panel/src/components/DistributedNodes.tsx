@@ -5,36 +5,22 @@ import { Link, useInRouterContext } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { FailoverDialog } from "@/components/FailoverDialog";
-import { InlineConfirm } from "@/components/InlineConfirm";
 import { InlineError } from "@/components/MessageLine";
 import { Pagination } from "@/components/Pagination";
-import { PHASE_KEY, shownPhase } from "@/components/PhaseBadge";
-import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
+import { shownPhase } from "@/components/PhaseBadge";
 import { formatBytes, formatRelative } from "@/lib/format";
 import { api, humanizeError } from "@/lib/api";
 import { useAsync, useConfig, usePolling, useRefreshSignal } from "@/lib/hooks";
-import {
-  NODE_MANY_SERVERS_THRESHOLD,
-  NODE_PAGE_SIZE,
-  NODE_SEARCH_THRESHOLD,
-  NODE_SERVERS_INITIAL_LIMIT,
-  compareNodeServers,
-  compareNodesByHealth,
-  groupServersByNode,
-  isNodeBehind,
-  nodeHealthCategory,
-  serverRowCategory,
-  type NodeHealthCategory,
-  type NodeServerCategory,
-} from "@/lib/nodes";
+import { NODE_PAGE_SIZE, NODE_SEARCH_THRESHOLD, compareNodeServers, compareNodesByHealth, groupServersByNode, isNodeBehind, nodeHealthCategory, type NodeHealthCategory } from "@/lib/nodes";
 import { useTier } from "@/lib/tier";
 import type { ExecutionNode, FleetServer, HostOverview, NodeFreeMemory, NodeLifecycleAction, NodeUsage } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { NodeLoadCell, NodeServerPanel } from "./nodes/NodePanels";
+import { MigrationDialog, UnfenceController } from "./nodes/NodeDialogs";
+
+export { MigrationDialog };
 
 const NODE_ROW_GRID =
   "md:grid md:grid-cols-[minmax(13rem,2.1fr)_minmax(10rem,1.35fr)_minmax(10.5rem,1.3fr)_minmax(6.5rem,0.85fr)_minmax(7.5rem,auto)] md:items-center md:gap-3";
@@ -47,7 +33,6 @@ const HEALTH_DOT_CLASS: Record<NodeHealthCategory, string> = {
 };
 
 type NodeFilterValue = "all" | NodeHealthCategory;
-type NodeServerFilterValue = "all" | NodeServerCategory;
 
 export interface DistributedNodesProps {
   /** Override deployment mode; undefined assumes an active distributed view (e.g. /servers and standalone tests). */
@@ -61,223 +46,6 @@ export interface DistributedNodesProps {
   onSelectAction?: (action: NodeLifecycleAction, nodeName?: string) => void;
 }
 
-function serverDotClass(server: FleetServer): string {
-  const phase = shownPhase(server);
-  if (phase === "Failed") return "bg-destructive";
-  if (phase === "Starting") return "bg-amber-500";
-  if (phase === "Running") return "bg-primary";
-  return "bg-muted-foreground/60";
-}
-
-function serverCellMeta(server: FleetServer, t: (key: string) => string): { text: string; className: string } {
-  const phase = shownPhase(server);
-  if (phase === "Running") {
-    return { text: `${server.playersOnline}/${server.playersMax}`, className: "tabular-nums text-muted-foreground" };
-  }
-  const label = t(PHASE_KEY[phase] ?? "servers:phase_stopped");
-  if (phase === "Failed") return { text: label, className: "text-destructive" };
-  if (phase === "Starting") return { text: label, className: "text-amber-600 dark:text-amber-400" };
-  return { text: label, className: "text-muted-foreground" };
-}
-
-function NodeServerPanel({
-  felisVersion,
-  servers,
-}: {
-  felisVersion?: string;
-  servers: FleetServer[];
-}) {
-  const { t } = useTranslation("servers");
-  const [filter, setFilter] = useState<NodeServerFilterValue>("all");
-  const [query, setQuery] = useState("");
-  const [showAll, setShowAll] = useState(false);
-
-  if (servers.length === 0) {
-    return (
-      <p className="text-xs text-muted-foreground">
-        {felisVersion ? t("nodes_node_empty_servers_version", { version: felisVersion }) : t("nodes_node_empty_servers")}
-      </p>
-    );
-  }
-
-  const isMany = servers.length > NODE_MANY_SERVERS_THRESHOLD;
-  const runCount = servers.filter((s) => serverRowCategory(s) === "running").length;
-  const errCount = servers.filter((s) => serverRowCategory(s) === "failed").length;
-  const stopCount = servers.filter((s) => serverRowCategory(s) === "stopped").length;
-  const effectiveFilter =
-    !isMany ||
-    filter === "all" ||
-    (filter === "running" && runCount > 0) ||
-    (filter === "failed" && errCount > 0) ||
-    (filter === "stopped" && stopCount > 0)
-      ? filter
-      : "all";
-
-  const q = query.trim().toLowerCase();
-  const filtered = servers.filter((s) => {
-    if (isMany && effectiveFilter !== "all" && serverRowCategory(s) !== effectiveFilter) return false;
-    if (isMany && q) {
-      return s.name.toLowerCase().includes(q) || (s.displayName?.toLowerCase().includes(q) ?? false);
-    }
-    return true;
-  });
-
-  const limit = isMany && !showAll ? NODE_SERVERS_INITIAL_LIMIT : filtered.length;
-  const shown = filtered.slice(0, limit);
-  const scrollable = isMany && showAll && filtered.length > NODE_SERVERS_INITIAL_LIMIT;
-
-  return (
-    <div className="space-y-2">
-      {isMany && (
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1" role="group" aria-label={t("nodes_srv_filter_label")}>
-            {(
-              [
-                { value: "all", label: t("nodes_srv_filter_all"), count: servers.length, dot: "" },
-                { value: "running", label: t("nodes_srv_filter_running"), count: runCount, dot: "bg-primary" },
-                { value: "failed", label: t("nodes_srv_filter_failed"), count: errCount, dot: "bg-destructive" },
-                { value: "stopped", label: t("nodes_srv_filter_stopped"), count: stopCount, dot: "bg-muted-foreground/60" },
-              ] as const
-            )
-              .filter((pill) => pill.value === "all" || pill.count > 0)
-              .map((pill) => (
-                <button
-                  key={pill.value}
-                  type="button"
-                  aria-pressed={effectiveFilter === pill.value}
-                  onClick={() => setFilter(pill.value)}
-                  className={cn(
-                    "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] transition-colors",
-                    effectiveFilter === pill.value
-                      ? "border-border bg-card font-medium text-foreground"
-                      : "border-transparent text-muted-foreground hover:bg-accent hover:text-foreground",
-                  )}
-                >
-                  {pill.dot && <span className={cn("h-1.5 w-1.5 rounded-full", pill.dot)} />}
-                  <span>{pill.label}</span>
-                  <span className="font-mono tabular-nums">{pill.count}</span>
-                </button>
-              ))}
-          </div>
-          <div className="relative w-44">
-            <Search className="pointer-events-none absolute left-2 top-1.5 h-3.5 w-3.5 text-muted-foreground" />
-            <Input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={t("nodes_srv_search_placeholder")}
-              aria-label={t("nodes_srv_search_placeholder")}
-              className="h-7 bg-card pl-7 text-xs"
-            />
-          </div>
-        </div>
-      )}
-
-      {filtered.length === 0 ? (
-        <p className="py-2 text-xs text-muted-foreground">{t("nodes_srv_empty_filtered")}</p>
-      ) : (
-        <div className={cn(scrollable && "max-h-56 overflow-y-auto pr-1")}>
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(176px,1fr))] gap-1.5">
-            {shown.map((s) => {
-              const meta = serverCellMeta(s, (k) => t(k));
-              return (
-                <div
-                  key={s.name}
-                  title={s.displayName ? `${s.displayName} (${s.name})` : s.name}
-                  className="flex min-w-0 items-center justify-between gap-2 rounded-md border border-border/80 bg-card px-2.5 py-1.5 text-xs"
-                >
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", serverDotClass(s))} />
-                    <span className="truncate font-mono font-medium text-foreground">{s.name}</span>
-                  </span>
-                  <span className={cn("shrink-0 text-[11px]", meta.className)}>{meta.text}</span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {isMany && filtered.length > NODE_SERVERS_INITIAL_LIMIT && (
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px] text-muted-foreground">
-          <span>
-            {showAll
-              ? `${shown.length} / ${filtered.length}`
-              : t("nodes_srv_showing_subset", { shown: shown.length, total: filtered.length })}
-          </span>
-          <button
-            type="button"
-            onClick={() => setShowAll((prev) => !prev)}
-            className="font-medium text-primary hover:underline"
-          >
-            {showAll
-              ? t("nodes_srv_collapse", { limit: NODE_SERVERS_INITIAL_LIMIT })
-              : t("nodes_srv_show_all", { total: filtered.length })}
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function NodeLoadCell({
-  ready,
-  category,
-  usage,
-  freeMem,
-  hostMemory,
-}: {
-  ready: boolean;
-  category: NodeHealthCategory;
-  usage?: NodeUsage;
-  freeMem?: NodeFreeMemory;
-  hostMemory?: HostOverview["memory"];
-}) {
-  if (!ready) return <span className="text-muted-foreground">—</span>;
-  const capBytes =
-    freeMem?.capacity && freeMem.capacity > 0
-      ? freeMem.capacity
-      : hostMemory?.total && hostMemory.total > 0
-        ? hostMemory.total
-        : undefined;
-  const usedBytes =
-    usage?.memoryBytes ??
-    (capBytes !== undefined && freeMem
-      ? Math.max(0, capBytes - freeMem.bytes)
-      : capBytes !== undefined && hostMemory
-        ? Math.max(0, hostMemory.total - hostMemory.available)
-        : undefined);
-
-  if (usage?.cpuMilli == null && (usedBytes == null || capBytes == null)) {
-    return <span className="text-muted-foreground">—</span>;
-  }
-
-  const pct =
-    usedBytes != null && capBytes != null && capBytes > 0
-      ? Math.min(100, Math.max(0, Math.round((usedBytes / capBytes) * 100)))
-      : null;
-
-  return (
-    <div className="space-y-1">
-      <div className="font-mono text-xs tabular-nums text-foreground">
-        {usage?.cpuMilli != null && <span>CPU {usage.cpuMilli}m</span>}
-        {usedBytes != null && capBytes != null && (
-          <span className="text-muted-foreground">
-            {usage?.cpuMilli != null ? " · " : ""}
-            {formatBytes(usedBytes)} / {formatBytes(capBytes)}
-          </span>
-        )}
-      </div>
-      {pct !== null && (
-        <div className="h-[3px] w-24 overflow-hidden rounded-full bg-border/80">
-          <div
-            className={cn("h-full rounded-full", category === "online" && pct < 85 ? "bg-primary" : "bg-amber-500")}
-            style={{ width: `${pct}%` }}
-          />
-        </div>
-      )}
-    </div>
-  );
-}
 
 export function DistributedNodes({
   distributed,
@@ -798,122 +566,3 @@ export function DistributedNodes({
 
 // A fenced controller that is online again returns to service from its row. A fenced worker
 // returns through approval under Node operations instead, which checks it again.
-function UnfenceController({ node, onChanged }: { node: string; onChanged: () => void }) {
-  const { t } = useTranslation("servers");
-  const reauth = useReauth();
-  const [confirming, setConfirming] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [started, setStarted] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  async function unfence() {
-    setBusy(true); setError(null);
-    try {
-      await reauth.guard(() => api.startNodeTask({ action: "unfence", name: node, confirmMaintenance: true }));
-      setStarted(true); setConfirming(false); onChanged();
-    } catch (e) { if (!isReauthCancelled(e)) setError(humanizeError(e)); }
-    finally { setBusy(false); }
-  }
-  return <div className="basis-full space-y-2">
-    {started ? <p role="status" className="text-muted-foreground">{t("node_unfence_started")}</p>
-      : confirming ? <div className="min-w-[15rem] space-y-2 rounded-md border p-3 text-left"><p className="text-muted-foreground">{t("node_unfence_confirm")}</p><InlineConfirm open confirming={busy} onConfirm={() => void unfence()} onCancel={() => setConfirming(false)} confirmLabel={t("node_unfence")} cancelLabel={t("common:cancel")} confirmVariant="default" className="flex justify-end gap-2" /></div>
-      : <Button variant="outline" size="sm" onClick={() => setConfirming(true)}>{t("node_unfence")}</Button>}
-    {error && <InlineError message={error} />}
-    {reauth.dialog}
-  </div>;
-}
-
-export function MigrationDialog({ name, nodeName, stopped, onChanged }: {
-  name: string; nodeName?: string; stopped: boolean; onChanged: () => void;
-}) {
-  const { t } = useTranslation("servers");
-  const [open, setOpen] = useState(false);
-  const [target, setTarget] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [confirmAbort, setConfirmAbort] = useState(false);
-  const nodes = useAsync(() => open ? api.nodes() : Promise.resolve(null), [open]);
-  const controllerName = nodes.data?.find((n) => n.role === "controller")?.name;
-  const progress = useAsync(async () => {
-    if (!open) return null;
-    try { return await api.migration(name); }
-    catch (e) { if ((e as { status?: number }).status === 404) return null; throw e; }
-  }, [open, name]);
-  usePolling(() => { if (open) progress.reload(); }, 3_000);
-  const op = progress.data;
-  const failed = op?.state === "failed";
-  const active = !!op && !failed && op.state !== "succeeded" && op.state !== "aborted";
-  // Worlds move to an approved worker or back to the controller; a server without a node
-  // runs on the controller.
-  const current = nodeName || controllerName;
-  const workers = (nodes.data ?? []).filter((n) => n.ready && !n.fenced && ((n.approved && n.role === "worker") || n.role === "controller") && n.name !== current);
-  async function run(retry: boolean) {
-    setBusy(true); setError(null);
-    try {
-      if (retry && op) await api.retryMigration(name, op.id);
-      else await api.migrateServer(name, target);
-      progress.reload(); onChanged();
-    } catch (e) { setError(humanizeError(e)); }
-    finally { setBusy(false); }
-  }
-  // Abandoning keeps the server on its source world; the target node need not be online.
-  async function abort() {
-    if (!op) return;
-    setBusy(true); setError(null);
-    try {
-      await api.abortMigration(name, op.id);
-      setConfirmAbort(false);
-      progress.reload(); onChanged();
-    } catch (e) { setError(humanizeError(e)); }
-    finally { setBusy(false); }
-  }
-  return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild><Button size="sm" variant="outline">{t("migration")}</Button></DialogTrigger>
-      <DialogContent>
-        <DialogHeader><DialogTitle>{t("migration")}</DialogTitle><DialogDescription>{t("migration_hint")}</DialogDescription></DialogHeader>
-        {nodeName && <p className="text-sm">{t("node")}: {nodeName}</p>}
-        {op && <div className="space-y-1 text-sm" role="status">
-          <p>{op.sourceNode} → {op.targetNode}</p>
-          <p>{t(op.kind === "failover" ? `failover_state_${op.state}` : `migration_state_${op.state}`, { defaultValue: op.state, target: op.targetNode })}</p>
-          <code className="text-xs break-all">{op.id}</code>
-          {op.error && <InlineError message={op.error} />}
-        </div>}
-        {!!progress.error && <InlineError message={humanizeError(progress.error)} />}
-        {!!nodes.error && <InlineError message={humanizeError(nodes.error)} />}
-        <Label htmlFor={`target-${name}`}>{t("node_choose")}</Label>
-        <Select value={target} onValueChange={setTarget} disabled={active || busy || failed}>
-          <SelectTrigger id={`target-${name}`}><SelectValue placeholder={t("node_choose")} /></SelectTrigger>
-          <SelectContent>{workers.map((n) => <SelectItem key={n.name} value={n.name}>{n.role === "controller" ? t("failover_target_controller", { name: n.name }) : n.name}</SelectItem>)}</SelectContent>
-        </Select>
-        {!stopped && <p className="text-sm text-muted-foreground">{t("migration_stop")}</p>}
-        <InlineError message={error} />
-        {failed ? (
-          <div className="space-y-3">
-            <div className="flex flex-wrap gap-2">
-              <Button onClick={() => run(true)} disabled={!stopped || busy || confirmAbort}>{t("common:try_again")}</Button>
-              {!confirmAbort && (
-                <Button variant="outline" onClick={() => setConfirmAbort(true)} disabled={busy}>{t("migration_abort")}</Button>
-              )}
-            </div>
-            {confirmAbort && (
-              <div className="space-y-2 rounded-md border p-3">
-                <p className="text-sm text-muted-foreground">{t("migration_abort_confirm")}</p>
-                <InlineConfirm
-                  open
-                  confirming={busy}
-                  onConfirm={() => void abort()}
-                  onCancel={() => setConfirmAbort(false)}
-                  confirmLabel={t("migration_abort")}
-                  cancelLabel={t("common:cancel")}
-                  className="flex justify-end gap-2"
-                />
-              </div>
-            )}
-          </div>
-        ) : (
-          <Button onClick={() => run(false)} disabled={!stopped || active || busy || progress.loading || !!progress.error || !workers.some((n) => n.name === target)}>{t("migration_start")}</Button>
-        )}
-      </DialogContent>
-    </Dialog>
-  );
-}

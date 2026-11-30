@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useParams } from "react-router-dom";
-import { Shield, Users, Search, Plus, Trash2, Undo, History, Loader2 } from "lucide-react";
+import { Shield, Users, Search, Plus, Trash2, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -23,36 +23,15 @@ import { useTier } from "@/lib/tier";
 import { canManageRole, ownershipPending, resolveServerAccessRole } from "@/lib/ownership";
 import { cn } from "@/lib/utils";
 
-const MC_NAME = /^[A-Za-z0-9_]{1,16}$/;
-const LP_NODE = /^[A-Za-z0-9_.*-]{1,64}$/;
-const LP_CTX = /^[A-Za-z0-9_-]{1,48}$/;
-
-const PRESET_GROUPS = ["default", "vip", "vip+", "mvp", "admin", "moderator", "helper", "builder"];
-const PRESET_PERMS = [
-  "essentials.fly",
-  "essentials.tpa",
-  "essentials.home",
-  "essentials.warp",
-  "essentials.back",
-  "luckperms.use",
-  "minecraft.command.gamemode",
-];
-
-interface ActionHistoryItem {
-  id: string;
-  timestamp: string;
-  type: "group" | "permission";
-  player: string;
-  action: string;
-  target: string;
-  value?: boolean;
-  world?: string;
-  // Revert only known prior values; guessing after removing a deny could grant access.
-  undo?: { action: "set" | "unset"; value?: boolean };
-  status: "success" | "error";
-  output: string;
-  reverted?: boolean;
-}
+import {
+  LP_CTX,
+  LP_NODE,
+  MC_NAME,
+  PRESET_GROUPS,
+  PRESET_PERMS,
+  type ActionHistoryItem,
+} from "./luckperms/luckperms.utils";
+import { LuckPermsHistoryCard } from "./luckperms/LuckPermsHistoryCard";
 
 export function ServerLuckPerms() {
   const { name = "" } = useParams();
@@ -803,110 +782,12 @@ export function ServerLuckPerms() {
             )}
 
             {/* Action History Log */}
-            <Card>
-              <CardHeader className="shrink-0">
-                <div className="flex items-center justify-between">
-                  <CardTitle className="flex items-center gap-1.5">
-                    <History className="h-4 w-4 text-primary" />
-                    {t("luckperms_recent_actions")}
-                  </CardTitle>
-                  {history.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={clearHistory}
-                      className="text-muted-foreground hover:text-destructive transition-colors focus:outline-none"
-                      aria-label={t("luckperms_clear_history")}
-                      title={t("luckperms_clear_history")}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </div>
-              </CardHeader>
-              <CardContent className="pt-3">
-                {history.length === 0 ? (
-                  <p className="text-xs text-muted-foreground/60 py-4 italic select-none text-center">
-                    {t("luckperms_no_recent_actions")}
-                  </p>
-                ) : (
-                  <div className="divide-y divide-border/60 max-h-[320px] overflow-y-auto pr-1">
-                    {history.map((h) => {
-                      const isSuccess = h.status === "success";
-                      const shownValue = h.value === undefined ? "" : ` (${h.value ? "TRUE" : "FALSE"})`;
-                      const actionLabel = h.type === "group"
-                        ? `${h.action === "add" ? "+" : "-"} ${t("luckperms_group_name")}: ${h.target}`
-                        : `${h.action === "set" ? "+" : "-"} ${h.target}${shownValue}${h.world ? ` [${h.world}]` : ""}`;
-                      const revertible = h.type === "group" || !!h.undo;
-                      const revertTitle = h.undo
-                        ? h.undo.action === "set"
-                          ? t("luckperms_revert_to_set", { node: h.target, value: h.undo.value ? "TRUE" : "FALSE" })
-                          : t("luckperms_revert_to_unset", { node: h.target })
-                        : undefined;
-
-                      return (
-                        <div
-                          key={h.id}
-                          className={cn(
-                            "py-3 flex flex-col gap-1.5 transition-all",
-                            h.reverted && "opacity-45"
-                          )}
-                        >
-                          <div className="flex items-start justify-between gap-3">
-                            <div className="flex items-center gap-2 flex-wrap min-w-0 text-xs">
-                              <span className="font-mono bg-muted border border-border px-1.5 py-0.5 rounded font-semibold text-foreground">
-                                {h.player}
-                              </span>
-                              <span className={cn(
-                                "font-mono break-all",
-                                h.reverted ? "line-through text-muted-foreground" : isSuccess ? "text-foreground font-medium" : "text-destructive"
-                              )}>
-                                {actionLabel}
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-2 shrink-0">
-                              <span className="text-[10px] text-muted-foreground font-mono select-none">{h.timestamp}</span>
-                              {isSuccess && !h.reverted && revertible && (
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  disabled={submitting}
-                                  onClick={() => handleRevert(h)}
-                                  title={revertTitle}
-                                  className="h-6 text-[10px] text-muted-foreground hover:text-primary py-0 px-2 gap-1 focus:outline-none"
-                                >
-                                  <Undo className="h-3 w-3" />
-                                  {t("luckperms_revert")}
-                                </Button>
-                              )}
-                              {isSuccess && !h.reverted && !revertible && (
-                                <span className="text-[10px] text-muted-foreground select-none">
-                                  {t("luckperms_revert_unknown")}
-                                </span>
-                              )}
-                              {h.reverted && (
-                                <Badge variant="outline" className="text-[9px] h-5 border-emerald-500/30 text-emerald-600 bg-emerald-500/10 font-bold px-1.5 select-none uppercase">
-                                  {t("luckperms_revert")}
-                                </Badge>
-                              )}
-                            </div>
-                          </div>
-
-                          <details className="group/details">
-                            <summary className="cursor-pointer select-none text-[10px] text-muted-foreground/70 hover:text-foreground font-mono transition-colors list-none flex items-center gap-1">
-                              <span className="transition-transform group-open/details:rotate-90">▶</span>
-                              {t("luckperms_rcon_output")}
-                            </summary>
-                            <pre className="mt-1.5 p-2 rounded bg-muted/60 border border-border/80 font-mono text-[10px] text-foreground/80 overflow-x-auto whitespace-pre-wrap break-all max-h-24">
-                              {h.output}
-                            </pre>
-                          </details>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </CardContent>
-            </Card>
+            <LuckPermsHistoryCard
+              history={history}
+              submitting={submitting}
+              onClear={clearHistory}
+              onRevert={(item) => void handleRevert(item)}
+            />
           </div>
         </div>
       )}

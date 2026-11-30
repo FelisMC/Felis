@@ -1,0 +1,172 @@
+import { Checkbox } from "@/components/ui/checkbox";
+import { useState } from "react";
+import { CheckCircle2, Loader2, RotateCcw, ShieldCheck } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { Button } from "@/components/ui/button";
+import { ConfirmFooter } from "@/components/ConfirmFooter";
+import { InlineError } from "@/components/MessageLine";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { api, humanizeError } from "@/lib/api";
+import { formatRelative, formatAbsolute } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import type { BackupView } from "@/lib/types";
+
+/** Restore confirm: stops the server, waits for Stopped, then restores (the backend refuses with 409 not_stopped otherwise). */
+const POLL_MS = 2500;
+const MAX_POLLS = 48; // ~2 min: the operator holds a stop 30 s with players online, then saves twice
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export function RestoreControls({
+  serverName,
+  backup,
+  now,
+  locale,
+  onReloadStatus,
+  buttonVariant = "destructive",
+}: {
+  serverName: string;
+  backup: BackupView;
+  now: number;
+  locale: string;
+  onReloadStatus: () => void;
+  buttonVariant?: "destructive" | "outline";
+}) {
+  const { t } = useTranslation("backups");
+  const [open, setOpen] = useState(false);
+  // submitting is set before the first await so a double-click cannot launch two restore chains
+  const [submitting, setSubmitting] = useState(false);
+  const [step, setStep] = useState<"stopping" | "restoring" | null>(null);
+  // set once the restore is enqueued; "snapshot" when a safety snapshot runs first
+  const [done, setDone] = useState<"snapshot" | "direct" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [safety, setSafety] = useState(true);
+
+  if (done) {
+    return (
+      <div className="flex items-center gap-1.5 text-xs text-emerald-500 font-medium">
+        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+        <span>{t(done === "snapshot" ? "restore_snapshot_started_short" : "restore_started_short")}</span>
+      </div>
+    );
+  }
+
+  // Returns false after MAX_POLLS; restore must not proceed then.
+  async function waitForStopped(): Promise<boolean> {
+    for (let i = 0; i < MAX_POLLS; i++) {
+      await sleep(POLL_MS);
+      const s = await api.status(serverName);
+      if (s.phase === "Stopped") return true;
+    }
+    return false;
+  }
+
+  // Re-checks live status first: a public server may have auto-woken.
+  async function confirmRestore() {
+    setSubmitting(true);
+    setError(null);
+    try {
+      const s0 = await api.status(serverName);
+      if (s0.phase !== "Stopped") {
+        setStep("stopping");
+        await api.stop(serverName);
+        if (!(await waitForStopped())) {
+          setError(t("stop_timeout"));
+          return;
+        }
+      }
+      setStep("restoring");
+      const res = await api.restoreBackup(serverName, backup.id, safety);
+      setDone(res.safety_snapshot ? "snapshot" : "direct");
+      setOpen(false);
+    } catch (e) {
+      setError(humanizeError(e));
+    } finally {
+      setSubmitting(false);
+      setStep(null);
+      onReloadStatus();
+    }
+  }
+
+  const trigger = (
+    <DialogTrigger asChild>
+      <Button
+        variant={buttonVariant}
+        size="sm"
+        className={buttonVariant === "outline" ? "hover:border-destructive/40 hover:text-destructive" : undefined}
+      >
+        <RotateCcw className="h-3.5 w-3.5" /> {t("restore_btn_short")}
+      </Button>
+    </DialogTrigger>
+  );
+
+  const dialogContent = (
+    <DialogContent hideClose={submitting}>
+      <DialogHeader>
+        <DialogTitle>{t("restore_btn")}</DialogTitle>
+        <DialogDescription>
+          {t(safety ? "restore_confirm_safe" : "restore_confirm", {
+            relative: formatRelative(backup.created_at, now, locale),
+            absolute: formatAbsolute(backup.created_at, locale),
+          })}
+        </DialogDescription>
+      </DialogHeader>
+
+      <label
+        className={cn(
+          "flex cursor-pointer items-start gap-3 rounded-md border p-3 text-sm transition-colors",
+          safety ? "border-primary/30 bg-primary/5" : "border-destructive/30 bg-destructive/5",
+          submitting && "cursor-not-allowed opacity-60",
+        )}
+      >
+        <Checkbox
+
+          className="mt-0.5"
+          checked={safety}
+          disabled={submitting}
+          onChange={(e) => setSafety(e.target.checked)}
+        />
+        <span className="flex flex-col gap-1">
+          <span className="flex items-center gap-1.5 font-medium text-foreground">
+            <ShieldCheck className="h-4 w-4 shrink-0 text-primary" />
+            {t("safety_snapshot_label")}
+          </span>
+          <span className="text-xs text-muted-foreground">
+            {t(safety ? "safety_snapshot_hint" : "safety_snapshot_off_hint")}
+          </span>
+        </span>
+      </label>
+
+      {step && (
+        <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          {step === "stopping" ? t("stopping") : t("restoring")}
+        </div>
+      )}
+      <InlineError message={error} />
+
+      <ConfirmFooter
+        onCancel={() => setOpen(false)}
+        onConfirm={confirmRestore}
+        loading={submitting}
+        cancelLabel={t("cancel")}
+        confirmLabel={t(safety ? "restore_confirm_yes" : "restore_confirm_yes_unsafe")}
+      />
+    </DialogContent>
+  );
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (submitting) return;
+        if (next) setError(null);
+        setOpen(next);
+      }}
+    >
+      {trigger}
+      {dialogContent}
+    </Dialog>
+  );
+}
+
+/** Does not gate on readiness: backups are read from Postgres, and a restore requires a stopped server. */
