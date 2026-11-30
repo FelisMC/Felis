@@ -64,7 +64,11 @@ func (a *API) handleSetupRedeem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	creds, _ := a.Repo.PasskeyCredentialsForUser(r.Context(), u.ID)
+	creds, err := a.Repo.PasskeyCredentialsForUser(r.Context(), u.ID)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
 	hasPasskey := len(creds) > 0
 
 	a.auditAccount(r, u, "auth.setup_redeem", "")
@@ -92,7 +96,11 @@ func (a *API) handleSetupStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	creds, _ := a.Repo.PasskeyCredentialsForUser(r.Context(), u.ID)
+	creds, err := a.Repo.PasskeyCredentialsForUser(r.Context(), u.ID)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
 	hasPasskey := len(creds) > 0
 	writeJSON(w, http.StatusOK, map[string]any{
 		"user_id":        u.ID,

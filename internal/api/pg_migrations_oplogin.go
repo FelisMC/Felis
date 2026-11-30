@@ -353,9 +353,11 @@ func (p *PGRepo) RedeemSetupToken(ctx context.Context, tokenHash string, now tim
 
 	var userID string
 	switch err := tx.QueryRowContext(ctx,
-		`UPDATE setup_tokens SET consumed_at = $2
-		 WHERE token_hash = $1 AND consumed_at IS NULL AND expires_at > $2
-		 RETURNING user_id`,
+		`UPDATE setup_tokens st SET consumed_at = $2
+		 FROM users u
+		 WHERE st.token_hash = $1 AND st.consumed_at IS NULL AND st.expires_at > $2
+		   AND u.id = st.user_id AND u.disabled = false AND u.deleted_at IS NULL
+		 RETURNING st.user_id`,
 		tokenHash, now).Scan(&userID); {
 	case errors.Is(err, sql.ErrNoRows):
 		return "", ErrNotFound
