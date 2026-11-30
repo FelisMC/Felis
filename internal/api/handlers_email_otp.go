@@ -167,6 +167,11 @@ type emailOTPVerifyRequest struct {
 // handleEmailOTPVerify leaves the code live on email_taken so the caller can resolve the address conflict.
 func (a *API) handleEmailOTPVerify(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
+	if p == nil || p.APIKey != "" {
+		writeError(w, r, newError(http.StatusForbidden, "session_required",
+			"email verification requires a signed-in browser session"))
+		return
+	}
 	var req emailOTPVerifyRequest
 	if err := decodeJSON(w, r, &req); err != nil {
 		writeError(w, r, err)

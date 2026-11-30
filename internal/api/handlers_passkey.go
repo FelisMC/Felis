@@ -199,6 +199,11 @@ func (a *API) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Request
 		return
 	}
 	p := principalFromContext(r.Context())
+	if p == nil || p.APIKey != "" {
+		writeError(w, r, newError(http.StatusForbidden, "session_required",
+			"passkey registration requires a signed-in browser session"))
+		return
+	}
 	var req passkeyFinishRequest
 	if err := decodeJSON(w, r, &req); err != nil {
 		writeError(w, r, err)
@@ -227,6 +232,11 @@ func (a *API) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		writeError(w, r, newError(http.StatusBadRequest, "invalid_attestation",
 			"passkey attestation could not be verified"))
+		return
+	}
+	if !vc.UserVerified {
+		writeError(w, r, newError(http.StatusBadRequest, "user_verification_required",
+			"passkey registration requires user verification"))
 		return
 	}
 	id, err := newPasskeyID()

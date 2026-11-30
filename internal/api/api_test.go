@@ -615,6 +615,7 @@ func (f *fakeRepo) AdvanceCredentialSignCount(_ context.Context, credentialID st
 type fakePasskeyVerifier struct {
 	options                json.RawMessage
 	credential             VerifiedCredential
+	unverifiedRegistration bool
 	assertion              VerifiedAssertion
 	failErr                error
 	beginLoginErr          error
@@ -639,7 +640,11 @@ func (v *fakePasskeyVerifier) FinishRegistration(user PasskeyUser, sessionData [
 	if v.failErr != nil {
 		return VerifiedCredential{}, v.failErr
 	}
-	return v.credential, nil
+	c := v.credential
+	if !v.unverifiedRegistration {
+		c.UserVerified = true
+	}
+	return c, nil
 }
 
 func (v *fakePasskeyVerifier) BeginLogin(user PasskeyUser) (json.RawMessage, []byte, error) {
