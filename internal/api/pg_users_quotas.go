@@ -392,6 +392,7 @@ func (p *PGRepo) DeleteUser(ctx context.Context, userID, _ string, clearPorts fu
 
 	cleanupStmts := []string{
 		`UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
+		`UPDATE api_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
 		`DELETE FROM webauthn_credentials WHERE user_id = $1`,
 		`DELETE FROM account_links WHERE user_id = $1`,
 		`DELETE FROM server_collaborators WHERE user_id = $1`,
@@ -426,6 +427,11 @@ func (p *PGRepo) SetUserDisabled(ctx context.Context, userID string, disabled bo
 	if disabled {
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
+			userID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE api_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
 			userID); err != nil {
 			return err
 		}
