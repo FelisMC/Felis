@@ -203,7 +203,7 @@ func (a *API) consumeOpLoginFactors(w http.ResponseWriter, r *http.Request, requ
 		writeError(w, r, err)
 		return nil, false
 	}
-	if d.Disabled {
+	if d.Disabled || d.DeletedAt != nil {
 		a.authFailure(r, "op_login", "account_retired", a.opLoginAccount(r, loginReq.UserID))
 		writeError(w, r, invalid)
 		return nil, false

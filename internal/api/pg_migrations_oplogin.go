@@ -221,12 +221,36 @@ func (p *PGRepo) RedeemMigration(ctx context.Context, targetUserID, codeHash str
 	return sourceUserID, moved, nil
 }
 
+const (
+	maxPendingOpLoginsPerUser = 3
+	maxPendingOpLoginsListed  = 100
+)
+
+// CreateOpLoginRequest bounds live pending requests per staff user so repeated unauthenticated starts cannot flood approvals.
 func (p *PGRepo) CreateOpLoginRequest(ctx context.Context, req NewOpLoginRequest) error {
-	_, err := p.db.ExecContext(ctx,
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after commit
+
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM op_login_requests
+		 WHERE user_id = $1 AND consumed_at IS NULL AND approved_at IS NULL
+		   AND id NOT IN (
+		       SELECT id FROM op_login_requests
+		       WHERE user_id = $1 AND consumed_at IS NULL AND approved_at IS NULL
+		       ORDER BY created_at DESC, id DESC LIMIT $2)`,
+		req.UserID, maxPendingOpLoginsPerUser-1); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO op_login_requests (id, user_id, email, expires_at, client_ip, user_agent)
 		 VALUES ($1, $2, $3, $4, $5, $6)`,
-		req.ID, req.UserID, req.Email, req.ExpiresAt, req.ClientIP, req.UserAgent)
-	return err
+		req.ID, req.UserID, req.Email, req.ExpiresAt, req.ClientIP, req.UserAgent); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (p *PGRepo) OpLoginRequestByID(ctx context.Context, id string) (*OpLoginRequest, error) {
@@ -260,8 +284,8 @@ func (p *PGRepo) ListPendingOpLogins(ctx context.Context, now time.Time) ([]OpLo
 		       r.client_ip, r.user_agent
 		FROM op_login_requests r JOIN users u ON u.id = r.user_id
 		WHERE r.consumed_at IS NULL AND r.approved_at IS NULL AND r.expires_at > $1
-		ORDER BY r.created_at`
-	rows, err := p.db.QueryContext(ctx, q, now)
+		ORDER BY r.created_at LIMIT $2`
+	rows, err := p.db.QueryContext(ctx, q, now, maxPendingOpLoginsListed)
 	if err != nil {
 		return nil, err
 	}
