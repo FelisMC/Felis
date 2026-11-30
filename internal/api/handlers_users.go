@@ -66,7 +66,7 @@ type createUserRequest struct {
 
 // requireSessionForUserControl rejects API keys on user identity, role, session and credential mutations.
 func requireSessionForUserControl(w http.ResponseWriter, r *http.Request, p *Principal) bool {
-	if p != nil && p.APIKey != "" {
+	if p == nil || p.APIKey != "" {
 		writeError(w, r, newError(http.StatusForbidden, "session_required",
 			"user accounts and credentials are managed from a signed-in browser session"))
 		return false
