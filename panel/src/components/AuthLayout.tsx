@@ -26,11 +26,11 @@ export function AuthLayout({
   }, [name, i18n.language, title]);
   if (wide) {
     return (
-      <div className="relative flex min-h-screen flex-col bg-background px-4 py-4 lg:h-screen lg:overflow-hidden lg:px-6 lg:py-5">
+      <div className="relative flex min-h-screen flex-col justify-center bg-background px-4 py-4 lg:h-screen lg:overflow-hidden lg:px-6 lg:py-6">
         {background && <img src={background} alt="" aria-hidden="true" className="pointer-events-none fixed inset-0 h-full w-full object-cover" />}
         <div
           className={cn(
-            "relative mx-auto flex w-full max-w-6xl flex-1 min-h-0 flex-col gap-3 animate-fade-up",
+            "relative mx-auto flex w-full max-w-5xl flex-col gap-3 animate-fade-up lg:h-[min(700px,calc(100vh-48px))]",
             background && "rounded-xl border border-border/75 bg-background/92 p-5 shadow-xl backdrop-blur-md",
           )}
         >

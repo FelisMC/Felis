@@ -247,7 +247,7 @@ function NanoSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
   const isLast = index === NANO_STEPS.length - 1;
 
   return (
-    <div className="flex max-h-full flex-col gap-3">
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
       <StatusRow
         setupRequired={state.setup_required}
         blocked={false}
@@ -262,7 +262,7 @@ function NanoSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
         onSelect={setIndex}
       />
 
-      <div className="min-h-0 overflow-y-auto pr-0.5">
+      <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
         <StepPanel active={activeStep === "mail"}>
           <MailSettingsCard />
         </StepPanel>
@@ -333,7 +333,7 @@ function FullSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
   const isLast = index === FULL_STEPS.length - 1;
 
   return (
-    <div className="flex max-h-full flex-col gap-3">
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
       <StatusRow
         setupRequired={state.setup_required}
         blocked={blocked}
@@ -351,7 +351,7 @@ function FullSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
 
       {overviewError && <MessageLine kind="error" message={overviewError} />}
 
-      <div className="min-h-0 overflow-y-auto pr-0.5">
+      <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
         <StepPanel active={activeStep === "access"}>
           <AccessCard overview={overview} />
         </StepPanel>
@@ -359,13 +359,13 @@ function FullSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
           <MailSettingsCard />
         </StepPanel>
         <StepPanel active={activeStep === "storage"}>
-          <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
+          <div className="grid gap-4 lg:grid-cols-2 lg:items-stretch [&>*]:flex [&>*]:h-full [&>*]:flex-col">
             <StorageCard overview={overview} />
             <OffsiteCard overview={overview} />
           </div>
         </StepPanel>
         <StepPanel active={activeStep === "mode"}>
-          <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
+          <div className="grid gap-4 lg:grid-cols-2 lg:items-stretch [&>*]:flex [&>*]:h-full [&>*]:flex-col">
             <PlatformModeCard />
             <DoctorCard />
           </div>
