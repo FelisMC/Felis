@@ -174,6 +174,12 @@ export function SetupAccessForm({ overview }: { overview: OverviewQuery }) {
                 className="font-mono text-xs"
               />
               <p className="text-xs text-muted-foreground">{t("admin:access_tunnel_token_hint")}</p>
+              <div className="mt-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+                <p className="font-medium text-foreground">{t("admin:access_cloudflare_access_title")}</p>
+                <p className="mt-0.5">
+                  {t("admin:access_cloudflare_access_hint", { host: adminHost || "op.console.example.com" })}
+                </p>
+              </div>
             </div>
           )}
         </div>

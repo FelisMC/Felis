@@ -167,6 +167,12 @@ export function AccessCard({ overview }: { overview: Overview }) {
                 className="font-mono text-xs"
               />
               <p className="text-xs leading-relaxed text-muted-foreground">{t("access_tunnel_token_hint")}</p>
+              <div className="mt-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+                <p className="font-medium text-foreground">{t("access_cloudflare_access_title")}</p>
+                <p className="mt-0.5">
+                  {t("access_cloudflare_access_hint", { host: adminHost || "op.console.example.com" })}
+                </p>
+              </div>
             </div>
           )}
         </div>
