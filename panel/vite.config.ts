@@ -7,9 +7,9 @@ const FRAMEWORK =
 
 // The panel is served by felis-api behind Zero-Trust; the API lives under the
 // same origin in production, so /api proxies there in dev.
-export default defineConfig(async ({ mode }) => {
+export default defineConfig(async ({ command, mode }) => {
   const plugins: PluginOption[] = [react()];
-  if (mode === "mock") {
+  if (command === "serve" && mode === "mock") {
     const { mockApiPlugin } = await import("./dev/mockApi");
     plugins.unshift(mockApiPlugin());
   }

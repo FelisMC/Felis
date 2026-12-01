@@ -110,7 +110,7 @@ function installWebAuthnShim() {
 
 function safeNextPath() {
   const next = new URLSearchParams(location.search).get("next") || "/";
-  return next.startsWith("/") && !next.startsWith("//") ? next : "/";
+  return next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\") ? next : "/";
 }
 
 function routeServerName() {
@@ -358,9 +358,7 @@ function initMockDevtools() {
       if (!raw) return null;
       const parsed = JSON.parse(raw);
       if (typeof parsed?.left === "number" && typeof parsed?.top === "number") return parsed;
-    } catch {
-      // ignore storage errors
-    }
+    } catch {}
     return null;
   })();
 
@@ -421,7 +419,7 @@ function initMockDevtools() {
         if (moved) {
           suppressNextClick = true;
           setTimeout(() => { suppressNextClick = false; }, 0);
-          try { localStorage.setItem(TOOLS_POS_KEY, JSON.stringify(pos)); } catch { /* ignore */ }
+          try { localStorage.setItem(TOOLS_POS_KEY, JSON.stringify(pos)); } catch {}
         }
       };
 
@@ -584,10 +582,12 @@ function initMockDevtools() {
             ["hasTOTP", "TOTP", Boolean(cfg.setup?.hasTOTP)],
             ["emailVerified", "邮箱已验", Boolean(cfg.setup?.emailVerified)],
             ["hasPassword", "应急密码", Boolean(cfg.setup?.hasPassword)],
-          ].map(([key, label, active]) =>
-            el("button", {
+          ].map(([key, label, active]) => {
+            let cls = "";
+            if (active) cls = key === "hasPassword" ? "danger active" : "active";
+            return el("button", {
               type: "button",
-              class: active ? (key === "hasPassword" ? "danger active" : "active") : "",
+              class: cls,
               onClick: async () => {
                 const patch = { [key]: !active };
                 if (key === "emailVerified" && !active && !cfg.setup?.email) {
@@ -596,8 +596,8 @@ function initMockDevtools() {
                 await postMock("config", { mockConfig: { setup: patch } });
                 location.reload();
               },
-            }, label),
-          ),
+            }, label);
+          }),
           el("button", {
             type: "button",
             class: "danger",

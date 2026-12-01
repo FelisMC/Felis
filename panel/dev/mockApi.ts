@@ -2018,6 +2018,15 @@ async function handlePublic(ctx: RequestContext): Promise<boolean> {
       });
       return true;
     }
+    case "POST auth/options": {
+      sendJSON(ctx.res, 200, {
+        passkey: true,
+        totp: true,
+        email_otp: ctx.state.mockConfig.setup.mailAvailable,
+        password: Boolean(ctx.state.mockConfig.setup.hasPassword),
+      });
+      return true;
+    }
     case "POST auth/totp/login": {
       const body = await readJSON<{ email?: string; code?: string }>(ctx.req);
       const code = body.code?.trim() ?? "";
@@ -5644,6 +5653,7 @@ export function mockApiPlugin(): Plugin {
 
   return {
     name: "felis-mock-api",
+    apply: "serve",
     transformIndexHtml() {
       return [{ tag: "script", attrs: { type: "module", src: "/__mock/devtools.js" } }];
     },

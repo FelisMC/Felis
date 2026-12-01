@@ -348,7 +348,7 @@ function NanoSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
       onSettings={() => navigate("/", { replace: true })}
     >
       <StepPanel active={activeStep === "mail"}>
-        <SetupMailForm skipped={mailSkipped} onSkipChange={setMailSkipped} />
+        <SetupMailForm skipped={mailSkipped} onSkipChange={setMailSkipped} onSaved={() => void onStateUpdated()} />
       </StepPanel>
       <StepPanel active={activeStep === "auth"}>
         <SetupAuthCard state={state} onUpdated={onStateUpdated} />
@@ -423,7 +423,7 @@ function FullSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
       </StepPanel>
 
       <StepPanel active={activeStep === "mail"}>
-        <SetupMailForm skipped={mailSkipped} onSkipChange={setMailSkipped} />
+        <SetupMailForm skipped={mailSkipped} onSkipChange={setMailSkipped} onSaved={() => void onStateUpdated()} />
       </StepPanel>
 
       <StepPanel active={activeStep === "auth"}>

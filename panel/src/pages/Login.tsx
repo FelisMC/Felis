@@ -253,6 +253,7 @@ export function Login() {
 
   function switchTab(tab: "main" | "bind" | "op" | "totp" | "password") {
     setError(null);
+    setOwnerPassword("");
     setActiveTab(tab);
   }
 
@@ -542,7 +543,7 @@ export function Login() {
                 {t("totp_login_submit")}
               </Button>
               <Button type="button" variant="ghost" className="w-full" disabled={submitting} onClick={() => switchTab("main")}>
-                {t("back_to_main")}
+                {t("back_to_login")}
               </Button>
             </form>
           )}
@@ -579,7 +580,7 @@ export function Login() {
                 {t("password_login_submit")}
               </Button>
               <Button type="button" variant="ghost" className="w-full" disabled={submitting} onClick={() => switchTab("main")}>
-                {t("back_to_main")}
+                {t("back_to_login")}
               </Button>
             </form>
           )}

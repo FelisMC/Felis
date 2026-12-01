@@ -41,7 +41,7 @@ export function TotpQrButton({ uri, secret }: { uri: string; secret: string }) {
             <DialogTitle>{t("setup_totp_qr_title")}</DialogTitle>
             <DialogDescription>{t("setup_totp_qr_desc")}</DialogDescription>
           </DialogHeader>
-          {svgPath && (
+          {svgPath ? (
             <div className="mx-auto rounded-lg bg-white p-3 shadow-xs">
               <svg
                 role="img"
@@ -54,6 +54,10 @@ export function TotpQrButton({ uri, secret }: { uri: string; secret: string }) {
                 <path d={svgPath.d} fill="#000000" />
               </svg>
             </div>
+          ) : (
+            <p className="rounded-md bg-muted px-3 py-2 text-center text-xs text-muted-foreground">
+              {t("setup_totp_secret_label")}
+            </p>
           )}
           <code className="block break-all rounded-md bg-muted px-2.5 py-2 text-center font-mono text-xs text-foreground">
             {secret}

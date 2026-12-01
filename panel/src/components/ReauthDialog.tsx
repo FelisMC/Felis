@@ -221,7 +221,7 @@ function ReauthBody({ onDone, onCancel }: { onDone: () => void; onCancel: () => 
             autoComplete="one-time-code"
             placeholder="123456"
             value={totpCode}
-            onChange={(e) => setTotpCode(e.target.value)}
+            onChange={(e) => setTotpCode(e.target.value.replace(/\s+/g, "").slice(0, 6))}
             disabled={pending !== null}
             maxLength={6}
             className="font-mono text-center tracking-[0.2em]"

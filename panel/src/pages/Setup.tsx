@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -18,8 +18,23 @@ function retryable(e: unknown): boolean {
   return status === 0 || status === 429 || (typeof status === "number" && status >= 500);
 }
 
+// Fall back to setupStatus if a one-time token was already redeemed in a prior render while the session cookie is live.
+async function resolveSetupState(token: string | null): Promise<SetupState> {
+  if (!token) return api.setupStatus();
+  try {
+    return await api.setupRedeem(token);
+  } catch (redeemErr) {
+    try {
+      return await api.setupStatus();
+    } catch {
+      throw redeemErr;
+    }
+  }
+}
+
 export function Setup() {
   const [params] = useSearchParams();
+  const tokenRef = useRef<string | null>(params.get("token"));
   const navigate = useNavigate();
   const { refresh } = useTier();
   const { t } = useTranslation("auth");
@@ -33,28 +48,16 @@ export function Setup() {
 
   useEffect(() => {
     let alive = true;
+    const token = tokenRef.current;
+    if (token && typeof window !== "undefined") {
+      // Scrub the one-time setup token from the address bar while preserving Router history state.
+      window.history.replaceState(window.history.state, "", "/setup");
+    }
     (async () => {
-      const token = params.get("token");
-      if (token && typeof window !== "undefined") {
-        // Scrub the one-time setup token from the address bar so reloads and Referer headers do not leak it.
-        window.history.replaceState({}, "", "/setup");
-      }
       try {
-        let st: SetupState;
-        if (token) {
-          try {
-            st = await api.setupRedeem(token);
-          } catch (redeemErr) {
-            try {
-              st = await api.setupStatus();
-            } catch {
-              throw redeemErr;
-            }
-          }
-        } else {
-          st = await api.setupStatus();
-        }
+        const st = await resolveSetupState(token);
         if (!alive) return;
+        tokenRef.current = null;
         if (st.role !== "owner" && !st.setup_required) {
           navigate("/", { replace: true });
           return;
@@ -72,7 +75,7 @@ export function Setup() {
     return () => {
       alive = false;
     };
-  }, [params, attempt, navigate, refresh]);
+  }, [attempt, navigate, refresh]);
 
   const retry = () => {
     setFatal(null);

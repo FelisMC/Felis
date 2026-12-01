@@ -28,14 +28,16 @@ import { api, humanizeError } from "@/lib/api";
 import { normalizeFeaturesDraft } from "@/lib/capabilities";
 import { useFeatures } from "@/lib/features";
 import { useAsync } from "@/lib/hooks";
-import type { HostOverview, MailSettings, MailSettingsRequest, PlatformFeaturesSettings, PlatformMode } from "@/lib/types";
+import type { HostOverview, MailSettings, MailSettingsRequest, PlatformFeaturesSettings } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 type OverviewQuery = ReturnType<typeof useAsync<HostOverview>>;
 type AccessMode = "local" | "reverse-proxy" | "cloudflare";
 type StorageMode = "local" | "s3";
 
-const HOST_PATTERN = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/;
+const HOST_PATTERN = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*\.[a-z]{2,63}$/;
+const BUCKET_PATTERN = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
+const S3_URL_PATTERN = /^https?:\/\/[^\s"'\\]+$/i;
 const PORTS = [587, 465, 25, 2525] as const;
 type Port = (typeof PORTS)[number];
 
@@ -57,23 +59,32 @@ export function SetupAccessForm({ overview }: { overview: OverviewQuery }) {
   const [confirm, setConfirm] = useState<"connection" | "domain" | null>(null);
   const [triggeredId, setTriggeredId] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!conn) return;
-    setMode((conn.mode as AccessMode) || "local");
-    setPanelHost(conn.panelHost);
-    setAdminHost(conn.adminHost);
-  }, [conn]);
-
-  const effectivePanel = panelHost || conn?.panelHost || "";
-  const adminSharesPasskeys = sharesPasskeyOrigin(effectivePanel, adminHost);
-  const hostsValid =
-    (panelHost === "" || HOST_PATTERN.test(panelHost)) &&
-    (adminHost === "" || HOST_PATTERN.test(adminHost)) &&
-    adminSharesPasskeys;
-  const cloudflareValid = mode !== "cloudflare" || tunnelToken !== "" || conn?.mode === "cloudflare";
   const changed =
     conn !== undefined &&
     (mode !== conn.mode || panelHost !== conn.panelHost || adminHost !== conn.adminHost || tunnelToken !== "");
+  const [hydratedConn, setHydratedConn] = useState(false);
+
+  useEffect(() => {
+    if (!conn || (hydratedConn && changed)) return;
+    setMode((conn.mode as AccessMode) || "local");
+    setPanelHost(conn.panelHost);
+    setAdminHost(conn.adminHost);
+    setHydratedConn(true);
+  }, [conn, hydratedConn, changed]);
+
+  useEffect(() => {
+    if (triggeredId && host.task?.id === triggeredId && isJobSucceeded(host.task.state)) {
+      overview.reload();
+    }
+  }, [triggeredId, host.task?.id, host.task?.state, overview]);
+
+  const fallbackPanel = overview.data?.rootDomain ? `console.${overview.data.rootDomain}` : "";
+  const effectivePanel = panelHost || conn?.panelHost || fallbackPanel;
+  const adminSharesPasskeys = sharesPasskeyOrigin(effectivePanel, adminHost);
+  const adminHostRequired = mode !== "local";
+  const adminHostValid = adminHost === "" ? !adminHostRequired : HOST_PATTERN.test(adminHost);
+  const hostsValid = (panelHost === "" || HOST_PATTERN.test(panelHost)) && adminHostValid && adminSharesPasskeys;
+  const cloudflareValid = mode !== "cloudflare" || tunnelToken.trim() !== "";
   const domainValid = domain !== "" && HOST_PATTERN.test(domain) && domain !== overview.data?.rootDomain;
 
   async function applyConnection() {
@@ -271,15 +282,6 @@ export function SetupStorageForm({ overview }: { overview: OverviewQuery }) {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [triggeredId, setTriggeredId] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!current) return;
-    setMode((current.mode as StorageMode) || "local");
-    setEndpoint(current.endpoint ?? "");
-    setBucket(current.bucket ?? "");
-    setRegion(current.region ?? "");
-  }, [current]);
-
-  const s3Ready = mode === "local" || (endpoint.trim() !== "" && bucket.trim() !== "" && accessKey.trim() !== "" && secretKey.trim() !== "");
   const changed =
     current !== undefined &&
     (mode !== current.mode ||
@@ -289,6 +291,29 @@ export function SetupStorageForm({ overview }: { overview: OverviewQuery }) {
           region.trim() !== (current.region ?? "") ||
           accessKey.trim() !== "" ||
           secretKey.trim() !== "")));
+  const [hydratedStorage, setHydratedStorage] = useState(false);
+
+  useEffect(() => {
+    if (!current || (hydratedStorage && changed)) return;
+    setMode((current.mode as StorageMode) || "local");
+    setEndpoint(current.endpoint ?? "");
+    setBucket(current.bucket ?? "");
+    setRegion(current.region ?? "");
+    setHydratedStorage(true);
+  }, [current, hydratedStorage, changed]);
+
+  useEffect(() => {
+    if (triggeredId && host.task?.id === triggeredId && isJobSucceeded(host.task.state)) {
+      overview.reload();
+    }
+  }, [triggeredId, host.task?.id, host.task?.state, overview]);
+
+  const s3Ready =
+    mode === "local" ||
+    (S3_URL_PATTERN.test(endpoint.trim()) &&
+      BUCKET_PATTERN.test(bucket.trim()) &&
+      accessKey.trim() !== "" &&
+      secretKey.trim() !== "");
 
   async function applyStorage() {
     const params: Record<string, string> = { mode };
@@ -435,7 +460,7 @@ const INITIAL_FEATURES: PlatformFeaturesSettings = {
   revision: "",
 };
 
-export function SetupModeForm({ onModeChanged }: { onModeChanged?: (mode: PlatformMode) => void }) {
+export function SetupModeForm() {
   const { t } = useTranslation(["auth", "admin"]);
   const { apply } = useFeatures();
   const query = useAsync(api.getFeatures, []);
@@ -449,8 +474,7 @@ export function SetupModeForm({ onModeChanged }: { onModeChanged?: (mode: Platfo
     if (!query.data) return;
     setSaved(query.data);
     setDraft(query.data);
-    onModeChanged?.(query.data.mode);
-  }, [query.data, onModeChanged]);
+  }, [query.data]);
 
   const dirty =
     saved !== null &&
@@ -484,7 +508,6 @@ export function SetupModeForm({ onModeChanged }: { onModeChanged?: (mode: Platfo
       setSaved(next);
       setDraft(next);
       apply(next);
-      onModeChanged?.(next.mode);
       setMessage({ kind: "success", text: t("admin:features_saved") });
     } catch (err) {
       if (!isReauthCancelled(err)) setMessage({ kind: "error", text: humanizeError(err) });
@@ -495,6 +518,7 @@ export function SetupModeForm({ onModeChanged }: { onModeChanged?: (mode: Platfo
 
   return (
     <div className="space-y-5">
+      {query.error != null && <MessageLine kind="error" message={humanizeError(query.error)} />}
       <div role="radiogroup" aria-label={t("admin:features_title")} className="grid gap-3 md:grid-cols-2">
         {(
           [
@@ -542,7 +566,7 @@ export function SetupModeForm({ onModeChanged }: { onModeChanged?: (mode: Platfo
               </p>
             </div>
             <Switch
-              checked={draft.useLobby}
+              checked={saved?.lobbyAvailable ? draft.useLobby : false}
               disabled={busy || !saved?.lobbyAvailable}
               onCheckedChange={(checked) => patch({ useLobby: checked })}
               aria-label={t("admin:features_lobby_label")}
@@ -608,11 +632,11 @@ function mailDraftOf(s: MailSettings): MailDraft {
 export function SetupMailForm({
   skipped,
   onSkipChange,
-  onConfiguredChange,
+  onSaved,
 }: {
   skipped: boolean;
   onSkipChange: (next: boolean) => void;
-  onConfiguredChange?: (configured: boolean) => void;
+  onSaved?: () => void;
 }) {
   const { t } = useTranslation(["auth", "admin"]);
   const query = useAsync(api.getMailSettings, []);
@@ -620,14 +644,14 @@ export function SetupMailForm({
   const [saved, setSaved] = useState<MailSettings | null>(null);
   const [draft, setDraft] = useState<MailDraft | null>(null);
   const [busy, setBusy] = useState<"save" | "test" | "clear" | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
 
   useEffect(() => {
     if (!query.data) return;
     setSaved(query.data);
     setDraft(mailDraftOf(query.data));
-    onConfiguredChange?.(query.data.source !== "none");
-  }, [query.data, onConfiguredChange]);
+  }, [query.data]);
 
   const cap = Number(draft?.maxPerHour);
   const valid =
@@ -636,6 +660,7 @@ export function SetupMailForm({
     /^[^\s@]+@[^\s@]+$/.test(draft!.from.trim()) &&
     /^\d+$/.test(draft!.maxPerHour) &&
     cap <= 100000;
+  const dirty = saved !== null && draft !== null && JSON.stringify(draft) !== JSON.stringify(mailDraftOf(saved));
   const disabled = !draft || busy !== null;
 
   function setField<K extends keyof MailDraft>(key: K, value: MailDraft[K]) {
@@ -671,7 +696,8 @@ export function SetupMailForm({
         );
         setSaved(next);
         setDraft(mailDraftOf(next));
-        onConfiguredChange?.(next.source !== "none");
+        setConfirmClear(false);
+        onSaved?.();
         setMessage({ kind: "success", text: t(kind === "save" ? "admin:mail_saved" : "admin:mail_cleared") });
       }
     } catch (err) {
@@ -811,7 +837,7 @@ export function SetupMailForm({
             <p className="max-w-lg text-xs leading-relaxed text-muted-foreground">{t("auth:setup_mail_policy_note")}</p>
             <div className="flex flex-wrap items-center gap-2">
               {saved?.source === "panel" && (
-                <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={() => void run("clear")}>
+                <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={() => setConfirmClear(true)}>
                   <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
                   {t("admin:mail_clear")}
                 </Button>
@@ -820,7 +846,7 @@ export function SetupMailForm({
                 {busy === "test" ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Send className="mr-1.5 h-3.5 w-3.5" />}
                 {t("admin:mail_test")}
               </Button>
-              <Button type="button" size="sm" disabled={disabled || !valid} onClick={() => void run("save")}>
+              <Button type="button" size="sm" disabled={disabled || !valid || !dirty} onClick={() => void run("save")}>
                 {busy === "save" ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Save className="mr-1.5 h-3.5 w-3.5" />}
                 {t("admin:mail_save")}
               </Button>
@@ -828,6 +854,14 @@ export function SetupMailForm({
           </div>
         </div>
       )}
+      <ConfirmDialog
+        open={confirmClear}
+        onOpenChange={setConfirmClear}
+        title={t("admin:mail_clear")}
+        description={t("admin:mail_clear_confirm")}
+        confirmLabel={t("admin:mail_clear")}
+        onConfirm={() => run("clear")}
+      />
       {reauth.dialog}
     </div>
   );

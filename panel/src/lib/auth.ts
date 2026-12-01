@@ -47,6 +47,6 @@ export function deriveAuth(
 export function loginReturnPath(next: string | null): string {
   if (!next || !next.startsWith("/") || next.startsWith("//")) return "/";
   if (/[\\\u0000-\u001f]/.test(next)) return "/";
-  if (/^\/(login|setup)(\/|\?|$)/.test(next)) return "/";
+  if (/^\/(login|setup)(\/|\?|#|$)/i.test(next)) return "/";
   return next;
 }

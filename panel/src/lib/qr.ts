@@ -276,6 +276,7 @@ export function encodeQR(text: string): QRMatrix {
   let bitIdx = 0;
   const totalBits = codewords.length * 8;
   for (let right = size - 1; right >= 1; right -= 2) {
+    // Skip vertical timing column 6 per ISO/IEC 18004.
     if (right === 6) right = 5;
     const upward = ((size - 1 - right) >> 1) % 2 === 0;
     for (let vert = 0; vert < size; vert++) {
@@ -309,7 +310,7 @@ export function encodeQR(text: string): QRMatrix {
   let bestScore = Infinity;
   for (let mask = 0; mask < 8; mask++) {
     const candidate = base.map((row, r) =>
-      row.map((val, c) => (isFunc[r][c] ? val : maskMatches(mask, r, c) ? !val : val)),
+      row.map((val, c) => (isFunc[r][c] ? val : val !== maskMatches(mask, r, c))),
     );
     writeFormat(candidate, mask);
     const score = penaltyScore(candidate);
