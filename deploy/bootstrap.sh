@@ -5304,7 +5304,7 @@ setup_terminal() { [ -t 1 ] && (: <"$SETUP_TTY") 2>/dev/null; }
 summary_next() {
   local owner rule="================================================================================"
   if bootstrap_from_tui; then
-    log "Returning to the setup console to create the Owner account and verify panel access."
+    log "Host installation finished."
     return 0
   fi
   owner="$(owner_state)"
@@ -5313,41 +5313,35 @@ summary_next() {
     log "Felis is running. Sign in at https://$(auth_hostname admin_hostname "op.console.${FELIS_ROOT_DOMAIN}")"
     log "Local access: https://$(auth_hostname admin_hostname "op.console.${FELIS_ROOT_DOMAIN}"):${FELIS_PANEL_NODEPORT}"
     log "Passkey requires the configured hostname; direct IP access cannot use Passkey."
-    log "Email, edge and storage settings: sudo felis setup"
+    log "Manage domain, Cloudflare Tunnel, mail, storage and backups in the Web panel (Platform settings)."
     log "$rule"
     return 0
   fi
-  if [ "$owner" = no ] && [ -z "${FELIS_NO_SETUP:-}" ] && setup_terminal; then
+  if [ "$owner" = no ] && [ -z "${FELIS_NO_SETUP:-}" ]; then
     SETUP_CONSOLE=1
-    log "Next: create the Owner account. The setup console starts now; if you leave it,"
-    log "run  sudo felis setup  to come back to it."
+    log "Next: complete setup on the Web using the one-time link below."
+    log "All settings (domain, Cloudflare Tunnel, mail, storage, backups) are configured in the Web panel."
   else
-    log "Next: create the Owner account. Run on this host:"
-    log "    sudo felis setup"
+    log "Next: generate a one-time Web setup link on this host:"
+    log "    sudo felis setup-link"
   fi
-  log "It sets up how the panel is reached and outgoing mail, then prints a one-time setup link:"
-  log "open it in a browser to finish the Owner account. Minecraft is not needed; link it later in the panel."
   log "$rule"
 }
 
-# Setup-console failure must not trigger installer rollback after installation has already succeeded.
+# Setup-link generation must not trigger installer rollback after installation has already succeeded.
 start_setup_console() {
   [ "$SETUP_CONSOLE" = 1 ] || return 0
   resume_package_background_timers
-  # The install is done, and felis setup can start the installer itself (its host
-  # bootstrap step): an inherited run lock would stop that run as a second one.
   exec 9>&-
-  "$HOST_BIN" setup <"$SETUP_TTY" \
-    || warn "the setup console exited with status $?; run 'sudo felis setup' to come back to it"
+  "$HOST_BIN" setup \
+    || warn "could not mint the one-time setup link (exit $?); run 'sudo felis setup-link' to generate one"
 }
 
 prompt_install_mode() {
   if [ "$INSTALL_MODE" = reconfigure ]; then log "install mode: reconfigure ${FELIS_RECONFIGURE:-}"; return; fi
-  if [ "$INSTALL_MODE" = worker ]; then log "install mode: worker";return; fi
-  if [ "$INSTALL_MODE" = worker-upgrade ]; then log "install mode: worker update";return; fi
-  if [ "$INSTALL_MODE" = controller-join ]; then log "install mode: controller join";return; fi
-  # felis setup carries on to the Owner and edge setup, which needs the control plane, so
-  # a nano install under it could only end in a setup error.
+  if [ "$INSTALL_MODE" = worker ]; then log "install mode: worker"; return; fi
+  if [ "$INSTALL_MODE" = worker-upgrade ]; then log "install mode: worker update"; return; fi
+  if [ "$INSTALL_MODE" = controller-join ]; then log "install mode: controller join"; return; fi
   if bootstrap_from_tui; then
     [ "$INSTALL_MODE" != nano ] || die "felis setup installs the full control plane; for Felis-nano run deploy/bootstrap.sh with FELIS_INSTALL_MODE=nano"
     INSTALL_MODE="full"
@@ -5360,33 +5354,13 @@ prompt_install_mode() {
     *) die "FELIS_INSTALL_MODE must be 'full', 'nano' or 'worker', got: ${INSTALL_MODE}" ;;
   esac
 
-  # A felis-nano unit with no full install beside it makes this re-run a nano update;
-  # defaulting to full there would put k3s and Postgres on a host that asked for neither.
-  local def=full n=1 reply
-  if [ -e "$NANO_SERVICE" ] && [ ! -e "$BOOTSTRAP_DONE" ]; then def=nano n=2; fi
-
-  # Prompt through /dev/tty, never piped script stdin; absent controlling terminals use defaults.
-  if ! (: </dev/tty) 2>/dev/null; then
-    INSTALL_MODE="$def"
-    log "no terminal for a prompt; defaulting to a ${def} install (set FELIS_INSTALL_MODE=full or nano to override)"
-    return 0
+  # Preserve existing nano-only hosts on rerun; fresh hosts default non-interactively to full.
+  if [ -e "$NANO_SERVICE" ] && [ ! -e "$BOOTSTRAP_DONE" ]; then
+    INSTALL_MODE="nano"
+  else
+    INSTALL_MODE="full"
   fi
-
-  printf '\n'
-  printf 'What do you want to install on this host?\n'
-  printf '  [1] Felis       — full control plane (k3s + Postgres + panel; orchestrates Minecraft servers)\n'
-  printf '  [2] Felis-nano  — login control for your own Velocity network (accounts, Yggdrasil sources, panel; no k3s)\n'
-  while :; do
-    printf 'Choose [1/2] (default %s): ' "$n"
-    IFS= read -r reply </dev/tty || reply=""
-    case "$reply" in
-      "") INSTALL_MODE="$def"; break ;;
-      1|full|Felis|felis) INSTALL_MODE="full"; break ;;
-      2|nano|felis-nano|Felis-nano) INSTALL_MODE="nano"; break ;;
-      *) printf 'Please enter 1 or 2.\n' ;;
-    esac
-  done
-  log "install mode: ${INSTALL_MODE}"
+  log "install mode: ${INSTALL_MODE} (non-interactive; set FELIS_INSTALL_MODE=full or nano to override)"
 }
 
 install_go_toolchain() {

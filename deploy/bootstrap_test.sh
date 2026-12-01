@@ -833,7 +833,7 @@ else
     "$(run_mode "$sdir/felis-nano.service" "$sdir/bootstrap.done")"
   out="$(run_mode "$sdir/absent.service" "$sdir/absent.done")"
   expect "a fresh host defaults to full" "MODE: full" "$out"
-  expect "no controlling terminal takes the no-prompt path" "LOG: no terminal for a prompt" "$out"
+  expect "fresh install is non-interactive" "LOG: install mode: full (non-interactive;" "$out"
   # felis setup needs the control plane: nano is refused and the nano-only default does not apply.
   expect "felis setup refuses FELIS_INSTALL_MODE=nano" "DIE: felis setup installs the full control plane" \
     "$(run_mode "$sdir/absent.service" "$sdir/absent.done" nano 1)"
@@ -2736,45 +2736,40 @@ started() { grep -q '^felis setup$' "$next_dir/journal"; }
 
 out="$(TERMINAL=1 run_next t)"
 expect "with an Owner the summary ends on where to sign in" "LOG: Felis is running. Sign in at https://op.console.example.net" "$out"
-expect "  and where to change settings" "LOG: Email, edge and storage settings: sudo felis setup" "$out"
-if started; then echo "FAIL with an Owner the setup console must not start: $out"; fails=$((fails + 1)); else echo "PASS   and the setup console does not start"; fi
+expect "  and directs settings to the Web panel" "LOG: Manage domain, Cloudflare Tunnel, mail, storage and backups in the Web panel" "$out"
+if started; then echo "FAIL with an Owner setup must not run: $out"; fails=$((fails + 1)); else echo "PASS   and setup does not run"; fi
 
 out="$(TERMINAL=1 run_next f)"
-expect "with no Owner on a terminal the summary says the setup console starts" "LOG: Next: create the Owner account. The setup console starts now" "$out"
-expect "  and that it ends on a one-time setup link for the Owner" "prints a one-time setup link" "$out"
-expect "  with Minecraft left optional" "Minecraft is not needed" "$out"
-if started; then echo "PASS   and starts it"; else echo "FAIL the setup console did not start: $out"; fails=$((fails + 1)); fi
-expect "  on the terminal's keys" "keys from the terminal" "$(cat "$next_dir/stdin")"
-# felis setup can run the installer itself (its host bootstrap step), which would take an
-# inherited run lock for a second installer run.
+expect "with no Owner the summary points to the one-time Web link" "LOG: Next: complete setup on the Web using the one-time link below." "$out"
+if started; then echo "PASS   and mints the Web setup link"; else echo "FAIL setup link generation did not run: $out"; fails=$((fails + 1)); fi
 case "$(cat "$next_dir/journal")" in
-  *"fd 9 open"*) echo "FAIL the setup console must not inherit the installer's run lock"; fails=$((fails + 1)) ;;
+  *"fd 9 open"*) echo "FAIL setup must not inherit the installer's run lock"; fails=$((fails + 1)) ;;
   *) echo "PASS   without the installer's run lock" ;;
 esac
 case "$(cat "$next_dir/journal")" in
   *"systemctl start apt-daily.timer"*"felis setup"*) echo "PASS   after the package timers are back" ;;
-  *) echo "FAIL the package timers must restart before the setup console: $(cat "$next_dir/journal")"; fails=$((fails + 1)) ;;
+  *) echo "FAIL the package timers must restart before setup: $(cat "$next_dir/journal")"; fails=$((fails + 1)) ;;
 esac
 expect "  and the install ends cleanly" "exit 0" "$out"
 
 out="$(run_next f)"
-expect "with no Owner and no terminal the summary names the command" "LOG:     sudo felis setup" "$out"
-if started; then echo "FAIL with no terminal the setup console must not start: $out"; fails=$((fails + 1)); else echo "PASS   and the setup console does not start into the log"; fi
+expect "with no Owner even without a terminal setup prints the Web link" "LOG: Next: complete setup on the Web using the one-time link below." "$out"
+if started; then echo "PASS   and mints the Web setup link non-interactively"; else echo "FAIL setup link generation must work without a TTY: $out"; fails=$((fails + 1)); fi
 
 out="$(TERMINAL=1 FELIS_NO_SETUP=1 run_next f)"
-expect "FELIS_NO_SETUP names the command" "LOG:     sudo felis setup" "$out"
-if started; then echo "FAIL FELIS_NO_SETUP must keep the setup console closed: $out"; fails=$((fails + 1)); else echo "PASS   and keeps the setup console closed"; fi
+expect "FELIS_NO_SETUP names the command" "LOG:     sudo felis setup-link" "$out"
+if started; then echo "FAIL FELIS_NO_SETUP must skip setup link minting: $out"; fails=$((fails + 1)); else echo "PASS   and skips setup link minting"; fi
 
 out="$(TERMINAL=1 run_next fail)"
-expect "a database that does not answer names the command" "LOG:     sudo felis setup" "$out"
-if started; then echo "FAIL an unknown Owner must not start the setup console: $out"; fails=$((fails + 1)); else echo "PASS   and the setup console does not start"; fi
+expect "a database that does not answer names the command" "LOG:     sudo felis setup-link" "$out"
+if started; then echo "FAIL an unknown Owner must not mint a setup link: $out"; fails=$((fails + 1)); else echo "PASS   and does not mint a setup link"; fi
 
 out="$(TERMINAL=1 FELIS_BOOTSTRAP_FROM_TUI=1 run_next f)"
-expect "under felis setup the console carries on" "LOG: Returning to the setup console to create the Owner account" "$out"
-if started; then echo "FAIL under felis setup a second console must not start: $out"; fails=$((fails + 1)); else echo "PASS   and no second console starts"; fi
+expect "under bootstrap_from_tui host install finishes cleanly" "LOG: Host installation finished." "$out"
+if started; then echo "FAIL under bootstrap_from_tui a second setup must not start: $out"; fails=$((fails + 1)); else echo "PASS   and no second setup starts"; fi
 
 out="$(TERMINAL=1 SETUP_EXIT=3 run_next f)"
-expect "a setup console that fails says how to come back" "WARN: the setup console exited with status 3; run 'sudo felis setup' to come back to it" "$out"
+expect "a setup link failure says how to retry" "WARN: could not mint the one-time setup link (exit 3); run 'sudo felis setup-link' to generate one" "$out"
 expect "  and the install still succeeds" "exit 0" "$out"
 case "$out" in
   *TRAP*) echo "FAIL the setup console's failure must not reach the ERR trap: $out"; fails=$((fails + 1)) ;;

@@ -89,6 +89,7 @@ var commands = map[string]func(args []string, stdout, stderr io.Writer) int{
 	"manifests":          cmdManifests,
 	"apply":              cmdApply,
 	"setup":              cmdSetup,
+	"setup-link":         cmdSetup,
 	"converge":           cmdConverge,
 	"rotate-token":       cmdRotateToken,
 	"domain":             cmdDomain,

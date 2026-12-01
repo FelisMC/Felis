@@ -29,6 +29,7 @@ func cmdSetup(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	cfgPath := fs.String("config", defaultSetupConfigPath, "path to felis.toml")
+	newLink := fs.Bool("new-link", false, "mint a fresh one-time Web setup URL even if an Owner already exists")
 	dev := fs.Bool("dev", false, "rejected: the install channel is chosen by the bootstrap installer, not by setup")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -97,19 +98,47 @@ func cmdSetup(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(&games, "felis setup: Minecraft services need attention: %v\n", err)
 	}
 
-	res, err := runSetupTUI(ctx, setup.repo, setup.cfg.Database, setup.cfg.Server.RootDomain, setup.cfg.Auth.AdminHostname, setup.cfg.Auth.PanelHostname, setup.cfg.Auth.AccessJWTAud, setup.cfg.K8s.Namespace, accountableOSUser(), setup.adminExists)
 	stdout.Write(games.Bytes())
-	if err != nil {
+	panelURL := setupPanelURL(setup.cfg)
+	if err := runHeadlessSetup(ctx, setup.repo, panelURL, accountableOSUser(), setup.adminExists, *newLink, stdout); err != nil {
 		fmt.Fprintf(stderr, "felis setup: %v\n", err)
 		return 1
 	}
-	panelURL := res.panelURL
-	if panelURL == "" {
-		panelURL = localPanelURL(setup.cfg.Server.RootDomain, setup.cfg.Auth.AdminHostname)
-	}
-
-	reportSetupResult(stdout, res, bootstrapped, setup.adminExists, panelURL)
 	return 0
+}
+
+func setupPanelURL(cfg *config.Config) string {
+	host := defaultAdminHostname(cfg.Server.RootDomain, cfg.Auth.AdminHostname)
+	if host == "" {
+		return ""
+	}
+	if cfg.Auth.DirectAccess() {
+		return fmt.Sprintf("https://%s:%d", host, setupPanelNodePort())
+	}
+	return "https://" + host
+}
+
+func runHeadlessSetup(ctx context.Context, repo ownerStore, panelURL, osUser string, adminExists, newLink bool, stdout io.Writer) error {
+	if adminExists && !newLink {
+		fmt.Fprintln(stdout, "felis setup: Owner account is already configured.")
+		if panelURL != "" {
+			fmt.Fprintf(stdout, "Web panel: %s\n", panelURL)
+		}
+		fmt.Fprintln(stdout, "Manage domain, Cloudflare Tunnel, mail, storage and backups in the Web panel (Platform settings).")
+		fmt.Fprintln(stdout, "Need a fresh setup link? Run: sudo felis setup-link -new-link (or sudo felis break-glass if locked out).")
+		return nil
+	}
+	out, err := performSetupOwner(ctx, repo, panelURL, osUser)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "\nfelis setup: Owner account %q ready for Web onboarding.\n", out.ownerUsername)
+	fmt.Fprintf(stdout, "Open this one-time URL within %s to complete Owner sign-in and configure Felis on the Web:\n\n    %s\n\n", setupTokenTTL, out.setupTokenURL)
+	fmt.Fprintln(stdout, "The local HTTPS certificate is self-signed; accept the browser warning on first visit.")
+	if out.auditErr != nil {
+		fmt.Fprintf(stdout, "WARNING: the accountability audit row was NOT written: %v\n", out.auditErr)
+	}
+	return nil
 }
 
 // reportSetupResult preserves the browser handoff after the TUI closes.

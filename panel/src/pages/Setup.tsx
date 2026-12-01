@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Loader2 } from "lucide-react";
+import { CheckCircle2, Loader2, Settings2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { AuthLayout } from "@/components/AuthLayout";
 import { Card, CardContent } from "@/components/ui/card";
@@ -31,6 +31,7 @@ export function Setup() {
   const [booting, setBooting] = useState(true);
   const [fatal, setFatal] = useState<{ message: string; retryable: boolean } | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [ready, setReady] = useState(false);
   const finishing = useRef(false);
 
   // Boot: redeem the URL token, or resume from the session if the token is already
@@ -79,16 +80,14 @@ export function Setup() {
     setState(await api.setupStatus());
   }, []);
 
-  // finish re-reads /me (so RequireAuth sees the authenticated session) and hands
-  // off to the dashboard. Idempotent — guarded so the completion effect fires once.
+  // Refresh identity once so RequireAuth sees the authenticated Owner session before handing off.
   const finish = useCallback(async () => {
     if (finishing.current) return;
     finishing.current = true;
     await refresh();
-    navigate("/", { replace: true });
-  }, [refresh, navigate]);
+    setReady(true);
+  }, [refresh]);
 
-  // Once nothing remains (email recorded AND a passkey enrolled), hand off.
   useEffect(() => {
     if (state && !state.setup_required) void finish();
   }, [state, finish]);
@@ -159,6 +158,23 @@ export function Setup() {
             <EmailStep initialEmail={state.email} onRecorded={reload} />
           ) : !state.has_passkey ? (
             <PasskeyStep onEnrolled={reload} onUseEmail={state.mail_available ? () => setPreferPasskey(false) : undefined} />
+          ) : ready ? (
+            <div className="space-y-4 py-2">
+              <div className="flex items-center gap-2 text-sm font-medium text-foreground">
+                <CheckCircle2 className="h-4 w-4 text-primary" />
+                {t("setup_done_title")}
+              </div>
+              <p className="text-sm text-muted-foreground">{t("setup_done_desc")}</p>
+              <div className="flex flex-col gap-2">
+                <Button className="w-full" onClick={() => navigate("/admin/settings", { replace: true })}>
+                  <Settings2 className="mr-2 h-4 w-4" />
+                  {t("setup_goto_settings")}
+                </Button>
+                <Button variant="outline" className="w-full" onClick={() => navigate("/", { replace: true })}>
+                  {t("setup_goto_dashboard")}
+                </Button>
+              </div>
+            </div>
           ) : (
             <div className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground">
               <Loader2 className="h-4 w-4 animate-spin" />
