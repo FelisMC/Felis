@@ -81,10 +81,12 @@ export function EmailVerifyStep({
   initialEmail,
   onVerified,
   onUsePasskey,
+  compact = false,
 }: {
   initialEmail: string | null;
   onVerified: () => Promise<void>;
-  onUsePasskey: () => void;
+  onUsePasskey?: () => void;
+  compact?: boolean;
 }) {
   const { t } = useTranslation("auth");
   const [email, setEmail] = useState(initialEmail ?? "");
@@ -127,10 +129,14 @@ export function EmailVerifyStep({
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-2 text-sm font-medium text-foreground">
-        <Mail className="h-4 w-4 text-primary" /> {t("setup_verify_step")}
-      </div>
-      <p className="text-sm text-muted-foreground">{t("setup_verify_desc")}</p>
+      {!compact && (
+        <div className="flex items-center gap-2 text-sm font-medium text-foreground">
+          <Mail className="h-4 w-4 text-primary" /> {t("setup_verify_step")}
+        </div>
+      )}
+      <p className={compact ? "text-xs leading-relaxed text-muted-foreground" : "text-sm text-muted-foreground"}>
+        {t("setup_verify_desc")}
+      </p>
       {sentTo === null ? (
         <form onSubmit={send} className="space-y-3">
           <div className="space-y-2">
@@ -182,9 +188,11 @@ export function EmailVerifyStep({
           </Button>
         </form>
       )}
-      <Button type="button" variant="link" className="w-full" disabled={busy} onClick={onUsePasskey}>
-        {t("setup_use_passkey")}
-      </Button>
+      {!compact && onUsePasskey && (
+        <Button type="button" variant="link" className="w-full" disabled={busy} onClick={onUsePasskey}>
+          {t("setup_use_passkey")}
+        </Button>
+      )}
     </div>
   );
 }

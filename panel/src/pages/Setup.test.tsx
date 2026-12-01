@@ -131,6 +131,7 @@ describe("Setup", () => {
     expect(screen.getByText(t("auth:setup_auth_card_title")).closest("[hidden]")).toBeNull();
     expect((screen.getByRole("button", { name: t("auth:setup_wizard_finish") }) as HTMLButtonElement).disabled).toBe(true);
 
+    await userEvent.click(screen.getByRole("tab", { name: new RegExp(t("auth:setup_totp_title")) }));
     await userEvent.click(screen.getByRole("button", { name: t("auth:setup_totp_begin") }));
     await userEvent.type(await screen.findByLabelText(t("auth:setup_totp_code_label")), "123456");
     await userEvent.click(screen.getByRole("button", { name: t("auth:setup_totp_verify") }));
