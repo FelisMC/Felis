@@ -1,15 +1,12 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   ArrowLeft,
   ArrowRight,
-  CheckCircle2,
+  Check,
+  ChevronRight,
   ExternalLink,
-  Fingerprint,
-  Globe2,
-  HardDriveUpload,
   Loader2,
-  Mail,
   Settings2,
   WifiOff,
 } from "lucide-react";
@@ -25,33 +22,51 @@ import { api, type SetupState } from "@/lib/api";
 import { useBranding } from "@/lib/branding";
 import { JobStatus } from "@/lib/domain";
 import { useAsync, useConfig, usePolling } from "@/lib/hooks";
-import type { NodeControlTask, PlatformMode } from "@/lib/types";
+import type { NodeControlTask } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { SetupAuthCard } from "./SetupAuthCard";
 import { SetupAccessForm, SetupMailForm, SetupModeForm, SetupStorageForm } from "./SetupForms";
 
 type WizardStepId = "access" | "storage" | "mode" | "mail" | "auth";
+type StepVisualState = "active" | "done" | "pending";
 
 interface WizardStepDef {
   id: WizardStepId;
-  icon: typeof Globe2;
   required: boolean;
 }
 
 const DNS_HOST = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
 
 const FULL_STEPS: WizardStepDef[] = [
-  { id: "access", icon: Globe2, required: false },
-  { id: "storage", icon: HardDriveUpload, required: false },
-  { id: "mode", icon: Settings2, required: false },
-  { id: "mail", icon: Mail, required: false },
-  { id: "auth", icon: Fingerprint, required: true },
+  { id: "access", required: false },
+  { id: "storage", required: false },
+  { id: "mode", required: false },
+  { id: "mail", required: false },
+  { id: "auth", required: true },
 ];
 
 const NANO_STEPS: WizardStepDef[] = [
-  { id: "mail", icon: Mail, required: false },
-  { id: "auth", icon: Fingerprint, required: true },
+  { id: "mail", required: false },
+  { id: "auth", required: true },
 ];
+
+const STEP_BUTTON_STYLES: Record<StepVisualState, string> = {
+  active: "bg-accent text-foreground",
+  done: "text-foreground/85 hover:bg-muted/60",
+  pending: "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
+};
+
+const STEP_INDEX_STYLES: Record<StepVisualState, string> = {
+  active: "bg-primary text-primary-foreground",
+  done: "bg-primary/15 text-primary",
+  pending: "bg-muted text-muted-foreground",
+};
+
+function stepVisualState(index: number, activeIndex: number): StepVisualState {
+  if (index === activeIndex) return "active";
+  if (index < activeIndex) return "done";
+  return "pending";
+}
 
 function safeNewAdminURL(adminHost: string, mode: string | undefined): string | null {
   const host = adminHost.trim().toLowerCase();
@@ -86,7 +101,7 @@ function BlockingBanner({
     return (
       <div
         role="alert"
-        className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-destructive/40 bg-destructive/10 px-6 py-2.5 text-xs text-foreground"
+        className="flex flex-wrap items-center justify-between gap-2 border-b border-destructive/40 bg-destructive/10 px-6 py-2.5 text-xs text-foreground"
       >
         <div className="space-y-0.5">
           <div className="flex items-center gap-2 font-medium text-destructive">
@@ -119,7 +134,7 @@ function BlockingBanner({
   return (
     <div
       role="status"
-      className="flex shrink-0 flex-wrap items-center gap-2 border-b border-amber-500/40 bg-amber-500/10 px-6 py-2.5 text-xs text-foreground"
+      className="flex flex-wrap items-center gap-2 border-b border-amber-500/40 bg-amber-500/10 px-6 py-2.5 text-xs text-foreground"
     >
       <Loader2 className="h-4 w-4 shrink-0 animate-spin text-amber-600 dark:text-amber-400" aria-hidden="true" />
       <span className="font-medium">{t("auth:setup_wizard_blocking", { action, stage })}</span>
@@ -128,170 +143,100 @@ function BlockingBanner({
   );
 }
 
-interface SidebarStatusBadges {
-  access?: string;
-  storage?: string;
-  mode?: string;
-  mail?: string;
+function TopStepper({
+  steps,
+  activeIndex,
+  blocked,
+  authReady,
+  onSelect,
+}: {
+  steps: WizardStepDef[];
+  activeIndex: number;
+  blocked: boolean;
+  authReady: boolean;
+  onSelect: (index: number) => void;
+}) {
+  const { t } = useTranslation("auth");
+  return (
+    <nav
+      aria-label={t("setup_wizard_steps")}
+      className="mx-auto flex w-full max-w-4xl flex-wrap items-center gap-1 px-5 py-2.5 lg:px-8"
+    >
+      {steps.map(({ id, required }, i) => {
+        const visual = stepVisualState(i, activeIndex);
+        const active = visual === "active";
+        const done = visual === "done";
+        const showRequired = required && !authReady;
+        return (
+          <Fragment key={id}>
+            <button
+              type="button"
+              disabled={blocked && !active}
+              aria-current={active ? "step" : undefined}
+              onClick={() => onSelect(i)}
+              className={cn(
+                "inline-flex items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+                STEP_BUTTON_STYLES[visual],
+              )}
+            >
+              <span
+                className={cn(
+                  "inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold",
+                  STEP_INDEX_STYLES[visual],
+                )}
+              >
+                {done ? <Check className="h-2.5 w-2.5" aria-hidden="true" /> : i + 1}
+              </span>
+              <span>{t(`setup_wizard_${id}`)}</span>
+              {showRequired && (
+                <Badge variant="default" className="px-1.5 py-0 text-[10px] font-normal">
+                  {t("setup_wizard_required_tag")}
+                </Badge>
+              )}
+            </button>
+            {i < steps.length - 1 && (
+              <ChevronRight className="hidden h-3.5 w-3.5 shrink-0 text-muted-foreground/50 sm:block" aria-hidden="true" />
+            )}
+          </Fragment>
+        );
+      })}
+    </nav>
+  );
 }
 
-function SetupSidebar({
+function SetupShell({
   steps,
   activeIndex,
   state,
   blocked,
-  badges,
   showSettingsButton,
+  banner,
   onSelect,
+  onPrev,
+  onNext,
   onFinish,
   onSettings,
+  children,
 }: {
   steps: WizardStepDef[];
   activeIndex: number;
   state: SetupState;
   blocked: boolean;
-  badges: SidebarStatusBadges;
   showSettingsButton: boolean;
+  banner?: ReactNode;
   onSelect: (index: number) => void;
-  onFinish: () => void;
-  onSettings: () => void;
-}) {
-  const { t } = useTranslation("auth");
-  const configSteps = steps.map((step, i) => ({ step, i })).filter(({ step }) => !step.required);
-  const requiredSteps = steps.map((step, i) => ({ step, i })).filter(({ step }) => step.required);
-
-  function renderNavItem(step: WizardStepDef, i: number) {
-    const Icon = step.icon;
-    const active = i === activeIndex;
-    const authReady = step.required && !state.setup_required;
-    const tag = step.required
-      ? authReady ? t("setup_auth_ready") : t("setup_auth_pending")
-      : badges[step.id as keyof SidebarStatusBadges];
-    return (
-      <button
-        key={step.id}
-        type="button"
-        disabled={blocked && !active}
-        aria-current={active ? "step" : undefined}
-        onClick={() => onSelect(i)}
-        className={cn(
-          "flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50",
-          active ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
-        )}
-      >
-        <span className="flex min-w-0 items-center gap-2.5">
-          {authReady ? (
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-          ) : (
-            <Icon className={cn("h-4 w-4 shrink-0", active && "text-primary")} aria-hidden="true" />
-          )}
-          <span className="truncate">{t(`setup_wizard_${step.id}`)}</span>
-        </span>
-        {tag && (
-          <Badge variant={authReady ? "default" : "muted"} className="shrink-0 px-1.5 py-0 text-[10px] font-normal">
-            {tag}
-          </Badge>
-        )}
-      </button>
-    );
-  }
-
-  return (
-    <aside className="flex w-full shrink-0 flex-col border-b border-border/80 bg-card/35 lg:w-64 lg:border-b-0 lg:border-r xl:w-72">
-      <div className="flex items-center gap-3 border-b border-border/70 px-5 py-4">
-        <span className="inline-flex items-center justify-center overflow-hidden rounded-lg border border-border/80 bg-white p-0.5 shadow-sm">
-          <BrandLogo size={26} />
-        </span>
-        <div className="min-w-0">
-          <h1 className="truncate text-sm font-semibold tracking-tight text-foreground">{t("setup_title")}</h1>
-          <p className="truncate text-xs text-muted-foreground">{t("setup_welcome", { name: state.username })}</p>
-        </div>
-      </div>
-
-      <nav aria-label={t("setup_wizard_steps")} className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
-        <div className="space-y-1">
-          <p className="px-2.5 pb-1 text-[11px] font-medium text-muted-foreground">{t("setup_nav_config_group")}</p>
-          {configSteps.map(({ step, i }) => renderNavItem(step, i))}
-        </div>
-        <div className="space-y-1">
-          <p className="px-2.5 pb-1 text-[11px] font-medium text-muted-foreground">{t("setup_nav_required_group")}</p>
-          {requiredSteps.map(({ step, i }) => renderNavItem(step, i))}
-        </div>
-      </nav>
-
-      <div className="space-y-2.5 border-t border-border/70 p-4">
-        <p className="text-[11px] leading-relaxed text-muted-foreground">
-          {state.setup_required ? t("setup_wizard_header_pending") : t("setup_done_title")}
-        </p>
-        <Button className="w-full" disabled={blocked || state.setup_required} onClick={onFinish}>
-          {t("setup_wizard_finish")}
-        </Button>
-        {showSettingsButton && !state.setup_required && (
-          <Button variant="outline" size="sm" className="w-full" disabled={blocked} onClick={onSettings}>
-            <Settings2 className="mr-1.5 h-3.5 w-3.5" />
-            {t("setup_goto_settings")}
-          </Button>
-        )}
-        <div className="pt-1 text-center">
-          <PoweredBy className="text-[11px]" />
-        </div>
-      </div>
-    </aside>
-  );
-}
-
-function StepNavFooter({
-  index,
-  total,
-  blocked,
-  onPrev,
-  onNext,
-}: {
-  index: number;
-  total: number;
-  blocked: boolean;
   onPrev: () => void;
   onNext: () => void;
-}) {
-  const { t } = useTranslation("auth");
-  const isFirst = index === 0;
-  const isLast = index === total - 1;
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 pt-5">
-      <div>
-        {!isFirst && (
-          <Button variant="outline" size="sm" disabled={blocked} onClick={onPrev}>
-            <ArrowLeft className="mr-1.5 h-3.5 w-3.5" />
-            {t("setup_wizard_prev")}
-          </Button>
-        )}
-      </div>
-      <div>
-        {!isLast && (
-          <Button variant="outline" size="sm" disabled={blocked} onClick={onNext}>
-            {t("setup_wizard_next")}
-            <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
-          </Button>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function SetupShell({
-  sidebar,
-  banner,
-  activeStep,
-  children,
-}: {
-  sidebar: ReactNode;
-  banner?: ReactNode;
-  activeStep: WizardStepId;
+  onFinish: () => void;
+  onSettings: () => void;
   children: ReactNode;
 }) {
   const { t, i18n } = useTranslation("auth");
   const { name, notice } = useBranding();
   const title = t("setup_title");
+  const activeStep = steps[activeIndex].id;
+  const isFirst = activeIndex === 0;
+  const isLast = activeIndex === steps.length - 1;
 
   useEffect(() => {
     document.documentElement.lang = i18n.language;
@@ -299,18 +244,52 @@ function SetupShell({
   }, [name, i18n.language, title]);
 
   return (
-    <div className="flex min-h-screen flex-col bg-background lg:h-screen lg:flex-row lg:overflow-hidden">
-      {sidebar}
-      <main className="flex min-w-0 flex-1 flex-col lg:overflow-y-auto">
-        <ConfigBanner className="rounded-none border-x-0 border-t-0 border-b" />
-        {notice && (
-          <p className="shrink-0 whitespace-pre-wrap break-words border-b border-border/70 bg-muted/15 px-6 py-2 text-xs leading-relaxed text-muted-foreground">
-            {notice}
-          </p>
-        )}
-        {banner}
-        <div className="mx-auto w-full max-w-4xl space-y-6 px-5 py-6 lg:px-10 lg:py-8">
-          <div className="space-y-1 border-b border-border/70 pb-4">
+    <div className="flex min-h-screen flex-col bg-background">
+      <ConfigBanner className="rounded-none border-x-0 border-t-0 border-b" />
+
+      <header className="sticky top-0 z-20 border-b border-border/80 bg-background/95 backdrop-blur-sm">
+        <div className="mx-auto flex w-full max-w-4xl flex-wrap items-center justify-between gap-3 px-5 py-3 lg:px-8">
+          <div className="flex items-center gap-2.5">
+            <span className="inline-flex items-center justify-center overflow-hidden rounded-lg border border-border/80 bg-white p-0.5 shadow-sm">
+              <BrandLogo size={24} />
+            </span>
+            <h1 className="text-sm font-semibold tracking-tight text-foreground">{title}</h1>
+            <span aria-hidden="true" className="text-xs text-muted-foreground/60">·</span>
+            <span className="text-xs text-muted-foreground">{t("setup_welcome", { name: state.username })}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            {showSettingsButton && !state.setup_required && (
+              <Button variant="outline" size="sm" disabled={blocked} onClick={onSettings}>
+                <Settings2 className="mr-1.5 h-3.5 w-3.5" />
+                {t("setup_goto_settings")}
+              </Button>
+            )}
+            <Button size="sm" disabled={blocked || state.setup_required} onClick={onFinish}>
+              {t("setup_wizard_finish")}
+            </Button>
+          </div>
+        </div>
+        <div className="border-t border-border/60 bg-muted/15">
+          <TopStepper
+            steps={steps}
+            activeIndex={activeIndex}
+            blocked={blocked}
+            authReady={!state.setup_required}
+            onSelect={onSelect}
+          />
+        </div>
+      </header>
+
+      {notice && (
+        <p className="whitespace-pre-wrap break-words border-b border-border/70 bg-muted/15 px-6 py-2 text-center text-xs leading-relaxed text-muted-foreground">
+          {notice}
+        </p>
+      )}
+      {banner}
+
+      <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col px-5 py-6 lg:px-8 lg:py-8">
+        <div className="mb-6 flex flex-wrap items-baseline justify-between gap-2 border-b border-border/70 pb-4">
+          <div className="space-y-1">
             <h2 className="text-lg font-semibold tracking-tight text-foreground">
               {t(`setup_wizard_${activeStep}`)}
             </h2>
@@ -318,64 +297,70 @@ function SetupShell({
               {t(`setup_step_desc_${activeStep}`)}
             </p>
           </div>
-          {children}
+          <span className="text-[11px] text-muted-foreground">
+            {state.setup_required ? t("setup_wizard_header_pending") : t("setup_done_title")}
+          </span>
         </div>
+
+        <div className="flex-1">{children}</div>
+
+        <footer className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-border/70 pt-4">
+          <div>
+            {!isFirst && (
+              <Button variant="outline" size="sm" disabled={blocked} onClick={onPrev}>
+                <ArrowLeft className="mr-1.5 h-3.5 w-3.5" />
+                {t("setup_wizard_prev")}
+              </Button>
+            )}
+          </div>
+          <div className="flex items-center gap-3">
+            <PoweredBy className="text-[11px]" />
+            {!isLast && (
+              <Button size="sm" disabled={blocked} onClick={onNext}>
+                {t("setup_wizard_next")}
+                <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
+              </Button>
+            )}
+          </div>
+        </footer>
       </main>
     </div>
   );
 }
 
 function NanoSetupWizard({ state, onStateUpdated }: { state: SetupState; onStateUpdated: () => Promise<void> }) {
-  const { t } = useTranslation("auth");
   const navigate = useNavigate();
   const [index, setIndex] = useState(0);
   const [mailSkipped, setMailSkipped] = useState(false);
-  const [mailConfigured, setMailConfigured] = useState(state.mail_available);
   const activeStep = NANO_STEPS[index].id;
-
-  const mailBadge = mailConfigured ? t("setup_badge_configured") : mailSkipped ? t("setup_badge_skipped") : t("setup_badge_unconfigured");
 
   return (
     <SetupShell
-      activeStep={activeStep}
-      sidebar={
-        <SetupSidebar
-          steps={NANO_STEPS}
-          activeIndex={index}
-          state={state}
-          blocked={false}
-          badges={{ mail: mailBadge }}
-          showSettingsButton={false}
-          onSelect={setIndex}
-          onFinish={() => navigate("/", { replace: true })}
-          onSettings={() => navigate("/", { replace: true })}
-        />
-      }
+      steps={NANO_STEPS}
+      activeIndex={index}
+      state={state}
+      blocked={false}
+      showSettingsButton={false}
+      onSelect={setIndex}
+      onPrev={() => setIndex((i) => Math.max(0, i - 1))}
+      onNext={() => setIndex((i) => Math.min(NANO_STEPS.length - 1, i + 1))}
+      onFinish={() => navigate("/", { replace: true })}
+      onSettings={() => navigate("/", { replace: true })}
     >
       <StepPanel active={activeStep === "mail"}>
-        <SetupMailForm skipped={mailSkipped} onSkipChange={setMailSkipped} onConfiguredChange={setMailConfigured} />
+        <SetupMailForm skipped={mailSkipped} onSkipChange={setMailSkipped} />
       </StepPanel>
       <StepPanel active={activeStep === "auth"}>
         <SetupAuthCard state={state} onUpdated={onStateUpdated} />
       </StepPanel>
-      <StepNavFooter
-        index={index}
-        total={NANO_STEPS.length}
-        blocked={false}
-        onPrev={() => setIndex((i) => Math.max(0, i - 1))}
-        onNext={() => setIndex((i) => Math.min(NANO_STEPS.length - 1, i + 1))}
-      />
     </SetupShell>
   );
 }
 
 function FullSetupWizard({ state, onStateUpdated }: { state: SetupState; onStateUpdated: () => Promise<void> }) {
-  const { t } = useTranslation(["auth", "admin"]);
   const navigate = useNavigate();
   const [index, setIndex] = useState(0);
   const [mailSkipped, setMailSkipped] = useState(false);
-  const [mailConfigured, setMailConfigured] = useState(state.mail_available);
-  const [platformMode, setPlatformMode] = useState<PlatformMode>("team");
   const activeStep = FULL_STEPS[index].id;
 
   const overview = useAsync(api.hostOverview, []);
@@ -405,38 +390,25 @@ function FullSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
     overview.data?.connection?.mode,
   );
 
-  const accessMode = overview.data?.connection?.mode;
-  const storageMode = overview.data?.storage?.mode;
-  const badges: SidebarStatusBadges = {
-    access: accessMode ? t(`admin:access_mode_${accessMode}`) : undefined,
-    storage: storageMode === "s3" ? t("auth:setup_badge_s3") : storageMode ? t("auth:setup_badge_local") : undefined,
-    mode: platformMode === "community" ? t("auth:setup_badge_community") : t("auth:setup_badge_team"),
-    mail: mailConfigured
-      ? t("auth:setup_badge_configured")
-      : mailSkipped
-        ? t("auth:setup_badge_skipped")
-        : t("auth:setup_badge_unconfigured"),
-  };
-
   return (
     <SetupShell
-      activeStep={activeStep}
+      steps={FULL_STEPS}
+      activeIndex={index}
+      state={state}
+      blocked={blocked}
+      showSettingsButton
       banner={<BlockingBanner activeTask={activeTask} disconnected={disconnected} newAdminURL={newAdminURL} />}
-      sidebar={
-        <SetupSidebar
-          steps={FULL_STEPS}
-          activeIndex={index}
-          state={state}
-          blocked={blocked}
-          badges={badges}
-          showSettingsButton
-          onSelect={setIndex}
-          onFinish={() => navigate("/", { replace: true })}
-          onSettings={() => navigate("/admin/platform?tab=access", { replace: true })}
-        />
-      }
+      onSelect={setIndex}
+      onPrev={() => setIndex((i) => Math.max(0, i - 1))}
+      onNext={() => setIndex((i) => Math.min(FULL_STEPS.length - 1, i + 1))}
+      onFinish={() => navigate("/", { replace: true })}
+      onSettings={() => navigate("/admin/platform?tab=access", { replace: true })}
     >
-      {overviewError && <MessageLine kind="error" message={overviewError} />}
+      {overviewError && (
+        <div className="mb-4">
+          <MessageLine kind="error" message={overviewError} />
+        </div>
+      )}
 
       <StepPanel active={activeStep === "access"}>
         <SetupAccessForm overview={overview} />
@@ -447,24 +419,16 @@ function FullSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
       </StepPanel>
 
       <StepPanel active={activeStep === "mode"}>
-        <SetupModeForm onModeChanged={setPlatformMode} />
+        <SetupModeForm />
       </StepPanel>
 
       <StepPanel active={activeStep === "mail"}>
-        <SetupMailForm skipped={mailSkipped} onSkipChange={setMailSkipped} onConfiguredChange={setMailConfigured} />
+        <SetupMailForm skipped={mailSkipped} onSkipChange={setMailSkipped} />
       </StepPanel>
 
       <StepPanel active={activeStep === "auth"}>
         <SetupAuthCard state={state} onUpdated={onStateUpdated} />
       </StepPanel>
-
-      <StepNavFooter
-        index={index}
-        total={FULL_STEPS.length}
-        blocked={blocked}
-        onPrev={() => setIndex((i) => Math.max(0, i - 1))}
-        onNext={() => setIndex((i) => Math.min(FULL_STEPS.length - 1, i + 1))}
-      />
     </SetupShell>
   );
 }
