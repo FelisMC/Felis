@@ -571,9 +571,45 @@ function initMockDevtools() {
           el("button", { type: "button", onClick: () => void postMock("op-approve") }, `立即批准待审 OP（${state.pendingOpLogins}）`),
         ),
         el("div", { class: "row", style: "margin-top:6px" },
-          el("button", { type: "button", onClick: () => void startSetup(true) }, "进入 /setup（邮件）"),
-          el("button", { type: "button", onClick: () => void startSetup(false) }, "进入 /setup（无邮件）"),
-          el("button", { type: "button", class: "primary", onClick: () => void completeSetup() }, "一键完成 Setup"),
+          el("button", { type: "button", onClick: () => void startSetup(true) }, "首装（含 SMTP）"),
+          el("button", { type: "button", onClick: () => void startSetup(false) }, "首装（无 SMTP）"),
+          el("button", { type: "button", class: "primary", onClick: () => void completeSetup() }, "一键完成初始化"),
+        ),
+      ),
+      el("div", { style: "margin-top:10px" },
+        el("div", { class: "sec-title" }, "Owner 认证凭据状态（点击切换）"),
+        el("div", { class: "row" },
+          [
+            ["hasPasskey", "Passkey", Boolean(cfg.setup?.hasPasskey)],
+            ["hasTOTP", "TOTP", Boolean(cfg.setup?.hasTOTP)],
+            ["emailVerified", "邮箱已验", Boolean(cfg.setup?.emailVerified)],
+            ["hasPassword", "应急密码", Boolean(cfg.setup?.hasPassword)],
+          ].map(([key, label, active]) =>
+            el("button", {
+              type: "button",
+              class: active ? (key === "hasPassword" ? "danger active" : "active") : "",
+              onClick: async () => {
+                const patch = { [key]: !active };
+                if (key === "emailVerified" && !active && !cfg.setup?.email) {
+                  patch.email = "owner@mock.felis.local";
+                }
+                await postMock("config", { mockConfig: { setup: patch } });
+                location.reload();
+              },
+            }, label),
+          ),
+          el("button", {
+            type: "button",
+            class: "danger",
+            onClick: async () => {
+              await postMock("config", {
+                mockConfig: {
+                  setup: { hasPasskey: false, hasTOTP: false, emailVerified: false, hasPassword: false },
+                },
+              });
+              location.reload();
+            },
+          }, "清空"),
         ),
       ),
     );

@@ -492,6 +492,8 @@ async function handleMockControlRoute(ctx: RequestContext, setState: (next: Mock
       email: null,
       emailVerified: false,
       hasPasskey: false,
+      hasTOTP: false,
+      hasPassword: false,
     };
     clearSessionCookie(ctx.res);
     sendJSON(ctx.res, 200, { url: "/setup?token=mock-setup-token" });
