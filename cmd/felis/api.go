@@ -20,6 +20,7 @@ import (
 
 	"felis.lolicon.best/internal/api"
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
+	"felis.lolicon.best/internal/authfactor"
 	"felis.lolicon.best/internal/backupjob"
 	"felis.lolicon.best/internal/build"
 	"felis.lolicon.best/internal/config"
@@ -426,6 +427,7 @@ func buildAPIHandler(d apiBuildDeps, stderr io.Writer) *api.API {
 		Logs:                    api.NewK8sLogStreamer(d.clientset, cfg.K8s.Namespace),
 		BuildLogs:               api.NewK8sBuildLogStreamer(d.clientset, cfg.Registry.BuildNamespace),
 		Internal:                d.internalAuth,
+		FactorSecretKey:         deriveFactorSecretKey(os.Getenv("FELIS_FACTOR_KEY"), d.internalAuth),
 		Builder:                 d.builder,
 		Images:                  imagePinner(cfg.Registry.URL),
 		Software:                &software.Resolver{CacheTTL: 10 * time.Minute},
@@ -632,6 +634,19 @@ func probeBuildUserNamespaces(ctx context.Context, jobs *build.K8sJobs, cfg buil
 	default:
 		fmt.Fprintln(stderr, "felis api: build pods run without a user namespace: this node cannot start a pod with hostUsers: false")
 	}
+}
+
+// deriveFactorSecretKey sources the TOTP encryption key from outside Postgres so DB dumps alone cannot decrypt secrets.
+func deriveFactorSecretKey(explicit string, tokens api.CallerTokens) []byte {
+	if s := strings.TrimSpace(explicit); s != "" {
+		return authfactor.DeriveKey([]byte(s))
+	}
+	for _, caller := range []api.Caller{api.CallerOps, api.CallerVelocity} {
+		if s := strings.TrimSpace(tokens[caller]); s != "" {
+			return authfactor.DeriveKey([]byte(s))
+		}
+	}
+	return nil
 }
 
 func internalAPIBaseURL() string {

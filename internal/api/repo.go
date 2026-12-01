@@ -167,6 +167,16 @@ type StaffUser struct {
 	EmailVerified bool
 }
 
+// TOTPRecord stores one user's encrypted TOTP secret and replay watermark.
+type TOTPRecord struct {
+	UserID       string
+	SecretEnc    []byte
+	Pending      bool
+	LastUsedStep int64
+	CreatedAt    time.Time
+	ConfirmedAt  *time.Time
+}
+
 // PasskeyCredential is one bound passkey; it holds only public attestation material.
 type PasskeyCredential struct {
 	ID             string
@@ -352,6 +362,14 @@ type Repo interface {
 	DeletePasskeyCredential(ctx context.Context, userID, id string) error
 	// DeleteAllPasskeyCredentialsForUser unbinds every passkey of a user; zero rows is success. Pair it with a session revoke.
 	DeleteAllPasskeyCredentialsForUser(ctx context.Context, userID string) error
+
+	UpsertPendingTOTP(ctx context.Context, userID string, secretEnc []byte, now time.Time) error
+	GetTOTP(ctx context.Context, userID string) (TOTPRecord, error)
+	ConfirmTOTP(ctx context.Context, userID string, step int64, now time.Time) error
+	ConsumeTOTPStep(ctx context.Context, userID string, step int64) (bool, error)
+	DeleteTOTP(ctx context.Context, userID string) error
+	GetOwnerPasswordHash(ctx context.Context, userID string) (string, error)
+	SetOwnerPasswordHash(ctx context.Context, userID, hash string) error
 	// AdvanceCredentialSignCount requires accepted clone policy; missing credentials are a no-op and counters cannot regress.
 	AdvanceCredentialSignCount(ctx context.Context, credentialID string, newSignCount uint32, usedAt time.Time) error
 

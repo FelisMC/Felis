@@ -5893,6 +5893,9 @@ paths:
                   email: { type: string }
                   email_verified: { type: boolean }
                   has_passkey: { type: boolean }
+                  has_totp: { type: boolean }
+                  has_password: { type: boolean }
+                  totp_available: { type: boolean }
                   setup_required: { type: boolean }
                   mail_available: { type: boolean }
         '400':
@@ -5946,6 +5949,9 @@ paths:
                   email: { type: string }
                   email_verified: { type: boolean }
                   has_passkey: { type: boolean }
+                  has_totp: { type: boolean }
+                  has_password: { type: boolean }
+                  totp_available: { type: boolean }
                   setup_required: { type: boolean }
                   mail_available: { type: boolean }
         '401':
@@ -12887,3 +12893,158 @@ paths:
           $ref: '#/components/responses/NotFound'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/auth/totp/login:
+    post:
+      operationId: authTOTPLogin
+      tags: [auth]
+      summary: Sign in with account identifier and 6-digit TOTP authenticator code
+      x-felis-face: [external]
+      x-felis-tier: public
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, code]
+              properties:
+                email: { type: string }
+                code: { type: string }
+      responses:
+        "200":
+          description: Authenticated session created
+  /api/v1/auth/password/login:
+    post:
+      operationId: authPasswordLogin
+      tags: [auth]
+      summary: Sign in with Owner high-risk fallback password (returns 403 when disabled)
+      x-felis-face: [external]
+      x-felis-tier: public
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string }
+                password: { type: string }
+      responses:
+        "200":
+          description: Authenticated Owner session created
+        "403":
+          description: Password login disabled by default
+  /api/v1/account/totp:
+    get:
+      operationId: getAccountTOTP
+      tags: [account]
+      summary: Return whether an authenticator app is enrolled for the current account
+      x-felis-face: [external]
+      x-felis-tier: app
+      x-felis-setup-allowed: true
+      responses:
+        "200":
+          description: TOTP enrollment status
+    delete:
+      operationId: deleteAccountTOTP
+      tags: [account]
+      summary: Remove the enrolled authenticator app (refused if last sign-in factor for staff)
+      x-felis-face: [external]
+      x-felis-tier: app
+      x-felis-setup-allowed: true
+      responses:
+        "200":
+          description: TOTP removed
+  /api/v1/account/totp/enroll/begin:
+    post:
+      operationId: beginAccountTOTPEnroll
+      tags: [account]
+      summary: Generate a pending TOTP secret and otpauth URI for the current account
+      x-felis-face: [external]
+      x-felis-tier: app
+      x-felis-setup-allowed: true
+      responses:
+        "200":
+          description: Pending TOTP secret and URI
+  /api/v1/account/totp/enroll/finish:
+    post:
+      operationId: finishAccountTOTPEnroll
+      tags: [account]
+      summary: Verify a 6-digit code to activate the pending TOTP authenticator
+      x-felis-face: [external]
+      x-felis-tier: app
+      x-felis-setup-allowed: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string }
+      responses:
+        "200":
+          description: TOTP enabled
+  /api/v1/account/reauth/totp:
+    post:
+      operationId: reauthTOTP
+      tags: [account]
+      summary: Confirm recent authentication using a 6-digit TOTP code
+      x-felis-face: [external]
+      x-felis-tier: app
+      x-felis-setup-allowed: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string }
+      responses:
+        "200":
+          description: Reauth window refreshed
+  /api/v1/account/password:
+    get:
+      operationId: getOwnerPasswordStatus
+      tags: [account]
+      summary: Return whether Owner high-risk password fallback is enabled
+      x-felis-face: [external]
+      x-felis-tier: owner
+      x-felis-setup-allowed: true
+      responses:
+        "200":
+          description: Owner password fallback status
+    post:
+      operationId: setOwnerPassword
+      tags: [account]
+      summary: Enable Owner high-risk strong password fallback after explicit risk acknowledgement
+      x-felis-face: [external]
+      x-felis-tier: owner
+      x-felis-setup-allowed: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password, acknowledge_risk]
+              properties:
+                password: { type: string }
+                acknowledge_risk: { type: boolean }
+      responses:
+        "200":
+          description: Owner password fallback enabled
+    delete:
+      operationId: disableOwnerPassword
+      tags: [account]
+      summary: Wipe Owner password hash and disable password sign-in
+      x-felis-face: [external]
+      x-felis-tier: owner
+      x-felis-setup-allowed: true
+      responses:
+        "200":
+          description: Owner password fallback disabled

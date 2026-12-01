@@ -145,6 +145,10 @@ type API struct {
 	exportsOnce sync.Once
 	exports     *exportRegistry
 
+	// FactorSecretKey is a 32-byte AES-256 key sourced outside Postgres for encrypting TOTP secrets at rest.
+	FactorSecretKey []byte
+	factorFails     factorFailGate
+
 	authDoorOnce         sync.Once
 	authDoorBuckets      *bucketSet
 	mailOnce             sync.Once
@@ -336,6 +340,8 @@ func (a *API) externalAPIRoutes() []apiRoute {
 		{Method: "POST", Pattern: "/api/v1/auth/passkey/login/discoverable/finish", Public: true, AuthDoor: true, h: a.handlePasskeyLoginDiscoverableFinish},
 		{Method: "POST", Pattern: "/api/v1/auth/email/start", Public: true, AuthDoor: true, h: a.handleLoginEmailStart},
 		{Method: "POST", Pattern: "/api/v1/auth/email/verify", Public: true, AuthDoor: true, h: a.handleLoginEmailVerify},
+		{Method: "POST", Pattern: "/api/v1/auth/totp/login", Public: true, AuthDoor: true, h: a.handleTOTPLogin},
+		{Method: "POST", Pattern: "/api/v1/auth/password/login", Public: true, AuthDoor: true, h: a.handlePasswordLogin},
 		{Method: "POST", Pattern: "/api/v1/auth/op-login/start", Public: true, AuthDoor: true, h: a.handleOpLoginStart},
 		{Method: "GET", Pattern: "/api/v1/auth/op-login/status/{id}", Public: true, h: a.handleOpLoginStatus},
 		{Method: "POST", Pattern: "/api/v1/auth/op-login/finish", Public: true, AuthDoor: true, h: a.handleOpLoginFinish},
@@ -476,6 +482,14 @@ func (a *API) externalAPIRoutes() []apiRoute {
 		{Method: "POST", Pattern: "/api/v1/account/reauth/passkey/finish", SetupAllowed: true, h: a.handleReauthPasskeyFinish},
 		{Method: "POST", Pattern: "/api/v1/account/reauth/email/start", SetupAllowed: true, h: a.handleReauthEmailStart},
 		{Method: "POST", Pattern: "/api/v1/account/reauth/email/verify", SetupAllowed: true, h: a.handleReauthEmailVerify},
+		{Method: "POST", Pattern: "/api/v1/account/reauth/totp", SetupAllowed: true, h: a.handleReauthTOTP},
+		{Method: "GET", Pattern: "/api/v1/account/totp", SetupAllowed: true, h: a.handleTOTPStatus},
+		{Method: "POST", Pattern: "/api/v1/account/totp/enroll/begin", SetupAllowed: true, h: a.handleTOTPEnrollBegin},
+		{Method: "POST", Pattern: "/api/v1/account/totp/enroll/finish", SetupAllowed: true, h: a.handleTOTPEnrollFinish},
+		{Method: "DELETE", Pattern: "/api/v1/account/totp", SetupAllowed: true, h: a.handleTOTPDelete},
+		{Method: "GET", Pattern: "/api/v1/account/password", Owner: true, Admin: true, SetupAllowed: true, h: a.handleOwnerPasswordStatus},
+		{Method: "POST", Pattern: "/api/v1/account/password", Owner: true, Admin: true, SetupAllowed: true, h: a.handleOwnerPasswordSet},
+		{Method: "DELETE", Pattern: "/api/v1/account/password", Owner: true, Admin: true, SetupAllowed: true, h: a.handleOwnerPasswordDisable},
 		{Method: "GET", Pattern: "/api/v1/account/sessions", h: a.handleListMySessions},
 		{Method: "DELETE", Pattern: "/api/v1/account/sessions/{hash}", h: a.handleRevokeMySession},
 		{Method: "POST", Pattern: "/api/v1/account/sessions/revoke-others", h: a.handleRevokeMyOtherSessions},
@@ -577,6 +591,7 @@ var nanoRoutes = routeSet(
 	"POST /api/v1/auth/passkey/login/begin", "POST /api/v1/auth/passkey/login/finish",
 	"POST /api/v1/auth/passkey/login/discoverable/begin", "POST /api/v1/auth/passkey/login/discoverable/finish",
 	"POST /api/v1/auth/email/start", "POST /api/v1/auth/email/verify",
+	"POST /api/v1/auth/totp/login", "POST /api/v1/auth/password/login",
 	"POST /api/v1/auth/op-login/start", "GET /api/v1/auth/op-login/status/{id}", "POST /api/v1/auth/op-login/finish",
 	"POST /api/v1/auth/bind",
 	"GET /api/v1/panel/language", "GET /api/v1/branding", "GET /api/v1/branding/logo", "GET /api/v1/branding/background",
@@ -588,6 +603,9 @@ var nanoRoutes = routeSet(
 	"GET /api/v1/account/passkey/credentials", "DELETE /api/v1/account/passkey/credentials/{id}",
 	"GET /api/v1/account/reauth", "POST /api/v1/account/reauth/passkey/begin", "POST /api/v1/account/reauth/passkey/finish",
 	"POST /api/v1/account/reauth/email/start", "POST /api/v1/account/reauth/email/verify",
+	"POST /api/v1/account/reauth/totp",
+	"GET /api/v1/account/totp", "POST /api/v1/account/totp/enroll/begin", "POST /api/v1/account/totp/enroll/finish", "DELETE /api/v1/account/totp",
+	"GET /api/v1/account/password", "POST /api/v1/account/password", "DELETE /api/v1/account/password",
 	"GET /api/v1/account/sessions", "DELETE /api/v1/account/sessions/{hash}", "POST /api/v1/account/sessions/revoke-others",
 	"GET /api/v1/account/api-tokens", "POST /api/v1/account/api-tokens", "DELETE /api/v1/account/api-tokens/{id}",
 	"GET /api/v1/settings/api-tokens", "PUT /api/v1/settings/api-tokens",
@@ -716,9 +734,23 @@ func (a *API) requireOnboarded(h http.HandlerFunc) http.HandlerFunc {
 				writeError(w, r, errAuthUnavailable)
 				return
 			}
-			if !hasVerifiedPasskey(creds) {
+			hasTOTP, totpErr := a.userHasConfirmedTOTP(r.Context(), p.UserID)
+			if totpErr != nil {
+				log.Printf("api: %s %s: onboarding totp check (request_id=%s): %v",
+					r.Method, r.URL.Path, requestIDFromContext(r.Context()), totpErr)
+				writeError(w, r, errAuthUnavailable)
+				return
+			}
+			hasPassword, pwErr := a.userHasOwnerPassword(r.Context(), p.UserID, p.Role)
+			if pwErr != nil {
+				log.Printf("api: %s %s: onboarding password check (request_id=%s): %v",
+					r.Method, r.URL.Path, requestIDFromContext(r.Context()), pwErr)
+				writeError(w, r, errAuthUnavailable)
+				return
+			}
+			if !hasVerifiedPasskey(creds) && !hasTOTP && !hasPassword {
 				writeError(w, r, newError(http.StatusForbidden, "setup_required",
-					"passkey enrollment is required before this action is available"))
+					"owner sign-in enrollment is required before this action is available"))
 				return
 			}
 		}
@@ -735,9 +767,9 @@ func hasVerifiedPasskey(creds []PasskeyCredential) bool {
 	return false
 }
 
-// setupRequired must match requireOnboarded: staff need a verified email or a passkey, players can always sign in again from the game.
-func setupRequired(role string, emailVerified, hasPasskey bool) bool {
-	return staffRole(role) && !emailVerified && !hasPasskey
+// setupRequired must match requireOnboarded: staff need a verified email, passkey, TOTP, or (for Owner) enabled fallback password.
+func setupRequired(role string, emailVerified, hasPasskey, hasTOTP, hasPassword bool) bool {
+	return staffRole(role) && !emailVerified && !hasPasskey && !hasTOTP && !(role == "owner" && hasPassword)
 }
 
 type ctxKey int

@@ -1,0 +1,170 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"felis.lolicon.best/internal/authfactor"
+)
+
+func newFactorTestAPI(t *testing.T) (*API, *fakeRepo, *time.Time, string) {
+	t.Helper()
+	now := time.Date(2026, 12, 1, 12, 0, 15, 0, time.UTC)
+	repo := newFakeRepo()
+	repo.settings[LocalAuthEnabledKey] = []byte("true")
+	repo.staff["owner"] = &StaffUser{
+		ID:       "u-owner",
+		Username: "owner",
+		Role:     "owner",
+	}
+	repo.staff["alice"] = &StaffUser{
+		ID:       "u-alice",
+		Username: "alice",
+		Role:     "admin",
+		Email:    "alice@example.com",
+	}
+	tok := "owner-session-token"
+	a := newTestAPI(repo, newFakeCluster())
+	a.External = staticExternal{p: &Principal{UserID: "u-owner", Username: "owner", Role: "owner", ViaSession: true, ViaAdminAccess: true, ReauthAt: now}}
+	a.FactorSecretKey = authfactor.DeriveKey([]byte("test-factor-key"))
+	a.Now = func() time.Time { return now }
+	return a, repo, &now, tok
+}
+
+func doWithCookie(h http.Handler, method, path, body, sessionTok string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if sessionTok != "" {
+		req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessionTok})
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	return w
+}
+
+func TestTOTPEnrollLoginReplayAndLockout(t *testing.T) {
+	a, _, now, ownerTok := newFactorTestAPI(t)
+	h := a.ExternalHandler()
+
+	// 1. Begin enrollment as Owner in setup state (no prior factors).
+	w := doWithCookie(h, http.MethodPost, "/api/v1/account/totp/enroll/begin", "{}", ownerTok)
+	if w.Code != http.StatusOK {
+		t.Fatalf("enroll/begin = %d %s", w.Code, w.Body.String())
+	}
+	var beginResp struct {
+		Secret     string `json:"secret"`
+		OtpauthURI string `json:"otpauth_uri"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &beginResp); err != nil || beginResp.Secret == "" || !strings.HasPrefix(beginResp.OtpauthURI, "otpauth://totp/") {
+		t.Fatalf("unexpected begin resp: %s", w.Body.String())
+	}
+
+	// 2. Finish enrollment with valid 6-digit code.
+	code, err := authfactor.TOTPCode(beginResp.Secret, *now)
+	if err != nil {
+		t.Fatalf("TOTPCode: %v", err)
+	}
+	w = doWithCookie(h, http.MethodPost, "/api/v1/account/totp/enroll/finish", `{"code":"`+code+`"}`, ownerTok)
+	if w.Code != http.StatusOK {
+		t.Fatalf("enroll/finish = %d %s", w.Code, w.Body.String())
+	}
+
+	// 3. Replaying the exact same step on login must fail.
+	w = doWithCookie(h, http.MethodPost, "/api/v1/auth/totp/login", `{"email":"owner","code":"`+code+`"}`, "")
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("replayed totp login = %d, want 401", w.Code)
+	}
+
+	// 4. Advancing 30s allows login and mints a session cookie.
+	*now = now.Add(30 * time.Second)
+	nextCode, _ := authfactor.TOTPCode(beginResp.Secret, *now)
+	w = doWithCookie(h, http.MethodPost, "/api/v1/auth/totp/login", `{"email":"owner","code":"`+nextCode+`"}`, "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("totp login = %d %s", w.Code, w.Body.String())
+	}
+	if len(w.Result().Cookies()) == 0 {
+		t.Fatal("totp login did not set session cookie")
+	}
+
+	// 5. Removing the last auth factor must be refused (409 last_auth_factor).
+	w = doWithCookie(h, http.MethodDelete, "/api/v1/account/totp", "", ownerTok)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("delete last totp = %d %s, want 409", w.Code, w.Body.String())
+	}
+
+	// 6. Five failed login attempts trigger 429 lockout.
+	for i := 0; i < factorMaxFailures; i++ {
+		w = doWithCookie(h, http.MethodPost, "/api/v1/auth/totp/login", `{"email":"owner","code":"999999"}`, "")
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d = %d, want 401", i+1, w.Code)
+		}
+	}
+	w = doWithCookie(h, http.MethodPost, "/api/v1/auth/totp/login", `{"email":"owner","code":"999999"}`, "")
+	if w.Code != http.StatusTooManyRequests {
+		t.Fatalf("6th attempt = %d, want 429", w.Code)
+	}
+}
+
+func TestOwnerPasswordFallbackDefaultClosedAndWipe(t *testing.T) {
+	a, repo, now, ownerTok := newFactorTestAPI(t)
+	h := a.ExternalHandler()
+
+	// 1. Default-closed: password login returns 403 password_login_disabled.
+	w := doWithCookie(h, http.MethodPost, "/api/v1/auth/password/login", `{"email":"owner","password":"Tr0ub4dor&Horse#2026"}`, "")
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("default-closed password login = %d %s, want 403", w.Code, w.Body.String())
+	}
+
+	// 2. Enabling without acknowledge_risk or with weak password is rejected.
+	w = doWithCookie(h, http.MethodPost, "/api/v1/account/password", `{"password":"Tr0ub4dor&Horse#2026","acknowledge_risk":false}`, ownerTok)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("missing acknowledge_risk = %d, want 400", w.Code)
+	}
+	w = doWithCookie(h, http.MethodPost, "/api/v1/account/password", `{"password":"short","acknowledge_risk":true}`, ownerTok)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("weak password = %d, want 400", w.Code)
+	}
+
+	// 3. Enabling with strong password succeeds and allows Owner login.
+	w = doWithCookie(h, http.MethodPost, "/api/v1/account/password", `{"password":"Tr0ub4dor&Horse#2026","acknowledge_risk":true}`, ownerTok)
+	if w.Code != http.StatusOK {
+		t.Fatalf("enable password = %d %s", w.Code, w.Body.String())
+	}
+	w = doWithCookie(h, http.MethodPost, "/api/v1/auth/password/login", `{"email":"owner","password":"Tr0ub4dor&Horse#2026"}`, "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("owner password login = %d %s", w.Code, w.Body.String())
+	}
+
+	// 4. Non-owner account can never sign in via password fallback.
+	w = doWithCookie(h, http.MethodPost, "/api/v1/auth/password/login", `{"email":"alice","password":"Tr0ub4dor&Horse#2026"}`, "")
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("non-owner password login = %d, want 401", w.Code)
+	}
+
+	// 5. Cannot disable password while it is the Owner's only factor.
+	w = doWithCookie(h, http.MethodDelete, "/api/v1/account/password", "", ownerTok)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("disable last factor = %d, want 409", w.Code)
+	}
+
+	// 6. After verifying email, disabling password wipes the hash and re-locks login to 403.
+	repo.staff["owner"].EmailVerified = true
+	a.External = staticExternal{p: &Principal{UserID: "u-owner", Username: "owner", Role: "owner", EmailVerified: true, ViaSession: true, ViaAdminAccess: true, ReauthAt: *now}}
+	w = doWithCookie(h, http.MethodDelete, "/api/v1/account/password", "", ownerTok)
+	if w.Code != http.StatusOK {
+		t.Fatalf("disable password = %d %s", w.Code, w.Body.String())
+	}
+	if repo.ownerPasswords["u-owner"] != "" {
+		t.Fatal("expected owner password hash to be wiped")
+	}
+	w = doWithCookie(h, http.MethodPost, "/api/v1/auth/password/login", `{"email":"owner","password":"Tr0ub4dor&Horse#2026"}`, "")
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("re-locked password login = %d, want 403", w.Code)
+	}
+}

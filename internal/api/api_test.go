@@ -83,6 +83,8 @@ type fakeRepo struct {
 	blacklist              map[string]bool         // mc_uuid -> barred
 	holds                  map[string]fakeDataHold // keyed by the held mc_uuid
 	passkeyCreds           map[string]PasskeyCredential
+	totps                  map[string]TOTPRecord
+	ownerPasswords         map[string]string
 	passkeyChallenges      map[string]*fakePasskeyChallenge
 	discoverableChallenges map[string]*fakeDiscoverableChallenge // keyed by opaque handle
 	discoverableFull       bool                                  // forces the capped-out path (ErrTooManyDiscoverableChallenges)
@@ -596,6 +598,70 @@ func (f *fakeRepo) DeleteAllPasskeyCredentialsForUser(_ context.Context, userID 
 			delete(f.passkeyCreds, id)
 		}
 	}
+	return nil
+}
+
+func (f *fakeRepo) UpsertPendingTOTP(_ context.Context, userID string, secretEnc []byte, now time.Time) error {
+	if f.totps == nil {
+		f.totps = make(map[string]TOTPRecord)
+	}
+	if existing, ok := f.totps[userID]; ok && !existing.Pending {
+		return ErrTOTPAlreadyEnabled
+	}
+	cp := append([]byte(nil), secretEnc...)
+	f.totps[userID] = TOTPRecord{UserID: userID, SecretEnc: cp, Pending: true, LastUsedStep: -1, CreatedAt: now}
+	return nil
+}
+
+func (f *fakeRepo) GetTOTP(_ context.Context, userID string) (TOTPRecord, error) {
+	rec, ok := f.totps[userID]
+	if !ok {
+		return TOTPRecord{}, ErrNotFound
+	}
+	return rec, nil
+}
+
+func (f *fakeRepo) ConfirmTOTP(_ context.Context, userID string, step int64, now time.Time) error {
+	rec, ok := f.totps[userID]
+	if !ok || !rec.Pending {
+		return ErrNotFound
+	}
+	rec.Pending = false
+	rec.LastUsedStep = step
+	t := now
+	rec.ConfirmedAt = &t
+	f.totps[userID] = rec
+	return nil
+}
+
+func (f *fakeRepo) ConsumeTOTPStep(_ context.Context, userID string, step int64) (bool, error) {
+	rec, ok := f.totps[userID]
+	if !ok || rec.Pending || rec.LastUsedStep >= step {
+		return false, nil
+	}
+	rec.LastUsedStep = step
+	f.totps[userID] = rec
+	return true, nil
+}
+
+func (f *fakeRepo) DeleteTOTP(_ context.Context, userID string) error {
+	delete(f.totps, userID)
+	return nil
+}
+
+func (f *fakeRepo) GetOwnerPasswordHash(_ context.Context, userID string) (string, error) {
+	return f.ownerPasswords[userID], nil
+}
+
+func (f *fakeRepo) SetOwnerPasswordHash(_ context.Context, userID, hash string) error {
+	if f.ownerPasswords == nil {
+		f.ownerPasswords = make(map[string]string)
+	}
+	if hash == "" {
+		delete(f.ownerPasswords, userID)
+		return nil
+	}
+	f.ownerPasswords[userID] = hash
 	return nil
 }
 

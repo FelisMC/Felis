@@ -115,10 +115,11 @@ func nanoAPI(cfg *config.Config, repo api.Repo, publicPort int, auditExport func
 	}
 	mailer, smtpPassword := hostMailer(cfg.SMTP, "felis nano", stderr)
 	a := &api.API{
-		Nano:     true,
-		Repo:     repo,
-		Internal: internal,
-		Mailer:   mailer,
+		Nano:            true,
+		Repo:            repo,
+		Internal:        internal,
+		FactorSecretKey: deriveFactorSecretKey(os.Getenv("FELIS_FACTOR_KEY"), internal),
+		Mailer:          mailer,
 		External: api.SessionAuth{
 			Repo:          repo,
 			RootDomain:    cfg.Server.RootDomain,

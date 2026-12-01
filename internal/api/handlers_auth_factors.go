@@ -1,0 +1,616 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"felis.lolicon.best/internal/authfactor"
+)
+
+const (
+	ownerPasswordFallbackSettingKey = "owner_password_fallback"
+	ownerPasswordFallbackEnabledVal = "enabled"
+
+	factorMaxFailures   = 5
+	factorLockoutWindow = 10 * time.Minute
+	reauthFactorTOTP    = "totp"
+)
+
+// factorFailGate tracks per-account verification failures to block brute-force enumeration of TOTP/passwords.
+type factorFailGate struct {
+	mu      sync.Mutex
+	entries map[string][]time.Time
+}
+
+func (g *factorFailGate) blocked(key string, now time.Time) (bool, time.Duration) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	cutoff := now.Add(-factorLockoutWindow)
+	kept := pruneTimes(g.entries[key], cutoff)
+	if len(kept) == 0 {
+		delete(g.entries, key)
+		return false, 0
+	}
+	g.entries[key] = kept
+	if len(kept) < factorMaxFailures {
+		return false, 0
+	}
+	wait := kept[0].Add(factorLockoutWindow).Sub(now)
+	if wait < time.Second {
+		wait = time.Second
+	}
+	return true, wait
+}
+
+func (g *factorFailGate) recordFailure(key string, now time.Time) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.entries == nil {
+		g.entries = make(map[string][]time.Time)
+	}
+	cutoff := now.Add(-factorLockoutWindow)
+	kept := append(pruneTimes(g.entries[key], cutoff), now)
+	if len(kept) > factorMaxFailures {
+		kept = kept[len(kept)-factorMaxFailures:]
+	}
+	g.entries[key] = kept
+}
+
+func (g *factorFailGate) clear(key string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.entries, key)
+}
+
+func pruneTimes(ts []time.Time, cutoff time.Time) []time.Time {
+	if len(ts) == 0 {
+		return nil
+	}
+	out := ts[:0]
+	for _, t := range ts {
+		if t.After(cutoff) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func (a *API) factorKey() ([]byte, bool) {
+	if len(a.FactorSecretKey) == 32 {
+		return a.FactorSecretKey, true
+	}
+	return nil, false
+}
+
+func ownerPasswordFallbackEnabled(ctx context.Context, repo Repo) bool {
+	raw, err := repo.GetSetting(ctx, ownerPasswordFallbackSettingKey)
+	if err != nil {
+		return false
+	}
+	return strings.TrimSpace(string(raw)) == ownerPasswordFallbackEnabledVal
+}
+
+func (a *API) userHasConfirmedTOTP(ctx context.Context, userID string) (bool, error) {
+	rec, err := a.Repo.GetTOTP(ctx, userID)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return !rec.Pending, nil
+}
+
+func (a *API) userHasOwnerPassword(ctx context.Context, userID, role string) (bool, error) {
+	if role != "owner" || !ownerPasswordFallbackEnabled(ctx, a.Repo) {
+		return false, nil
+	}
+	hash, err := a.Repo.GetOwnerPasswordHash(ctx, userID)
+	if err != nil {
+		return false, err
+	}
+	return hash != "", nil
+}
+
+func (a *API) userByLoginIdentifier(ctx context.Context, raw string) (*StaffUser, error) {
+	ident := strings.TrimSpace(raw)
+	if ident == "" {
+		return nil, ErrNotFound
+	}
+	if strings.Contains(ident, "@") {
+		u, err := a.Repo.UserByEmail(ctx, ident)
+		if err == nil {
+			return u, nil
+		}
+		if !errors.Is(err, ErrNotFound) {
+			return nil, err
+		}
+	}
+	return a.Repo.UserByUsername(ctx, ident)
+}
+
+func (a *API) handleTOTPStatus(w http.ResponseWriter, r *http.Request) {
+	p := principalFromContext(r.Context())
+	rec, err := a.Repo.GetTOTP(r.Context(), p.UserID)
+	if errors.Is(err, ErrNotFound) {
+		writeJSON(w, http.StatusOK, map[string]any{"enabled": false, "confirmed_at": nil})
+		return
+	}
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"enabled":      !rec.Pending,
+		"confirmed_at": rec.ConfirmedAt,
+	})
+}
+
+func (a *API) handleTOTPEnrollBegin(w http.ResponseWriter, r *http.Request) {
+	p := principalFromContext(r.Context())
+	if !a.requireReauth(w, r, p) {
+		return
+	}
+	key, ok := a.factorKey()
+	if !ok {
+		writeError(w, r, newError(http.StatusServiceUnavailable, "totp_unavailable", "TOTP enrollment is unavailable on this host"))
+		return
+	}
+	secret, err := authfactor.GenerateTOTPSecret()
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	enc, err := authfactor.EncryptSecret(key, p.UserID, secret)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if err := a.Repo.UpsertPendingTOTP(r.Context(), p.UserID, enc, a.now()); err != nil {
+		if errors.Is(err, ErrTOTPAlreadyEnabled) {
+			writeError(w, r, newError(http.StatusConflict, "totp_already_enabled", "an authenticator app is already enabled; remove it first"))
+			return
+		}
+		writeError(w, r, err)
+		return
+	}
+	account := p.Email
+	if account == "" {
+		account = p.Username
+	}
+	issuer := "Felis"
+	writeJSON(w, http.StatusOK, map[string]any{
+		"secret":      secret,
+		"otpauth_uri": authfactor.TOTPUri(issuer, account, secret),
+		"issuer":      issuer,
+		"account":     account,
+	})
+}
+
+type totpCodeRequest struct {
+	Code string `json:"code"`
+}
+
+func (a *API) handleTOTPEnrollFinish(w http.ResponseWriter, r *http.Request) {
+	p := principalFromContext(r.Context())
+	if err := requireJSONContentType(r); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	var req totpCodeRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	key, ok := a.factorKey()
+	if !ok {
+		writeError(w, r, newError(http.StatusServiceUnavailable, "totp_unavailable", "TOTP enrollment is unavailable on this host"))
+		return
+	}
+	failKey := "totp-enroll:" + p.UserID
+	if blocked, wait := a.factorFails.blocked(failKey, a.now()); blocked {
+		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "too many attempts; retry shortly").retryAfter(wait))
+		return
+	}
+	rec, err := a.Repo.GetTOTP(r.Context(), p.UserID)
+	if errors.Is(err, ErrNotFound) || (err == nil && !rec.Pending) {
+		writeError(w, r, newError(http.StatusBadRequest, "totp_not_pending", "no pending TOTP enrollment"))
+		return
+	}
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	secret, err := authfactor.DecryptSecret(key, p.UserID, rec.SecretEnc)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	step, valid := authfactor.VerifyTOTP(secret, req.Code, a.now())
+	if !valid {
+		a.factorFails.recordFailure(failKey, a.now())
+		writeError(w, r, newError(http.StatusBadRequest, "invalid_totp_code", "invalid authenticator code"))
+		return
+	}
+	if err := a.Repo.ConfirmTOTP(r.Context(), p.UserID, step, a.now()); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	a.factorFails.clear(failKey)
+	a.markReauthQuietly(r)
+	a.audit(r, "account.totp_enrolled", "")
+	writeJSON(w, http.StatusOK, map[string]any{"enabled": true})
+}
+
+func (a *API) handleTOTPDelete(w http.ResponseWriter, r *http.Request) {
+	p := principalFromContext(r.Context())
+	if !a.requireReauth(w, r, p) {
+		return
+	}
+	if staffRole(p.Role) {
+		creds, err := a.Repo.PasskeyCredentialsForUser(r.Context(), p.UserID)
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		hasPasskey := hasVerifiedPasskey(creds)
+		hasPassword, err := a.userHasOwnerPassword(r.Context(), p.UserID, p.Role)
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		if !p.EmailVerified && !hasPasskey && !hasPassword {
+			writeError(w, r, newError(http.StatusConflict, "last_auth_factor", "add another sign-in method before removing your authenticator app"))
+			return
+		}
+	}
+	if err := a.Repo.DeleteTOTP(r.Context(), p.UserID); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	a.audit(r, "account.totp_removed", "")
+	writeJSON(w, http.StatusOK, map[string]any{"enabled": false})
+}
+
+type totpLoginRequest struct {
+	Email string `json:"email"`
+	Code  string `json:"code"`
+}
+
+func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
+	if !localAuthEnabled(r.Context(), a.Repo) {
+		writeError(w, r, newError(http.StatusForbidden, "local_auth_disabled", "session login is disabled"))
+		return
+	}
+	if err := requireJSONContentType(r); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	var req totpLoginRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	ident := strings.TrimSpace(req.Email)
+	if ident == "" || strings.TrimSpace(req.Code) == "" {
+		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "account and code are required"))
+		return
+	}
+	key, ok := a.factorKey()
+	if !ok {
+		writeError(w, r, newError(http.StatusServiceUnavailable, "totp_unavailable", "TOTP sign-in is unavailable on this host"))
+		return
+	}
+	failKey := "totp-login:" + strings.ToLower(ident)
+	if blocked, wait := a.factorFails.blocked(failKey, a.now()); blocked {
+		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "too many attempts; retry shortly").retryAfter(wait))
+		return
+	}
+	u, err := a.userByLoginIdentifier(r.Context(), ident)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			a.factorFails.recordFailure(failKey, a.now())
+			a.authFailure(r, "totp_login", "bad_credentials", nil)
+			writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or authenticator code"))
+			return
+		}
+		writeError(w, r, err)
+		return
+	}
+
+	rec, err := a.Repo.GetTOTP(r.Context(), u.ID)
+	if errors.Is(err, ErrNotFound) || (err == nil && rec.Pending) {
+		a.factorFails.recordFailure(failKey, a.now())
+		a.authFailure(r, "totp_login", "no_totp", u)
+		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or authenticator code"))
+		return
+	}
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	secret, err := authfactor.DecryptSecret(key, u.ID, rec.SecretEnc)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	step, valid := authfactor.VerifyTOTP(secret, req.Code, a.now())
+	if !valid {
+		a.factorFails.recordFailure(failKey, a.now())
+		a.authFailure(r, "totp_login", "bad_code", u)
+		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or authenticator code"))
+		return
+	}
+	consumed, err := a.Repo.ConsumeTOTPStep(r.Context(), u.ID, step)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if !consumed {
+		a.factorFails.recordFailure(failKey, a.now())
+		a.authFailure(r, "totp_login", "replayed_code", u)
+		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or authenticator code"))
+		return
+	}
+	a.factorFails.clear(failKey)
+	allowed, err := a.panelPortalAllowed(r.Context(), u.ID, u.Role)
+	if err != nil {
+		writeError(w, r, errAuthUnavailable)
+		return
+	}
+	if !allowed {
+		a.authFailure(r, "totp_login", "team_mode_staff_only", u)
+		writeError(w, r, errTeamModeOnly)
+		return
+	}
+	token, session, err := a.mintSession(r, u.ID, provenSignIn)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if err := a.Repo.CreateSession(r.Context(), session); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	setSessionCookie(w, token, session.ExpiresAt)
+	a.auditAccount(r, u, "auth.totp_login", "")
+	writeJSON(w, http.StatusOK, map[string]any{"user_id": u.ID, "role": u.Role})
+}
+
+func (a *API) handleReauthTOTP(w http.ResponseWriter, r *http.Request) {
+	p := principalFromContext(r.Context())
+	if !requireReauthSession(w, r, p) {
+		return
+	}
+	if err := requireJSONContentType(r); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	var req totpCodeRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	key, ok := a.factorKey()
+	if !ok {
+		writeError(w, r, newError(http.StatusServiceUnavailable, "totp_unavailable", "TOTP reauth is unavailable on this host"))
+		return
+	}
+	failKey := "totp-reauth:" + p.UserID
+	if blocked, wait := a.factorFails.blocked(failKey, a.now()); blocked {
+		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "too many attempts; retry shortly").retryAfter(wait))
+		return
+	}
+	rec, err := a.Repo.GetTOTP(r.Context(), p.UserID)
+	if errors.Is(err, ErrNotFound) || (err == nil && rec.Pending) {
+		writeError(w, r, newError(http.StatusConflict, "no_totp", "no authenticator app enrolled"))
+		return
+	}
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	secret, err := authfactor.DecryptSecret(key, p.UserID, rec.SecretEnc)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	step, valid := authfactor.VerifyTOTP(secret, req.Code, a.now())
+	if !valid {
+		a.factorFails.recordFailure(failKey, a.now())
+		writeError(w, r, newError(http.StatusUnauthorized, "invalid_totp_code", "invalid authenticator code"))
+		return
+	}
+	consumed, err := a.Repo.ConsumeTOTPStep(r.Context(), p.UserID, step)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if !consumed {
+		a.factorFails.recordFailure(failKey, a.now())
+		writeError(w, r, newError(http.StatusUnauthorized, "invalid_totp_code", "invalid authenticator code"))
+		return
+	}
+	a.factorFails.clear(failKey)
+	a.markReauth(w, r, p, reauthFactorTOTP)
+}
+
+func (a *API) handleOwnerPasswordStatus(w http.ResponseWriter, r *http.Request) {
+	p := principalFromContext(r.Context())
+	enabled, err := a.userHasOwnerPassword(r.Context(), p.UserID, p.Role)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"enabled": enabled})
+}
+
+type ownerPasswordSetRequest struct {
+	Password        string `json:"password"`
+	AcknowledgeRisk bool   `json:"acknowledge_risk"`
+}
+
+func (a *API) handleOwnerPasswordSet(w http.ResponseWriter, r *http.Request) {
+	p := principalFromContext(r.Context())
+	if p.Role != "owner" {
+		writeError(w, r, newError(http.StatusForbidden, "forbidden", "owner role required"))
+		return
+	}
+	if !a.requireReauth(w, r, p) {
+		return
+	}
+	if err := requireJSONContentType(r); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	var req ownerPasswordSetRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if !req.AcknowledgeRisk {
+		writeError(w, r, newError(http.StatusBadRequest, "risk_acknowledgement_required", "explicit risk acknowledgement is required to enable password fallback"))
+		return
+	}
+	if err := authfactor.ValidateStrongPassword(req.Password, p.Username, p.Email); err != nil {
+		writeError(w, r, newError(http.StatusBadRequest, "weak_password", "%s", err.Error()))
+		return
+	}
+	hash, err := authfactor.HashPassword(req.Password)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if err := a.Repo.SetOwnerPasswordHash(r.Context(), p.UserID, hash); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if err := a.Repo.SetSetting(r.Context(), ownerPasswordFallbackSettingKey, []byte(ownerPasswordFallbackEnabledVal)); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	a.markReauthQuietly(r)
+	a.audit(r, "account.owner_password_enabled", "")
+	writeJSON(w, http.StatusOK, map[string]any{"enabled": true})
+}
+
+func (a *API) handleOwnerPasswordDisable(w http.ResponseWriter, r *http.Request) {
+	p := principalFromContext(r.Context())
+	if p.Role != "owner" {
+		writeError(w, r, newError(http.StatusForbidden, "forbidden", "owner role required"))
+		return
+	}
+	if !a.requireReauth(w, r, p) {
+		return
+	}
+	creds, err := a.Repo.PasskeyCredentialsForUser(r.Context(), p.UserID)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	hasTOTP, err := a.userHasConfirmedTOTP(r.Context(), p.UserID)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if !p.EmailVerified && !hasVerifiedPasskey(creds) && !hasTOTP {
+		writeError(w, r, newError(http.StatusConflict, "last_auth_factor", "enroll a passkey, authenticator app, or verified email before disabling password login"))
+		return
+	}
+	if err := a.Repo.SetOwnerPasswordHash(r.Context(), p.UserID, ""); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if err := a.Repo.SetSetting(r.Context(), ownerPasswordFallbackSettingKey, []byte("disabled")); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	a.audit(r, "account.owner_password_disabled", "")
+	writeJSON(w, http.StatusOK, map[string]any{"enabled": false})
+}
+
+type passwordLoginRequest struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
+
+func (a *API) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
+	if !localAuthEnabled(r.Context(), a.Repo) {
+		writeError(w, r, newError(http.StatusForbidden, "local_auth_disabled", "session login is disabled"))
+		return
+	}
+	// Hard default-closed gate: when Owner password fallback is not explicitly enabled, reject immediately.
+	if !ownerPasswordFallbackEnabled(r.Context(), a.Repo) {
+		writeError(w, r, newError(http.StatusForbidden, "password_login_disabled", "password sign-in is disabled"))
+		return
+	}
+	if err := requireJSONContentType(r); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	var req passwordLoginRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	ident := strings.TrimSpace(req.Email)
+	if ident == "" || req.Password == "" {
+		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "account and password are required"))
+		return
+	}
+	failKey := "pw-login:" + strings.ToLower(ident)
+	if blocked, wait := a.factorFails.blocked(failKey, a.now()); blocked {
+		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "too many attempts; retry shortly").retryAfter(wait))
+		return
+	}
+	u, err := a.userByLoginIdentifier(r.Context(), ident)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			_ = authfactor.VerifyPassword(req.Password, authfactor.DummyPasswordHash)
+			a.factorFails.recordFailure(failKey, a.now())
+			a.authFailure(r, "password_login", "bad_credentials", nil)
+			writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or password"))
+			return
+		}
+		writeError(w, r, err)
+		return
+	}
+	if u.Role != "owner" {
+		_ = authfactor.VerifyPassword(req.Password, authfactor.DummyPasswordHash)
+		a.factorFails.recordFailure(failKey, a.now())
+		a.authFailure(r, "password_login", "not_owner", u)
+		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or password"))
+		return
+	}
+	hash, err := a.Repo.GetOwnerPasswordHash(r.Context(), u.ID)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if hash == "" || !authfactor.VerifyPassword(req.Password, hash) {
+		if hash == "" {
+			_ = authfactor.VerifyPassword(req.Password, authfactor.DummyPasswordHash)
+		}
+		a.factorFails.recordFailure(failKey, a.now())
+		a.authFailure(r, "password_login", "bad_password", u)
+		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or password"))
+		return
+	}
+	a.factorFails.clear(failKey)
+	token, session, err := a.mintSession(r, u.ID, provenSignIn)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if err := a.Repo.CreateSession(r.Context(), session); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	setSessionCookie(w, token, session.ExpiresAt)
+	a.auditAccount(r, u, "auth.password_login", "")
+	writeJSON(w, http.StatusOK, map[string]any{"user_id": u.ID, "role": u.Role})
+}

@@ -35,8 +35,14 @@ func (a *API) handleAuthOptions(w http.ResponseWriter, r *http.Request) {
 	if a.Passkey != nil {
 		methods = append(methods, "passkey")
 	}
+	if _, ok := a.factorKey(); ok {
+		methods = append(methods, "totp")
+	}
 	if a.mailer(r.Context()) != nil {
 		methods = append(methods, "email_otp")
+	}
+	if ownerPasswordFallbackEnabled(r.Context(), a.Repo) {
+		methods = append(methods, "password")
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{"methods": methods})

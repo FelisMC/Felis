@@ -62,26 +62,14 @@ func (a *API) handleSetupRedeem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	creds, err := a.Repo.PasskeyCredentialsForUser(r.Context(), u.ID)
+	view, err := a.buildSetupStatusView(r, u)
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
-	hasPasskey := hasVerifiedPasskey(creds)
-
 	setSessionCookie(w, sessionToken, session.ExpiresAt)
 	a.auditAccount(r, u, "auth.setup_redeem", "")
-	writeJSON(w, http.StatusOK, map[string]any{
-		"user_id":        u.ID,
-		"username":       u.Username,
-		"role":           u.Role,
-		"email":          u.Email,
-		"email_verified": u.EmailVerified,
-		"has_passkey":    hasPasskey,
-		// Keep setup_required consistent with requireOnboarded via setupRequired.
-		"setup_required": setupRequired(u.Role, u.EmailVerified, hasPasskey),
-		"mail_available": a.mailer(r.Context()) != nil,
-	})
+	writeJSON(w, http.StatusOK, view)
 }
 
 func (a *API) handleSetupStatus(w http.ResponseWriter, r *http.Request) {
@@ -95,21 +83,41 @@ func (a *API) handleSetupStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	creds, err := a.Repo.PasskeyCredentialsForUser(r.Context(), u.ID)
+	view, err := a.buildSetupStatusView(r, u)
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
+	writeJSON(w, http.StatusOK, view)
+}
+
+func (a *API) buildSetupStatusView(r *http.Request, u *StaffUser) (map[string]any, error) {
+	creds, err := a.Repo.PasskeyCredentialsForUser(r.Context(), u.ID)
+	if err != nil {
+		return nil, err
+	}
 	hasPasskey := hasVerifiedPasskey(creds)
-	writeJSON(w, http.StatusOK, map[string]any{
+	hasTOTP, err := a.userHasConfirmedTOTP(r.Context(), u.ID)
+	if err != nil {
+		return nil, err
+	}
+	hasPassword, err := a.userHasOwnerPassword(r.Context(), u.ID, u.Role)
+	if err != nil {
+		return nil, err
+	}
+	_, totpAvailable := a.factorKey()
+	return map[string]any{
 		"user_id":        u.ID,
 		"username":       u.Username,
 		"role":           u.Role,
 		"email":          u.Email,
 		"email_verified": u.EmailVerified,
 		"has_passkey":    hasPasskey,
+		"has_totp":       hasTOTP,
+		"has_password":   hasPassword,
+		"totp_available": totpAvailable,
 		// Keep setup_required consistent with requireOnboarded via setupRequired.
-		"setup_required": setupRequired(u.Role, u.EmailVerified, hasPasskey),
+		"setup_required": setupRequired(u.Role, u.EmailVerified, hasPasskey, hasTOTP, hasPassword),
 		"mail_available": a.mailer(r.Context()) != nil,
-	})
+	}, nil
 }

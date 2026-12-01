@@ -44,6 +44,13 @@ func (a *API) reauthState(r *http.Request, p *Principal) (reauthState, error) {
 	if hasPasskey {
 		st.Factors = append(st.Factors, reauthFactorPasskey)
 	}
+	hasTOTP, err := a.userHasConfirmedTOTP(r.Context(), p.UserID)
+	if err != nil {
+		return st, err
+	}
+	if hasTOTP {
+		st.Factors = append(st.Factors, reauthFactorTOTP)
+	}
 	// Email is a usable account factor only while a mail relay is available.
 	emailWayIn := p.EmailVerified && a.mailer(r.Context()) != nil
 	if emailWayIn {
@@ -53,7 +60,7 @@ func (a *API) reauthState(r *http.Request, p *Principal) (reauthState, error) {
 			st.Factors = append(st.Factors, reauthFactorEmail)
 		}
 	}
-	if !hasPasskey && !emailWayIn {
+	if !hasPasskey && !hasTOTP && !emailWayIn {
 		// The session is the account's only sign-in method, so there is no other factor to protect.
 		return st, nil
 	}
