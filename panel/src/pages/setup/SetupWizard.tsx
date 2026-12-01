@@ -423,7 +423,7 @@ function FullSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
             value={modeTab}
             onChange={setModeTab}
             options={[
-              { id: "mode", label: t("admin:platform_mode_title") },
+              { id: "mode", label: t("admin:features_title") },
               { id: "doctor", label: t("admin:doctor_title") },
             ]}
           />
