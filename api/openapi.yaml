@@ -6692,7 +6692,6 @@ paths:
         '503': { description: Host node execution service is unavailable. }
   /api/v1/platform/offsite/key:
     post:
-      x-felis-setup-allowed: true
       operationId: revealOffsiteKey
       summary: Read the key that seals the off-site copies, to keep it somewhere other than this host (Owner, fresh reauthentication).
       tags: [account]

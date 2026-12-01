@@ -76,10 +76,32 @@ func (a *API) handleRetryNodeTask(w http.ResponseWriter, r *http.Request) {
 	}
 	a.startNodeTask(w, r, task.Request)
 }
+func setupAllowedNodeAction(action string) bool {
+	switch action {
+	case "connection-configure", "domain-set", "domain-check", "storage-configure":
+		return true
+	default:
+		return false
+	}
+}
+
 func (a *API) startNodeTask(w http.ResponseWriter, r *http.Request, req nodecontrol.Request) {
 	if err := req.Validate(); err != nil {
 		writeError(w, r, newError(400, "bad_request", "%v", err))
 		return
+	}
+	p := principalFromContext(r.Context())
+	if p != nil && staffRole(p.Role) && (p.ViaSession || p.APIKey != "") && !p.EmailVerified && !setupAllowedNodeAction(req.Action) {
+		hasAlt, err := a.hasNonEmailSignInFactor(r.Context(), p.UserID, p.Role)
+		if err != nil {
+			writeError(w, r, errAuthUnavailable)
+			return
+		}
+		if !hasAlt {
+			writeError(w, r, newError(http.StatusForbidden, "setup_required",
+				"owner sign-in enrollment is required before this action is available"))
+			return
+		}
 	}
 	if commit := req.Params["commit"]; req.Action == "update" && commit != "" {
 		if err := a.checkedMainCommit(r.Context(), commit); err != nil {

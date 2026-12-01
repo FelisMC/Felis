@@ -148,6 +148,7 @@ type API struct {
 	// FactorSecretKey is a 32-byte AES-256 key sourced outside Postgres for encrypting TOTP secrets at rest.
 	FactorSecretKey []byte
 	factorFails     factorFailGate
+	identFails      factorFailGate
 
 	authDoorOnce         sync.Once
 	authDoorBuckets      *bucketSet
@@ -438,7 +439,7 @@ func (a *API) externalAPIRoutes() []apiRoute {
 		{Method: "POST", Pattern: "/api/v1/platform/host/ignore", Owner: true, Admin: true, h: a.handleHostIgnore},
 		{Method: "GET", Pattern: "/api/v1/platform/audit", Owner: true, Admin: true, h: a.handleListAudit},
 		{Method: "GET", Pattern: "/api/v1/platform/audit-export", Owner: true, Admin: true, h: a.handleAuditExport},
-		{Method: "POST", Pattern: "/api/v1/platform/offsite/key", Owner: true, Admin: true, SetupAllowed: true, h: a.handleOffsiteKey},
+		{Method: "POST", Pattern: "/api/v1/platform/offsite/key", Owner: true, Admin: true, h: a.handleOffsiteKey},
 		{Method: "GET", Pattern: "/api/v1/settings/features", SetupAllowed: true, h: a.handleGetFeatures},
 		{Method: "PUT", Pattern: "/api/v1/settings/features", Owner: true, Admin: true, SetupAllowed: true, h: a.handleSetFeatures},
 		{Method: "GET", Pattern: "/api/v1/settings/entry-policy", Owner: true, Admin: true, h: a.handleGetEntryPolicy},
@@ -722,34 +723,20 @@ func writeNoRoute(w http.ResponseWriter, r *http.Request, muxes ...*http.ServeMu
 	writeError(w, r, newError(http.StatusNotFound, "not_found", "no such endpoint"))
 }
 
-// requireOnboarded restricts unverified sessions until passkey enrollment; email verification alone does not lift setup lockdown.
+// requireOnboarded restricts unverified staff sessions until a verified email, passkey, TOTP, or enabled Owner password is enrolled.
 func (a *API) requireOnboarded(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		p := principalFromContext(r.Context())
 		if p != nil && staffRole(p.Role) && (p.ViaSession || p.APIKey != "") && !p.EmailVerified {
-			creds, err := a.Repo.PasskeyCredentialsForUser(r.Context(), p.UserID)
+			hasAlt, err := a.hasNonEmailSignInFactor(r.Context(), p.UserID, p.Role)
 			if err != nil {
-				// Treat store outages as retryable instead of incorrectly requiring passkey enrollment.
+				// Treat store outages as retryable instead of falsely enforcing setup_required.
 				log.Printf("api: %s %s: onboarding check (request_id=%s): %v",
 					r.Method, r.URL.Path, requestIDFromContext(r.Context()), err)
 				writeError(w, r, errAuthUnavailable)
 				return
 			}
-			hasTOTP, totpErr := a.userHasConfirmedTOTP(r.Context(), p.UserID)
-			if totpErr != nil {
-				log.Printf("api: %s %s: onboarding totp check (request_id=%s): %v",
-					r.Method, r.URL.Path, requestIDFromContext(r.Context()), totpErr)
-				writeError(w, r, errAuthUnavailable)
-				return
-			}
-			hasPassword, pwErr := a.userHasOwnerPassword(r.Context(), p.UserID, p.Role)
-			if pwErr != nil {
-				log.Printf("api: %s %s: onboarding password check (request_id=%s): %v",
-					r.Method, r.URL.Path, requestIDFromContext(r.Context()), pwErr)
-				writeError(w, r, errAuthUnavailable)
-				return
-			}
-			if !hasVerifiedPasskey(creds) && !hasTOTP && !hasPassword {
+			if !hasAlt {
 				writeError(w, r, newError(http.StatusForbidden, "setup_required",
 					"owner sign-in enrollment is required before this action is available"))
 				return

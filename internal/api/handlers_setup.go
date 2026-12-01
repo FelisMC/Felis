@@ -116,7 +116,6 @@ func (a *API) buildSetupStatusView(r *http.Request, u *StaffUser) (map[string]an
 		"has_totp":       hasTOTP,
 		"has_password":   hasPassword,
 		"totp_available": totpAvailable,
-		// Keep setup_required consistent with requireOnboarded via setupRequired.
 		"setup_required": setupRequired(u.Role, u.EmailVerified, hasPasskey, hasTOTP, hasPassword),
 		"mail_available": a.mailer(r.Context()) != nil,
 	}, nil

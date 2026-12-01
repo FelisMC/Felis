@@ -63,7 +63,7 @@ func (p *PGRepo) CompleteOwnerSetup(ctx context.Context, newUserID string, now t
 
 func (p *PGRepo) UserByUsername(ctx context.Context, username string) (*StaffUser, error) {
 	const q = `SELECT id, username, COALESCE(email, ''), role::text, email_verified
-		FROM users WHERE username = $1`
+		FROM users WHERE username = $1 AND disabled = false AND deleted_at IS NULL`
 	var u StaffUser
 	switch err := p.db.QueryRowContext(ctx, q, username).Scan(
 		&u.ID, &u.Username, &u.Email, &u.Role, &u.EmailVerified); {

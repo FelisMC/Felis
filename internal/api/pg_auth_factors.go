@@ -7,10 +7,7 @@ import (
 	"time"
 )
 
-var (
-	ErrTOTPAlreadyEnabled = errors.New("totp is already enabled")
-	ErrLastAuthFactor     = errors.New("cannot remove the last sign-in factor")
-)
+var ErrTOTPAlreadyEnabled = errors.New("totp is already enabled")
 
 // UpsertPendingTOTP stages an unconfirmed TOTP secret without overwriting a confirmed credential.
 func (r *PGRepo) UpsertPendingTOTP(ctx context.Context, userID string, secretEnc []byte, now time.Time) error {
@@ -45,7 +42,7 @@ func (r *PGRepo) GetTOTP(ctx context.Context, userID string) (TOTPRecord, error)
 		SELECT t.user_id, t.secret_enc, t.pending, t.last_used_step, t.created_at, t.confirmed_at
 		  FROM user_totp t
 		  JOIN users u ON u.id = t.user_id
-		 WHERE t.user_id = $1 AND u.deleted_at IS NULL
+		 WHERE t.user_id = $1 AND u.disabled = false AND u.deleted_at IS NULL
 	`, userID).Scan(&rec.UserID, &rec.SecretEnc, &rec.Pending, &rec.LastUsedStep, &rec.CreatedAt, &confirmed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return TOTPRecord{}, ErrNotFound
@@ -108,7 +105,7 @@ func (r *PGRepo) GetOwnerPasswordHash(ctx context.Context, userID string) (strin
 	err := r.db.QueryRowContext(ctx, `
 		SELECT owner_password_hash
 		  FROM users
-		 WHERE id = $1 AND role = 'owner' AND deleted_at IS NULL
+		 WHERE id = $1 AND role = 'owner' AND disabled = false AND deleted_at IS NULL
 	`, userID).Scan(&hash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil

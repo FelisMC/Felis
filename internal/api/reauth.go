@@ -60,12 +60,15 @@ func (a *API) reauthState(r *http.Request, p *Principal) (reauthState, error) {
 			st.Factors = append(st.Factors, reauthFactorEmail)
 		}
 	}
-	hasPassword, err := a.userHasOwnerPassword(r.Context(), p.UserID, p.Role)
-	if err != nil {
-		return st, err
-	}
-	if hasPassword {
-		st.Factors = append(st.Factors, reauthFactorPassword)
+	hasPassword := false
+	if p.IsOwner() {
+		hasPassword, err = a.userHasOwnerPassword(r.Context(), p.UserID, p.Role)
+		if err != nil {
+			return st, err
+		}
+		if hasPassword {
+			st.Factors = append(st.Factors, reauthFactorPassword)
+		}
 	}
 	if !hasPasskey && !hasTOTP && !emailWayIn && !hasPassword {
 		// The session is the account's only sign-in method, so there is no other factor to protect.

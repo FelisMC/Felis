@@ -292,8 +292,11 @@ func (p *PGRepo) DeletePasskeyCredential(ctx context.Context, userID, id string)
 	defer func() { _ = tx.Rollback() }()
 	// The user row lock queues deletes so the count below cannot go stale before the DELETE.
 	var verified bool
+	var role string
+	var hasOwnerPw bool
 	switch err := tx.QueryRowContext(ctx,
-		`SELECT email_verified FROM users WHERE id = $1 FOR UPDATE`, userID).Scan(&verified); {
+		`SELECT email_verified, role::text, (role = 'owner' AND owner_password_hash IS NOT NULL AND owner_password_hash <> '') FROM users WHERE id = $1 FOR UPDATE`,
+		userID).Scan(&verified, &role, &hasOwnerPw); {
 	case errors.Is(err, sql.ErrNoRows):
 		return ErrNotFound
 	case err != nil:
@@ -309,7 +312,25 @@ func (p *PGRepo) DeletePasskeyCredential(ctx context.Context, userID, id string)
 		return ErrNotFound
 	}
 	if total == 1 && !verified {
-		return ErrLastPasskey
+		var hasTOTP bool
+		if err := tx.QueryRowContext(ctx,
+			`SELECT EXISTS (SELECT 1 FROM user_totp WHERE user_id = $1 AND pending = false)`,
+			userID).Scan(&hasTOTP); err != nil {
+			return err
+		}
+		var pwFallbackEnabled bool
+		if role == "owner" && hasOwnerPw {
+			var raw []byte
+			if err := tx.QueryRowContext(ctx,
+				`SELECT value FROM settings WHERE key = $1`,
+				ownerPasswordFallbackSettingKey).Scan(&raw); err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			pwFallbackEnabled = string(raw) == ownerPasswordFallbackEnabledVal
+		}
+		if !hasTOTP && !pwFallbackEnabled {
+			return ErrLastPasskey
+		}
 	}
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM webauthn_credentials WHERE id = $1 AND user_id = $2`, id, userID); err != nil {

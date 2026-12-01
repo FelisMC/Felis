@@ -6,6 +6,7 @@ import (
 )
 
 // Auth options returns platform-enabled login methods without branching on account existence or role.
+
 type authOptionsRequest struct {
 	Email string `json:"email"`
 }

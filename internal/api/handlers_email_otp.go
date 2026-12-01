@@ -264,9 +264,23 @@ func (a *API) handleSetEmail(w http.ResponseWriter, r *http.Request) {
 	if !a.requireReauth(w, r, p) {
 		return
 	}
+	if p.EmailVerified && staffRole(p.Role) {
+		hasAlt, err := a.hasNonEmailSignInFactor(r.Context(), p.UserID, p.Role)
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		if !hasAlt {
+			writeError(w, r, newError(http.StatusConflict, "last_auth_factor", "enroll another sign-in method before replacing your verified email"))
+			return
+		}
+	}
 	if err := a.Repo.SetUserEmail(r.Context(), p.UserID, email); err != nil {
 		writeError(w, r, err)
 		return
+	}
+	if p.EmailVerified {
+		a.revokeOtherSessionsAfter(r, "email change")
 	}
 	a.audit(r, "account.email.set", "")
 	writeJSON(w, http.StatusOK, map[string]any{"email": email})

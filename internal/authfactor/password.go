@@ -43,7 +43,6 @@ var weakPasswords = map[string]struct{}{
 	"changeme1234": {},
 }
 
-// ValidateStrongPassword enforces length, character diversity, and account/common-word checks.
 func ValidateStrongPassword(password, username, email string) error {
 	if utf8.RuneCountInString(password) < MinPasswordRunes {
 		return ErrPasswordTooShort

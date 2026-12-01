@@ -48,7 +48,6 @@ func GenerateTOTPSecret() (string, error) {
 	return base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(raw), nil
 }
 
-// TOTPUri builds an otpauth://totp URI compatible with standard authenticator apps.
 func TOTPUri(issuer, account, secret string) string {
 	label := url.PathEscape(issuer + ":" + account)
 	q := url.Values{}
@@ -138,7 +137,6 @@ func VerifyTOTP(secret, code string, now time.Time) (int64, bool) {
 	return matchedStep, matched
 }
 
-// TOTPCode computes the 6-digit RFC 6238 code at a given timestamp.
 func TOTPCode(secret string, at time.Time) (string, error) {
 	raw, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(strings.ToUpper(strings.TrimSpace(secret)))
 	if err != nil || len(raw) == 0 {
