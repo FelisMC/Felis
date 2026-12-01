@@ -119,10 +119,11 @@ describe("Setup", () => {
     expect(screen.getByText(t("admin:mail_title")).closest("[hidden]")).toBeNull();
 
     await userEvent.click(screen.getByRole("button", { name: t("auth:setup_wizard_next") }));
-    expect(screen.getByText(t("admin:storage_title")).closest("[hidden]")).toBeNull();
+    expect(screen.getByRole("heading", { name: t("admin:storage_title") }).closest("[hidden]")).toBeNull();
 
     await userEvent.click(screen.getByRole("button", { name: t("auth:setup_wizard_next") }));
-    expect(screen.getByText(t("admin:doctor_title")).closest("[hidden]")).toBeNull();
+    await userEvent.click(screen.getByRole("tab", { name: t("admin:doctor_title") }));
+    expect(screen.getByRole("heading", { name: t("admin:doctor_title") }).closest("[hidden]")).toBeNull();
 
     await userEvent.click(screen.getByRole("button", { name: t("auth:setup_wizard_next") }));
     expect(screen.getByText(t("auth:setup_auth_card_title")).closest("[hidden]")).toBeNull();

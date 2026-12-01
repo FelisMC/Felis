@@ -33,6 +33,8 @@ import { SetupAuthCard } from "./SetupAuthCard";
 
 type WizardStepId = "access" | "mail" | "storage" | "mode" | "auth";
 type StepVisualState = "active" | "done" | "pending";
+type StorageTab = "uploads" | "offsite";
+type ModeTab = "mode" | "doctor";
 
 interface WizardStepDef {
   id: WizardStepId;
@@ -56,7 +58,7 @@ const NANO_STEPS: WizardStepDef[] = [
 ];
 
 const STEP_TEXT_STYLES: Record<StepVisualState, string> = {
-  active: "bg-card text-foreground shadow-xs ring-1 ring-primary/40",
+  active: "bg-background text-foreground shadow-xs ring-1 ring-primary/40",
   done: "text-foreground/85 hover:bg-muted/60",
   pending: "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
 };
@@ -91,6 +93,39 @@ function StepPanel({ active, children }: { active: boolean; children: ReactNode 
   );
 }
 
+function SubTabs<T extends string>({
+  value,
+  options,
+  onChange,
+}: {
+  value: T;
+  options: readonly { id: T; label: string }[];
+  onChange: (next: T) => void;
+}) {
+  return (
+    <div role="tablist" className="mb-4 inline-flex items-center gap-1 rounded-lg border border-border/80 bg-muted/30 p-1">
+      {options.map((opt) => {
+        const selected = opt.id === value;
+        return (
+          <button
+            key={opt.id}
+            type="button"
+            role="tab"
+            aria-selected={selected}
+            onClick={() => onChange(opt.id)}
+            className={cn(
+              "rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
+              selected ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {opt.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function Stepper({
   steps,
   activeIndex,
@@ -108,7 +143,7 @@ function Stepper({
   return (
     <nav
       aria-label={t("setup_wizard_steps")}
-      className="flex flex-wrap items-center gap-1 rounded-lg border border-border/80 bg-muted/25 p-1"
+      className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border/70 bg-muted/10 px-6 py-2.5"
     >
       {steps.map(({ id, required }, i) => {
         const visual = stepVisualState(i, activeIndex);
@@ -167,7 +202,7 @@ function BlockingBanner({
     return (
       <div
         role="alert"
-        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-2.5 text-xs text-foreground"
+        className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-destructive/40 bg-destructive/10 px-6 py-2.5 text-xs text-foreground"
       >
         <div className="space-y-0.5">
           <div className="flex items-center gap-2 font-medium text-destructive">
@@ -200,7 +235,7 @@ function BlockingBanner({
   return (
     <div
       role="status"
-      className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-foreground"
+      className="flex shrink-0 flex-wrap items-center gap-2 border-b border-amber-500/40 bg-amber-500/10 px-6 py-2.5 text-xs text-foreground"
     >
       <Loader2 className="h-4 w-4 shrink-0 animate-spin text-amber-600 dark:text-amber-400" aria-hidden="true" />
       <span className="font-medium">{t("auth:setup_wizard_blocking", { action, stage })}</span>
@@ -222,15 +257,15 @@ function StatusRow({
 }) {
   const { t } = useTranslation("auth");
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+    <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-background/60 px-6 py-2 text-xs text-muted-foreground">
       <span>{setupRequired ? t("setup_wizard_header_pending") : t("setup_done_title")}</span>
       {setupRequired ? (
-        <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-foreground" disabled={blocked} onClick={onJumpAuth}>
+        <Button variant="ghost" size="sm" className="h-6 px-2 text-xs text-foreground" disabled={blocked} onClick={onJumpAuth}>
           {t("setup_wizard_jump_auth")}
           <ArrowRight className="ml-1 h-3.5 w-3.5" />
         </Button>
       ) : (
-        <Button variant="outline" size="sm" className="h-7 text-xs" disabled={blocked} onClick={onDashboard}>
+        <Button variant="outline" size="sm" className="h-6 text-xs" disabled={blocked} onClick={onDashboard}>
           {t("setup_goto_dashboard")}
         </Button>
       )}
@@ -247,13 +282,7 @@ function NanoSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
   const isLast = index === NANO_STEPS.length - 1;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3">
-      <StatusRow
-        setupRequired={state.setup_required}
-        blocked={false}
-        onDashboard={() => navigate("/", { replace: true })}
-        onJumpAuth={() => setIndex(NANO_STEPS.length - 1)}
-      />
+    <div className="flex min-h-0 flex-1 flex-col">
       <Stepper
         steps={NANO_STEPS}
         activeIndex={index}
@@ -261,8 +290,14 @@ function NanoSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
         authReady={!state.setup_required}
         onSelect={setIndex}
       />
+      <StatusRow
+        setupRequired={state.setup_required}
+        blocked={false}
+        onDashboard={() => navigate("/", { replace: true })}
+        onJumpAuth={() => setIndex(NANO_STEPS.length - 1)}
+      />
 
-      <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
         <StepPanel active={activeStep === "mail"}>
           <MailSettingsCard />
         </StepPanel>
@@ -271,7 +306,7 @@ function NanoSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
         </StepPanel>
       </div>
 
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
+      <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border/70 bg-muted/20 px-6 py-3">
         <div>
           {!isFirst && (
             <Button variant="outline" onClick={() => setIndex((i) => Math.max(0, i - 1))}>
@@ -292,15 +327,17 @@ function NanoSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
             </Button>
           )}
         </div>
-      </div>
+      </footer>
     </div>
   );
 }
 
 function FullSetupWizard({ state, onStateUpdated }: { state: SetupState; onStateUpdated: () => Promise<void> }) {
-  const { t } = useTranslation("auth");
+  const { t } = useTranslation(["auth", "admin"]);
   const navigate = useNavigate();
   const [index, setIndex] = useState(0);
+  const [storageTab, setStorageTab] = useState<StorageTab>("uploads");
+  const [modeTab, setModeTab] = useState<ModeTab>("mode");
   const activeStep = FULL_STEPS[index].id;
 
   const overview = useAsync(api.hostOverview, []);
@@ -333,14 +370,7 @@ function FullSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
   const isLast = index === FULL_STEPS.length - 1;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3">
-      <StatusRow
-        setupRequired={state.setup_required}
-        blocked={blocked}
-        onDashboard={() => navigate("/", { replace: true })}
-        onJumpAuth={() => setIndex(FULL_STEPS.length - 1)}
-      />
-      <BlockingBanner activeTask={activeTask} disconnected={disconnected} newAdminURL={newAdminURL} />
+    <div className="flex min-h-0 flex-1 flex-col">
       <Stepper
         steps={FULL_STEPS}
         activeIndex={index}
@@ -348,39 +378,74 @@ function FullSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
         authReady={!state.setup_required}
         onSelect={setIndex}
       />
+      <StatusRow
+        setupRequired={state.setup_required}
+        blocked={blocked}
+        onDashboard={() => navigate("/", { replace: true })}
+        onJumpAuth={() => setIndex(FULL_STEPS.length - 1)}
+      />
+      <BlockingBanner activeTask={activeTask} disconnected={disconnected} newAdminURL={newAdminURL} />
 
-      {overviewError && <MessageLine kind="error" message={overviewError} />}
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+        {overviewError && (
+          <div className="mb-4">
+            <MessageLine kind="error" message={overviewError} />
+          </div>
+        )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
         <StepPanel active={activeStep === "access"}>
           <AccessCard overview={overview} />
         </StepPanel>
+
         <StepPanel active={activeStep === "mail"}>
           <MailSettingsCard />
         </StepPanel>
+
         <StepPanel active={activeStep === "storage"}>
-          <div className="grid gap-4 lg:grid-cols-2 lg:items-stretch [&>*]:flex [&>*]:h-full [&>*]:flex-col">
+          <SubTabs
+            value={storageTab}
+            onChange={setStorageTab}
+            options={[
+              { id: "uploads", label: t("admin:storage_title") },
+              { id: "offsite", label: t("admin:offsite_title") },
+            ]}
+          />
+          <StepPanel active={storageTab === "uploads"}>
             <StorageCard overview={overview} />
+          </StepPanel>
+          <StepPanel active={storageTab === "offsite"}>
             <OffsiteCard overview={overview} />
-          </div>
+          </StepPanel>
         </StepPanel>
+
         <StepPanel active={activeStep === "mode"}>
-          <div className="grid gap-4 lg:grid-cols-2 lg:items-stretch [&>*]:flex [&>*]:h-full [&>*]:flex-col">
+          <SubTabs
+            value={modeTab}
+            onChange={setModeTab}
+            options={[
+              { id: "mode", label: t("admin:platform_mode_title") },
+              { id: "doctor", label: t("admin:doctor_title") },
+            ]}
+          />
+          <StepPanel active={modeTab === "mode"}>
             <PlatformModeCard />
+          </StepPanel>
+          <StepPanel active={modeTab === "doctor"}>
             <DoctorCard />
-          </div>
+          </StepPanel>
         </StepPanel>
+
         <StepPanel active={activeStep === "auth"}>
           <SetupAuthCard state={state} onUpdated={onStateUpdated} />
         </StepPanel>
       </div>
 
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
+      <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border/70 bg-muted/20 px-6 py-3">
         <div>
           {!isFirst && (
             <Button variant="outline" disabled={blocked} onClick={() => setIndex((i) => Math.max(0, i - 1))}>
               <ArrowLeft className="mr-1.5 h-4 w-4" />
-              {t("setup_wizard_prev")}
+              {t("auth:setup_wizard_prev")}
             </Button>
           )}
         </div>
@@ -393,20 +458,20 @@ function FullSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
                 onClick={() => navigate("/admin/platform?tab=access", { replace: true })}
               >
                 <Settings2 className="mr-1.5 h-4 w-4" />
-                {t("setup_goto_settings")}
+                {t("auth:setup_goto_settings")}
               </Button>
               <Button disabled={blocked || state.setup_required} onClick={() => navigate("/", { replace: true })}>
-                {t("setup_wizard_finish")}
+                {t("auth:setup_wizard_finish")}
               </Button>
             </>
           ) : (
             <Button disabled={blocked} onClick={() => setIndex((i) => Math.min(FULL_STEPS.length - 1, i + 1))}>
-              {t("setup_wizard_next")}
+              {t("auth:setup_wizard_next")}
               <ArrowRight className="ml-1.5 h-4 w-4" />
             </Button>
           )}
         </div>
-      </div>
+      </footer>
     </div>
   );
 }
