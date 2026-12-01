@@ -243,15 +243,15 @@ function NanoSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
       <Stepper steps={NANO_STEPS} activeIndex={index} blocked={false} onSelect={setIndex} />
 
       <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
-        <div hidden={activeStep !== "mail"}>
+        <div hidden={activeStep !== "mail"} className={activeStep === "mail" ? undefined : "hidden"}>
           <MailSettingsCard />
         </div>
-        <div hidden={activeStep !== "auth"}>
+        <div hidden={activeStep !== "auth"} className={activeStep === "auth" ? undefined : "hidden"}>
           <SetupAuthCard state={state} onUpdated={onStateUpdated} />
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
         <div>
           {!isFirst && (
             <Button variant="outline" onClick={() => setIndex((i) => Math.max(0, i - 1))}>
@@ -327,26 +327,30 @@ function FullSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
 
       {/* Keep step panels mounted with hidden so switching steps never discards unsaved inputs or open dialogs. */}
       <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
-        <div hidden={activeStep !== "access"}>
+        <div hidden={activeStep !== "access"} className={activeStep === "access" ? undefined : "hidden"}>
           <AccessCard overview={overview} />
         </div>
-        <div hidden={activeStep !== "mail"}>
+        <div hidden={activeStep !== "mail"} className={activeStep === "mail" ? undefined : "hidden"}>
           <MailSettingsCard />
         </div>
-        <div hidden={activeStep !== "storage"} className="grid gap-4 lg:grid-cols-2 lg:items-start">
-          <StorageCard overview={overview} />
-          <OffsiteCard overview={overview} />
+        <div hidden={activeStep !== "storage"} className={activeStep === "storage" ? undefined : "hidden"}>
+          <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
+            <StorageCard overview={overview} />
+            <OffsiteCard overview={overview} />
+          </div>
         </div>
-        <div hidden={activeStep !== "mode"} className="grid gap-4 lg:grid-cols-2 lg:items-start">
-          <PlatformModeCard />
-          <DoctorCard />
+        <div hidden={activeStep !== "mode"} className={activeStep === "mode" ? undefined : "hidden"}>
+          <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
+            <PlatformModeCard />
+            <DoctorCard />
+          </div>
         </div>
-        <div hidden={activeStep !== "auth"}>
+        <div hidden={activeStep !== "auth"} className={activeStep === "auth" ? undefined : "hidden"}>
           <SetupAuthCard state={state} onUpdated={onStateUpdated} />
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
         <div>
           {!isFirst && (
             <Button variant="outline" disabled={blocked} onClick={() => setIndex((i) => Math.max(0, i - 1))}>

@@ -1,5 +1,6 @@
 const WEBAUTHN_KEY = "felis-mock-webauthn";
 const TOOLS_OPEN_KEY = "felis-mock-open";
+const TOOLS_POS_KEY = "felis-mock-pos";
 
 const params = new URLSearchParams(location.search);
 if (params.get("mocktools") === "1") {
@@ -242,7 +243,12 @@ const STYLES = `
   padding: 10px 12px;
   border-bottom: 1px solid var(--mock-border);
   font-weight: 600;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
 }
+.head.dragging, .pill.dragging { cursor: grabbing; }
+.pill { user-select: none; touch-action: none; }
 .head-meta { font-weight: 400; color: var(--mock-muted-fg); font-size: 11px; margin-left: 6px; }
 .tabs {
   display: grid;
@@ -346,6 +352,82 @@ function initMockDevtools() {
   let open = (() => {
     try { return localStorage.getItem(TOOLS_OPEN_KEY) === "1"; } catch { return false; }
   })();
+  let pos = (() => {
+    try {
+      const raw = localStorage.getItem(TOOLS_POS_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (typeof parsed?.left === "number" && typeof parsed?.top === "number") return parsed;
+    } catch {
+      // ignore storage errors
+    }
+    return null;
+  })();
+
+  const clampAndApplyPos = () => {
+    if (!pos) {
+      root.style.left = "";
+      root.style.top = "";
+      root.style.right = "14px";
+      root.style.bottom = "14px";
+      return;
+    }
+    const rect = root.getBoundingClientRect();
+    const maxLeft = Math.max(8, window.innerWidth - rect.width - 8);
+    const maxTop = Math.max(8, window.innerHeight - rect.height - 8);
+    pos = {
+      left: Math.min(Math.max(8, pos.left), maxLeft),
+      top: Math.min(Math.max(8, pos.top), maxTop),
+    };
+    root.style.left = `${pos.left}px`;
+    root.style.top = `${pos.top}px`;
+    root.style.right = "auto";
+    root.style.bottom = "auto";
+  };
+
+  let suppressNextClick = false;
+  const attachDrag = (handle) => {
+    handle.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      if (handle.classList.contains("head") && e.target instanceof Element && e.target.closest("button")) return;
+      const rect = root.getBoundingClientRect();
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const originLeft = rect.left;
+      const originTop = rect.top;
+      let moved = false;
+      handle.setPointerCapture(e.pointerId);
+
+      const onMove = (ev) => {
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+        if (!moved && Math.hypot(dx, dy) > 4) {
+          moved = true;
+          handle.classList.add("dragging");
+        }
+        if (!moved) return;
+        pos = { left: originLeft + dx, top: originTop + dy };
+        clampAndApplyPos();
+      };
+
+      const onUp = (ev) => {
+        handle.classList.remove("dragging");
+        if (handle.hasPointerCapture(ev.pointerId)) handle.releasePointerCapture(ev.pointerId);
+        handle.removeEventListener("pointermove", onMove);
+        handle.removeEventListener("pointerup", onUp);
+        handle.removeEventListener("pointercancel", onUp);
+        if (moved) {
+          suppressNextClick = true;
+          setTimeout(() => { suppressNextClick = false; }, 0);
+          try { localStorage.setItem(TOOLS_POS_KEY, JSON.stringify(pos)); } catch { /* ignore */ }
+        }
+      };
+
+      handle.addEventListener("pointermove", onMove);
+      handle.addEventListener("pointerup", onUp);
+      handle.addEventListener("pointercancel", onUp);
+    });
+  };
   let activeTab = "auth";
   let selectedServer = routeServerName() || "survival";
   let selectedFault = "clear";
@@ -700,7 +782,6 @@ function initMockDevtools() {
     const cfg = state.mockConfig;
     const isDegraded = cfg.latencyMs > 0 || cfg.statusOutage || cfg.failNextRequest || !cfg.ownerBound;
     const onLogin = location.pathname === "/login";
-    const onSetup = location.pathname === "/setup";
 
     if (onLogin && !state.currentAccount) {
       root.append(
@@ -710,16 +791,6 @@ function initMockDevtools() {
           el("button", { type: "button", onClick: () => void quickSignIn("admin") }, "Admin"),
           el("button", { type: "button", onClick: () => void quickSignIn("linked") }, "Linked"),
           el("button", { type: "button", onClick: () => void quickSignIn("user") }, "User"),
-          el("button", { type: "button", onClick: () => setOpen(!open) }, open ? "收起工具" : "Mock 工具箱"),
-        ),
-      );
-    } else if (onSetup) {
-      root.append(
-        el("aside", { class: "bar", "aria-label": "Mock Setup 快捷栏" },
-          el("span", { class: "bar-title" }, "Mock Setup"),
-          el("button", { type: "button", class: "primary", onClick: () => void completeSetup() }, "一键完成 Setup"),
-          el("button", { type: "button", onClick: () => void startSetup(true) }, "邮件模式"),
-          el("button", { type: "button", onClick: () => void startSetup(false) }, "无邮件/Passkey"),
           el("button", { type: "button", onClick: () => setOpen(!open) }, open ? "收起工具" : "Mock 工具箱"),
         ),
       );
@@ -737,15 +808,18 @@ function initMockDevtools() {
           : activeTab === "server" ? renderServerTab()
             : renderNetworkTab();
 
+      const head = el("div", { class: "head", title: "拖动移动位置" },
+        el("div", {},
+          "Felis Mock 调试台",
+          el("span", { class: "head-meta" }, `${state.currentAccount?.id ?? "未登录"} · ${state.features.mode}`),
+        ),
+        el("button", { type: "button", class: "icon-btn", "aria-label": "关闭 Mock 调试台", onClick: () => setOpen(false) }, "×"),
+      );
+      attachDrag(head);
+
       root.append(
         el("section", { class: "panel", "aria-label": "Mock 调试控制台" },
-          el("div", { class: "head" },
-            el("div", {},
-              "Felis Mock 调试台",
-              el("span", { class: "head-meta" }, `${state.currentAccount?.id ?? "未登录"} · ${state.features.mode}`),
-            ),
-            el("button", { type: "button", class: "icon-btn", "aria-label": "关闭 Mock 调试台", onClick: () => setOpen(false) }, "×"),
-          ),
+          head,
           el("div", { class: "tabs" },
             tabs.map(([id, label]) =>
               el("button", {
@@ -758,20 +832,28 @@ function initMockDevtools() {
           el("div", { class: "body" }, panelBody),
         ),
       );
-    } else if (!onSetup && (!onLogin || state.currentAccount)) {
-      root.append(
-        el("button", {
-          type: "button",
-          class: "pill",
-          "aria-label": "打开 Mock 调试台",
-          onClick: () => setOpen(true),
+    } else if (!onLogin || state.currentAccount) {
+      const pill = el("button", {
+        type: "button",
+        class: "pill",
+        title: "拖动可移动位置，点击打开",
+        "aria-label": "打开 Mock 调试台",
+        onClick: () => {
+          if (suppressNextClick) return;
+          setOpen(true);
         },
-        el("span", { class: `dot ${isDegraded ? "warn" : ""}` }),
-        `Mock · ${state.currentAccount?.id ?? "未登录"} · ${state.features.mode}`,
-        ),
+      },
+      el("span", { class: `dot ${isDegraded ? "warn" : ""}` }),
+      `Mock · ${state.currentAccount?.id ?? "未登录"} · ${state.features.mode}`,
       );
+      attachDrag(pill);
+      root.append(pill);
     }
+
+    requestAnimationFrame(clampAndApplyPos);
   };
+
+  window.addEventListener("resize", clampAndApplyPos);
 
   window.addEventListener("keydown", (e) => {
     if (e.altKey && e.shiftKey && e.code === "KeyM") {
