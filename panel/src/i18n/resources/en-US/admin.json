@@ -309,7 +309,7 @@
   "mail_source_host": "Install-time settings",
   "mail_source_none": "Not configured",
   "mail_source_loading": "Loading",
-  "mail_description": "Sign-in codes, identity confirmations and alerts are sent through this relay. Settings saved here override those written by felis setup at install time and apply at once to the API, the watchdog, idle cleanup and break-glass sign-in, without a restart.",
+  "mail_description": "(Optional) Sends sign-in codes, identity confirmations, and alerts. Felis works without SMTP via Passkey or TOTP; changes apply immediately without a restart.",
   "mail_loading": "Loading the mail settings.",
   "mail_host": "Server host",
   "mail_port": "Port",
@@ -893,9 +893,9 @@
   "access_apply": "Apply access method",
   "access_confirm_title": "Change the access method",
   "access_confirm": "The panel restarts and may become reachable at a different address. Passkeys are bound to the panel hostname; changing it requires registering them again.",
-  "domain_title": "Root domain",
-  "domain_hint": "Moves the installation to a new root domain on every surface that carries it. DNS records must already point to this host.",
-  "domain_new": "New root domain",
+  "domain_title": "Cluster root domain (optional)",
+  "domain_hint": "Generates console.<domain>, op.console.<domain>, and <server>.<domain> addresses. Leave blank if using direct IP access or keeping the current domain.",
+  "domain_new": "Switch to a new root domain (leave blank to keep current)",
   "domain_check": "Check current domain",
   "domain_set": "Change domain",
   "domain_confirm_title": "Change the root domain",
@@ -1062,5 +1062,7 @@
   "images_hub_disabled_desc": "This platform currently uses built-in server software and Java runtimes only. Enable Custom container images in Platform settings to manage images, builds and submissions.",
   "images_hub_open_settings": "Open platform settings",
   "access_tunnel_token": "Cloudflare Tunnel token",
-  "access_tunnel_token_hint": "Stored in Secret felis-cloudflared and injected via TUNNEL_TOKEN (never CLI args); once connected, the origin NodePort is closed automatically."
+  "access_tunnel_token_hint": "Stored in Secret felis-cloudflared and injected via TUNNEL_TOKEN (never CLI args); once connected, the origin NodePort is closed automatically.",
+  "domain_invalid_error": "Enter a full domain name such as example.com (at least two labels, TLD 2+ letters).",
+  "domain_same_error": "This matches the current active root domain."
 }

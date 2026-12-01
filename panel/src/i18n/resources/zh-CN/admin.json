@@ -305,7 +305,7 @@
   "mail_source_host": "安装时的设置",
   "mail_source_none": "未配置",
   "mail_source_loading": "读取中",
-  "mail_description": "用于发送登录验证码、身份确认邮件和告警邮件。在此保存的设置会覆盖安装时通过 felis setup 写入的设置，对 API、看门狗、闲置清理和应急登录同时生效，无需重启。",
+  "mail_description": "（可选）用于发送登录验证码、身份确认邮件和告警邮件。不配置也能通过 Passkey 或 TOTP 正常使用；保存后对全集群立即生效，无需重启。",
   "mail_loading": "正在读取邮件服务设置。",
   "mail_host": "服务器地址",
   "mail_port": "端口",
@@ -883,9 +883,9 @@
   "access_apply": "应用访问方式",
   "access_confirm_title": "更改访问方式",
   "access_confirm": "面板将重启，访问地址可能变化。Passkey 与面板域名绑定，更改域名后需重新注册。",
-  "domain_title": "根域名",
-  "domain_hint": "将安装迁移到新的根域名，并更新所有使用该域名的位置。DNS 记录须已指向本机。",
-  "domain_new": "新根域名",
+  "domain_title": "集群根域名（可选）",
+  "domain_hint": "用于自动生成面板地址（console.<根域名>）、管理地址（op.console.<根域名>）和游戏服地址（<服名>.<根域名>）。纯 IP 访问或保持当前域名时无需填写。",
+  "domain_new": "更换为新根域名（留空则保持当前域名）",
   "domain_check": "检查当前域名",
   "domain_set": "更换域名",
   "domain_confirm_title": "更换根域名",
@@ -1052,5 +1052,7 @@
   "images_hub_disabled_desc": "当前平台仅使用内置服务端软件与 Java 运行时。如需管理白名单镜像、触发构建或审核投稿，请在「平台设置」中开启「自定义容器镜像」。",
   "images_hub_open_settings": "前往平台设置",
   "access_tunnel_token": "Cloudflare Tunnel Token",
-  "access_tunnel_token_hint": "令牌会存入集群 Secret felis-cloudflared 并以环境变量注入容器，不写入命令行参数；隧道就绪后会自动关闭源站 NodePort。"
+  "access_tunnel_token_hint": "令牌会存入集群 Secret felis-cloudflared 并以环境变量注入容器，不写入命令行参数；隧道就绪后会自动关闭源站 NodePort。",
+  "domain_invalid_error": "请输入完整根域名，例如 example.com（至少包含两段，顶级域不少于 2 个字母）。",
+  "domain_same_error": "输入与当前生效的根域名相同，无需更换。"
 }

@@ -286,6 +286,7 @@ export function SetupAuthCard({
           <MessageLine kind="success" message={t("setup_auth_ready_hint")} />
         )}
 
+        <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
         <div className="space-y-3 rounded-lg border border-border p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-sm font-medium">{t("setup_passkey_option")}</span>
@@ -346,6 +347,7 @@ export function SetupAuthCard({
             onChanged={onUpdated}
           />
         )}
+        </div>
       </CardContent>
     </Card>
   );

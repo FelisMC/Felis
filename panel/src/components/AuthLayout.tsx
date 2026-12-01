@@ -24,14 +24,46 @@ export function AuthLayout({
     document.documentElement.lang = i18n.language;
     document.title = title === name ? name : `${title} · ${name}`;
   }, [name, i18n.language, title]);
+  if (wide) {
+    return (
+      <div className="relative flex min-h-screen flex-col bg-background px-4 py-4 lg:h-screen lg:overflow-hidden lg:px-6 lg:py-5">
+        {background && <img src={background} alt="" aria-hidden="true" className="pointer-events-none fixed inset-0 h-full w-full object-cover" />}
+        <div
+          className={cn(
+            "relative mx-auto flex w-full max-w-6xl flex-1 min-h-0 flex-col gap-3 animate-fade-up",
+            background && "rounded-xl border border-border/75 bg-background/92 p-5 shadow-xl backdrop-blur-md",
+          )}
+        >
+          <ConfigBanner className="rounded-lg border" />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <span className="inline-flex items-center justify-center overflow-hidden rounded-lg border border-border/80 bg-white p-0.5 shadow-sm">
+                <BrandLogo size={28} />
+              </span>
+              <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
+              {subtitle && (
+                <>
+                  <span aria-hidden="true" className="text-xs text-muted-foreground/60">·</span>
+                  <span className="text-xs text-muted-foreground">{subtitle}</span>
+                </>
+              )}
+            </div>
+            <PoweredBy className="rounded-full bg-background/75 px-2.5 py-0.5 text-[11px] backdrop-blur-sm" />
+          </div>
+          {notice && <p className="whitespace-pre-wrap break-words rounded-lg border border-border bg-card px-3 py-2 text-xs leading-relaxed text-muted-foreground">{notice}</p>}
+          <div className="flex min-h-0 flex-1 flex-col">{children}</div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="relative flex min-h-screen flex-col bg-background px-4 py-12">
       {background && <img src={background} alt="" aria-hidden="true" className="pointer-events-none fixed inset-0 h-full w-full object-cover" />}
       <div className="relative flex flex-1 items-center justify-center">
         <div
           className={cn(
-            "w-full animate-fade-up space-y-6",
-            wide ? "max-w-3xl" : "max-w-[400px]",
+            "w-full max-w-[400px] animate-fade-up space-y-6",
             background && "rounded-xl border border-border/75 bg-background/90 p-6 shadow-xl backdrop-blur-md sm:p-7",
           )}
         >

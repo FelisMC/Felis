@@ -178,13 +178,16 @@ export function AccessCard({ overview }: { overview: Overview }) {
           {t("access_apply")}
         </Button>
 
-        <section aria-label={t("domain_title")} className="space-y-4 border-t border-border pt-5">
-          <div className="space-y-1">
-            <h3 className="text-sm font-semibold">{t("domain_title")}</h3>
-            <p className="text-xs leading-relaxed text-muted-foreground">{t("domain_hint")}</p>
+        <section aria-label={t("domain_title")} className="space-y-3 border-t border-border pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="space-y-0.5">
+              <h3 className="text-sm font-semibold">{t("domain_title")}</h3>
+              <p className="text-xs leading-relaxed text-muted-foreground">{t("domain_hint")}</p>
+            </div>
+            {overview.data?.rootDomain && <Badge variant="muted">{overview.data.rootDomain}</Badge>}
           </div>
           <div className="flex flex-wrap items-end gap-3">
-            <div className="min-w-56 flex-1 space-y-2">
+            <div className="min-w-56 flex-1 space-y-1.5">
               <Label htmlFor="domain-new">{t("domain_new")}</Label>
               <Input
                 id="domain-new"
@@ -192,6 +195,7 @@ export function AccessCard({ overview }: { overview: Overview }) {
                 disabled={host.busy}
                 onChange={(e) => setDomain(e.target.value.trim().toLowerCase())}
                 placeholder="example.com"
+                aria-invalid={domain !== "" && !domainValid ? true : undefined}
               />
             </div>
             <Button
@@ -211,6 +215,11 @@ export function AccessCard({ overview }: { overview: Overview }) {
               {t("domain_set")}
             </Button>
           </div>
+          {domain !== "" && !domainValid && (
+            <p className="text-xs text-destructive">
+              {domain === overview.data?.rootDomain ? t("domain_same_error") : t("domain_invalid_error")}
+            </p>
+          )}
         </section>
         {host.error && <MessageLine kind="error" message={host.error} />}
         {host.task && <HostTaskStatus task={host.task} />}

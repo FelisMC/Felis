@@ -78,9 +78,12 @@ describe("access and domain", () => {
     await userEvent.click(await enabled("Apply access method"));
     await confirmDialog("Apply access method");
     await waitFor(() => expect(calls.startNodeTask).toHaveBeenCalledWith({ action: "connection-configure", params: { mode: "reverse-proxy", panelHost: "console.example.com", adminHost: "op.console.example.com" }, secrets: undefined, confirmMaintenance: true }));
-    fireEvent.change(screen.getByLabelText("New root domain"), { target: { value: "example.com" } });
+    fireEvent.change(screen.getByLabelText("Switch to a new root domain (leave blank to keep current)"), { target: { value: "123.c" } });
+    expect(screen.getByText(/full domain name/i)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Change domain" })).toHaveProperty("disabled", true);
-    fireEvent.change(screen.getByLabelText("New root domain"), { target: { value: "play.example.org" } });
+    fireEvent.change(screen.getByLabelText("Switch to a new root domain (leave blank to keep current)"), { target: { value: "example.com" } });
+    expect(screen.getByRole("button", { name: "Change domain" })).toHaveProperty("disabled", true);
+    fireEvent.change(screen.getByLabelText("Switch to a new root domain (leave blank to keep current)"), { target: { value: "play.example.org" } });
     await userEvent.click(await enabled("Change domain"));
     await confirmDialog("Change domain");
     await waitFor(() => expect(calls.startNodeTask).toHaveBeenLastCalledWith({ action: "domain-set", params: { domain: "play.example.org" }, confirmMaintenance: true }));
