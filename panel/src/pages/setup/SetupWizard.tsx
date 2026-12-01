@@ -160,7 +160,7 @@ function TopStepper({
   return (
     <nav
       aria-label={t("setup_wizard_steps")}
-      className="mx-auto flex w-full max-w-4xl flex-wrap items-center gap-1 px-5 py-1.5 lg:px-8"
+      className="mx-auto flex w-full max-w-4xl flex-wrap items-center justify-center gap-1 px-5 py-1.5 lg:px-8"
     >
       {steps.map(({ id, required }, i) => {
         const visual = stepVisualState(i, activeIndex);
