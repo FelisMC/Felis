@@ -394,6 +394,9 @@ export interface SetupState {
   email: string | null;
   email_verified: boolean;
   has_passkey: boolean;
+  has_totp?: boolean;
+  has_password?: boolean;
+  totp_available?: boolean;
   setup_required: boolean;
   mail_available: boolean;
 }
@@ -449,6 +452,39 @@ export const api = rejectingSync({
 
   setupStatus: () =>
     request<SetupState>("GET", "/auth/setup/status"),
+
+  authOptions: (email: string) =>
+    request<{ methods: string[] }>("POST", "/auth/options", { email }),
+
+  authTOTPLogin: (email: string, code: string) =>
+    request<{ user_id: string; role: string }>("POST", "/auth/totp/login", { email, code }),
+
+  authPasswordLogin: (email: string, password: string) =>
+    request<{ user_id: string; role: string }>("POST", "/auth/password/login", { email, password }),
+
+  totpStatus: () =>
+    request<{ enabled: boolean; confirmed_at: string | null }>("GET", "/account/totp"),
+
+  totpEnrollBegin: () =>
+    request<{ secret: string; otpauth_uri: string; issuer: string; account: string }>("POST", "/account/totp/enroll/begin", {}),
+
+  totpEnrollFinish: (code: string) =>
+    request<{ enabled: boolean }>("POST", "/account/totp/enroll/finish", { code }),
+
+  totpDelete: () =>
+    request<{ enabled: boolean }>("DELETE", "/account/totp"),
+
+  reauthTOTP: (code: string) =>
+    request<{ ok: boolean; until: string }>("POST", "/account/reauth/totp", { code }),
+
+  ownerPasswordStatus: () =>
+    request<{ enabled: boolean }>("GET", "/account/password"),
+
+  ownerPasswordSet: (password: string, acknowledge_risk: boolean) =>
+    request<{ enabled: boolean }>("POST", "/account/password", { password, acknowledge_risk }),
+
+  ownerPasswordDisable: () =>
+    request<{ enabled: boolean }>("DELETE", "/account/password"),
 
   // Navigation uses server-computed is_admin; backend routes enforce authorization independently.
   me: () => request<Identity>("GET", "/me"),

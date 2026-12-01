@@ -121,6 +121,7 @@ const SETUP_AUTOFILL_DEFAULTS = {
   "setup-email": "owner@mock.felis.local",
   "setup-verify-email": "owner@mock.felis.local",
   "setup-verify-code": "123456",
+  "setup-totp-code": "123456",
   "access-tunnel-token": "eyJhIjoibW9jay1hY2NvdW50IiwidCI6Im1vY2stdHVubmVsLWlkIiwicyI6Im1vY2stc2VjcmV0In0=",
 };
 

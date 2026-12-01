@@ -21,6 +21,7 @@ import { base64urlToBytes, bytesToBase64url } from "@/lib/utils";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { LinkedState, LinkForm, MinecraftGuide, StaffLinkForm, StepBadge } from "./account/MinecraftLinkCards";
 import { MigrationCard } from "./account/MigrationCard";
+import { AuthFactorsCard } from "./account/AuthFactorsCard";
 
 // Players redeem a code proven in-game. Staff can designate a role from a
 // configured authentication source after their panel login is established.
@@ -609,6 +610,8 @@ export function Account() {
           </Dialog>
         </CardContent>
       </Card>
+
+      <AuthFactorsCard isOwner={identity?.role === "owner"} />
 
       {cfg && !cfg.nano && (
         <MigrationCard

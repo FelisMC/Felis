@@ -1,6 +1,6 @@
 import { useState, useEffect, type FormEvent } from "react";
 import { Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { Loader2, KeyRound, Mail, Fingerprint, ShieldCheck, RefreshCw } from "lucide-react";
+import { Loader2, KeyRound, Mail, Fingerprint, ShieldCheck, RefreshCw, Smartphone } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { AuthLayout } from "@/components/AuthLayout";
 import { Card, CardContent } from "@/components/ui/card";
@@ -29,7 +29,10 @@ export function Login() {
   const sessionEnded = locationState?.sessionEnded === true;
   const teamModeBlocked = locationState?.teamModeBlocked === true;
 
-  const [activeTab, setActiveTab] = useState<"main" | "bind" | "op">("main");
+  const [activeTab, setActiveTab] = useState<"main" | "bind" | "op" | "totp" | "password">("main");
+  const [totpCode, setTotpCode] = useState("");
+  const [ownerPassword, setOwnerPassword] = useState("");
+  const [passwordEnabled, setPasswordEnabled] = useState(false);
   const [email, setEmail] = useState("");
   const [otpCode, setOtpCode] = useState("");
   const [otpSent, setOtpSent] = useState(false);
@@ -72,6 +75,10 @@ export function Login() {
 
   useEffect(() => {
     let alive = true;
+    api.authOptions("owner@check.local").then(
+      (res) => { if (alive) setPasswordEnabled(res.methods.includes("password")); },
+      () => {},
+    );
     api.authOwnerStatus().then(
       (res) => {
         if (!alive) return;
@@ -133,6 +140,36 @@ export function Login() {
     } catch (err) {
       setError(humanizeError(err));
     } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleTOTPSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!email.trim() || !totpCode.trim() || submitting) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      await api.authTOTPLogin(email.trim(), totpCode.trim());
+      await refresh();
+      navigate(next, { replace: true });
+    } catch (err) {
+      setError(humanizeError(err));
+      setSubmitting(false);
+    }
+  }
+
+  async function handlePasswordSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!email.trim() || !ownerPassword || submitting) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      await api.authPasswordLogin(email.trim(), ownerPassword);
+      await refresh();
+      navigate(next, { replace: true });
+    } catch (err) {
+      setError(humanizeError(err));
       setSubmitting(false);
     }
   }
@@ -214,7 +251,7 @@ export function Login() {
     }
   }
 
-  function switchTab(tab: "main" | "bind" | "op") {
+  function switchTab(tab: "main" | "bind" | "op" | "totp" | "password") {
     setError(null);
     setActiveTab(tab);
   }
@@ -382,6 +419,28 @@ export function Login() {
                       <Fingerprint className="h-4 w-4 text-primary" />
                       {t("passkey_btn")}
                     </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="w-full justify-center gap-2 font-medium"
+                      onClick={() => switchTab("totp")}
+                      disabled={submitting}
+                    >
+                      <Smartphone className="h-4 w-4 text-primary" />
+                      {t("totp_login_toggle")}
+                    </Button>
+                    {passwordEnabled && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="w-full justify-center gap-2 border-destructive/40 font-medium text-destructive hover:bg-destructive/10"
+                        onClick={() => switchTab("password")}
+                        disabled={submitting}
+                      >
+                        <KeyRound className="h-4 w-4" />
+                        {t("password_login_toggle")}
+                      </Button>
+                    )}
                     {!teamMode && (
                       <Button
                         type="button"
@@ -425,6 +484,81 @@ export function Login() {
             </div>
           )}
 
+          {activeTab === "totp" && (
+            <form onSubmit={handleTOTPSubmit} className="space-y-4">
+              <div className="space-y-2">
+                <Label htmlFor="totp-account">{t("totp_login_identifier")}</Label>
+                <Input
+                  id="totp-account"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="owner"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  autoFocus
+                  disabled={submitting}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="totp-code">{t("totp_login_code")}</Label>
+                <Input
+                  id="totp-code"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  placeholder="123456"
+                  value={totpCode}
+                  onChange={(e) => setTotpCode(e.target.value)}
+                  disabled={submitting}
+                />
+              </div>
+              <InlineError message={error} />
+              <Button type="submit" className="w-full" disabled={submitting || !email.trim() || !totpCode.trim()}>
+                {submitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                {t("totp_login_submit")}
+              </Button>
+              <Button type="button" variant="ghost" className="w-full" disabled={submitting} onClick={() => switchTab("main")}>
+                {t("back_to_main")}
+              </Button>
+            </form>
+          )}
+          {activeTab === "password" && passwordEnabled && (
+            <form onSubmit={handlePasswordSubmit} className="space-y-4">
+              <div className="space-y-2">
+                <Label htmlFor="pw-account">{t("totp_login_identifier")}</Label>
+                <Input
+                  id="pw-account"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="owner"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  autoFocus
+                  disabled={submitting}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="pw-secret">{t("password_login_input")}</Label>
+                <Input
+                  id="pw-secret"
+                  type="password"
+                  autoComplete="current-password"
+                  value={ownerPassword}
+                  onChange={(e) => setOwnerPassword(e.target.value)}
+                  disabled={submitting}
+                />
+              </div>
+              <InlineError message={error} />
+              <Button type="submit" variant="destructive" className="w-full" disabled={submitting || !email.trim() || !ownerPassword}>
+                {submitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                {t("password_login_submit")}
+              </Button>
+              <Button type="button" variant="ghost" className="w-full" disabled={submitting} onClick={() => switchTab("main")}>
+                {t("back_to_main")}
+              </Button>
+            </form>
+          )}
           {activeTab === "bind" && (
             <form onSubmit={handleBindSubmit} className="space-y-4">
               <div className="space-y-2">

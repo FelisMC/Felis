@@ -263,7 +263,9 @@ function normalizeSetupEmail(raw?: string): string {
 function setupStateView(state: MockState) {
   const s = state.mockConfig.setup;
   const acc = state.accounts.owner;
-  const ready = s.emailVerified || (Boolean(s.email) && s.hasPasskey);
+  const hasTOTP = Boolean(s.hasTOTP);
+  const hasPassword = Boolean(s.hasPassword);
+  const ready = s.emailVerified || s.hasPasskey || hasTOTP || hasPassword;
   return {
     user_id: `mock-${acc.id}`,
     username: acc.id,
@@ -271,6 +273,9 @@ function setupStateView(state: MockState) {
     email: s.email,
     email_verified: s.emailVerified,
     has_passkey: s.hasPasskey,
+    has_totp: hasTOTP,
+    has_password: hasPassword,
+    totp_available: true,
     setup_required: s.active && !ready,
     mail_available: s.mailAvailable,
   };
@@ -2011,6 +2016,32 @@ async function handlePublic(ctx: RequestContext): Promise<boolean> {
       });
       return true;
     }
+    case "POST auth/totp/login": {
+      const body = await readJSON<{ email?: string; code?: string }>(ctx.req);
+      const code = body.code?.trim() ?? "";
+      if (!code || code === "invalid" || code === "000000") {
+        sendError(ctx.res, 401, "invalid_credentials", "invalid account or authenticator code");
+        return true;
+      }
+      const target = resolveLoginAccount(ctx.state.accounts, body.email);
+      signInProven(ctx, target.id);
+      sendJSON(ctx.res, 200, { user_id: `mock-${target.id}`, role: target.role });
+      return true;
+    }
+    case "POST auth/password/login": {
+      if (!ctx.state.mockConfig.setup.hasPassword) {
+        sendError(ctx.res, 403, "password_login_disabled", "password sign-in is disabled");
+        return true;
+      }
+      const body = await readJSON<{ email?: string; password?: string }>(ctx.req);
+      if (!body.password || body.password.length < 12) {
+        sendError(ctx.res, 401, "invalid_credentials", "invalid account or password");
+        return true;
+      }
+      signInProven(ctx, "owner");
+      sendJSON(ctx.res, 200, { user_id: "mock-owner", role: "owner" });
+      return true;
+    }
     case "POST auth/passkey/login/finish": {
       const body = await readJSON<{ email?: string; assertion?: any }>(ctx.req);
       if (!body.email || !body.assertion) {
@@ -2975,6 +3006,74 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
         ctx.state.mockConfig.ownerBound = true;
       }
       sendJSON(ctx.res, 201, newCred);
+      return true;
+    }
+    case "GET account/totp": {
+      const enabled = ctx.account.id === "owner" && Boolean(ctx.state.mockConfig.setup.hasTOTP);
+      sendJSON(ctx.res, 200, { enabled, confirmed_at: enabled ? new Date().toISOString() : null });
+      return true;
+    }
+    case "POST account/totp/enroll/begin": {
+      const secret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
+      const account = ctx.account.email || ctx.account.id;
+      sendJSON(ctx.res, 200, {
+        secret,
+        otpauth_uri: `otpauth://totp/Felis:${encodeURIComponent(account)}?secret=${secret}&issuer=Felis&algorithm=SHA1&digits=6&period=30`,
+        issuer: "Felis",
+        account,
+      });
+      return true;
+    }
+    case "POST account/totp/enroll/finish": {
+      const body = await readJSON<{ code?: string }>(ctx.req);
+      const code = body.code?.trim() ?? "";
+      if (!code || code === "invalid" || code === "000000") {
+        sendError(ctx.res, 400, "invalid_totp_code", "invalid authenticator code");
+        return true;
+      }
+      if (ctx.account.id === "owner") {
+        ctx.state.mockConfig.setup.hasTOTP = true;
+        ctx.state.mockConfig.setup.active = false;
+        ctx.state.mockConfig.ownerBound = true;
+      }
+      ctx.account.reauthUntil = Date.now() + REAUTH_MS;
+      sendJSON(ctx.res, 200, { enabled: true });
+      return true;
+    }
+    case "DELETE account/totp": {
+      if (ctx.account.id === "owner") ctx.state.mockConfig.setup.hasTOTP = false;
+      sendJSON(ctx.res, 200, { enabled: false });
+      return true;
+    }
+    case "POST account/reauth/totp": {
+      ctx.account.reauthUntil = Date.now() + REAUTH_MS;
+      sendJSON(ctx.res, 200, { ok: true, until: new Date(ctx.account.reauthUntil).toISOString() });
+      return true;
+    }
+    case "GET account/password": {
+      sendJSON(ctx.res, 200, { enabled: Boolean(ctx.state.mockConfig.setup.hasPassword) });
+      return true;
+    }
+    case "POST account/password": {
+      const body = await readJSON<{ password?: string; acknowledge_risk?: boolean }>(ctx.req);
+      if (!body.acknowledge_risk) {
+        sendError(ctx.res, 400, "risk_acknowledgement_required", "explicit risk acknowledgement is required");
+        return true;
+      }
+      if (!body.password || body.password.length < 12) {
+        sendError(ctx.res, 400, "weak_password", "password must be at least 12 characters");
+        return true;
+      }
+      ctx.state.mockConfig.setup.hasPassword = true;
+      ctx.state.mockConfig.setup.active = false;
+      ctx.state.mockConfig.ownerBound = true;
+      ctx.account.reauthUntil = Date.now() + REAUTH_MS;
+      sendJSON(ctx.res, 200, { enabled: true });
+      return true;
+    }
+    case "DELETE account/password": {
+      ctx.state.mockConfig.setup.hasPassword = false;
+      sendJSON(ctx.res, 200, { enabled: false });
       return true;
     }
     case "GET account/passkey/credentials": {

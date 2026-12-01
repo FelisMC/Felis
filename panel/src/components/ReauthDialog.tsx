@@ -88,7 +88,7 @@ function ReauthDialog({ open, onDone, onCancel }: { open: boolean; onDone: () =>
   );
 }
 
-type Pending = "passkey" | "send" | "verify" | "sign_in";
+type Pending = "passkey" | "totp" | "send" | "verify" | "sign_in";
 
 function ReauthBody({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
   const { t } = useTranslation("account");
@@ -98,6 +98,7 @@ function ReauthBody({ onDone, onCancel }: { onDone: () => void; onCancel: () => 
   const [error, setError] = useState<string | null>(null);
   const [codeSent, setCodeSent] = useState(false);
   const [code, setCode] = useState("");
+  const [totpCode, setTotpCode] = useState("");
 
   // Proven meanwhile (in another tab, say): there is nothing to ask.
   const proven = status.data?.needed === false;
@@ -131,6 +132,16 @@ function ReauthBody({ onDone, onCancel }: { onDone: () => void; onCancel: () => 
       setCodeSent(true);
       setCode("");
     });
+
+  const verifyTOTP = (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = totpCode.trim();
+    if (!trimmed) return;
+    void act("totp", async () => {
+      await api.reauthTOTP(trimmed);
+      onDone();
+    });
+  };
 
   const verifyCode = (e: FormEvent) => {
     e.preventDefault();
@@ -186,6 +197,30 @@ function ReauthBody({ onDone, onCancel }: { onDone: () => void; onCancel: () => 
         {pending === "passkey" ? <Loader2 className="animate-spin" /> : <Fingerprint />}
         {pending === "passkey" ? t("reauth_passkey_waiting") : t("reauth_passkey_btn")}
       </Button>,
+    );
+  }
+  if (factors.includes("totp")) {
+    options.push(
+      <form key="totp" onSubmit={verifyTOTP} className="space-y-2">
+        <Label htmlFor="reauth-totp-code">{t("reauth_totp_label")}</Label>
+        <div className="flex gap-2">
+          <Input
+            id="reauth-totp-code"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            placeholder="123456"
+            value={totpCode}
+            onChange={(e) => setTotpCode(e.target.value)}
+            disabled={pending !== null}
+            maxLength={6}
+            className="font-mono text-center tracking-[0.2em]"
+          />
+          <Button type="submit" disabled={pending !== null || totpCode.trim().length !== 6} className="shrink-0">
+            {pending === "totp" && <Loader2 className="animate-spin" />}
+            {pending === "totp" ? t("reauth_confirming") : t("reauth_confirm_btn")}
+          </Button>
+        </div>
+      </form>,
     );
   }
   if (factors.includes("email")) {

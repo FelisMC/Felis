@@ -22,6 +22,8 @@ export interface MockSetupConfig {
   email: string | null;
   emailVerified: boolean;
   hasPasskey: boolean;
+  hasTOTP?: boolean;
+  hasPassword?: boolean;
 }
 
 export interface MockRuntimeConfig {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -10,50 +10,8 @@ import type { ApiError } from "@/lib/types";
 import { useTier } from "@/lib/tier";
 import { useBranding } from "@/lib/branding";
 import { useConfig } from "@/lib/hooks";
-import { EmailStep, EmailVerifyStep, PasskeyStep } from "./setup/SetupSteps";
 import { SetupWizard } from "./setup/SetupWizard";
 
-function OnboardingStep({
-  state,
-  preferPasskey,
-  onReload,
-  onPreferPasskey,
-}: {
-  state: SetupState;
-  preferPasskey: boolean;
-  onReload: () => Promise<void>;
-  onPreferPasskey: (next: boolean) => void;
-}) {
-  const { t } = useTranslation("auth");
-  if (!state.setup_required) {
-    return (
-      <div className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground">
-        <Loader2 className="h-4 w-4 animate-spin" />
-        {t("setup_entering")}
-      </div>
-    );
-  }
-  if (state.mail_available && !state.email_verified && !preferPasskey) {
-    return (
-      <EmailVerifyStep
-        initialEmail={state.email}
-        onVerified={onReload}
-        onUsePasskey={() => onPreferPasskey(true)}
-      />
-    );
-  }
-  if (!state.email) {
-    return <EmailStep initialEmail={state.email} onRecorded={onReload} />;
-  }
-  return (
-    <PasskeyStep
-      onEnrolled={onReload}
-      onUseEmail={state.mail_available ? () => onPreferPasskey(false) : undefined}
-    />
-  );
-}
-
-// Setup creates its own session, requires a passkey before SMTP exists, and retries only transient token failures.
 function retryable(e: unknown): boolean {
   const status = (e as Partial<ApiError> | undefined)?.status;
   return status === 0 || status === 429 || (typeof status === "number" && status >= 500);
@@ -68,15 +26,10 @@ export function Setup() {
   const setupCommand = useConfig()?.nano ? "felis nano setup" : "felis setup";
 
   const [state, setState] = useState<SetupState | null>(null);
-  const [preferPasskey, setPreferPasskey] = useState(false);
   const [booting, setBooting] = useState(true);
   const [fatal, setFatal] = useState<{ message: string; retryable: boolean } | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [ready, setReady] = useState(false);
-  const finishing = useRef(false);
 
-  // Boot: redeem the URL token, or resume from the session if the token is already
-  // spent (a reload). No token + no session → a dead link.
   useEffect(() => {
     let alive = true;
     (async () => {
@@ -87,8 +40,6 @@ export function Setup() {
           try {
             st = await api.setupRedeem(token);
           } catch (redeemErr) {
-            // The token may already be consumed (a reload). If a session survived,
-            // resume from status; otherwise surface the original redeem error.
             try {
               st = await api.setupStatus();
             } catch {
@@ -98,7 +49,15 @@ export function Setup() {
         } else {
           st = await api.setupStatus();
         }
-        if (alive) setState(st);
+        if (!alive) return;
+        if (st.role !== "owner" && !st.setup_required) {
+          navigate("/", { replace: true });
+          return;
+        }
+        setState(st);
+        if (!st.setup_required) {
+          await refresh();
+        }
       } catch (e) {
         if (alive) setFatal({ message: humanizeError(e), retryable: retryable(e) });
       } finally {
@@ -108,7 +67,7 @@ export function Setup() {
     return () => {
       alive = false;
     };
-  }, [params, attempt]);
+  }, [params, attempt, navigate, refresh]);
 
   const retry = () => {
     setFatal(null);
@@ -116,26 +75,13 @@ export function Setup() {
     setAttempt((n) => n + 1);
   };
 
-  // reload re-reads progress after a wizard step so the view advances to the next.
   const reload = useCallback(async () => {
-    setState(await api.setupStatus());
-  }, []);
-
-  // Refresh identity once before handing off; non-owner sessions leave /setup immediately.
-  const finish = useCallback(async (role: string) => {
-    if (finishing.current) return;
-    finishing.current = true;
-    await refresh();
-    if (role !== "owner") {
-      navigate("/", { replace: true });
-      return;
+    const next = await api.setupStatus();
+    setState(next);
+    if (!next.setup_required) {
+      await refresh();
     }
-    setReady(true);
-  }, [navigate, refresh]);
-
-  useEffect(() => {
-    if (state && !state.setup_required) void finish(state.role);
-  }, [state, finish]);
+  }, [refresh]);
 
   if (booting) {
     return (
@@ -176,11 +122,7 @@ export function Setup() {
               </code>
               {t("setup_invalid_hint_suffix")}
             </p>
-            <Button
-              variant="outline"
-              className="w-full"
-              onClick={() => navigate("/login", { replace: true })}
-            >
+            <Button variant="outline" className="w-full" onClick={() => navigate("/login", { replace: true })}>
               {t("setup_goto_login")}
             </Button>
           </CardContent>
@@ -189,29 +131,11 @@ export function Setup() {
     );
   }
 
-  // booting/fatal cover every other branch; state is set here.
   if (!state) return null;
 
-  const configuring = !state.setup_required && ready && state.role === "owner";
-
   return (
-    <AuthLayout title={t("setup_title")} subtitle={t("setup_welcome", { name: state.username })} wide={configuring}>
-      {configuring ? (
-        <SetupWizard />
-      ) : (
-        <Card>
-          <CardContent className="space-y-4 pt-6">
-            <p className="text-sm text-muted-foreground">{t("setup_game_optional")}</p>
-            <OnboardingStep
-              state={state}
-              preferPasskey={preferPasskey}
-              onReload={reload}
-              onPreferPasskey={setPreferPasskey}
-            />
-          </CardContent>
-        </Card>
-      )}
+    <AuthLayout title={t("setup_title")} subtitle={t("setup_welcome", { name: state.username })} wide>
+      <SetupWizard state={state} onStateUpdated={reload} />
     </AuthLayout>
   );
 }
-

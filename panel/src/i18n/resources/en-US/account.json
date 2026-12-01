@@ -172,5 +172,10 @@
   "game_version_no_lobby": "Use Minecraft Java Edition {{version}} for the login server. Target servers may require another version or mods; check their instructions.",
   "game_lobby_no_lobby": "Players enter the server matching their connection address after authentication through the login service. When that server is offline, the entry policy set by the administrator starts it and waits, uses a fallback server, or rejects the connection.",
   "game_thirdparty": "For a third-party source, configure the same provider in your launcher. Profile lookup reads an identity; joining still requires authentication with that provider.",
-  "staff_code_alternative": "Use an in-game binding code when profile lookup is unavailable"
+  "staff_code_alternative": "Use an in-game binding code when profile lookup is unavailable",
+  "reauth_totp_label": "Enter 6-digit authenticator code",
+  "totp_card_title": "Authenticator & fallback login",
+  "totp_card_desc": "Manage your offline TOTP authenticator for sign-in and re-authentication. If Owner high-risk password fallback is enabled, wipe and disable it here once another factor is bound.",
+  "totp_remove_btn": "Remove authenticator",
+  "totp_enabled_label": "TOTP authenticator enabled"
 }

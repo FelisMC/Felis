@@ -171,5 +171,10 @@
   "game_version_no_lobby": "使用 Minecraft Java 版 {{version}} 连接登录服务。目标服务器可能需要其他版本或模组，请查看对应说明。",
   "game_lobby_no_lobby": "玩家经登录服务完成身份验证后进入连接地址对应的服务器；服务器未运行时，按管理员设定的进入策略启动并等待、转入备用服务器或拒绝连接。",
   "game_thirdparty": "使用第三方认证源时，启动器也须配置同一个认证站。角色查询只能读取身份，进服时仍需通过该站的登录验证。",
-  "staff_code_alternative": "角色查询不可用时，可使用游戏内绑定码"
+  "staff_code_alternative": "角色查询不可用时，可使用游戏内绑定码",
+  "reauth_totp_label": "输入认证器 6 位动态码",
+  "totp_card_title": "认证器与应急登录",
+  "totp_card_desc": "绑定离线 TOTP 认证器用于登录与高敏操作二次验证；若曾启用 Owner 高风险密码保底，可在此一键清除并封死。",
+  "totp_remove_btn": "移除认证器",
+  "totp_enabled_label": "TOTP 认证器已启用"
 }

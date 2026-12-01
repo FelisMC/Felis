@@ -5,6 +5,7 @@ import {
   ArrowRight,
   CheckCircle2,
   ExternalLink,
+  Fingerprint,
   Globe2,
   HardDriveUpload,
   Loader2,
@@ -21,22 +22,29 @@ import { AccessCard, StorageCard, useOverviewError } from "@/pages/admin/platfor
 import { OffsiteCard } from "@/pages/admin/maintenance/OffsiteCard";
 import { DoctorCard } from "@/pages/admin/maintenance/DiagnosticsCards";
 import { MessageLine } from "@/components/MessageLine";
-import { api } from "@/lib/api";
+import { api, type SetupState } from "@/lib/api";
 import { JobStatus } from "@/lib/domain";
 import { useAsync, useConfig, usePolling } from "@/lib/hooks";
 import type { NodeControlTask } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { SetupAuthCard } from "./SetupAuthCard";
 
-type WizardStepId = "access" | "mail" | "storage" | "mode";
+type WizardStepId = "access" | "mail" | "storage" | "mode" | "auth";
 type StepVisualState = "active" | "done" | "pending";
 
-const DNS_HOST = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?.)+[a-z]{2,63}$/i;
+const DNS_HOST = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
 
 const FULL_STEPS: { id: WizardStepId; icon: typeof Globe2 }[] = [
   { id: "access", icon: Globe2 },
   { id: "mail", icon: Mail },
   { id: "storage", icon: HardDriveUpload },
   { id: "mode", icon: Stethoscope },
+  { id: "auth", icon: Fingerprint },
+];
+
+const NANO_STEPS: { id: WizardStepId; icon: typeof Globe2 }[] = [
+  { id: "mail", icon: Mail },
+  { id: "auth", icon: Fingerprint },
 ];
 
 const STEP_BUTTON_STYLES: Record<StepVisualState, string> = {
@@ -115,44 +123,115 @@ function BlockingBanner({
   );
 }
 
-function ReadyHeader({ blocked, onDashboard }: { blocked: boolean; onDashboard: () => void }) {
+function StatusHeader({
+  setupRequired,
+  blocked,
+  onDashboard,
+  onJumpAuth,
+}: {
+  setupRequired: boolean;
+  blocked: boolean;
+  onDashboard: () => void;
+  onJumpAuth: () => void;
+}) {
   const { t } = useTranslation("auth");
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/25 bg-primary/5 px-4 py-3">
       <div className="space-y-0.5">
         <div className="flex items-center gap-2 text-sm font-medium text-foreground">
           <CheckCircle2 className="h-4 w-4 text-primary" />
-          {t("setup_done_title")}
+          {setupRequired ? t("setup_wizard_header_pending") : t("setup_done_title")}
         </div>
         <p className="text-xs text-muted-foreground">{t("setup_wizard_subtitle")}</p>
       </div>
-      <Button variant="outline" size="sm" disabled={blocked} onClick={onDashboard}>
-        {t("setup_goto_dashboard")}
-      </Button>
+      {setupRequired ? (
+        <Button variant="outline" size="sm" disabled={blocked} onClick={onJumpAuth}>
+          {t("setup_wizard_jump_auth")}
+        </Button>
+      ) : (
+        <Button variant="outline" size="sm" disabled={blocked} onClick={onDashboard}>
+          {t("setup_goto_dashboard")}
+        </Button>
+      )}
     </div>
   );
 }
 
-function NanoSetupWizard() {
+function NanoSetupWizard({ state, onStateUpdated }: { state: SetupState; onStateUpdated: () => Promise<void> }) {
   const { t } = useTranslation("auth");
   const navigate = useNavigate();
+  const [index, setIndex] = useState(0);
+  const activeStep = NANO_STEPS[index].id;
+  const isFirst = index === 0;
+  const isLast = index === NANO_STEPS.length - 1;
 
   return (
     <div className="space-y-5">
-      <ReadyHeader blocked={false} onDashboard={() => navigate("/", { replace: true })} />
-      <MailSettingsCard />
-      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-4">
-        <Button variant="outline" onClick={() => navigate("/admin/platform", { replace: true })}>
-          <Settings2 className="mr-1.5 h-4 w-4" />
-          {t("setup_goto_settings")}
-        </Button>
-        <Button onClick={() => navigate("/", { replace: true })}>{t("setup_wizard_finish")}</Button>
+      <StatusHeader
+        setupRequired={state.setup_required}
+        blocked={false}
+        onDashboard={() => navigate("/", { replace: true })}
+        onJumpAuth={() => setIndex(NANO_STEPS.length - 1)}
+      />
+
+      <nav aria-label={t("setup_wizard_steps")} className="grid gap-2 sm:grid-cols-2">
+        {NANO_STEPS.map(({ id, icon: Icon }, i) => {
+          const visual = stepVisualState(i, index);
+          const active = visual === "active";
+          return (
+            <button
+              key={id}
+              type="button"
+              aria-current={active ? "step" : undefined}
+              onClick={() => setIndex(i)}
+              className={cn(
+                "flex items-center gap-2 rounded-lg border px-3 py-2 text-left text-xs font-medium transition-colors",
+                STEP_BUTTON_STYLES[visual],
+              )}
+            >
+              <Icon className={cn("h-3.5 w-3.5 shrink-0", active && "text-primary")} aria-hidden="true" />
+              <span className="truncate">
+                {i + 1}. {t(`setup_wizard_${id}`)}
+              </span>
+            </button>
+          );
+        })}
+      </nav>
+
+      <div hidden={activeStep !== "mail"}>
+        <MailSettingsCard />
+      </div>
+      <div hidden={activeStep !== "auth"}>
+        <SetupAuthCard state={state} onUpdated={onStateUpdated} />
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+        <div>
+          {!isFirst && (
+            <Button variant="outline" onClick={() => setIndex((i) => Math.max(0, i - 1))}>
+              <ArrowLeft className="mr-1.5 h-4 w-4" />
+              {t("setup_wizard_prev")}
+            </Button>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {isLast ? (
+            <Button disabled={state.setup_required} onClick={() => navigate("/", { replace: true })}>
+              {t("setup_wizard_finish")}
+            </Button>
+          ) : (
+            <Button onClick={() => setIndex((i) => Math.min(NANO_STEPS.length - 1, i + 1))}>
+              {t("setup_wizard_next")}
+              <ArrowRight className="ml-1.5 h-4 w-4" />
+            </Button>
+          )}
+        </div>
       </div>
     </div>
   );
 }
 
-function FullSetupWizard() {
+function FullSetupWizard({ state, onStateUpdated }: { state: SetupState; onStateUpdated: () => Promise<void> }) {
   const { t } = useTranslation("auth");
   const navigate = useNavigate();
   const [index, setIndex] = useState(0);
@@ -183,10 +262,15 @@ function FullSetupWizard() {
 
   return (
     <div className="space-y-5">
-      <ReadyHeader blocked={blocked} onDashboard={() => navigate("/", { replace: true })} />
+      <StatusHeader
+        setupRequired={state.setup_required}
+        blocked={blocked}
+        onDashboard={() => navigate("/", { replace: true })}
+        onJumpAuth={() => setIndex(FULL_STEPS.length - 1)}
+      />
       <BlockingBanner activeTask={activeTask} disconnected={disconnected} newAdminURL={newAdminURL} />
 
-      <nav aria-label={t("setup_wizard_steps")} className="grid gap-2 sm:grid-cols-4">
+      <nav aria-label={t("setup_wizard_steps")} className="grid gap-2 sm:grid-cols-5">
         {FULL_STEPS.map(({ id, icon: Icon }, i) => {
           const visual = stepVisualState(i, index);
           const active = visual === "active";
@@ -228,6 +312,9 @@ function FullSetupWizard() {
         <PlatformModeCard />
         <DoctorCard />
       </div>
+      <div hidden={activeStep !== "auth"} className="space-y-5">
+        <SetupAuthCard state={state} onUpdated={onStateUpdated} />
+      </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
         <div>
@@ -243,13 +330,13 @@ function FullSetupWizard() {
             <>
               <Button
                 variant="outline"
-                disabled={blocked}
+                disabled={blocked || state.setup_required}
                 onClick={() => navigate("/admin/platform?tab=access", { replace: true })}
               >
                 <Settings2 className="mr-1.5 h-4 w-4" />
                 {t("setup_goto_settings")}
               </Button>
-              <Button disabled={blocked} onClick={() => navigate("/", { replace: true })}>
+              <Button disabled={blocked || state.setup_required} onClick={() => navigate("/", { replace: true })}>
                 {t("setup_wizard_finish")}
               </Button>
             </>
@@ -265,7 +352,11 @@ function FullSetupWizard() {
   );
 }
 
-export function SetupWizard() {
+export function SetupWizard({ state, onStateUpdated }: { state: SetupState; onStateUpdated: () => Promise<void> }) {
   const nano = Boolean(useConfig()?.nano);
-  return nano ? <NanoSetupWizard /> : <FullSetupWizard />;
+  return nano ? (
+    <NanoSetupWizard state={state} onStateUpdated={onStateUpdated} />
+  ) : (
+    <FullSetupWizard state={state} onStateUpdated={onStateUpdated} />
+  );
 }
