@@ -160,7 +160,7 @@ function TopStepper({
   return (
     <nav
       aria-label={t("setup_wizard_steps")}
-      className="mx-auto flex w-full max-w-4xl flex-wrap items-center gap-1 px-5 py-2.5 lg:px-8"
+      className="mx-auto flex w-full max-w-4xl flex-wrap items-center gap-1 px-5 py-1.5 lg:px-8"
     >
       {steps.map(({ id, required }, i) => {
         const visual = stepVisualState(i, activeIndex);
@@ -244,11 +244,11 @@ function SetupShell({
   }, [name, i18n.language, title]);
 
   return (
-    <div className="flex min-h-screen flex-col bg-background">
+    <div className="flex min-h-screen flex-col bg-background lg:h-screen lg:overflow-hidden">
       <ConfigBanner className="rounded-none border-x-0 border-t-0 border-b" />
 
-      <header className="sticky top-0 z-20 border-b border-border/80 bg-background/95 backdrop-blur-sm">
-        <div className="mx-auto flex w-full max-w-4xl flex-wrap items-center justify-between gap-3 px-5 py-3 lg:px-8">
+      <header className="shrink-0 border-b border-border/80 bg-background/95">
+        <div className="mx-auto flex w-full max-w-4xl flex-wrap items-center justify-between gap-3 px-5 py-2.5 lg:px-8">
           <div className="flex items-center gap-2.5">
             <span className="inline-flex items-center justify-center overflow-hidden rounded-lg border border-border/80 bg-white p-0.5 shadow-sm">
               <BrandLogo size={24} />
@@ -287,8 +287,8 @@ function SetupShell({
       )}
       {banner}
 
-      <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col px-5 py-6 lg:px-8 lg:py-8">
-        <div className="mb-6 flex flex-wrap items-baseline justify-between gap-2 border-b border-border/70 pb-4">
+      <main className="mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col px-5 py-4 lg:px-8 lg:py-5">
+        <div className="mb-4 flex shrink-0 flex-wrap items-baseline justify-between gap-2 border-b border-border/70 pb-3">
           <div className="space-y-1">
             <h2 className="text-lg font-semibold tracking-tight text-foreground">
               {t(`setup_wizard_${activeStep}`)}
@@ -302,9 +302,9 @@ function SetupShell({
           </span>
         </div>
 
-        <div className="flex-1">{children}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">{children}</div>
 
-        <footer className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-border/70 pt-4">
+        <footer className="mt-4 flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border/70 pt-3">
           <div>
             {!isFirst && (
               <Button variant="outline" size="sm" disabled={blocked} onClick={onPrev}>

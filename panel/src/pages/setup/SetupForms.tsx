@@ -20,7 +20,8 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { HostTaskStatus, useHostTask } from "@/components/HostTask";
+import { useHostTask } from "@/components/HostTask";
+import { isJobFailed, isJobSucceeded } from "@/lib/domain";
 import { MessageLine } from "@/components/MessageLine";
 import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { api, humanizeError } from "@/lib/api";
@@ -54,6 +55,7 @@ export function SetupAccessForm({ overview }: { overview: OverviewQuery }) {
   const [tunnelToken, setTunnelToken] = useState("");
   const [domain, setDomain] = useState("");
   const [confirm, setConfirm] = useState<"connection" | "domain" | null>(null);
+  const [triggeredId, setTriggeredId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!conn) return;
@@ -80,11 +82,14 @@ export function SetupAccessForm({ overview }: { overview: OverviewQuery }) {
     if (adminHost) params.adminHost = adminHost;
     const secrets = mode === "cloudflare" && tunnelToken ? { tunnelToken } : undefined;
     const created = await host.start({ action: "connection-configure", params, secrets, confirmMaintenance: true });
-    if (created) setTunnelToken("");
+    if (created) {
+      setTriggeredId(created.id);
+      setTunnelToken("");
+    }
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-medium text-foreground">{t("auth:setup_access_mode_section")}</h3>
@@ -102,7 +107,7 @@ export function SetupAccessForm({ overview }: { overview: OverviewQuery }) {
                 disabled={host.busy}
                 onClick={() => setMode(opt)}
                 className={cn(
-                  "flex flex-col gap-1.5 rounded-lg border p-3.5 text-left transition-colors disabled:opacity-50",
+                  "flex flex-col gap-1 rounded-lg border p-2.5 text-left transition-colors disabled:opacity-50",
                   active ? "border-primary/50 bg-primary/5" : "border-border bg-card/40 hover:bg-muted/40",
                 )}
               >
@@ -114,7 +119,7 @@ export function SetupAccessForm({ overview }: { overview: OverviewQuery }) {
         </div>
       </section>
 
-      <section className="space-y-3 border-t border-border/70 pt-5">
+      <section className="space-y-2.5 border-t border-border/70 pt-3.5">
         <div className="space-y-1">
           <h3 className="text-sm font-medium text-foreground">{t("auth:setup_access_hosts_section")}</h3>
           <p className="text-xs leading-relaxed text-muted-foreground">{t("auth:setup_access_hosts_policy")}</p>
@@ -174,7 +179,7 @@ export function SetupAccessForm({ overview }: { overview: OverviewQuery }) {
         </div>
       </section>
 
-      <section className="space-y-3 border-t border-border/70 pt-5">
+      <section className="space-y-2.5 border-t border-border/70 pt-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="space-y-0.5">
             <h3 className="text-sm font-medium text-foreground">{t("admin:domain_title")}</h3>
@@ -198,7 +203,10 @@ export function SetupAccessForm({ overview }: { overview: OverviewQuery }) {
             variant="outline"
             size="sm"
             disabled={!host.available || host.busy}
-            onClick={() => void host.start({ action: "domain-check", confirmMaintenance: false })}
+            onClick={async () => {
+              const created = await host.start({ action: "domain-check", confirmMaintenance: false });
+              if (created) setTriggeredId(created.id);
+            }}
           >
             <SearchCheck className="mr-1.5 h-3.5 w-3.5" />
             {t("admin:domain_check")}
@@ -221,7 +229,12 @@ export function SetupAccessForm({ overview }: { overview: OverviewQuery }) {
       </section>
 
       {host.error && <MessageLine kind="error" message={host.error} />}
-      {host.task && <HostTaskStatus task={host.task} />}
+      {triggeredId && host.task?.id === triggeredId && isJobSucceeded(host.task.state) && (
+        <MessageLine kind="success" message={t("admin:host_stage_done", { defaultValue: host.task.stage })} />
+      )}
+      {triggeredId && host.task?.id === triggeredId && isJobFailed(host.task.state) && (
+        <MessageLine kind="error" message={host.task.error || t("admin:host_stage_failed")} />
+      )}
 
       <ConfirmDialog
         open={confirm !== null}
@@ -233,7 +246,8 @@ export function SetupAccessForm({ overview }: { overview: OverviewQuery }) {
         confirmLabel={t(confirm === "domain" ? "admin:domain_set" : "admin:access_apply")}
         onConfirm={async () => {
           if (confirm === "domain") {
-            await host.start({ action: "domain-set", params: { domain }, confirmMaintenance: true });
+            const created = await host.start({ action: "domain-set", params: { domain }, confirmMaintenance: true });
+            if (created) setTriggeredId(created.id);
           } else {
             await applyConnection();
           }
@@ -255,6 +269,7 @@ export function SetupStorageForm({ overview }: { overview: OverviewQuery }) {
   const [accessKey, setAccessKey] = useState("");
   const [secretKey, setSecretKey] = useState("");
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [triggeredId, setTriggeredId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!current) return;
@@ -286,6 +301,7 @@ export function SetupStorageForm({ overview }: { overview: OverviewQuery }) {
     }
     const created = await host.start({ action: "storage-configure", params, secrets, confirmMaintenance: true });
     if (created) {
+      setTriggeredId(created.id);
       setAccessKey("");
       setSecretKey("");
     }
@@ -389,7 +405,12 @@ export function SetupStorageForm({ overview }: { overview: OverviewQuery }) {
       </div>
 
       {host.error && <MessageLine kind="error" message={host.error} />}
-      {host.task && <HostTaskStatus task={host.task} />}
+      {triggeredId && host.task?.id === triggeredId && isJobSucceeded(host.task.state) && (
+        <MessageLine kind="success" message={t("admin:host_stage_done", { defaultValue: host.task.stage })} />
+      )}
+      {triggeredId && host.task?.id === triggeredId && isJobFailed(host.task.state) && (
+        <MessageLine kind="error" message={host.task.error || t("admin:host_stage_failed")} />
+      )}
 
       <ConfirmDialog
         open={confirmOpen}
@@ -507,7 +528,7 @@ export function SetupModeForm({ onModeChanged }: { onModeChanged?: (mode: Platfo
         })}
       </div>
 
-      <section className="space-y-3 border-t border-border/70 pt-5">
+      <section className="space-y-2.5 border-t border-border/70 pt-3.5">
         <h3 className="text-sm font-medium text-foreground">{t("auth:setup_mode_components_section")}</h3>
         <div className="grid gap-3 md:grid-cols-2">
           <div className="flex items-start justify-between gap-3 rounded-lg border border-border p-3.5">
