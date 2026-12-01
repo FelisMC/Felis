@@ -18,7 +18,6 @@ import (
 
 	felis "felis.lolicon.best"
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
-	"felis.lolicon.best/internal/cfsetup"
 	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/dbbackup"
 	"felis.lolicon.best/internal/naming"
@@ -479,7 +478,7 @@ func (e nodeExecutor) configureStorage(ctx context.Context, r nodecontrol.Reques
 	return nil
 }
 
-// Clear Cloudflare state for local/reverse-proxy modes; tunnel mode establishes connector and Access policy.
+// Clear Cloudflare state for local/reverse-proxy modes; tunnel mode deploys cloudflared inside k3s and closes the public NodePort.
 func (e nodeExecutor) configureConnection(ctx context.Context, r nodecontrol.Request, stage func(string) error, out io.Writer) error {
 	p := r.Params
 	cfg, err := config.Load(hostSetupConfigPath)
@@ -506,79 +505,24 @@ func (e nodeExecutor) configureConnection(ctx context.Context, r nodecontrol.Req
 		}
 		return applyLocalAccess(ctx, panelHost, adminHost, out)
 	}
-	// cloudflared and cfsetup keep the login certificate under $HOME/.cloudflared; a root
-	// service has no HOME of its own.
-	if os.Getenv("HOME") == "" {
-		os.Setenv("HOME", "/root")
-	}
-	bin, err := exec.LookPath("cloudflared")
-	if err != nil {
-		return errors.New("cloudflared is not installed on this host; rerun the installer, which installs it")
-	}
-	pre := cfsetup.DetectPreconditions(r.Secrets["apiToken"])
-	if !pre.CertExists {
-		if err := stage("cloudflare_login"); err != nil {
-			return err
-		}
-		fmt.Fprintln(out, "Open the Cloudflare URL below and authorize this host; the task carries on once Cloudflare confirms.")
-		if err := e.runLogged(ctx, out, bin, "tunnel", "login"); err != nil {
-			return fmt.Errorf("cloudflared tunnel login: %w", err)
-		}
-		pre = cfsetup.DetectPreconditions(r.Secrets["apiToken"])
-	}
-	if err := stage("configure"); err != nil {
+	if err := stage("deploy_tunnel"); err != nil {
 		return err
 	}
-	var id cfsetup.AccessIdentity
-	if identity := p["identity"]; strings.HasPrefix(identity, "@") {
-		id.EmailDomains = []string{strings.TrimPrefix(identity, "@")}
-	} else {
-		id.Emails = []string{identity}
-	}
-	params := cfsetup.Params{
-		PanelHostname: panelHost, AdminHostname: adminHost, PanelOrigin: localPanelOrigin(),
-		TunnelName: defaultTunnelName, ConfigPath: defaultTunnelConfigPath, AccessIdentity: id, Pre: pre,
-		OnProgress: func(s string) { fmt.Fprintln(out, s) },
-	}
-	result, err := cfsetup.Setup(ctx, &cfsetup.ExecRunner{Cloudflared: bin, APIToken: r.Secrets["apiToken"], AccountID: p["accountID"]}, params)
-	if err != nil {
+	if err := applyCloudflareTunnel(ctx, r.Secrets["tunnelToken"], panelHost, adminHost, out); err != nil {
 		return err
 	}
-	if err := stage("apply"); err != nil {
-		return err
-	}
-	if err := applyCloudflareEdge(ctx, result, panelHost, adminHost, bin); err != nil {
-		return err
-	}
-	return nodecontrol.SetResult(ctx, map[string]any{"routedHostnames": result.RoutedHostnames, "tunnelID": result.TunnelID})
+	return nodecontrol.SetResult(ctx, map[string]any{"routedHostnames": []string{defaultPanelHostname(root, panelHost), defaultAdminHostname(root, adminHost)}})
 }
 
-// takeDownCloudflareEdge stops the Felis connector and reopens the panel NodePort the
-// edge fenced; a host that never had the edge has nothing to take down.
+// Restore the felis-api NodePort before removing any legacy host connector or edge fence.
 func takeDownCloudflareEdge(ctx context.Context, out io.Writer) error {
-	if _, err := os.Stat(cloudflaredFelisUnit); err == nil {
-		if err := systemctl(ctx, "disable", "--now", "cloudflared-felis.service"); err != nil {
-			return err
-		}
-		fmt.Fprintln(out, "cloudflared-felis.service stopped and disabled")
-	}
-	if err := removeEdgeFence(ctx, edgeFenceRulesPath, edgeFenceUnitPath, systemctl); err != nil {
+	_ = kubectl(ctx, "-n", platform.DefaultControlNamespace, "delete", "deployment", platform.CloudflaredName, "--ignore-not-found")
+	_ = kubectl(ctx, "-n", platform.DefaultControlNamespace, "delete", "secret", platform.CloudflaredSecretName, "--ignore-not-found")
+	_ = kubectl(ctx, "-n", platform.DefaultControlNamespace, "delete", "networkpolicy", platform.CloudflaredName+"-egress", "--ignore-not-found")
+	if err := restoreAPIServiceNodePort(ctx, int32(setupPanelNodePort())); err != nil {
 		return err
 	}
-	if _, err := exec.LookPath("nft"); err == nil {
-		if err := unfenceOriginNodePort(ctx); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// runLogged runs a command whose output is the task log, as it comes.
-func (e nodeExecutor) runLogged(ctx context.Context, out io.Writer, name string, args ...string) error {
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Stdout, cmd.Stderr = out, out
-	cmd.Env = append(os.Environ(), "HOME=/root")
-	return cmd.Run()
+	return cleanupLegacyCloudflaredHost(ctx, out)
 }
 
 func (e nodeExecutor) doctor(ctx context.Context, out io.Writer) error {

@@ -44,7 +44,8 @@ func cmdManifests(args []string, stdout, stderr io.Writer) int {
 	felisImage := fs.String("felis-image", "", "container image the felis-api/operator Deployments run, also passed through as FELIS_IMAGE (REQUIRED)")
 	registryImage := fs.String("registry-image", "", "in-cluster registry image (default: registry 2.8.3, pinned by digest)")
 	postgresImage := fs.String("postgres-image", "", "control-plane database image (default: PostgreSQL 18.6, pinned by digest)")
-	only := fs.String("only", "", `render one part of the bundle instead of all of it: "postgres", "replicated-class", or "velocity"`)
+	only := fs.String("only", "", `render one part of the bundle instead of all of it: "postgres", "replicated-class", "velocity", or "cloudflared"`)
+	cloudflaredImage := fs.String("cloudflared-image", "", "container image for in-cluster Cloudflare Tunnel connector (default: pinned cloudflare/cloudflared)")
 	velocityImage := fs.String("velocity-image", "", "container JRE image for in-cluster Velocity proxy (default: pinned Temurin 25 JRE)")
 	velocityGamePort := fs.Int("velocity-game-port", int(platform.DefaultVelocityGamePort), "hostPort/containerPort exposed by the in-cluster Velocity proxy")
 	velocityXmx := fs.String("velocity-xmx", platform.DefaultVelocityXmx, "JVM max heap size for in-cluster Velocity proxy (e.g. 1G, 768M)")
@@ -78,6 +79,7 @@ func cmdManifests(args []string, stdout, stderr io.Writer) int {
 			VelocityXmx: *velocityXmx, VelocityDir: *velocityDir,
 			VelocityLegacyServers: *velocityLegacyServers,
 			VelocityUID:           *velocityUID, VelocityGID: *velocityGID,
+			CloudflaredImage: *cloudflaredImage,
 		}, stdout, stderr)
 	}
 	params := platform.Params{
@@ -109,8 +111,10 @@ func renderPartialManifest(only string, params platform.Params, stdout, stderr i
 		return renderManifests(stdout, stderr, []platform.Object{platform.ReplicatedStorageClass(platform.Params{ControllerHA: true, ReplicatedStorageClass: params.ReplicatedStorageClass})})
 	case "velocity":
 		return renderManifests(stdout, stderr, platform.VelocityObjects(params))
+	case "cloudflared":
+		return renderManifests(stdout, stderr, platform.CloudflaredObjects(params))
 	default:
-		fmt.Fprintf(stderr, "felis manifests: --only %q: the parts that render alone are \"postgres\", \"replicated-class\" and \"velocity\"\n", only)
+		fmt.Fprintf(stderr, "felis manifests: --only %q: the parts that render alone are \"postgres\", \"replicated-class\", \"velocity\" and \"cloudflared\"\n", only)
 		return 2
 	}
 }

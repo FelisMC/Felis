@@ -6516,7 +6516,6 @@ main() {
   ensure_persistent_journal
   # Resolve releases early except when staged, explicit artifact, or running-binary inputs already determine the version.
   bootstrap_from_tui || [ -n "${FELIS_SKIP_FETCH:-}" ] || [ -n "$FELIS_ARTIFACT_DIR" ] || resolve_install_ref
-  install_cloudflared
   load_or_make_secrets
   configure_offsite
   ensure_panel_tls_cert

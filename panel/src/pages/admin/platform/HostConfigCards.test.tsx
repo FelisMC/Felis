@@ -42,20 +42,19 @@ async function confirmDialog(name: string) {
 }
 
 describe("access and domain", () => {
-  it("builds a Cloudflare edge only with an account, an identity and a token, which goes as a secret", async () => {
+  it("deploys a Cloudflare Tunnel only with a tunnel token, which goes as a secret", async () => {
+    const token = "eyJhIjoiYWNjdCIsInQiOiJ0dW5uZWwiLCJzIjoic2VjcmV0In0=";
     render(<AccessCard overview={state(overview)} />);
     await userEvent.click(screen.getByRole("radio", { name: "Cloudflare Tunnel" }));
     const apply = screen.getByRole("button", { name: "Apply access method" });
-    fireEvent.change(screen.getByLabelText("Who may sign in"), { target: { value: "@example.com" } });
-    fireEvent.change(screen.getByLabelText("Cloudflare account ID"), { target: { value: "a".repeat(32) } });
     expect(apply).toHaveProperty("disabled", true);
-    fireEvent.change(screen.getByLabelText("Cloudflare API token"), { target: { value: "cf-token" } });
+    fireEvent.change(screen.getByLabelText("Cloudflare Tunnel token"), { target: { value: token } });
     await userEvent.click(await enabled("Apply access method"));
     await confirmDialog("Apply access method");
     await waitFor(() => expect(calls.startNodeTask).toHaveBeenCalledWith({
       action: "connection-configure",
-      params: { mode: "cloudflare", panelHost: "console.example.com", adminHost: "op.console.example.com", identity: "@example.com", accountID: "a".repeat(32) },
-      secrets: { apiToken: "cf-token" }, confirmMaintenance: true,
+      params: { mode: "cloudflare", panelHost: "console.example.com", adminHost: "op.console.example.com" },
+      secrets: { tunnelToken: token }, confirmMaintenance: true,
     }));
   });
 

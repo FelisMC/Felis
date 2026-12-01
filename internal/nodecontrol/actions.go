@@ -1,6 +1,8 @@
 package nodecontrol
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -26,21 +28,19 @@ type action struct {
 }
 
 var (
-	bundlePattern   = regexp.MustCompile(`^felis-db-[0-9]{8}T[0-9]{6}Z-[a-z][a-z-]*\.tar$`)
-	domainPattern   = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
-	serverPattern   = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
-	bucketPattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
-	regionPattern   = regexp.MustCompile(`^[a-zA-Z0-9-]{0,64}$`)
-	prefixPattern   = regexp.MustCompile(`^[A-Za-z0-9._/-]{0,256}$`)
-	xmxPattern      = regexp.MustCompile(`^[1-9][0-9]{0,4}[MG]$`)
-	timePattern     = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
-	ifacePattern    = regexp.MustCompile(`^[a-zA-Z0-9_.:-]{1,15}$`)
-	accountPattern  = regexp.MustCompile(`^[a-f0-9]{32}$`)
-	identityPattern = regexp.MustCompile(`^([A-Za-z0-9._%+-]+)?@[A-Za-z0-9.-]+\.[A-Za-z]{2,63}$`)
-	printable       = regexp.MustCompile(`^[\x21\x23-\x26\x28-\x5b\x5d-\x7e]+$`)
-	releasePattern  = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]{1,40})?$`)
-	commitPattern   = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	rotatableKinds  = []string{"velocity", "limbo", "build", "ops", "registry", "forwarding", "db"}
+	bundlePattern  = regexp.MustCompile(`^felis-db-[0-9]{8}T[0-9]{6}Z-[a-z][a-z-]*\.tar$`)
+	domainPattern  = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
+	serverPattern  = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+	bucketPattern  = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
+	regionPattern  = regexp.MustCompile(`^[a-zA-Z0-9-]{0,64}$`)
+	prefixPattern  = regexp.MustCompile(`^[A-Za-z0-9._/-]{0,256}$`)
+	xmxPattern     = regexp.MustCompile(`^[1-9][0-9]{0,4}[MG]$`)
+	timePattern    = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
+	ifacePattern   = regexp.MustCompile(`^[a-zA-Z0-9_.:-]{1,15}$`)
+	printable      = regexp.MustCompile(`^[\x21\x23-\x26\x28-\x5b\x5d-\x7e]+$`)
+	releasePattern = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]{1,40})?$`)
+	commitPattern  = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	rotatableKinds = []string{"velocity", "limbo", "build", "ops", "registry", "forwarding", "db"}
 )
 
 func nodeAction(check func(Request) error) action {
@@ -89,8 +89,8 @@ var actions = map[string]action{
 		}},
 	"storage-configure": {confirm: true, timeout: 10 * time.Minute, params: []string{"mode", "endpoint", "bucket", "region"},
 		secrets: []string{"accessKey", "secretKey"}, check: checkStorage},
-	"connection-configure": {confirm: true, timeout: 20 * time.Minute, params: []string{"mode", "panelHost", "adminHost", "identity", "accountID"},
-		secrets: []string{"apiToken"}, check: checkConnection},
+	"connection-configure": {confirm: true, timeout: 10 * time.Minute, params: []string{"mode", "panelHost", "adminHost"},
+		secrets: []string{"tunnelToken"}, check: checkConnection},
 
 	// Legacy forwarding trusts identity from any reachable client, so enabling it requires confirmation.
 	"server-forwarding": {timeout: 2 * time.Minute, params: []string{"server", "legacy"},
@@ -367,29 +367,47 @@ func checkConnection(r Request) error {
 	}
 	switch r.Params["mode"] {
 	case "local", "reverse-proxy":
-		if r.Params["accountID"] != "" || r.Params["identity"] != "" || len(r.Secrets) > 0 {
-			return errors.New("only a Cloudflare connection takes an account, an Access identity and a token")
+		if len(r.Secrets) > 0 {
+			return errors.New("only a Cloudflare Tunnel connection takes a tunnel token")
 		}
 		if r.Params["mode"] == "reverse-proxy" && r.Params["adminHost"] == "" {
 			return errors.New("a reverse proxy needs the admin hostname")
 		}
 		return nil
 	case "cloudflare":
-		if !accountPattern.MatchString(r.Params["accountID"]) {
-			return errors.New("the Cloudflare account ID is 32 hexadecimal characters")
-		}
 		if r.Params["adminHost"] == "" {
-			return errors.New("the admin hostname is required behind Cloudflare Access")
+			return errors.New("the admin hostname is required behind Cloudflare Tunnel")
 		}
-		if id := r.Params["identity"]; !identityPattern.MatchString(id) {
-			return errors.New("name who may sign in: an email address, or @ and an email domain")
-		}
-		if r.Secrets["apiToken"] == "" {
-			return errors.New("a Cloudflare API token is required")
-		}
-		return nil
+		return ValidateCloudflareTunnelToken(r.Secrets["tunnelToken"])
+	default:
+		return errors.New("connection mode must be local, reverse-proxy or cloudflare")
 	}
-	return errors.New("connection mode must be local, reverse-proxy or cloudflare")
+}
+
+// ValidateCloudflareTunnelToken requires base64-encoded JSON with non-empty "a", "t", and "s" fields.
+func ValidateCloudflareTunnelToken(raw string) error {
+	if raw == "" {
+		return errors.New("a Cloudflare Tunnel token is required")
+	}
+	if strings.ContainsAny(raw, " \t\r\n") {
+		return errors.New("the Cloudflare Tunnel token must not contain whitespace")
+	}
+	decoded, err := base64.StdEncoding.DecodeString(raw)
+	if err != nil {
+		decoded, err = base64.RawStdEncoding.DecodeString(raw)
+		if err != nil {
+			return errors.New("the Cloudflare Tunnel token is not valid base64")
+		}
+	}
+	var payload struct {
+		Account string `json:"a"`
+		Tunnel  string `json:"t"`
+		Secret  string `json:"s"`
+	}
+	if err := json.Unmarshal(decoded, &payload); err != nil || payload.Account == "" || payload.Tunnel == "" || payload.Secret == "" {
+		return errors.New("the Cloudflare Tunnel token is malformed; copy the full token from Zero Trust → Networks → Tunnels")
+	}
+	return nil
 }
 
 func checkHostSettings(r Request) error {

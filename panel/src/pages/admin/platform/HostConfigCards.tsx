@@ -60,9 +60,7 @@ export function AccessCard({ overview }: { overview: Overview }) {
   const [mode, setMode] = useState<"local" | "reverse-proxy" | "cloudflare">("local");
   const [panelHost, setPanelHost] = useState("");
   const [adminHost, setAdminHost] = useState("");
-  const [identity, setIdentity] = useState("");
-  const [accountID, setAccountID] = useState("");
-  const [apiToken, setApiToken] = useState("");
+  const [tunnelToken, setTunnelToken] = useState("");
   const [domain, setDomain] = useState("");
   const [confirm, setConfirm] = useState<"connection" | "domain" | null>(null);
   useEffect(() => {
@@ -75,7 +73,7 @@ export function AccessCard({ overview }: { overview: Overview }) {
   const changed =
     !!current &&
     (mode !== current.mode || panelHost !== current.panelHost || adminHost !== current.adminHost || mode === "cloudflare");
-  useUnsavedGuard(apiToken !== "");
+  useUnsavedGuard(tunnelToken !== "");
   const rootDomain = overview.data?.rootDomain ?? "";
   const effectivePanel = panelHost || (rootDomain && `console.${rootDomain}`);
   const effectiveAdmin = adminHost || (rootDomain && `op.console.${rootDomain}`);
@@ -89,27 +87,19 @@ export function AccessCard({ overview }: { overview: Overview }) {
     (!panelHost || dnsName.test(panelHost)) &&
     (mode === "local" || dnsName.test(adminHost)) &&
     adminSharesPasskeys;
-  const cloudflareValid =
-    mode !== "cloudflare" ||
-    (/^[a-f0-9]{32}$/.test(accountID) &&
-      /^([A-Za-z0-9._%+-]+)?@[A-Za-z0-9.-]+\.[A-Za-z]{2,63}$/.test(identity) &&
-      apiToken !== "");
+  const cloudflareValid = mode !== "cloudflare" || (tunnelToken.length >= 20 && !/\s/.test(tunnelToken));
   const domainValid = dnsName.test(domain) && domain !== overview.data?.rootDomain;
   async function apply() {
     const params: Record<string, string> = { mode };
     if (panelHost) params.panelHost = panelHost;
     if (adminHost) params.adminHost = adminHost;
-    if (mode === "cloudflare") {
-      params.identity = identity;
-      params.accountID = accountID;
-    }
     const task = await host.start({
       action: "connection-configure",
       params,
-      secrets: mode === "cloudflare" ? { apiToken } : undefined,
+      secrets: mode === "cloudflare" ? { tunnelToken } : undefined,
       confirmMaintenance: true,
     });
-    if (task) setApiToken("");
+    if (task) setTunnelToken("");
   }
   return (
     <Card>
@@ -164,41 +154,20 @@ export function AccessCard({ overview }: { overview: Overview }) {
             )}
           </div>
           {mode === "cloudflare" && (
-            <>
-              <div className="space-y-2">
-                <Label htmlFor="access-identity">{t("access_identity")}</Label>
-                <Input
-                  id="access-identity"
-                  value={identity}
-                  disabled={host.busy}
-                  onChange={(e) => setIdentity(e.target.value.trim())}
-                  placeholder="owner@example.com · @example.com"
-                />
-                <p className="text-xs text-muted-foreground">{t("access_identity_hint")}</p>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="access-account">{t("access_account")}</Label>
-                <Input
-                  id="access-account"
-                  value={accountID}
-                  disabled={host.busy}
-                  onChange={(e) => setAccountID(e.target.value.trim().toLowerCase())}
-                  className="font-mono text-xs"
-                />
-              </div>
-              <div className="space-y-2 md:col-span-2">
-                <Label htmlFor="access-token">{t("access_token")}</Label>
-                <Input
-                  id="access-token"
-                  type="password"
-                  value={apiToken}
-                  autoComplete="off"
-                  disabled={host.busy}
-                  onChange={(e) => setApiToken(e.target.value.trim())}
-                />
-                <p className="text-xs leading-relaxed text-muted-foreground">{t("access_token_hint")}</p>
-              </div>
-            </>
+            <div className="space-y-2 md:col-span-2">
+              <Label htmlFor="access-tunnel-token">{t("access_tunnel_token")}</Label>
+              <Input
+                id="access-tunnel-token"
+                type="password"
+                value={tunnelToken}
+                autoComplete="off"
+                disabled={host.busy}
+                onChange={(e) => setTunnelToken(e.target.value.trim())}
+                placeholder="eyJhIjoi..."
+                className="font-mono text-xs"
+              />
+              <p className="text-xs leading-relaxed text-muted-foreground">{t("access_tunnel_token_hint")}</p>
+            </div>
           )}
         </div>
         <Button

@@ -17,8 +17,13 @@ import (
 
 	"felis.lolicon.best/internal/cfsetup"
 	"felis.lolicon.best/internal/config"
+	"felis.lolicon.best/internal/nodecontrol"
+	"felis.lolicon.best/internal/platform"
 
 	"github.com/BurntSushi/toml"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/yaml"
 )
 
 const podSetupConfigPath = "/etc/felis/felis.pod.toml"
@@ -31,6 +36,99 @@ const (
 	edgeFenceUnitName  = "felis-edge-fence.service"
 	edgeFenceUnitPath  = "/etc/systemd/system/" + edgeFenceUnitName
 )
+
+// Close the felis-api NodePort only after cloudflared reports ready to prevent admin lockout.
+func applyCloudflareTunnel(ctx context.Context, tunnelToken, panelHost, adminHost string, out io.Writer) error {
+	if err := nodecontrol.ValidateCloudflareTunnelToken(tunnelToken); err != nil {
+		return err
+	}
+	if adminHost == "" {
+		return fmt.Errorf("admin hostname is required")
+	}
+	if err := deployCloudflareTunnelWorkloads(ctx, tunnelToken, out); err != nil {
+		return err
+	}
+	if err := writeConnectionConfig(ctx, panelHost, adminHost, "cloudflare-tunnel", "CF-Connecting-IP"); err != nil {
+		return err
+	}
+	if err := restartAPIWithConfig(ctx); err != nil {
+		return err
+	}
+	if err := setAPIServiceClusterIP(ctx); err != nil {
+		return fmt.Errorf("close felis-api NodePort: %w", err)
+	}
+	_ = cleanupLegacyCloudflaredHost(ctx, out)
+	fmt.Fprintln(out, "Cloudflare Tunnel is active in k3s; felis-api switched to ClusterIP (origin NodePort closed)")
+	return nil
+}
+
+func deployCloudflareTunnelWorkloads(ctx context.Context, tunnelToken string, out io.Writer) error {
+	secretObj := &corev1.Secret{
+		TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Secret"},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      platform.CloudflaredSecretName,
+			Namespace: platform.DefaultControlNamespace,
+		},
+		Type: corev1.SecretTypeOpaque,
+		StringData: map[string]string{
+			platform.CloudflaredTokenKey: tunnelToken,
+		},
+	}
+	secretYAML, err := yaml.Marshal(secretObj)
+	if err != nil {
+		return fmt.Errorf("marshal cloudflared secret: %w", err)
+	}
+	if err := kubectlWithInput(ctx, secretYAML, "apply", "-f", "-"); err != nil {
+		return fmt.Errorf("apply cloudflared secret: %w", err)
+	}
+	manifestsYAML, err := platform.RenderObjects(platform.CloudflaredObjects(platform.Params{
+		ControlNamespace: platform.DefaultControlNamespace,
+	}))
+	if err != nil {
+		return fmt.Errorf("render cloudflared manifests: %w", err)
+	}
+	if err := kubectlWithInput(ctx, manifestsYAML, "apply", "-f", "-"); err != nil {
+		return fmt.Errorf("apply cloudflared manifests: %w", err)
+	}
+	fmt.Fprintln(out, "waiting for felis-cloudflared Deployment to connect to Cloudflare Edge...")
+	if err := kubectl(ctx, "-n", platform.DefaultControlNamespace, "rollout", "status", "deployment/"+platform.CloudflaredName, "--timeout=120s"); err != nil {
+		return fmt.Errorf("felis-cloudflared did not become ready (NodePort kept open to prevent lockout): %w", err)
+	}
+	return nil
+}
+
+func cleanupLegacyCloudflaredHost(ctx context.Context, out io.Writer) error {
+	if _, err := os.Stat(cloudflaredFelisUnit); err == nil {
+		if err := systemctl(ctx, "disable", "--now", "cloudflared-felis.service"); err != nil {
+			return err
+		}
+		_ = os.Remove(cloudflaredFelisUnit)
+		_ = systemctl(ctx, "daemon-reload")
+		fmt.Fprintln(out, "legacy cloudflared-felis.service stopped and removed")
+	}
+	if err := removeEdgeFence(ctx, edgeFenceRulesPath, edgeFenceUnitPath, systemctl); err != nil {
+		return err
+	}
+	if _, err := exec.LookPath("nft"); err == nil {
+		if err := unfenceOriginNodePort(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func setAPIServiceClusterIP(ctx context.Context) error {
+	patch := `{"spec":{"type":"ClusterIP","externalTrafficPolicy":null,"ports":[{"name":"https","port":443,"targetPort":"https","protocol":"TCP","nodePort":null}]}}`
+	return kubectl(ctx, "-n", platform.DefaultControlNamespace, "patch", "service", platform.SAAPI, "--type=merge", "-p", patch)
+}
+
+func restoreAPIServiceNodePort(ctx context.Context, nodePort int32) error {
+	if nodePort < 30000 || nodePort > 32767 {
+		nodePort = platform.DefaultPanelNodePort
+	}
+	patch := fmt.Sprintf(`{"spec":{"type":"NodePort","externalTrafficPolicy":"Local","ports":[{"name":"https","port":443,"targetPort":"https","protocol":"TCP","nodePort":%d}]}}`, nodePort)
+	return kubectl(ctx, "-n", platform.DefaultControlNamespace, "patch", "service", platform.SAAPI, "--type=merge", "-p", patch)
+}
 
 func applyCloudflareEdge(ctx context.Context, result *cfsetup.Result, panelHost, adminHost, cloudflaredBin string) error {
 	if result == nil || result.AccessAud == "" {
@@ -113,8 +211,13 @@ func localAccessSwitch(ctx context.Context) func(panelHost, adminHost string) er
 	}
 }
 
-// edgeRunning reports a Cloudflare connector that is enabled or running; the unit file a takedown leaves behind does not count.
+// edgeRunning reports an active in-cluster felis-cloudflared Deployment or legacy host service.
 func edgeRunning(ctx context.Context) bool {
+	if out, err := kubectlOutput(ctx, "-n", platform.DefaultControlNamespace, "get", "deployment", platform.CloudflaredName, "-o", "jsonpath={.status.readyReplicas}"); err == nil {
+		if n, convErr := strconv.Atoi(strings.TrimSpace(string(out))); convErr == nil && n > 0 {
+			return true
+		}
+	}
 	const unit = "cloudflared-felis.service"
 	return systemctl(ctx, "is-enabled", "--quiet", unit) == nil || systemctl(ctx, "is-active", "--quiet", unit) == nil
 }

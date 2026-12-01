@@ -26,6 +26,9 @@ const (
 
 	// ComponentPostgres must stay outside part-of=felis-control-plane so RCON and internal-API peers cannot select it.
 	ComponentPostgres = "postgres"
+
+	// ComponentCloudflared must stay outside part-of=felis-control-plane so it cannot reach Postgres, Registry, RCON or game Pods.
+	ComponentCloudflared = "cloudflared"
 )
 
 // Weak build and restore ServiceAccounts must have no RoleBindings.
@@ -57,6 +60,12 @@ const (
 	DefaultVelocityGamePort = int32(25565)
 	DefaultVelocityDir      = "/opt/felis/velocity"
 	DefaultVelocityXmx      = "1G"
+
+	// DefaultCloudflaredImage is pinned by multi-arch manifest digest.
+	DefaultCloudflaredImage = "docker.io/cloudflare/cloudflared:2026.9.1@sha256:b269e8abd07a5bf6f3f4be65d5050b2174eca89c56a0241a8ff32a16aec454e4"
+	CloudflaredName         = "felis-cloudflared"
+	CloudflaredSecretName   = "felis-cloudflared"
+	CloudflaredTokenKey     = "token"
 )
 
 type Params struct {
@@ -106,6 +115,7 @@ type Params struct {
 	VelocityLegacyServers string
 	VelocityUID           int64
 	VelocityGID           int64
+	CloudflaredImage      string
 	// ArchiveLocalPath must equal felis.toml archive.local_path because stored archive references are absolute.
 	ArchiveLocalPath string
 	// PVC requests do not enforce local-path capacity; registry pruning and upload or archive budgets provide the actual bounds.
@@ -198,6 +208,9 @@ func (p Params) withDefaults() Params {
 	}
 	if p.VelocityGID == 0 {
 		p.VelocityGID = nonRootUID
+	}
+	if p.CloudflaredImage == "" {
+		p.CloudflaredImage = DefaultCloudflaredImage
 	}
 	if p.RegistryStorage == "" {
 		p.RegistryStorage = registryStorageSize

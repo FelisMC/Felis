@@ -873,7 +873,7 @@
   "audit_detail_payload": "Additional content",
   "audit_detail_no_payload": "This record has no additional content.",
   "access_title": "Access and domain",
-  "access_description": "Choose how the panel is reached. Changing the method restarts the panel; with Cloudflare, the admin console is protected by Cloudflare Access.",
+  "access_description": "Choose how the panel is reached. Changing the method restarts the panel; with Cloudflare Tunnel, cloudflared runs in-cluster and closes the public panel port.",
   "access_root_domain": "Root domain: {{domain}}",
   "access_mode": "Access method",
   "access_mode_local": "Direct access",
@@ -881,7 +881,7 @@
   "access_mode_cloudflare": "Cloudflare Tunnel",
   "access_mode_local_hint": "The panel is reached at the host's address and port. Switching to this method removes a Cloudflare tunnel and reopens the panel port.",
   "access_mode_reverse-proxy_hint": "A reverse proxy such as Caddy, nginx, or Traefik terminates TLS in front of the panel and passes the visitor address in X-Forwarded-For.",
-  "access_mode_cloudflare_hint": "The host creates a tunnel, routes the hostnames, and puts Cloudflare Access in front of the admin console. The panel port is then closed to the public.",
+  "access_mode_cloudflare_hint": "Create a remotely-managed tunnel in Cloudflare Zero Trust → Networks → Tunnels, point its Public Hostname to https://felis-api.felis.svc.cluster.local:443 (with No TLS Verify enabled), and paste the Tunnel Token below.",
   "access_panel_host": "Panel hostname",
   "access_admin_host": "Admin console hostname",
   "access_admin_host_passkeys": "Use the panel hostname or a name under it, such as op.{{panel}}. Passkeys are bound to the panel hostname and cannot be registered or used on another name.",
@@ -1060,5 +1060,7 @@
   "images_hub_tab_submissions": "Submissions",
   "images_hub_disabled_title": "Custom container images are disabled",
   "images_hub_disabled_desc": "This platform currently uses built-in server software and Java runtimes only. Enable Custom container images in Platform settings to manage images, builds and submissions.",
-  "images_hub_open_settings": "Open platform settings"
+  "images_hub_open_settings": "Open platform settings",
+  "access_tunnel_token": "Cloudflare Tunnel token",
+  "access_tunnel_token_hint": "Stored in Secret felis-cloudflared and injected via TUNNEL_TOKEN (never CLI args); once connected, the origin NodePort is closed automatically."
 }

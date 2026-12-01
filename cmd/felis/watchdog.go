@@ -212,12 +212,22 @@ func watchdogProbes(ctx context.Context, w watchdogFlags, cfg *config.Config, no
 			add(watchdog.AddressFinding(w.nodeIP, held))
 		}
 	}
-	if !cfg.Auth.DirectAccess() && len(cfg.Auth.TrustedProxies) == 0 {
+	if !cfg.Auth.DirectAccess() && len(cfg.Auth.TrustedProxies) == 0 && !apiServiceIsClusterIP(ctx, cl, w.controlNS) {
 		present, detail := edgeFenceCheck(ctx)
 		add(watchdog.EdgeFenceFinding(true, present, detail))
 	}
 	add(watchdog.ClockFinding(watchdog.ClockStatus()))
 	return cl, owners, ownersErr
+}
+
+// Skip host nftables edge-fence checks when felis-api is ClusterIP (no public NodePort exists).
+func apiServiceIsClusterIP(ctx context.Context, cl client.Client, controlNS string) bool {
+	if cl == nil {
+		return false
+	}
+	var svc corev1.Service
+	err := cl.Get(ctx, client.ObjectKey{Namespace: controlNS, Name: platform.SAAPI}, &svc)
+	return err == nil && svc.Spec.Type == corev1.ServiceTypeClusterIP
 }
 
 var edgeFenceCheck = defaultEdgeFenceCheck

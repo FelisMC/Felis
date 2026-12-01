@@ -863,7 +863,7 @@
   "audit_detail_payload": "附加内容",
   "audit_detail_no_payload": "此记录没有附加内容。",
   "access_title": "访问方式与域名",
-  "access_description": "选择面板的访问方式。更改后面板会重启；使用 Cloudflare 时，管理控制台由 Cloudflare Access 保护。",
+  "access_description": "选择面板的访问方式。更改后面板会重启；使用 Cloudflare Tunnel 时会在集群内运行 cloudflared 并对公网关闭面板端口。",
   "access_root_domain": "根域名：{{domain}}",
   "access_mode": "访问方式",
   "access_mode_local": "直接访问",
@@ -871,7 +871,7 @@
   "access_mode_cloudflare": "Cloudflare Tunnel",
   "access_mode_local_hint": "通过主机地址和端口访问面板。切换到此方式会移除 Cloudflare 隧道并重新开放面板端口。",
   "access_mode_reverse-proxy_hint": "由 Caddy、nginx 或 Traefik 等反向代理在面板前终止 TLS，并通过 X-Forwarded-For 传递访客地址。",
-  "access_mode_cloudflare_hint": "主机创建隧道、配置域名路由，并为管理控制台启用 Cloudflare Access，随后对公网关闭面板端口。",
+  "access_mode_cloudflare_hint": "在 Cloudflare Zero Trust → Networks → Tunnels 创建远程托管隧道，将 Public Hostname 指向 https://felis-api.felis.svc.cluster.local:443（开启 No TLS Verify），然后粘贴 Tunnel Token。",
   "access_panel_host": "面板域名",
   "access_admin_host": "管理控制台域名",
   "access_admin_host_passkeys": "请使用面板域名或其下级域名，例如 op.{{panel}}。Passkey 与面板域名绑定，无法在其他域名上注册或使用。",
@@ -1050,5 +1050,7 @@
   "images_hub_tab_submissions": "投稿审核",
   "images_hub_disabled_title": "自定义容器镜像组件未开启",
   "images_hub_disabled_desc": "当前平台仅使用内置服务端软件与 Java 运行时。如需管理白名单镜像、触发构建或审核投稿，请在「平台设置」中开启「自定义容器镜像」。",
-  "images_hub_open_settings": "前往平台设置"
+  "images_hub_open_settings": "前往平台设置",
+  "access_tunnel_token": "Cloudflare Tunnel Token",
+  "access_tunnel_token_hint": "令牌会存入集群 Secret felis-cloudflared 并以环境变量注入容器，不写入命令行参数；隧道就绪后会自动关闭源站 NodePort。"
 }
