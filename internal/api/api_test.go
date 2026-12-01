@@ -85,6 +85,8 @@ type fakeRepo struct {
 	passkeyCreds           map[string]PasskeyCredential
 	totps                  map[string]TOTPRecord
 	ownerPasswords         map[string]string
+	factorMu       sync.Mutex
+	factorAttempts map[string]fakeFactorAttempt
 	passkeyChallenges      map[string]*fakePasskeyChallenge
 	discoverableChallenges map[string]*fakeDiscoverableChallenge // keyed by opaque handle
 	discoverableFull       bool                                  // forces the capped-out path (ErrTooManyDiscoverableChallenges)
@@ -653,6 +655,11 @@ func (f *fakeRepo) GetOwnerPasswordHash(_ context.Context, userID string) (strin
 	return f.ownerPasswords[userID], nil
 }
 
+type fakeFactorAttempt struct {
+	windowStart time.Time
+	attempts    int
+}
+
 func (f *fakeRepo) SetOwnerPasswordHash(_ context.Context, userID, hash string) error {
 	if f.ownerPasswords == nil {
 		f.ownerPasswords = make(map[string]string)
@@ -662,6 +669,39 @@ func (f *fakeRepo) SetOwnerPasswordHash(_ context.Context, userID, hash string) 
 		return nil
 	}
 	f.ownerPasswords[userID] = hash
+	return nil
+}
+
+func (f *fakeRepo) ReserveFactorAttempt(_ context.Context, bucketKey string, now time.Time, window time.Duration, maxAttempts int) (bool, time.Duration, error) {
+	f.factorMu.Lock()
+	defer f.factorMu.Unlock()
+	if f.factorAttempts == nil {
+		f.factorAttempts = make(map[string]fakeFactorAttempt)
+	}
+	cutoff := now.Add(-window)
+	rec, ok := f.factorAttempts[bucketKey]
+	if !ok || !rec.windowStart.After(cutoff) {
+		f.factorAttempts[bucketKey] = fakeFactorAttempt{windowStart: now, attempts: 1}
+		return true, 0, nil
+	}
+	if rec.attempts < maxAttempts {
+		rec.attempts++
+		f.factorAttempts[bucketKey] = rec
+		return true, 0, nil
+	}
+	rec.attempts = maxAttempts + 1
+	f.factorAttempts[bucketKey] = rec
+	wait := rec.windowStart.Add(window).Sub(now)
+	if wait < time.Second {
+		wait = time.Second
+	}
+	return false, wait, nil
+}
+
+func (f *fakeRepo) ClearFactorAttempt(_ context.Context, bucketKey string) error {
+	f.factorMu.Lock()
+	defer f.factorMu.Unlock()
+	delete(f.factorAttempts, bucketKey)
 	return nil
 }
 

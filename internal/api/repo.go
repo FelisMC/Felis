@@ -370,6 +370,8 @@ type Repo interface {
 	DeleteTOTP(ctx context.Context, userID string) error
 	GetOwnerPasswordHash(ctx context.Context, userID string) (string, error)
 	SetOwnerPasswordHash(ctx context.Context, userID, hash string) error
+	ReserveFactorAttempt(ctx context.Context, bucketKey string, now time.Time, window time.Duration, maxAttempts int) (bool, time.Duration, error)
+	ClearFactorAttempt(ctx context.Context, bucketKey string) error
 	// AdvanceCredentialSignCount requires accepted clone policy; missing credentials are a no-op and counters cannot regress.
 	AdvanceCredentialSignCount(ctx context.Context, credentialID string, newSignCount uint32, usedAt time.Time) error
 

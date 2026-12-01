@@ -68,6 +68,7 @@ func (a *API) handleSetupRedeem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	setSessionCookie(w, sessionToken, session.ExpiresAt)
+	a.setDeviceCookie(w, r, u.ID)
 	a.auditAccount(r, u, "auth.setup_redeem", "")
 	writeJSON(w, http.StatusOK, view)
 }

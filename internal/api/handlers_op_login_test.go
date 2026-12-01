@@ -114,11 +114,16 @@ func TestOpLoginVertical(t *testing.T) {
 	if vb["user_id"] != "a1" || vb["role"] != "admin" {
 		t.Fatalf("finish body = %v, want user_id:a1 role:admin", vb)
 	}
-	cookies := w.Result().Cookies()
-	if len(cookies) != 1 || cookies[0].Name != sessionCookieName || cookies[0].Value == "" {
-		t.Fatalf("want one non-empty %s cookie, got %v", sessionCookieName, cookies)
+	var sessionCookie *http.Cookie
+	for _, c := range w.Result().Cookies() {
+		if c.Name == sessionCookieName {
+			sessionCookie = c
+		}
 	}
-	if s, ok := repo.sessions[hashCookie(cookies[0].Value)]; !ok || s.userID != "a1" {
+	if sessionCookie == nil || sessionCookie.Value == "" {
+		t.Fatalf("want non-empty %s cookie, got %v", sessionCookieName, w.Result().Cookies())
+	}
+	if s, ok := repo.sessions[hashCookie(sessionCookie.Value)]; !ok || s.userID != "a1" {
 		t.Fatalf("session row for the cookie = %+v (ok=%v), want userID a1", s, ok)
 	}
 

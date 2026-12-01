@@ -47,6 +47,11 @@ func TestPasswordPolicyAndArgon2id(t *testing.T) {
 	if err := ValidateStrongPassword("OwnerSuperPass123!", "owner", "owner@example.com"); err == nil {
 		t.Fatal("expected username-derived password to fail")
 	}
+	for _, weak := range []string{"Password12345", "Felis@2026!!", "Minecraft999!", "Admin!202600", "Qwerty123456!"} {
+		if err := ValidateStrongPassword(weak, "alice", "alice@example.com"); err == nil {
+			t.Fatalf("expected weak stem password %q to fail", weak)
+		}
+	}
 	valid := "Tr0ub4dor&Horse#2026"
 	if err := ValidateStrongPassword(valid, "owner", "owner@example.com"); err != nil {
 		t.Fatalf("ValidateStrongPassword(%q) unexpected err: %v", valid, err)

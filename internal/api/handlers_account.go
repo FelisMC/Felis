@@ -159,7 +159,7 @@ func (a *API) handleLinkVerify(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "code is required"))
 		return
 	}
-	if ok, wait := a.linkVerifyGate().peek(p.UserID); !ok {
+	if ok, wait := a.linkVerifyGate().take(p.UserID); !ok {
 		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited",
 			"too many failed link attempts; try again shortly").retryAfter(wait))
 		return
@@ -167,12 +167,10 @@ func (a *API) handleLinkVerify(w http.ResponseWriter, r *http.Request) {
 	mcUUID, authSource, err := a.Repo.VerifyLinkCode(r.Context(), p.UserID, code, a.now())
 	switch {
 	case errors.Is(err, ErrLinkCodeInvalid):
-		a.linkVerifyGate().take(p.UserID)
 		a.authFailure(r, "link_verify", "bad_code", nil)
 		writeError(w, r, newError(http.StatusBadRequest, "invalid_code", "link code is invalid or expired"))
 		return
 	case errors.Is(err, ErrConflict):
-		a.linkVerifyGate().take(p.UserID)
 		a.authFailure(r, "link_verify", "already_linked", nil)
 		writeError(w, r, newError(http.StatusConflict, "already_linked",
 			"that Minecraft account is already linked to another user"))

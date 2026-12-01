@@ -135,3 +135,41 @@ func (r *PGRepo) SetOwnerPasswordHash(ctx context.Context, userID, hash string) 
 	}
 	return nil
 }
+
+// ReserveFactorAttempt atomically consumes one attempt slot inside a fixed window so concurrent probes cannot overshoot maxAttempts.
+func (r *PGRepo) ReserveFactorAttempt(ctx context.Context, bucketKey string, now time.Time, window time.Duration, maxAttempts int) (bool, time.Duration, error) {
+	cutoff := now.Add(-window)
+	var windowStart time.Time
+	var attempts int
+	err := r.db.QueryRowContext(ctx, `
+		INSERT INTO auth_factor_attempts (bucket_key, window_start, attempts)
+		VALUES ($1, $2, 1)
+		ON CONFLICT (bucket_key) DO UPDATE
+		  SET window_start = CASE
+		                       WHEN auth_factor_attempts.window_start <= $3 THEN $2
+		                       ELSE auth_factor_attempts.window_start
+		                     END,
+		      attempts     = CASE
+		                       WHEN auth_factor_attempts.window_start <= $3 THEN 1
+		                       WHEN auth_factor_attempts.attempts < $4 THEN auth_factor_attempts.attempts + 1
+		                       ELSE $4 + 1
+		                     END
+		RETURNING window_start, attempts
+	`, bucketKey, now, cutoff, maxAttempts).Scan(&windowStart, &attempts)
+	if err != nil {
+		return false, 0, err
+	}
+	if attempts <= maxAttempts {
+		return true, 0, nil
+	}
+	wait := windowStart.Add(window).Sub(now)
+	if wait < time.Second {
+		wait = time.Second
+	}
+	return false, wait, nil
+}
+
+func (r *PGRepo) ClearFactorAttempt(ctx context.Context, bucketKey string) error {
+	_, err := r.db.ExecContext(ctx, `DELETE FROM auth_factor_attempts WHERE bucket_key = $1`, bucketKey)
+	return err
+}

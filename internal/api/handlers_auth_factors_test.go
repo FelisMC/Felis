@@ -168,3 +168,73 @@ func TestOwnerPasswordFallbackDefaultClosedAndWipe(t *testing.T) {
 		t.Fatalf("re-locked password login = %d, want 403", w.Code)
 	}
 }
+
+
+func TestTOTPKnownDeviceIsolatesAnonymousLockout(t *testing.T) {
+	a, _, now, ownerTok := newFactorTestAPI(t)
+	h := a.ExternalHandler()
+
+	// Enroll TOTP.
+	w := doWithCookie(h, http.MethodPost, "/api/v1/account/totp/enroll/begin", "{}", ownerTok)
+	if w.Code != http.StatusOK {
+		t.Fatalf("enroll/begin = %d %s", w.Code, w.Body.String())
+	}
+	var beginResp struct {
+		Secret string `json:"secret"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &beginResp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	code, _ := authfactor.TOTPCode(beginResp.Secret, *now)
+	w = doWithCookie(h, http.MethodPost, "/api/v1/account/totp/enroll/finish", `{"code":"`+code+`"}`, ownerTok)
+	if w.Code != http.StatusOK {
+		t.Fatalf("enroll/finish = %d %s", w.Code, w.Body.String())
+	}
+
+	// Owner logs in and obtains __Host-felis_device cookie.
+	*now = now.Add(30 * time.Second)
+	loginCode, _ := authfactor.TOTPCode(beginResp.Secret, *now)
+	w = doWithCookie(h, http.MethodPost, "/api/v1/auth/totp/login", `{"email":"owner","code":"`+loginCode+`"}`, "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("initial totp login = %d %s", w.Code, w.Body.String())
+	}
+	var devCookie *http.Cookie
+	for _, c := range w.Result().Cookies() {
+		if c.Name == deviceCookieName {
+			devCookie = c
+		}
+	}
+	if devCookie == nil {
+		t.Fatal("expected __Host-felis_device cookie on successful login")
+	}
+
+	// Anonymous attacker exhausts the 5-attempt / 24h account-level anonymous quota.
+	for i := 0; i < factorAnonMaxAttempts; i++ {
+		w = doWithCookie(h, http.MethodPost, "/api/v1/auth/totp/login", `{"email":"owner","code":"999999"}`, "")
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("anon attempt %d = %d, want 401", i+1, w.Code)
+		}
+	}
+	w = doWithCookie(h, http.MethodPost, "/api/v1/auth/totp/login", `{"email":"owner","code":"999999"}`, "")
+	if w.Code != http.StatusTooManyRequests {
+		t.Fatalf("6th anon attempt = %d, want 429", w.Code)
+	}
+
+	// Owner on known device is unaffected by anonymous lockout and logs in cleanly.
+	*now = now.Add(30 * time.Second)
+	ownerCode2, _ := authfactor.TOTPCode(beginResp.Secret, *now)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/totp/login", strings.NewReader(`{"email":"owner","code":"`+ownerCode2+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(devCookie)
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("known-device login during anon lockout = %d %s, want 200", w.Code, w.Body.String())
+	}
+
+	// Owner's known-device login must NOT clear the anonymous lockout bucket.
+	w = doWithCookie(h, http.MethodPost, "/api/v1/auth/totp/login", `{"email":"owner","code":"999999"}`, "")
+	if w.Code != http.StatusTooManyRequests {
+		t.Fatalf("anon attempt after known-device login = %d, want 429", w.Code)
+	}
+}

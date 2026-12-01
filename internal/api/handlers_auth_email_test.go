@@ -80,11 +80,16 @@ func TestLoginEmailVertical(t *testing.T) {
 	if vb["user_id"] != "u1" || vb["role"] != "user" {
 		t.Fatalf("verify body = %v, want user_id:u1 role:user", vb)
 	}
-	cookies := w.Result().Cookies()
-	if len(cookies) != 1 || cookies[0].Name != sessionCookieName || cookies[0].Value == "" {
-		t.Fatalf("want one non-empty %s cookie, got %v", sessionCookieName, cookies)
+	var sessionCookie *http.Cookie
+	for _, c := range w.Result().Cookies() {
+		if c.Name == sessionCookieName {
+			sessionCookie = c
+		}
 	}
-	s, ok := repo.sessions[hashCookie(cookies[0].Value)]
+	if sessionCookie == nil || sessionCookie.Value == "" {
+		t.Fatalf("want non-empty %s cookie, got %v", sessionCookieName, w.Result().Cookies())
+	}
+	s, ok := repo.sessions[hashCookie(sessionCookie.Value)]
 	if !ok {
 		t.Fatal("no session row for the issued cookie (must be stored hashed)")
 	}

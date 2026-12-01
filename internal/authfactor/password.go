@@ -30,17 +30,22 @@ var (
 	ErrPasswordWeak     = errors.New("password must combine at least three of lowercase, uppercase, digits and symbols, and avoid common or account-derived words")
 )
 
-var weakPasswords = map[string]struct{}{
-	"password1234": {},
-	"password123!": {},
-	"qwerty123456": {},
-	"123456789012": {},
-	"admin1234567": {},
-	"felis1234567": {},
-	"minecraft123": {},
-	"letmein12345": {},
-	"welcome12345": {},
-	"changeme1234": {},
+var weakPasswordStems = map[string]struct{}{
+	"password":      {},
+	"passw0rd":      {},
+	"qwerty":        {},
+	"admin":         {},
+	"administrator": {},
+	"felis":         {},
+	"minecraft":     {},
+	"owner":         {},
+	"root":          {},
+	"server":        {},
+	"letmein":       {},
+	"welcome":       {},
+	"changeme":      {},
+	"iloveyou":      {},
+	"123456":        {},
 }
 
 func ValidateStrongPassword(password, username, email string) error {
@@ -76,7 +81,11 @@ func ValidateStrongPassword(password, username, email string) error {
 		return ErrPasswordWeak
 	}
 	lower := strings.ToLower(password)
-	if _, blocked := weakPasswords[lower]; blocked {
+	stem := strings.TrimRight(lower, "0123456789!@#$%^&*._-+=?")
+	if _, blocked := weakPasswordStems[lower]; blocked {
+		return ErrPasswordWeak
+	}
+	if _, blocked := weakPasswordStems[stem]; blocked {
 		return ErrPasswordWeak
 	}
 	for _, token := range []string{username, strings.Split(email, "@")[0]} {

@@ -138,11 +138,16 @@ func TestSetupRedeem(t *testing.T) {
 		if w.Code != http.StatusOK {
 			t.Fatalf("redeem: code = %d, want 200 (%s)", w.Code, w.Body.String())
 		}
-		cookies := w.Result().Cookies()
-		if len(cookies) != 1 || cookies[0].Name != sessionCookieName {
-			t.Fatalf("cookies = %v, want one %s", cookies, sessionCookieName)
+		var sessionCookie *http.Cookie
+		for _, c := range w.Result().Cookies() {
+			if c.Name == sessionCookieName {
+				sessionCookie = c
+			}
 		}
-		if s, ok := repo.sessions[hashCookie(cookies[0].Value)]; !ok || s.userID != "o1" {
+		if sessionCookie == nil || sessionCookie.Value == "" {
+			t.Fatalf("cookies = %v, want %s", w.Result().Cookies(), sessionCookieName)
+		}
+		if s, ok := repo.sessions[hashCookie(sessionCookie.Value)]; !ok || s.userID != "o1" {
 			t.Fatalf("session for the cookie = %+v (found %v), want one of o1", s, ok)
 		}
 		if w := do(h, "POST", "/api/v1/auth/setup/redeem", body, jsonHeader); w.Code != http.StatusBadRequest ||

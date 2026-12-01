@@ -16,9 +16,15 @@ const (
 	ownerPasswordFallbackEnabledVal  = "enabled"
 	ownerPasswordFallbackDisabledVal = "disabled"
 
-	factorMaxFailures   = 5
-	factorLockoutWindow = 10 * time.Minute
-	factorMaxGateKeys   = 4096
+	factorMaxFailures       = 5
+	factorLockoutWindow     = 10 * time.Minute
+	factorAnonMaxAttempts   = 5
+	factorAnonWindow        = 24 * time.Hour
+	factorDeviceMaxAttempts = 5
+	factorDeviceWindow      = 10 * time.Minute
+	factorReauthMaxAttempts = 5
+	factorReauthWindow      = 10 * time.Minute
+	factorMaxGateKeys       = 4096
 	totpEnrollTTL       = 10 * time.Minute
 	argonMaxConcurrent  = 4
 	argonAcquireTimeout = 2 * time.Second
@@ -46,6 +52,30 @@ func acquireArgonSlot(ctx context.Context) (func(), bool) {
 type factorFailGate struct {
 	mu      sync.Mutex
 	entries map[string][]time.Time
+}
+
+// reserve atomically consumes one attempt slot before verification so concurrent probes cannot bypass the cap.
+func (g *factorFailGate) reserve(key string, now time.Time) (bool, time.Duration) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.entries == nil {
+		g.entries = make(map[string][]time.Time)
+	}
+	cutoff := now.Add(-factorLockoutWindow)
+	if len(g.entries) >= factorMaxGateKeys {
+		g.sweepLocked(cutoff)
+	}
+	kept := pruneTimes(g.entries[key], cutoff)
+	if len(kept) >= factorMaxFailures {
+		g.entries[key] = kept
+		wait := kept[0].Add(factorLockoutWindow).Sub(now)
+		if wait < time.Second {
+			wait = time.Second
+		}
+		return false, wait
+	}
+	g.entries[key] = append(kept, now)
+	return true, 0
 }
 
 func (g *factorFailGate) blocked(key string, now time.Time) (bool, time.Duration) {
@@ -291,7 +321,7 @@ func (a *API) handleTOTPEnrollFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	failKey := "totp-enroll:" + p.UserID
-	if blocked, wait := a.factorFails.blocked(failKey, a.now()); blocked {
+	if ok, wait := a.factorFails.reserve(failKey, a.now()); !ok {
 		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "too many attempts; retry shortly").retryAfter(wait))
 		return
 	}
@@ -316,7 +346,6 @@ func (a *API) handleTOTPEnrollFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	step, valid := authfactor.VerifyTOTP(secret, req.Code, a.now())
 	if !valid {
-		a.factorFails.recordFailure(failKey, a.now())
 		writeError(w, r, newError(http.StatusBadRequest, "invalid_totp_code", "invalid authenticator code"))
 		return
 	}
@@ -392,15 +421,14 @@ func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusServiceUnavailable, "totp_unavailable", "TOTP sign-in is unavailable on this host"))
 		return
 	}
-	identKey := "totp-login:" + strings.ToLower(ident)
-	if blocked, wait := a.identFails.blocked(identKey, a.now()); blocked {
+	identKey := a.loginIdentGateKey(r, "totp-login", ident)
+	if ok, wait := a.identFails.reserve(identKey, a.now()); !ok {
 		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "too many attempts; retry shortly").retryAfter(wait))
 		return
 	}
 	u, err := a.userByLoginIdentifier(r.Context(), ident)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
-			a.identFails.recordFailure(identKey, a.now())
 			a.authFailure(r, "totp_login", "bad_credentials", nil)
 			writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or authenticator code"))
 			return
@@ -408,15 +436,18 @@ func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	uidKey := "totp-login:uid:" + u.ID
-	if blocked, wait := a.factorFails.blocked(uidKey, a.now()); blocked {
+	uidBucket, bucketWindow, bucketMax := a.loginAttemptBucket(r, "totp-login", u.ID)
+	admitted, wait, err := a.Repo.ReserveFactorAttempt(r.Context(), uidBucket, a.now(), bucketWindow, bucketMax)
+	if err != nil {
+		writeError(w, r, errAuthUnavailable)
+		return
+	}
+	if !admitted {
 		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "too many attempts; retry shortly").retryAfter(wait))
 		return
 	}
 	rec, err := a.Repo.GetTOTP(r.Context(), u.ID)
 	if errors.Is(err, ErrNotFound) || (err == nil && rec.Pending) {
-		a.identFails.recordFailure(identKey, a.now())
-		a.factorFails.recordFailure(uidKey, a.now())
 		a.authFailure(r, "totp_login", "no_totp", u)
 		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or authenticator code"))
 		return
@@ -432,8 +463,6 @@ func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	step, valid := authfactor.VerifyTOTP(secret, req.Code, a.now())
 	if !valid {
-		a.identFails.recordFailure(identKey, a.now())
-		a.factorFails.recordFailure(uidKey, a.now())
 		a.authFailure(r, "totp_login", "bad_code", u)
 		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or authenticator code"))
 		return
@@ -454,14 +483,13 @@ func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !consumed {
-		a.identFails.recordFailure(identKey, a.now())
-		a.factorFails.recordFailure(uidKey, a.now())
 		a.authFailure(r, "totp_login", "replayed_code", u)
 		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or authenticator code"))
 		return
 	}
+	// Clear only the bucket this caller consumed so Owner logins never refresh an external attacker's daily anonymous quota.
 	a.identFails.clear(identKey)
-	a.factorFails.clear(uidKey)
+	_ = a.Repo.ClearFactorAttempt(r.Context(), uidBucket)
 	token, session, err := a.mintSession(r, u.ID, provenSignIn)
 	if err != nil {
 		writeError(w, r, err)
@@ -472,6 +500,7 @@ func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	setSessionCookie(w, token, session.ExpiresAt)
+	a.setDeviceCookie(w, r, u.ID)
 	a.auditAccount(r, u, "auth.totp_login", "")
 	writeJSON(w, http.StatusOK, map[string]any{"user_id": u.ID, "role": u.Role})
 }
@@ -496,7 +525,12 @@ func (a *API) handleReauthTOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	failKey := "totp-reauth:" + p.UserID
-	if blocked, wait := a.factorFails.blocked(failKey, a.now()); blocked {
+	admitted, wait, err := a.Repo.ReserveFactorAttempt(r.Context(), failKey, a.now(), factorReauthWindow, factorReauthMaxAttempts)
+	if err != nil {
+		writeError(w, r, errAuthUnavailable)
+		return
+	}
+	if !admitted {
 		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "too many attempts; retry shortly").retryAfter(wait))
 		return
 	}
@@ -516,7 +550,6 @@ func (a *API) handleReauthTOTP(w http.ResponseWriter, r *http.Request) {
 	}
 	step, valid := authfactor.VerifyTOTP(secret, req.Code, a.now())
 	if !valid {
-		a.factorFails.recordFailure(failKey, a.now())
 		writeError(w, r, newError(http.StatusUnauthorized, "invalid_totp_code", "invalid authenticator code"))
 		return
 	}
@@ -526,11 +559,10 @@ func (a *API) handleReauthTOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !consumed {
-		a.factorFails.recordFailure(failKey, a.now())
 		writeError(w, r, newError(http.StatusUnauthorized, "invalid_totp_code", "invalid authenticator code"))
 		return
 	}
-	a.factorFails.clear(failKey)
+	_ = a.Repo.ClearFactorAttempt(r.Context(), failKey)
 	a.markReauth(w, r, p, reauthFactorTOTP)
 }
 
@@ -565,7 +597,12 @@ func (a *API) handleReauthPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	failKey := "pw-reauth:" + p.UserID
-	if blocked, wait := a.factorFails.blocked(failKey, a.now()); blocked {
+	admitted, wait, err := a.Repo.ReserveFactorAttempt(r.Context(), failKey, a.now(), factorReauthWindow, factorReauthMaxAttempts)
+	if err != nil {
+		writeError(w, r, errAuthUnavailable)
+		return
+	}
+	if !admitted {
 		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "too many attempts; retry shortly").retryAfter(wait))
 		return
 	}
@@ -575,7 +612,6 @@ func (a *API) handleReauthPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if hash == "" {
-		a.factorFails.recordFailure(failKey, a.now())
 		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid password"))
 		return
 	}
@@ -585,11 +621,10 @@ func (a *API) handleReauthPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !valid {
-		a.factorFails.recordFailure(failKey, a.now())
 		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid password"))
 		return
 	}
-	a.factorFails.clear(failKey)
+	_ = a.Repo.ClearFactorAttempt(r.Context(), failKey)
 	a.markReauth(w, r, p, reauthFactorPassword)
 }
 
@@ -733,8 +768,8 @@ func (a *API) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or password"))
 		return
 	}
-	identKey := "pw-login:" + strings.ToLower(ident)
-	if blocked, wait := a.identFails.blocked(identKey, a.now()); blocked {
+	identKey := a.loginIdentGateKey(r, "pw-login", ident)
+	if ok, wait := a.identFails.reserve(identKey, a.now()); !ok {
 		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "too many attempts; retry shortly").retryAfter(wait))
 		return
 	}
@@ -746,7 +781,6 @@ func (a *API) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 				writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "authentication busy; retry shortly").retryAfter(2*time.Second))
 				return
 			}
-			a.identFails.recordFailure(identKey, a.now())
 			a.authFailure(r, "password_login", "bad_credentials", nil)
 			writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or password"))
 			return
@@ -754,8 +788,13 @@ func (a *API) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	uidKey := "pw-login:uid:" + u.ID
-	if blocked, wait := a.factorFails.blocked(uidKey, a.now()); blocked {
+	uidBucket, bucketWindow, bucketMax := a.loginAttemptBucket(r, "pw-login", u.ID)
+	admitted, wait, err := a.Repo.ReserveFactorAttempt(r.Context(), uidBucket, a.now(), bucketWindow, bucketMax)
+	if err != nil {
+		writeError(w, r, errAuthUnavailable)
+		return
+	}
+	if !admitted {
 		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "too many attempts; retry shortly").retryAfter(wait))
 		return
 	}
@@ -764,8 +803,6 @@ func (a *API) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 			writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "authentication busy; retry shortly").retryAfter(2*time.Second))
 			return
 		}
-		a.identFails.recordFailure(identKey, a.now())
-		a.factorFails.recordFailure(uidKey, a.now())
 		a.authFailure(r, "password_login", "not_owner", u)
 		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or password"))
 		return
@@ -785,14 +822,12 @@ func (a *API) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if hash == "" || !valid {
-		a.identFails.recordFailure(identKey, a.now())
-		a.factorFails.recordFailure(uidKey, a.now())
 		a.authFailure(r, "password_login", "bad_password", u)
 		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or password"))
 		return
 	}
 	a.identFails.clear(identKey)
-	a.factorFails.clear(uidKey)
+	_ = a.Repo.ClearFactorAttempt(r.Context(), uidBucket)
 	token, session, err := a.mintSession(r, u.ID, provenSignIn)
 	if err != nil {
 		writeError(w, r, err)
@@ -803,6 +838,7 @@ func (a *API) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	setSessionCookie(w, token, session.ExpiresAt)
+	a.setDeviceCookie(w, r, u.ID)
 	a.auditAccount(r, u, "auth.password_login", "")
 	writeJSON(w, http.StatusOK, map[string]any{"user_id": u.ID, "role": u.Role})
 }
