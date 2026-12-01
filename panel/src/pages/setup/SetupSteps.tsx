@@ -189,17 +189,25 @@ export function EmailVerifyStep({
   );
 }
 
+function passkeyRefusalKey(hasEmailFallback: boolean, nano: boolean): string {
+  if (hasEmailFallback) return "setup_passkey_refused_mail";
+  if (nano) return "setup_passkey_refused_nano";
+  return "setup_passkey_refused";
+}
+
 // The setup lock lifts after passkey enrollment; onUseEmail offers the email code instead when mail works.
 export function PasskeyStep({
   onEnrolled,
   onUseEmail,
+  compact = false,
 }: {
   onEnrolled: () => Promise<void>;
   onUseEmail?: () => void;
+  compact?: boolean;
 }) {
   const { t } = useTranslation("auth");
-  const nano = useConfig()?.nano;
-  const refusal = onUseEmail ? "setup_passkey_refused_mail" : nano ? "setup_passkey_refused_nano" : "setup_passkey_refused";
+  const nano = Boolean(useConfig()?.nano);
+  const refusal = passkeyRefusalKey(Boolean(onUseEmail), nano);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -254,13 +262,22 @@ export function PasskeyStep({
     }
   }
 
+  const descKey = onUseEmail ? "setup_passkey_desc_optional" : "setup_passkey_desc";
+
   return (
-    <div className="space-y-4">
-      <div className="flex items-center gap-2 text-sm font-medium text-foreground">
-        <Fingerprint className="h-4 w-4 text-primary" /> {t("setup_passkey_step")}
+    <div className={compact ? "flex flex-1 flex-col justify-between gap-3" : "space-y-4"}>
+      <div className="space-y-2">
+        {!compact && (
+          <div className="flex items-center gap-2 text-sm font-medium text-foreground">
+            <Fingerprint className="h-4 w-4 text-primary" /> {t("setup_passkey_step")}
+          </div>
+        )}
+        <p className={compact ? "text-xs leading-relaxed text-muted-foreground" : "text-sm text-muted-foreground"}>
+          {t(descKey)}
+        </p>
+        <InlineError message={error} />
       </div>
-      <p className="text-sm text-muted-foreground">{t(onUseEmail ? "setup_passkey_desc_optional" : "setup_passkey_desc")}</p>
-      <InlineError message={error} />
+      <div className="space-y-2">
       <Button className="w-full gap-2" onClick={enroll} disabled={busy}>
         {busy ? (
           <>
@@ -274,11 +291,12 @@ export function PasskeyStep({
           </>
         )}
       </Button>
-      {onUseEmail ? (
+      {onUseEmail && (
         <Button type="button" variant="link" className="w-full" disabled={busy} onClick={onUseEmail}>
           {t("setup_use_email")}
         </Button>
-      ) : null}
+      )}
+      </div>
     </div>
   );
 }

@@ -2,6 +2,8 @@ import { useState, type FormEvent } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Fingerprint,
   KeyRound,
@@ -19,6 +21,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { InlineError, MessageLine } from "@/components/MessageLine";
 import { api, humanizeError, type SetupState } from "@/lib/api";
+import { cn } from "@/lib/utils";
 import { EmailVerifyStep, PasskeyStep } from "./SetupSteps";
 
 function TOTPEnrollBox({ onEnrolled }: { onEnrolled: () => Promise<void> }) {
@@ -69,20 +72,26 @@ function TOTPEnrollBox({ onEnrolled }: { onEnrolled: () => Promise<void> }) {
   }
 
   return (
-    <div className="space-y-3 rounded-lg border border-border p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-sm font-medium">
-          <Smartphone className="h-4 w-4 text-primary" aria-hidden="true" />
-          {t("setup_totp_title")}
+    <div className="flex h-full flex-col justify-between gap-3 rounded-lg border border-border p-4">
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-medium">
+            <Smartphone className="h-4 w-4 text-primary" aria-hidden="true" />
+            {t("setup_totp_title")}
+          </div>
+          <Badge variant="muted">{t("setup_totp_badge")}</Badge>
         </div>
-        <Badge variant="muted">{t("setup_totp_badge")}</Badge>
+        <p className="text-xs leading-relaxed text-muted-foreground">{t("setup_totp_desc")}</p>
       </div>
-      <p className="text-xs leading-relaxed text-muted-foreground">{t("setup_totp_desc")}</p>
+
       {!pending ? (
-        <Button type="button" variant="outline" className="w-full" disabled={busy} onClick={() => void begin()}>
-          {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-          {t("setup_totp_begin")}
-        </Button>
+        <div className="space-y-2">
+          <InlineError message={error} />
+          <Button type="button" variant="outline" className="w-full" disabled={busy} onClick={() => void begin()}>
+            {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            {t("setup_totp_begin")}
+          </Button>
+        </div>
       ) : (
         <form onSubmit={finish} className="space-y-3">
           <div className="space-y-1.5 rounded-md bg-muted/60 p-3">
@@ -96,7 +105,7 @@ function TOTPEnrollBox({ onEnrolled }: { onEnrolled: () => Promise<void> }) {
             </div>
             <p className="break-all font-mono text-[11px] text-muted-foreground">{pending.otpauth_uri}</p>
           </div>
-          <div className="space-y-2">
+          <div className="space-y-1.5">
             <Label htmlFor="setup-totp-code">{t("setup_totp_code_label")}</Label>
             <Input
               id="setup-totp-code"
@@ -108,13 +117,13 @@ function TOTPEnrollBox({ onEnrolled }: { onEnrolled: () => Promise<void> }) {
               disabled={busy}
             />
           </div>
+          <InlineError message={error} />
           <Button type="submit" className="w-full" disabled={busy || !code.trim()}>
             {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
             {t("setup_totp_verify")}
           </Button>
         </form>
       )}
-      <InlineError message={error} />
     </div>
   );
 }
@@ -192,24 +201,35 @@ function HighRiskPasswordBox({
   }
 
   return (
-    <div className="space-y-3 rounded-lg border border-destructive/30 p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-sm font-medium text-foreground">
-          <KeyRound className="h-4 w-4 text-destructive" aria-hidden="true" />
-          {t("setup_password_title")}
+    <div className="rounded-lg border border-destructive/30 px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <KeyRound className="h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
+            <span className="text-sm font-medium text-foreground">{t("setup_password_title")}</span>
+            <Badge variant="destructive" className="text-[10px]">
+              {t("setup_password_not_recommended")}
+            </Badge>
+          </div>
+          <p className="text-xs leading-relaxed text-muted-foreground">{t("setup_password_collapsed_desc")}</p>
         </div>
-        <Badge variant="destructive">{t("setup_password_not_recommended")}</Badge>
-      </div>
-      <p className="text-xs leading-relaxed text-muted-foreground">{t("setup_password_collapsed_desc")}</p>
-      {!open ? (
-        <Button type="button" variant="outline" size="sm" className="border-destructive/40 text-destructive hover:bg-destructive/10" onClick={() => setOpen(true)}>
-          <AlertTriangle className="mr-1.5 h-3.5 w-3.5" />
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="shrink-0 border-destructive/40 text-destructive hover:bg-destructive/10"
+          onClick={() => setOpen((prev) => !prev)}
+        >
+          <AlertTriangle className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
           {t("setup_password_expand")}
+          {open ? <ChevronUp className="ml-1 h-3.5 w-3.5" /> : <ChevronDown className="ml-1 h-3.5 w-3.5" />}
         </Button>
-      ) : (
-        <form onSubmit={enable} className="space-y-3">
-          <div role="alert" className="space-y-1.5 rounded-md border border-destructive/50 bg-destructive/10 p-3 text-xs text-destructive">
-            <p className="font-semibold">{t("setup_password_warn_1")}</p>
+      </div>
+
+      {open && (
+        <form onSubmit={enable} className="mt-3 space-y-3 border-t border-destructive/20 pt-3">
+          <div role="alert" className="space-y-1 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
+            <p className="font-medium">{t("setup_password_warn_1")}</p>
             <p>{t("setup_password_warn_2")}</p>
             <p>{t("setup_password_warn_3")}</p>
           </div>
@@ -245,11 +265,11 @@ function HighRiskPasswordBox({
           {confirm !== "" && password !== confirm && <InlineError message={t("setup_password_mismatch")} />}
           <InlineError message={error} />
           <div className="flex flex-wrap gap-2">
-            <Button type="submit" variant="destructive" disabled={busy || !ack || password.length < 12 || password !== confirm}>
-              {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            <Button type="submit" variant="destructive" size="sm" disabled={busy || !ack || password.length < 12 || password !== confirm}>
+              {busy && <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />}
               {t("setup_password_submit")}
             </Button>
-            <Button type="button" variant="ghost" disabled={busy} onClick={() => setOpen(false)}>
+            <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => setOpen(false)}>
               {t("common:cancel")}
             </Button>
           </div>
@@ -268,6 +288,7 @@ export function SetupAuthCard({
 }) {
   const { t } = useTranslation("auth");
   const hasOtherFactor = state.has_passkey || Boolean(state.has_totp) || state.email_verified;
+  const primaryGridCols = state.mail_available ? "lg:grid-cols-3" : "lg:grid-cols-2";
 
   return (
     <Card>
@@ -281,64 +302,71 @@ export function SetupAuthCard({
         </Badge>
       </CardHeader>
       <CardContent className="space-y-4">
-        <p className="text-sm leading-relaxed text-muted-foreground">{t("setup_auth_card_desc")}</p>
+        <p className="text-xs leading-relaxed text-muted-foreground">{t("setup_auth_card_desc")}</p>
         {!state.setup_required && (
           <MessageLine kind="success" message={t("setup_auth_ready_hint")} />
         )}
 
-        <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
-        <div className="space-y-3 rounded-lg border border-border p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-sm font-medium">{t("setup_passkey_option")}</span>
-            <Badge variant={state.has_passkey ? "default" : "muted"}>
-              {state.has_passkey ? t("setup_factor_bound") : t("setup_factor_recommended")}
-            </Badge>
-          </div>
-          {!state.has_passkey ? (
-            <PasskeyStep onEnrolled={onUpdated} />
-          ) : (
-            <p className="flex items-center gap-1.5 text-xs text-primary">
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              {t("setup_passkey_bound_desc")}
-            </p>
-          )}
-        </div>
-
-        {state.totp_available !== false && (
-          state.has_totp ? (
-            <div className="flex items-center justify-between rounded-lg border border-border p-4 text-sm">
-              <span className="flex items-center gap-2 font-medium">
-                <Smartphone className="h-4 w-4 text-primary" />
-                {t("setup_totp_title")}
-              </span>
-              <Badge>{t("setup_factor_bound")}</Badge>
-            </div>
-          ) : (
-            <TOTPEnrollBox onEnrolled={onUpdated} />
-          )
-        )}
-
-        {state.mail_available && (
-          <div className="space-y-3 rounded-lg border border-border p-4">
+        <div className={cn("grid gap-4", primaryGridCols)}>
+          <div className="flex h-full flex-col justify-between gap-3 rounded-lg border border-border p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="flex items-center gap-2 text-sm font-medium">
-                <Mail className="h-4 w-4 text-primary" />
-                {t("setup_email_option")}
+                <Fingerprint className="h-4 w-4 text-primary" aria-hidden="true" />
+                {t("setup_passkey_option")}
               </span>
-              <Badge variant={state.email_verified ? "default" : "muted"}>
-                {state.email_verified ? t("setup_factor_bound") : t("setup_factor_optional")}
+              <Badge variant={state.has_passkey ? "default" : "muted"}>
+                {state.has_passkey ? t("setup_factor_bound") : t("setup_factor_recommended")}
               </Badge>
             </div>
-            {!state.email_verified ? (
-              <EmailVerifyStep initialEmail={state.email} onVerified={onUpdated} onUsePasskey={() => {}} />
-            ) : (
+            {state.has_passkey ? (
               <p className="flex items-center gap-1.5 text-xs text-primary">
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                {state.email}
+                {t("setup_passkey_bound_desc")}
               </p>
+            ) : (
+              <PasskeyStep onEnrolled={onUpdated} compact />
             )}
           </div>
-        )}
+
+          {state.totp_available !== false && (
+            state.has_totp ? (
+              <div className="flex h-full flex-col justify-between gap-3 rounded-lg border border-border p-4 text-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-2 font-medium">
+                    <Smartphone className="h-4 w-4 text-primary" />
+                    {t("setup_totp_title")}
+                  </span>
+                  <Badge>{t("setup_factor_bound")}</Badge>
+                </div>
+                <p className="text-xs text-muted-foreground">{t("setup_totp_desc")}</p>
+              </div>
+            ) : (
+              <TOTPEnrollBox onEnrolled={onUpdated} />
+            )
+          )}
+
+          {state.mail_available && (
+            <div className="flex h-full flex-col justify-between gap-3 rounded-lg border border-border p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="flex items-center gap-2 text-sm font-medium">
+                  <Mail className="h-4 w-4 text-primary" />
+                  {t("setup_email_option")}
+                </span>
+                <Badge variant={state.email_verified ? "default" : "muted"}>
+                  {state.email_verified ? t("setup_factor_bound") : t("setup_factor_optional")}
+                </Badge>
+              </div>
+              {state.email_verified ? (
+                <p className="flex items-center gap-1.5 text-xs text-primary">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  {state.email}
+                </p>
+              ) : (
+                <EmailVerifyStep initialEmail={state.email} onVerified={onUpdated} onUsePasskey={() => {}} />
+              )}
+            </div>
+          )}
+        </div>
 
         {state.role === "owner" && (
           <HighRiskPasswordBox
@@ -347,7 +375,6 @@ export function SetupAuthCard({
             onChanged={onUpdated}
           />
         )}
-        </div>
       </CardContent>
     </Card>
   );

@@ -373,11 +373,13 @@ function initMockDevtools() {
       return;
     }
     const rect = root.getBoundingClientRect();
-    const maxLeft = Math.max(8, window.innerWidth - rect.width - 8);
-    const maxTop = Math.max(8, window.innerHeight - rect.height - 8);
+    if (rect.width === 0 || rect.height === 0) return;
+    const pad = 12;
+    const maxLeft = Math.max(pad, window.innerWidth - rect.width - pad);
+    const maxTop = Math.max(pad, window.innerHeight - rect.height - pad);
     pos = {
-      left: Math.min(Math.max(8, pos.left), maxLeft),
-      top: Math.min(Math.max(8, pos.top), maxTop),
+      left: Math.min(Math.max(pad, pos.left), maxLeft),
+      top: Math.min(Math.max(pad, pos.top), maxTop),
     };
     root.style.left = `${pos.left}px`;
     root.style.top = `${pos.top}px`;
