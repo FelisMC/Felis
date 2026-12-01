@@ -762,6 +762,14 @@ func (b *supportBundle) scrubber() *scrubber {
 			}
 		}
 	}
+	s.add(os.Getenv("FELIS_FACTOR_KEY"))
+	factorKeyFile := strings.TrimSpace(os.Getenv("FELIS_FACTOR_KEY_FILE"))
+	if factorKeyFile == "" {
+		factorKeyFile = "/etc/felis/factor.key"
+	}
+	if raw, err := os.ReadFile(factorKeyFile); err == nil {
+		s.add(string(raw))
+	}
 	if st, err := watchdog.LoadState(watchdog.NewestState(b.w.statePath, b.w.fallbackState)); err == nil {
 		s.add(st.SMTPPassword)
 	}

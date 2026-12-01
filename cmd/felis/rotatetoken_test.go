@@ -835,9 +835,11 @@ func TestInstallerSecretsAreAllRotatable(t *testing.T) {
 		}
 		persisted[key] = true
 	}
+	// Pinned data-at-rest encryption keys must never be blindly replaced by rotate-token.
+	pinned := map[string]bool{"FACTOR_KEY": true}
 	rotated := installerSecretKeys()
 	for key := range persisted {
-		if !rotated[key] {
+		if !rotated[key] && !pinned[key] {
 			t.Errorf("secrets.env keeps %s, which no rotation replaces", key)
 		}
 	}
@@ -963,4 +965,21 @@ func TestSetKeyValueLinesRejectsSymlinkParentAndFIFO(t *testing.T) {
 			t.Fatalf("mtime = %v, want %v", info.ModTime(), written)
 		}
 	})
+}
+
+
+func TestRotateTokenRefusesOpsWhenFactorKeyNotMigrated(t *testing.T) {
+	var out strings.Builder
+	r := tokenRotator{
+		controlNS: "felis",
+		out:       &out,
+		newToken:  func() (string, error) { return strings.Repeat("a", 64), nil },
+		checkFactorKeyReady: func(context.Context) error {
+			return errors.New("Secret felis/felis-factor-key is missing")
+		},
+	}
+	err := r.rotate(context.Background(), "ops", true)
+	if err == nil || !strings.Contains(err.Error(), "TOTP factor key migration") {
+		t.Fatalf("rotate ops with unmigrated factor key = %v, want refusal mentioning TOTP factor key migration", err)
+	}
 }

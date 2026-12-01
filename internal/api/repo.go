@@ -368,6 +368,8 @@ type Repo interface {
 	ConfirmTOTP(ctx context.Context, userID string, step int64, now time.Time) error
 	ConsumeTOTPStep(ctx context.Context, userID string, step int64) (bool, error)
 	DeleteTOTP(ctx context.Context, userID string) error
+	ListAllTOTPRecords(ctx context.Context) ([]TOTPRecord, error)
+	UpdateTOTPSecretEnc(ctx context.Context, userID string, secretEnc []byte) error
 	GetOwnerPasswordHash(ctx context.Context, userID string) (string, error)
 	SetOwnerPasswordHash(ctx context.Context, userID, hash string) error
 	ReserveFactorAttempt(ctx context.Context, bucketKey string, now time.Time, window time.Duration, maxAttempts int) (bool, time.Duration, error)

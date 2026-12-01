@@ -72,6 +72,10 @@ const (
 	SMTPSecretPasswordKey = "password"
 	SMTPPasswordEnv       = "FELIS_SMTP_PASSWORD"
 
+	FactorKeySecretName = "felis-factor-key"
+	FactorKeySecretKey  = "key"
+	FactorKeyEnv        = "FELIS_FACTOR_KEY"
+
 	// The prune token comes from naming.RegistryAuthSecretName's optional prune key.
 	RegistryPruneTokenEnv    = "FELIS_REGISTRY_PRUNE_TOKEN"
 	registryPruneTokenKey    = "prune"
@@ -223,6 +227,9 @@ func APIDeployment(p Params) *appsv1.Deployment {
 		}}},
 		corev1.EnvVar{Name: RegistryBuildTokenEnv, ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
 			LocalObjectReference: corev1.LocalObjectReference{Name: naming.RegistryAuthSecretName}, Key: registryBuildTokenKey, Optional: optional,
+		}}},
+		corev1.EnvVar{Name: FactorKeyEnv, ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
+			LocalObjectReference: corev1.LocalObjectReference{Name: FactorKeySecretName}, Key: FactorKeySecretKey, Optional: optional,
 		}}},
 	)
 

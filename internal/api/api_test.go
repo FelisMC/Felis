@@ -651,6 +651,22 @@ func (f *fakeRepo) DeleteTOTP(_ context.Context, userID string) error {
 	return nil
 }
 
+func (f *fakeRepo) ListAllTOTPRecords(_ context.Context) ([]TOTPRecord, error) {
+	out := make([]TOTPRecord, 0, len(f.totps))
+	for _, rec := range f.totps {
+		out = append(out, rec)
+	}
+	return out, nil
+}
+
+func (f *fakeRepo) UpdateTOTPSecretEnc(_ context.Context, userID string, secretEnc []byte) error {
+	if rec, ok := f.totps[userID]; ok {
+		rec.SecretEnc = append([]byte(nil), secretEnc...)
+		f.totps[userID] = rec
+	}
+	return nil
+}
+
 func (f *fakeRepo) GetOwnerPasswordHash(_ context.Context, userID string) (string, error) {
 	return f.ownerPasswords[userID], nil
 }

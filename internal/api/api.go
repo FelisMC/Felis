@@ -145,8 +145,10 @@ type API struct {
 	exportsOnce sync.Once
 	exports     *exportRegistry
 
-	// FactorSecretKey is a 32-byte AES-256 key sourced outside Postgres for encrypting TOTP secrets at rest.
+	// FactorSecretKey is a dedicated 32-byte AES-256 key sourced outside Postgres for encrypting TOTP secrets at rest.
 	FactorSecretKey []byte
+	// LegacyFactorKeys are read-only fallback keys derived from legacy service tokens, used solely for decryption and startup re-encryption.
+	LegacyFactorKeys [][]byte
 	factorFails     factorFailGate
 	identFails      factorFailGate
 

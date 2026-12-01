@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -166,6 +167,84 @@ func (a *API) factorKey() ([]byte, bool) {
 		return a.FactorSecretKey, true
 	}
 	return nil, false
+}
+
+func (a *API) canDecryptTOTP() bool {
+	if len(a.FactorSecretKey) == 32 {
+		return true
+	}
+	for _, k := range a.LegacyFactorKeys {
+		if len(k) == 32 {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *API) decryptTOTPSecret(userID string, blob []byte) (string, error) {
+	var lastErr error
+	if len(a.FactorSecretKey) == 32 {
+		secret, err := authfactor.DecryptSecret(a.FactorSecretKey, userID, blob)
+		if err == nil {
+			return secret, nil
+		}
+		lastErr = err
+	}
+	for _, k := range a.LegacyFactorKeys {
+		if len(k) != 32 {
+			continue
+		}
+		secret, err := authfactor.DecryptSecret(k, userID, blob)
+		if err == nil {
+			return secret, nil
+		}
+		lastErr = err
+	}
+	if lastErr == nil {
+		return "", errors.New("totp factor key unavailable")
+	}
+	return "", lastErr
+}
+
+// MigrateLegacyTOTPSecrets re-encrypts any TOTP rows still wrapped under legacy service-token keys onto the dedicated FactorSecretKey.
+func (a *API) MigrateLegacyTOTPSecrets(ctx context.Context) (int, error) {
+	if len(a.FactorSecretKey) != 32 || len(a.LegacyFactorKeys) == 0 || a.Repo == nil {
+		return 0, nil
+	}
+	records, err := a.Repo.ListAllTOTPRecords(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("list totp records: %w", err)
+	}
+	migrated := 0
+	for _, rec := range records {
+		if _, err := authfactor.DecryptSecret(a.FactorSecretKey, rec.UserID, rec.SecretEnc); err == nil {
+			continue
+		}
+		var plain string
+		var decrypted bool
+		for _, lk := range a.LegacyFactorKeys {
+			if len(lk) != 32 {
+				continue
+			}
+			if s, err := authfactor.DecryptSecret(lk, rec.UserID, rec.SecretEnc); err == nil {
+				plain = s
+				decrypted = true
+				break
+			}
+		}
+		if !decrypted {
+			return migrated, fmt.Errorf("totp record for user %s cannot be decrypted with primary or legacy factor keys", rec.UserID)
+		}
+		reenc, err := authfactor.EncryptSecret(a.FactorSecretKey, rec.UserID, plain)
+		if err != nil {
+			return migrated, fmt.Errorf("re-encrypt totp record for user %s: %w", rec.UserID, err)
+		}
+		if err := a.Repo.UpdateTOTPSecretEnc(ctx, rec.UserID, reenc); err != nil {
+			return migrated, fmt.Errorf("save migrated totp record for user %s: %w", rec.UserID, err)
+		}
+		migrated++
+	}
+	return migrated, nil
 }
 
 func ownerPasswordFallbackEnabled(ctx context.Context, repo Repo) bool {
@@ -416,8 +495,7 @@ func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "account and code are required"))
 		return
 	}
-	key, ok := a.factorKey()
-	if !ok {
+	if !a.canDecryptTOTP() {
 		writeError(w, r, newError(http.StatusServiceUnavailable, "totp_unavailable", "TOTP sign-in is unavailable on this host"))
 		return
 	}
@@ -456,7 +534,7 @@ func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	secret, err := authfactor.DecryptSecret(key, u.ID, rec.SecretEnc)
+	secret, err := a.decryptTOTPSecret(u.ID, rec.SecretEnc)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -519,8 +597,7 @@ func (a *API) handleReauthTOTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	key, ok := a.factorKey()
-	if !ok {
+	if !a.canDecryptTOTP() {
 		writeError(w, r, newError(http.StatusServiceUnavailable, "totp_unavailable", "TOTP reauth is unavailable on this host"))
 		return
 	}
@@ -543,7 +620,7 @@ func (a *API) handleReauthTOTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	secret, err := authfactor.DecryptSecret(key, p.UserID, rec.SecretEnc)
+	secret, err := a.decryptTOTPSecret(p.UserID, rec.SecretEnc)
 	if err != nil {
 		writeError(w, r, err)
 		return

@@ -100,6 +100,33 @@ func (r *PGRepo) DeleteTOTP(ctx context.Context, userID string) error {
 	return err
 }
 
+func (r *PGRepo) ListAllTOTPRecords(ctx context.Context) ([]TOTPRecord, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT user_id, secret_enc, pending, last_used_step, created_at, confirmed_at FROM user_totp`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []TOTPRecord
+	for rows.Next() {
+		var rec TOTPRecord
+		var confirmed sql.NullTime
+		if err := rows.Scan(&rec.UserID, &rec.SecretEnc, &rec.Pending, &rec.LastUsedStep, &rec.CreatedAt, &confirmed); err != nil {
+			return nil, err
+		}
+		if confirmed.Valid {
+			t := confirmed.Time
+			rec.ConfirmedAt = &t
+		}
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}
+
+func (r *PGRepo) UpdateTOTPSecretEnc(ctx context.Context, userID string, secretEnc []byte) error {
+	_, err := r.db.ExecContext(ctx, `UPDATE user_totp SET secret_enc = $2 WHERE user_id = $1`, userID, secretEnc)
+	return err
+}
+
 func (r *PGRepo) GetOwnerPasswordHash(ctx context.Context, userID string) (string, error) {
 	var hash sql.NullString
 	err := r.db.QueryRowContext(ctx, `

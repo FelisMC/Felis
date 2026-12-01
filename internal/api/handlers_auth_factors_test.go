@@ -238,3 +238,59 @@ func TestTOTPKnownDeviceIsolatesAnonymousLockout(t *testing.T) {
 		t.Fatalf("anon attempt after known-device login = %d, want 429", w.Code)
 	}
 }
+
+
+func TestTOTPLegacyKeyMigrationAndEnrollRefusal(t *testing.T) {
+	a, repo, now, ownerTok := newFactorTestAPI(t)
+	legacyKey := authfactor.DeriveKey([]byte("legacy-ops-token-material-0123456789"))
+	primaryKey := authfactor.DeriveKey([]byte("dedicated-factor-key-0123456789abcdef"))
+
+	// 1. Without dedicated FactorSecretKey, TOTP enrollment must be refused (503).
+	a.FactorSecretKey = nil
+	a.LegacyFactorKeys = [][]byte{legacyKey}
+	h := a.ExternalHandler()
+	w := doWithCookie(h, http.MethodPost, "/api/v1/account/totp/enroll/begin", "{}", ownerTok)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("enroll without dedicated key = %d %s, want 503", w.Code, w.Body.String())
+	}
+
+	// 2. Seed an existing TOTP record encrypted under the legacy ops key.
+	secret, err := authfactor.GenerateTOTPSecret()
+	if err != nil {
+		t.Fatalf("GenerateTOTPSecret: %v", err)
+	}
+	legacyEnc, err := authfactor.EncryptSecret(legacyKey, "u-owner", secret)
+	if err != nil {
+		t.Fatalf("EncryptSecret: %v", err)
+	}
+	confirmed := *now
+	if repo.totps == nil {
+		repo.totps = make(map[string]TOTPRecord)
+	}
+	repo.totps["u-owner"] = TOTPRecord{
+		UserID:       "u-owner",
+		SecretEnc:    legacyEnc,
+		Pending:      false,
+		LastUsedStep: -1,
+		CreatedAt:    *now,
+		ConfirmedAt:  &confirmed,
+	}
+
+	// 3. Provision dedicated key and run one-shot startup migration.
+	a.FactorSecretKey = primaryKey
+	migrated, err := a.MigrateLegacyTOTPSecrets(t.Context())
+	if err != nil {
+		t.Fatalf("MigrateLegacyTOTPSecrets: %v", err)
+	}
+	if migrated != 1 {
+		t.Fatalf("migrated = %d, want 1", migrated)
+	}
+
+	// 4. After dropping legacy keys (simulating ops token rotation), TOTP login still succeeds.
+	a.LegacyFactorKeys = nil
+	code, _ := authfactor.TOTPCode(secret, *now)
+	w = doWithCookie(h, http.MethodPost, "/api/v1/auth/totp/login", `{"email":"owner","code":"`+code+`"}`, "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("totp login after migration and legacy key removal = %d %s, want 200", w.Code, w.Body.String())
+	}
+}

@@ -69,6 +69,12 @@ func cmdNano(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "felis nano:", err)
 		return 1
 	}
+	if migrated, err := a.MigrateLegacyTOTPSecrets(ctx); err != nil {
+		fmt.Fprintf(stderr, "felis nano: totp factor key migration failed: %v\n", err)
+		return 1
+	} else if migrated > 0 {
+		fmt.Fprintf(stderr, "felis nano: re-encrypted %d legacy TOTP secret(s) onto dedicated factor key\n", migrated)
+	}
 
 	ln, err := net.Listen("tcp", *listen)
 	if err != nil {
@@ -117,8 +123,9 @@ func nanoAPI(cfg *config.Config, repo api.Repo, publicPort int, auditExport func
 	a := &api.API{
 		Nano:            true,
 		Repo:            repo,
-		Internal:        internal,
-		FactorSecretKey: deriveFactorSecretKey(os.Getenv("FELIS_FACTOR_KEY"), internal),
+		Internal:         internal,
+		FactorSecretKey:  deriveFactorSecretKey(os.Getenv("FELIS_FACTOR_KEY")),
+		LegacyFactorKeys: deriveLegacyFactorKeys(internal),
 		Mailer:          mailer,
 		External: api.SessionAuth{
 			Repo:          repo,

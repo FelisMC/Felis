@@ -4075,6 +4075,8 @@ load_or_make_secrets() {
   LIMBO_TOKEN="${LIMBO_TOKEN:-$(openssl rand -hex 32)}"
   BUILD_TOKEN="${BUILD_TOKEN:-$(openssl rand -hex 32)}"
   OPS_TOKEN="${OPS_TOKEN:-$(openssl rand -hex 32)}"
+  # Dedicated persistent key for encrypting user TOTP secrets at rest, isolated from rotatable service tokens.
+  FACTOR_KEY="${FACTOR_KEY:-$(openssl rand -hex 32)}"
   # Share the modern-forwarding HMAC key between proxy and backends to authenticate player UUIDs.
   FORWARDING_SECRET="${FORWARDING_SECRET:-$(openssl rand -hex 32)}"
   # Separate registry write credentials by platform, build, and prune role; reads stay anonymous.
@@ -4087,6 +4089,7 @@ SERVICE_TOKEN=${SERVICE_TOKEN}
 LIMBO_TOKEN=${LIMBO_TOKEN}
 BUILD_TOKEN=${BUILD_TOKEN}
 OPS_TOKEN=${OPS_TOKEN}
+FACTOR_KEY=${FACTOR_KEY}
 FORWARDING_SECRET=${FORWARDING_SECRET}
 REGISTRY_PLATFORM_TOKEN=${REGISTRY_PLATFORM_TOKEN}
 REGISTRY_BUILD_TOKEN=${REGISTRY_BUILD_TOKEN}
@@ -4869,6 +4872,7 @@ deploy_bundle() {
   apply_literal_secret "$CONTROL_NS" felis-build-token token "$BUILD_TOKEN"
   apply_literal_secret "$BUILD_NS" felis-build-token token "$BUILD_TOKEN"
   apply_literal_secret "$CONTROL_NS" felis-ops-token token "$OPS_TOKEN"
+  apply_literal_secret "$CONTROL_NS" felis-factor-key key "$FACTOR_KEY"
   # Replicate the forwarding key before creating backends; modern forwarding requires every backend to verify it.
   apply_literal_secret "$CONTROL_NS" felis-forwarding-secret secret "$FORWARDING_SECRET"
   apply_registry_secrets
@@ -5549,16 +5553,19 @@ install_nano_postgres() {
 
 # nano.env keeps the generated secrets across reruns; the unit reads FELIS_SERVICE_TOKEN from it.
 load_nano_secrets() {
-  local pw="" tok=""
+  local pw="" tok="" fkey=""
   if [ -r "$NANO_ENV" ]; then
     pw="$(sed -n 's/^FELIS_NANO_DB_PASSWORD=//p' "$NANO_ENV")"
     tok="$(sed -n 's/^FELIS_SERVICE_TOKEN=//p' "$NANO_ENV")"
+    fkey="$(sed -n 's/^FELIS_FACTOR_KEY=//p' "$NANO_ENV")"
   fi
   NANO_DB_PASSWORD="${pw:-$(openssl rand -hex 24)}"
   NANO_SERVICE_TOKEN="${tok:-$(openssl rand -hex 32)}"
+  NANO_FACTOR_KEY="${fkey:-$(openssl rand -hex 32)}"
   write_file_atomic "$NANO_ENV" 0600 <<EOF
 FELIS_SERVICE_TOKEN=${NANO_SERVICE_TOKEN}
 FELIS_NANO_DB_PASSWORD=${NANO_DB_PASSWORD}
+FELIS_FACTOR_KEY=${NANO_FACTOR_KEY}
 EOF
 }
 

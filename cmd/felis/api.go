@@ -192,6 +192,12 @@ func cmdAPI(args []string, stdout, stderr io.Writer) int {
 		exporter: exporter, submissions: submissions, mailer: mailer,
 		smtpPassword: smtpPassword, rcfg: rcfg, archive: archive, distribution: distribution,
 	}, stderr)
+	if migrated, err := a.MigrateLegacyTOTPSecrets(ctx); err != nil {
+		fmt.Fprintf(stderr, "felis api: totp factor key migration failed: %v\n", err)
+		return 1
+	} else if migrated > 0 {
+		fmt.Fprintf(stderr, "felis api: re-encrypted %d legacy TOTP secret(s) onto dedicated factor key\n", migrated)
+	}
 
 	externalHandler := panel.Handler(a.ExternalHandler(), cfg.Server.RootDomain,
 		defaultPanelHostname(cfg.Server.RootDomain, cfg.Auth.PanelHostname),
@@ -427,7 +433,8 @@ func buildAPIHandler(d apiBuildDeps, stderr io.Writer) *api.API {
 		Logs:                    api.NewK8sLogStreamer(d.clientset, cfg.K8s.Namespace),
 		BuildLogs:               api.NewK8sBuildLogStreamer(d.clientset, cfg.Registry.BuildNamespace),
 		Internal:                d.internalAuth,
-		FactorSecretKey:         deriveFactorSecretKey(os.Getenv("FELIS_FACTOR_KEY"), d.internalAuth),
+		FactorSecretKey:         deriveFactorSecretKey(os.Getenv("FELIS_FACTOR_KEY")),
+		LegacyFactorKeys:        deriveLegacyFactorKeys(d.internalAuth),
 		Builder:                 d.builder,
 		Images:                  imagePinner(cfg.Registry.URL),
 		Software:                &software.Resolver{CacheTTL: 10 * time.Minute},
@@ -636,8 +643,9 @@ func probeBuildUserNamespaces(ctx context.Context, jobs *build.K8sJobs, cfg buil
 	}
 }
 
-// deriveFactorSecretKey uses a dedicated persistent key (FELIS_FACTOR_KEY or key file) isolated from rotatable service tokens.
-func deriveFactorSecretKey(explicit string, tokens api.CallerTokens) []byte {
+// deriveFactorSecretKey loads ONLY the dedicated persistent factor key (FELIS_FACTOR_KEY or key file).
+// It never falls back to rotatable service tokens; when absent, TOTP enrollment is refused.
+func deriveFactorSecretKey(explicit string) []byte {
 	if s := strings.TrimSpace(explicit); len(s) >= 32 {
 		return authfactor.DeriveKey([]byte(s))
 	}
@@ -650,13 +658,19 @@ func deriveFactorSecretKey(explicit string, tokens api.CallerTokens) []byte {
 			return authfactor.DeriveKey([]byte(s))
 		}
 	}
-	// Legacy fallback only when no dedicated key file exists yet; operators should set FELIS_FACTOR_KEY.
+	return nil
+}
+
+// deriveLegacyFactorKeys returns read-only decryption keys derived from legacy service tokens
+// so startup migration can re-encrypt existing TOTP rows onto the dedicated factor key.
+func deriveLegacyFactorKeys(tokens api.CallerTokens) [][]byte {
+	var keys [][]byte
 	for _, caller := range []api.Caller{api.CallerOps, api.CallerVelocity} {
 		if s := strings.TrimSpace(tokens[caller]); len(s) >= 32 {
-			return authfactor.DeriveKey([]byte(s))
+			keys = append(keys, authfactor.DeriveKey([]byte(s)))
 		}
 	}
-	return nil
+	return keys
 }
 
 func internalAPIBaseURL() string {

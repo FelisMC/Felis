@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
+	"felis.lolicon.best/internal/authfactor"
 	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/maintenance"
 	"felis.lolicon.best/internal/naming"
@@ -113,8 +114,9 @@ type tokenRotator struct {
 	proxyLog func(ctx context.Context, since time.Time) string
 	// alterRole stores a password verifier for a role of the database that runs
 	// as deployment ("namespace/name"); verifyDB connects with a URL.
-	alterRole func(ctx context.Context, deployment, role, verifier string) error
-	verifyDB  func(ctx context.Context, url string) error
+	alterRole           func(ctx context.Context, deployment, role, verifier string) error
+	verifyDB            func(ctx context.Context, url string) error
+	checkFactorKeyReady func(ctx context.Context) error
 	now       func() time.Time
 	// reloadWait bounds the wait for the proxy to re-read its token, polled
 	// every pollEvery.
@@ -200,6 +202,9 @@ func cmdRotateToken(args []string, stdout, stderr io.Writer) int {
 				return err
 			}
 			return conn.Close(ctx)
+		},
+		checkFactorKeyReady: func(ctx context.Context) error {
+			return verifyFactorKeyMigrated(ctx, cl, controlNS, cfg.Database.URL)
 		},
 		now:        time.Now,
 		reloadWait: proxyReloadWait,
@@ -343,6 +348,11 @@ func (r tokenRotator) rotateCaller(ctx context.Context, ct naming.CallerToken, a
 	r.printCallerRotationPlan(ct, namespaces, key, hostProxy)
 	if !r.confirm(ct.Caller, apply) {
 		return nil
+	}
+	if (ct.Caller == "ops" || ct.Caller == "velocity") && r.checkFactorKeyReady != nil {
+		if err := r.checkFactorKeyReady(ctx); err != nil {
+			return fmt.Errorf("refusing to rotate %s token before TOTP factor key migration completes: %w", ct.Caller, err)
+		}
 	}
 
 	tok, err := r.newToken()
@@ -981,4 +991,47 @@ func replaceFileKeepingMode(path string, info os.FileInfo, data []byte) error {
 		return err
 	}
 	return os.Rename(tmp.Name(), path)
+}
+
+// verifyFactorKeyMigrated refuses rotating legacy service tokens (ops/velocity) until the dedicated
+// felis-factor-key Secret exists and every user_totp row decrypts under it.
+func verifyFactorKeyMigrated(ctx context.Context, cl client.Client, controlNS, dbURL string) error {
+	var sec corev1.Secret
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: controlNS, Name: platform.FactorKeySecretName}, &sec); err != nil {
+		if apierrors.IsNotFound(err) {
+			return fmt.Errorf("Secret %s/%s is missing; rerun bootstrap to provision a dedicated factor key and restart felis-api first", controlNS, platform.FactorKeySecretName)
+		}
+		return fmt.Errorf("read Secret %s/%s: %w", controlNS, platform.FactorKeySecretName, err)
+	}
+	raw := strings.TrimSpace(string(sec.Data[platform.FactorKeySecretKey]))
+	if len(raw) < 32 {
+		return fmt.Errorf("Secret %s/%s key %q is missing or shorter than 32 bytes", controlNS, platform.FactorKeySecretName, platform.FactorKeySecretKey)
+	}
+	primaryKey := authfactor.DeriveKey([]byte(raw))
+	if strings.TrimSpace(dbURL) == "" {
+		return nil
+	}
+	qctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	conn, err := pgx.Connect(qctx, dbURL)
+	if err != nil {
+		return fmt.Errorf("connect to database to verify TOTP migration: %w", err)
+	}
+	defer conn.Close(qctx)
+	rows, err := conn.Query(qctx, "SELECT user_id, secret_enc FROM user_totp")
+	if err != nil {
+		return fmt.Errorf("query user_totp: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var uid string
+		var blob []byte
+		if err := rows.Scan(&uid, &blob); err != nil {
+			return fmt.Errorf("scan user_totp: %w", err)
+		}
+		if _, err := authfactor.DecryptSecret(primaryKey, uid, blob); err != nil {
+			return fmt.Errorf("user %s TOTP secret is not yet encrypted with %s; restart felis-api to finish startup migration first", uid, platform.FactorKeySecretName)
+		}
+	}
+	return rows.Err()
 }
