@@ -316,7 +316,7 @@ export function SetupAuthCard({
   }
 
   const activeMethod: AuthMethodId = tabs.some((item) => item.id === selected) ? selected : "passkey";
-  const gridCols = tabs.length >= 4 ? "sm:grid-cols-2 lg:grid-cols-4" : "sm:grid-cols-3";
+  const gridCols = tabs.length === 3 ? "sm:grid-cols-3" : "sm:grid-cols-2";
 
   return (
     <div className="space-y-4">
