@@ -22,6 +22,7 @@ import { Label } from "@/components/ui/label";
 import { InlineError, MessageLine } from "@/components/MessageLine";
 import { api, humanizeError, type SetupState } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { TotpQrButton } from "@/components/TotpQrButton";
 import { EmailVerifyStep, PasskeyStep } from "./SetupSteps";
 
 function TOTPEnrollBox({ onEnrolled }: { onEnrolled: () => Promise<void> }) {
@@ -96,8 +97,9 @@ function TOTPEnrollBox({ onEnrolled }: { onEnrolled: () => Promise<void> }) {
         <form onSubmit={finish} className="space-y-3">
           <div className="space-y-1.5 rounded-md bg-muted/60 p-3">
             <p className="text-xs font-medium text-foreground">{t("setup_totp_secret_label")}</p>
-            <div className="flex items-center gap-2">
-              <code className="flex-1 break-all rounded bg-background px-2 py-1 font-mono text-xs">{pending.secret}</code>
+            <div className="flex flex-wrap items-center gap-2">
+              <code className="min-w-0 flex-1 break-all rounded bg-background px-2 py-1 font-mono text-xs">{pending.secret}</code>
+              <TotpQrButton uri={pending.otpauth_uri} secret={pending.secret} />
               <Button type="button" variant="outline" size="sm" onClick={copySecret}>
                 <Copy className="mr-1 h-3.5 w-3.5" />
                 {copied ? t("setup_totp_copied") : t("setup_totp_copy")}

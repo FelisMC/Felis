@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { InlineError } from "@/components/MessageLine";
 import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
+import { TotpQrButton } from "@/components/TotpQrButton";
 import { api, humanizeError } from "@/lib/api";
 import { useAsync } from "@/lib/hooks";
 
@@ -121,8 +122,9 @@ export function AuthFactorsCard({ isOwner }: { isOwner: boolean }) {
           <form onSubmit={finishEnroll} className="space-y-3 rounded-lg border border-border p-4">
             <div className="space-y-1.5 rounded-md bg-muted/60 p-3">
               <p className="text-xs font-medium">{t("auth:setup_totp_secret_label")}</p>
-              <div className="flex items-center gap-2">
-                <code className="flex-1 break-all rounded bg-background px-2 py-1 font-mono text-xs">{pending.secret}</code>
+              <div className="flex flex-wrap items-center gap-2">
+                <code className="min-w-0 flex-1 break-all rounded bg-background px-2 py-1 font-mono text-xs">{pending.secret}</code>
+                <TotpQrButton uri={pending.otpauth_uri} secret={pending.secret} />
                 <Button type="button" variant="outline" size="sm" onClick={copySecret}>
                   <Copy className="mr-1 h-3.5 w-3.5" />
                   {copied ? t("auth:setup_totp_copied") : t("auth:setup_totp_copy")}
