@@ -107,13 +107,13 @@ describe("Setup", () => {
     await vi.waitFor(() => expect(calls.refresh).toHaveBeenCalled());
     expect(await screen.findByText(t("auth:setup_done_title"))).toBeTruthy();
     expect(screen.queryByText(t("auth:setup_passkey_step"))).toBeNull();
-    expect(screen.getByText(t("admin:access_title"))).toBeTruthy();
+    expect(screen.getByText(t("admin:access_title")).closest("[hidden]")).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: t("auth:setup_wizard_next") }));
-    expect(await screen.findByText(t("admin:mail_title"))).toBeTruthy();
+    expect(screen.getByText(t("admin:mail_title")).closest("[hidden]")).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: t("auth:setup_wizard_next") }));
-    expect(await screen.findByText(t("admin:storage_title"))).toBeTruthy();
+    expect(screen.getByText(t("admin:storage_title")).closest("[hidden]")).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: t("auth:setup_wizard_next") }));
-    expect(await screen.findByText(t("admin:doctor_title"))).toBeTruthy();
+    expect(screen.getByText(t("admin:doctor_title")).closest("[hidden]")).toBeNull();
     expect(calls.emailStart).toHaveBeenCalledWith("owner@example.net");
     expect(calls.emailVerify).toHaveBeenCalledWith("123456");
   });

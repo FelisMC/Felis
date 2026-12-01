@@ -24,11 +24,13 @@ import { MessageLine } from "@/components/MessageLine";
 import { api } from "@/lib/api";
 import { JobStatus } from "@/lib/domain";
 import { useAsync, useConfig, usePolling } from "@/lib/hooks";
-import type { HostOverview, NodeControlTask } from "@/lib/types";
-import type { AsyncState } from "@/lib/hooks";
+import type { NodeControlTask } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 type WizardStepId = "access" | "mail" | "storage" | "mode";
+type StepVisualState = "active" | "done" | "pending";
+
+const DNS_HOST = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?.)+[a-z]{2,63}$/i;
 
 const FULL_STEPS: { id: WizardStepId; icon: typeof Globe2 }[] = [
   { id: "access", icon: Globe2 },
@@ -37,32 +39,25 @@ const FULL_STEPS: { id: WizardStepId; icon: typeof Globe2 }[] = [
   { id: "mode", icon: Stethoscope },
 ];
 
-const NANO_STEPS: { id: WizardStepId; icon: typeof Globe2 }[] = [
-  { id: "mail", icon: Mail },
-];
+const STEP_BUTTON_STYLES: Record<StepVisualState, string> = {
+  active: "border-primary bg-primary/10 text-foreground",
+  done: "border-border bg-card text-foreground hover:bg-muted/60",
+  pending: "border-border bg-card/60 text-muted-foreground hover:bg-muted/60",
+};
 
-function FullHostStep({ step, overview }: { step: WizardStepId; overview: AsyncState<HostOverview> }) {
-  const overviewError = useOverviewError(overview);
+function stepVisualState(index: number, activeIndex: number): StepVisualState {
+  if (index === activeIndex) return "active";
+  if (index < activeIndex) return "done";
+  return "pending";
+}
 
-  return (
-    <div className="space-y-5">
-      {overviewError && <MessageLine kind="error" message={overviewError} />}
-      {step === "access" && <AccessCard overview={overview} />}
-      {step === "mail" && <MailSettingsCard />}
-      {step === "storage" && (
-        <>
-          <StorageCard overview={overview} />
-          <OffsiteCard overview={overview} />
-        </>
-      )}
-      {step === "mode" && (
-        <>
-          <PlatformModeCard />
-          <DoctorCard />
-        </>
-      )}
-    </div>
-  );
+function safeNewAdminURL(adminHost: string, mode: string | undefined): string | null {
+  const host = adminHost.trim().toLowerCase();
+  const currentHost = typeof window !== "undefined" ? window.location.hostname.toLowerCase() : "";
+  if (!host || !DNS_HOST.test(host) || !currentHost || host === currentHost || mode === "local") {
+    return null;
+  }
+  return `https://${host}/setup`;
 }
 
 function BlockingBanner({
@@ -120,90 +115,119 @@ function BlockingBanner({
   );
 }
 
-export function SetupWizard() {
+function ReadyHeader({ blocked, onDashboard }: { blocked: boolean; onDashboard: () => void }) {
+  const { t } = useTranslation("auth");
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/25 bg-primary/5 px-4 py-3">
+      <div className="space-y-0.5">
+        <div className="flex items-center gap-2 text-sm font-medium text-foreground">
+          <CheckCircle2 className="h-4 w-4 text-primary" />
+          {t("setup_done_title")}
+        </div>
+        <p className="text-xs text-muted-foreground">{t("setup_wizard_subtitle")}</p>
+      </div>
+      <Button variant="outline" size="sm" disabled={blocked} onClick={onDashboard}>
+        {t("setup_goto_dashboard")}
+      </Button>
+    </div>
+  );
+}
+
+function NanoSetupWizard() {
   const { t } = useTranslation("auth");
   const navigate = useNavigate();
-  const nano = Boolean(useConfig()?.nano);
-  const steps = nano ? NANO_STEPS : FULL_STEPS;
+
+  return (
+    <div className="space-y-5">
+      <ReadyHeader blocked={false} onDashboard={() => navigate("/", { replace: true })} />
+      <MailSettingsCard />
+      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-4">
+        <Button variant="outline" onClick={() => navigate("/admin/platform", { replace: true })}>
+          <Settings2 className="mr-1.5 h-4 w-4" />
+          {t("setup_goto_settings")}
+        </Button>
+        <Button onClick={() => navigate("/", { replace: true })}>{t("setup_wizard_finish")}</Button>
+      </div>
+    </div>
+  );
+}
+
+function FullSetupWizard() {
+  const { t } = useTranslation("auth");
+  const navigate = useNavigate();
   const [index, setIndex] = useState(0);
-  const activeIndex = Math.min(index, steps.length - 1);
-  const activeStep = steps[activeIndex].id;
+  const activeStep = FULL_STEPS[index].id;
 
   const overview = useAsync(api.hostOverview, []);
+  const overviewError = useOverviewError(overview);
   const tasks = useAsync(api.nodeTasks, [], { coalesce: true });
-  const activeTask = nano ? undefined : tasks.data?.tasks.find((item) => item.state === JobStatus.Running);
-  const disconnected = !nano && tasks.error != null;
-  // Block step transitions while a host task runs or the control plane reconnects so frontend and backend stay in sync.
+  const activeTask = tasks.data?.tasks.find((item) => item.state === JobStatus.Running);
+  const disconnected = tasks.error != null;
+  // Lock step transitions while a host task runs or the control plane reconnects so frontend and backend stay in sync.
   const blocked = Boolean(activeTask) || disconnected;
 
   usePolling(
     () => {
-      if (nano) return;
       tasks.reload();
       if (disconnected || activeTask) overview.reload();
     },
     blocked ? 2000 : 15000,
   );
 
-  const adminHost = overview.data?.connection?.adminHost?.trim() ?? "";
-  const currentHost = typeof window !== "undefined" ? window.location.hostname : "";
-  const newAdminURL =
-    adminHost && currentHost && adminHost !== currentHost && overview.data?.connection?.mode !== "local"
-      ? `https://${adminHost}/setup`
-      : null;
-
-  const isFirst = activeIndex === 0;
-  const isLast = activeIndex === steps.length - 1;
+  const newAdminURL = safeNewAdminURL(
+    overview.data?.connection?.adminHost ?? "",
+    overview.data?.connection?.mode,
+  );
+  const isFirst = index === 0;
+  const isLast = index === FULL_STEPS.length - 1;
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/25 bg-primary/5 px-4 py-3">
-        <div className="space-y-0.5">
-          <div className="flex items-center gap-2 text-sm font-medium text-foreground">
-            <CheckCircle2 className="h-4 w-4 text-primary" />
-            {t("setup_done_title")}
-          </div>
-          <p className="text-xs text-muted-foreground">{t("setup_wizard_subtitle")}</p>
-        </div>
-        <Button variant="outline" size="sm" disabled={blocked} onClick={() => navigate("/", { replace: true })}>
-          {t("setup_goto_dashboard")}
-        </Button>
-      </div>
-
+      <ReadyHeader blocked={blocked} onDashboard={() => navigate("/", { replace: true })} />
       <BlockingBanner activeTask={activeTask} disconnected={disconnected} newAdminURL={newAdminURL} />
 
-      {steps.length > 1 && (
-        <nav aria-label={t("setup_wizard_steps")} className="grid gap-2 sm:grid-cols-4">
-          {steps.map(({ id, icon: Icon }, i) => {
-            const active = i === activeIndex;
-            const done = i < activeIndex;
-            return (
-              <button
-                key={id}
-                type="button"
-                disabled={blocked && !active}
-                aria-current={active ? "step" : undefined}
-                onClick={() => setIndex(i)}
-                className={cn(
-                  "flex items-center gap-2 rounded-lg border px-3 py-2 text-left text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50",
-                  active
-                    ? "border-primary bg-primary/10 text-foreground"
-                    : done
-                      ? "border-border bg-card text-foreground hover:bg-muted/60"
-                      : "border-border bg-card/60 text-muted-foreground hover:bg-muted/60",
-                )}
-              >
-                <Icon className={cn("h-3.5 w-3.5 shrink-0", active && "text-primary")} aria-hidden="true" />
-                <span className="truncate">
-                  {i + 1}. {t(`setup_wizard_${id}`)}
-                </span>
-              </button>
-            );
-          })}
-        </nav>
-      )}
+      <nav aria-label={t("setup_wizard_steps")} className="grid gap-2 sm:grid-cols-4">
+        {FULL_STEPS.map(({ id, icon: Icon }, i) => {
+          const visual = stepVisualState(i, index);
+          const active = visual === "active";
+          return (
+            <button
+              key={id}
+              type="button"
+              disabled={blocked && !active}
+              aria-current={active ? "step" : undefined}
+              onClick={() => setIndex(i)}
+              className={cn(
+                "flex items-center gap-2 rounded-lg border px-3 py-2 text-left text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+                STEP_BUTTON_STYLES[visual],
+              )}
+            >
+              <Icon className={cn("h-3.5 w-3.5 shrink-0", active && "text-primary")} aria-hidden="true" />
+              <span className="truncate">
+                {i + 1}. {t(`setup_wizard_${id}`)}
+              </span>
+            </button>
+          );
+        })}
+      </nav>
 
-      {nano ? <MailSettingsCard /> : <FullHostStep step={activeStep} overview={overview} />}
+      {overviewError && <MessageLine kind="error" message={overviewError} />}
+
+      {/* Keep step panels mounted with hidden so switching steps never discards unsaved inputs or open dialogs. */}
+      <div hidden={activeStep !== "access"} className="space-y-5">
+        <AccessCard overview={overview} />
+      </div>
+      <div hidden={activeStep !== "mail"} className="space-y-5">
+        <MailSettingsCard />
+      </div>
+      <div hidden={activeStep !== "storage"} className="space-y-5">
+        <StorageCard overview={overview} />
+        <OffsiteCard overview={overview} />
+      </div>
+      <div hidden={activeStep !== "mode"} className="space-y-5">
+        <PlatformModeCard />
+        <DoctorCard />
+      </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
         <div>
@@ -230,7 +254,7 @@ export function SetupWizard() {
               </Button>
             </>
           ) : (
-            <Button disabled={blocked} onClick={() => setIndex((i) => Math.min(steps.length - 1, i + 1))}>
+            <Button disabled={blocked} onClick={() => setIndex((i) => Math.min(FULL_STEPS.length - 1, i + 1))}>
               {t("setup_wizard_next")}
               <ArrowRight className="ml-1.5 h-4 w-4" />
             </Button>
@@ -239,4 +263,9 @@ export function SetupWizard() {
       </div>
     </div>
   );
+}
+
+export function SetupWizard() {
+  const nano = Boolean(useConfig()?.nano);
+  return nano ? <NanoSetupWizard /> : <FullSetupWizard />;
 }

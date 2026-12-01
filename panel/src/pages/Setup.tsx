@@ -13,6 +13,46 @@ import { useConfig } from "@/lib/hooks";
 import { EmailStep, EmailVerifyStep, PasskeyStep } from "./setup/SetupSteps";
 import { SetupWizard } from "./setup/SetupWizard";
 
+function OnboardingStep({
+  state,
+  preferPasskey,
+  onReload,
+  onPreferPasskey,
+}: {
+  state: SetupState;
+  preferPasskey: boolean;
+  onReload: () => Promise<void>;
+  onPreferPasskey: (next: boolean) => void;
+}) {
+  const { t } = useTranslation("auth");
+  if (!state.setup_required) {
+    return (
+      <div className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground">
+        <Loader2 className="h-4 w-4 animate-spin" />
+        {t("setup_entering")}
+      </div>
+    );
+  }
+  if (state.mail_available && !state.email_verified && !preferPasskey) {
+    return (
+      <EmailVerifyStep
+        initialEmail={state.email}
+        onVerified={onReload}
+        onUsePasskey={() => onPreferPasskey(true)}
+      />
+    );
+  }
+  if (!state.email) {
+    return <EmailStep initialEmail={state.email} onRecorded={onReload} />;
+  }
+  return (
+    <PasskeyStep
+      onEnrolled={onReload}
+      onUseEmail={state.mail_available ? () => onPreferPasskey(false) : undefined}
+    />
+  );
+}
+
 // Setup creates its own session, requires a passkey before SMTP exists, and retries only transient token failures.
 function retryable(e: unknown): boolean {
   const status = (e as Partial<ApiError> | undefined)?.status;
@@ -81,16 +121,20 @@ export function Setup() {
     setState(await api.setupStatus());
   }, []);
 
-  // Refresh identity once so RequireAuth sees the authenticated Owner session before handing off.
-  const finish = useCallback(async () => {
+  // Refresh identity once before handing off; non-owner sessions leave /setup immediately.
+  const finish = useCallback(async (role: string) => {
     if (finishing.current) return;
     finishing.current = true;
     await refresh();
+    if (role !== "owner") {
+      navigate("/", { replace: true });
+      return;
+    }
     setReady(true);
-  }, [refresh]);
+  }, [navigate, refresh]);
 
   useEffect(() => {
-    if (state && !state.setup_required) void finish();
+    if (state && !state.setup_required) void finish(state.role);
   }, [state, finish]);
 
   if (booting) {
@@ -148,7 +192,7 @@ export function Setup() {
   // booting/fatal cover every other branch; state is set here.
   if (!state) return null;
 
-  const configuring = !state.setup_required && ready;
+  const configuring = !state.setup_required && ready && state.role === "owner";
 
   return (
     <AuthLayout title={t("setup_title")} subtitle={t("setup_welcome", { name: state.username })} wide={configuring}>
@@ -158,18 +202,12 @@ export function Setup() {
         <Card>
           <CardContent className="space-y-4 pt-6">
             <p className="text-sm text-muted-foreground">{t("setup_game_optional")}</p>
-            {!state.setup_required ? (
-              <div className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                {t("setup_entering")}
-              </div>
-            ) : state.mail_available && !state.email_verified && !preferPasskey ? (
-              <EmailVerifyStep initialEmail={state.email} onVerified={reload} onUsePasskey={() => setPreferPasskey(true)} />
-            ) : !state.email ? (
-              <EmailStep initialEmail={state.email} onRecorded={reload} />
-            ) : (
-              <PasskeyStep onEnrolled={reload} onUseEmail={state.mail_available ? () => setPreferPasskey(false) : undefined} />
-            )}
+            <OnboardingStep
+              state={state}
+              preferPasskey={preferPasskey}
+              onReload={reload}
+              onPreferPasskey={setPreferPasskey}
+            />
           </CardContent>
         </Card>
       )}
