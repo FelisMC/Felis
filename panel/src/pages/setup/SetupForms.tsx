@@ -230,10 +230,10 @@ export function SetupAccessForm({ overview }: { overview: OverviewQuery }) {
 
       {host.error && <MessageLine kind="error" message={host.error} />}
       {triggeredId && host.task?.id === triggeredId && isJobSucceeded(host.task.state) && (
-        <MessageLine kind="success" message={t("admin:host_stage_done", { defaultValue: host.task.stage })} />
+        <MessageLine kind="success" message={t("admin:node_control_stage_complete")} />
       )}
       {triggeredId && host.task?.id === triggeredId && isJobFailed(host.task.state) && (
-        <MessageLine kind="error" message={host.task.error || t("admin:host_stage_failed")} />
+        <MessageLine kind="error" message={host.task.error || t("admin:node_control_state_failed")} />
       )}
 
       <ConfirmDialog
@@ -406,10 +406,10 @@ export function SetupStorageForm({ overview }: { overview: OverviewQuery }) {
 
       {host.error && <MessageLine kind="error" message={host.error} />}
       {triggeredId && host.task?.id === triggeredId && isJobSucceeded(host.task.state) && (
-        <MessageLine kind="success" message={t("admin:host_stage_done", { defaultValue: host.task.stage })} />
+        <MessageLine kind="success" message={t("admin:node_control_stage_complete")} />
       )}
       {triggeredId && host.task?.id === triggeredId && isJobFailed(host.task.state) && (
-        <MessageLine kind="error" message={host.task.error || t("admin:host_stage_failed")} />
+        <MessageLine kind="error" message={host.task.error || t("admin:node_control_state_failed")} />
       )}
 
       <ConfirmDialog
