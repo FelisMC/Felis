@@ -9,10 +9,12 @@ import { cn } from "@/lib/utils";
 export function AuthLayout({
   title,
   subtitle,
+  wide = false,
   children,
 }: {
   title: string;
   subtitle?: string;
+  wide?: boolean;
   children: ReactNode;
 }) {
   const { i18n } = useTranslation("common");
@@ -28,7 +30,8 @@ export function AuthLayout({
       <div className="relative flex flex-1 items-center justify-center">
         <div
           className={cn(
-            "w-full max-w-[400px] animate-fade-up space-y-6",
+            "w-full animate-fade-up space-y-6",
+            wide ? "max-w-3xl" : "max-w-[400px]",
             background && "rounded-xl border border-border/75 bg-background/90 p-6 shadow-xl backdrop-blur-md sm:p-7",
           )}
         >
