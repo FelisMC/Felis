@@ -11,7 +11,6 @@ import {
   Loader2,
   Mail,
   Settings2,
-  Stethoscope,
   WifiOff,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -20,22 +19,18 @@ import { Button } from "@/components/ui/button";
 import { BrandLogo } from "@/components/BrandLogo";
 import { PoweredBy } from "@/components/PoweredBy";
 import { ConfigBanner } from "@/components/RuntimeStatus";
-import { MailSettingsCard } from "@/components/MailSettingsCard";
-import { PlatformModeCard } from "@/components/PlatformModeCard";
-import { AccessCard, StorageCard, useOverviewError } from "@/pages/admin/platform/HostConfigCards";
-import { OffsiteCard } from "@/pages/admin/maintenance/OffsiteCard";
-import { DoctorCard } from "@/pages/admin/maintenance/DiagnosticsCards";
+import { useOverviewError } from "@/pages/admin/platform/HostConfigCards";
 import { MessageLine } from "@/components/MessageLine";
 import { api, type SetupState } from "@/lib/api";
 import { useBranding } from "@/lib/branding";
 import { JobStatus } from "@/lib/domain";
 import { useAsync, useConfig, usePolling } from "@/lib/hooks";
-import type { NodeControlTask } from "@/lib/types";
+import type { NodeControlTask, PlatformMode } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { SetupAuthCard } from "./SetupAuthCard";
+import { SetupAccessForm, SetupMailForm, SetupModeForm, SetupStorageForm } from "./SetupForms";
 
-type WizardStepId = "access" | "mail" | "storage" | "mode" | "doctor" | "auth";
-type StorageTab = "uploads" | "offsite";
+type WizardStepId = "access" | "storage" | "mode" | "mail" | "auth";
 
 interface WizardStepDef {
   id: WizardStepId;
@@ -47,10 +42,9 @@ const DNS_HOST = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
 
 const FULL_STEPS: WizardStepDef[] = [
   { id: "access", icon: Globe2, required: false },
-  { id: "mail", icon: Mail, required: false },
   { id: "storage", icon: HardDriveUpload, required: false },
   { id: "mode", icon: Settings2, required: false },
-  { id: "doctor", icon: Stethoscope, required: false },
+  { id: "mail", icon: Mail, required: false },
   { id: "auth", icon: Fingerprint, required: true },
 ];
 
@@ -73,39 +67,6 @@ function StepPanel({ active, children }: { active: boolean; children: ReactNode 
   return (
     <div hidden={!active} className={cn(!active && "hidden")}>
       {children}
-    </div>
-  );
-}
-
-function SubTabs<T extends string>({
-  value,
-  options,
-  onChange,
-}: {
-  value: T;
-  options: readonly { id: T; label: string }[];
-  onChange: (next: T) => void;
-}) {
-  return (
-    <div role="tablist" className="mb-4 inline-flex items-center gap-1 rounded-lg border border-border/80 bg-muted/30 p-1">
-      {options.map((opt) => {
-        const selected = opt.id === value;
-        return (
-          <button
-            key={opt.id}
-            type="button"
-            role="tab"
-            aria-selected={selected}
-            onClick={() => onChange(opt.id)}
-            className={cn(
-              "rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
-              selected ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            {opt.label}
-          </button>
-        );
-      })}
     </div>
   );
 }
@@ -167,11 +128,19 @@ function BlockingBanner({
   );
 }
 
+interface SidebarStatusBadges {
+  access?: string;
+  storage?: string;
+  mode?: string;
+  mail?: string;
+}
+
 function SetupSidebar({
   steps,
   activeIndex,
   state,
   blocked,
+  badges,
   showSettingsButton,
   onSelect,
   onFinish,
@@ -181,19 +150,23 @@ function SetupSidebar({
   activeIndex: number;
   state: SetupState;
   blocked: boolean;
+  badges: SidebarStatusBadges;
   showSettingsButton: boolean;
   onSelect: (index: number) => void;
   onFinish: () => void;
   onSettings: () => void;
 }) {
   const { t } = useTranslation("auth");
-  const optionalSteps = steps.map((step, i) => ({ step, i })).filter(({ step }) => !step.required);
+  const configSteps = steps.map((step, i) => ({ step, i })).filter(({ step }) => !step.required);
   const requiredSteps = steps.map((step, i) => ({ step, i })).filter(({ step }) => step.required);
 
   function renderNavItem(step: WizardStepDef, i: number) {
     const Icon = step.icon;
     const active = i === activeIndex;
     const authReady = step.required && !state.setup_required;
+    const tag = step.required
+      ? authReady ? t("setup_auth_ready") : t("setup_auth_pending")
+      : badges[step.id as keyof SidebarStatusBadges];
     return (
       <button
         key={step.id}
@@ -214,9 +187,9 @@ function SetupSidebar({
           )}
           <span className="truncate">{t(`setup_wizard_${step.id}`)}</span>
         </span>
-        {step.required && (
+        {tag && (
           <Badge variant={authReady ? "default" : "muted"} className="shrink-0 px-1.5 py-0 text-[10px] font-normal">
-            {authReady ? t("setup_auth_ready") : t("setup_auth_pending")}
+            {tag}
           </Badge>
         )}
       </button>
@@ -237,8 +210,8 @@ function SetupSidebar({
 
       <nav aria-label={t("setup_wizard_steps")} className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
         <div className="space-y-1">
-          <p className="px-2.5 pb-1 text-[11px] font-medium text-muted-foreground">{t("setup_nav_optional_group")}</p>
-          {optionalSteps.map(({ step, i }) => renderNavItem(step, i))}
+          <p className="px-2.5 pb-1 text-[11px] font-medium text-muted-foreground">{t("setup_nav_config_group")}</p>
+          {configSteps.map(({ step, i }) => renderNavItem(step, i))}
         </div>
         <div className="space-y-1">
           <p className="px-2.5 pb-1 text-[11px] font-medium text-muted-foreground">{t("setup_nav_required_group")}</p>
@@ -284,7 +257,7 @@ function StepNavFooter({
   const isFirst = index === 0;
   const isLast = index === total - 1;
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 pt-4">
+    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 pt-5">
       <div>
         {!isFirst && (
           <Button variant="outline" size="sm" disabled={blocked} onClick={onPrev}>
@@ -336,8 +309,8 @@ function SetupShell({
           </p>
         )}
         {banner}
-        <div className="mx-auto w-full max-w-4xl space-y-5 px-5 py-6 lg:px-10 lg:py-8">
-          <div className="space-y-1">
+        <div className="mx-auto w-full max-w-4xl space-y-6 px-5 py-6 lg:px-10 lg:py-8">
+          <div className="space-y-1 border-b border-border/70 pb-4">
             <h2 className="text-lg font-semibold tracking-tight text-foreground">
               {t(`setup_wizard_${activeStep}`)}
             </h2>
@@ -353,9 +326,14 @@ function SetupShell({
 }
 
 function NanoSetupWizard({ state, onStateUpdated }: { state: SetupState; onStateUpdated: () => Promise<void> }) {
+  const { t } = useTranslation("auth");
   const navigate = useNavigate();
   const [index, setIndex] = useState(0);
+  const [mailSkipped, setMailSkipped] = useState(false);
+  const [mailConfigured, setMailConfigured] = useState(state.mail_available);
   const activeStep = NANO_STEPS[index].id;
+
+  const mailBadge = mailConfigured ? t("setup_badge_configured") : mailSkipped ? t("setup_badge_skipped") : t("setup_badge_unconfigured");
 
   return (
     <SetupShell
@@ -366,6 +344,7 @@ function NanoSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
           activeIndex={index}
           state={state}
           blocked={false}
+          badges={{ mail: mailBadge }}
           showSettingsButton={false}
           onSelect={setIndex}
           onFinish={() => navigate("/", { replace: true })}
@@ -374,7 +353,7 @@ function NanoSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
       }
     >
       <StepPanel active={activeStep === "mail"}>
-        <MailSettingsCard />
+        <SetupMailForm skipped={mailSkipped} onSkipChange={setMailSkipped} onConfiguredChange={setMailConfigured} />
       </StepPanel>
       <StepPanel active={activeStep === "auth"}>
         <SetupAuthCard state={state} onUpdated={onStateUpdated} />
@@ -394,7 +373,9 @@ function FullSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
   const { t } = useTranslation(["auth", "admin"]);
   const navigate = useNavigate();
   const [index, setIndex] = useState(0);
-  const [storageTab, setStorageTab] = useState<StorageTab>("uploads");
+  const [mailSkipped, setMailSkipped] = useState(false);
+  const [mailConfigured, setMailConfigured] = useState(state.mail_available);
+  const [platformMode, setPlatformMode] = useState<PlatformMode>("team");
   const activeStep = FULL_STEPS[index].id;
 
   const overview = useAsync(api.hostOverview, []);
@@ -424,6 +405,19 @@ function FullSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
     overview.data?.connection?.mode,
   );
 
+  const accessMode = overview.data?.connection?.mode;
+  const storageMode = overview.data?.storage?.mode;
+  const badges: SidebarStatusBadges = {
+    access: accessMode ? t(`admin:access_mode_${accessMode}`) : undefined,
+    storage: storageMode === "s3" ? t("auth:setup_badge_s3") : storageMode ? t("auth:setup_badge_local") : undefined,
+    mode: platformMode === "community" ? t("auth:setup_badge_community") : t("auth:setup_badge_team"),
+    mail: mailConfigured
+      ? t("auth:setup_badge_configured")
+      : mailSkipped
+        ? t("auth:setup_badge_skipped")
+        : t("auth:setup_badge_unconfigured"),
+  };
+
   return (
     <SetupShell
       activeStep={activeStep}
@@ -434,6 +428,7 @@ function FullSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
           activeIndex={index}
           state={state}
           blocked={blocked}
+          badges={badges}
           showSettingsButton
           onSelect={setIndex}
           onFinish={() => navigate("/", { replace: true })}
@@ -444,36 +439,19 @@ function FullSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
       {overviewError && <MessageLine kind="error" message={overviewError} />}
 
       <StepPanel active={activeStep === "access"}>
-        <AccessCard overview={overview} />
-      </StepPanel>
-
-      <StepPanel active={activeStep === "mail"}>
-        <MailSettingsCard />
+        <SetupAccessForm overview={overview} />
       </StepPanel>
 
       <StepPanel active={activeStep === "storage"}>
-        <SubTabs
-          value={storageTab}
-          onChange={setStorageTab}
-          options={[
-            { id: "uploads", label: t("admin:storage_title") },
-            { id: "offsite", label: t("admin:offsite_title") },
-          ]}
-        />
-        <StepPanel active={storageTab === "uploads"}>
-          <StorageCard overview={overview} />
-        </StepPanel>
-        <StepPanel active={storageTab === "offsite"}>
-          <OffsiteCard overview={overview} />
-        </StepPanel>
+        <SetupStorageForm overview={overview} />
       </StepPanel>
 
       <StepPanel active={activeStep === "mode"}>
-        <PlatformModeCard />
+        <SetupModeForm onModeChanged={setPlatformMode} />
       </StepPanel>
 
-      <StepPanel active={activeStep === "doctor"}>
-        <DoctorCard />
+      <StepPanel active={activeStep === "mail"}>
+        <SetupMailForm skipped={mailSkipped} onSkipChange={setMailSkipped} onConfiguredChange={setMailConfigured} />
       </StepPanel>
 
       <StepPanel active={activeStep === "auth"}>

@@ -12,7 +12,6 @@ import {
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -102,7 +101,7 @@ function TOTPEnrollPane({ onEnrolled }: { onEnrolled: () => Promise<void> }) {
         </div>
       ) : (
         <form onSubmit={finish} className="space-y-4">
-          <div className="space-y-2 rounded-md bg-muted/60 p-3.5">
+          <div className="space-y-2 rounded-md bg-muted/50 p-3.5">
             <p className="text-xs font-medium text-foreground">{t("setup_totp_secret_label")}</p>
             <div className="flex flex-wrap items-center gap-2">
               <code className="min-w-0 flex-1 break-all rounded bg-background px-2.5 py-1.5 font-mono text-xs">
@@ -314,97 +313,86 @@ export function SetupAuthCard({
   const activeMethod: AuthMethodId = tabs.some((item) => item.id === selected) ? selected : "passkey";
 
   return (
-    <Card>
-      <CardHeader className="flex-row flex-wrap items-center justify-between gap-2">
-        <CardTitle className="flex items-center gap-2">
-          <Fingerprint className="h-4 w-4 text-primary" aria-hidden="true" />
-          {t("setup_auth_card_title")}
-        </CardTitle>
-        <Badge variant={state.setup_required ? "muted" : "default"}>
-          {state.setup_required ? t("setup_auth_pending") : t("setup_auth_ready")}
-        </Badge>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        {!state.setup_required && (
-          <MessageLine kind="success" message={t("setup_auth_ready_hint")} />
+    <div className="space-y-4">
+      {!state.setup_required && (
+        <MessageLine kind="success" message={t("setup_auth_ready_hint")} />
+      )}
+
+      <div role="tablist" className="flex flex-wrap gap-2 border-b border-border/70 pb-3">
+        {tabs.map((item) => {
+          const Icon = item.icon;
+          const isActive = activeMethod === item.id;
+          const activeStyle = item.danger
+            ? "border-destructive/50 bg-destructive/10 text-foreground"
+            : "border-primary/40 bg-primary/10 text-foreground";
+          return (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              onClick={() => setSelected(item.id)}
+              className={cn(
+                "inline-flex items-center gap-2 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors",
+                isActive ? activeStyle : "border-border/70 bg-transparent text-muted-foreground hover:bg-muted/50 hover:text-foreground",
+              )}
+            >
+              <Icon className={cn("h-3.5 w-3.5 shrink-0", item.danger ? "text-destructive" : "text-primary")} aria-hidden="true" />
+              <span>{item.title}</span>
+              <Badge variant={item.badgeVariant} className="px-1.5 py-0 text-[10px] font-normal">
+                {item.badgeText}
+              </Badge>
+            </button>
+          );
+        })}
+      </div>
+
+      <MethodPanel active={activeMethod === "passkey"}>
+        {state.has_passkey ? (
+          <p className="flex items-center gap-1.5 text-xs text-primary">
+            <CheckCircle2 className="h-3.5 w-3.5" />
+            {t("setup_passkey_bound_desc")}
+          </p>
+        ) : (
+          <PasskeyStep onEnrolled={onUpdated} compact />
         )}
+      </MethodPanel>
 
-        <div role="tablist" className="flex flex-wrap gap-2 border-b border-border/70 pb-3">
-          {tabs.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeMethod === item.id;
-            const activeStyle = item.danger
-              ? "border-destructive/50 bg-destructive/10 text-foreground"
-              : "border-primary/40 bg-primary/10 text-foreground";
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                onClick={() => setSelected(item.id)}
-                className={cn(
-                  "inline-flex items-center gap-2 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors",
-                  isActive ? activeStyle : "border-border/70 bg-transparent text-muted-foreground hover:bg-muted/50 hover:text-foreground",
-                )}
-              >
-                <Icon className={cn("h-3.5 w-3.5 shrink-0", item.danger ? "text-destructive" : "text-primary")} aria-hidden="true" />
-                <span>{item.title}</span>
-                <Badge variant={item.badgeVariant} className="px-1.5 py-0 text-[10px] font-normal">
-                  {item.badgeText}
-                </Badge>
-              </button>
-            );
-          })}
-        </div>
-
-        <MethodPanel active={activeMethod === "passkey"}>
-          {state.has_passkey ? (
+      {showTotp && (
+        <MethodPanel active={activeMethod === "totp"}>
+          {state.has_totp ? (
             <p className="flex items-center gap-1.5 text-xs text-primary">
               <CheckCircle2 className="h-3.5 w-3.5" />
-              {t("setup_passkey_bound_desc")}
+              {t("setup_totp_desc")}
             </p>
           ) : (
-            <PasskeyStep onEnrolled={onUpdated} compact />
+            <TOTPEnrollPane onEnrolled={onUpdated} />
           )}
         </MethodPanel>
+      )}
 
-        {showTotp && (
-          <MethodPanel active={activeMethod === "totp"}>
-            {state.has_totp ? (
-              <p className="flex items-center gap-1.5 text-xs text-primary">
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                {t("setup_totp_desc")}
-              </p>
-            ) : (
-              <TOTPEnrollPane onEnrolled={onUpdated} />
-            )}
-          </MethodPanel>
-        )}
+      {showEmail && (
+        <MethodPanel active={activeMethod === "email"}>
+          {state.email_verified ? (
+            <p className="flex items-center gap-1.5 text-xs text-primary">
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              {state.email}
+            </p>
+          ) : (
+            <EmailVerifyStep initialEmail={state.email} onVerified={onUpdated} compact />
+          )}
+        </MethodPanel>
+      )}
 
-        {showEmail && (
-          <MethodPanel active={activeMethod === "email"}>
-            {state.email_verified ? (
-              <p className="flex items-center gap-1.5 text-xs text-primary">
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                {state.email}
-              </p>
-            ) : (
-              <EmailVerifyStep initialEmail={state.email} onVerified={onUpdated} compact />
-            )}
-          </MethodPanel>
-        )}
-
-        {showPassword && (
-          <MethodPanel active={activeMethod === "password"}>
-            <EmergencyPasswordPane
-              enabled={Boolean(state.has_password)}
-              canDisable={hasOtherFactor}
-              onChanged={onUpdated}
-            />
-          </MethodPanel>
-        )}
-      </CardContent>
-    </Card>
+      {showPassword && (
+        <MethodPanel active={activeMethod === "password"}>
+          <EmergencyPasswordPane
+            enabled={Boolean(state.has_password)}
+            canDisable={hasOtherFactor}
+            onChanged={onUpdated}
+          />
+        </MethodPanel>
+      )}
+    </div>
   );
 }

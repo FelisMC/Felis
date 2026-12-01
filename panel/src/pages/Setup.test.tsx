@@ -17,6 +17,8 @@ const calls = vi.hoisted(() => ({
   ownerPasswordSet: vi.fn(),
   nodeTasks: vi.fn(),
   hostOverview: vi.fn(),
+  getFeatures: vi.fn(),
+  getMailSettings: vi.fn(),
   refresh: vi.fn(),
 }));
 vi.mock("@/lib/tier", () => ({
@@ -38,6 +40,8 @@ vi.mock("@/lib/api", async (importOriginal) => {
       ownerPasswordSet: calls.ownerPasswordSet,
       nodeTasks: calls.nodeTasks,
       hostOverview: calls.hostOverview,
+      getFeatures: calls.getFeatures,
+      getMailSettings: calls.getMailSettings,
     },
   };
 });
@@ -78,6 +82,26 @@ beforeEach(() => {
     storage: { mode: "local" },
     rootDomain: "example.test",
   });
+  calls.getFeatures.mockResolvedValue({
+    mode: "team",
+    useLobby: false,
+    lobbyAvailable: false,
+    customImages: false,
+    allowSubmissions: false,
+    requireAccountLink: false,
+    revision: "rev-1",
+  });
+  calls.getMailSettings.mockResolvedValue({
+    source: "none",
+    host: "",
+    port: 587,
+    from: "",
+    username: "",
+    password_set: false,
+    require_tls: true,
+    max_per_hour: 0,
+    revision: "",
+  });
 });
 
 describe("Setup", () => {
@@ -96,11 +120,11 @@ describe("Setup", () => {
     await userEvent.click(screen.getByRole("button", { name: t("auth:setup_retry") }));
 
     expect(await screen.findByText(t("auth:setup_welcome", { name: "owner" }))).toBeTruthy();
-    expect(screen.getByText(t("admin:access_title")).closest("[hidden]")).toBeNull();
+    expect(screen.getByText(t("auth:setup_access_mode_section")).closest("[hidden]")).toBeNull();
     expect(calls.setupRedeem.mock.calls).toEqual([["raw-token"], ["raw-token"]]);
   });
 
-  it("walks through optional config steps first and finishes with TOTP without SMTP", async () => {
+  it("walks through dedicated setup forms and finishes with TOTP without SMTP", async () => {
     calls.setupRedeem.mockResolvedValue(fresh);
     calls.totpEnrollBegin.mockResolvedValue({
       secret: "JBSWY3DPEHPK3PXP",
@@ -113,22 +137,18 @@ describe("Setup", () => {
     renderSetup();
 
     expect(await screen.findByText(t("auth:setup_wizard_header_pending"))).toBeTruthy();
-    expect(screen.getByText(t("admin:access_title")).closest("[hidden]")).toBeNull();
+    expect(screen.getByText(t("auth:setup_access_mode_section")).closest("[hidden]")).toBeNull();
 
     await userEvent.click(screen.getByRole("button", { name: t("auth:setup_wizard_next") }));
-    expect(screen.getByText(t("admin:mail_title")).closest("[hidden]")).toBeNull();
+    expect(screen.getByText(t("auth:setup_storage_policy_note")).closest("[hidden]")).toBeNull();
 
     await userEvent.click(screen.getByRole("button", { name: t("auth:setup_wizard_next") }));
-    expect(screen.getByRole("heading", { name: t("admin:storage_title") }).closest("[hidden]")).toBeNull();
+    expect(screen.getByText(t("auth:setup_mode_components_section")).closest("[hidden]")).toBeNull();
 
     await userEvent.click(screen.getByRole("button", { name: t("auth:setup_wizard_next") }));
-    expect(screen.getByRole("heading", { name: t("admin:features_title") }).closest("[hidden]")).toBeNull();
+    expect(screen.getByText(t("auth:setup_mail_enable_label")).closest("[hidden]")).toBeNull();
 
     await userEvent.click(screen.getByRole("button", { name: t("auth:setup_wizard_next") }));
-    expect(screen.getByRole("heading", { name: t("admin:doctor_title"), level: 3 }).closest("[hidden]")).toBeNull();
-
-    await userEvent.click(screen.getByRole("button", { name: t("auth:setup_wizard_next") }));
-    expect(screen.getByText(t("auth:setup_auth_card_title")).closest("[hidden]")).toBeNull();
     expect((screen.getByRole("button", { name: t("auth:setup_wizard_finish") }) as HTMLButtonElement).disabled).toBe(true);
 
     await userEvent.click(screen.getByRole("tab", { name: new RegExp(t("auth:setup_totp_title")) }));
