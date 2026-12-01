@@ -122,7 +122,9 @@ describe("Setup", () => {
     expect(screen.getByRole("heading", { name: t("admin:storage_title") }).closest("[hidden]")).toBeNull();
 
     await userEvent.click(screen.getByRole("button", { name: t("auth:setup_wizard_next") }));
-    await userEvent.click(screen.getByRole("tab", { name: t("admin:doctor_title") }));
+    expect(screen.getByRole("heading", { name: t("admin:features_title") }).closest("[hidden]")).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: t("auth:setup_wizard_next") }));
     expect(screen.getByRole("heading", { name: t("admin:doctor_title") }).closest("[hidden]")).toBeNull();
 
     await userEvent.click(screen.getByRole("button", { name: t("auth:setup_wizard_next") }));

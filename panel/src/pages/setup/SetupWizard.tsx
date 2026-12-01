@@ -31,10 +31,9 @@ import type { NodeControlTask } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { SetupAuthCard } from "./SetupAuthCard";
 
-type WizardStepId = "access" | "mail" | "storage" | "mode" | "auth";
+type WizardStepId = "access" | "mail" | "storage" | "mode" | "doctor" | "auth";
 type StepVisualState = "active" | "done" | "pending";
 type StorageTab = "uploads" | "offsite";
-type ModeTab = "mode" | "doctor";
 
 interface WizardStepDef {
   id: WizardStepId;
@@ -48,7 +47,8 @@ const FULL_STEPS: WizardStepDef[] = [
   { id: "access", icon: Globe2, required: false },
   { id: "mail", icon: Mail, required: false },
   { id: "storage", icon: HardDriveUpload, required: false },
-  { id: "mode", icon: Stethoscope, required: false },
+  { id: "mode", icon: Settings2, required: false },
+  { id: "doctor", icon: Stethoscope, required: false },
   { id: "auth", icon: Fingerprint, required: true },
 ];
 
@@ -337,7 +337,6 @@ function FullSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
   const navigate = useNavigate();
   const [index, setIndex] = useState(0);
   const [storageTab, setStorageTab] = useState<StorageTab>("uploads");
-  const [modeTab, setModeTab] = useState<ModeTab>("mode");
   const activeStep = FULL_STEPS[index].id;
 
   const overview = useAsync(api.hostOverview, []);
@@ -419,20 +418,11 @@ function FullSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
         </StepPanel>
 
         <StepPanel active={activeStep === "mode"}>
-          <SubTabs
-            value={modeTab}
-            onChange={setModeTab}
-            options={[
-              { id: "mode", label: t("admin:features_title") },
-              { id: "doctor", label: t("admin:doctor_title") },
-            ]}
-          />
-          <StepPanel active={modeTab === "mode"}>
-            <PlatformModeCard />
-          </StepPanel>
-          <StepPanel active={modeTab === "doctor"}>
-            <DoctorCard />
-          </StepPanel>
+          <PlatformModeCard />
+        </StepPanel>
+
+        <StepPanel active={activeStep === "doctor"}>
+          <DoctorCard />
         </StepPanel>
 
         <StepPanel active={activeStep === "auth"}>
