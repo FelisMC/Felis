@@ -12,6 +12,8 @@ const calls = vi.hoisted(() => ({
   emailStart: vi.fn(),
   emailVerify: vi.fn(),
   passkeyRegisterBegin: vi.fn(),
+  nodeTasks: vi.fn(),
+  hostOverview: vi.fn(),
   refresh: vi.fn(),
 }));
 vi.mock("@/lib/tier", () => ({
@@ -28,6 +30,8 @@ vi.mock("@/lib/api", async (importOriginal) => {
       emailStart: calls.emailStart,
       emailVerify: calls.emailVerify,
       passkeyRegisterBegin: calls.passkeyRegisterBegin,
+      nodeTasks: calls.nodeTasks,
+      hostOverview: calls.hostOverview,
     },
   };
 });
@@ -57,6 +61,15 @@ beforeEach(() => {
   for (const fn of Object.values(calls)) fn.mockReset();
   // No session survives a failed redeem.
   calls.setupStatus.mockRejectedValue({ status: 401, code: "unauthenticated", message: "" });
+  calls.nodeTasks.mockResolvedValue({ available: true, tasks: [] });
+  calls.hostOverview.mockResolvedValue({
+    version: "v0.4.0",
+    settings: { dbBackupTime: "03:30", dbBackupKeep: 14, velocityXmx: "1G" },
+    offsite: { configured: false, keyKept: false },
+    connection: { mode: "local", panelHost: "console.example.test", adminHost: "op.console.example.test" },
+    storage: { mode: "local" },
+    rootDomain: "example.test",
+  });
 });
 
 describe("Setup", () => {
@@ -141,5 +154,34 @@ describe("Setup", () => {
     expect(await screen.findByText(t("auth:setup_invalid_subtitle"))).toBeTruthy();
     expect(await screen.findByText(t("errors:setup_token_invalid"))).toBeTruthy();
     expect(screen.queryByRole("button", { name: t("auth:setup_retry") })).toBeNull();
+  });
+
+  it("blocks wizard navigation while a host task is running", async () => {
+    calls.setupRedeem.mockResolvedValue({ ...fresh, email: "owner@example.net", email_verified: true, setup_required: false });
+    calls.nodeTasks.mockResolvedValue({
+      available: true,
+      tasks: [{
+        id: "t1",
+        request: { action: "connection-configure", confirmMaintenance: true },
+        actor: "owner",
+        state: "running",
+        stage: "deploy_tunnel",
+        startedAt: "2026-12-01T00:00:00Z",
+      }],
+    });
+    renderSetup();
+
+    expect(await screen.findByText(t("auth:setup_done_title"))).toBeTruthy();
+    expect((screen.getByRole("button", { name: t("auth:setup_wizard_next") }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: t("auth:setup_goto_dashboard") }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("blocks wizard navigation and shows reconnect notice when backend disconnects", async () => {
+    calls.setupRedeem.mockResolvedValue({ ...fresh, email: "owner@example.net", email_verified: true, setup_required: false });
+    calls.nodeTasks.mockRejectedValue({ status: 503, code: "service_unavailable", message: "" });
+    renderSetup();
+
+    expect(await screen.findByText(t("auth:setup_wizard_disconnected_title"))).toBeTruthy();
+    expect((screen.getByRole("button", { name: t("auth:setup_wizard_next") }) as HTMLButtonElement).disabled).toBe(true);
   });
 });
