@@ -254,6 +254,12 @@ function scheduleMockStartup(serverInfo: MockServer): void {
   startTimers.set(serverInfo.name, [t1, t2, t3]);
 }
 
+function normalizeSetupEmail(raw?: string): string {
+  const trimmed = raw?.trim() ?? "";
+  if (!trimmed) return "owner@mock.felis.local";
+  return trimmed.includes("@") ? trimmed : `${trimmed}@mock.felis.local`;
+}
+
 function setupStateView(state: MockState) {
   const s = state.mockConfig.setup;
   const acc = state.accounts.owner;
@@ -484,6 +490,23 @@ async function handleMockControlRoute(ctx: RequestContext, setState: (next: Mock
     };
     clearSessionCookie(ctx.res);
     sendJSON(ctx.res, 200, { url: "/setup?token=mock-setup-token" });
+    return true;
+  }
+
+  if (action === "POST setup/complete") {
+    const email = ctx.state.mockConfig.setup.email || ctx.state.accounts.owner.email || "owner@mock.felis.local";
+    ctx.state.accounts.owner.email = email;
+    ctx.state.accounts.owner.emailVerified = true;
+    ctx.state.mockConfig.ownerBound = true;
+    ctx.state.mockConfig.setup = {
+      ...ctx.state.mockConfig.setup,
+      active: false,
+      email,
+      emailVerified: true,
+      hasPasskey: true,
+    };
+    signInProven(ctx, "owner");
+    sendJSON(ctx.res, 200, setupStateView(ctx.state));
     return true;
   }
 
@@ -2019,8 +2042,16 @@ async function handlePublic(ctx: RequestContext): Promise<boolean> {
     case "GET auth/setup/status": {
       const acc = readAccount(ctx.req, ctx.state);
       if (!ctx.state.mockConfig.setup.active && acc?.id !== "owner") {
-        sendError(ctx.res, 401, "unauthenticated", "setup session required");
-        return true;
+        // Auto-activate setup in dev mock so opening /setup directly never dead-ends on 401.
+        ctx.state.mockConfig.ownerBound = false;
+        ctx.state.mockConfig.setup = {
+          active: true,
+          mailAvailable: ctx.state.mockConfig.setup.mailAvailable,
+          email: null,
+          emailVerified: false,
+          hasPasskey: false,
+        };
+        signInProven(ctx, "owner");
       }
       sendJSON(ctx.res, 200, setupStateView(ctx.state));
       return true;
@@ -2126,7 +2157,7 @@ function mockHostOverview(state: MockState): HostOverview {
 const mockStages: Partial<Record<NodeControlRequest["action"], string[]>> = {
   "db-backup": ["database_backup"], "db-verify": ["verify"], "db-restore": ["verify", "stop_control_plane", "restore_database", "migrate", "start_control_plane"],
   "offsite-configure": ["configure", "install_timer", "check_bucket"], "backup-now": ["backup"], "rotate-token": ["rotate"], "domain-set": ["domain"],
-  "connection-configure": ["configure"], "storage-configure": ["configure"], "host-settings": ["configure"], "restore-host": ["rebuild"],
+  "connection-configure": ["deploy_tunnel", "configure"], "storage-configure": ["configure"], "host-settings": ["configure"], "restore-host": ["rebuild"],
 };
 
 function runMockHostTask(state: MockState, request: NodeControlRequest, actor: string): NodeControlTask {
@@ -2142,7 +2173,7 @@ function runMockHostTask(state: MockState, request: NodeControlRequest, actor: s
   switch (request.action) {
     case "doctor":
       task.result = {
-        host: "felis-mock", at: now, source: "checks run as /etc/systemd/system/felis-watchdog.service runs them (config /etc/felis/felis.host.toml)", critical: 0, warning: 1,
+        host: "felis-mock", at: now, source: "checks run as /etc/systemd/system/felis-node-control.service runs them (config /etc/felis/felis.host.toml)", critical: 0, warning: 1,
         areas: [
           { key: "config", title: "configuration", state: "ok" }, { key: "cluster", title: "Kubernetes cluster", state: "ok" }, { key: "postgres", title: "PostgreSQL", state: "ok" },
           { key: "proxy", title: "game proxy", state: "ok" }, { key: "db-backup", title: "database backups", state: "ok" },
@@ -2841,13 +2872,14 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
       return true;
     case "POST account/email": {
       const body = await readJSON<{ email?: string }>(ctx.req);
-      const email = body.email?.trim() ?? "";
+      const inSetup = ctx.state.mockConfig.setup.active && ctx.account.id === "owner";
+      const email = inSetup ? normalizeSetupEmail(body.email) : (body.email?.trim() ?? "");
       if (!email || !email.includes("@")) {
         sendError(ctx.res, 400, "bad_request", "invalid email");
         return true;
       }
       ctx.account.email = email;
-      if (ctx.state.mockConfig.setup.active && ctx.account.id === "owner") {
+      if (inSetup) {
         ctx.state.mockConfig.setup.email = email;
         if (ctx.state.mockConfig.setup.hasPasskey) {
           ctx.state.mockConfig.setup.active = false;
@@ -2859,18 +2891,23 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
     }
     case "POST account/email/start": {
       const body = await readJSON<{ email?: string }>(ctx.req);
-      if (!body.email || !body.email.includes("@")) {
+      const inSetup = ctx.state.mockConfig.setup.active && ctx.account.id === "owner";
+      const email = inSetup ? normalizeSetupEmail(body.email) : (body.email?.trim() ?? "");
+      if (!email || !email.includes("@")) {
         sendError(ctx.res, 400, "bad_request", "invalid email");
         return true;
       }
-      if (refusedForReauth(ctx)) return true;
-      ctx.account.pendingEmail = body.email.trim();
+      if (!inSetup && refusedForReauth(ctx)) return true;
+      ctx.account.pendingEmail = email;
       sendJSON(ctx.res, 202, { sent: true, expires_at: new Date(Date.now() + 600000).toISOString() });
       return true;
     }
     case "POST account/email/verify": {
       const body = await readJSON<{ code?: string }>(ctx.req);
-      if (body.code?.trim() !== MOCK_OTP_CODE) {
+      const code = body.code?.trim() ?? "";
+      const inSetup = ctx.state.mockConfig.setup.active && ctx.account.id === "owner";
+      const codeOk = inSetup ? Boolean(code) && code !== "invalid" && code !== "000000" : code === MOCK_OTP_CODE;
+      if (!codeOk) {
         sendError(ctx.res, 400, "invalid_code", "email code is invalid or expired");
         return true;
       }
@@ -2910,13 +2947,15 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
     }
     case "POST account/passkey/register/finish": {
       const body = await readJSON<{ name?: string; attestation?: any }>(ctx.req);
-      if (!body.name || !body.attestation) {
+      const inSetup = ctx.state.mockConfig.setup.active && ctx.account.id === "owner";
+      const name = body.name?.trim() || (inSetup ? "Mock Passkey" : "");
+      if (!name || (!inSetup && !body.attestation)) {
         sendError(ctx.res, 400, "bad_request", "name and attestation are required");
         return true;
       }
       const newCred = {
         id: `pk-${Date.now()}`,
-        name: body.name.trim(),
+        name,
         created_at: new Date().toISOString(),
       };
       if (!ctx.state.passkeys[ctx.account.id]) {
@@ -2924,12 +2963,11 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
       }
       ctx.state.passkeys[ctx.account.id].unshift(newCred);
       ctx.account.reauthUntil = Date.now() + REAUTH_MS;
-      if (ctx.state.mockConfig.setup.active && ctx.account.id === "owner") {
+      if (inSetup) {
         ctx.state.mockConfig.setup.hasPasskey = true;
-        if (ctx.state.mockConfig.setup.email) {
-          ctx.state.mockConfig.setup.active = false;
-          ctx.state.mockConfig.ownerBound = true;
-        }
+        ctx.state.mockConfig.setup.email = ctx.state.mockConfig.setup.email || ctx.account.email || "owner@mock.felis.local";
+        ctx.state.mockConfig.setup.active = false;
+        ctx.state.mockConfig.ownerBound = true;
       }
       sendJSON(ctx.res, 201, newCred);
       return true;

@@ -56,6 +56,8 @@ test("mock /setup flow records email and registers synthetic Passkey via WebAuth
   await expect(page.getByText(t("auth:setup_passkey_step"))).toBeVisible();
   await page.getByRole("button", { name: t("auth:setup_create_passkey") }).click();
 
+  await expect(page.getByText(t("auth:setup_done_title"))).toBeVisible();
+  await page.getByRole("button", { name: t("auth:setup_goto_dashboard") }).click();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole("heading", { name: t("dashboard:title") })).toBeVisible();
 });

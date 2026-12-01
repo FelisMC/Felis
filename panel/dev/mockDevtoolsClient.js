@@ -117,6 +117,40 @@ function routeServerName() {
   return m ? m[1] : null;
 }
 
+const SETUP_AUTOFILL_DEFAULTS = {
+  "setup-email": "owner@mock.felis.local",
+  "setup-verify-email": "owner@mock.felis.local",
+  "setup-verify-code": "123456",
+  "access-tunnel-token": "eyJhIjoibW9jay1hY2NvdW50IiwidCI6Im1vY2stdHVubmVsLWlkIiwicyI6Im1vY2stc2VjcmV0In0=",
+};
+
+function installSetupAutofill() {
+  const filled = new WeakSet();
+  const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+  if (!valueSetter) return;
+
+  const sweep = () => {
+    for (const [id, fallback] of Object.entries(SETUP_AUTOFILL_DEFAULTS)) {
+      const input = document.getElementById(id);
+      if (!(input instanceof HTMLInputElement) || filled.has(input)) continue;
+      filled.add(input);
+      if (input.value) continue;
+      valueSetter.call(input, fallback);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  };
+
+  // Pre-fill required setup inputs once on mount so dev mock forms pass in one click without fighting manual edits.
+  const observer = new MutationObserver(sweep);
+  const start = () => {
+    if (!document.body) return;
+    observer.observe(document.body, { childList: true, subtree: true });
+    sweep();
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
+  else start();
+}
+
 const STYLES = `
 :host {
   all: initial;
@@ -284,6 +318,7 @@ input[type="checkbox"] { accent-color: var(--mock-primary); }
 
 function initMockDevtools() {
   installWebAuthnShim();
+  installSetupAutofill();
 
   const host = document.createElement("div");
   host.id = "felis-mock-devtools-host";
@@ -346,6 +381,22 @@ function initMockDevtools() {
     } else {
       location.reload();
     }
+  };
+
+  const startSetup = async (mailAvailable) => {
+    const res = await fetch("/api/v1/__mock/setup/prepare", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mailAvailable }),
+    });
+    const data = await res.json();
+    location.assign(data.url);
+  };
+
+  const completeSetup = async () => {
+    await postMock("setup/complete");
+    if (location.pathname === "/setup") location.reload();
+    else location.assign("/admin/settings");
   };
 
   const setOpen = (next) => {
@@ -435,14 +486,9 @@ function initMockDevtools() {
           el("button", { type: "button", onClick: () => void postMock("op-approve") }, `立即批准待审 OP（${state.pendingOpLogins}）`),
         ),
         el("div", { class: "row", style: "margin-top:6px" },
-          el("button", {
-            type: "button",
-            onClick: async () => {
-              const res = await fetch("/api/v1/__mock/setup/prepare", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mailAvailable: true }) });
-              const data = await res.json();
-              location.assign(data.url);
-            },
-          }, "进入 /setup 首装向导"),
+          el("button", { type: "button", onClick: () => void startSetup(true) }, "进入 /setup（邮件）"),
+          el("button", { type: "button", onClick: () => void startSetup(false) }, "进入 /setup（无邮件）"),
+          el("button", { type: "button", class: "primary", onClick: () => void completeSetup() }, "一键完成 Setup"),
         ),
       ),
     );
@@ -653,6 +699,7 @@ function initMockDevtools() {
     const cfg = state.mockConfig;
     const isDegraded = cfg.latencyMs > 0 || cfg.statusOutage || cfg.failNextRequest || !cfg.ownerBound;
     const onLogin = location.pathname === "/login";
+    const onSetup = location.pathname === "/setup";
 
     if (onLogin && !state.currentAccount) {
       root.append(
@@ -662,6 +709,16 @@ function initMockDevtools() {
           el("button", { type: "button", onClick: () => void quickSignIn("admin") }, "Admin"),
           el("button", { type: "button", onClick: () => void quickSignIn("linked") }, "Linked"),
           el("button", { type: "button", onClick: () => void quickSignIn("user") }, "User"),
+          el("button", { type: "button", onClick: () => setOpen(!open) }, open ? "收起工具" : "Mock 工具箱"),
+        ),
+      );
+    } else if (onSetup) {
+      root.append(
+        el("aside", { class: "bar", "aria-label": "Mock Setup 快捷栏" },
+          el("span", { class: "bar-title" }, "Mock Setup"),
+          el("button", { type: "button", class: "primary", onClick: () => void completeSetup() }, "一键完成 Setup"),
+          el("button", { type: "button", onClick: () => void startSetup(true) }, "邮件模式"),
+          el("button", { type: "button", onClick: () => void startSetup(false) }, "无邮件/Passkey"),
           el("button", { type: "button", onClick: () => setOpen(!open) }, open ? "收起工具" : "Mock 工具箱"),
         ),
       );
@@ -700,7 +757,7 @@ function initMockDevtools() {
           el("div", { class: "body" }, panelBody),
         ),
       );
-    } else if (!onLogin || state.currentAccount) {
+    } else if (!onSetup && (!onLogin || state.currentAccount)) {
       root.append(
         el("button", {
           type: "button",
