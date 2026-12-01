@@ -6497,6 +6497,7 @@ paths:
 
   /api/v1/settings/node-control:
     get:
+      x-felis-setup-allowed: true
       operationId: nodeTasks
       summary: Read host node-service availability and persistent task history (Owner).
       tags: [account]
@@ -6521,6 +6522,7 @@ paths:
         '503': { description: Host node execution service is unavailable. }
   /api/v1/settings/node-control/tasks:
     post:
+      x-felis-setup-allowed: true
       operationId: startNodeTask
       summary: Execute fixed host node operation (Owner, fresh reauthentication).
       description: Tasks are serialized, audited and persisted on the controller. The host verifies stopped workloads and SSH trust before enrollment or admission. Bootstrap credentials never cross the external API. Server starts fail closed during node operations and when the configured host service cannot report its state.
@@ -6546,6 +6548,7 @@ paths:
         '503': { description: Host node execution service is unavailable. }
   /api/v1/settings/node-control/tasks/{id}:
     get:
+      x-felis-setup-allowed: true
       operationId: nodeTask
       summary: Read task stage, terminal error and bounded execution log (Owner).
       tags: [account]
@@ -6568,6 +6571,7 @@ paths:
         '503': { description: Host node execution service is unavailable. }
   /api/v1/settings/node-control/tasks/{id}/retry:
     post:
+      x-felis-setup-allowed: true
       operationId: retryNodeTask
       summary: Create a new attempt from a failed task (Owner, fresh reauthentication).
       tags: [account]
@@ -6591,6 +6595,7 @@ paths:
 
   /api/v1/settings/node-control/tasks/{id}/artifact:
     get:
+      x-felis-setup-allowed: true
       operationId: nodeTaskArtifact
       summary: Download the file a finished host task produced, such as a support bundle (Owner, fresh reauthentication).
       tags: [account]
@@ -6611,6 +6616,7 @@ paths:
         '503': { description: Host node execution service is unavailable. }
   /api/v1/platform/host:
     get:
+      x-felis-setup-allowed: true
       operationId: hostOverview
       summary: Read the platform at a glance as the controller host reports it (Owner).
       tags: [account]
@@ -6680,6 +6686,7 @@ paths:
         '503': { description: Host node execution service is unavailable. }
   /api/v1/platform/offsite/key:
     post:
+      x-felis-setup-allowed: true
       operationId: revealOffsiteKey
       summary: Read the key that seals the off-site copies, to keep it somewhere other than this host (Owner, fresh reauthentication).
       tags: [account]
@@ -6807,6 +6814,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
     put:
+      x-felis-setup-allowed: true
       tags: [account]
       operationId: setPlatformFeatures
       summary: Update platform operating mode and optional components (Owner, fresh reauthentication).
@@ -7437,6 +7445,7 @@ paths:
 
   /api/v1/settings/smtp:
     get:
+      x-felis-setup-allowed: true
       tags: [account]
       operationId: getMailSettings
       summary: Read the mail relay (Owner).
@@ -7457,6 +7466,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
     put:
+      x-felis-setup-allowed: true
       tags: [account]
       operationId: setMailSettings
       summary: Save the mail relay (Owner, fresh reauthentication).
@@ -7487,6 +7497,7 @@ paths:
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
     delete:
+      x-felis-setup-allowed: true
       tags: [account]
       operationId: clearMailSettings
       summary: Hand the mail relay back to felis.toml (Owner, fresh reauthentication).
@@ -7506,6 +7517,7 @@ paths:
 
   /api/v1/settings/smtp/test:
     post:
+      x-felis-setup-allowed: true
       tags: [account]
       operationId: testMailSettings
       summary: Send a test message through an unsaved relay (Owner, fresh reauthentication).

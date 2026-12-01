@@ -7,6 +7,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -133,12 +135,51 @@ func runHeadlessSetup(ctx context.Context, repo ownerStore, panelURL, osUser str
 		return err
 	}
 	fmt.Fprintf(stdout, "\nfelis setup: Owner account %q ready for Web onboarding.\n", out.ownerUsername)
-	fmt.Fprintf(stdout, "Open this one-time URL within %s to complete Owner sign-in and configure Felis on the Web:\n\n    %s\n\n", setupTokenTTL, out.setupTokenURL)
+	fmt.Fprintf(stdout, "Open this one-time URL within %s to configure Felis and set up Owner sign-in on the Web:\n\n    %s\n\n", setupTokenTTL, out.setupTokenURL)
+	if ipURL := directIPSetupURL(out.setupTokenURL); ipURL != "" {
+		fmt.Fprintf(stdout, "If DNS for that hostname is unavailable, open by IP directly:\n\n    %s\n\n", ipURL)
+	}
 	fmt.Fprintln(stdout, "The local HTTPS certificate is self-signed; accept the browser warning on first visit.")
 	if out.auditErr != nil {
 		fmt.Fprintf(stdout, "WARNING: the accountability audit row was NOT written: %v\n", out.auditErr)
 	}
 	return nil
+}
+
+// directIPSetupURL builds an IP-based setup URL when the link uses a non-IP hostname on direct NodePort access.
+func directIPSetupURL(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	host := u.Hostname()
+	port := u.Port()
+	if port == "" || net.ParseIP(host) != nil {
+		return ""
+	}
+	ip := firstNonLoopbackIPv4()
+	if ip == "" {
+		return ""
+	}
+	u.Host = net.JoinHostPort(ip, port)
+	return u.String()
+}
+
+func firstNonLoopbackIPv4() string {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return ""
+	}
+	for _, a := range addrs {
+		ipNet, ok := a.(*net.IPNet)
+		if !ok || ipNet.IP == nil || ipNet.IP.IsLoopback() {
+			continue
+		}
+		if v4 := ipNet.IP.To4(); v4 != nil {
+			return v4.String()
+		}
+	}
+	return ""
 }
 
 // reportSetupResult preserves the browser handoff after the TUI closes.

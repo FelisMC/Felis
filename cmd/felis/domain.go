@@ -786,7 +786,7 @@ func (h domainHost) printPlan(ctx context.Context, p domainPlan, action certActi
 		}
 	}
 	if _, err := os.Stat(h.paths.tunnelConfig); err == nil {
-		fmt.Fprintln(h.out, "  - The Cloudflare tunnel and Access application still route the old names: re-run the Cloudflare step of sudo felis setup afterwards.")
+		fmt.Fprintln(h.out, "  - Update Cloudflare Tunnel routes in the Cloudflare dashboard or Web panel (Platform settings → Access & security) if the tunnel still points at the old names.")
 	}
 }
 
@@ -1325,7 +1325,7 @@ func (h domainHost) checkTunnel(want domainNames, add func(status, surface, form
 	}
 	for _, host := range []string{want.panel, want.admin} {
 		if !containsString(routed, host) {
-			add("FAIL", "Cloudflare tunnel", "routes %s, not %s: re-run the Cloudflare step of sudo felis setup", strings.Join(routed, ", "), host)
+			add("FAIL", "Cloudflare tunnel", "routes %s, not %s: update the tunnel route in the Web panel (Platform settings → Access & security)", strings.Join(routed, ", "), host)
 			return
 		}
 	}

@@ -587,7 +587,7 @@ apply_setup_credential_secrets() {
         --dry-run=client -o yaml | kube apply -f -
     done
   elif persisted_smtp_block | grep -E '^[[:space:]]*username[[:space:]]*=[[:space:]]*"[^"]' >/dev/null; then
-    warn "[smtp] signs in with a username, but its password is in neither ${SMTP_PASSWORD_FILE} nor the cluster: sign-in codes and alerts go out without AUTH until it is entered again (sudo felis setup, then e to configure email)"
+    warn "[smtp] signs in with a username, but its password is in neither ${SMTP_PASSWORD_FILE} nor the cluster: sign-in codes and alerts go out without AUTH until it is entered again in the Web panel (Platform settings -> Mail delivery)"
   fi
   if [ -f "$UPLOADS_S3_ACCESS_KEY_FILE" ] && [ -f "$UPLOADS_S3_SECRET_KEY_FILE" ]; then
     kube -n "$CONTROL_NS" create secret generic felis-uploads-s3 \
@@ -595,7 +595,7 @@ apply_setup_credential_secrets() {
       --from-file=secret_access_key="$UPLOADS_S3_SECRET_KEY_FILE" \
       --dry-run=client -o yaml | kube apply -f -
   elif persisted_registry_block | grep -E '^[[:space:]]*user_uploads_context[[:space:]]*=[[:space:]]*"[sS]3://' >/dev/null; then
-    warn "uploads go to an S3 bucket, but its keys are in neither ${UPLOADS_S3_ACCESS_KEY_FILE} / ${UPLOADS_S3_SECRET_KEY_FILE} nor the cluster: felis-api refuses modpack uploads until they are entered again (sudo felis setup, then s to change storage)"
+    warn "uploads go to an S3 bucket, but its keys are in neither ${UPLOADS_S3_ACCESS_KEY_FILE} / ${UPLOADS_S3_SECRET_KEY_FILE} nor the cluster: felis-api refuses modpack uploads until they are entered again in the Web panel (Platform settings -> Access & security)"
   fi
 }
 
@@ -1269,7 +1269,7 @@ resolve_with_lobby() {
     WITH_LOBBY=0
     return 0
   fi
-  local recorded="" reply
+  local recorded=""
   [ -r "$WITH_LOBBY_FILE" ] && recorded="$(cat "$WITH_LOBBY_FILE")"
   case "$recorded" in 0|1) ;; *) recorded="" ;; esac
   WITH_LOBBY="$FELIS_WITH_LOBBY"
@@ -1278,20 +1278,8 @@ resolve_with_lobby() {
       WITH_LOBBY="$recorded"
     elif [ -e "$BOOTSTRAP_DONE" ]; then
       WITH_LOBBY=1
-    elif bootstrap_from_tui || ! (: <"$LOBBY_PROMPT_TTY") 2>/dev/null; then
-      WITH_LOBBY=0
     else
-      printf '\n'
-      printf 'Start the lobby server now? It adds about 800 MB of idle RAM; you can change this later in Platform settings -> Player entry.\n'
-      while :; do
-        printf 'Enable lobby [y/N] (default N): '
-        IFS= read -r reply <"$LOBBY_PROMPT_TTY" || reply=""
-        case "$reply" in
-          ""|n|N|no|No|NO|0) WITH_LOBBY=0; break ;;
-          y|Y|yes|Yes|YES|1) WITH_LOBBY=1; break ;;
-          *) printf 'Please enter y or n.\n' ;;
-        esac
-      done
+      WITH_LOBBY=0
     fi
   fi
   if [ "$WITH_LOBBY" = 1 ]; then
@@ -4679,7 +4667,7 @@ summary_alerts() {
     return 0
   fi
   warn "NO ALERT MAIL: no email relay is configured, so the watchdog's alerts and the sign-in codes are only written to the journal."
-  warn "Configure one in the panel (Platform settings → Mail delivery) or in 'sudo felis setup' (e: configure email), and verify the Owner's email in the panel; alerts go to that address."
+  warn "Configure one in the Web panel (Platform settings → Mail delivery), and verify the Owner's email in the panel; alerts go to that address."
 }
 
 # Panel relay/heartbeat settings override host values; unavailable database reads cannot confirm those overrides.

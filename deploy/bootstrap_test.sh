@@ -2817,7 +2817,7 @@ listen = "0.0.0.0:8080"' '[smtp]
   [ -z "$toml" ] || printf '%s\n' "$toml" > "$alerts_dir/felis.host.toml"
   out="$(run_summary_alerts "$alerts_dir")"
   expect "no relay (case $alerts_case): the summary says alerts are only logged" "WARN: NO ALERT MAIL: no email relay is configured, so the watchdog's alerts and the sign-in codes are only written to the journal." "$out"
-  expect "no relay (case $alerts_case): the summary says how to add one" "WARN: Configure one in the panel (Platform settings → Mail delivery) or in 'sudo felis setup' (e: configure email), and verify the Owner's email in the panel" "$out"
+  expect "no relay (case $alerts_case): the summary says how to add one" "WARN: Configure one in the Web panel (Platform settings → Mail delivery), and verify the Owner's email in the panel" "$out"
   case "$out" in
     *"LOG: Alerts"*) echo "FAIL no relay must not claim the alerts are mailed: $out"; fails=$((fails + 1)) ;;
   esac
@@ -6131,9 +6131,8 @@ resolve_with_lobby >/dev/null
 mark_bootstrap_done
 echo "wl[$WITH_LOBBY] saved[$(cat "$DIR/with-lobby")]"' 2>&1
 }
-expect "a fresh non-interactive standard install leaves the lobby off" "wl[0] saved[0]" "$(with_lobby_run standard auto "" 0 none)"
-expect "pressing Enter at the lobby prompt leaves the lobby off" "wl[0] saved[0]" "$(with_lobby_run standard auto "" 0 "")"
-expect "answering y at the lobby prompt starts the lobby" "wl[1] saved[1]" "$(with_lobby_run standard auto "" 0 y)"
+expect "a fresh standard install leaves the lobby off non-interactively" "wl[0] saved[0]" "$(with_lobby_run standard auto "" 0 none)"
+expect "a fresh standard install ignores tty input and leaves the lobby off" "wl[0] saved[0]" "$(with_lobby_run standard auto "" 0 y)"
 expect "a TUI hand-off leaves the lobby off without prompting" "wl[0] saved[0]" "$(FELIS_BOOTSTRAP_FROM_TUI=1 with_lobby_run standard auto "" 0 y)"
 expect "an existing install predating with-lobby keeps its lobby" "wl[1] saved[1]" "$(with_lobby_run standard auto "" 1 none)"
 expect "a rerun keeps the recorded lobby-off choice" "wl[0] saved[0]" "$(with_lobby_run standard auto 0 1 none)"

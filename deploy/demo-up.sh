@@ -38,6 +38,6 @@ grep -q '^\[velocity\]' "$HOST_TOML" \
 if [ "${SKIP_SETUP:-0}" = 1 ]; then
   log "SKIP_SETUP=1 — base + game stack ready. Finish with:  sudo felis setup"
 else
-  log "launching 'felis setup' — create the Owner account (this is the only interactive step)"
+  log "launching 'felis setup' — generating the one-time Web setup link"
   exec "$FELIS" setup
 fi

@@ -458,7 +458,7 @@ func printRestoreSummary(w io.Writer, st *restoreState, rootDomain string, tookO
 	}
 	fmt.Fprintln(w, "  Left to do by hand (https://docs.felismc.com/en/operations/backup#rebuild-checks):")
 	fmt.Fprintf(w, "    - the install answers at %s; point your own domain here and run `felis domain set`, or keep this address (passkeys registered on the old address stop working; users sign in with an email code and add a new one)\n", rootDomain)
-	fmt.Fprintln(w, "    - bring back the Cloudflare tunnel with `felis setup` if the old host served the panel through one")
+	fmt.Fprintln(w, "    - reconnect Cloudflare Tunnel in the Web panel (Platform settings → Access & security) if the old host served the panel through one")
 	if !tookOver {
 		fmt.Fprintln(w, "    - when this host is to replace the old one for good: sudo felis offsite take-over -yes")
 	}

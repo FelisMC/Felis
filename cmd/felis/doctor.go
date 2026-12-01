@@ -336,7 +336,7 @@ func alertReachFindings(cfg *config.Config, panelRelay bool, owners []string, ow
 		out = append(out, watchdog.Finding{
 			Key: "alerts/relay", Severity: watchdog.Warning,
 			SummaryEN: "no mail relay is configured, in the panel or in [smtp]: the watchdog logs its alerts to the journal and mails no one",
-			Hint:      "the panel's Platform settings → Mail delivery, or sudo felis setup, step SMTP",
+			Hint:      "configure a relay in the Web panel (Platform settings → Mail delivery)",
 		})
 	}
 	if ownersErr == nil && len(owners) == 0 {
