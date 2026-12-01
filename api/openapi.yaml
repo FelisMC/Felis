@@ -13048,3 +13048,23 @@ paths:
       responses:
         "200":
           description: Owner password fallback disabled
+  /api/v1/account/reauth/password:
+    post:
+      operationId: reauthPassword
+      tags: [account]
+      summary: Confirm recent authentication using Owner fallback password when enabled
+      x-felis-face: [external]
+      x-felis-tier: owner
+      x-felis-setup-allowed: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string }
+      responses:
+        "200":
+          description: Reauth window refreshed

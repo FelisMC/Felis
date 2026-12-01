@@ -51,6 +51,9 @@ func ValidateStrongPassword(password, username, email string) error {
 	if len(password) > MaxPasswordBytes {
 		return ErrPasswordTooLong
 	}
+	if strings.TrimSpace(password) != password {
+		return ErrPasswordWeak
+	}
 	var hasLower, hasUpper, hasDigit, hasSymbol bool
 	for _, r := range password {
 		switch {
@@ -125,15 +128,15 @@ func VerifyPassword(password, encoded string) bool {
 	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &mem, &timeCost, &threads); err != nil {
 		return false
 	}
-	if mem == 0 || timeCost == 0 || threads == 0 || mem > 256*1024 || timeCost > 16 {
+	if mem < 8192 || mem > 256*1024 || timeCost < 1 || timeCost > 16 || threads < 1 || threads > 16 {
 		return false
 	}
 	salt, err := base64.RawStdEncoding.DecodeString(parts[4])
-	if err != nil || len(salt) < 8 {
+	if err != nil || len(salt) < 16 {
 		return false
 	}
 	want, err := base64.RawStdEncoding.DecodeString(parts[5])
-	if err != nil || len(want) < 16 {
+	if err != nil || len(want) != int(argonKeyLen) {
 		return false
 	}
 	got := argon2.IDKey([]byte(password), salt, timeCost, mem, threads, uint32(len(want)))

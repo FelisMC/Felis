@@ -88,7 +88,7 @@ function ReauthDialog({ open, onDone, onCancel }: { open: boolean; onDone: () =>
   );
 }
 
-type Pending = "passkey" | "totp" | "send" | "verify" | "sign_in";
+type Pending = "passkey" | "totp" | "password" | "send" | "verify" | "sign_in";
 
 function ReauthBody({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
   const { t } = useTranslation("account");
@@ -99,6 +99,7 @@ function ReauthBody({ onDone, onCancel }: { onDone: () => void; onCancel: () => 
   const [codeSent, setCodeSent] = useState(false);
   const [code, setCode] = useState("");
   const [totpCode, setTotpCode] = useState("");
+  const [ownerPassword, setOwnerPassword] = useState("");
 
   // Proven meanwhile (in another tab, say): there is nothing to ask.
   const proven = status.data?.needed === false;
@@ -139,6 +140,16 @@ function ReauthBody({ onDone, onCancel }: { onDone: () => void; onCancel: () => 
     if (!trimmed) return;
     void act("totp", async () => {
       await api.reauthTOTP(trimmed);
+      onDone();
+    });
+  };
+
+  const verifyPassword = (e: FormEvent) => {
+    e.preventDefault();
+    if (!ownerPassword) return;
+    void act("password", async () => {
+      await api.reauthPassword(ownerPassword);
+      setOwnerPassword("");
       onDone();
     });
   };
@@ -218,6 +229,27 @@ function ReauthBody({ onDone, onCancel }: { onDone: () => void; onCancel: () => 
           <Button type="submit" disabled={pending !== null || totpCode.trim().length !== 6} className="shrink-0">
             {pending === "totp" && <Loader2 className="animate-spin" />}
             {pending === "totp" ? t("reauth_confirming") : t("reauth_confirm_btn")}
+          </Button>
+        </div>
+      </form>,
+    );
+  }
+  if (factors.includes("password")) {
+    options.push(
+      <form key="password" onSubmit={verifyPassword} className="space-y-2">
+        <Label htmlFor="reauth-password">{t("auth:password_login_input")}</Label>
+        <div className="flex gap-2">
+          <Input
+            id="reauth-password"
+            type="password"
+            autoComplete="current-password"
+            value={ownerPassword}
+            onChange={(e) => setOwnerPassword(e.target.value)}
+            disabled={pending !== null}
+          />
+          <Button type="submit" disabled={pending !== null || !ownerPassword} className="shrink-0">
+            {pending === "password" && <Loader2 className="animate-spin" />}
+            {pending === "password" ? t("reauth_confirming") : t("reauth_confirm_btn")}
           </Button>
         </div>
       </form>,

@@ -42,9 +42,10 @@ func (r *PGRepo) GetTOTP(ctx context.Context, userID string) (TOTPRecord, error)
 	var rec TOTPRecord
 	var confirmed sql.NullTime
 	err := r.db.QueryRowContext(ctx, `
-		SELECT user_id, secret_enc, pending, last_used_step, created_at, confirmed_at
-		  FROM user_totp
-		 WHERE user_id = $1
+		SELECT t.user_id, t.secret_enc, t.pending, t.last_used_step, t.created_at, t.confirmed_at
+		  FROM user_totp t
+		  JOIN users u ON u.id = t.user_id
+		 WHERE t.user_id = $1 AND u.deleted_at IS NULL
 	`, userID).Scan(&rec.UserID, &rec.SecretEnc, &rec.Pending, &rec.LastUsedStep, &rec.CreatedAt, &confirmed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return TOTPRecord{}, ErrNotFound

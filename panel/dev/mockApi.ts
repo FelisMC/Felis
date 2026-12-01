@@ -3050,6 +3050,11 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
       sendJSON(ctx.res, 200, { ok: true, until: new Date(ctx.account.reauthUntil).toISOString() });
       return true;
     }
+    case "POST account/reauth/password": {
+      ctx.account.reauthUntil = Date.now() + REAUTH_MS;
+      sendJSON(ctx.res, 200, { ok: true, until: new Date(ctx.account.reauthUntil).toISOString() });
+      return true;
+    }
     case "GET account/password": {
       sendJSON(ctx.res, 200, { enabled: Boolean(ctx.state.mockConfig.setup.hasPassword) });
       return true;

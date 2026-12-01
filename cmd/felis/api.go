@@ -636,13 +636,23 @@ func probeBuildUserNamespaces(ctx context.Context, jobs *build.K8sJobs, cfg buil
 	}
 }
 
-// deriveFactorSecretKey sources the TOTP encryption key from outside Postgres so DB dumps alone cannot decrypt secrets.
+// deriveFactorSecretKey uses a dedicated persistent key (FELIS_FACTOR_KEY or key file) isolated from rotatable service tokens.
 func deriveFactorSecretKey(explicit string, tokens api.CallerTokens) []byte {
-	if s := strings.TrimSpace(explicit); s != "" {
+	if s := strings.TrimSpace(explicit); len(s) >= 32 {
 		return authfactor.DeriveKey([]byte(s))
 	}
+	keyFile := strings.TrimSpace(os.Getenv("FELIS_FACTOR_KEY_FILE"))
+	if keyFile == "" {
+		keyFile = "/etc/felis/factor.key"
+	}
+	if raw, err := os.ReadFile(keyFile); err == nil {
+		if s := strings.TrimSpace(string(raw)); len(s) >= 32 {
+			return authfactor.DeriveKey([]byte(s))
+		}
+	}
+	// Legacy fallback only when no dedicated key file exists yet; operators should set FELIS_FACTOR_KEY.
 	for _, caller := range []api.Caller{api.CallerOps, api.CallerVelocity} {
-		if s := strings.TrimSpace(tokens[caller]); s != "" {
+		if s := strings.TrimSpace(tokens[caller]); len(s) >= 32 {
 			return authfactor.DeriveKey([]byte(s))
 		}
 	}

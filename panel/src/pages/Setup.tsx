@@ -10,6 +10,7 @@ import type { ApiError } from "@/lib/types";
 import { useTier } from "@/lib/tier";
 import { useBranding } from "@/lib/branding";
 import { useConfig } from "@/lib/hooks";
+import { SetupAuthCard } from "./setup/SetupAuthCard";
 import { SetupWizard } from "./setup/SetupWizard";
 
 function retryable(e: unknown): boolean {
@@ -34,6 +35,10 @@ export function Setup() {
     let alive = true;
     (async () => {
       const token = params.get("token");
+      if (token && typeof window !== "undefined") {
+        // Scrub the one-time setup token from the address bar so reloads and Referer headers do not leak it.
+        window.history.replaceState({}, "", "/setup");
+      }
       try {
         let st: SetupState;
         if (token) {
@@ -133,9 +138,15 @@ export function Setup() {
 
   if (!state) return null;
 
+  const isOwner = state.role === "owner";
+
   return (
-    <AuthLayout title={t("setup_title")} subtitle={t("setup_welcome", { name: state.username })} wide>
-      <SetupWizard state={state} onStateUpdated={reload} />
+    <AuthLayout title={t("setup_title")} subtitle={t("setup_welcome", { name: state.username })} wide={isOwner}>
+      {isOwner ? (
+        <SetupWizard state={state} onStateUpdated={reload} />
+      ) : (
+        <SetupAuthCard state={state} onUpdated={reload} />
+      )}
     </AuthLayout>
   );
 }

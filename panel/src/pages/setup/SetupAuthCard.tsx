@@ -339,11 +339,13 @@ export function SetupAuthCard({
           </div>
         )}
 
-        <HighRiskPasswordBox
-          enabled={Boolean(state.has_password)}
-          canDisable={hasOtherFactor}
-          onChanged={onUpdated}
-        />
+        {state.role === "owner" && (
+          <HighRiskPasswordBox
+            enabled={Boolean(state.has_password)}
+            canDisable={hasOtherFactor}
+            onChanged={onUpdated}
+          />
+        )}
       </CardContent>
     </Card>
   );

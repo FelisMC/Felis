@@ -477,6 +477,9 @@ export const api = rejectingSync({
   reauthTOTP: (code: string) =>
     request<{ ok: boolean; until: string }>("POST", "/account/reauth/totp", { code }),
 
+  reauthPassword: (password: string) =>
+    request<{ ok: boolean; until: string }>("POST", "/account/reauth/password", { password }),
+
   ownerPasswordStatus: () =>
     request<{ enabled: boolean }>("GET", "/account/password"),
 

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   ArrowLeft,
@@ -240,8 +240,14 @@ function FullSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
   const overview = useAsync(api.hostOverview, []);
   const overviewError = useOverviewError(overview);
   const tasks = useAsync(api.nodeTasks, [], { coalesce: true });
+  const taskErrStatus = (tasks.error as { status?: number } | null)?.status;
+  useEffect(() => {
+    if (taskErrStatus === 401) navigate("/login", { replace: true });
+    else if (taskErrStatus === 403) navigate("/", { replace: true });
+  }, [taskErrStatus, navigate]);
+
   const activeTask = tasks.data?.tasks.find((item) => item.state === JobStatus.Running);
-  const disconnected = tasks.error != null;
+  const disconnected = tasks.error != null && (taskErrStatus === undefined || taskErrStatus === 0 || taskErrStatus >= 500);
   // Lock step transitions while a host task runs or the control plane reconnects so frontend and backend stay in sync.
   const blocked = Boolean(activeTask) || disconnected;
 

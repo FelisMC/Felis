@@ -456,16 +456,40 @@ export function Login() {
                   </>
                 )}
                 {isOpHost && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="w-full justify-center gap-2 font-medium"
-                    onClick={() => switchTab("op")}
-                    disabled={submitting}
-                  >
-                    <ShieldCheck className="h-4 w-4 text-muted-foreground" />
-                    {t("tab_op_btn")}
-                  </Button>
+                  <>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="w-full justify-center gap-2 font-medium"
+                      onClick={() => switchTab("totp")}
+                      disabled={submitting}
+                    >
+                      <Smartphone className="h-4 w-4 text-primary" />
+                      {t("totp_login_toggle")}
+                    </Button>
+                    {passwordEnabled && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="w-full justify-center gap-2 border-destructive/40 font-medium text-destructive hover:bg-destructive/10"
+                        onClick={() => switchTab("password")}
+                        disabled={submitting}
+                      >
+                        <KeyRound className="h-4 w-4" />
+                        {t("password_login_toggle")}
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="w-full justify-center gap-2 font-medium"
+                      onClick={() => switchTab("op")}
+                      disabled={submitting}
+                    >
+                      <ShieldCheck className="h-4 w-4 text-muted-foreground" />
+                      {t("tab_op_btn")}
+                    </Button>
+                  </>
                 )}
               </div>
               {!isOpHost && (

@@ -17,10 +17,31 @@ const (
 
 	factorMaxFailures   = 5
 	factorLockoutWindow = 10 * time.Minute
-	reauthFactorTOTP    = "totp"
+	factorMaxGateKeys   = 4096
+	totpEnrollTTL       = 10 * time.Minute
+	argonMaxConcurrent  = 4
+	argonAcquireTimeout = 2 * time.Second
+
+	reauthFactorTOTP     = "totp"
+	reauthFactorPassword = "password"
 )
 
-// factorFailGate tracks per-account verification failures to block brute-force enumeration of TOTP/passwords.
+var argonSem = make(chan struct{}, argonMaxConcurrent)
+
+func acquireArgonSlot(ctx context.Context) (func(), bool) {
+	timer := time.NewTimer(argonAcquireTimeout)
+	defer timer.Stop()
+	select {
+	case argonSem <- struct{}{}:
+		return func() { <-argonSem }, true
+	case <-timer.C:
+		return nil, false
+	case <-ctx.Done():
+		return nil, false
+	}
+}
+
+// factorFailGate tracks per-account verification failures with a hard cap to prevent unbounded memory growth.
 type factorFailGate struct {
 	mu      sync.Mutex
 	entries map[string][]time.Time
@@ -53,6 +74,9 @@ func (g *factorFailGate) recordFailure(key string, now time.Time) {
 		g.entries = make(map[string][]time.Time)
 	}
 	cutoff := now.Add(-factorLockoutWindow)
+	if len(g.entries) >= factorMaxGateKeys {
+		g.sweepLocked(cutoff)
+	}
 	kept := append(pruneTimes(g.entries[key], cutoff), now)
 	if len(kept) > factorMaxFailures {
 		kept = kept[len(kept)-factorMaxFailures:]
@@ -60,10 +84,38 @@ func (g *factorFailGate) recordFailure(key string, now time.Time) {
 	g.entries[key] = kept
 }
 
-func (g *factorFailGate) clear(key string) {
+func (g *factorFailGate) sweepLocked(cutoff time.Time) {
+	for k, ts := range g.entries {
+		kept := pruneTimes(ts, cutoff)
+		if len(kept) == 0 {
+			delete(g.entries, k)
+		} else {
+			g.entries[k] = kept
+		}
+	}
+	// Evict oldest keys if still at capacity after pruning expired entries.
+	for len(g.entries) >= factorMaxGateKeys {
+		var oldestKey string
+		var oldestAt time.Time
+		for k, ts := range g.entries {
+			last := ts[len(ts)-1]
+			if oldestKey == "" || last.Before(oldestAt) {
+				oldestKey, oldestAt = k, last
+			}
+		}
+		if oldestKey == "" {
+			break
+		}
+		delete(g.entries, oldestKey)
+	}
+}
+
+func (g *factorFailGate) clear(keys ...string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	delete(g.entries, key)
+	for _, k := range keys {
+		delete(g.entries, k)
+	}
 }
 
 func pruneTimes(ts []time.Time, cutoff time.Time) []time.Time {
@@ -197,6 +249,9 @@ type totpCodeRequest struct {
 
 func (a *API) handleTOTPEnrollFinish(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
+	if !a.requireReauth(w, r, p) {
+		return
+	}
 	if err := requireJSONContentType(r); err != nil {
 		writeError(w, r, err)
 		return
@@ -223,6 +278,11 @@ func (a *API) handleTOTPEnrollFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		writeError(w, r, err)
+		return
+	}
+	if rec.CreatedAt.Add(totpEnrollTTL).Before(a.now()) {
+		_ = a.Repo.DeleteTOTP(r.Context(), p.UserID)
+		writeError(w, r, newError(http.StatusBadRequest, "totp_enroll_expired", "pending TOTP enrollment expired; generate a new key"))
 		return
 	}
 	secret, err := authfactor.DecryptSecret(key, p.UserID, rec.SecretEnc)
@@ -272,6 +332,7 @@ func (a *API) handleTOTPDelete(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
+	_, _ = a.Repo.RevokeOtherUserSessions(r.Context(), p.UserID, currentSessionHash(r))
 	a.audit(r, "account.totp_removed", "")
 	writeJSON(w, http.StatusOK, map[string]any{"enabled": false})
 }
@@ -305,15 +366,15 @@ func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusServiceUnavailable, "totp_unavailable", "TOTP sign-in is unavailable on this host"))
 		return
 	}
-	failKey := "totp-login:" + strings.ToLower(ident)
-	if blocked, wait := a.factorFails.blocked(failKey, a.now()); blocked {
+	identKey := "totp-login:" + strings.ToLower(ident)
+	if blocked, wait := a.factorFails.blocked(identKey, a.now()); blocked {
 		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "too many attempts; retry shortly").retryAfter(wait))
 		return
 	}
 	u, err := a.userByLoginIdentifier(r.Context(), ident)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
-			a.factorFails.recordFailure(failKey, a.now())
+			a.factorFails.recordFailure(identKey, a.now())
 			a.authFailure(r, "totp_login", "bad_credentials", nil)
 			writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or authenticator code"))
 			return
@@ -321,10 +382,15 @@ func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-
+	uidKey := "totp-login:uid:" + u.ID
+	if blocked, wait := a.factorFails.blocked(uidKey, a.now()); blocked {
+		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "too many attempts; retry shortly").retryAfter(wait))
+		return
+	}
 	rec, err := a.Repo.GetTOTP(r.Context(), u.ID)
 	if errors.Is(err, ErrNotFound) || (err == nil && rec.Pending) {
-		a.factorFails.recordFailure(failKey, a.now())
+		a.factorFails.recordFailure(identKey, a.now())
+		a.factorFails.recordFailure(uidKey, a.now())
 		a.authFailure(r, "totp_login", "no_totp", u)
 		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or authenticator code"))
 		return
@@ -340,23 +406,12 @@ func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	step, valid := authfactor.VerifyTOTP(secret, req.Code, a.now())
 	if !valid {
-		a.factorFails.recordFailure(failKey, a.now())
+		a.factorFails.recordFailure(identKey, a.now())
+		a.factorFails.recordFailure(uidKey, a.now())
 		a.authFailure(r, "totp_login", "bad_code", u)
 		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or authenticator code"))
 		return
 	}
-	consumed, err := a.Repo.ConsumeTOTPStep(r.Context(), u.ID, step)
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	if !consumed {
-		a.factorFails.recordFailure(failKey, a.now())
-		a.authFailure(r, "totp_login", "replayed_code", u)
-		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or authenticator code"))
-		return
-	}
-	a.factorFails.clear(failKey)
 	allowed, err := a.panelPortalAllowed(r.Context(), u.ID, u.Role)
 	if err != nil {
 		writeError(w, r, errAuthUnavailable)
@@ -367,6 +422,19 @@ func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, errTeamModeOnly)
 		return
 	}
+	consumed, err := a.Repo.ConsumeTOTPStep(r.Context(), u.ID, step)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if !consumed {
+		a.factorFails.recordFailure(identKey, a.now())
+		a.factorFails.recordFailure(uidKey, a.now())
+		a.authFailure(r, "totp_login", "replayed_code", u)
+		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or authenticator code"))
+		return
+	}
+	a.factorFails.clear(identKey, uidKey)
 	token, session, err := a.mintSession(r, u.ID, provenSignIn)
 	if err != nil {
 		writeError(w, r, err)
@@ -439,6 +507,62 @@ func (a *API) handleReauthTOTP(w http.ResponseWriter, r *http.Request) {
 	a.markReauth(w, r, p, reauthFactorTOTP)
 }
 
+type reauthPasswordRequest struct {
+	Password string `json:"password"`
+}
+
+func (a *API) handleReauthPassword(w http.ResponseWriter, r *http.Request) {
+	p := principalFromContext(r.Context())
+	if p.Role != "owner" {
+		writeError(w, r, newError(http.StatusForbidden, "forbidden", "owner role required"))
+		return
+	}
+	if !requireReauthSession(w, r, p) {
+		return
+	}
+	if !ownerPasswordFallbackEnabled(r.Context(), a.Repo) {
+		writeError(w, r, newError(http.StatusForbidden, "password_login_disabled", "password sign-in is disabled"))
+		return
+	}
+	if err := requireJSONContentType(r); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	var req reauthPasswordRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if req.Password == "" || len(req.Password) > authfactor.MaxPasswordBytes {
+		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid password"))
+		return
+	}
+	failKey := "pw-reauth:" + p.UserID
+	if blocked, wait := a.factorFails.blocked(failKey, a.now()); blocked {
+		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "too many attempts; retry shortly").retryAfter(wait))
+		return
+	}
+	hash, err := a.Repo.GetOwnerPasswordHash(r.Context(), p.UserID)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	release, ok := acquireArgonSlot(r.Context())
+	if !ok {
+		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "authentication busy; retry shortly").retryAfter(2*time.Second))
+		return
+	}
+	valid := hash != "" && authfactor.VerifyPassword(req.Password, hash)
+	release()
+	if !valid {
+		a.factorFails.recordFailure(failKey, a.now())
+		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid password"))
+		return
+	}
+	a.factorFails.clear(failKey)
+	a.markReauth(w, r, p, reauthFactorPassword)
+}
+
 func (a *API) handleOwnerPasswordStatus(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
 	enabled, err := a.userHasOwnerPassword(r.Context(), p.UserID, p.Role)
@@ -480,7 +604,13 @@ func (a *API) handleOwnerPasswordSet(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusBadRequest, "weak_password", "%s", err.Error()))
 		return
 	}
+	release, ok := acquireArgonSlot(r.Context())
+	if !ok {
+		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "authentication busy; retry shortly").retryAfter(2*time.Second))
+		return
+	}
 	hash, err := authfactor.HashPassword(req.Password)
+	release()
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -493,6 +623,7 @@ func (a *API) handleOwnerPasswordSet(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
+	_, _ = a.Repo.RevokeOtherUserSessions(r.Context(), p.UserID, currentSessionHash(r))
 	a.markReauthQuietly(r)
 	a.audit(r, "account.owner_password_enabled", "")
 	writeJSON(w, http.StatusOK, map[string]any{"enabled": true})
@@ -529,6 +660,7 @@ func (a *API) handleOwnerPasswordDisable(w http.ResponseWriter, r *http.Request)
 		writeError(w, r, err)
 		return
 	}
+	_, _ = a.Repo.RevokeOtherUserSessions(r.Context(), p.UserID, currentSessionHash(r))
 	a.audit(r, "account.owner_password_disabled", "")
 	writeJSON(w, http.StatusOK, map[string]any{"enabled": false})
 }
@@ -562,16 +694,27 @@ func (a *API) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "account and password are required"))
 		return
 	}
-	failKey := "pw-login:" + strings.ToLower(ident)
-	if blocked, wait := a.factorFails.blocked(failKey, a.now()); blocked {
+	if len(req.Password) > authfactor.MaxPasswordBytes {
+		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or password"))
+		return
+	}
+	identKey := "pw-login:" + strings.ToLower(ident)
+	if blocked, wait := a.factorFails.blocked(identKey, a.now()); blocked {
 		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "too many attempts; retry shortly").retryAfter(wait))
 		return
 	}
+	release, ok := acquireArgonSlot(r.Context())
+	if !ok {
+		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "authentication busy; retry shortly").retryAfter(2*time.Second))
+		return
+	}
+	defer release()
+
 	u, err := a.userByLoginIdentifier(r.Context(), ident)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
 			_ = authfactor.VerifyPassword(req.Password, authfactor.DummyPasswordHash)
-			a.factorFails.recordFailure(failKey, a.now())
+			a.factorFails.recordFailure(identKey, a.now())
 			a.authFailure(r, "password_login", "bad_credentials", nil)
 			writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or password"))
 			return
@@ -579,9 +722,15 @@ func (a *API) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
+	uidKey := "pw-login:uid:" + u.ID
+	if blocked, wait := a.factorFails.blocked(uidKey, a.now()); blocked {
+		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "too many attempts; retry shortly").retryAfter(wait))
+		return
+	}
 	if u.Role != "owner" {
 		_ = authfactor.VerifyPassword(req.Password, authfactor.DummyPasswordHash)
-		a.factorFails.recordFailure(failKey, a.now())
+		a.factorFails.recordFailure(identKey, a.now())
+		a.factorFails.recordFailure(uidKey, a.now())
 		a.authFailure(r, "password_login", "not_owner", u)
 		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or password"))
 		return
@@ -595,12 +744,13 @@ func (a *API) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 		if hash == "" {
 			_ = authfactor.VerifyPassword(req.Password, authfactor.DummyPasswordHash)
 		}
-		a.factorFails.recordFailure(failKey, a.now())
+		a.factorFails.recordFailure(identKey, a.now())
+		a.factorFails.recordFailure(uidKey, a.now())
 		a.authFailure(r, "password_login", "bad_password", u)
 		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or password"))
 		return
 	}
-	a.factorFails.clear(failKey)
+	a.factorFails.clear(identKey, uidKey)
 	token, session, err := a.mintSession(r, u.ID, provenSignIn)
 	if err != nil {
 		writeError(w, r, err)
