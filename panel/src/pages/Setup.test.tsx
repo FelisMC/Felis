@@ -125,7 +125,7 @@ describe("Setup", () => {
     expect(screen.getByRole("heading", { name: t("admin:features_title") }).closest("[hidden]")).toBeNull();
 
     await userEvent.click(screen.getByRole("button", { name: t("auth:setup_wizard_next") }));
-    expect(screen.getByRole("heading", { name: t("admin:doctor_title") }).closest("[hidden]")).toBeNull();
+    expect(screen.getByRole("heading", { name: t("admin:doctor_title"), level: 3 }).closest("[hidden]")).toBeNull();
 
     await userEvent.click(screen.getByRole("button", { name: t("auth:setup_wizard_next") }));
     expect(screen.getByText(t("auth:setup_auth_card_title")).closest("[hidden]")).toBeNull();
@@ -166,7 +166,7 @@ describe("Setup", () => {
 
     expect(await screen.findByText(t("auth:setup_done_title"))).toBeTruthy();
     expect((screen.getByRole("button", { name: t("auth:setup_wizard_next") }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole("button", { name: t("auth:setup_goto_dashboard") }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: t("auth:setup_wizard_finish") }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("blocks wizard navigation and shows reconnect notice when backend disconnects", async () => {

@@ -138,15 +138,13 @@ export function Setup() {
 
   if (!state) return null;
 
-  const isOwner = state.role === "owner";
+  if (state.role === "owner") {
+    return <SetupWizard state={state} onStateUpdated={reload} />;
+  }
 
   return (
-    <AuthLayout title={t("setup_title")} subtitle={t("setup_welcome", { name: state.username })} wide={isOwner}>
-      {isOwner ? (
-        <SetupWizard state={state} onStateUpdated={reload} />
-      ) : (
-        <SetupAuthCard state={state} onUpdated={reload} />
-      )}
+    <AuthLayout title={t("setup_title")} subtitle={t("setup_welcome", { name: state.username })}>
+      <SetupAuthCard state={state} onUpdated={reload} />
     </AuthLayout>
   );
 }

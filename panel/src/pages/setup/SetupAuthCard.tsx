@@ -36,7 +36,7 @@ interface MethodTabDef {
 // Keep detail panels mounted with both hidden attribute and Tailwind hidden class so switching tabs preserves in-progress input.
 function MethodPanel({ active, children }: { active: boolean; children: ReactNode }) {
   return (
-    <div role="tabpanel" hidden={!active} className={cn("space-y-4", !active && "hidden")}>
+    <div role="tabpanel" hidden={!active} className={cn("space-y-4 pt-4", !active && "hidden")}>
       {children}
     </div>
   );
@@ -273,7 +273,7 @@ export function SetupAuthCard({
   const showEmail = state.mail_available;
   const showPassword = state.role === "owner";
 
-  const primaryTabs: MethodTabDef[] = [
+  const tabs: MethodTabDef[] = [
     {
       id: "passkey",
       icon: Fingerprint,
@@ -283,7 +283,7 @@ export function SetupAuthCard({
     },
   ];
   if (showTotp) {
-    primaryTabs.push({
+    tabs.push({
       id: "totp",
       icon: Smartphone,
       title: t("setup_totp_title"),
@@ -292,7 +292,7 @@ export function SetupAuthCard({
     });
   }
   if (showEmail) {
-    primaryTabs.push({
+    tabs.push({
       id: "email",
       icon: Mail,
       title: t("setup_email_option"),
@@ -300,48 +300,18 @@ export function SetupAuthCard({
       badgeVariant: state.email_verified ? "default" : "muted",
     });
   }
-
-  const passwordTab: MethodTabDef = {
-    id: "password",
-    icon: KeyRound,
-    title: t("setup_password_title"),
-    badgeText: state.has_password ? t("setup_password_high_risk") : t("setup_password_not_recommended"),
-    badgeVariant: "destructive",
-    danger: true,
-  };
-
-  const availableIds = new Set<AuthMethodId>(primaryTabs.map((item) => item.id));
-  if (showPassword) availableIds.add("password");
-  const activeMethod: AuthMethodId = availableIds.has(selected) ? selected : "passkey";
-
-  function renderTabButton(item: MethodTabDef) {
-    const Icon = item.icon;
-    const isActive = activeMethod === item.id;
-    const activeRing = item.danger
-      ? "border-destructive/50 bg-destructive/10 text-foreground"
-      : "border-primary/40 bg-primary/5 text-foreground";
-    return (
-      <button
-        key={item.id}
-        type="button"
-        role="tab"
-        aria-selected={isActive}
-        onClick={() => setSelected(item.id)}
-        className={cn(
-          "flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2.5 text-left text-xs font-medium transition-colors",
-          isActive ? activeRing : "border-border/70 bg-card/60 text-muted-foreground hover:bg-muted/50 hover:text-foreground",
-        )}
-      >
-        <span className="flex min-w-0 items-center gap-2">
-          <Icon className={cn("h-4 w-4 shrink-0", item.danger ? "text-destructive" : "text-primary")} aria-hidden="true" />
-          <span className="truncate">{item.title}</span>
-        </span>
-        <Badge variant={item.badgeVariant} className="shrink-0 px-1.5 py-0 text-[10px] font-normal">
-          {item.badgeText}
-        </Badge>
-      </button>
-    );
+  if (showPassword) {
+    tabs.push({
+      id: "password",
+      icon: KeyRound,
+      title: t("setup_password_title"),
+      badgeText: state.has_password ? t("setup_password_high_risk") : t("setup_password_not_recommended"),
+      badgeVariant: "destructive",
+      danger: true,
+    });
   }
+
+  const activeMethod: AuthMethodId = tabs.some((item) => item.id === selected) ? selected : "passkey";
 
   return (
     <Card>
@@ -355,106 +325,85 @@ export function SetupAuthCard({
         </Badge>
       </CardHeader>
       <CardContent className="space-y-4">
-        <p className="text-xs leading-relaxed text-muted-foreground">{t("setup_auth_card_desc")}</p>
         {!state.setup_required && (
           <MessageLine kind="success" message={t("setup_auth_ready_hint")} />
         )}
 
-        <div className="grid gap-5 lg:grid-cols-[270px_minmax(0,1fr)] lg:items-start">
-          <div role="tablist" aria-orientation="vertical" className="space-y-2">
-            {primaryTabs.map(renderTabButton)}
-            {showPassword && (
-              <div className="border-t border-border/70 pt-2">
-                {renderTabButton(passwordTab)}
-              </div>
-            )}
-          </div>
-
-          <div className="rounded-lg border border-border bg-background/40 p-5">
-            <MethodPanel active={activeMethod === "passkey"}>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="flex items-center gap-2 text-sm font-medium">
-                  <Fingerprint className="h-4 w-4 text-primary" aria-hidden="true" />
-                  {t("setup_passkey_option")}
-                </span>
-                <Badge variant={state.has_passkey ? "default" : "muted"}>
-                  {state.has_passkey ? t("setup_factor_bound") : t("setup_factor_recommended")}
+        <div role="tablist" className="flex flex-wrap gap-2 border-b border-border/70 pb-3">
+          {tabs.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeMethod === item.id;
+            const activeStyle = item.danger
+              ? "border-destructive/50 bg-destructive/10 text-foreground"
+              : "border-primary/40 bg-primary/10 text-foreground";
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => setSelected(item.id)}
+                className={cn(
+                  "inline-flex items-center gap-2 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors",
+                  isActive ? activeStyle : "border-border/70 bg-transparent text-muted-foreground hover:bg-muted/50 hover:text-foreground",
+                )}
+              >
+                <Icon className={cn("h-3.5 w-3.5 shrink-0", item.danger ? "text-destructive" : "text-primary")} aria-hidden="true" />
+                <span>{item.title}</span>
+                <Badge variant={item.badgeVariant} className="px-1.5 py-0 text-[10px] font-normal">
+                  {item.badgeText}
                 </Badge>
-              </div>
-              {state.has_passkey ? (
-                <p className="flex items-center gap-1.5 text-xs text-primary">
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  {t("setup_passkey_bound_desc")}
-                </p>
-              ) : (
-                <PasskeyStep onEnrolled={onUpdated} compact />
-              )}
-            </MethodPanel>
-
-            {showTotp && (
-              <MethodPanel active={activeMethod === "totp"}>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="flex items-center gap-2 text-sm font-medium">
-                    <Smartphone className="h-4 w-4 text-primary" aria-hidden="true" />
-                    {t("setup_totp_title")}
-                  </span>
-                  <Badge variant={state.has_totp ? "default" : "muted"}>
-                    {state.has_totp ? t("setup_factor_bound") : t("setup_totp_badge")}
-                  </Badge>
-                </div>
-                {state.has_totp ? (
-                  <p className="flex items-center gap-1.5 text-xs text-primary">
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    {t("setup_totp_desc")}
-                  </p>
-                ) : (
-                  <TOTPEnrollPane onEnrolled={onUpdated} />
-                )}
-              </MethodPanel>
-            )}
-
-            {showEmail && (
-              <MethodPanel active={activeMethod === "email"}>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="flex items-center gap-2 text-sm font-medium">
-                    <Mail className="h-4 w-4 text-primary" aria-hidden="true" />
-                    {t("setup_email_option")}
-                  </span>
-                  <Badge variant={state.email_verified ? "default" : "muted"}>
-                    {state.email_verified ? t("setup_factor_bound") : t("setup_factor_optional")}
-                  </Badge>
-                </div>
-                {state.email_verified ? (
-                  <p className="flex items-center gap-1.5 text-xs text-primary">
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    {state.email}
-                  </p>
-                ) : (
-                  <EmailVerifyStep initialEmail={state.email} onVerified={onUpdated} compact />
-                )}
-              </MethodPanel>
-            )}
-
-            {showPassword && (
-              <MethodPanel active={activeMethod === "password"}>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="flex items-center gap-2 text-sm font-medium">
-                    <KeyRound className="h-4 w-4 text-destructive" aria-hidden="true" />
-                    {t("setup_password_title")}
-                  </span>
-                  <Badge variant="destructive">
-                    {state.has_password ? t("setup_password_high_risk") : t("setup_password_not_recommended")}
-                  </Badge>
-                </div>
-                <EmergencyPasswordPane
-                  enabled={Boolean(state.has_password)}
-                  canDisable={hasOtherFactor}
-                  onChanged={onUpdated}
-                />
-              </MethodPanel>
-            )}
-          </div>
+              </button>
+            );
+          })}
         </div>
+
+        <MethodPanel active={activeMethod === "passkey"}>
+          {state.has_passkey ? (
+            <p className="flex items-center gap-1.5 text-xs text-primary">
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              {t("setup_passkey_bound_desc")}
+            </p>
+          ) : (
+            <PasskeyStep onEnrolled={onUpdated} compact />
+          )}
+        </MethodPanel>
+
+        {showTotp && (
+          <MethodPanel active={activeMethod === "totp"}>
+            {state.has_totp ? (
+              <p className="flex items-center gap-1.5 text-xs text-primary">
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                {t("setup_totp_desc")}
+              </p>
+            ) : (
+              <TOTPEnrollPane onEnrolled={onUpdated} />
+            )}
+          </MethodPanel>
+        )}
+
+        {showEmail && (
+          <MethodPanel active={activeMethod === "email"}>
+            {state.email_verified ? (
+              <p className="flex items-center gap-1.5 text-xs text-primary">
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                {state.email}
+              </p>
+            ) : (
+              <EmailVerifyStep initialEmail={state.email} onVerified={onUpdated} compact />
+            )}
+          </MethodPanel>
+        )}
+
+        {showPassword && (
+          <MethodPanel active={activeMethod === "password"}>
+            <EmergencyPasswordPane
+              enabled={Boolean(state.has_password)}
+              canDisable={hasOtherFactor}
+              onChanged={onUpdated}
+            />
+          </MethodPanel>
+        )}
       </CardContent>
     </Card>
   );
