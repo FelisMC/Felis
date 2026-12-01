@@ -19,6 +19,7 @@ const (
 	ComponentOperator   = "operator"
 	ComponentReaper     = "reaper"
 	ComponentBuildTools = "build-tools"
+	ComponentVelocity   = "velocity"
 
 	// ComponentRegistry must stay outside part-of=felis-control-plane so RCON peers cannot select it.
 	ComponentRegistry = "registry"
@@ -49,6 +50,13 @@ const (
 
 	// defaultPostgresImage must match bootstrap POSTGRES_IMAGE; major-version changes require planned data migration.
 	defaultPostgresImage = "docker.io/library/postgres:18.6-trixie@sha256:5a5a84b19854a9ffaa54082c166ff4ec27473a361e496e5ea167f298f2da9722"
+
+	// DefaultVelocityImage matches internal/build RuntimeImages Java 25 pin.
+	DefaultVelocityImage    = "docker.io/library/eclipse-temurin:25-jre@sha256:fd4b1c02c64eef378212e23656fc0b0caa41a357876fa0b60e51ceda94a3db64"
+	VelocityName            = "felis-velocity"
+	DefaultVelocityGamePort = int32(25565)
+	DefaultVelocityDir      = "/opt/felis/velocity"
+	DefaultVelocityXmx      = "1G"
 )
 
 type Params struct {
@@ -90,6 +98,14 @@ type Params struct {
 	ReaperNode string
 	// BuildToolsStatusHostPath enables the in-cluster build-tools CronJob and mounts this host directory for status.json.
 	BuildToolsStatusHostPath string
+	// Velocity* configure the in-cluster Velocity proxy workload rendered via --only velocity.
+	VelocityImage         string
+	VelocityGamePort      int32
+	VelocityXmx           string
+	VelocityDir           string
+	VelocityLegacyServers string
+	VelocityUID           int64
+	VelocityGID           int64
 	// ArchiveLocalPath must equal felis.toml archive.local_path because stored archive references are absolute.
 	ArchiveLocalPath string
 	// PVC requests do not enforce local-path capacity; registry pruning and upload or archive budgets provide the actual bounds.
@@ -164,6 +180,24 @@ func (p Params) withDefaults() Params {
 	}
 	if p.PostgresImage == "" {
 		p.PostgresImage = defaultPostgresImage
+	}
+	if p.VelocityImage == "" {
+		p.VelocityImage = DefaultVelocityImage
+	}
+	if p.VelocityGamePort == 0 {
+		p.VelocityGamePort = DefaultVelocityGamePort
+	}
+	if p.VelocityXmx == "" {
+		p.VelocityXmx = DefaultVelocityXmx
+	}
+	if p.VelocityDir == "" {
+		p.VelocityDir = DefaultVelocityDir
+	}
+	if p.VelocityUID == 0 {
+		p.VelocityUID = nonRootUID
+	}
+	if p.VelocityGID == 0 {
+		p.VelocityGID = nonRootUID
 	}
 	if p.RegistryStorage == "" {
 		p.RegistryStorage = registryStorageSize

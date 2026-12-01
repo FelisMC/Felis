@@ -101,16 +101,23 @@ func TestAllowGame_WithCIDRs(t *testing.T) {
 		t.Fatalf("game policy must have 1 ingress rule, got %d", len(game.Spec.Ingress))
 	}
 	rule := game.Spec.Ingress[0]
-	if len(rule.From) != 2 {
-		t.Fatalf("game peers = %d, want 2 ipBlocks", len(rule.From))
+	if len(rule.From) != 3 {
+		t.Fatalf("game peers = %d, want 3 (2 ipBlocks + in-cluster velocity pod)", len(rule.From))
 	}
-	for i, peer := range rule.From {
+	for i := 0; i < 2; i++ {
+		peer := rule.From[i]
 		if peer.IPBlock == nil {
-			t.Errorf("game peer %d must be an ipBlock (Velocity is off-cluster, not a pod)", i)
+			t.Errorf("game peer %d must be an ipBlock", i)
 		}
 		if peer.PodSelector != nil || peer.NamespaceSelector != nil {
 			t.Errorf("game peer %d must NOT use pod/namespace selectors", i)
 		}
+	}
+	podPeer := rule.From[2]
+	if podPeer.IPBlock != nil || podPeer.NamespaceSelector == nil || podPeer.PodSelector == nil ||
+		podPeer.NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] != p.ControlNamespace ||
+		podPeer.PodSelector.MatchLabels[LabelComponent] != ComponentVelocity {
+		t.Errorf("game peer 2 = %+v, want in-cluster velocity pod peer", podPeer)
 	}
 	if rule.From[0].IPBlock.CIDR != "10.0.0.5/32" {
 		t.Errorf("game cidr[0] = %q", rule.From[0].IPBlock.CIDR)

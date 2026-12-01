@@ -85,12 +85,19 @@ func allowGameFromVelocity(p Params) *networkingv1.NetworkPolicy {
 
 	var ingress []networkingv1.NetworkPolicyIngressRule
 	if len(p.VelocityCIDRs) > 0 {
-		peers := make([]networkingv1.NetworkPolicyPeer, 0, len(p.VelocityCIDRs))
+		peers := make([]networkingv1.NetworkPolicyPeer, 0, len(p.VelocityCIDRs)+1)
 		for _, cidr := range p.VelocityCIDRs {
 			peers = append(peers, networkingv1.NetworkPolicyPeer{
 				IPBlock: &networkingv1.IPBlock{CIDR: cidr},
 			})
 		}
+		peers = append(peers, networkingv1.NetworkPolicyPeer{
+			NamespaceSelector: namespaceSelector(p.ControlNamespace),
+			PodSelector: &metav1.LabelSelector{MatchLabels: map[string]string{
+				LabelPartOf:    controlPlanePartOf,
+				LabelComponent: ComponentVelocity,
+			}},
+		})
 		ingress = []networkingv1.NetworkPolicyIngressRule{{
 			From:  peers,
 			Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &port}},

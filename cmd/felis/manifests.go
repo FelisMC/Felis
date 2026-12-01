@@ -44,7 +44,14 @@ func cmdManifests(args []string, stdout, stderr io.Writer) int {
 	felisImage := fs.String("felis-image", "", "container image the felis-api/operator Deployments run, also passed through as FELIS_IMAGE (REQUIRED)")
 	registryImage := fs.String("registry-image", "", "in-cluster registry image (default: registry 2.8.3, pinned by digest)")
 	postgresImage := fs.String("postgres-image", "", "control-plane database image (default: PostgreSQL 18.6, pinned by digest)")
-	only := fs.String("only", "", `render one part of the bundle instead of all of it: "postgres" is the control-plane database, "replicated-class" the Longhorn StorageClass of controller high availability`)
+	only := fs.String("only", "", `render one part of the bundle instead of all of it: "postgres", "replicated-class", or "velocity"`)
+	velocityImage := fs.String("velocity-image", "", "container JRE image for in-cluster Velocity proxy (default: pinned Temurin 25 JRE)")
+	velocityGamePort := fs.Int("velocity-game-port", int(platform.DefaultVelocityGamePort), "hostPort/containerPort exposed by the in-cluster Velocity proxy")
+	velocityXmx := fs.String("velocity-xmx", platform.DefaultVelocityXmx, "JVM max heap size for in-cluster Velocity proxy (e.g. 1G, 768M)")
+	velocityDir := fs.String("velocity-dir", platform.DefaultVelocityDir, "host directory holding velocity.jar, velocity.toml, forwarding.secret and plugins")
+	velocityLegacyServers := fs.String("velocity-legacy-servers", "", "comma-separated servers using legacy forwarding on the in-cluster Velocity proxy")
+	velocityUID := fs.Int64("velocity-uid", int64(platform.ControlPlaneUID), "numeric UID the in-cluster Velocity container runs as")
+	velocityGID := fs.Int64("velocity-gid", int64(platform.ControlPlaneUID), "numeric GID the in-cluster Velocity container runs as")
 	backupPVC := fs.String("backup-pvc", "felis-backups", "name of the world-archive PVC this bundle renders in the Minecraft namespace and advertises to the backup/restore executors via FELIS_BACKUP_PVC (default: felis-backups; pass an empty value to render none, leaving backup/restore answering 503)")
 	worldsHostPath := fs.String("worlds-host-path", "", "node directory the reaper reads worlds from: each world PVC resolves as <path>/<pvc>, or as the stock local-path directory <path>/<pv-name>_<ns>_<pvc-name> (k3s storage root: /var/lib/rancher/k3s/storage); enables the reaper CronJob (requires --archive-local-path and a non-empty --backup-pvc)")
 	archiveLocalPath := fs.String("archive-local-path", "", "path the backup PVC is mounted at in the reaper CronJob; MUST equal felis.toml [archive] local_path. With the backup PVC alone it renders the retention-only CronJob, which deletes backups past their expiry and never touches a world")
@@ -67,6 +74,10 @@ func cmdManifests(args []string, stdout, stderr io.Writer) int {
 			ControllerNode: *controller, Distributed: *distributed, ControllerHA: *controllerHA,
 			ReplicatedStorageClass: *replicatedClass, PostgresStorage: *postgresStorage,
 			ControlNamespace: *controlNS, MinecraftNamespace: *minecraftNS, PostgresImage: *postgresImage,
+			VelocityImage: *velocityImage, VelocityGamePort: int32(*velocityGamePort),
+			VelocityXmx: *velocityXmx, VelocityDir: *velocityDir,
+			VelocityLegacyServers: *velocityLegacyServers,
+			VelocityUID:           *velocityUID, VelocityGID: *velocityGID,
 		}, stdout, stderr)
 	}
 	params := platform.Params{
@@ -96,8 +107,10 @@ func renderPartialManifest(only string, params platform.Params, stdout, stderr i
 		return renderManifests(stdout, stderr, platform.PostgresObjects(params))
 	case "replicated-class":
 		return renderManifests(stdout, stderr, []platform.Object{platform.ReplicatedStorageClass(platform.Params{ControllerHA: true, ReplicatedStorageClass: params.ReplicatedStorageClass})})
+	case "velocity":
+		return renderManifests(stdout, stderr, platform.VelocityObjects(params))
 	default:
-		fmt.Fprintf(stderr, "felis manifests: --only %q: the parts that render alone are \"postgres\" and \"replicated-class\"\n", only)
+		fmt.Fprintf(stderr, "felis manifests: --only %q: the parts that render alone are \"postgres\", \"replicated-class\" and \"velocity\"\n", only)
 		return 2
 	}
 }

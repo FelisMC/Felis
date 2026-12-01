@@ -3218,78 +3218,60 @@ fi
 
 # Unchanged reruns leave live processes running; changed components still restart.
 
-vsblock="$(awk '/^install_velocity_service\(\) \{/,/^}/' "$BS"; awk '/^velocity_fingerprint\(\) \{/,/^}/' "$BS"; awk '/^heap_megabytes\(\) \{/,/^}/' "$BS")"
+vsblock="$(awk '/^retire_legacy_units\(\) \{/,/^}/' "$BS"; awk '/^install_velocity_service\(\) \{/,/^}/' "$BS"; awk '/^velocity_fingerprint\(\) \{/,/^}/' "$BS")"
 [ -n "$vsblock" ] || { echo "FAIL: no install_velocity_service found in $BS"; exit 1; }
 vdir="$(mktemp -d)"
-mkdir -p "$vdir/v/plugins/felis-link" "$vdir/jre"
+mkdir -p "$vdir/v/plugins/felis-link"
 printf 'jar\n' > "$vdir/v/velocity.jar"
 printf 'plugin\n' > "$vdir/v/plugins/felis-velocity.jar"
-printf 'JAVA_VERSION="25"\n' > "$vdir/jre/release"
-run_velocity_service() { # is-active(0|1) [heap]
-  ACTIVE="$1" FELIS_VELOCITY_XMX="${2:-1G}" VELOCITY_SERVICE="$vdir/unit" VELOCITY_DIR="$vdir/v" JRE_DIR="$vdir/jre" \
-  VELOCITY_FINGERPRINT="$vdir/fp" VELOCITY_USER=felis-velocity FELIS_GAME_PORT=25565 \
-  FELIS_LEGACY_FORWARDING_SERVERS='' bash -c '
+: > "$vdir/felis-velocity.service"
+run_velocity_service() { # ready(0|1) [heap] [image]
+  LOGDIR="$vdir" READY="$1" FELIS_VELOCITY_XMX="${2:-1G}" FELIS_VELOCITY_IMAGE="${3:-}" VELOCITY_SERVICE="$vdir/felis-velocity.service" VELOCITY_DIR="$vdir/v" \
+  VELOCITY_FINGERPRINT="$vdir/fp" VELOCITY_USER=felis-velocity FELIS_GAME_PORT=25565 CONTROL_NS=felis \
+  FELIS_LEGACY_FORWARDING_SERVERS='' HOST_BIN=fakefelis bash -c '
     set -Eeuo pipefail
     ok() { printf "OK: %s\n" "$*"; }
-    felis_internal_ip() { printf "10.43.0.9"; }
-    systemctl() {
-      case "$1" in
-        is-active) [ "$ACTIVE" = 1 ] ;;
-        *) printf "SYSTEMCTL %s\n" "$*" ;;
+    systemctl() { printf "SYSTEMCTL %s\n" "$*" >> "$LOGDIR/systemctl.log"; }
+    fakefelis() { printf "MANIFESTS %s\n" "$*" >> "$LOGDIR/manifests.log"; printf "apiVersion: apps/v1\nkind: Deployment\n"; }
+    kube() {
+      case "$*" in
+        *"get deployment felis-velocity"*) [ "$READY" = 1 ] && printf "1" || printf "0" ;;
+        *"apply -f -"*) cat >/dev/null; printf "KUBE apply\n" ;;
+        *) printf "KUBE %s\n" "$*" ;;
       esac
     }
     '"$vsblock"'
     install_velocity_service'
 }
 out="$(run_velocity_service 1)"
-expect "a proxy with no recorded start is restarted" "SYSTEMCTL restart felis-velocity" "$out"
-expect "the default 1G ceiling runs the serial collector and C1 from a 16M start" \
-  "java -Xms16M -Xmx1G -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Dmojang" "$(cat "$vdir/unit")"
-case "$(cat "$vdir/unit")" in
-  *AlwaysPreTouch*|*UseG1GC*) echo "FAIL a 1G proxy pre-touches its heap or runs G1: $(grep ExecStart "$vdir/unit")"; fails=$((fails + 1)) ;;
-  *) echo "PASS a 1G proxy neither pre-touches its heap nor runs G1" ;;
-esac
+expect "legacy felis-velocity.service is retired" "SYSTEMCTL disable --now felis-velocity.service" "$(cat "$vdir/systemctl.log")"
+expect "manifests renders --only velocity with heap and port" "MANIFESTS manifests --only velocity --control-namespace felis --velocity-game-port 25565 --velocity-xmx 1G" "$(cat "$vdir/manifests.log")"
+expect "a proxy with no recorded start is restarted" "KUBE -n felis rollout restart deployment/felis-velocity" "$out"
 [ -s "$vdir/fp" ] && echo "PASS the restart records what the proxy runs" \
   || { echo "FAIL no fingerprint was recorded after the restart"; fails=$((fails + 1)); }
 out="$(run_velocity_service 1)"
 case "$out" in
-  *"SYSTEMCTL restart"*) echo "FAIL an unchanged rerun restarted the proxy"; fails=$((fails + 1)) ;;
+  *"rollout restart"*) echo "FAIL an unchanged rerun restarted the proxy"; fails=$((fails + 1)) ;;
   *"felis-velocity unchanged; left running"*) echo "PASS an unchanged rerun leaves the proxy running" ;;
   *) echo "FAIL install_velocity_service died on an unchanged rerun: $out"; fails=$((fails + 1)) ;;
 esac
 printf 'plugin v2\n' > "$vdir/v/plugins/felis-velocity.jar"
-expect "a changed plugin jar restarts the proxy" "SYSTEMCTL restart felis-velocity" "$(run_velocity_service 1)"
-expect "a stopped proxy is started whatever the fingerprint" "SYSTEMCTL restart felis-velocity" "$(run_velocity_service 0)"
-printf 'JAVA_VERSION="25.0.1"\n' > "$vdir/jre/release"
-expect "a patched JRE restarts the proxy" "SYSTEMCTL restart felis-velocity" "$(run_velocity_service 1)"
-expect "a new heap size restarts the proxy" "SYSTEMCTL restart felis-velocity" "$(run_velocity_service 1 3G)"
-expect "a ceiling above 1G runs G1, whose periodic collection hands idle growth back" \
-  "java -Xms64M -Xmx3G -XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:G1PeriodicGCInterval=60000 -Dmojang" "$(cat "$vdir/unit")"
-case "$(cat "$vdir/unit")" in
-  *AlwaysPreTouch*|*UseSerialGC*|*TieredStopAtLevel*) echo "FAIL a 3G proxy carries a small proxy's flags or pre-touches: $(grep ExecStart "$vdir/unit")"; fails=$((fails + 1)) ;;
-  *) echo "PASS a 3G proxy keeps G1 and both compilers" ;;
-esac
-run_velocity_service 1 1024M >/dev/null
-expect "1024M is still a small proxy" "java -Xms16M -Xmx1024M -XX:+UseSerialGC " "$(cat "$vdir/unit")"
-run_velocity_service 1 1025M >/dev/null
-expect "a megabyte past 1G is a large one" "java -Xms64M -Xmx1025M -XX:+UseG1GC " "$(cat "$vdir/unit")"
-run_velocity_service 1 384M >/dev/null
-expect "a small ceiling runs the small proxy's flags" \
-  "java -Xms16M -Xmx384M -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Dmojang" "$(cat "$vdir/unit")"
-# `felis rotate-token velocity` rewrites service-token, which the plugin re-reads by itself:
-# that line alone changing leaves the proxy running, and any other change restarts it.
+expect "a changed plugin jar restarts the proxy" "KUBE -n felis rollout restart deployment/felis-velocity" "$(run_velocity_service 1)"
+expect "a stopped proxy is started whatever the fingerprint" "KUBE -n felis rollout restart deployment/felis-velocity" "$(run_velocity_service 0)"
+expect "a new JRE image restarts the proxy" "KUBE -n felis rollout restart deployment/felis-velocity" "$(run_velocity_service 1 1G eclipse-temurin:25.0.1-jre)"
+expect "a new heap size restarts the proxy" "KUBE -n felis rollout restart deployment/felis-velocity" "$(run_velocity_service 1 3G)"
 props="$vdir/v/plugins/felis-link/felis-link.properties"
 printf 'api-base-url=http://a\nservice-token=one\n' > "$props"
-expect "new proxy properties restart the proxy" "SYSTEMCTL restart felis-velocity" "$(run_velocity_service 1 384M)"
+expect "new proxy properties restart the proxy" "KUBE -n felis rollout restart deployment/felis-velocity" "$(run_velocity_service 1 384M)"
 printf 'api-base-url=http://a\nservice-token=two\n' > "$props"
 out="$(run_velocity_service 1 384M)"
 case "$out" in
-  *"SYSTEMCTL restart"*) echo "FAIL a new service-token alone restarted the proxy"; fails=$((fails + 1)) ;;
+  *"rollout restart"*) echo "FAIL a new service-token alone restarted the proxy"; fails=$((fails + 1)) ;;
   *"felis-velocity unchanged; left running"*) echo "PASS a new service-token alone leaves the proxy running" ;;
   *) echo "FAIL install_velocity_service died on a new service-token: $out"; fails=$((fails + 1)) ;;
 esac
 printf 'api-base-url=http://b\nservice-token=two\n' > "$props"
-expect "another change to the proxy properties restarts the proxy" "SYSTEMCTL restart felis-velocity" "$(run_velocity_service 1 384M)"
+expect "another change to the proxy properties restarts the proxy" "KUBE -n felis rollout restart deployment/felis-velocity" "$(run_velocity_service 1 384M)"
 rm -rf "$vdir"
 
 ssblock="$(awk '/^restart_existing_system_servers\(\) \{/,/^}/' "$BS")"
