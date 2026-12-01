@@ -159,7 +159,7 @@ func TestBackupFinding(t *testing.T) {
 	touch(t0.Add(-30*time.Hour), "daily")
 	if f := BackupFinding(dir, t0); f == nil || f.Key != "db-backup" ||
 		f.SummaryEN != "the newest daily control-plane database backup is 30h old (felis-db-20260923T060000Z-daily.tar); the newer felis-db-20260924T110000Z-manual.tar came from a manual run or another job and ages while the timer stays broken" ||
-		!strings.Contains(f.Hint, "sudo systemctl start felis-db-backup") {
+		!strings.Contains(f.Hint, "sudo felis db backup -label daily") {
 		t.Fatalf("stale daily under a fresh manual: %+v", f)
 	}
 	stale := t.TempDir()

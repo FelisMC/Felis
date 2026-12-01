@@ -184,9 +184,17 @@ func RegistryIngressPolicy(p Params) *networkingv1.NetworkPolicy {
 	p = p.withDefaults()
 	tcp := corev1.ProtocolTCP
 	port := intstr.FromInt32(p.RegistryPort)
+	buildToolsPeer := networkingv1.NetworkPolicyPeer{
+		NamespaceSelector: namespaceSelector(p.ControlNamespace),
+		PodSelector: &metav1.LabelSelector{MatchLabels: map[string]string{
+			LabelPartOf:    controlPlanePartOf,
+			LabelComponent: ComponentBuildTools,
+		}},
+	}
 	peers := []networkingv1.NetworkPolicyPeer{
 		{NamespaceSelector: namespaceSelector(p.BuildNamespace)},
 		controlPlaneAPIPeer(p.ControlNamespace),
+		buildToolsPeer,
 	}
 	for _, cidr := range p.RegistryNodeCIDRs {
 		peers = append(peers, networkingv1.NetworkPolicyPeer{IPBlock: &networkingv1.IPBlock{CIDR: cidr}})

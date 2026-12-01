@@ -2170,9 +2170,9 @@ case "$release_config" in
   *"[features]"*) echo "FAIL an older binary must not receive [features]"; fails=$((fails + 1)) ;;
   *) echo "PASS an older binary receives no [features] section" ;;
 esac
-grep -F 'mirror-build-tools -config ${STATE_DIR}/felis.host.toml' "$BS" >/dev/null \
-  && echo "PASS build-tools service passes felis.host.toml to mirror-build-tools" \
-  || { echo "FAIL build-tools service does not pass -config to mirror-build-tools"; fails=$((fails + 1)); }
+grep -F -- '--build-tools-status-host-path "$(dirname "$BUILD_TOOLS_STATUS")"' "$BS" >/dev/null \
+  && echo "PASS deploy_bundle renders the in-cluster felis-build-tools CronJob" \
+  || { echo "FAIL deploy_bundle does not pass --build-tools-status-host-path"; fails=$((fails + 1)); }
 
 cp "$rdir/out.toml" "$rdir/felis.host.toml"
 run_write "$rdir/out2.toml"
@@ -2491,29 +2491,33 @@ tblock="$(awk '/^install_db_backup_timer\(\) \{/,/^}/' "$BS")"
   || { echo "FAIL: the extracted block is not install_db_backup_timer -- did its closing brace move?"; exit 1; }
 
 tdir="$(mktemp -d)"
+retireblock="$(awk '/^retire_legacy_units\(\) \{/,/^}/' "$BS")"
 run_timer() { # exit status of the first backup
-  FIRST="$1" DB_BACKUP_SERVICE="$tdir/felis-db-backup.service" DB_BACKUP_TIMER="$tdir/felis-db-backup.timer" \
+  LOGDIR="$tdir" FIRST="$1" DB_BACKUP_SERVICE="$tdir/felis-db-backup.service" DB_BACKUP_TIMER="$tdir/felis-db-backup.timer" \
     FELIS_DB_BACKUP_DIR="$tdir/db-backups" FELIS_DB_BACKUP_KEEP=7 FELIS_DB_BACKUP_TIME='*-*-* 04:00:00' \
     FELIS_DB_BACKUP_METRICS=/var/lib/node_exporter/textfile_collector/felis_db_backup.prom \
-    HOST_BIN=/usr/local/bin/felis STATE_DIR=/etc/felis bash -c '
+    HOST_BIN=fakefelis STATE_DIR=/etc/felis bash -c '
     ok() { printf "OK: %s\n" "$*"; }; warn() { printf "WARN: %s\n" "$*"; }
     log() { printf "LOG: %s\n" "$*"; }; die() { printf "DIE: %s\n" "$*"; exit 1; }
-    systemctl() { printf "SYSTEMCTL: %s\n" "$*"; [ "$1" != start ] || return "$FIRST"; }
-    journalctl() { printf "JOURNAL: pg_dump: connection refused\n"; }
+    systemctl() { printf "SYSTEMCTL: %s\n" "$*" >> "$LOGDIR/systemctl.log"; }
+    fakefelis() { printf "FELIS: %s\n" "$*"; [ "$FIRST" = 0 ] || printf "pg_dump: connection refused\n" >&2; return "$FIRST"; }
+    '"$retireblock"'
     '"$tblock"'
     install_db_backup_timer' 2>&1
 }
 
+: > "$tdir/felis-db-backup.service"
+: > "$tdir/felis-db-backup.timer"
 out="$(run_timer 0)"
-unit="$(cat "$tdir/felis-db-backup.service")"
-timer="$(cat "$tdir/felis-db-backup.timer")"
-expect "the unit runs a daily-labelled backup with the configured retention" \
-  "ExecStart=/usr/local/bin/felis db backup -config /etc/felis/felis.host.toml -dir $tdir/db-backups -label daily -keep 7 -metrics-file /var/lib/node_exporter/textfile_collector/felis_db_backup.prom" "$unit"
-expect "the timer fires at the configured time" "OnCalendar=*-*-* 04:00:00" "$timer"
-expect "a missed run (host off at 03:30) catches up at boot" "Persistent=true" "$timer"
-expect "the timer is enabled" "SYSTEMCTL: enable --now felis-db-backup.timer" "$out"
-expect "the first backup runs during the install" "SYSTEMCTL: start felis-db-backup.service" "$out"
-expect "a working first backup is reported" "OK: database backups: daily" "$out"
+expect "legacy db-backup timer is disabled on upgrade" "SYSTEMCTL: disable --now felis-db-backup.timer" "$(cat "$tdir/systemctl.log")"
+expect "the first backup runs directly with configured retention" \
+  "FELIS: db backup -config /etc/felis/felis.host.toml -dir $tdir/db-backups -label daily -keep 7 -metrics-file /var/lib/node_exporter/textfile_collector/felis_db_backup.prom" "$out"
+expect "a working first backup is reported" "OK: database backups: daily at *-*-* 04:00:00 via felis-node-control" "$out"
+if [ -e "$tdir/felis-db-backup.service" ] || [ -e "$tdir/felis-db-backup.timer" ]; then
+  echo "FAIL legacy db-backup units were left behind"; fails=$((fails + 1))
+else
+  echo "PASS legacy db-backup units are retired"
+fi
 if [ "$(stat -c %a "$tdir/db-backups" 2>/dev/null || stat -f %Lp "$tdir/db-backups")" = 700 ]; then
   echo "PASS the backup directory is private"
 else
@@ -2521,7 +2525,7 @@ else
 fi
 
 out="$(run_timer 1)"
-expect "a failed first backup shows its log" "JOURNAL: pg_dump: connection refused" "$out"
+expect "a failed first backup shows its log" "pg_dump: connection refused" "$out"
 expect "a failed first backup is a loud warning" "WARN: the first database backup failed" "$out"
 rm -rf "$tdir"
 
@@ -2530,22 +2534,24 @@ ublock="$(awk '/^install_update_check_timer\(\) \{/,/^}/' "$BS")"
 [ "$(printf '%s\n' "$ublock" | wc -l)" -lt 60 ] \
   || { echo "FAIL: the extracted block is not install_update_check_timer -- did its closing brace move?"; exit 1; }
 udir="$(mktemp -d)"
-out="$(UPDATE_CHECK_SERVICE="$udir/felis-update-check.service" UPDATE_CHECK_TIMER="$udir/felis-update-check.timer" \
+: > "$udir/felis-update-check.service"
+: > "$udir/felis-update-check.timer"
+out="$(LOGDIR="$udir" UPDATE_CHECK_SERVICE="$udir/felis-update-check.service" UPDATE_CHECK_TIMER="$udir/felis-update-check.timer" \
   HOST_BIN=/usr/local/bin/felis STATE_DIR=/etc/felis bash -c '
   ok() { printf "OK: %s\n" "$*"; }; warn() { printf "WARN: %s\n" "$*"; }
-  systemctl() { printf "SYSTEMCTL: %s\n" "$*"; }
+  systemctl() { printf "SYSTEMCTL: %s\n" "$*" >> "$LOGDIR/systemctl.log"; }
+  nohup() { printf "BG: %s\n" "$*" >> "$LOGDIR/bg.log"; }
+  '"$retireblock"'
   '"$ublock"'
   install_update_check_timer' 2>&1)"
-unit="$(cat "$udir/felis-update-check.service")"
-timer="$(cat "$udir/felis-update-check.timer")"
-expect "the version check records its result for the panel" \
-  "ExecStart=/usr/local/bin/felis update --record -config /etc/felis/felis.host.toml" "$unit"
-expect "the version check is a oneshot" "Type=oneshot" "$unit"
-expect "the version check runs daily" "OnCalendar=*-*-* 05:30:00" "$timer"
-expect "a missed check catches up at boot" "Persistent=true" "$timer"
-expect "the version check timer is enabled" "SYSTEMCTL: enable --now felis-update-check.timer" "$out"
-expect "the first check runs without holding up the install" "SYSTEMCTL: start --no-block felis-update-check.service" "$out"
-expect "the install says where the result shows" "OK: version check: daily; the panel's Updates page" "$out"
+expect "legacy update-check timer is disabled" "SYSTEMCTL: disable --now felis-update-check.timer" "$(cat "$udir/systemctl.log")"
+expect "the first check runs without holding up the install" "BG: /usr/local/bin/felis update --record -config /etc/felis/felis.host.toml" "$(cat "$udir/bg.log")"
+expect "the install says where the result shows" "OK: version check: daily via felis-node-control; the panel's Updates page" "$out"
+if [ -e "$udir/felis-update-check.service" ] || [ -e "$udir/felis-update-check.timer" ]; then
+  echo "FAIL legacy update-check units were left behind"; fails=$((fails + 1))
+else
+  echo "PASS legacy update-check units are retired"
+fi
 rm -rf "$udir"
 order="$(awk '/^main\(\) \{/,/^}/' "$BS" | grep -nE '^[[:space:]]*(install_velocity|install_update_check_timer)$' | tr '\n' ' ')"
 case "$order" in
@@ -2892,7 +2898,7 @@ esac
 # Preserve configured buckets and encryption keys; report local-only backups explicitly.
 
 ofile="$(mktemp)"
-for fn in write_file_atomic validate_offsite_settings persisted_offsite_block offsite_block offsite_enabled configure_offsite install_offsite_timer summary_offsite; do
+for fn in write_file_atomic validate_offsite_settings persisted_offsite_block offsite_block offsite_enabled configure_offsite retire_legacy_units install_offsite_timer summary_offsite; do
   blk="$(awk "/^${fn}\\(\\) \\{/,/^}/" "$BS")"
   [ -n "$blk" ] || { echo "FAIL: no ${fn} found in $BS"; exit 1; }
   [ "$(printf '%s\n' "$blk" | wc -l)" -lt 120 ] \
@@ -3053,65 +3059,60 @@ out="$(run_offsite 'configure_offsite; install_offsite_timer; summary_offsite; e
 expect "no bucket leaves the off-site copy off" "enabled=0" "$out"
 expect "no bucket is a loud warning" "WARN: NO OFF-SITE COPY" "$out"
 
-out="$(OFFSITE_ENABLED=1 run_offsite install_offsite_timer)"
-unit="$(cat "$odir/felis-offsite.service")"
-timer="$(cat "$odir/felis-offsite.timer")"
-expect "the unit loads the secrets" "EnvironmentFile=$odir/offsite.env" "$unit"
-expect "the unit syncs from the host config" \
-  "ExecStart=fakefelis offsite sync -config $odir/felis.host.toml -env-file $odir/offsite.env -db-dir /var/lib/felis/db-backups -backup-pvc \"felis-backups\"" "$unit"
-expect "a pass over a big archive is not cut off at the hour" "TimeoutStartSec=24h" "$unit"
-expect "the copy runs hourly" "OnCalendar=hourly" "$timer"
-expect "a missed run catches up at boot" "Persistent=true" "$timer"
-expect "the timer is enabled" "SYSTEMCTL: enable --now felis-offsite.timer" "$out"
+: > "$odir/felis-offsite.service"
+: > "$odir/felis-offsite.timer"
+rm -f "$odir/systemctl.log" "$odir/bg.log"
+out="$(OFFSITE_ENABLED=1 run_offsite 'systemctl() { printf "SYSTEMCTL: %s\n" "$*" >> "$STATE_DIR/systemctl.log"; }; nohup() { printf "BG: %s\n" "$*" >> "$STATE_DIR/bg.log"; }; install_offsite_timer')"
+expect "legacy offsite timer is retired" "SYSTEMCTL: disable --now felis-offsite.timer" "$(cat "$odir/systemctl.log")"
 expect "the bucket and its key are checked during the install" "RUN: offsite check-key -config $odir/felis.host.toml -env-file $odir/offsite.env" "$out"
-expect "the first copy runs in the background" "SYSTEMCTL: start --no-block felis-offsite.service" "$out"
+expect "the first copy runs in the background" "BG: fakefelis offsite sync -config $odir/felis.host.toml -env-file $odir/offsite.env -db-dir /var/lib/felis/db-backups -backup-pvc felis-backups" "$(cat "$odir/bg.log")"
 
-out="$(OFFSITE_ENABLED=1 CHECK_FAILS=1 run_offsite install_offsite_timer)"
+out="$(OFFSITE_ENABLED=1 CHECK_FAILS=1 run_offsite 'nohup() { printf "BG: %s\n" "$*"; }; install_offsite_timer')"
 expect "an unreachable bucket shows why" "bucket: access denied" "$out"
 expect "an unreachable bucket is a loud warning" "WARN: the [offsite] bucket did not answer" "$out"
 case "$out" in
-  *"start --no-block"*) echo "FAIL a failed check still started the copy"; fails=$((fails + 1)) ;;
+  *"BG: fakefelis offsite sync"*) echo "FAIL a failed check still started the copy"; fails=$((fails + 1)) ;;
   *) echo "PASS a failed check does not start the copy" ;;
 esac
 
 # A reinstall that lost offsite.env generates a fresh key; a bucket sealed with the old one
 # must stop the install's copy and say what to do, not read as an unreachable bucket.
-out="$(OFFSITE_ENABLED=1 OFFSITE_KEY_NEW=1 FELIS_OFFSITE_KEY=NEWKEY KEY_MISMATCH=1 run_offsite 'install_offsite_timer; summary_offsite')"
+out="$(OFFSITE_ENABLED=1 OFFSITE_KEY_NEW=1 FELIS_OFFSITE_KEY=NEWKEY KEY_MISMATCH=1 run_offsite 'nohup() { printf "BG: %s\n" "$*"; }; install_offsite_timer; summary_offsite')"
 expect "a key mismatch shows both ids" "the bucket records key id 1111111111111111, this key is 2222222222222222" "$out"
 expect "a key mismatch is a loud warning" "WARN: The [offsite] bucket's objects are sealed with another key than the one in" "$out"
 expect "a key mismatch says the key was generated by this run" "WARN: This run generated that key" "$out"
 expect "a key mismatch says how to fix it" "WARN: Set FELIS_OFFSITE_KEY in $odir/offsite.env to the key the bucket was written with" "$out"
 expect "the summary says the copy stopped" "WARN: OFF-SITE COPY STOPPED" "$out"
-expect "the timer stays for the run after the fix" "SYSTEMCTL: enable --now felis-offsite.timer" "$out"
 case "$out" in
-  *"start --no-block"* | *"did not answer"* | *"Store it NOW"* | *NEWKEY*)
+  *"BG: fakefelis offsite sync"* | *"did not answer"* | *"Store it NOW"* | *NEWKEY*)
     echo "FAIL a key mismatch started the copy, read as an unreachable bucket or showed the refused key: $out"; fails=$((fails + 1)) ;;
   *) echo "PASS a key mismatch neither starts the copy nor asks to store the refused key" ;;
 esac
-out="$(OFFSITE_ENABLED=1 KEY_MISMATCH=1 run_offsite install_offsite_timer)"
+out="$(OFFSITE_ENABLED=1 KEY_MISMATCH=1 run_offsite 'nohup() { :; }; install_offsite_timer')"
 case "$out" in
   *"This run generated"*) echo "FAIL a kept key was called generated"; fails=$((fails + 1)) ;;
   *) echo "PASS a kept key that mismatches is not called generated" ;;
 esac
 rm -f "$odir/tty"
-out="$(OFFSITE_ENABLED=1 OFFSITE_KEY_NEW=1 FELIS_OFFSITE_KEY=NEWKEY OFFSITE_KEY_TTY="$odir/tty" run_offsite 'install_offsite_timer; summary_offsite')"
+out="$(OFFSITE_ENABLED=1 OFFSITE_KEY_NEW=1 FELIS_OFFSITE_KEY=NEWKEY OFFSITE_KEY_TTY="$odir/tty" run_offsite 'nohup() { :; }; install_offsite_timer; summary_offsite')"
 expect "a key the bucket takes is shown on the terminal" "WARN:     FELIS_OFFSITE_KEY=NEWKEY" "$(cat "$odir/tty" 2>/dev/null)"
 
 # Restored hosts stand by for the current writer but still record the initial sync status.
-out="$(OFFSITE_ENABLED=1 run_offsite install_offsite_timer)"
+out="$(OFFSITE_ENABLED=1 run_offsite 'nohup() { :; }; install_offsite_timer')"
 expect "the install asks which host writes the bucket" "RUN: offsite take-over -config $odir/felis.host.toml -env-file $odir/offsite.env" "$out"
 case "$out" in
   *"take-over -yes"* | *"-config $odir/felis.host.toml -env-file $odir/offsite.env -yes"*) echo "FAIL the install took the bucket over: $out"; fails=$((fails + 1)) ;;
   *) echo "PASS the install only asks, never takes the bucket over" ;;
 esac
-out="$(OFFSITE_ENABLED=1 STANDBY=1 RESTORE_FROM_OFFSITE=1 RESTORE_TAKE_OVER=1 run_offsite 'install_offsite_timer; summary_offsite')"
+out="$(OFFSITE_ENABLED=1 STANDBY=1 RESTORE_FROM_OFFSITE=1 RESTORE_TAKE_OVER=1 run_offsite 'nohup() { :; }; install_offsite_timer; summary_offsite')"
 expect "a rebuild that takes the bucket over says so instead of standing by" "LOG: another host writes the [offsite] bucket; this host takes it over once the rebuild from it finishes" "$out"
 case "$out" in *"OFF-SITE COPY ON STANDBY"*|*"run sudo felis offsite take-over"*) echo "FAIL a take-over rebuild was told to take the bucket over by hand"; fails=$((fails + 1)) ;; *) echo "PASS a take-over rebuild is not told to take the bucket over by hand" ;; esac
-out="$(OFFSITE_ENABLED=1 STANDBY=1 run_offsite 'install_offsite_timer; summary_offsite')"
+rm -f "$odir/bg.log"
+out="$(OFFSITE_ENABLED=1 STANDBY=1 run_offsite 'nohup() { printf "BG: %s\n" "$*" >> "$STATE_DIR/bg.log"; }; install_offsite_timer; summary_offsite')"
 expect "a standby host names the writer" "WARN:   host prod-1 (id 3333333333333333) writes the bucket, last at 2026-09-27 07:00:00 (20m ago)" "$out"
 expect "a standby host is a loud warning" "WARN: Another host writes the [offsite] bucket, and this host was built from its backup:" "$out"
 expect "a standby host says how to take over" "WARN: this host replaces it for good, run sudo felis offsite take-over -yes, then" "$out"
-expect "a standby host still records itself through the first copy" "SYSTEMCTL: start --no-block felis-offsite.service" "$out"
+expect "a standby host still records itself through the first copy" "BG: fakefelis offsite sync" "$(cat "$odir/bg.log")"
 expect "the summary says the copy stands by" "WARN: OFF-SITE COPY ON STANDBY: another host writes the [offsite] bucket (see above)." "$out"
 expect "a standby host still says where its key is" "LOG: Off-site copy: the encryption key is in" "$out"
 case "$out" in
@@ -3119,32 +3120,34 @@ case "$out" in
   *) echo "PASS a standby host reads as standing by only" ;;
 esac
 # Report displaced former writers distinctly from standby hosts so owners can recover bucket control.
-out="$(OFFSITE_ENABLED=1 DISPLACED=1 run_offsite 'install_offsite_timer; summary_offsite')"
+out="$(OFFSITE_ENABLED=1 DISPLACED=1 run_offsite 'nohup() { :; }; install_offsite_timer; summary_offsite')"
 expect "a displaced host names the host that took over" "WARN:   host spare-1 (id 4444444444444444) writes the bucket, last at 2026-09-27 07:10:00 (10m ago)" "$out"
 expect "a displaced host is a loud warning" "WARN: Another host took the [offsite] bucket over from this host:" "$out"
-expect "a displaced host says how to take the bucket back" "WARN: sudo felis offsite take-over -yes, then sudo systemctl start felis-offsite.service" "$out"
+expect "a displaced host says how to take the bucket back" "WARN: sudo felis offsite take-over -yes, then sudo felis offsite sync" "$out"
 expect "the summary says the copy stopped" "WARN: OFF-SITE COPY STOPPED: another host took the [offsite] bucket over (see above)." "$out"
 expect "a displaced host still says where its key is" "LOG: Off-site copy: the encryption key is in" "$out"
 case "$out" in
   *"OK: off-site copy: hourly"* | *"could not tell"* | *"ON STANDBY"* | *"built from its backup:"* | *"sealed with another key"*) echo "FAIL a displaced host read as copying, as an error, as a standby or as a key mismatch: $out"; fails=$((fails + 1)) ;;
   *) echo "PASS a displaced host reads as taken over only" ;;
 esac
-out="$(OFFSITE_ENABLED=1 WRITER_FAILS=1 run_offsite 'install_offsite_timer; summary_offsite')"
+out="$(OFFSITE_ENABLED=1 WRITER_FAILS=1 run_offsite 'nohup() { :; }; install_offsite_timer; summary_offsite')"
 expect "an unreadable writer record shows why" "felis-writer in the bucket is not a record Felis wrote" "$out"
 expect "an unreadable writer record is a warning" "WARN: could not tell which host writes the [offsite] bucket (error above)" "$out"
 case "$out" in
   *"OK: off-site copy: hourly"* | *"ON STANDBY"*) echo "FAIL an unreadable writer record read as copying or standing by: $out"; fails=$((fails + 1)) ;;
   *) echo "PASS an unreadable writer record reads as neither copying nor standing by" ;;
 esac
-out="$(OFFSITE_ENABLED=1 run_offsite 'install_offsite_timer; summary_offsite')"
-expect "the host that writes the bucket copies" "OK: off-site copy: hourly to the [offsite] bucket, first copy started" "$out"
+out="$(OFFSITE_ENABLED=1 run_offsite 'nohup() { :; }; install_offsite_timer; summary_offsite')"
+expect "the host that writes the bucket copies" "OK: off-site copy: hourly via felis-node-control to the [offsite] bucket, first copy started" "$out"
 case "$out" in
   *"ON STANDBY"* | *"Another host writes"*) echo "FAIL the writer was called a standby: $out"; fails=$((fails + 1)) ;;
   *) echo "PASS the writer is not called a standby" ;;
 esac
 
+: > "$odir/felis-offsite.service"
+: > "$odir/felis-offsite.timer"
 out="$(OFFSITE_ENABLED=0 run_offsite 'systemctl() { printf "SYSTEMCTL: %s\n" "$*" >> "$STATE_DIR/systemctl.log"; }; install_offsite_timer')"
-expect "removing [offsite] disables the timer" "SYSTEMCTL: disable --now felis-offsite.timer" "$(cat "$odir/systemctl.log")"
+expect "removing [offsite] disables the legacy timer" "SYSTEMCTL: disable --now felis-offsite.timer" "$(cat "$odir/systemctl.log")"
 expect "removing [offsite] says so" "WARN: no [offsite] bucket is configured any more" "$out"
 if [ -e "$odir/felis-offsite.service" ] || [ -e "$odir/felis-offsite.timer" ]; then
   echo "FAIL removing [offsite] left the units behind"; fails=$((fails + 1))
@@ -5673,8 +5676,9 @@ run_restore() { # $1 mode, $2 bundle, $3 take over, $4 exit status of felis
     die() { printf "DIE: %s\n" "$*"; exit 1; }
     log() { :; }; ok() { printf "OK: %s\n" "$*"; }
     felis_stub() { echo "FELIS $*"; return "$RC"; }
-    systemctl() { echo "SYSTEMCTL $*"; }
-    HOST_BIN=felis_stub
+    nohup() { echo "BG $*" >&3; }
+    exec 3>&1
+    HOST_BIN=felis_stub STATE_DIR=/etc/felis OFFSITE_ENV=/etc/felis/offsite.env FELIS_DB_BACKUP_DIR=/var/lib/felis/db-backups FELIS_BACKUP_PVC=felis-backups
     '"$rfblock"'
     restore_from_offsite
     echo DONE' 2>&1
@@ -5683,8 +5687,8 @@ case "$(run_restore 0 "" 0)" in *FELIS*) echo "FAIL a plain install must not run
 expect "a rebuild runs felis restore-host" "FELIS restore-host -yes
 OK: rebuilt from the off-site copy" "$(run_restore 1 "" 0)"
 expect "a rebuild passes the named bundle and the take-over" "FELIS restore-host -yes -bundle felis-db-x.tar -take-over" "$(run_restore 1 felis-db-x.tar 1)"
-expect "a rebuild that took the bucket over copies to it at once" "SYSTEMCTL start --no-block felis-offsite.service" "$(run_restore 1 "" 1)"
-case "$(run_restore 1 "" 0)" in *SYSTEMCTL*) echo "FAIL a rebuild that left the bucket to its writer started a copy"; fails=$((fails + 1)) ;; *) echo "PASS a rebuild without the take-over copies nothing" ;; esac
+expect "a rebuild that took the bucket over copies to it at once" "BG felis_stub offsite sync -config /etc/felis/felis.host.toml" "$(run_restore 1 "" 1)"
+case "$(run_restore 1 "" 0)" in *"BG felis_stub offsite sync"*) echo "FAIL a rebuild that left the bucket to its writer started a copy"; fails=$((fails + 1)) ;; *) echo "PASS a rebuild without the take-over copies nothing" ;; esac
 out="$(run_restore 1 "" 0 1)"
 expect "a rebuild that stops says how to carry on" "DIE: the rebuild stopped before it finished; fix the cause above and run: sudo felis restore-host -yes" "$out"
 case "$out" in *DONE*) echo "FAIL a failed rebuild must stop the install"; fails=$((fails + 1)) ;; esac

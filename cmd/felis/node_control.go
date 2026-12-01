@@ -22,6 +22,7 @@ import (
 
 	felis "felis.lolicon.best"
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
+	"felis.lolicon.best/internal/dbbackup"
 	"felis.lolicon.best/internal/distributed"
 	"felis.lolicon.best/internal/nodecontrol"
 	"felis.lolicon.best/internal/placement"
@@ -44,6 +45,9 @@ func cmdNodeControl(args []string, stdout, stderr io.Writer) int {
 	config := fs.String("config", "/etc/felis/felis.host.toml", "host configuration")
 	ns := fs.String("namespace", platform.DefaultMinecraftNamespace, "world namespace")
 	controlNS := fs.String("control-namespace", platform.DefaultControlNamespace, "control namespace")
+	backupPVC := fs.String("backup-pvc", "felis-backups", "world archive PVC passed to periodic offsite sync")
+	dbBackupDir := fs.String("db-backup-dir", dbbackup.DefaultDir, "control-plane database backup directory")
+	dbBackupMetrics := fs.String("db-backup-metrics", "", "node-exporter textfile path for periodic database backups")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -68,7 +72,16 @@ func cmdNodeControl(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	execute := nodeExecutor{cs: cs, binary: exe, kubeconfig: *kubeconfig, config: *config, namespace: *ns, controlNamespace: *controlNS, stateDir: *dir}
+	sched := newHostScheduler(schedulerConfig{
+		binary:          exe,
+		kubeconfig:      *kubeconfig,
+		configFile:      *config,
+		dbBackupDir:     *dbBackupDir,
+		dbBackupMetrics: *dbBackupMetrics,
+		backupPVC:       *backupPVC,
+		out:             stdout,
+	})
+	execute := nodeExecutor{cs: cs, binary: exe, kubeconfig: *kubeconfig, config: *config, namespace: *ns, controlNamespace: *controlNS, stateDir: *dir, scheduler: sched}
 	listener, err := listenNodeControlSocket(*socket)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -81,12 +94,14 @@ func cmdNodeControl(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	configureNodeControlManager(manager, execute)
+	sched.Start(ctx)
 	server := &http.Server{Handler: manager.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second}
 	go func() { <-ctx.Done(); server.Close() }()
 	fmt.Fprintln(stdout, "node-control listening on", *socket)
 	err = server.Serve(listener)
 	cancel()
 	manager.Wait()
+	sched.Wait()
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -171,6 +186,7 @@ type nodeExecutor struct {
 	// runHost and pollEvery stand in for systemd and its polling interval in the update task's tests.
 	runHost   func(context.Context, string, ...string) ([]byte, error)
 	pollEvery time.Duration
+	scheduler *hostScheduler
 }
 
 func (e nodeExecutor) selfName() string {

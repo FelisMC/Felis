@@ -127,7 +127,7 @@ func (e nodeExecutor) overview(ctx context.Context) (any, error) {
 		At:              env.now.UTC(),
 		Version:         resolvedVersion(),
 		Disks:           collectHostDisks(env.w.diskPaths),
-		Units:           hostUnits(ctx, env),
+		Units:           mergeScheduledUnits(hostUnits(ctx, env), e.scheduler),
 		Alerts:          []hostAlert{},
 		DatabaseBackups: []hostBundle{},
 	}
@@ -271,8 +271,24 @@ func hostUnits(ctx context.Context, env statusEnv) []hostUnit {
 	return units
 }
 
-// currentHostSettings reads the settings the panel can change from the units the
-// installer wrote, which is what the host runs whatever host-settings.env says.
+func mergeScheduledUnits(units []hostUnit, sched *hostScheduler) []hostUnit {
+	if sched == nil {
+		return units
+	}
+	seen := map[string]bool{}
+	for _, u := range units {
+		seen[u.Name] = true
+	}
+	for _, u := range sched.Statuses() {
+		if !seen[u.Name] {
+			units = append(units, u)
+		}
+	}
+	return units
+}
+
+// currentHostSettings reads the settings the panel can change from host-settings.env
+// (and falls back to legacy systemd units when present).
 func currentHostSettings(unitDir string) hostSettingsView {
 	var v hostSettingsView
 	if raw, err := os.ReadFile(filepath.Join(unitDir, "felis-db-backup.timer")); err == nil {
@@ -295,6 +311,17 @@ func currentHostSettings(unitDir string) hostSettingsView {
 	if raw, err := os.ReadFile(filepath.Join(unitDir, "felis-velocity.service")); err == nil {
 		if m := unitXmx.FindStringSubmatch(string(raw)); m != nil {
 			v.VelocityXmx = m[1]
+		}
+	}
+	if vals, err := readEnvFile(hostSettingsFile); err == nil {
+		if v.DBBackupTime == "" {
+			v.DBBackupTime = parseBackupHM(vals["FELIS_DB_BACKUP_TIME"])
+		}
+		if v.DBBackupKeep == 0 {
+			v.DBBackupKeep, _ = strconv.Atoi(strings.TrimSpace(vals["FELIS_DB_BACKUP_KEEP"]))
+		}
+		if v.VelocityXmx == "" {
+			v.VelocityXmx = strings.TrimSpace(vals["FELIS_VELOCITY_XMX"])
 		}
 	}
 	return v

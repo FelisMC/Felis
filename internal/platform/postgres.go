@@ -227,6 +227,7 @@ func PostgresIngressPolicy(p Params) *networkingv1.NetworkPolicy {
 		[]networkingv1.NetworkPolicyIngressRule{{
 			From: []networkingv1.NetworkPolicyPeer{
 				inNamespace(p.ControlNamespace, map[string]string{LabelPartOf: controlPlanePartOf, LabelComponent: ComponentAPI}),
+				inNamespace(p.ControlNamespace, map[string]string{LabelPartOf: controlPlanePartOf, LabelComponent: ComponentBuildTools}),
 				inNamespace(p.MinecraftNamespace, map[string]string{LabelPartOf: controlPlanePartOf, LabelComponent: ComponentReaper}),
 				inNamespace(p.MinecraftNamespace, backupjob.PodSelector()),
 			},

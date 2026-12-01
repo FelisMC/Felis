@@ -73,12 +73,24 @@ const (
 	SMTPPasswordEnv       = "FELIS_SMTP_PASSWORD"
 
 	// The prune token comes from naming.RegistryAuthSecretName's optional prune key.
-	RegistryPruneTokenEnv = "FELIS_REGISTRY_PRUNE_TOKEN"
-	registryPruneTokenKey = "prune"
-	RegistryBuildTokenEnv = "FELIS_REGISTRY_BUILD_TOKEN"
-	registryBuildTokenKey = "build"
+	RegistryPruneTokenEnv    = "FELIS_REGISTRY_PRUNE_TOKEN"
+	registryPruneTokenKey    = "prune"
+	RegistryBuildTokenEnv    = "FELIS_REGISTRY_BUILD_TOKEN"
+	registryBuildTokenKey    = "build"
+	RegistryPlatformTokenEnv = "REGISTRY_PLATFORM_TOKEN"
+	registryPlatformTokenKey = "platform"
 
 	worldsMountPath = "/worlds"
+
+	BuildToolsCronJobName            = "felis-build-tools"
+	BuildToolsStatusHostPath         = "/var/lib/felis/build-tools"
+	buildToolsStatusMountPath        = "/var/lib/felis/build-tools"
+	buildToolsStatusFilePath         = "/var/lib/felis/build-tools/status.json"
+	buildToolsStatusVolume           = "build-tools-status"
+	buildToolsSchedule               = "0 4,16 * * *"
+	buildToolsStartingDeadline int64 = 3600
+	buildToolsActiveDeadline   int64 = 1800
+	buildToolsBackoffLimit     int32 = 1
 
 	reaperSchedule = "0 4 * * *"
 
@@ -149,6 +161,9 @@ func Workloads(p Params) []Object {
 		objs = append(objs, worldsRootPV(p), worldsRootPVC(p), reaperCronJob(p))
 	case retentionEnabled(p):
 		objs = append(objs, reaperCronJob(p))
+	}
+	if p.BuildToolsStatusHostPath != "" {
+		objs = append(objs, buildToolsCronJob(p))
 	}
 	if p.Distributed {
 		objs = append(objs, ArchiveDeployment(p), ArchiveService(p))
@@ -489,6 +504,87 @@ func reaperCronJob(p Params) *batchv1.CronJob {
 					Template: corev1.PodTemplateSpec{
 						ObjectMeta: metav1.ObjectMeta{Labels: labels},
 						Spec:       reaperPodSpec(p, container, volumes),
+					},
+				},
+			},
+		},
+	}
+}
+
+// buildToolsCronJob refreshes mirrored Java runtimes and build/scan tools in the internal registry without host timers.
+func buildToolsCronJob(p Params) *batchv1.CronJob {
+	p = p.withDefaults()
+	labels := controlPlanePodLabels(ComponentBuildTools)
+	endpoint := fmt.Sprintf("%s.%s.svc:%d", registryName, p.RegistryNamespace, p.RegistryPort)
+	hostDir := corev1.HostPathDirectoryOrCreate
+	container := corev1.Container{
+		Name:    ComponentBuildTools,
+		Image:   p.FelisImage,
+		Command: []string{felisBinaryPath, "mirror-build-tools"},
+		Args: []string{
+			"-config", configFilePath,
+			"-endpoint", endpoint,
+			"-status", buildToolsStatusFilePath,
+			"-secrets-env", "",
+		},
+		Env: []corev1.EnvVar{{
+			Name: RegistryPlatformTokenEnv,
+			ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
+				LocalObjectReference: corev1.LocalObjectReference{Name: naming.RegistryAuthSecretName},
+				Key:                  registryPlatformTokenKey,
+			}},
+		}},
+		VolumeMounts: []corev1.VolumeMount{
+			{Name: configVolume, MountPath: configMountPath, ReadOnly: true},
+			{Name: buildToolsStatusVolume, MountPath: buildToolsStatusMountPath},
+			{Name: tmpVolume, MountPath: "/tmp"},
+		},
+		Resources:       controlPlaneResources(),
+		SecurityContext: hardenedContainerSecurityContext(),
+	}
+	volumes := []corev1.Volume{
+		{
+			Name: configVolume,
+			VolumeSource: corev1.VolumeSource{
+				Secret: &corev1.SecretVolumeSource{SecretName: configSecretName},
+			},
+		},
+		{
+			Name: buildToolsStatusVolume,
+			VolumeSource: corev1.VolumeSource{
+				HostPath: &corev1.HostPathVolumeSource{Path: p.BuildToolsStatusHostPath, Type: &hostDir},
+			},
+		},
+		{Name: tmpVolume, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+	}
+	podSpec := corev1.PodSpec{
+		NodeSelector:                 controllerSelector(p),
+		ServiceAccountName:           "default",
+		AutomountServiceAccountToken: boolPtr(false),
+		PriorityClassName:            controlPlanePriorityName,
+		RestartPolicy:                corev1.RestartPolicyNever,
+		SecurityContext:              hardenedPodSecurityContext(),
+		Containers:                   []corev1.Container{container},
+		Volumes:                      volumes,
+	}
+	haPlacement(p, &podSpec)
+	return &batchv1.CronJob{
+		TypeMeta:   metav1.TypeMeta{APIVersion: "batch/v1", Kind: "CronJob"},
+		ObjectMeta: metav1.ObjectMeta{Name: BuildToolsCronJobName, Namespace: p.ControlNamespace, Labels: labels},
+		Spec: batchv1.CronJobSpec{
+			Schedule:                   buildToolsSchedule,
+			ConcurrencyPolicy:          batchv1.ForbidConcurrent,
+			StartingDeadlineSeconds:    int64Ptr(buildToolsStartingDeadline),
+			SuccessfulJobsHistoryLimit: int32Ptr(reaperHistoryLimit),
+			FailedJobsHistoryLimit:     int32Ptr(reaperHistoryLimit),
+			JobTemplate: batchv1.JobTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Labels: labels},
+				Spec: batchv1.JobSpec{
+					BackoffLimit:          int32Ptr(buildToolsBackoffLimit),
+					ActiveDeadlineSeconds: int64Ptr(buildToolsActiveDeadline),
+					Template: corev1.PodTemplateSpec{
+						ObjectMeta: metav1.ObjectMeta{Labels: labels},
+						Spec:       podSpec,
 					},
 				},
 			},

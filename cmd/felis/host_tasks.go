@@ -64,13 +64,13 @@ func (e nodeExecutor) hostTask(ctx context.Context, r nodecontrol.Request, stage
 	case "db-restore":
 		return e.restoreDatabase(ctx, p["bundle"], stage, out)
 	case "offsite-sync":
-		if err := e.requireUnit(systemdUnitDir, "felis-offsite.service"); err != nil {
+		if err := e.requireOffsiteConfigured(); err != nil {
 			return err
 		}
 		if err := stage("start"); err != nil {
 			return err
 		}
-		return e.systemctl(ctx, out, "start", "--no-block", "felis-offsite.service")
+		return e.triggerOffsiteSync(ctx, out)
 	case "offsite-list":
 		return e.felis(ctx, out, "offsite", "list", "-config", e.config)
 	case "offsite-check-key":
@@ -82,7 +82,7 @@ func (e nodeExecutor) hostTask(ctx context.Context, r nodecontrol.Request, stage
 		if err := e.felis(ctx, out, "offsite", "take-over", "-config", e.config, "-yes"); err != nil {
 			return err
 		}
-		return e.systemctl(ctx, out, "start", "--no-block", "felis-offsite.service")
+		return e.triggerOffsiteSync(ctx, out)
 	case "offsite-configure":
 		return e.configureOffsite(ctx, r, stage, out)
 	case "offsite-disable":
@@ -170,14 +170,35 @@ func (e nodeExecutor) systemctl(ctx context.Context, out io.Writer, args ...stri
 	return nil
 }
 
-func (e nodeExecutor) requireUnit(dir, unit string) error {
-	if _, err := os.Stat(filepath.Join(dir, unit)); err != nil {
-		if unit == "felis-offsite.service" {
-			return errors.New("the off-site copy is not configured on this host")
-		}
-		return fmt.Errorf("%s is not installed on this host", unit)
+func (e nodeExecutor) requireOffsiteConfigured() error {
+	if cfg, err := config.Load(e.config); err == nil && cfg.Offsite.Enabled() {
+		return nil
 	}
-	return nil
+	if _, err := os.Stat(filepath.Join(systemdUnitDir, "felis-offsite.service")); err == nil {
+		return nil
+	}
+	return errors.New("the off-site copy is not configured on this host")
+}
+
+func (e nodeExecutor) triggerOffsiteSync(ctx context.Context, out io.Writer) error {
+	if e.scheduler != nil {
+		if e.scheduler.Trigger(jobOffsite) {
+			fmt.Fprintln(out, "off-site sync started in node-control")
+		} else {
+			fmt.Fprintln(out, "off-site sync is already running")
+		}
+		return nil
+	}
+	if _, err := os.Stat(filepath.Join(systemdUnitDir, "felis-offsite.service")); err == nil {
+		return e.systemctl(ctx, out, "start", "--no-block", "felis-offsite.service")
+	}
+	return e.felis(ctx, out, "offsite", "sync", "-config", e.config)
+}
+
+func (e nodeExecutor) reloadScheduler() {
+	if e.scheduler != nil {
+		e.scheduler.Reload()
+	}
 }
 
 // Reuse installer functions for targeted reconfiguration with persisted host settings.
@@ -385,6 +406,7 @@ func (e nodeExecutor) configureOffsite(ctx context.Context, r nodecontrol.Reques
 	if err := e.reconfigure(ctx, out, []string{"offsite"}, env...); err != nil {
 		return err
 	}
+	e.reloadScheduler()
 	if err := stage("check_bucket"); err != nil {
 		return err
 	}
@@ -404,7 +426,11 @@ func (e nodeExecutor) disableOffsite(ctx context.Context, stage func(string) err
 		return err
 	}
 	fmt.Fprintln(out, "[offsite] removed; the key stays in "+defaultOffsiteEnvFile)
-	return e.reconfigure(ctx, out, []string{"offsite"})
+	if err := e.reconfigure(ctx, out, []string{"offsite"}); err != nil {
+		return err
+	}
+	e.reloadScheduler()
+	return nil
 }
 
 func writeOffsiteConfig(o config.OffsiteConfig) error {
@@ -633,7 +659,11 @@ func (e nodeExecutor) hostSettings(ctx context.Context, p map[string]string, sta
 	if err := writeEnvFile(settings, "# Host settings changed in the panel (Platform settings → Host). The installer takes\n# them as its defaults; a variable set for a run still wins.\n", vals); err != nil {
 		return err
 	}
-	return e.reconfigure(ctx, out, targets)
+	if err := e.reconfigure(ctx, out, targets); err != nil {
+		return err
+	}
+	e.reloadScheduler()
+	return nil
 }
 
 // The proxy adopts forwarding-label changes on its next server-list refresh.

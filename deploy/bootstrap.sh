@@ -996,7 +996,7 @@ restore_from_offsite() {
     || die "the rebuild stopped before it finished; fix the cause above and run: sudo felis restore-host -yes (it carries on where it stopped)"
   ok "rebuilt from the off-site copy"
   if [ "$RESTORE_TAKE_OVER" = 1 ]; then
-    systemctl start --no-block felis-offsite.service
+    nohup "$HOST_BIN" offsite sync -config "${STATE_DIR}/felis.host.toml" -env-file "$OFFSITE_ENV" -db-dir "${FELIS_DB_BACKUP_DIR}" -backup-pvc "${FELIS_BACKUP_PVC}" >/dev/null 2>&1 &
     ok "this host writes the [offsite] bucket now; its first copy has started"
   fi
 }
@@ -4475,48 +4475,34 @@ quiet_watchdog() {
   printf '%s\n' "$(( $(date +%s) + 7200 ))" > "$WATCHDOG_QUIET_FILE"
 }
 
-# Validate offsite credentials and writer state before syncing; no configured bucket removes the timer.
+# Retire legacy host systemd units whose schedules now run inside k3s or felis-node-control.
+retire_legacy_units() {
+  local path name changed=0
+  for path in "$@"; do
+    [ -n "$path" ] && [ -e "$path" ] || continue
+    name="$(basename "$path")"
+    systemctl disable --now "$name" >/dev/null 2>&1 || systemctl stop "$name" >/dev/null 2>&1 || true
+    rm -f "$path"
+    changed=1
+  done
+  if [ "$changed" = 1 ]; then
+    systemctl daemon-reload
+  fi
+}
+
+# Validate offsite credentials and writer state before syncing; hourly sync now runs inside felis-node-control.
 install_offsite_timer() {
+  local had_legacy=0
+  if [ -e "$OFFSITE_TIMER" ] || [ -e "$OFFSITE_SERVICE" ]; then
+    had_legacy=1
+  fi
+  retire_legacy_units "$OFFSITE_TIMER" "$OFFSITE_SERVICE"
   if [ "${OFFSITE_ENABLED:-0}" != 1 ]; then
-    if [ -e "$OFFSITE_TIMER" ] || [ -e "$OFFSITE_SERVICE" ]; then
-      systemctl disable --now felis-offsite.timer >/dev/null 2>&1 || true
-      rm -f "$OFFSITE_TIMER" "$OFFSITE_SERVICE"
-      systemctl daemon-reload
-      warn "no [offsite] bucket is configured any more; the off-site copy timer was removed"
+    if [ "$had_legacy" = 1 ]; then
+      warn "no [offsite] bucket is configured any more; the legacy off-site copy timer was removed"
     fi
     return 0
   fi
-  cat > "$OFFSITE_SERVICE" <<EOF
-[Unit]
-Description=Felis off-site copy (world archives, database bundles, user registry images and submission uploads, encrypted, to the [offsite] bucket)
-After=network-online.target k3s.service felis-db-backup.service
-Wants=network-online.target
-
-[Service]
-Type=oneshot
-EnvironmentFile=${OFFSITE_ENV}
-$(ha_exec_condition)
-ExecStart=${HOST_BIN} offsite sync -config ${STATE_DIR}/felis.host.toml -env-file ${OFFSITE_ENV} -db-dir ${FELIS_DB_BACKUP_DIR} -backup-pvc "${FELIS_BACKUP_PVC}"
-TimeoutStartSec=24h
-Nice=10
-IOSchedulingClass=idle
-PrivateTmp=yes
-NoNewPrivileges=yes
-EOF
-  cat > "$OFFSITE_TIMER" <<EOF
-[Unit]
-Description=Hourly Felis off-site copy
-
-[Timer]
-OnCalendar=hourly
-RandomizedDelaySec=10min
-Persistent=true
-
-[Install]
-WantedBy=timers.target
-EOF
-  systemctl daemon-reload
-  systemctl enable --now felis-offsite.timer
   local rc=0
   "$HOST_BIN" offsite check-key -config "${STATE_DIR}/felis.host.toml" -env-file "$OFFSITE_ENV" >/dev/null || rc=$?
   case "$rc" in
@@ -4524,9 +4510,9 @@ EOF
       # Standby hosts neither upload nor notify another writer's owners; record that state for the watchdog.
       local who wrc=0
       who="$("$HOST_BIN" offsite take-over -config "${STATE_DIR}/felis.host.toml" -env-file "$OFFSITE_ENV")" || wrc=$?
-      systemctl start --no-block felis-offsite.service
+      nohup "$HOST_BIN" offsite sync -config "${STATE_DIR}/felis.host.toml" -env-file "$OFFSITE_ENV" -db-dir "${FELIS_DB_BACKUP_DIR}" -backup-pvc "${FELIS_BACKUP_PVC}" >/dev/null 2>&1 &
       case "$wrc" in
-        0) ok "off-site copy: hourly to the [offsite] bucket, first copy started (sudo felis offsite status; journalctl -u felis-offsite)" ;;
+        0) ok "off-site copy: hourly via felis-node-control to the [offsite] bucket, first copy started (sudo felis offsite status; journalctl -u felis-node-control)" ;;
         4)
           if [ "${RESTORE_FROM_OFFSITE:-0}" = 1 ] && [ "${RESTORE_TAKE_OVER:-0}" = 1 ]; then
             log "another host writes the [offsite] bucket; this host takes it over once the rebuild from it finishes"
@@ -4539,7 +4525,7 @@ EOF
           warn "This host copies nothing into the bucket and, while that host keeps writing it,"
           warn "mails no watchdog alert: a rehearsal leaves that host and its owners alone. When"
           warn "this host replaces it for good, run sudo felis offsite take-over -yes, then"
-          warn "sudo systemctl start felis-offsite.service (https://docs.felismc.com/en/operations/backup#take-over)."
+          warn "sudo felis offsite sync (https://docs.felismc.com/en/operations/backup#take-over)."
           warn "================================================================================"
           ;;
         5)
@@ -4549,16 +4535,14 @@ EOF
           warn "  $(printf '%s\n' "$who" | sed -n 1p | sed 's/^felis offsite take-over: //')"
           warn "This host copies nothing into the bucket any more, and its watchdog mails the"
           warn "owners about it. If that host is a rehearsal machine, take the bucket back:"
-          warn "sudo felis offsite take-over -yes, then sudo systemctl start felis-offsite.service"
+          warn "sudo felis offsite take-over -yes, then sudo felis offsite sync"
           warn "(https://docs.felismc.com/en/operations/backup#take-over)."
           warn "================================================================================"
           ;;
-        *) warn "could not tell which host writes the [offsite] bucket (error above); the first copy started and says what it found: journalctl -u felis-offsite" ;;
+        *) warn "could not tell which host writes the [offsite] bucket (error above); the first copy started and says what it found: journalctl -u felis-node-control" ;;
       esac
       ;;
     3)
-      # The timer stays: every run is refused (and reported by the watchdog) until the
-      # key is fixed, and the first run after that needs no re-run of the installer.
       OFFSITE_KEY_MISMATCH=1
       warn "================================================================================"
       warn "The [offsite] bucket's objects are sealed with another key than the one in"
@@ -4568,12 +4552,12 @@ EOF
         warn "This run generated that key: neither FELIS_OFFSITE_KEY nor ${OFFSITE_ENV} had one."
       fi
       warn "Set FELIS_OFFSITE_KEY in ${OFFSITE_ENV} to the key the bucket was written with and run"
-      warn "sudo systemctl start felis-offsite.service, or give [offsite] an empty bucket or prefix"
+      warn "sudo felis offsite sync, or give [offsite] an empty bucket or prefix"
       warn "and re-run the installer (https://docs.felismc.com/en/operations/backup#offsite-key)."
       warn "================================================================================"
       ;;
     *)
-      warn "the [offsite] bucket did not answer (error above); nothing is copied off this machine until it does: fix ${OFFSITE_ENV} or [offsite] in ${STATE_DIR}/felis.host.toml, then sudo systemctl start felis-offsite.service"
+      warn "the [offsite] bucket did not answer (error above); nothing is copied off this machine until it does: fix ${OFFSITE_ENV} or [offsite] in ${STATE_DIR}/felis.host.toml, then sudo felis offsite sync"
       ;;
   esac
 }
@@ -4633,40 +4617,11 @@ summary_offsite() {
   fi
 }
 
-# Record host update availability for the panel; installation never applies updates automatically.
+# Record host update availability for the panel; daily checks now run inside felis-node-control.
 install_update_check_timer() {
-  cat > "$UPDATE_CHECK_SERVICE" <<EOF
-[Unit]
-Description=Felis component version check (felis update --record)
-After=network-online.target k3s.service
-Wants=network-online.target
-
-[Service]
-Type=oneshot
-$(ha_exec_condition)
-ExecStart=${HOST_BIN} update --record -config ${STATE_DIR}/felis.host.toml
-TimeoutStartSec=5min
-Nice=10
-PrivateTmp=yes
-NoNewPrivileges=yes
-ProtectSystem=full
-EOF
-  cat > "$UPDATE_CHECK_TIMER" <<EOF
-[Unit]
-Description=Daily Felis component version check
-
-[Timer]
-OnCalendar=*-*-* 05:30:00
-RandomizedDelaySec=30min
-Persistent=true
-
-[Install]
-WantedBy=timers.target
-EOF
-  systemctl daemon-reload
-  systemctl enable --now felis-update-check.timer
-  systemctl start --no-block felis-update-check.service
-  ok "version check: daily; the panel's Updates page shows what has a newer release (journalctl -u felis-update-check)"
+  retire_legacy_units "$UPDATE_CHECK_TIMER" "$UPDATE_CHECK_SERVICE"
+  nohup "$HOST_BIN" update --record -config "${STATE_DIR}/felis.host.toml" >/dev/null 2>&1 &
+  ok "version check: daily via felis-node-control; the panel's Updates page shows what has a newer release (journalctl -u felis-node-control)"
 }
 
 # Run host watchdog probes with cached failure notifications; omit heartbeat flags for binary compatibility.
@@ -4795,41 +4750,15 @@ summary_heartbeat() {
   warn "then save its ping URL in the panel (Platform settings → Monitoring heartbeat), or re-run with FELIS_WATCHDOG_HEARTBEAT_URL=<its ping URL> (https://docs.felismc.com/en/operations/monitoring#heartbeat)."
 }
 
-# Mirror build tools and vulnerability databases because build Jobs have no internet egress.
+# Mirror build tools and vulnerability databases via the in-cluster felis-build-tools CronJob.
 install_build_tools_timer() {
-  install -d -m 0755 "$(dirname "$BUILD_TOOLS_STATUS")"
-  cat > "$BUILD_TOOLS_SERVICE" <<EOF
-[Unit]
-Description=Copy the Felis build tools and Trivy's vulnerability DBs into the registry
-After=network-online.target k3s.service
-Wants=network-online.target
-
-[Service]
-Type=oneshot
-$(ha_exec_condition)
-ExecStart=${HOST_BIN} mirror-build-tools -config ${STATE_DIR}/felis.host.toml -endpoint ${REGISTRY_PUSH_HOST} -status ${BUILD_TOOLS_STATUS} -secrets-env ${SECRETS_ENV}
-TimeoutStartSec=1h
-Nice=10
-PrivateTmp=yes
-NoNewPrivileges=yes
-ProtectSystem=full
-EOF
-  cat > "$BUILD_TOOLS_TIMER" <<EOF
-[Unit]
-Description=Refresh the Felis build tools and Trivy DBs twice a day
-
-[Timer]
-OnCalendar=*-*-* 04,16:00:00
-RandomizedDelaySec=1h
-Persistent=true
-
-[Install]
-WantedBy=timers.target
-EOF
-  systemctl daemon-reload
-  systemctl enable --now felis-build-tools.timer
-  systemctl start --no-block felis-build-tools.service
-  ok "runtime mirror: Java runtimes (and build tools when custom images are enabled) are being copied into the registry (journalctl -u felis-build-tools); refreshed twice a day"
+  retire_legacy_units "$BUILD_TOOLS_TIMER" "$BUILD_TOOLS_SERVICE"
+  install -d -m 0750 -o 1000 -g 1000 "$(dirname "$BUILD_TOOLS_STATUS")"
+  [ ! -f "$BUILD_TOOLS_STATUS" ] || chown 1000:1000 "$BUILD_TOOLS_STATUS" 2>/dev/null || true
+  if kube -n "$CONTROL_NS" get cronjob felis-build-tools >/dev/null 2>&1; then
+    kube -n "$CONTROL_NS" create job --from=cronjob/felis-build-tools "felis-build-tools-init-$(date +%s)" >/dev/null 2>&1 || true
+  fi
+  ok "runtime mirror: Java runtimes (and build tools when custom images are enabled) are refreshed twice a day by CronJob ${CONTROL_NS}/felis-build-tools"
 }
 
 # Run the first database backup immediately to expose pipeline failures during installation.
@@ -4868,7 +4797,7 @@ After=network-online.target k3s.service
 Wants=network-online.target
 [Service]
 Type=simple
-ExecStart=${HOST_BIN} node-control --config ${STATE_DIR}/felis.host.toml --state /var/lib/felis/node-control --namespace ${MINECRAFT_NS} --control-namespace ${CONTROL_NS}
+ExecStart=${HOST_BIN} node-control --config ${STATE_DIR}/felis.host.toml --state /var/lib/felis/node-control --namespace ${MINECRAFT_NS} --control-namespace ${CONTROL_NS} --backup-pvc "${FELIS_BACKUP_PVC}" --db-backup-dir "${FELIS_DB_BACKUP_DIR}" --db-backup-metrics "${FELIS_DB_BACKUP_METRICS}"
 ${selinux_environment}
 Restart=on-failure
 RestartSec=5
@@ -4885,40 +4814,16 @@ EOF_NODE_UNIT
 }
 
 install_db_backup_timer() {
+  retire_legacy_units "$DB_BACKUP_TIMER" "$DB_BACKUP_SERVICE"
   install -d -m 0700 "$FELIS_DB_BACKUP_DIR"
-  cat > "$DB_BACKUP_SERVICE" <<EOF
-[Unit]
-Description=Felis control-plane database backup (pg_dump + /etc/felis state)
-After=k3s.service
-
-[Service]
-Type=oneshot
-$(ha_exec_condition)
-ExecStart=${HOST_BIN} db backup -config ${STATE_DIR}/felis.host.toml -dir ${FELIS_DB_BACKUP_DIR} -label daily -keep ${FELIS_DB_BACKUP_KEEP} -metrics-file ${FELIS_DB_BACKUP_METRICS}
-Nice=10
-IOSchedulingClass=idle
-PrivateTmp=yes
-NoNewPrivileges=yes
-EOF
-  cat > "$DB_BACKUP_TIMER" <<EOF
-[Unit]
-Description=Daily Felis control-plane database backup
-
-[Timer]
-OnCalendar=${FELIS_DB_BACKUP_TIME}
-RandomizedDelaySec=15min
-Persistent=true
-
-[Install]
-WantedBy=timers.target
-EOF
-  systemctl daemon-reload
-  systemctl enable --now felis-db-backup.timer
-  if systemctl start felis-db-backup.service; then
-    ok "database backups: daily at ${FELIS_DB_BACKUP_TIME}, newest ${FELIS_DB_BACKUP_KEEP} kept in ${FELIS_DB_BACKUP_DIR} (first one taken now)"
+  if [ "${CONTROLLER_HA:-0}" = 1 ] && ! "$HOST_BIN" ha leader -q >/dev/null 2>&1; then
+    ok "database backups: daily at ${FELIS_DB_BACKUP_TIME} via felis-node-control (standby controller skipped initial backup)"
+    return 0
+  fi
+  if "$HOST_BIN" db backup -config "${STATE_DIR}/felis.host.toml" -dir "${FELIS_DB_BACKUP_DIR}" -label daily -keep "${FELIS_DB_BACKUP_KEEP}" -metrics-file "${FELIS_DB_BACKUP_METRICS}"; then
+    ok "database backups: daily at ${FELIS_DB_BACKUP_TIME} via felis-node-control, newest ${FELIS_DB_BACKUP_KEEP} kept in ${FELIS_DB_BACKUP_DIR} (first one taken now)"
   else
-    journalctl -u felis-db-backup.service -n 20 --no-pager >&2 || true
-    warn "the first database backup failed (log above); fix it before relying on the daily timer: sudo systemctl start felis-db-backup.service"
+    warn "the first database backup failed (log above); fix it before relying on the daily schedule: sudo felis db backup -label daily"
   fi
 }
 
@@ -5056,12 +4961,15 @@ deploy_bundle() {
     apply_literal_secret "$MINECRAFT_NS" felis-archive-key key "$archive_key"
   fi
   log "rendering + applying the control-plane bundle"
+  install -d -m 0750 -o 1000 -g 1000 "$(dirname "$BUILD_TOOLS_STATUS")"
+  [ ! -f "$BUILD_TOOLS_STATUS" ] || chown 1000:1000 "$BUILD_TOOLS_STATUS" 2>/dev/null || true
   local -a manifest_args=(
     --felis-image "$FELIS_IMAGE"
     --postgres-image "$POSTGRES_IMAGE"
     --panel-node-port "$FELIS_PANEL_NODEPORT"
     --velocity-cidr "${NODE_IP}/32"
     --node-control-socket /run/felis-node-control/control.sock --node-control-node "$(k3s_node_name)"
+    --build-tools-status-host-path "$(dirname "$BUILD_TOOLS_STATUS")"
   )
   if [ "${DISTRIBUTED:-0}" = 1 ]; then
     manifest_args+=(--distributed --controller-node "$controller" --egress-probe "felis-api.${CONTROL_NS}.svc:443")

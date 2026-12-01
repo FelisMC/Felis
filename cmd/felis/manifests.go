@@ -53,6 +53,7 @@ func cmdManifests(args []string, stdout, stderr io.Writer) int {
 	backupStorage := fs.String("backup-storage", "", "capacity the world-archive PVC requests (default 10Gi; k3s local-path does not enforce it)")
 	artifactsStorage := fs.String("artifacts-storage", "", "capacity the server-software download cache PVC requests (default 10Gi; the cache evicts to stay within 90% of it)")
 	reaperNode := fs.String("reaper-node", "", "node that holds --worlds-host-path: pins the reaper CronJob's pod there via nodeSelector kubernetes.io/hostname (multi-node clusters need this, or the reaper may schedule where the hostPath is empty)")
+	buildToolsStatusHostPath := fs.String("build-tools-status-host-path", "", "host directory mounted by the in-cluster felis-build-tools CronJob to record status.json (e.g. /var/lib/felis/build-tools)")
 	var velocityCIDRs, packageCIDRs, serverDenyCIDRs, serverAllowCIDRs multiFlag
 	fs.Var(&velocityCIDRs, "velocity-cidr", "CIDR of a Velocity proxy host allowed to reach game port 25565 (repeatable, REQUIRED)")
 	fs.Var(&packageCIDRs, "package-cidr", "CIDR of a package mirror build Pods may reach (repeatable; default none = no internet egress)")
@@ -74,7 +75,7 @@ func cmdManifests(args []string, stdout, stderr io.Writer) int {
 		ControlNamespace: *controlNS, MinecraftNamespace: *minecraftNS, BuildNamespace: *buildNS, RegistryNamespace: *registryNS,
 		RegistryPort: int32(*registryPort), PanelNodePort: int32(*panelNodePort),
 		FelisImage: *felisImage, RegistryImage: *registryImage, PostgresImage: *postgresImage,
-		BackupPVC: *backupPVC, WorldsHostPath: *worldsHostPath, ReaperNode: *reaperNode, ArchiveLocalPath: *archiveLocalPath,
+		BackupPVC: *backupPVC, WorldsHostPath: *worldsHostPath, ReaperNode: *reaperNode, BuildToolsStatusHostPath: *buildToolsStatusHostPath, ArchiveLocalPath: *archiveLocalPath,
 		VelocityCIDRs: []string(velocityCIDRs), PackageSourceCIDRs: []string(packageCIDRs),
 		ServerEgressDenyCIDRs: []string(serverDenyCIDRs), ServerEgressAllowCIDRs: []string(serverAllowCIDRs),
 		RegistryStorage: *registryStorage, UploadsStorage: *uploadsStorage, BackupStorage: *backupStorage, ArtifactsStorage: *artifactsStorage,

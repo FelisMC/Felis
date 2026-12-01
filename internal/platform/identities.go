@@ -15,9 +15,10 @@ const (
 	appName            = "felis"
 	controlPlanePartOf = "felis-control-plane"
 
-	ComponentAPI      = "api"
-	ComponentOperator = "operator"
-	ComponentReaper   = "reaper"
+	ComponentAPI        = "api"
+	ComponentOperator   = "operator"
+	ComponentReaper     = "reaper"
+	ComponentBuildTools = "build-tools"
 
 	// ComponentRegistry must stay outside part-of=felis-control-plane so RCON peers cannot select it.
 	ComponentRegistry = "registry"
@@ -87,6 +88,8 @@ type Params struct {
 	WorldsHostPath string
 	// ReaperNode pins the reaper to the node holding hostPath worlds; empty leaves scheduling unpinned.
 	ReaperNode string
+	// BuildToolsStatusHostPath enables the in-cluster build-tools CronJob and mounts this host directory for status.json.
+	BuildToolsStatusHostPath string
 	// ArchiveLocalPath must equal felis.toml archive.local_path because stored archive references are absolute.
 	ArchiveLocalPath string
 	// PVC requests do not enforce local-path capacity; registry pruning and upload or archive budgets provide the actual bounds.

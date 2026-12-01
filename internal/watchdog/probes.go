@@ -328,7 +328,7 @@ func BackupFinding(dir string, now time.Time) *Finding {
 		Key: "db-backup", Severity: Critical, For: backupFor,
 		Summary:   fmt.Sprintf("%s 里没有任何控制面数据库备份", dir),
 		SummaryEN: fmt.Sprintf("no control-plane database backup in %s", dir),
-		Hint:      "journalctl -u felis-db-backup -n 50; once fixed, run it now with `sudo systemctl start felis-db-backup` (https://docs.felismc.com/en/operations/troubleshooting#database-backup-overdue)",
+		Hint:      "journalctl -u felis-node-control -n 50; once fixed, run it now with `sudo felis db backup -label daily` (https://docs.felismc.com/en/operations/troubleshooting#database-backup-overdue)",
 	}
 	switch {
 	case ok:
@@ -367,7 +367,7 @@ func serversFinding(b dbbackup.Bundle) *Finding {
 
 // OffsiteFinding warns when no clean sync has completed within offsite.StaleAfter.
 func OffsiteFinding(statusFile string, now time.Time) *Finding {
-	const hint = "journalctl -u felis-offsite -n 50; `sudo felis offsite status` (https://docs.felismc.com/en/operations/troubleshooting#offsite-stopped)"
+	const hint = "journalctl -u felis-node-control -n 50; `sudo felis offsite status` (https://docs.felismc.com/en/operations/troubleshooting#offsite-stopped)"
 	st, err := offsite.ReadStatus(statusFile)
 	if err != nil {
 		return &Finding{
@@ -430,7 +430,7 @@ func OffsiteFinding(statusFile string, now time.Time) *Finding {
 
 // ScanDBFinding warns when tool refreshes are older than maxScanDBAge.
 func ScanDBFinding(statusFile string, now time.Time) *Finding {
-	const hint = "journalctl -u felis-build-tools -n 50; refresh now with `sudo felis mirror-build-tools` (https://docs.felismc.com/en/operations/troubleshooting#build-pods-not-starting)"
+	const hint = "k3s kubectl -n felis get jobs -l app.kubernetes.io/component=build-tools; refresh now with `sudo felis mirror-build-tools` (https://docs.felismc.com/en/operations/troubleshooting#build-pods-not-starting)"
 	st, err := imagepush.ReadMirrorStatus(statusFile)
 	if err != nil {
 		return &Finding{
