@@ -249,6 +249,7 @@ export function PasskeyStep({
       // Chromium refuses passkeys on pages whose certificate it does not trust and reports it like a cancel.
       const refused = err?.name === "NotAllowedError" || err?.name === "SecurityError";
       setError(refused ? t(refusal) : humanizeError(err));
+    } finally {
       setBusy(false);
     }
   }

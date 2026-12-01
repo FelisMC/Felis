@@ -92,6 +92,8 @@ describe("Setup", () => {
     await userEvent.click(screen.getByRole("button", { name: t("auth:setup_verify_submit") }));
 
     await vi.waitFor(() => expect(calls.refresh).toHaveBeenCalled());
+    expect(await screen.findByText(t("auth:setup_done_title"))).toBeTruthy();
+    expect(screen.queryByText(t("auth:setup_passkey_step"))).toBeNull();
     expect(calls.emailStart).toHaveBeenCalledWith("owner@example.net");
     expect(calls.emailVerify).toHaveBeenCalledWith("123456");
   });

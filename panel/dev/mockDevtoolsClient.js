@@ -396,7 +396,7 @@ function initMockDevtools() {
   const completeSetup = async () => {
     await postMock("setup/complete");
     if (location.pathname === "/setup") location.reload();
-    else location.assign("/admin/settings");
+    else location.assign("/admin/platform");
   };
 
   const setOpen = (next) => {

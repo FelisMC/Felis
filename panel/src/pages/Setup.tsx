@@ -152,34 +152,36 @@ export function Setup() {
       <Card>
         <CardContent className="space-y-4 pt-6">
           <p className="text-sm text-muted-foreground">{t("setup_game_optional")}</p>
-          {state.mail_available && !state.email_verified && !preferPasskey ? (
+          {!state.setup_required ? (
+            ready ? (
+              <div className="space-y-4 py-2">
+                <div className="flex items-center gap-2 text-sm font-medium text-foreground">
+                  <CheckCircle2 className="h-4 w-4 text-primary" />
+                  {t("setup_done_title")}
+                </div>
+                <p className="text-sm text-muted-foreground">{t("setup_done_desc")}</p>
+                <div className="flex flex-col gap-2">
+                  <Button className="w-full" onClick={() => navigate("/admin/platform", { replace: true })}>
+                    <Settings2 className="mr-2 h-4 w-4" />
+                    {t("setup_goto_settings")}
+                  </Button>
+                  <Button variant="outline" className="w-full" onClick={() => navigate("/", { replace: true })}>
+                    {t("setup_goto_dashboard")}
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                {t("setup_entering")}
+              </div>
+            )
+          ) : state.mail_available && !state.email_verified && !preferPasskey ? (
             <EmailVerifyStep initialEmail={state.email} onVerified={reload} onUsePasskey={() => setPreferPasskey(true)} />
           ) : !state.email ? (
             <EmailStep initialEmail={state.email} onRecorded={reload} />
-          ) : !state.has_passkey ? (
-            <PasskeyStep onEnrolled={reload} onUseEmail={state.mail_available ? () => setPreferPasskey(false) : undefined} />
-          ) : ready ? (
-            <div className="space-y-4 py-2">
-              <div className="flex items-center gap-2 text-sm font-medium text-foreground">
-                <CheckCircle2 className="h-4 w-4 text-primary" />
-                {t("setup_done_title")}
-              </div>
-              <p className="text-sm text-muted-foreground">{t("setup_done_desc")}</p>
-              <div className="flex flex-col gap-2">
-                <Button className="w-full" onClick={() => navigate("/admin/settings", { replace: true })}>
-                  <Settings2 className="mr-2 h-4 w-4" />
-                  {t("setup_goto_settings")}
-                </Button>
-                <Button variant="outline" className="w-full" onClick={() => navigate("/", { replace: true })}>
-                  {t("setup_goto_dashboard")}
-                </Button>
-              </div>
-            </div>
           ) : (
-            <div className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              {t("setup_entering")}
-            </div>
+            <PasskeyStep onEnrolled={reload} onUseEmail={state.mail_available ? () => setPreferPasskey(false) : undefined} />
           )}
         </CardContent>
       </Card>

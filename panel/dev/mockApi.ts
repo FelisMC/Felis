@@ -2041,12 +2041,14 @@ async function handlePublic(ctx: RequestContext): Promise<boolean> {
     }
     case "GET auth/setup/status": {
       const acc = readAccount(ctx.req, ctx.state);
-      if (!ctx.state.mockConfig.setup.active && acc?.id !== "owner") {
-        // Auto-activate setup in dev mock so opening /setup directly never dead-ends on 401.
+      const s = ctx.state.mockConfig.setup;
+      const neverCompleted = !s.emailVerified && !s.hasPasskey;
+      if (!s.active && (acc?.id !== "owner" || neverCompleted)) {
+        // Auto-activate setup in dev mock so opening /setup directly enters the wizard instead of dead-ending.
         ctx.state.mockConfig.ownerBound = false;
         ctx.state.mockConfig.setup = {
           active: true,
-          mailAvailable: ctx.state.mockConfig.setup.mailAvailable,
+          mailAvailable: s.mailAvailable,
           email: null,
           emailVerified: false,
           hasPasskey: false,
@@ -2931,7 +2933,8 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
       return true;
     }
     case "POST account/passkey/register/begin": {
-      if (refusedForReauth(ctx)) return true;
+      const inSetup = ctx.state.mockConfig.setup.active && ctx.account.id === "owner";
+      if (!inSetup && refusedForReauth(ctx)) return true;
       const rpId = requestHostname(ctx.req.headers.host);
       sendJSON(ctx.res, 200, {
         challenge: "c29tZV9jaGFsbGVuZ2VfZGF0YQ",
@@ -2963,8 +2966,10 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
       }
       ctx.state.passkeys[ctx.account.id].unshift(newCred);
       ctx.account.reauthUntil = Date.now() + REAUTH_MS;
-      if (inSetup) {
+      if (ctx.account.id === "owner") {
         ctx.state.mockConfig.setup.hasPasskey = true;
+      }
+      if (inSetup) {
         ctx.state.mockConfig.setup.email = ctx.state.mockConfig.setup.email || ctx.account.email || "owner@mock.felis.local";
         ctx.state.mockConfig.setup.active = false;
         ctx.state.mockConfig.ownerBound = true;
