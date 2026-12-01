@@ -48,6 +48,12 @@ func cmdNodeControl(args []string, stdout, stderr io.Writer) int {
 	backupPVC := fs.String("backup-pvc", "felis-backups", "world archive PVC passed to periodic offsite sync")
 	dbBackupDir := fs.String("db-backup-dir", dbbackup.DefaultDir, "control-plane database backup directory")
 	dbBackupMetrics := fs.String("db-backup-metrics", "", "node-exporter textfile path for periodic database backups")
+	watchdogInterval := fs.Duration("watchdog-interval", defaultWatchdogInterval, "periodic watchdog interval (0 disables the built-in watchdog loop)")
+	watchdogState := fs.String("watchdog-state", defaultWatchdogState, "watchdog persistent state file")
+	watchdogQuiet := fs.String("watchdog-quiet-file", defaultWatchdogQuiet, "watchdog quiet-until marker file")
+	watchdogProxyAddr := fs.String("watchdog-proxy-addr", "", "game proxy address probed by the built-in watchdog")
+	watchdogDiskPaths := fs.String("watchdog-disk-paths", defaultWatchdogDisks, "comma-separated disk paths watched by the built-in watchdog")
+	watchdogNodeIP := fs.String("watchdog-node-ip", "", "node IP verified by the built-in watchdog")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -73,13 +79,20 @@ func cmdNodeControl(args []string, stdout, stderr io.Writer) int {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	sched := newHostScheduler(schedulerConfig{
-		binary:          exe,
-		kubeconfig:      *kubeconfig,
-		configFile:      *config,
-		dbBackupDir:     *dbBackupDir,
-		dbBackupMetrics: *dbBackupMetrics,
-		backupPVC:       *backupPVC,
-		out:             stdout,
+		binary:            exe,
+		kubeconfig:        *kubeconfig,
+		configFile:        *config,
+		dbBackupDir:       *dbBackupDir,
+		dbBackupMetrics:   *dbBackupMetrics,
+		backupPVC:         *backupPVC,
+		controlNamespace:  *controlNS,
+		watchdogInterval:  *watchdogInterval,
+		watchdogState:     *watchdogState,
+		watchdogQuietFile: *watchdogQuiet,
+		watchdogProxyAddr: *watchdogProxyAddr,
+		watchdogDiskPaths: *watchdogDiskPaths,
+		watchdogNodeIP:    *watchdogNodeIP,
+		out:               stdout,
 	})
 	execute := nodeExecutor{cs: cs, binary: exe, kubeconfig: *kubeconfig, config: *config, namespace: *ns, controlNamespace: *controlNS, stateDir: *dir, scheduler: sched}
 	listener, err := listenNodeControlSocket(*socket)
@@ -162,7 +175,7 @@ func configureNodeControlManager(manager *nodecontrol.Manager, execute nodeExecu
 	manager.IO = ioSampler.sample
 	manager.OffsiteKey = offsiteKey
 	quiet, ignore := "/run/felis/watchdog-quiet-until", defaultIgnoreFile
-	if w, found, err := watchdogUnitFlags(filepath.Join(systemdUnitDir, "felis-watchdog.service")); err == nil && found {
+	if w, found, _, err := resolveWatchdogUnitFlags(systemdUnitDir); err == nil && found {
 		quiet, ignore = w.quietPath, w.ignorePath
 	}
 	manager.Quiet = hostQuiet(quiet)

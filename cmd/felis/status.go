@@ -76,7 +76,7 @@ type statusEnv struct {
 // hostStatusEnv reads this host: the watchdog's settings, the configuration
 // they name, and the cluster.
 func hostStatusEnv(unitDir string) (statusEnv, error) {
-	w, _, err := watchdogUnitFlags(filepath.Join(unitDir, "felis-watchdog.service"))
+	w, _, _, err := resolveWatchdogUnitFlags(unitDir)
 	if err != nil {
 		return statusEnv{}, err
 	}

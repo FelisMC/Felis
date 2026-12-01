@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -120,5 +121,75 @@ bucket = "felis-offsite"
 	mu.Unlock()
 	if !slices.Equal(got, []string{"db-backup:db", "offsite:offsite"}) {
 		t.Fatalf("calls after Trigger(offsite) = %v", got)
+	}
+}
+
+func TestHostSchedulerWatchdogFailureAndDoctorParse(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "felis.host.toml")
+	if err := os.WriteFile(cfgPath, []byte("[server]\nroot_domain = \"example.com\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cur := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	var mu sync.Mutex
+	var failedArgs []string
+	var failedEnv []string
+	var unreachableOKSeen bool
+
+	sched := newHostScheduler(schedulerConfig{
+		binary:            "/usr/local/bin/felis",
+		configFile:        cfgPath,
+		watchdogInterval:  2 * time.Minute,
+		watchdogProxyAddr: "127.0.0.1:25565",
+		watchdogNodeIP:    "10.0.0.5",
+		out:               &bytes.Buffer{},
+		now:               func() time.Time { return cur },
+		isLeader: func(_ context.Context, unreachableOK bool) bool {
+			unreachableOKSeen = unreachableOK
+			return true
+		},
+		run: func(_ context.Context, name string, _ []string) error {
+			if name == jobWatchdog {
+				return errors.New("boom")
+			}
+			return nil
+		},
+		runEnv: func(_ context.Context, _ string, args []string, extraEnv []string) error {
+			mu.Lock()
+			failedArgs = append([]string(nil), args...)
+			failedEnv = append([]string(nil), extraEnv...)
+			mu.Unlock()
+			return nil
+		},
+	})
+
+	cur = cur.Add(2 * time.Minute)
+	sched.tick(context.Background())
+	sched.Wait()
+
+	if !unreachableOKSeen {
+		t.Fatal("watchdog HA leader check must pass unreachableOK=true")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Contains(failedArgs, "-unit-failed") {
+		t.Fatalf("expected -unit-failed notification on watchdog error, got %v", failedArgs)
+	}
+	if !slices.Contains(failedEnv, "MONITOR_SERVICE_RESULT=exit-code") {
+		t.Fatalf("expected MONITOR_SERVICE_RESULT=exit-code, got %v", failedEnv)
+	}
+
+	unitDir := t.TempDir()
+	ncUnit := filepath.Join(unitDir, "felis-node-control.service")
+	unitText := "[Service]\nExecStart=/usr/local/bin/felis node-control --config /etc/felis/felis.host.toml --state /var/lib/felis/node-control --namespace minecraft --control-namespace felis --db-backup-dir /srv/db --watchdog-state /srv/wd.json --watchdog-quiet-file /run/q --watchdog-proxy-addr 127.0.0.1:25577 --watchdog-disk-paths /,/srv --watchdog-node-ip 10.0.0.5\n"
+	if err := os.WriteFile(ncUnit, []byte(unitText), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w, found, src, err := resolveWatchdogUnitFlags(unitDir)
+	if err != nil || !found || src != ncUnit {
+		t.Fatalf("resolveWatchdogUnitFlags = (%+v, %v, %q, %v)", w, found, src, err)
+	}
+	if w.proxyAddr != "127.0.0.1:25577" || w.nodeIP != "10.0.0.5" || w.backupDir != "/srv/db" || w.diskPaths != "/,/srv" {
+		t.Fatalf("parsed watchdog flags mismatch: %+v", w)
 	}
 }

@@ -2577,51 +2577,42 @@ done
 
 tdir="$(mktemp -d)"
 run_watchdog_timer() { # $1: exit status of the first run, $2: FELIS_WORLDS_HOST_PATH, $3: NODE_IP
-  FIRST="$1" FELIS_WORLDS_HOST_PATH="$2" NODE_IP="${3:-}" WATCHDOG_SERVICE="$tdir/felis-watchdog.service" WATCHDOG_TIMER="$tdir/felis-watchdog.timer" \
+  LOGDIR="$tdir" FIRST="$1" FELIS_WORLDS_HOST_PATH="$2" NODE_IP="${3:-}" WATCHDOG_SERVICE="$tdir/felis-watchdog.service" WATCHDOG_TIMER="$tdir/felis-watchdog.timer" \
     WATCHDOG_FAILED_SERVICE="$tdir/felis-watchdog-failed.service" WATCHDOG_HEARTBEAT_FILE="$tdir/watchdog-heartbeat-url" \
     WATCHDOG_STATE="$tdir/watchdog/state.json" WATCHDOG_QUIET_FILE=/run/felis/watchdog-quiet-until \
     FELIS_DB_BACKUP_DIR=/var/lib/felis/db-backups FELIS_ARCHIVE_LOCAL_PATH=/var/lib/felis/archives FELIS_GAME_PORT=25577 \
-    HOST_BIN=/usr/local/bin/felis STATE_DIR=/etc/felis bash -c '
+    HOST_BIN=fakefelis STATE_DIR=/etc/felis bash -c '
     set -Eeuo pipefail
     ok() { printf "OK: %s\n" "$*"; }; warn() { printf "WARN: %s\n" "$*"; }
-    systemctl() { printf "SYSTEMCTL: %s\n" "$*"; [ "$1" != start ] || return "$FIRST"; }
+    systemctl() { printf "SYSTEMCTL: %s\n" "$*" >> "$LOGDIR/systemctl.log"; }
     log() { printf "LOG: %s\n" "$*"; }; die() { printf "DIE: %s\n" "$*"; exit 1; }
-    journalctl() { printf "JOURNAL: parse /etc/felis/felis.host.toml\n"; }
+    fakefelis() { printf "FELIS: %s\n" "$*"; [ "$FIRST" = 0 ] || printf "parse /etc/felis/felis.host.toml\n" >&2; return "$FIRST"; }
     FELIS_WATCHDOG_HEARTBEAT_URL="${FELIS_WATCHDOG_HEARTBEAT_URL:-}"
+    '"$retireblock"'
     '"$hbblock"'
     '"$wblock"'
     eval "${SCRIPT:-install_watchdog_timer}"' 2>&1
 }
 
+: > "$tdir/felis-watchdog.service"
+: > "$tdir/felis-watchdog.timer"
+: > "$tdir/felis-watchdog-failed.service"
 out="$(run_watchdog_timer 0 "")"
-unit="$(cat "$tdir/felis-watchdog.service")"
-timer="$(cat "$tdir/felis-watchdog.timer")"
-expect "the watchdog runs the host binary against the host config, dialing the proxy's port" \
-  "ExecStart=/usr/local/bin/felis watchdog -config /etc/felis/felis.host.toml -state $tdir/watchdog/state.json -quiet-file /run/felis/watchdog-quiet-until -backup-dir /var/lib/felis/db-backups -proxy-addr 127.0.0.1:25577 -disk-paths /,/var/lib/rancher/k3s,/var/lib/felis,/var/lib/felis/archives,/var/lib/felis/db-backups" "$unit"
-expect "a wedged run is killed before the next one is due twice over" "TimeoutStartSec=3min" "$unit"
-expect "the watchdog runs every two minutes" "OnUnitActiveSec=2min" "$timer"
-expect "the watchdog starts soon after boot" "OnBootSec=3min" "$timer"
-expect "the watchdog timer is enabled" "SYSTEMCTL: enable --now felis-watchdog.timer" "$out"
-expect "the first watchdog run happens during the install" "SYSTEMCTL: start felis-watchdog.service" "$out"
-expect "a working first run is reported" "OK: watchdog: checks every 2 minutes" "$out"
+first_run_out="$out"
+expect "legacy watchdog timer is retired" "SYSTEMCTL: disable --now felis-watchdog.timer" "$(cat "$tdir/systemctl.log")"
+expect "the first watchdog run runs the host binary against the host config, dialing the proxy's port" \
+  "FELIS: watchdog -config /etc/felis/felis.host.toml -state $tdir/watchdog/state.json -quiet-file /run/felis/watchdog-quiet-until -backup-dir /var/lib/felis/db-backups -proxy-addr 127.0.0.1:25577 -disk-paths /,/var/lib/rancher/k3s,/var/lib/felis,/var/lib/felis/archives,/var/lib/felis/db-backups" "$out"
+expect "a working first run is reported" "OK: watchdog: checks every 2 minutes via felis-node-control" "$out"
+if [ -e "$tdir/felis-watchdog.service" ] || [ -e "$tdir/felis-watchdog.timer" ] || [ -e "$tdir/felis-watchdog-failed.service" ]; then
+  echo "FAIL legacy watchdog units were left behind"; fails=$((fails + 1))
+else
+  echo "PASS legacy watchdog units are retired"
+fi
 if [ "$(stat -c %a "$tdir/watchdog" 2>/dev/null || stat -f %Lp "$tdir/watchdog")" = 700 ]; then
   echo "PASS the watchdog state directory is private (it caches the relay password)"
 else
   echo "FAIL the watchdog state directory must be 0700"; fails=$((fails + 1))
 fi
-
-# Keep heartbeat URLs private and omit unsupported flags for older fallback binaries.
-failed_unit="$(cat "$tdir/felis-watchdog-failed.service")"
-expect "a failed run starts the failure report" "OnFailure=felis-watchdog-failed.service" "$unit"
-expect "the failure report runs the host binary against the watchdog's state" \
-  "ExecStart=/usr/local/bin/felis watchdog -unit-failed -config /etc/felis/felis.host.toml -state $tdir/watchdog/state.json -quiet-file /run/felis/watchdog-quiet-until
-" "$failed_unit"
-expect "the failure report is a oneshot" "Type=oneshot" "$failed_unit"
-expect "a wedged failure report is killed" "TimeoutStartSec=2min" "$failed_unit"
-case "$unit$failed_unit" in
-  *-heartbeat*) echo "FAIL the watchdog units must name no heartbeat flag (an older binary refuses it)"; fails=$((fails + 1)) ;;
-  *) echo "PASS the watchdog units name no heartbeat flag" ;;
-esac
 case "$out" in
   *"pings the heartbeat"*) echo "FAIL without a heartbeat URL the install must claim no heartbeat: $out"; fails=$((fails + 1)) ;;
   *) echo "PASS without a heartbeat URL the install claims none" ;;
@@ -2637,7 +2628,7 @@ else
   echo "FAIL the heartbeat URL file must be 0600"; fails=$((fails + 1))
 fi
 expect "the install says the watchdog pings the heartbeat" \
-  "OK: watchdog: checks every 2 minutes and mails the owners' verified addresses and pings the heartbeat at https://hc-ping.com/... (journalctl -u felis-watchdog)" "$out"
+  "OK: watchdog: checks every 2 minutes via felis-node-control and mails the owners' verified addresses and pings the heartbeat at https://hc-ping.com/... (journalctl -u felis-node-control)" "$out"
 case "$out" in
   *5f1e0c2a*) echo "FAIL the install printed the heartbeat URL's key: $out"; fails=$((fails + 1)) ;;
   *) echo "PASS the install shows the heartbeat by its host only" ;;
@@ -2852,18 +2843,17 @@ expect "nothing in the panel or the host: the summary warns" "WARN: NO ALERT MAI
 rm -rf "$alerts_dir"
 
 out="$(run_watchdog_timer 0 /srv/worlds)"
-expect "a custom worlds root is watched for free space" "-disk-paths /,/var/lib/rancher/k3s,/var/lib/felis,/srv/worlds," "$(cat "$tdir/felis-watchdog.service")"
-case "$unit" in
+expect "a custom worlds root is watched for free space" "-disk-paths /,/var/lib/rancher/k3s,/var/lib/felis,/srv/worlds," "$out"
+case "$first_run_out" in
   *-node-ip*) echo "FAIL without a node address the watchdog must not check one"; fails=$((fails + 1)) ;;
   *) echo "PASS without a node address the watchdog checks none" ;;
 esac
 out="$(run_watchdog_timer 0 "" 10.211.55.6)"
 expect "the watchdog checks the host still holds the install's address" \
-  "-disk-paths /,/var/lib/rancher/k3s,/var/lib/felis,/var/lib/felis/archives,/var/lib/felis/db-backups -node-ip 10.211.55.6
-" "$(cat "$tdir/felis-watchdog.service")"
+  "-disk-paths /,/var/lib/rancher/k3s,/var/lib/felis,/var/lib/felis/archives,/var/lib/felis/db-backups -node-ip 10.211.55.6" "$out"
 
 out="$(run_watchdog_timer 1 "")"
-expect "a failed first watchdog run shows its log" "JOURNAL: parse /etc/felis/felis.host.toml" "$out"
+expect "a failed first watchdog run shows its log" "parse /etc/felis/felis.host.toml" "$out"
 expect "a failed first watchdog run is a loud warning" "WARN: the first watchdog run failed" "$out"
 
 out="$(WATCHDOG_QUIET_FILE="$tdir/run/quiet" bash -c '

@@ -20,28 +20,41 @@ const (
 	jobDBBackup    = "db-backup"
 	jobOffsite     = "offsite"
 	jobUpdateCheck = "update-check"
+	jobWatchdog    = "watchdog"
 
-	defaultDBBackupTime = "03:30"
-	defaultDBBackupKeep = 14
-	defaultUpdateTime   = "05:30"
-	defaultHAEnvFile    = "/etc/felis/ha.env"
+	defaultDBBackupTime     = "03:30"
+	defaultDBBackupKeep     = 14
+	defaultUpdateTime       = "05:30"
+	defaultWatchdogInterval = 2 * time.Minute
+	defaultWatchdogState    = "/var/lib/felis/watchdog/state.json"
+	defaultWatchdogQuiet    = "/run/felis/watchdog-quiet-until"
+	defaultWatchdogDisks    = "/,/var/lib/rancher/k3s,/var/lib/felis"
+	defaultHAEnvFile        = "/etc/felis/ha.env"
 )
 
 type schedulerConfig struct {
-	binary          string
-	kubeconfig      string
-	configFile      string
-	settingsFile    string
-	haEnvFile       string
-	dbBackupDir     string
-	dbBackupMetrics string
-	backupPVC       string
-	offsiteEnvFile  string
-	out             io.Writer
-	now             func() time.Time
-	run             func(ctx context.Context, name string, args []string) error
-	isLeader        func(ctx context.Context, unreachableOK bool) bool
-	tickInterval    time.Duration
+	binary            string
+	kubeconfig        string
+	configFile        string
+	settingsFile      string
+	haEnvFile         string
+	dbBackupDir       string
+	dbBackupMetrics   string
+	backupPVC         string
+	offsiteEnvFile    string
+	controlNamespace  string
+	watchdogInterval  time.Duration
+	watchdogState     string
+	watchdogQuietFile string
+	watchdogProxyAddr string
+	watchdogDiskPaths string
+	watchdogNodeIP    string
+	out               io.Writer
+	now               func() time.Time
+	run               func(ctx context.Context, name string, args []string) error
+	runEnv            func(ctx context.Context, name string, args []string, extraEnv []string) error
+	isLeader          func(ctx context.Context, unreachableOK bool) bool
+	tickInterval      time.Duration
 }
 
 type scheduledJobState struct {
@@ -78,6 +91,15 @@ func newHostScheduler(cfg schedulerConfig) *hostScheduler {
 	if cfg.offsiteEnvFile == "" {
 		cfg.offsiteEnvFile = defaultOffsiteEnvFile
 	}
+	if cfg.watchdogState == "" {
+		cfg.watchdogState = defaultWatchdogState
+	}
+	if cfg.watchdogQuietFile == "" {
+		cfg.watchdogQuietFile = defaultWatchdogQuiet
+	}
+	if cfg.watchdogDiskPaths == "" {
+		cfg.watchdogDiskPaths = defaultWatchdogDisks
+	}
 	if cfg.out == nil {
 		cfg.out = os.Stdout
 	}
@@ -94,10 +116,14 @@ func newHostScheduler(cfg schedulerConfig) *hostScheduler {
 			jobDBBackup:    {name: jobDBBackup, unitName: "felis-db-backup.timer", enabled: true},
 			jobOffsite:     {name: jobOffsite, unitName: "felis-offsite.timer"},
 			jobUpdateCheck: {name: jobUpdateCheck, unitName: "felis-update-check.timer", enabled: true},
+			jobWatchdog:    {name: jobWatchdog, unitName: "felis-watchdog.timer", enabled: cfg.watchdogInterval > 0},
 		},
 	}
 	if s.cfg.run == nil {
 		s.cfg.run = s.execFelis
+	}
+	if s.cfg.runEnv == nil {
+		s.cfg.runEnv = s.execFelisWithEnv
 	}
 	if s.cfg.isLeader == nil {
 		s.cfg.isLeader = s.checkHALeader
@@ -162,7 +188,7 @@ func (s *hostScheduler) Trigger(name string) bool {
 func (s *hostScheduler) Statuses() []hostUnit {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	order := []string{jobDBBackup, jobOffsite, jobUpdateCheck}
+	order := []string{jobDBBackup, jobOffsite, jobUpdateCheck, jobWatchdog}
 	out := make([]hostUnit, 0, len(order))
 	for _, key := range order {
 		st := s.jobs[key]
@@ -192,7 +218,7 @@ func (s *hostScheduler) tick(ctx context.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.recomputeSchedulesLocked(now)
-	for _, key := range []string{jobDBBackup, jobOffsite, jobUpdateCheck} {
+	for _, key := range []string{jobDBBackup, jobOffsite, jobUpdateCheck, jobWatchdog} {
 		st := s.jobs[key]
 		if st == nil || !st.enabled || st.running || st.nextRun.IsZero() {
 			continue
@@ -212,10 +238,14 @@ func (s *hostScheduler) launchLocked(ctx context.Context, name string, scheduled
 		defer s.wg.Done()
 		started := s.cfg.now()
 		var runErr error
-		if scheduled && !s.cfg.isLeader(ctx, false) {
+		unreachableOK := name == jobWatchdog
+		if scheduled && !s.cfg.isLeader(ctx, unreachableOK) {
 			// Standby controller in HA mode skips cluster-wide periodic tasks.
 		} else if args, ok := s.argsFor(name); ok {
 			runErr = s.cfg.run(ctx, name, args)
+			if runErr != nil && name == jobWatchdog {
+				s.reportWatchdogFailure(ctx, runErr)
+			}
 		}
 		s.mu.Lock()
 		st.running = false
@@ -232,11 +262,14 @@ func (s *hostScheduler) launchLocked(ctx context.Context, name string, scheduled
 
 func (s *hostScheduler) recomputeSchedulesLocked(now time.Time) {
 	offsiteOn := s.offsiteEnabled()
-	for _, key := range []string{jobDBBackup, jobOffsite, jobUpdateCheck} {
+	for _, key := range []string{jobDBBackup, jobOffsite, jobUpdateCheck, jobWatchdog} {
 		st := s.jobs[key]
-		if key == jobOffsite {
+		switch key {
+		case jobOffsite:
 			st.enabled = offsiteOn
-		} else {
+		case jobWatchdog:
+			st.enabled = s.cfg.watchdogInterval > 0
+		default:
 			st.enabled = true
 		}
 		if !st.enabled {
@@ -259,6 +292,8 @@ func (s *hostScheduler) nextTimeForLocked(name string, now time.Time) time.Time 
 		return now.Truncate(time.Hour).Add(time.Hour)
 	case jobUpdateCheck:
 		return nextDailyTime(now, defaultUpdateTime, defaultUpdateTime)
+	case jobWatchdog:
+		return now.Add(s.cfg.watchdogInterval)
 	default:
 		return time.Time{}
 	}
@@ -317,17 +352,58 @@ func (s *hostScheduler) argsFor(name string) ([]string, bool) {
 		return args, true
 	case jobUpdateCheck:
 		return []string{"update", "--record", "-config", s.cfg.configFile}, true
+	case jobWatchdog:
+		args := []string{
+			"watchdog",
+			"-config", s.cfg.configFile,
+			"-state", s.cfg.watchdogState,
+			"-quiet-file", s.cfg.watchdogQuietFile,
+			"-backup-dir", s.cfg.dbBackupDir,
+			"-disk-paths", s.cfg.watchdogDiskPaths,
+		}
+		if s.cfg.watchdogProxyAddr != "" {
+			args = append(args, "-proxy-addr", s.cfg.watchdogProxyAddr)
+		}
+		if s.cfg.watchdogNodeIP != "" {
+			args = append(args, "-node-ip", s.cfg.watchdogNodeIP)
+		}
+		if s.cfg.controlNamespace != "" {
+			args = append(args, "-control-namespace", s.cfg.controlNamespace)
+		}
+		return args, true
 	default:
 		return nil, false
 	}
 }
 
 func (s *hostScheduler) execFelis(ctx context.Context, name string, args []string) error {
+	return s.execFelisWithEnv(ctx, name, args, nil)
+}
+
+func (s *hostScheduler) execFelisWithEnv(ctx context.Context, name string, args []string, extraEnv []string) error {
 	cmd := exec.CommandContext(ctx, s.cfg.binary, args...)
 	cmd.Stdout = s.cfg.out
 	cmd.Stderr = s.cfg.out
-	cmd.Env = append(os.Environ(), "KUBECONFIG="+s.cfg.kubeconfig)
+	cmd.Env = append(append(os.Environ(), "KUBECONFIG="+s.cfg.kubeconfig), extraEnv...)
 	return cmd.Run()
+}
+
+func (s *hostScheduler) reportWatchdogFailure(ctx context.Context, runErr error) {
+	exitStatus := "1"
+	var ee *exec.ExitError
+	if errors.As(runErr, &ee) {
+		exitStatus = strconv.Itoa(ee.ExitCode())
+	}
+	args := []string{
+		"watchdog", "-unit-failed",
+		"-config", s.cfg.configFile,
+		"-state", s.cfg.watchdogState,
+		"-quiet-file", s.cfg.watchdogQuietFile,
+	}
+	_ = s.cfg.runEnv(ctx, jobWatchdog+"-failed", args, []string{
+		"MONITOR_SERVICE_RESULT=exit-code",
+		"MONITOR_EXIT_STATUS=" + exitStatus,
+	})
 }
 
 func (s *hostScheduler) checkHALeader(ctx context.Context, unreachableOK bool) bool {
@@ -336,7 +412,7 @@ func (s *hostScheduler) checkHALeader(ctx context.Context, unreachableOK bool) b
 	}
 	args := []string{"ha", "leader", "-q"}
 	if unreachableOK {
-		args = append(args, "-unreachable-ok")
+		args = append(args, "-or-unreachable")
 	}
 	cmd := exec.CommandContext(ctx, s.cfg.binary, args...)
 	cmd.Env = append(os.Environ(), "KUBECONFIG="+s.cfg.kubeconfig)

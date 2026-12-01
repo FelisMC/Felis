@@ -28,7 +28,7 @@ func hostCommand(ctx context.Context, name string, args ...string) ([]byte, erro
 }
 
 // Check installed long-running units only; full and nano hosts depend on different services.
-var hostServices = []string{"k3s.service", "felis-velocity.service", "felis-nano.service"}
+var hostServices = []string{"k3s.service", "felis-node-control.service", "felis-velocity.service", "felis-nano.service"}
 
 // It mails nothing, pings no heartbeat and leaves watchdog state alone, so it is safe to run at any time.
 func cmdDoctor(args []string, stdout, stderr io.Writer) int {
@@ -153,8 +153,7 @@ func printDoctor(stdout io.Writer, r doctorReport) int {
 }
 
 func collectDoctor(ctx context.Context, env doctorEnv) doctorReport {
-	unit := filepath.Join(env.unitDir, "felis-watchdog.service")
-	w, found, unitErr := watchdogUnitFlags(unit)
+	w, found, unit, unitErr := resolveWatchdogUnitFlags(env.unitDir)
 	var report watchdog.Report
 	var notes []string
 	out := doctorReport{host: env.host, at: env.now, source: doctorWatchdogSource(unit, w.cfgPath, found, unitErr, &report)}
@@ -181,7 +180,7 @@ func doctorWatchdogSource(unit, cfgPath string, found bool, unitErr error, repor
 		report.Findings = append(report.Findings, watchdog.Finding{
 			Key: "watchdog/unit", Severity: watchdog.Critical,
 			SummaryEN: fmt.Sprintf("%s is not installed: nothing checks this host or mails anyone when it breaks", unit),
-			Hint:      "rerun the installer (deploy/bootstrap.sh), which installs felis-watchdog.timer",
+			Hint:      "rerun the installer (deploy/bootstrap.sh), which installs felis-node-control.service",
 		})
 		return fmt.Sprintf("checks run with the watchdog's defaults (config %s)", cfgPath)
 	default:
@@ -411,6 +410,69 @@ func unitActiveState(ctx context.Context, env doctorEnv, unit string) string {
 		return state
 	}
 	return fmt.Sprintf("in an unknown state (systemctl is-active: %v)", err)
+}
+
+// resolveWatchdogUnitFlags prefers felis-node-control.service (which runs the built-in watchdog loop)
+// and falls back to a legacy felis-watchdog.service unit when present.
+func resolveWatchdogUnitFlags(unitDir string) (w watchdogFlags, found bool, unitPath string, err error) {
+	ncUnit := filepath.Join(unitDir, "felis-node-control.service")
+	if w, ok, parseErr := nodeControlWatchdogFlags(ncUnit); ok || parseErr != nil {
+		return w, ok, ncUnit, parseErr
+	}
+	legacyUnit := filepath.Join(unitDir, "felis-watchdog.service")
+	w, found, err = watchdogUnitFlags(legacyUnit)
+	return w, found, legacyUnit, err
+}
+
+func nodeControlWatchdogFlags(path string) (w watchdogFlags, found bool, err error) {
+	fs := flag.NewFlagSet("watchdog", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	w.register(fs)
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return w, false, nil
+	}
+	if err != nil {
+		return w, false, err
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		cmd, ok := strings.CutPrefix(strings.TrimSpace(line), "ExecStart=")
+		if !ok {
+			continue
+		}
+		fields := execArgs(cmd)
+		i := slices.Index(fields, "node-control")
+		if i < 0 {
+			continue
+		}
+		ncFS := flag.NewFlagSet("node-control", flag.ContinueOnError)
+		ncFS.SetOutput(io.Discard)
+		var unusedStr string
+		var interval time.Duration
+		ncFS.StringVar(&unusedStr, "socket", "", "")
+		ncFS.StringVar(&unusedStr, "state", "", "")
+		ncFS.StringVar(&unusedStr, "kubeconfig", "", "")
+		ncFS.StringVar(&w.cfgPath, "config", w.cfgPath, "")
+		ncFS.StringVar(&unusedStr, "namespace", "", "")
+		ncFS.StringVar(&w.controlNS, "control-namespace", w.controlNS, "")
+		ncFS.StringVar(&unusedStr, "backup-pvc", "", "")
+		ncFS.StringVar(&w.backupDir, "db-backup-dir", w.backupDir, "")
+		ncFS.StringVar(&unusedStr, "db-backup-metrics", "", "")
+		ncFS.DurationVar(&interval, "watchdog-interval", defaultWatchdogInterval, "")
+		ncFS.StringVar(&w.statePath, "watchdog-state", w.statePath, "")
+		ncFS.StringVar(&w.quietPath, "watchdog-quiet-file", w.quietPath, "")
+		ncFS.StringVar(&w.proxyAddr, "watchdog-proxy-addr", w.proxyAddr, "")
+		ncFS.StringVar(&w.diskPaths, "watchdog-disk-paths", w.diskPaths, "")
+		ncFS.StringVar(&w.nodeIP, "watchdog-node-ip", w.nodeIP, "")
+		if parseErr := ncFS.Parse(fields[i+1:]); parseErr != nil {
+			return w, true, fmt.Errorf("%s: %w", path, parseErr)
+		}
+		if interval <= 0 {
+			return w, false, nil
+		}
+		return w, true, nil
+	}
+	return w, false, nil
 }
 
 // watchdogUnitFlags reads the flags felis-watchdog.service runs felis

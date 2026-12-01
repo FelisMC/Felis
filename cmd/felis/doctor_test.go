@@ -19,7 +19,7 @@ import (
 )
 
 // bootstrapWatchdogExecStart is the ExecStart= line deploy/bootstrap.sh writes
-// into felis-watchdog.service, with its variables filled in as an install
+// into felis-node-control.service, with its variables filled in as an install
 // fills them.
 func bootstrapWatchdogExecStart(t *testing.T, vars map[string]string) string {
 	t.Helper()
@@ -29,18 +29,18 @@ func bootstrapWatchdogExecStart(t *testing.T, vars map[string]string) string {
 	}
 	var line string
 	for _, l := range strings.Split(string(raw), "\n") {
-		if strings.HasPrefix(l, "ExecStart=${HOST_BIN} watchdog -config") {
+		if strings.HasPrefix(l, "ExecStart=${HOST_BIN} node-control --config") {
 			line = l
 		}
 	}
 	if line == "" {
-		t.Fatal("deploy/bootstrap.sh writes no `ExecStart=${HOST_BIN} watchdog -config` line")
+		t.Fatal("deploy/bootstrap.sh writes no `ExecStart=${HOST_BIN} node-control --config` line")
 	}
-	line = strings.ReplaceAll(line, "${NODE_IP:+ -node-ip ${NODE_IP}}", " -node-ip "+vars["NODE_IP"])
+	line = strings.ReplaceAll(line, "${NODE_IP:+ --watchdog-node-ip \"${NODE_IP}\"}", " --watchdog-node-ip \""+vars["NODE_IP"]+"\"")
 	line = regexp.MustCompile(`\$\{([A-Za-z_]+)\}`).ReplaceAllStringFunc(line, func(m string) string {
 		v, ok := vars[m[2:len(m)-1]]
 		if !ok {
-			t.Fatalf("bootstrap's watchdog ExecStart= uses %s, which this test does not fill in", m)
+			t.Fatalf("bootstrap's node-control ExecStart= uses %s, which this test does not fill in", m)
 		}
 		return v
 	})
@@ -50,14 +50,16 @@ func bootstrapWatchdogExecStart(t *testing.T, vars map[string]string) string {
 func TestWatchdogUnitFlagsReadsTheInstallersUnit(t *testing.T) {
 	dir := t.TempDir()
 	exec := bootstrapWatchdogExecStart(t, map[string]string{
-		"HOST_BIN": "/usr/local/bin/felis", "STATE_DIR": "/srv/felis-etc", "WATCHDOG_STATE": "/srv/watchdog/state.json",
-		"WATCHDOG_QUIET_FILE": "/srv/quiet-until", "FELIS_DB_BACKUP_DIR": "/srv/db-backups", "FELIS_GAME_PORT": "25577",
-		"disks": "/,/srv/data", "NODE_IP": "10.0.0.5",
+		"HOST_BIN": "/usr/local/bin/felis", "STATE_DIR": "/srv/felis-etc", "MINECRAFT_NS": "minecraft", "CONTROL_NS": "felis",
+		"FELIS_BACKUP_PVC": "felis-backups", "FELIS_DB_BACKUP_DIR": "/srv/db-backups", "FELIS_DB_BACKUP_METRICS": "",
+		"WATCHDOG_STATE": "/srv/watchdog/state.json", "WATCHDOG_QUIET_FILE": "/srv/quiet-until",
+		"FELIS_GAME_PORT": "25577", "wd_disks": "/,/srv/data", "NODE_IP": "10.0.0.5",
 	})
-	unit := filepath.Join(dir, "felis-watchdog.service")
-	writeTestFile(t, unit, "[Unit]\nDescription=Felis watchdog\n\n[Service]\nType=oneshot\n"+exec+"\nTimeoutStartSec=3min\n", 0o644)
+	ncUnit := filepath.Join(dir, "felis-node-control.service")
+	writeTestFile(t, ncUnit, "[Unit]\nDescription=Felis node control\n\n[Service]\nType=simple\n"+exec+"\n", 0o644)
 
-	w, found, err := watchdogUnitFlags(unit)
+	w, found, _, err := resolveWatchdogUnitFlags(dir)
+	unit := filepath.Join(dir, "felis-watchdog.service")
 	if err != nil || !found {
 		t.Fatalf("found %v, err %v", found, err)
 	}

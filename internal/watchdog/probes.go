@@ -276,7 +276,7 @@ func WatchdogFailed(detail string) Finding {
 		Key: "watchdog/run", Severity: Critical, For: watchdogFailedFor,
 		Summary:   "平台巡检本身运行失败，其他检查都没有执行，出了别的问题也不会有告警：" + detail,
 		SummaryEN: "the platform watchdog itself fails, so no other check runs and nothing else is mailed: " + detail,
-		Hint:      "journalctl -u felis-watchdog -n 50; sudo felis watchdog -dry-run (https://docs.felismc.com/en/operations/monitoring#watchdog-failures)",
+		Hint:      "journalctl -u felis-node-control -n 50; sudo felis watchdog -dry-run (https://docs.felismc.com/en/operations/monitoring#watchdog-failures)",
 	}
 }
 

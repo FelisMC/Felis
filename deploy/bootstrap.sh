@@ -4624,66 +4624,27 @@ install_update_check_timer() {
   ok "version check: daily via felis-node-control; the panel's Updates page shows what has a newer release (journalctl -u felis-node-control)"
 }
 
-# Run host watchdog probes with cached failure notifications; omit heartbeat flags for binary compatibility.
+# Run host watchdog probes with cached failure notifications; periodic runs now live inside felis-node-control.
 install_watchdog_timer() {
   local disks="/,/var/lib/rancher/k3s,/var/lib/felis" path
   for path in "$FELIS_WORLDS_HOST_PATH" "$FELIS_ARCHIVE_LOCAL_PATH" "$FELIS_DB_BACKUP_DIR"; do
     if [ -n "$path" ]; then disks="${disks},${path}"; fi
   done
+  retire_legacy_units "$WATCHDOG_TIMER" "$WATCHDOG_SERVICE" "$WATCHDOG_FAILED_SERVICE"
   write_heartbeat_url
   install -d -m 0700 "$(dirname "$WATCHDOG_STATE")"
-  cat > "$WATCHDOG_SERVICE" <<EOF
-[Unit]
-Description=Felis platform watchdog (health checks, owner alert mail)
-After=network-online.target k3s.service
-OnFailure=felis-watchdog-failed.service
-
-[Service]
-Type=oneshot
-$(ha_exec_condition -or-unreachable)
-ExecStart=${HOST_BIN} watchdog -config ${STATE_DIR}/felis.host.toml -state ${WATCHDOG_STATE} -quiet-file ${WATCHDOG_QUIET_FILE} -backup-dir ${FELIS_DB_BACKUP_DIR} -proxy-addr 127.0.0.1:${FELIS_GAME_PORT} -disk-paths ${disks}${NODE_IP:+ -node-ip ${NODE_IP}}
-TimeoutStartSec=3min
-Nice=5
-PrivateTmp=yes
-NoNewPrivileges=yes
-ProtectSystem=full
-EOF
-  cat > "$WATCHDOG_FAILED_SERVICE" <<EOF
-[Unit]
-Description=Felis platform watchdog failure report (owner alert mail, heartbeat failure ping)
-
-[Service]
-Type=oneshot
-ExecStart=${HOST_BIN} watchdog -unit-failed -config ${STATE_DIR}/felis.host.toml -state ${WATCHDOG_STATE} -quiet-file ${WATCHDOG_QUIET_FILE}
-TimeoutStartSec=2min
-Nice=5
-PrivateTmp=yes
-NoNewPrivileges=yes
-ProtectSystem=full
-EOF
-  cat > "$WATCHDOG_TIMER" <<EOF
-[Unit]
-Description=Felis platform watchdog, every two minutes
-
-[Timer]
-OnBootSec=3min
-OnUnitActiveSec=2min
-AccuracySec=15s
-
-[Install]
-WantedBy=timers.target
-EOF
-  systemctl daemon-reload
-  systemctl enable --now felis-watchdog.timer
   local reach="mails the owners' verified addresses"
   if [ -f "$WATCHDOG_HEARTBEAT_FILE" ]; then
     reach="${reach} and pings the heartbeat at $(heartbeat_host)"
   fi
-  if systemctl start felis-watchdog.service; then
-    ok "watchdog: checks every 2 minutes and ${reach} (journalctl -u felis-watchdog)"
+  if [ "${CONTROLLER_HA:-0}" = 1 ] && ! "$HOST_BIN" ha leader -q -or-unreachable >/dev/null 2>&1; then
+    ok "watchdog: checks every 2 minutes via felis-node-control and ${reach} (standby controller)"
+    return 0
+  fi
+  if "$HOST_BIN" watchdog -config "${STATE_DIR}/felis.host.toml" -state "${WATCHDOG_STATE}" -quiet-file "${WATCHDOG_QUIET_FILE}" -backup-dir "${FELIS_DB_BACKUP_DIR}" -proxy-addr "127.0.0.1:${FELIS_GAME_PORT}" -disk-paths "${disks}"${NODE_IP:+ -node-ip "${NODE_IP}"}; then
+    ok "watchdog: checks every 2 minutes via felis-node-control and ${reach} (journalctl -u felis-node-control)"
   else
-    journalctl -u felis-watchdog.service -n 20 --no-pager >&2 || true
-    warn "the first watchdog run failed (log above); nothing will be mailed until it runs: sudo systemctl start felis-watchdog.service"
+    warn "the first watchdog run failed (log above); nothing will be mailed until it runs: sudo felis watchdog -dry-run"
   fi
 }
 
@@ -4790,6 +4751,10 @@ EOF_NODE_TMP
   if [ -n "$selinux_environment" ] && command -v chcon >/dev/null 2>&1; then
     chcon -R -t felis_node_control_socket_t /run/felis-node-control 2>/dev/null || true
   fi
+  local wd_disks="/,/var/lib/rancher/k3s,/var/lib/felis" wd_path
+  for wd_path in "$FELIS_WORLDS_HOST_PATH" "$FELIS_ARCHIVE_LOCAL_PATH" "$FELIS_DB_BACKUP_DIR"; do
+    if [ -n "$wd_path" ]; then wd_disks="${wd_disks},${wd_path}"; fi
+  done
   cat > /etc/systemd/system/felis-node-control.service <<EOF_NODE_UNIT
 [Unit]
 Description=Felis host node operations
@@ -4797,7 +4762,7 @@ After=network-online.target k3s.service
 Wants=network-online.target
 [Service]
 Type=simple
-ExecStart=${HOST_BIN} node-control --config ${STATE_DIR}/felis.host.toml --state /var/lib/felis/node-control --namespace ${MINECRAFT_NS} --control-namespace ${CONTROL_NS} --backup-pvc "${FELIS_BACKUP_PVC}" --db-backup-dir "${FELIS_DB_BACKUP_DIR}" --db-backup-metrics "${FELIS_DB_BACKUP_METRICS}"
+ExecStart=${HOST_BIN} node-control --config ${STATE_DIR}/felis.host.toml --state /var/lib/felis/node-control --namespace ${MINECRAFT_NS} --control-namespace ${CONTROL_NS} --backup-pvc "${FELIS_BACKUP_PVC}" --db-backup-dir "${FELIS_DB_BACKUP_DIR}" --db-backup-metrics "${FELIS_DB_BACKUP_METRICS}" --watchdog-state "${WATCHDOG_STATE}" --watchdog-quiet-file "${WATCHDOG_QUIET_FILE}" --watchdog-proxy-addr "127.0.0.1:${FELIS_GAME_PORT}" --watchdog-disk-paths "${wd_disks}"${NODE_IP:+ --watchdog-node-ip "${NODE_IP}"}
 ${selinux_environment}
 Restart=on-failure
 RestartSec=5
