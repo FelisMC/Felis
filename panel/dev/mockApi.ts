@@ -2075,7 +2075,7 @@ async function handlePublic(ctx: RequestContext): Promise<boolean> {
     case "GET auth/setup/status": {
       const acc = readAccount(ctx.req, ctx.state);
       const s = ctx.state.mockConfig.setup;
-      const neverCompleted = !s.emailVerified && !s.hasPasskey;
+      const neverCompleted = !s.emailVerified && !s.hasPasskey && !s.hasTOTP && !s.hasPassword;
       if (!s.active && (acc?.id !== "owner" || neverCompleted)) {
         // Auto-activate setup in dev mock so opening /setup directly enters the wizard instead of dead-ending.
         ctx.state.mockConfig.ownerBound = false;
@@ -2085,6 +2085,8 @@ async function handlePublic(ctx: RequestContext): Promise<boolean> {
           email: null,
           emailVerified: false,
           hasPasskey: false,
+          hasTOTP: false,
+          hasPassword: false,
         };
         signInProven(ctx, "owner");
       }
