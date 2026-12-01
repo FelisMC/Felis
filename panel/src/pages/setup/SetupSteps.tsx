@@ -157,7 +157,7 @@ export function EmailVerifyStep({
             />
           </div>
           <InlineError message={error} />
-          <Button type="submit" className="w-full" disabled={busy || !email.trim()}>
+          <Button type="submit" className={compact ? undefined : "w-full"} disabled={busy || !email.trim()}>
             {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
             {t("setup_send_code")}
           </Button>
@@ -179,11 +179,11 @@ export function EmailVerifyStep({
             />
           </div>
           <InlineError message={error} />
-          <Button type="submit" className="w-full" disabled={busy || !code.trim()}>
+          <Button type="submit" className={compact ? undefined : "w-full"} disabled={busy || !code.trim()}>
             {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
             {t("setup_verify_submit")}
           </Button>
-          <Button type="button" variant="ghost" className="w-full" disabled={busy} onClick={() => setSentTo(null)}>
+          <Button type="button" variant="ghost" className={compact ? undefined : "w-full"} disabled={busy} onClick={() => setSentTo(null)}>
             {t("setup_change_email")}
           </Button>
         </form>
@@ -286,7 +286,7 @@ export function PasskeyStep({
         <InlineError message={error} />
       </div>
       <div className="space-y-2">
-      <Button className="w-full gap-2" onClick={enroll} disabled={busy}>
+      <Button className={compact ? "gap-2" : "w-full gap-2"} onClick={enroll} disabled={busy}>
         {busy ? (
           <>
             <Loader2 className="h-4 w-4 animate-spin" />

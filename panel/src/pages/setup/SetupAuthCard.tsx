@@ -27,6 +27,7 @@ interface MethodTabDef {
   id: AuthMethodId;
   icon: typeof Fingerprint;
   title: string;
+  spec: string;
   badgeText: string;
   badgeVariant: "default" | "muted" | "destructive";
   danger?: boolean;
@@ -35,7 +36,7 @@ interface MethodTabDef {
 // Keep detail panels mounted with both hidden attribute and Tailwind hidden class so switching tabs preserves in-progress input.
 function MethodPanel({ active, children }: { active: boolean; children: ReactNode }) {
   return (
-    <div role="tabpanel" hidden={!active} className={cn("space-y-4 pt-4", !active && "hidden")}>
+    <div role="tabpanel" hidden={!active} className={cn("space-y-4", !active && "hidden")}>
       {children}
     </div>
   );
@@ -277,6 +278,7 @@ export function SetupAuthCard({
       id: "passkey",
       icon: Fingerprint,
       title: t("setup_passkey_option"),
+      spec: t("setup_passkey_short_spec"),
       badgeText: state.has_passkey ? t("setup_factor_bound") : t("setup_factor_recommended"),
       badgeVariant: state.has_passkey ? "default" : "muted",
     },
@@ -286,6 +288,7 @@ export function SetupAuthCard({
       id: "totp",
       icon: Smartphone,
       title: t("setup_totp_title"),
+      spec: t("setup_totp_short_spec"),
       badgeText: state.has_totp ? t("setup_factor_bound") : t("setup_totp_badge"),
       badgeVariant: state.has_totp ? "default" : "muted",
     });
@@ -295,6 +298,7 @@ export function SetupAuthCard({
       id: "email",
       icon: Mail,
       title: t("setup_email_option"),
+      spec: t("setup_email_short_spec"),
       badgeText: state.email_verified ? t("setup_factor_bound") : t("setup_factor_optional"),
       badgeVariant: state.email_verified ? "default" : "muted",
     });
@@ -304,6 +308,7 @@ export function SetupAuthCard({
       id: "password",
       icon: KeyRound,
       title: t("setup_password_title"),
+      spec: t("setup_password_short_spec"),
       badgeText: state.has_password ? t("setup_password_high_risk") : t("setup_password_not_recommended"),
       badgeVariant: "destructive",
       danger: true,
@@ -311,6 +316,7 @@ export function SetupAuthCard({
   }
 
   const activeMethod: AuthMethodId = tabs.some((item) => item.id === selected) ? selected : "passkey";
+  const gridCols = tabs.length >= 4 ? "sm:grid-cols-2 lg:grid-cols-4" : "sm:grid-cols-3";
 
   return (
     <div className="space-y-4">
@@ -318,13 +324,13 @@ export function SetupAuthCard({
         <MessageLine kind="success" message={t("setup_auth_ready_hint")} />
       )}
 
-      <div role="tablist" className="flex flex-wrap gap-2 border-b border-border/70 pb-3">
+      <div role="tablist" className={cn("grid gap-3", gridCols)}>
         {tabs.map((item) => {
           const Icon = item.icon;
           const isActive = activeMethod === item.id;
           const activeStyle = item.danger
-            ? "border-destructive/50 bg-destructive/10 text-foreground"
-            : "border-primary/40 bg-primary/10 text-foreground";
+            ? "border-destructive/50 bg-destructive/5"
+            : "border-primary/50 bg-primary/5";
           return (
             <button
               key={item.id}
@@ -333,20 +339,26 @@ export function SetupAuthCard({
               aria-selected={isActive}
               onClick={() => setSelected(item.id)}
               className={cn(
-                "inline-flex items-center gap-2 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors",
-                isActive ? activeStyle : "border-border/70 bg-transparent text-muted-foreground hover:bg-muted/50 hover:text-foreground",
+                "flex flex-col gap-1.5 rounded-lg border p-3 text-left transition-colors",
+                isActive ? activeStyle : "border-border bg-card/40 hover:bg-muted/40",
               )}
             >
-              <Icon className={cn("h-3.5 w-3.5 shrink-0", item.danger ? "text-destructive" : "text-primary")} aria-hidden="true" />
-              <span>{item.title}</span>
-              <Badge variant={item.badgeVariant} className="px-1.5 py-0 text-[10px] font-normal">
-                {item.badgeText}
-              </Badge>
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-foreground">
+                  <Icon className={cn("h-3.5 w-3.5 shrink-0", item.danger ? "text-destructive" : "text-primary")} aria-hidden="true" />
+                  <span className="truncate">{item.title}</span>
+                </span>
+                <Badge variant={item.badgeVariant} className="shrink-0 px-1.5 py-0 text-[10px] font-normal">
+                  {item.badgeText}
+                </Badge>
+              </div>
+              <span className="text-[11px] leading-snug text-muted-foreground">{item.spec}</span>
             </button>
           );
         })}
       </div>
 
+      <div className="rounded-lg border border-border bg-card/40 p-5">
       <MethodPanel active={activeMethod === "passkey"}>
         {state.has_passkey ? (
           <p className="flex items-center gap-1.5 text-xs text-primary">
@@ -393,6 +405,7 @@ export function SetupAuthCard({
           />
         </MethodPanel>
       )}
+      </div>
     </div>
   );
 }
