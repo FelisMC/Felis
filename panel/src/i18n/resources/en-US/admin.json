@@ -905,6 +905,8 @@
   "storage_s3": "S3-compatible bucket",
   "storage_description": "Where build contexts uploaded with submissions are kept. Changing it restarts the panel; existing uploads are not moved.",
   "storage_mode": "Storage location",
+  "storage_endpoint_invalid": "Endpoint must start with https:// or http:// (for example https://s3.example.com).",
+  "storage_bucket_invalid": "Bucket name must be 3–63 characters of lowercase letters, digits, dots, or hyphens, starting and ending with a letter or digit.",
   "storage_keys_hint": "The bucket is checked before anything changes. The keys are kept on the host and must be entered again to change.",
   "storage_apply": "Apply storage",
   "storage_confirm_title": "Change upload storage",

@@ -273,6 +273,8 @@ export function StorageCard({ overview }: { overview: Overview }) {
     }
   }, [current]);
   useUnsavedGuard(accessKey !== "" || secretKey !== "");
+  const endpointInvalid = mode === "s3" && endpoint !== "" && !/^https?:\/\/\S+$/.test(endpoint);
+  const bucketInvalid = mode === "s3" && bucket !== "" && !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket);
   const s3Valid =
     /^https?:\/\/\S+$/.test(endpoint) &&
     /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket) &&
@@ -311,9 +313,11 @@ export function StorageCard({ overview }: { overview: Overview }) {
                 id="storage-endpoint"
                 value={endpoint}
                 disabled={host.busy}
+                aria-invalid={endpointInvalid || undefined}
                 onChange={(e) => setEndpoint(e.target.value.trim())}
                 placeholder="https://s3.example.com"
               />
+              {endpointInvalid && <p className="text-xs text-destructive">{t("storage_endpoint_invalid")}</p>}
             </div>
             <div className="space-y-2">
               <Label htmlFor="storage-bucket">{t("offsite_bucket")}</Label>
@@ -321,8 +325,10 @@ export function StorageCard({ overview }: { overview: Overview }) {
                 id="storage-bucket"
                 value={bucket}
                 disabled={host.busy}
+                aria-invalid={bucketInvalid || undefined}
                 onChange={(e) => setBucket(e.target.value.trim())}
               />
+              {bucketInvalid && <p className="text-xs text-destructive">{t("storage_bucket_invalid")}</p>}
             </div>
             <div className="space-y-2">
               <Label htmlFor="storage-region">{t("offsite_region")}</Label>

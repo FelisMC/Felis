@@ -895,6 +895,8 @@
   "storage_s3": "兼容 S3 的存储桶",
   "storage_description": "投稿上传的构建上下文的保存位置。更改后面板会重启，已有上传内容不会迁移。",
   "storage_mode": "存储位置",
+  "storage_endpoint_invalid": "服务地址需以 https:// 或 http:// 开头（例如 https://s3.example.com）。",
+  "storage_bucket_invalid": "存储桶名称需为 3–63 位小写字母、数字、点或连字符，且以字母或数字开头和结尾。",
   "storage_keys_hint": "变更前会先检查存储桶。密钥保存在主机上，修改时需重新填写。",
   "storage_apply": "应用存储设置",
   "storage_confirm_title": "更改上传存储",

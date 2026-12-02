@@ -314,6 +314,8 @@ export function SetupStorageForm({ overview }: { overview: OverviewQuery }) {
     }
   }, [triggeredId, host.task?.id, host.task?.state, overview]);
 
+  const endpointInvalid = mode === "s3" && endpoint.trim() !== "" && !S3_URL_PATTERN.test(endpoint.trim());
+  const bucketInvalid = mode === "s3" && bucket.trim() !== "" && !BUCKET_PATTERN.test(bucket.trim());
   const s3Ready =
     mode === "local" ||
     (S3_URL_PATTERN.test(endpoint.trim()) &&
@@ -380,9 +382,11 @@ export function SetupStorageForm({ overview }: { overview: OverviewQuery }) {
               id="setup-storage-endpoint"
               value={endpoint}
               disabled={host.busy}
+              aria-invalid={endpointInvalid || undefined}
               onChange={(e) => setEndpoint(e.target.value)}
               placeholder="https://s3.example.com"
             />
+            {endpointInvalid && <p className="text-xs text-destructive">{t("admin:storage_endpoint_invalid")}</p>}
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="setup-storage-bucket">{t("admin:offsite_bucket")}</Label>
@@ -390,9 +394,11 @@ export function SetupStorageForm({ overview }: { overview: OverviewQuery }) {
               id="setup-storage-bucket"
               value={bucket}
               disabled={host.busy}
+              aria-invalid={bucketInvalid || undefined}
               onChange={(e) => setBucket(e.target.value)}
               placeholder="felis-uploads"
             />
+            {bucketInvalid && <p className="text-xs text-destructive">{t("admin:storage_bucket_invalid")}</p>}
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="setup-storage-region">{t("admin:offsite_region")}</Label>
