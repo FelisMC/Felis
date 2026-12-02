@@ -5352,7 +5352,7 @@ prompt_install_mode() {
   else
     INSTALL_MODE="full"
   fi
-  log "install mode: ${INSTALL_MODE} (non-interactive; set FELIS_INSTALL_MODE=full or nano to override)"
+  log "install mode: ${INSTALL_MODE} (non-interactive; set FELIS_INSTALL_MODE=full, nano, or worker to override)"
 }
 
 install_go_toolchain() {
@@ -6321,7 +6321,76 @@ EOF_MIRROR
 }
 
 
+load_worker_join_code() {
+  if [ -n "$WORKER_SERVER" ] && [ -n "$WORKER_TOKEN_FILE" ]; then
+    return 0
+  fi
+  local raw_code="${FELIS_WORKER_JOIN_CODE:-}"
+  local code_file="${FELIS_WORKER_JOIN_CODE_FILE:-}"
+  if [ -z "$raw_code" ] && [ -n "$code_file" ]; then
+    [ -f "$code_file" ] && [ ! -L "$code_file" ] || die "FELIS_WORKER_JOIN_CODE_FILE must be a regular file"
+    raw_code="$(cat "$code_file")"
+  fi
+  if [ -z "$raw_code" ] && [ -r /dev/tty ]; then
+    printf '
+' >/dev/tty
+    printf 'Felis Worker (子节点) 部署模式
+' >/dev/tty
+    printf '请在主控执行: sudo felis node join-code --name <节点名>
+' >/dev/tty
+    printf '粘贴主控生成的接入码 (输入不回显，粘贴后回车): ' >/dev/tty
+    IFS= read -rs raw_code </dev/tty || true
+    printf '
+' >/dev/tty
+  fi
+  raw_code="$(printf '%s' "$raw_code" | tr -d '[:space:]')"
+  [ -n "$raw_code" ] || die "worker mode requires a join code (run 'sudo felis node join-code --name <name>' on the controller) or explicit FELIS_SERVER_URL and FELIS_BOOTSTRAP_TOKEN_FILE"
+  [[ "$raw_code" == felis-worker-v1:* ]] || die "invalid worker join code (must start with felis-worker-v1:)"
+  local payload decoded k v parsed_token=""
+  payload="${raw_code#felis-worker-v1:}"
+  decoded="$(printf '%s' "$payload" | base64 -d 2>/dev/null)" || die "failed to decode worker join code"
+  while IFS='=' read -r k v; do
+    [ -n "$k" ] || continue
+    case "$k" in
+      NAME)        [ -n "$WORKER_NAME" ]        || WORKER_NAME="$v" ;;
+      SERVER)      [ -n "$WORKER_SERVER" ]      || WORKER_SERVER="$v" ;;
+      REGISTRY_IP) [ -n "$WORKER_REGISTRY_IP" ] || WORKER_REGISTRY_IP="$v" ;;
+      PEERS)       [ -n "$WORKER_PEERS" ]       || WORKER_PEERS="$v" ;;
+      K3S_VERSION) FELIS_K3S_VERSION="$v" ;;
+      TOKEN)       parsed_token="$v" ;;
+      *) die "unknown field in worker join code: $k" ;;
+    esac
+  done <<< "$decoded"
+  unset raw_code payload decoded
+  [ -n "$parsed_token" ] || die "worker join code is missing TOKEN"
+  local tmp_tok
+  tmp_tok="$(mktemp)"
+  remember_temp "$tmp_tok"
+  chmod 0600 "$tmp_tok"
+  printf '%s
+' "$parsed_token" > "$tmp_tok"
+  unset parsed_token
+  WORKER_TOKEN_FILE="$tmp_tok"
+
+  detect_node_ip
+  local self_ip="${NODE_EXTERNAL_IP:-$NODE_IP}"
+  if [ -n "$self_ip" ]; then
+    local self_cidr
+    if [[ "$self_ip" == *:* ]]; then
+      self_cidr="${self_ip}/128"
+    else
+      self_cidr="${self_ip}/32"
+    fi
+    case ",${WORKER_PEERS}," in
+      *",${self_cidr},"*) ;;
+      *) WORKER_PEERS="${WORKER_PEERS:+${WORKER_PEERS},}${self_cidr}" ;;
+    esac
+  fi
+  log "worker join code loaded: node=${WORKER_NAME} server=${WORKER_SERVER} k3s=${FELIS_K3S_VERSION}"
+}
+
 main_worker() {
+  load_worker_join_code
   [ -n "$WORKER_NAME" ] && [[ "$WORKER_NAME" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || die "FELIS_NODE_NAME is required and must be a DNS node name"
   [[ "$WORKER_SERVER" =~ ^https://([a-zA-Z0-9.:-]+|\[[0-9a-fA-F:]+\]):6443$ ]] || die "FELIS_SERVER_URL must be an HTTPS k3s endpoint on port 6443"
   [[ "$WORKER_REGISTRY_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "FELIS_REGISTRY_CLUSTER_IP is required"

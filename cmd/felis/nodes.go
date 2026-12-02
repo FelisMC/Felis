@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -16,6 +17,8 @@ import (
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/distributed"
 	"felis.lolicon.best/internal/platform"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -25,7 +28,7 @@ import (
 
 func cmdNode(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "felis node: list | token | join | join-controller | approve | upgrade | firewall")
+		fmt.Fprintln(stderr, "felis node: list | token | join-code | join | join-controller | approve | upgrade | firewall")
 		return 2
 	}
 	if os.Geteuid() != 0 {
@@ -62,6 +65,8 @@ func cmdNode(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "token":
 		return runNodeToken(ctx, *name, *out, *ttl, stdout, stderr)
+	case "join-code":
+		return runNodeJoinCode(ctx, *kubeconfig, *controlNS, *name, *server, *registry, *peers, *ttl, stdout, stderr)
 	case "join":
 		return runNodeBootstrap(ctx, "worker", []string{
 			"FELIS_NODE_NAME=" + *name, "FELIS_SERVER_URL=" + *server, "FELIS_BOOTSTRAP_TOKEN_FILE=" + *tokenFile,
@@ -186,4 +191,187 @@ func exactCIDR(ip string) (string, error) {
 		return parsed.String() + "/32", nil
 	}
 	return parsed.String() + "/128", nil
+}
+
+const workerJoinCodePrefix = "felis-worker-v1:"
+
+type workerJoinBundle struct {
+	Name       string
+	Server     string
+	RegistryIP string
+	Peers      string
+	K3sVersion string
+	Token      string
+}
+
+func encodeWorkerJoinCode(b workerJoinBundle) (string, error) {
+	fields := [][2]string{
+		{"NAME", strings.TrimSpace(b.Name)},
+		{"SERVER", strings.TrimSpace(b.Server)},
+		{"REGISTRY_IP", strings.TrimSpace(b.RegistryIP)},
+		{"PEERS", strings.TrimSpace(b.Peers)},
+		{"K3S_VERSION", strings.TrimSpace(b.K3sVersion)},
+		{"TOKEN", strings.TrimSpace(b.Token)},
+	}
+	var sb strings.Builder
+	for _, kv := range fields {
+		if kv[1] == "" {
+			return "", fmt.Errorf("worker join code missing %s", kv[0])
+		}
+		if strings.ContainsAny(kv[1], "\r\n") {
+			return "", fmt.Errorf("worker join code field %s contains newline", kv[0])
+		}
+		sb.WriteString(kv[0])
+		sb.WriteByte('=')
+		sb.WriteString(kv[1])
+		sb.WriteByte('\n')
+	}
+	return workerJoinCodePrefix + base64.StdEncoding.EncodeToString([]byte(sb.String())), nil
+}
+
+func parseWorkerJoinCode(code string) (workerJoinBundle, error) {
+	code = strings.TrimSpace(code)
+	if !strings.HasPrefix(code, workerJoinCodePrefix) {
+		return workerJoinBundle{}, fmt.Errorf("join code must start with %q", workerJoinCodePrefix)
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(code, workerJoinCodePrefix))
+	if err != nil {
+		return workerJoinBundle{}, fmt.Errorf("decode join code: %w", err)
+	}
+	var out workerJoinBundle
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			return workerJoinBundle{}, fmt.Errorf("malformed join code line")
+		}
+		switch k {
+		case "NAME":
+			out.Name = v
+		case "SERVER":
+			out.Server = v
+		case "REGISTRY_IP":
+			out.RegistryIP = v
+		case "PEERS":
+			out.Peers = v
+		case "K3S_VERSION":
+			out.K3sVersion = v
+		case "TOKEN":
+			out.Token = v
+		default:
+			return workerJoinBundle{}, fmt.Errorf("unknown join code key %q", k)
+		}
+	}
+	if out.Name == "" || out.Server == "" || out.RegistryIP == "" || out.Peers == "" || out.K3sVersion == "" || out.Token == "" {
+		return workerJoinBundle{}, fmt.Errorf("incomplete join code")
+	}
+	return out, nil
+}
+
+func nodePrimaryIP(n corev1.Node) string {
+	for _, kind := range []corev1.NodeAddressType{corev1.NodeExternalIP, corev1.NodeInternalIP} {
+		for _, addr := range n.Status.Addresses {
+			if addr.Type == kind && strings.TrimSpace(addr.Address) != "" {
+				return strings.TrimSpace(addr.Address)
+			}
+		}
+	}
+	return ""
+}
+
+func runNodeJoinCode(ctx context.Context, kubeconfig, controlNS, name, serverOverride, registryOverride, peersOverride string, ttl time.Duration, stdout, stderr io.Writer) int {
+	if strings.TrimSpace(name) == "" || ttl <= 0 || ttl > time.Hour {
+		fmt.Fprintln(stderr, "node join-code: --name and lifetime <=1h are required")
+		return 2
+	}
+	cfg, err := clientcmd.BuildConfigFromFlags("", kubeconfig)
+	if err != nil {
+		fmt.Fprintln(stderr, "node join-code:", err)
+		return 1
+	}
+	cs, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		fmt.Fprintln(stderr, "node join-code:", err)
+		return 1
+	}
+	nodes, err := cs.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		fmt.Fprintln(stderr, "node join-code: list nodes:", err)
+		return 1
+	}
+	if len(nodes.Items) == 0 {
+		fmt.Fprintln(stderr, "node join-code: no nodes found in cluster")
+		return 1
+	}
+	var ctrl corev1.Node
+	foundCtrl := false
+	var peerCIDRs []string
+	seenPeer := map[string]bool{}
+	for _, n := range nodes.Items {
+		if ip := nodePrimaryIP(n); ip != "" {
+			if cidr, err := exactCIDR(ip); err == nil && !seenPeer[cidr] {
+				seenPeer[cidr] = true
+				peerCIDRs = append(peerCIDRs, cidr)
+			}
+		}
+		if !foundCtrl && n.Labels["felis.node-restriction.kubernetes.io/role"] == "controller" {
+			ctrl = n
+			foundCtrl = true
+		}
+	}
+	if !foundCtrl {
+		ctrl = nodes.Items[0]
+	}
+	server := strings.TrimSpace(serverOverride)
+	if server == "" {
+		ip := nodePrimaryIP(ctrl)
+		if ip == "" {
+			fmt.Fprintln(stderr, "node join-code: could not determine controller IP; pass --server")
+			return 1
+		}
+		server = "https://" + net.JoinHostPort(ip, "6443")
+	}
+	registryIP := strings.TrimSpace(registryOverride)
+	if registryIP == "" {
+		svc, err := cs.CoreV1().Services(controlNS).Get(ctx, "felis-registry", metav1.GetOptions{})
+		if err != nil || strings.TrimSpace(svc.Spec.ClusterIP) == "" || svc.Spec.ClusterIP == "None" {
+			fmt.Fprintln(stderr, "node join-code: could not read felis-registry ClusterIP; pass --registry-ip")
+			return 1
+		}
+		registryIP = strings.TrimSpace(svc.Spec.ClusterIP)
+	}
+	peers := strings.TrimSpace(peersOverride)
+	if peers == "" {
+		peers = strings.Join(peerCIDRs, ",")
+	}
+	k3sVersion := strings.TrimSpace(ctrl.Status.NodeInfo.KubeletVersion)
+	if k3sVersion == "" {
+		fmt.Fprintln(stderr, "node join-code: could not determine controller k3s version")
+		return 1
+	}
+	cmd := exec.CommandContext(ctx, "k3s", "token", "create", "--ttl", ttl.String(), "--description", "Felis worker "+name)
+	cmd.Stderr = stderr
+	rawTok, err := cmd.Output()
+	if err != nil {
+		fmt.Fprintln(stderr, "node join-code: k3s token create failed:", err)
+		return 1
+	}
+	code, err := encodeWorkerJoinCode(workerJoinBundle{
+		Name:       name,
+		Server:     server,
+		RegistryIP: registryIP,
+		Peers:      peers,
+		K3sVersion: k3sVersion,
+		Token:      strings.TrimSpace(string(rawTok)),
+	})
+	if err != nil {
+		fmt.Fprintln(stderr, "node join-code:", err)
+		return 1
+	}
+	fmt.Fprintln(stdout, code)
+	fmt.Fprintf(stderr, "\nOn the worker host, run:\n  sudo FELIS_INSTALL_MODE=worker bash deploy/bootstrap.sh\nThen paste the join code above when prompted (valid for %s).\nAfter the worker joins, approve it from this controller or in the panel.\n", ttl)
+	return 0
 }
