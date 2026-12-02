@@ -104,16 +104,17 @@ func TestClientIPTrustsOnlyTheNamedHeader(t *testing.T) {
 		r       *http.Request
 		want    string
 	}{
-		{"no header configured ignores CF-Connecting-IP", "", nil, req("10.42.0.1:5000", map[string]string{"CF-Connecting-IP": "203.0.113.9"}), "10.42.0.1"},
-		{"cloudflare header", "CF-Connecting-IP", nil, req("10.42.0.1:5000", map[string]string{"CF-Connecting-IP": "203.0.113.9"}), "203.0.113.9"},
-		{"cloudflare header absent falls back to peer", "CF-Connecting-IP", nil, req("10.42.0.1:5000", nil), "10.42.0.1"},
-		{"garbage header falls back to peer", "CF-Connecting-IP", nil, req("10.42.0.1:5000", map[string]string{"CF-Connecting-IP": "not-an-ip"}), "10.42.0.1"},
-		{"X-Forwarded-For takes the proxy-appended rightmost hop", "X-Forwarded-For", nil, req("10.42.0.1:5000", map[string]string{"X-Forwarded-For": "1.1.1.1, 198.51.100.7"}), "198.51.100.7"},
-		{"multiple X-Forwarded-For header lines take the last line", "X-Forwarded-For", nil, multiXFF("10.42.0.1:5000", "1.1.1.1", "198.51.100.7, 203.0.113.44"), "203.0.113.44"},
+		{"no header configured ignores CF-Connecting-IP", "", nil, req("127.0.0.1:5000", map[string]string{"CF-Connecting-IP": "203.0.113.9"}), "127.0.0.1"},
+		{"cloudflare header from loopback", "CF-Connecting-IP", nil, req("127.0.0.1:5000", map[string]string{"CF-Connecting-IP": "203.0.113.9"}), "203.0.113.9"},
+		{"cloudflare header absent falls back to peer", "CF-Connecting-IP", nil, req("127.0.0.1:5000", nil), "127.0.0.1"},
+		{"garbage header falls back to peer", "CF-Connecting-IP", nil, req("127.0.0.1:5000", map[string]string{"CF-Connecting-IP": "not-an-ip"}), "127.0.0.1"},
+		{"X-Forwarded-For takes the proxy-appended rightmost hop", "X-Forwarded-For", nil, req("127.0.0.1:5000", map[string]string{"X-Forwarded-For": "1.1.1.1, 198.51.100.7"}), "198.51.100.7"},
+		{"multiple X-Forwarded-For header lines take the last line", "X-Forwarded-For", nil, multiXFF("127.0.0.1:5000", "1.1.1.1", "198.51.100.7, 203.0.113.44"), "203.0.113.44"},
 		{"untrusted public peer cannot spoof X-Forwarded-For", "X-Forwarded-For", nil, req("198.51.100.10:5000", map[string]string{"X-Forwarded-For": "203.0.113.9"}), "198.51.100.10"},
+		{"untrusted private peer cannot spoof X-Forwarded-For when trusted_proxies is unset", "X-Forwarded-For", nil, req("10.42.0.1:5000", map[string]string{"X-Forwarded-For": "203.0.113.9"}), "10.42.0.1"},
 		{"explicit trusted proxy list rejects unlisted private peer", "X-Forwarded-For", []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}, req("10.42.0.1:5000", map[string]string{"X-Forwarded-For": "203.0.113.9"}), "10.42.0.1"},
 		{"explicit trusted proxy list admits listed peer", "X-Forwarded-For", []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}, req("127.0.0.1:5000", map[string]string{"X-Forwarded-For": "203.0.113.9"}), "203.0.113.9"},
-		{"v4-mapped v6 is unmapped", "CF-Connecting-IP", nil, req("10.42.0.1:5000", map[string]string{"CF-Connecting-IP": "::ffff:203.0.113.9"}), "203.0.113.9"},
+		{"v4-mapped v6 is unmapped", "CF-Connecting-IP", nil, req("127.0.0.1:5000", map[string]string{"CF-Connecting-IP": "::ffff:203.0.113.9"}), "203.0.113.9"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := &API{ClientIPHeader: tc.header, TrustedProxies: tc.trusted}

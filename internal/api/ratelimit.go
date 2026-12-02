@@ -241,7 +241,9 @@ func (a *API) isTrustedProxy(peer netip.Addr) bool {
 		}
 		return false
 	}
-	return peer.IsLoopback() || peer.IsPrivate() || peer.IsLinkLocalUnicast()
+	// Fail closed when trusted_proxies is unset: only loopback is trusted implicitly,
+	// preventing arbitrary private/LAN peers from spoofing client IP headers.
+	return peer.IsLoopback()
 }
 
 func (a *API) clientIP(r *http.Request) netip.Addr {
