@@ -60,8 +60,12 @@ func cmdSetup(args []string, stdout, stderr io.Writer) int {
 	ctx := context.Background()
 	bootstrapped := false
 	if shouldRunHostBootstrapBeforeConfig(configFlagSet) {
-		if err := runHostBootstrapForSetup(ctx); err != nil {
+		mode, err := runHostBootstrapForSetup(ctx)
+		if err != nil {
 			return reportHostBootstrapError(err, stdout, stderr)
+		}
+		if mode == "worker" || mode == "nano" {
+			return reportNonFullBootstrapDone(mode, stdout)
 		}
 		bootstrapped = true
 	}
@@ -76,8 +80,12 @@ func cmdSetup(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "felis setup: %v\n", err)
 			return 1
 		}
-		if err := runHostBootstrapForSetup(ctx); err != nil {
+		mode, err := runHostBootstrapForSetup(ctx)
+		if err != nil {
 			return reportHostBootstrapError(err, stdout, stderr)
+		}
+		if mode == "worker" || mode == "nano" {
+			return reportNonFullBootstrapDone(mode, stdout)
 		}
 		bootstrapped = true
 		if err := repairDefaultSetupConfig(configFlagSet); err != nil {
@@ -437,15 +445,25 @@ func executableExists(path string) bool {
 	return err == nil && !info.IsDir() && info.Mode()&0o111 != 0
 }
 
-func runHostBootstrapForSetup(ctx context.Context) error {
-	completed, err := runHostBootstrapTUI(ctx)
+func runHostBootstrapForSetup(ctx context.Context) (string, error) {
+	mode, completed, err := runHostBootstrapTUI(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !completed {
-		return errHostBootstrapCancelled
+		return "", errHostBootstrapCancelled
 	}
-	return nil
+	return mode, nil
+}
+
+func reportNonFullBootstrapDone(mode string, stdout io.Writer) int {
+	switch mode {
+	case "worker":
+		fmt.Fprintln(stdout, "felis setup: worker node joined under quarantine; approve it from the controller or the Web panel.")
+	case "nano":
+		fmt.Fprintln(stdout, "felis setup: Felis-nano installed. Run 'sudo felis nano setup' to configure accounts.")
+	}
+	return 0
 }
 
 func reportHostBootstrapError(err error, stdout, stderr io.Writer) int {

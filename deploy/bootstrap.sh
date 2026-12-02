@@ -5335,9 +5335,11 @@ prompt_install_mode() {
   if [ "$INSTALL_MODE" = worker-upgrade ]; then log "install mode: worker update"; return; fi
   if [ "$INSTALL_MODE" = controller-join ]; then log "install mode: controller join"; return; fi
   if bootstrap_from_tui; then
-    [ "$INSTALL_MODE" != nano ] || die "felis setup installs the full control plane; for Felis-nano run deploy/bootstrap.sh with FELIS_INSTALL_MODE=nano"
-    INSTALL_MODE="full"
-    log "install mode: full (felis setup)"
+    case "${INSTALL_MODE:-full}" in
+      full|nano|worker) INSTALL_MODE="${INSTALL_MODE:-full}" ;;
+      *) die "unsupported FELIS_INSTALL_MODE from felis setup: ${INSTALL_MODE}" ;;
+    esac
+    log "install mode: ${INSTALL_MODE} (felis setup)"
     return 0
   fi
   case "$INSTALL_MODE" in
