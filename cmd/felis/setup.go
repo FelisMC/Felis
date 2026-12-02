@@ -25,8 +25,6 @@ const hostBootstrapDonePath = "/etc/felis/bootstrap.done"
 const hostBootstrapBinPath = "/usr/local/bin/felis"
 const hostBootstrapKubeconfigPath = "/etc/rancher/k3s/k3s.yaml"
 
-var errHostBootstrapCancelled = errors.New("host bootstrap cancelled")
-
 func cmdSetup(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -58,16 +56,9 @@ func cmdSetup(args []string, stdout, stderr io.Writer) int {
 	}
 
 	ctx := context.Background()
-	bootstrapped := false
-	if shouldRunHostBootstrapBeforeConfig(configFlagSet) {
-		mode, err := runHostBootstrapForSetup(ctx)
-		if err != nil {
-			return reportHostBootstrapError(err, stdout, stderr)
-		}
-		if mode == "worker" || mode == "nano" {
-			return reportNonFullBootstrapDone(mode, stdout)
-		}
-		bootstrapped = true
+	if !configFlagSet && !hostBootstrapReady(hostBootstrapDonePath, hostSetupConfigPath, hostBootstrapBinPath, hostBootstrapKubeconfigPath) {
+		fmt.Fprintln(stderr, "felis setup: host bootstrap is not complete — run deploy/bootstrap.sh first")
+		return 1
 	}
 	if err := repairDefaultSetupConfig(configFlagSet); err != nil {
 		fmt.Fprintf(stderr, "felis setup: repair default config: %v\n", err)
@@ -76,28 +67,8 @@ func cmdSetup(args []string, stdout, stderr io.Writer) int {
 	effectiveCfgPath := setupConfigPath(*cfgPath, configFlagSet)
 	setup, err := openConfiguredSetup(ctx, effectiveCfgPath)
 	if err != nil {
-		if bootstrapped || !shouldRunHostBootstrap(effectiveCfgPath, configFlagSet, err) {
-			fmt.Fprintf(stderr, "felis setup: %v\n", err)
-			return 1
-		}
-		mode, err := runHostBootstrapForSetup(ctx)
-		if err != nil {
-			return reportHostBootstrapError(err, stdout, stderr)
-		}
-		if mode == "worker" || mode == "nano" {
-			return reportNonFullBootstrapDone(mode, stdout)
-		}
-		bootstrapped = true
-		if err := repairDefaultSetupConfig(configFlagSet); err != nil {
-			fmt.Fprintf(stderr, "felis setup: repair default config: %v\n", err)
-			return 1
-		}
-		effectiveCfgPath = setupConfigPath(*cfgPath, configFlagSet)
-		setup, err = openConfiguredSetup(ctx, effectiveCfgPath)
-		if err != nil {
-			fmt.Fprintf(stderr, "felis setup: after bootstrap: %v\n", err)
-			return 1
-		}
+		fmt.Fprintf(stderr, "felis setup: %v\n", err)
+		return 1
 	}
 	defer setup.drv.Close()
 
@@ -406,31 +377,6 @@ func ensureDefaultConfigLink(target, host string) error {
 	return os.Symlink(host, target)
 }
 
-func shouldRunHostBootstrap(cfgPath string, configFlagSet bool, err error) bool {
-	if configFlagSet {
-		return false
-	}
-	var setupErr *setupOpenError
-	if !errors.As(err, &setupErr) {
-		return false
-	}
-	if setupErr.stage == "open database" {
-		return true
-	}
-	if setupErr.stage != "load config" {
-		return false
-	}
-	_, statErr := os.Stat(cfgPath)
-	return errors.Is(statErr, os.ErrNotExist)
-}
-
-func shouldRunHostBootstrapBeforeConfig(configFlagSet bool) bool {
-	if configFlagSet {
-		return false
-	}
-	return !hostBootstrapReady(hostBootstrapDonePath, hostSetupConfigPath, hostBootstrapBinPath, hostBootstrapKubeconfigPath)
-}
-
 func hostBootstrapReady(marker, hostConfig, hostBin, kubeconfig string) bool {
 	return fileExists(marker) && fileExists(hostConfig) && executableExists(hostBin) && fileExists(kubeconfig)
 }
@@ -445,32 +391,4 @@ func executableExists(path string) bool {
 	return err == nil && !info.IsDir() && info.Mode()&0o111 != 0
 }
 
-func runHostBootstrapForSetup(ctx context.Context) (string, error) {
-	mode, completed, err := runHostBootstrapTUI(ctx)
-	if err != nil {
-		return "", err
-	}
-	if !completed {
-		return "", errHostBootstrapCancelled
-	}
-	return mode, nil
-}
 
-func reportNonFullBootstrapDone(mode string, stdout io.Writer) int {
-	switch mode {
-	case "worker":
-		fmt.Fprintln(stdout, "felis setup: worker node joined under quarantine; approve it from the controller or the Web panel.")
-	case "nano":
-		fmt.Fprintln(stdout, "felis setup: Felis-nano installed. Run 'sudo felis nano setup' to configure accounts.")
-	}
-	return 0
-}
-
-func reportHostBootstrapError(err error, stdout, stderr io.Writer) int {
-	if errors.Is(err, errHostBootstrapCancelled) {
-		fmt.Fprintln(stdout, "felis setup: cancelled — bootstrap not run.")
-		return 0
-	}
-	fmt.Fprintf(stderr, "felis setup: bootstrap: %v\n", err)
-	return 1
-}

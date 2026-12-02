@@ -33,7 +33,7 @@ Commands:
   push-image        Push a scanned image tarball to the registry (internal Job entrypoint)
   mirror-build-tools Copy kaniko, trivy, Trivy's DBs and the servers' Java runtimes into the registry (run by felis-build-tools.timer)
   server-migrate    Move a stopped world between approved nodes (start|status|retry|abort; requires root)
-  node              Join, approve and update trusted daemon nodes (list|token|join|approve|upgrade|firewall; requires root)
+  node              Join, approve and update trusted daemon nodes (list|token|join-code|join|approve|upgrade|firewall; requires root)
   node-control      Run the host node-task service on an API-only Unix socket (requires root)
   node-probe        Verify reachability and observed sources (internal admission probe)
   archive-serve     Serve scoped one-use archive transfers on the controller (internal entrypoint)
@@ -41,7 +41,7 @@ Commands:
   artifact-cache    Serve the cluster's server-software download cache (internal Deployment entrypoint)
   manifests         Render the control-plane RBAC + NetworkPolicy install bundle as YAML
   apply             Create a MinecraftServer CRD (direct K8s write; use -f server.json)
-  setup             Run host bootstrap + first-run setup console (TUI; requires root/sudo)
+  setup             Print or regenerate the one-time Web setup link (requires root/sudo)
   converge          Fill in fields a newer desired spec added to already-installed system servers
   rotate-token      Replace a generated credential and restart what reads it (velocity|limbo|build|ops|registry|forwarding|db; prints the plan, -yes applies; requires root/sudo)
   domain            Move the install to a new root domain on every surface that carries it, or check each one (set|check; requires root/sudo)

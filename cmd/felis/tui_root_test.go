@@ -370,11 +370,6 @@ func TestRootRailReviewNavigation(t *testing.T) {
 }
 
 func TestSetupRailSpansBootstrap(t *testing.T) {
-	boot := newHostBootstrapModel(context.Background())
-	if v := boot.View(); !strings.Contains(v, "1. Bootstrap") || !strings.Contains(v, "Preflight") {
-		t.Fatalf("bootstrap screen should show the shared rail with Bootstrap as step 1, got:\n%s", v)
-	}
-
 	m := newTestRoot(false, consoleModeSetup, "")
 	m = drive(t, m, tea.WindowSizeMsg{Width: 90, Height: 30})
 	m = drive(t, m, preflightDoneMsg{})
