@@ -276,7 +276,7 @@ wait_for_api_ready() {
       last_state="$state"
     fi
     case "$state" in
-      *CrashLoopBackOff*|*Init:CrashLoopBackOff*|*ErrImagePull*|*ImagePullBackOff*)
+      *CrashLoopBackOff*|*ErrImagePull*|*ImagePullBackOff*)
         log "WARNING: felis-api pod hit error state (${state}); recent logs:"
         /usr/local/bin/k3s kubectl -n "$NAMESPACE" logs deploy/felis-api --all-containers --tail=20 2>/dev/null || true
         ;;
