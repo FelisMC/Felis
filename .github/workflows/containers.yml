@@ -58,8 +58,9 @@ jobs:
             echo "chart_version=${CHART_VER}" >> "$GITHUB_OUTPUT"
             echo "tags=ghcr.io/${OWNER}/felis:${TAG},ghcr.io/${OWNER}/felis:latest" >> "$GITHUB_OUTPUT"
           else
+            TS="$(date -u +%Y%m%d%H%M%S)"
             echo "version=dev-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
-            echo "chart_version=0.0.0-dev.${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+            echo "chart_version=0.0.0-main.${TS}" >> "$GITHUB_OUTPUT"
             echo "tags=ghcr.io/${OWNER}/felis:dev,ghcr.io/${OWNER}/felis:sha-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
           fi
 
