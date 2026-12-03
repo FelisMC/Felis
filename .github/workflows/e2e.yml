@@ -41,6 +41,9 @@ jobs:
 
       - name: Install k3s
         run: |
+          # GitHub ubuntu-latest ships with Docker enabled, which sets iptables FORWARD policy to DROP and blocks k3s pod-to-Service traffic.
+          sudo iptables -P FORWARD ACCEPT || true
+          sudo ip6tables -P FORWARD ACCEPT || true
           curl -sfL https://get.k3s.io | sh -s - --write-kubeconfig-mode 644
           export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
           for i in $(seq 1 60); do
@@ -71,5 +74,6 @@ jobs:
         env:
           KUBECONFIG: /etc/rancher/k3s/k3s.yaml
         run: |
-          k3s kubectl -n felis get pods,svc,events --sort-by=.lastTimestamp || true
+          k3s kubectl -n felis get pods,svc -o wide || true
+          k3s kubectl -n felis get events --sort-by=.lastTimestamp | tail -n 30 || true
           k3s kubectl -n felis logs deploy/felis-api --all-containers --tail=100 || true

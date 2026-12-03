@@ -39,6 +39,14 @@ case "$arch" in
   *) die "unsupported architecture: $arch" ;;
 esac
 
+configure_docker_iptables_for_k3s() {
+  if command -v iptables >/dev/null 2>&1 && iptables -L DOCKER-USER >/dev/null 2>&1; then
+    iptables -C DOCKER-USER -s 10.42.0.0/16 -j ACCEPT 2>/dev/null || iptables -I DOCKER-USER 1 -s 10.42.0.0/16 -j ACCEPT || true
+    iptables -C DOCKER-USER -d 10.42.0.0/16 -j ACCEPT 2>/dev/null || iptables -I DOCKER-USER 1 -d 10.42.0.0/16 -j ACCEPT || true
+    iptables -C DOCKER-USER -d 10.43.0.0/16 -j ACCEPT 2>/dev/null || iptables -I DOCKER-USER 1 -d 10.43.0.0/16 -j ACCEPT || true
+  fi
+}
+
 configure_firewalld_for_k3s() {
   if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld 2>/dev/null; then
     log "configuring firewalld for k3s and Felis ports..."
@@ -160,6 +168,7 @@ install_felis_cli() {
   die "failed to download felis CLI from ${url}; ensure a GitHub Release exists or place felis at /usr/local/bin/felis"
 }
 
+configure_docker_iptables_for_k3s
 configure_firewalld_for_k3s
 
 if [ "$MODE" = "worker" ]; then
