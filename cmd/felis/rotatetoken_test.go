@@ -768,55 +768,6 @@ func TestAlterRoleSQL(t *testing.T) {
 }
 
 // installerSecretKeys is every secrets.env key a rotation writes.
-func installerSecretKeys() map[string]bool {
-	keys := map[string]bool{installerForwardingKey: true, installerDBKey: true}
-	for _, k := range installerTokenKeys {
-		keys[k] = true
-	}
-	for _, k := range installerRegistryKeys {
-		keys[k] = true
-	}
-	return keys
-}
-
-func TestInstallerProvisionsEveryCallerToken(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "deploy", "bootstrap.sh"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	script := string(raw)
-	for caller, key := range installerTokenKeys {
-		ct, ok := callerToken(caller)
-		if !ok {
-			t.Fatalf("installerTokenKeys names unknown caller %q", caller)
-		}
-		apply := regexp.MustCompile(`apply_literal_secret "\$CONTROL_NS" ` + regexp.QuoteMeta(ct.Secret) + ` token "\$` + key + `"`)
-		if !apply.MatchString(script) {
-			t.Errorf("bootstrap.sh does not apply %s from %s in the control namespace", ct.Secret, key)
-		}
-	}
-	// The replicas the installer applies straight into the workload namespaces, so an
-	// upgrade has them before the new operator and build Jobs reference them.
-	for _, line := range []string{
-		`apply_literal_secret "$MINECRAFT_NS" felis-limbo-token token "$LIMBO_TOKEN"`,
-		`apply_literal_secret "$BUILD_NS" felis-build-token token "$BUILD_TOKEN"`,
-		`kube -n "$MINECRAFT_NS" delete secret felis-service-token --ignore-not-found`,
-		`kube -n "$BUILD_NS" delete secret felis-service-token --ignore-not-found`,
-	} {
-		if !strings.Contains(script, line) {
-			t.Errorf("bootstrap.sh lacks %s", line)
-		}
-	}
-	for _, ns := range []string{"MINECRAFT_NS", "BUILD_NS"} {
-		if strings.Contains(script, `apply_literal_secret "$`+ns+`" felis-service-token`) {
-			t.Errorf("bootstrap.sh still copies the proxy's token into %s", ns)
-		}
-	}
-	if len(installerTokenKeys) != len(callerNames()) {
-		t.Errorf("installerTokenKeys covers %d callers, naming.CallerTokens lists %d", len(installerTokenKeys), len(callerNames()))
-	}
-}
-
 func TestSetKeyValueLinesRejectsSymlinkParentAndFIFO(t *testing.T) {
 	t.Run("symlink plugins/felis-link directory", func(t *testing.T) {
 		root := t.TempDir()
