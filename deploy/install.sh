@@ -227,8 +227,34 @@ recover_stuck_helm_release() {
 
 pull_felis_image() {
   local img="ghcr.io/felismc/felis:${1}"
-  log "pulling ${img}..."
-  /usr/local/bin/k3s ctr -n k8s.io images pull "$img" || true
+  if [ ! -t 1 ]; then
+    log "pulling ${img}..."
+    /usr/local/bin/k3s crictl pull "$img" >/dev/null 2>&1 || true
+    return 0
+  fi
+  local err_log
+  err_log="$(mktemp)"
+  /usr/local/bin/k3s crictl pull "$img" >/dev/null 2>"$err_log" &
+  local pid=$!
+  local start_ts elapsed ch
+  start_ts="$(date +%s)"
+  local spin='|/-\'
+  local i=0
+  while kill -0 "$pid" 2>/dev/null; do
+    elapsed=$(( $(date +%s) - start_ts ))
+    ch="${spin:$((i % 4)):1}"
+    printf '\r[felis] pulling %s... %s (%ds)' "$img" "$ch" "$elapsed"
+    i=$((i + 1))
+    sleep 0.2
+  done
+  if wait "$pid"; then
+    elapsed=$(( $(date +%s) - start_ts ))
+    printf '\r[felis] pulled %s (%ds)          \n' "$img" "$elapsed"
+  else
+    printf '\r[felis] pull %s failed (continuing; kubelet will retry)\n' "$img"
+    cat "$err_log" >&2 || true
+  fi
+  rm -f "$err_log"
 }
 
 run_helm() {
