@@ -1,0 +1,506 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"felis.lolicon.best/internal/config"
+	"felis.lolicon.best/internal/nodecontrol"
+	"felis.lolicon.best/internal/placement"
+	"felis.lolicon.best/internal/platform"
+
+	"github.com/BurntSushi/toml"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+)
+
+const unapprovedNodeTaintKey = "felis.lolicon.best/unapproved"
+
+// inClusterNodeControl implements api.NodeControl directly against the Kubernetes API
+// so pure containerized / Helm deployments work without a host-level felis-node-control daemon.
+type inClusterNodeControl struct {
+	cl        client.Client
+	controlNS string
+	cfg       *config.Config
+
+	mu      sync.Mutex
+	running bool
+	tasks   map[string]nodecontrol.Task
+}
+
+func newInClusterNodeControl(cl client.Client, controlNS string, cfg *config.Config) *inClusterNodeControl {
+	if controlNS == "" {
+		controlNS = platform.DefaultControlNamespace
+	}
+	return &inClusterNodeControl{
+		cl:        cl,
+		controlNS: controlNS,
+		cfg:       cfg,
+		tasks:     make(map[string]nodecontrol.Task),
+	}
+}
+
+func (c *inClusterNodeControl) List(_ context.Context) ([]nodecontrol.Task, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]nodecontrol.Task, 0, len(c.tasks))
+	for _, t := range c.tasks {
+		out = append(out, t)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].StartedAt.After(out[j].StartedAt) })
+	return out, nil
+}
+
+func (c *inClusterNodeControl) Get(_ context.Context, id string) (nodecontrol.Task, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	t, ok := c.tasks[id]
+	if !ok {
+		return nodecontrol.Task{}, nodecontrol.ErrNotFound
+	}
+	return t, nil
+}
+
+func (c *inClusterNodeControl) Start(_ context.Context, req nodecontrol.Request, actor string) (nodecontrol.Task, error) {
+	c.mu.Lock()
+	if c.running {
+		c.mu.Unlock()
+		return nodecontrol.Task{}, nodecontrol.ErrBusy
+	}
+	c.running = true
+	var raw [8]byte
+	_, _ = rand.Read(raw[:])
+	sanitized := req
+	sanitized.Secrets = nil
+	task := nodecontrol.Task{
+		ID:        "k8s-" + hex.EncodeToString(raw[:]),
+		Request:   sanitized,
+		Actor:     actor,
+		State:     "running",
+		Stage:     "starting",
+		StartedAt: time.Now().UTC(),
+	}
+	c.tasks[task.ID] = task
+	c.mu.Unlock()
+
+	go c.runTask(task.ID, req)
+	return task, nil
+}
+
+func (c *inClusterNodeControl) runTask(id string, req nodecontrol.Request) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	var logBuf bytes.Buffer
+	stage := func(s string) {
+		c.mu.Lock()
+		if t, ok := c.tasks[id]; ok {
+			t.Stage = s
+			c.tasks[id] = t
+		}
+		c.mu.Unlock()
+	}
+
+	err := c.execute(ctx, req, stage, &logBuf)
+	now := time.Now().UTC()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.running = false
+	if t, ok := c.tasks[id]; ok {
+		t.FinishedAt = &now
+		t.Log = logBuf.String()
+		if err != nil {
+			t.State = "failed"
+			t.Error = err.Error()
+		} else {
+			t.State = "succeeded"
+			t.Stage = "complete"
+		}
+		c.tasks[id] = t
+	}
+}
+
+func (c *inClusterNodeControl) execute(ctx context.Context, req nodecontrol.Request, stage func(string), out io.Writer) error {
+	switch req.Action {
+	case "connection-configure":
+		return c.configureConnection(ctx, req, stage, out)
+	case "storage-configure":
+		return c.configureStorage(ctx, req, stage, out)
+	case "domain-set":
+		return c.setDomain(ctx, req, stage, out)
+	case "domain-check":
+		fmt.Fprintln(out, "in-cluster mode: configuration is stored in Secret felis-config")
+		return nil
+	case "approve":
+		return c.approveWorkerNode(ctx, req.Name, stage, out)
+	case "fence":
+		return c.fenceWorkerNode(ctx, req.Name, stage, out)
+	default:
+		return fmt.Errorf("action %q is managed via Helm/Kubernetes in containerized mode", req.Action)
+	}
+}
+
+func (c *inClusterNodeControl) loadClusterConfig(ctx context.Context) (*config.Config, *corev1.Secret, error) {
+	var sec corev1.Secret
+	if err := c.cl.Get(ctx, client.ObjectKey{Namespace: c.controlNS, Name: platform.ConfigSecretName}, &sec); err != nil {
+		return nil, nil, fmt.Errorf("read Secret %s/%s: %w", c.controlNS, platform.ConfigSecretName, err)
+	}
+	raw := sec.Data["felis.toml"]
+	var cfg config.Config
+	if _, err := toml.Decode(string(raw), &cfg); err != nil {
+		return nil, nil, fmt.Errorf("decode felis.toml from Secret: %w", err)
+	}
+	return &cfg, &sec, nil
+}
+
+func (c *inClusterNodeControl) saveClusterConfig(ctx context.Context, sec *corev1.Secret, cfg *config.Config) error {
+	var buf bytes.Buffer
+	if err := toml.NewEncoder(&buf).Encode(cfg); err != nil {
+		return fmt.Errorf("encode felis.toml: %w", err)
+	}
+	if sec.Data == nil {
+		sec.Data = make(map[string][]byte)
+	}
+	sec.Data["felis.toml"] = buf.Bytes()
+	if err := c.cl.Update(ctx, sec); err != nil {
+		return fmt.Errorf("update Secret %s/%s: %w", c.controlNS, platform.ConfigSecretName, err)
+	}
+	return nil
+}
+
+func (c *inClusterNodeControl) restartDeployment(ctx context.Context, name string) error {
+	var dep appsv1.Deployment
+	if err := c.cl.Get(ctx, client.ObjectKey{Namespace: c.controlNS, Name: name}, &dep); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return err
+	}
+	if dep.Spec.Template.Annotations == nil {
+		dep.Spec.Template.Annotations = map[string]string{}
+	}
+	dep.Spec.Template.Annotations["felis.lolicon.best/restartedAt"] = time.Now().UTC().Format(time.RFC3339Nano)
+	return c.cl.Update(ctx, &dep)
+}
+
+func (c *inClusterNodeControl) upsertObject(ctx context.Context, obj client.Object) error {
+	existing := obj.DeepCopyObject().(client.Object)
+	err := c.cl.Get(ctx, client.ObjectKeyFromObject(obj), existing)
+	if apierrors.IsNotFound(err) {
+		return c.cl.Create(ctx, obj)
+	}
+	if err != nil {
+		return err
+	}
+	obj.SetResourceVersion(existing.GetResourceVersion())
+	return c.cl.Update(ctx, obj)
+}
+
+func (c *inClusterNodeControl) configureConnection(ctx context.Context, req nodecontrol.Request, stage func(string), out io.Writer) error {
+	mode := strings.TrimSpace(req.Params["mode"])
+	panelHost := strings.TrimSpace(req.Params["panelHost"])
+	adminHost := strings.TrimSpace(req.Params["adminHost"])
+
+	cfg, sec, err := c.loadClusterConfig(ctx)
+	if err != nil {
+		return err
+	}
+	if panelHost != "" {
+		cfg.Auth.PanelHostname = panelHost
+	}
+	if adminHost != "" {
+		cfg.Auth.AdminHostname = adminHost
+	}
+
+	switch mode {
+	case "cloudflare":
+		tok := strings.TrimSpace(req.Secrets["tunnelToken"])
+		if err := nodecontrol.ValidateCloudflareTunnelToken(tok); err != nil {
+			return err
+		}
+		stage("deploy_tunnel")
+		cfSec := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: platform.CloudflaredSecretName, Namespace: c.controlNS},
+			Type:       corev1.SecretTypeOpaque,
+			Data:       map[string][]byte{platform.CloudflaredTokenKey: []byte(tok)},
+		}
+		if err := c.upsertObject(ctx, cfSec); err != nil {
+			return fmt.Errorf("apply cloudflared secret: %w", err)
+		}
+		for _, obj := range platform.CloudflaredObjects(platform.Params{ControlNamespace: c.controlNS}) {
+			if err := c.upsertObject(ctx, obj); err != nil {
+				return fmt.Errorf("apply cloudflared workload: %w", err)
+			}
+		}
+		cfg.Auth.AccessJWTAud = "cloudflare-tunnel"
+		cfg.Auth.ClientIPHeader = "CF-Connecting-IP"
+		if len(cfg.Auth.TrustedProxies) == 0 {
+			cfg.Auth.TrustedProxies = []string{"10.42.0.0/16", "127.0.0.1/32", "::1/128"}
+		}
+		if err := c.setAPIServiceType(ctx, corev1.ServiceTypeClusterIP); err != nil {
+			return err
+		}
+		fmt.Fprintln(out, "Cloudflare Tunnel deployed in cluster; felis-api switched to ClusterIP")
+	case "reverse-proxy":
+		stage("update_config")
+		_ = c.removeCloudflared(ctx)
+		cfg.Auth.AccessJWTAud = ""
+		if cfg.Auth.ClientIPHeader == "" || cfg.Auth.ClientIPHeader == "CF-Connecting-IP" {
+			cfg.Auth.ClientIPHeader = "X-Forwarded-For"
+		}
+		if err := c.setAPIServiceType(ctx, corev1.ServiceTypeNodePort); err != nil {
+			return err
+		}
+		fmt.Fprintln(out, "Reverse-proxy mode applied in cluster")
+	default:
+		stage("update_config")
+		_ = c.removeCloudflared(ctx)
+		cfg.Auth.AccessJWTAud = ""
+		cfg.Auth.ClientIPHeader = ""
+		if err := c.setAPIServiceType(ctx, corev1.ServiceTypeNodePort); err != nil {
+			return err
+		}
+		fmt.Fprintln(out, "Local NodePort mode applied in cluster")
+	}
+
+	stage("restart_api")
+	if err := c.saveClusterConfig(ctx, sec, cfg); err != nil {
+		return err
+	}
+	return c.restartDeployment(ctx, platform.SAAPI)
+}
+
+func (c *inClusterNodeControl) removeCloudflared(ctx context.Context) error {
+	dep := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: platform.CloudflaredName, Namespace: c.controlNS}}
+	if err := c.cl.Delete(ctx, dep); err != nil && !apierrors.IsNotFound(err) {
+		return err
+	}
+	return nil
+}
+
+func (c *inClusterNodeControl) setAPIServiceType(ctx context.Context, svcType corev1.ServiceType) error {
+	var svc corev1.Service
+	if err := c.cl.Get(ctx, client.ObjectKey{Namespace: c.controlNS, Name: platform.SAAPI}, &svc); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return err
+	}
+	svc.Spec.Type = svcType
+	if svcType == corev1.ServiceTypeClusterIP {
+		svc.Spec.ExternalTrafficPolicy = ""
+		for i := range svc.Spec.Ports {
+			svc.Spec.Ports[i].NodePort = 0
+		}
+	} else {
+		svc.Spec.ExternalTrafficPolicy = corev1.ServiceExternalTrafficPolicyTypeLocal
+		if len(svc.Spec.Ports) == 0 {
+			svc.Spec.Ports = []corev1.ServicePort{{
+				Name:       "https",
+				Port:       443,
+				TargetPort: intstr.FromString("https"),
+				NodePort:   platform.DefaultPanelNodePort,
+			}}
+		}
+	}
+	return c.cl.Update(ctx, &svc)
+}
+
+func (c *inClusterNodeControl) configureStorage(ctx context.Context, req nodecontrol.Request, stage func(string), out io.Writer) error {
+	mode := strings.TrimSpace(req.Params["mode"])
+	cfg, sec, err := c.loadClusterConfig(ctx)
+	if err != nil {
+		return err
+	}
+	stage("update_storage")
+	if mode == "s3" {
+		ak := strings.TrimSpace(req.Secrets["accessKey"])
+		sk := strings.TrimSpace(req.Secrets["secretKey"])
+		if ak == "" || sk == "" {
+			return errors.New("S3 accessKey and secretKey are required")
+		}
+		s3Sec := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: platform.UploadsS3SecretName, Namespace: c.controlNS},
+			Type:       corev1.SecretTypeOpaque,
+			Data: map[string][]byte{
+				platform.UploadsS3SecretAccessKey: []byte(ak),
+				platform.UploadsS3SecretSecretKey: []byte(sk),
+			},
+		}
+		if err := c.upsertObject(ctx, s3Sec); err != nil {
+			return fmt.Errorf("apply uploads S3 secret: %w", err)
+		}
+		bucket := strings.TrimSpace(req.Params["bucket"])
+		cfg.Registry.UserUploadsContext = "s3://" + bucket
+		cfg.Registry.S3 = config.RegistryS3Config{
+			Endpoint:     strings.TrimSpace(req.Params["endpoint"]),
+			Region:       strings.TrimSpace(req.Params["region"]),
+			AccessKeyRef: platform.UploadsS3AccessKeyEnv,
+			SecretKeyRef: platform.UploadsS3SecretKeyEnv,
+		}
+		fmt.Fprintf(out, "Uploads storage switched to s3://%s\n", bucket)
+	} else {
+		cfg.Registry.UserUploadsContext = platform.UploadsLocalPath
+		cfg.Registry.S3 = config.RegistryS3Config{}
+		fmt.Fprintln(out, "Uploads storage switched to local volume")
+	}
+	if err := c.saveClusterConfig(ctx, sec, cfg); err != nil {
+		return err
+	}
+	stage("restart_api")
+	return c.restartDeployment(ctx, platform.SAAPI)
+}
+
+func (c *inClusterNodeControl) setDomain(ctx context.Context, req nodecontrol.Request, stage func(string), out io.Writer) error {
+	domain := strings.TrimSpace(strings.ToLower(req.Params["domain"]))
+	if domain == "" {
+		return errors.New("domain is required")
+	}
+	cfg, sec, err := c.loadClusterConfig(ctx)
+	if err != nil {
+		return err
+	}
+	stage("update_domain")
+	cfg.Server.RootDomain = domain
+	if cfg.Auth.PanelHostname == "" || strings.HasPrefix(cfg.Auth.PanelHostname, "console.") {
+		cfg.Auth.PanelHostname = "console." + domain
+	}
+	if cfg.Auth.AdminHostname == "" || strings.HasPrefix(cfg.Auth.AdminHostname, "op.") {
+		cfg.Auth.AdminHostname = "op.console." + domain
+	}
+	if err := c.saveClusterConfig(ctx, sec, cfg); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "Root domain updated to %s in felis-config\n", domain)
+	stage("restart_api")
+	return c.restartDeployment(ctx, platform.SAAPI)
+}
+
+func (c *inClusterNodeControl) approveWorkerNode(ctx context.Context, nodeName string, stage func(string), out io.Writer) error {
+	if strings.TrimSpace(nodeName) == "" {
+		return errors.New("node name is required")
+	}
+	stage("approve_node")
+	var node corev1.Node
+	if err := c.cl.Get(ctx, client.ObjectKey{Name: nodeName}, &node); err != nil {
+		return fmt.Errorf("get node %q: %w", nodeName, err)
+	}
+	if node.Labels == nil {
+		node.Labels = map[string]string{}
+	}
+	node.Labels[placement.LabelRole] = placement.RoleWorker
+	node.Labels[placement.LabelIdentity] = nodeName
+	filtered := make([]corev1.Taint, 0, len(node.Spec.Taints))
+	for _, t := range node.Spec.Taints {
+		if t.Key == unapprovedNodeTaintKey {
+			continue
+		}
+		filtered = append(filtered, t)
+	}
+	node.Spec.Taints = filtered
+	if err := c.cl.Update(ctx, &node); err != nil {
+		return fmt.Errorf("approve node %q: %w", nodeName, err)
+	}
+	fmt.Fprintf(out, "Worker node %s approved for scheduling\n", nodeName)
+	return nil
+}
+
+func (c *inClusterNodeControl) fenceWorkerNode(ctx context.Context, nodeName string, stage func(string), out io.Writer) error {
+	if strings.TrimSpace(nodeName) == "" {
+		return errors.New("node name is required")
+	}
+	stage("fence_node")
+	var node corev1.Node
+	if err := c.cl.Get(ctx, client.ObjectKey{Name: nodeName}, &node); err != nil {
+		return fmt.Errorf("get node %q: %w", nodeName, err)
+	}
+	hasTaint := false
+	for _, t := range node.Spec.Taints {
+		if t.Key == unapprovedNodeTaintKey {
+			hasTaint = true
+			break
+		}
+	}
+	if !hasTaint {
+		node.Spec.Taints = append(node.Spec.Taints, corev1.Taint{
+			Key:    unapprovedNodeTaintKey,
+			Value:  "true",
+			Effect: corev1.TaintEffectNoSchedule,
+		})
+	}
+	if err := c.cl.Update(ctx, &node); err != nil {
+		return fmt.Errorf("fence node %q: %w", nodeName, err)
+	}
+	fmt.Fprintf(out, "Node %s fenced with NoSchedule taint\n", nodeName)
+	return nil
+}
+
+func (c *inClusterNodeControl) Host(ctx context.Context) (json.RawMessage, error) {
+	cfg := c.cfg
+	if live, _, err := c.loadClusterConfig(ctx); err == nil {
+		cfg = live
+	}
+	if cfg == nil {
+		cfg = &config.Config{}
+	}
+	connMode := "local"
+	if cfg.Auth.AccessJWTAud != "" {
+		connMode = "cloudflare"
+	} else if cfg.Auth.ClientIPHeader != "" {
+		connMode = "reverse-proxy"
+	}
+	storageMode := "local"
+	s3Bucket := ""
+	if strings.HasPrefix(cfg.Registry.UserUploadsContext, "s3://") {
+		storageMode = "s3"
+		s3Bucket = strings.TrimPrefix(cfg.Registry.UserUploadsContext, "s3://")
+	}
+	ov := hostOverview{
+		Host:       "kubernetes",
+		At:         time.Now().UTC(),
+		Version:    resolvedVersion(),
+		Disks:      []hostDisk{},
+		Units:      []hostUnit{},
+		Alerts:     []hostAlert{},
+		Ignored:    []string{},
+		RootDomain: cfg.Server.RootDomain,
+		Connection: hostConnection{
+			Mode:      connMode,
+			PanelHost: cfg.Auth.PanelHostname,
+			AdminHost: cfg.Auth.AdminHostname,
+		},
+		Storage: hostStorage{
+			Mode:     storageMode,
+			Endpoint: cfg.Registry.S3.Endpoint,
+			Bucket:   s3Bucket,
+			Region:   cfg.Registry.S3.Region,
+		},
+		DatabaseBackups: []hostBundle{},
+	}
+	raw, err := json.Marshal(ov)
+	return json.RawMessage(raw), err
+}
+
+func (c *inClusterNodeControl) Quiet(_ context.Context, _ time.Time) error { return nil }
+func (c *inClusterNodeControl) Ignore(_ context.Context, _ string, _ bool) error {
+	return nil
+}
+func (c *inClusterNodeControl) Artifact(_ context.Context, _ string) (io.ReadCloser, int64, string, error) {
+	return nil, 0, "", nodecontrol.ErrNotFound
+}
+func (c *inClusterNodeControl) OffsiteKey(_ context.Context) (string, error) {
+	return "", errors.New("offsite key management is handled via Kubernetes Secrets in containerized mode")
+}

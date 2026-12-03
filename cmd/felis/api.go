@@ -505,6 +505,9 @@ func buildAPIHandler(d apiBuildDeps, stderr io.Writer) *api.API {
 		a.FreeMemory = hostOps.FreeMemory
 		a.Usage.ReadIO = hostOps.IO
 		d.cluster.NodeMaintenanceGuard = api.NodeMaintenanceGuard(a.NodeControl)
+	} else if d.cl != nil {
+		a.NodeControl = newInClusterNodeControl(d.cl, platform.DefaultControlNamespace, d.cfg)
+		d.cluster.NodeMaintenanceGuard = api.NodeMaintenanceGuard(a.NodeControl)
 	}
 	return a
 }
