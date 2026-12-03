@@ -79,43 +79,6 @@ func (g *factorFailGate) reserve(key string, now time.Time) (bool, time.Duration
 	return true, 0
 }
 
-func (g *factorFailGate) blocked(key string, now time.Time) (bool, time.Duration) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	cutoff := now.Add(-factorLockoutWindow)
-	kept := pruneTimes(g.entries[key], cutoff)
-	if len(kept) == 0 {
-		delete(g.entries, key)
-		return false, 0
-	}
-	g.entries[key] = kept
-	if len(kept) < factorMaxFailures {
-		return false, 0
-	}
-	wait := kept[0].Add(factorLockoutWindow).Sub(now)
-	if wait < time.Second {
-		wait = time.Second
-	}
-	return true, wait
-}
-
-func (g *factorFailGate) recordFailure(key string, now time.Time) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.entries == nil {
-		g.entries = make(map[string][]time.Time)
-	}
-	cutoff := now.Add(-factorLockoutWindow)
-	if len(g.entries) >= factorMaxGateKeys {
-		g.sweepLocked(cutoff)
-	}
-	kept := append(pruneTimes(g.entries[key], cutoff), now)
-	if len(kept) > factorMaxFailures {
-		kept = kept[len(kept)-factorMaxFailures:]
-	}
-	g.entries[key] = kept
-}
-
 func (g *factorFailGate) sweepLocked(cutoff time.Time) {
 	for k, ts := range g.entries {
 		kept := pruneTimes(ts, cutoff)

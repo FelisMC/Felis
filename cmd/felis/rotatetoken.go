@@ -999,13 +999,13 @@ func verifyFactorKeyMigrated(ctx context.Context, cl client.Client, controlNS, d
 	var sec corev1.Secret
 	if err := cl.Get(ctx, client.ObjectKey{Namespace: controlNS, Name: platform.FactorKeySecretName}, &sec); err != nil {
 		if apierrors.IsNotFound(err) {
-			return fmt.Errorf("Secret %s/%s is missing; rerun bootstrap to provision a dedicated factor key and restart felis-api first", controlNS, platform.FactorKeySecretName)
+			return fmt.Errorf("secret %s/%s is missing; provision a dedicated factor key and restart felis-api first", controlNS, platform.FactorKeySecretName)
 		}
-		return fmt.Errorf("read Secret %s/%s: %w", controlNS, platform.FactorKeySecretName, err)
+		return fmt.Errorf("read secret %s/%s: %w", controlNS, platform.FactorKeySecretName, err)
 	}
 	raw := strings.TrimSpace(string(sec.Data[platform.FactorKeySecretKey]))
 	if len(raw) < 32 {
-		return fmt.Errorf("Secret %s/%s key %q is missing or shorter than 32 bytes", controlNS, platform.FactorKeySecretName, platform.FactorKeySecretKey)
+		return fmt.Errorf("secret %s/%s key %q is missing or shorter than 32 bytes", controlNS, platform.FactorKeySecretName, platform.FactorKeySecretKey)
 	}
 	primaryKey := authfactor.DeriveKey([]byte(raw))
 	if strings.TrimSpace(dbURL) == "" {
