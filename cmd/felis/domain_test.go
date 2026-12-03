@@ -112,11 +112,11 @@ func newDomainRig(t *testing.T) *domainRig {
 	t.Helper()
 	rig := &domainRig{out: &bytes.Buffer{}, dir: t.TempDir(), proxyLoaded: true, unresolved: map[string]bool{}}
 	writeTestFile(t, rig.path("felis.host.toml"), installerTOML("old.example", "127.0.0.1"), 0o600)
-	writeTestFile(t, rig.path("felis.pod.toml"), installerTOML("old.example", "10.211.55.6"), 0o600)
+	writeTestFile(t, rig.path("felis.pod.toml"), installerTOML("old.example", "10.0.0.6"), 0o600)
 	if err := os.Symlink(rig.path("felis.host.toml"), rig.path("felis.toml")); err != nil {
 		t.Fatal(err)
 	}
-	certPEM, keyPEM, err := issuePanelCert(oldNames, []net.IP{net.ParseIP("10.211.55.6")}, time.Now())
+	certPEM, keyPEM, err := issuePanelCert(oldNames, []net.IP{net.ParseIP("10.0.0.6")}, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func newDomainRig(t *testing.T) *domainRig {
 	// stands after an install.
 	rig.proxySince = time.Now().Add(-time.Hour)
 
-	pod := []byte(installerTOML("old.example", "10.211.55.6"))
+	pod := []byte(installerTOML("old.example", "10.0.0.6"))
 	login, err := loginSystemServer("felis/limbo:1", "minecraft", platform.InternalAPIBaseURL("felis"), oldNames.root, oldNames.panel)
 	if err != nil {
 		t.Fatal(err)
@@ -189,7 +189,7 @@ func newDomainRig(t *testing.T) *domainRig {
 			if rig.unresolved[host] {
 				return nil, errors.New("no such host")
 			}
-			return []string{"10.211.55.6"}, nil
+			return []string{"10.0.0.6"}, nil
 		},
 		passkeys:  func(context.Context) (int, int, error) { return 3, 2, nil },
 		now:       time.Now,
@@ -324,7 +324,7 @@ func TestNormalizeRootDomain(t *testing.T) {
 	for in, want := range map[string]string{
 		"Example.COM.":          "example.com",
 		"  mc.example.org ":     "mc.example.org",
-		"10.211.55.6.nip.io":    "10.211.55.6.nip.io",
+		"10.0.0.6.nip.io":       "10.0.0.6.nip.io",
 		"xn--bcher-kva.example": "xn--bcher-kva.example",
 	} {
 		got, err := normalizeRootDomain(in)
@@ -481,7 +481,7 @@ func TestFelisIssuedCert(t *testing.T) {
 
 func TestIssuePanelCertIsTheInstallersShape(t *testing.T) {
 	now := time.Now()
-	certPEM, keyPEM, err := issuePanelCert(newNames, []net.IP{net.ParseIP("10.211.55.6"), net.IPv4(127, 0, 0, 1)}, now)
+	certPEM, keyPEM, err := issuePanelCert(newNames, []net.IP{net.ParseIP("10.0.0.6"), net.IPv4(127, 0, 0, 1)}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -495,7 +495,7 @@ func TestIssuePanelCertIsTheInstallersShape(t *testing.T) {
 	if !certCovers(c, newNames.panel, newNames.admin, "localhost") || !felisIssuedCert(c) {
 		t.Fatalf("names %v", c.DNSNames)
 	}
-	if len(c.IPAddresses) != 2 || !c.IPAddresses[1].Equal(net.ParseIP("10.211.55.6")) {
+	if len(c.IPAddresses) != 2 || !c.IPAddresses[1].Equal(net.ParseIP("10.0.0.6")) {
 		t.Fatalf("addresses %v, want 127.0.0.1 and the node address once each", c.IPAddresses)
 	}
 	if c.Subject.CommonName != newNames.admin || c.NotAfter.Sub(now) < 824*24*time.Hour || c.NotAfter.Sub(now) > 826*24*time.Hour {
@@ -521,7 +521,7 @@ func TestDomainSetMovesEverySurface(t *testing.T) {
 		t.Fatalf("host toml:\n%s", host)
 	}
 	pod := rig.read(t, "felis.pod.toml")
-	if got, _ := tomlDomainNames([]byte(pod)); got != newNames || !strings.Contains(pod, "@10.211.55.6:5432") {
+	if got, _ := tomlDomainNames([]byte(pod)); got != newNames || !strings.Contains(pod, "@10.0.0.6:5432") {
 		t.Fatalf("pod toml:\n%s", pod)
 	}
 	if link, err := os.Readlink(rig.path("felis.toml")); err != nil || link != rig.path("felis.host.toml") {
@@ -537,7 +537,7 @@ func TestDomainSetMovesEverySurface(t *testing.T) {
 	if err != nil || !certCovers(c, newNames.panel, newNames.admin) || !felisIssuedCert(c) {
 		t.Fatalf("certificate: %v %v", err, c.DNSNames)
 	}
-	if !c.IPAddresses[len(c.IPAddresses)-1].Equal(net.ParseIP("10.211.55.6")) {
+	if !c.IPAddresses[len(c.IPAddresses)-1].Equal(net.ParseIP("10.0.0.6")) {
 		t.Fatalf("addresses %v", c.IPAddresses)
 	}
 	if _, err := tls.LoadX509KeyPair(rig.path("panel-tls.crt"), rig.path("panel-tls.key")); err != nil {
@@ -746,7 +746,7 @@ func TestDomainCheckNamesTheSurfaceThatIsBehind(t *testing.T) {
 		breakIt func(t *testing.T, rig *domainRig)
 	}{
 		{"felis.pod.toml", func(t *testing.T, rig *domainRig) {
-			writeTestFile(t, rig.path("felis.pod.toml"), installerTOML("old.example", "10.211.55.6"), 0o600)
+			writeTestFile(t, rig.path("felis.pod.toml"), installerTOML("old.example", "10.0.0.6"), 0o600)
 		}},
 		{"Secret minecraft/felis-config", func(t *testing.T, rig *domainRig) {
 			rig.putSecret(t, "minecraft", platform.ConfigSecretName, platform.ConfigSecretKey, installerTOML("old.example", "x"))

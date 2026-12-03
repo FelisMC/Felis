@@ -3434,7 +3434,7 @@ func TestSessionAuthUsesConfiguredAdminHostname(t *testing.T) {
 		t.Fatalf("root-domain fallback host must not grant admin-path access when admin_hostname is configured")
 	}
 
-	r = httptest.NewRequest("GET", "https://10.211.55.4:30443/api/v1/me", nil)
+	r = httptest.NewRequest("GET", "https://10.0.0.4:30443/api/v1/me", nil)
 	r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: token})
 	p, err = auth.Authenticate(r)
 	if err != nil {
@@ -3454,10 +3454,10 @@ func TestHostIsAdminConsole(t *testing.T) {
 		{"configured name with port and case", "OP.Console.mc.example.net:30443", "mc.example.net", "op.console.mc.example.net", true},
 		{"fallback name", "op.console.mc.example.net", "mc.example.net", "", true},
 		{"player console", "console.mc.example.net", "mc.example.net", "", false},
-		{"nip.io embedded IP", "10.211.55.6:30443", "10.211.55.6.nip.io", "op.console.10.211.55.6.nip.io", true},
+		{"nip.io embedded IP", "10.0.0.6:30443", "10.0.0.6.nip.io", "op.console.10.0.0.6.nip.io", true},
 		{"sslip.io embedded IP", "192.168.1.20", "192.168.1.20.sslip.io", "", true},
-		{"other private IP on a nip.io install", "10.211.55.7:30443", "10.211.55.6.nip.io", "", false},
-		{"loopback on a nip.io install", "127.0.0.1:30443", "10.211.55.6.nip.io", "", false},
+		{"other private IP on a nip.io install", "10.0.0.7:30443", "10.0.0.6.nip.io", "", false},
+		{"loopback on a nip.io install", "127.0.0.1:30443", "10.0.0.6.nip.io", "", false},
 		{"loopback on a named domain", "127.0.0.1:30443", "mc.example.net", "", false},
 		{"private IP on a named domain", "10.0.0.5", "mc.example.net", "", false},
 		{"IPv6 ULA on a named domain", "[fd00::5]:30443", "mc.example.net", "", false},

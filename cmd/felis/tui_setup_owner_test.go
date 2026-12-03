@@ -39,7 +39,7 @@ func TestReportSetupWithoutOwnerPointsAtBrowserSetup(t *testing.T) {
 
 func TestLocalPanelSetupUsesPasskeyHostname(t *testing.T) {
 	t.Setenv("FELIS_PANEL_NODEPORT", "30445")
-	if got := localPanelURL("10.211.55.6.nip.io", ""); got != "https://op.console.10.211.55.6.nip.io:30445" {
+	if got := localPanelURL("10.0.0.6.nip.io", ""); got != "https://op.console.10.0.0.6.nip.io:30445" {
 		t.Fatalf("local setup URL = %q; a bare IP cannot enroll the panel passkey", got)
 	}
 }
@@ -50,9 +50,9 @@ func TestSetupGameAddress(t *testing.T) {
 		port int
 		want string
 	}{
-		{"10.211.55.6.nip.io", 0, "10.211.55.6"},
-		{"10.211.55.6.nip.io", 25565, "10.211.55.6"},
-		{"10.211.55.6.sslip.io.", 25570, "10.211.55.6:25570"},
+		{"10.0.0.6.nip.io", 0, "10.0.0.6"},
+		{"10.0.0.6.nip.io", 25565, "10.0.0.6"},
+		{"10.0.0.6.sslip.io.", 25570, "10.0.0.6:25570"},
 		{"play.example.net", 0, "play.example.net"},
 		{"play.example.net", 25570, "play.example.net:25570"},
 		{"", 25570, ""},

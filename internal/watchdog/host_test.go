@@ -19,29 +19,29 @@ import (
 
 func TestAddressFinding(t *testing.T) {
 	loop := net.ParseIP("127.0.0.1")
-	if f := AddressFinding("10.211.55.6", []net.IP{loop, net.IPv4(10, 211, 55, 6)}); f != nil {
+	if f := AddressFinding("10.0.0.6", []net.IP{loop, net.IPv4(10, 0, 0, 6)}); f != nil {
 		t.Fatalf("still held: got %+v", f)
 	}
 	// The 4-byte form an interface can report is the same address.
-	if f := AddressFinding("10.211.55.6", []net.IP{{10, 211, 55, 6}}); f != nil {
+	if f := AddressFinding("10.0.0.6", []net.IP{{10, 0, 0, 6}}); f != nil {
 		t.Fatalf("4-byte form: got %+v", f)
 	}
 	if f := AddressFinding("", []net.IP{loop}); f != nil {
 		t.Fatalf("no recorded address: got %+v", f)
 	}
 
-	f := AddressFinding("10.211.55.6", []net.IP{loop, net.ParseIP("10.211.55.9"), net.ParseIP("fe80::1c1a:2bff:fe3c:4d5e")})
+	f := AddressFinding("10.0.0.6", []net.IP{loop, net.ParseIP("10.0.0.9"), net.ParseIP("fe80::1c1a:2bff:fe3c:4d5e")})
 	if f == nil {
 		t.Fatal("moved address: no finding")
 	}
 	if f.Key != "host-address" || f.Severity != Critical {
 		t.Fatalf("moved address: key %q severity %v", f.Key, f.Severity)
 	}
-	if !strings.Contains(f.SummaryEN, "no longer holds 10.211.55.6") || !strings.Contains(f.SummaryEN, "(it has: 10.211.55.9)") {
+	if !strings.Contains(f.SummaryEN, "no longer holds 10.0.0.6") || !strings.Contains(f.SummaryEN, "(it has: 10.0.0.9)") {
 		t.Fatalf("moved address: summary %q", f.SummaryEN)
 	}
 
-	f = AddressFinding("10.211.55.6", []net.IP{loop})
+	f = AddressFinding("10.0.0.6", []net.IP{loop})
 	if f == nil || !strings.Contains(f.Summary, "（现在是：无 / none）") {
 		t.Fatalf("no address at all: got %+v", f)
 	}

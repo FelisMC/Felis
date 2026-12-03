@@ -42,7 +42,7 @@ backups:
   storageSize: 20Gi
 
 velocity:
-  enabled: true
+  enabled: false
   image: ghcr.io/felismc/felis-velocity:dev
   gamePort: 25565
   xmx: 512M

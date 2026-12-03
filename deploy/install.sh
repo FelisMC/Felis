@@ -265,7 +265,6 @@ run_helm() {
   helm upgrade --install felis "$CHART_OCI" \
     --namespace "$NAMESPACE" --create-namespace \
     --set "image.tag=${tag}" \
-    --set "velocity.enabled=false" \
     "$@"
 }
 
