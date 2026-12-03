@@ -967,7 +967,6 @@ func TestSetKeyValueLinesRejectsSymlinkParentAndFIFO(t *testing.T) {
 	})
 }
 
-
 func TestRotateTokenRefusesOpsWhenFactorKeyNotMigrated(t *testing.T) {
 	var out strings.Builder
 	r := tokenRotator{

@@ -5335,11 +5335,9 @@ prompt_install_mode() {
   if [ "$INSTALL_MODE" = worker-upgrade ]; then log "install mode: worker update"; return; fi
   if [ "$INSTALL_MODE" = controller-join ]; then log "install mode: controller join"; return; fi
   if bootstrap_from_tui; then
-    case "${INSTALL_MODE:-full}" in
-      full|nano|worker) INSTALL_MODE="${INSTALL_MODE:-full}" ;;
-      *) die "unsupported FELIS_INSTALL_MODE from felis setup: ${INSTALL_MODE}" ;;
-    esac
-    log "install mode: ${INSTALL_MODE} (felis setup)"
+    [ "$INSTALL_MODE" != nano ] || die "felis setup installs the full control plane; for Felis-nano run deploy/bootstrap.sh with FELIS_INSTALL_MODE=nano"
+    INSTALL_MODE="full"
+    log "install mode: full (felis setup)"
     return 0
   fi
   case "$INSTALL_MODE" in
@@ -6392,7 +6390,9 @@ load_worker_join_code() {
 }
 
 main_worker() {
-  load_worker_join_code
+  if declare -F load_worker_join_code >/dev/null 2>&1; then
+    load_worker_join_code
+  fi
   [ -n "$WORKER_NAME" ] && [[ "$WORKER_NAME" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || die "FELIS_NODE_NAME is required and must be a DNS node name"
   [[ "$WORKER_SERVER" =~ ^https://([a-zA-Z0-9.:-]+|\[[0-9a-fA-F:]+\]):6443$ ]] || die "FELIS_SERVER_URL must be an HTTPS k3s endpoint on port 6443"
   [[ "$WORKER_REGISTRY_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "FELIS_REGISTRY_CLUSTER_IP is required"

@@ -26,9 +26,9 @@ const (
 	factorReauthMaxAttempts = 5
 	factorReauthWindow      = 10 * time.Minute
 	factorMaxGateKeys       = 4096
-	totpEnrollTTL       = 10 * time.Minute
-	argonMaxConcurrent  = 4
-	argonAcquireTimeout = 2 * time.Second
+	totpEnrollTTL           = 10 * time.Minute
+	argonMaxConcurrent      = 4
+	argonAcquireTimeout     = 2 * time.Second
 
 	reauthFactorTOTP     = "totp"
 	reauthFactorPassword = "password"

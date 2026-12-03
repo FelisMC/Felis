@@ -149,8 +149,8 @@ type API struct {
 	FactorSecretKey []byte
 	// LegacyFactorKeys are read-only fallback keys derived from legacy service tokens, used solely for decryption and startup re-encryption.
 	LegacyFactorKeys [][]byte
-	factorFails     factorFailGate
-	identFails      factorFailGate
+	factorFails      factorFailGate
+	identFails       factorFailGate
 
 	authDoorOnce         sync.Once
 	authDoorBuckets      *bucketSet

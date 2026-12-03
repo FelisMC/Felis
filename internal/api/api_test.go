@@ -85,8 +85,8 @@ type fakeRepo struct {
 	passkeyCreds           map[string]PasskeyCredential
 	totps                  map[string]TOTPRecord
 	ownerPasswords         map[string]string
-	factorMu       sync.Mutex
-	factorAttempts map[string]fakeFactorAttempt
+	factorMu               sync.Mutex
+	factorAttempts         map[string]fakeFactorAttempt
 	passkeyChallenges      map[string]*fakePasskeyChallenge
 	discoverableChallenges map[string]*fakeDiscoverableChallenge // keyed by opaque handle
 	discoverableFull       bool                                  // forces the capped-out path (ErrTooManyDiscoverableChallenges)

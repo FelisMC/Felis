@@ -24,6 +24,9 @@ deploys=(felis-api felis-operator registry)
 if [ "$phase" != release ] || "${KUBECTL[@]}" -n felis get deploy/felis-postgres >/dev/null 2>&1; then
   deploys=(felis-postgres "${deploys[@]}")
 fi
+if [ "$phase" != release ] || "${KUBECTL[@]}" -n felis get deploy/felis-velocity >/dev/null 2>&1; then
+  deploys+=("felis-velocity")
+fi
 for d in "${deploys[@]}"; do
   check "deployment ${d} is rolled out" "${KUBECTL[@]}" -n felis rollout status "deploy/${d}" --timeout=180s
 done
@@ -36,9 +39,12 @@ internal="$("${KUBECTL[@]}" -n felis get svc felis-api-internal -o jsonpath='{.s
 check "felis-api is ready (database and cluster reachable)" \
   curl -sf --retry 10 --retry-delay 3 --retry-all-errors -o /dev/null "http://${internal}/readyz"
 
-for unit in k3s felis-velocity; do
-  check "${unit} is active" systemctl is-active --quiet "$unit"
-done
+check "k3s is active" systemctl is-active --quiet k3s
+if "${KUBECTL[@]}" -n felis get deploy/felis-velocity >/dev/null 2>&1; then
+  check "felis-node-control is active" systemctl is-active --quiet felis-node-control
+else
+  check "felis-velocity is active" systemctl is-active --quiet felis-velocity
+fi
 # pod_psql runs one statement in the database's pod, over its socket, as the felis role on
 # the felis database.
 pod_psql() {
@@ -114,32 +120,10 @@ if [ "$phase" != release ]; then
     fail "a Job can be created from the reaper CronJob"
   fi
 fi
-# Require exactly the installed timers; offsite timers exist only with a configured bucket.
+# Periodic backup, watchdog, and update checks now run inside felis-node-control; build-tools runs as a k3s CronJob.
 if [ "$phase" != release ]; then
-  timers="$(sed -n 's|^[A-Z_]*_TIMER="/etc/systemd/system/\(felis-[a-z-]*\.timer\)"$|\1|p' "$(dirname "$0")/bootstrap.sh")"
-  check "bootstrap.sh names the felis timers" test -n "$timers"
-  for timer in $timers; do
-    if [ "$timer" = felis-offsite.timer ]; then
-      check "${timer} is not installed without an [offsite] bucket" test ! -e "/etc/systemd/system/${timer}"
-      continue
-    fi
-    check "${timer} is enabled" systemctl is-enabled --quiet "$timer"
-    check "${timer} is waiting" systemctl is-active --quiet "$timer"
-  done
-  for timer in $(systemctl list-unit-files --no-legend 'felis-*.timer' | awk '{print $1}'); do
-    check "${timer} is a timer bootstrap.sh installs" grep -qxF "$timer" <<<"$timers"
-  done
-  # Verify the installer's initial backup/watchdog runs rather than accepting warning-only setup failures.
-  for unit in felis-db-backup.service felis-watchdog.service; do
-    check "${unit} has run" test "$(systemctl show -p ExecMainStartTimestampMonotonic --value "$unit")" != 0
-    check "${unit}'s last run succeeded" test "$(systemctl show -p Result --value "$unit")" = success
-  done
-  # A failed watchdog run starts the unit its OnFailure= names, which must be installed.
-  on_failure="$(systemctl show -p OnFailure --value felis-watchdog.service)"
-  check "felis-watchdog.service names an OnFailure= unit" test -n "$on_failure"
-  for unit in $on_failure; do
-    check "${unit} is installed" test "$(systemctl show -p LoadState --value "$unit")" = loaded
-  done
+  check "felis-offsite.timer is not installed without an [offsite] bucket" test ! -e "/etc/systemd/system/felis-offsite.timer"
+  check "felis-build-tools CronJob exists" "${KUBECTL[@]}" -n felis get cronjob/felis-build-tools >/dev/null
 fi
 
 # A status ping is the proxy's own answer (ping passthrough is off), so it proves the JRE,
@@ -199,14 +183,18 @@ else
   fail "the proxy answers a status ping: ${version}"
 fi
 
-pid="$(systemctl show -p MainPID --value felis-velocity)"
+if "${KUBECTL[@]}" -n felis get deploy/felis-velocity >/dev/null 2>&1; then
+  pid="$("${KUBECTL[@]}" -n felis get pods -l app.kubernetes.io/component=velocity -o jsonpath='{.items[0].metadata.uid}')"
+else
+  pid="$(systemctl show -p MainPID --value felis-velocity)"
+fi
 case "$phase" in
   install | release) printf '%s\n' "$pid" > "$PID_FILE" ;;
   rerun)
     if [ "$pid" = "$(cat "$PID_FILE" 2>/dev/null)" ]; then
-      pass "the rerun left the proxy running (pid ${pid})"
+      pass "the rerun left the proxy running (${pid})"
     else
-      fail "the rerun restarted the proxy (pid $(cat "$PID_FILE" 2>/dev/null || echo '?') -> ${pid}) though nothing it runs changed"
+      fail "the rerun restarted the proxy ($(cat "$PID_FILE" 2>/dev/null || echo '?') -> ${pid}) though nothing it runs changed"
     fi
     ;;
   upgrade) ;; # a new release may well change what the proxy runs

@@ -169,7 +169,6 @@ func TestOwnerPasswordFallbackDefaultClosedAndWipe(t *testing.T) {
 	}
 }
 
-
 func TestTOTPKnownDeviceIsolatesAnonymousLockout(t *testing.T) {
 	a, _, now, ownerTok := newFactorTestAPI(t)
 	h := a.ExternalHandler()
@@ -238,7 +237,6 @@ func TestTOTPKnownDeviceIsolatesAnonymousLockout(t *testing.T) {
 		t.Fatalf("anon attempt after known-device login = %d, want 429", w.Code)
 	}
 }
-
 
 func TestTOTPLegacyKeyMigrationAndEnrollRefusal(t *testing.T) {
 	a, repo, now, ownerTok := newFactorTestAPI(t)

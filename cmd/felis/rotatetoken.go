@@ -117,7 +117,7 @@ type tokenRotator struct {
 	alterRole           func(ctx context.Context, deployment, role, verifier string) error
 	verifyDB            func(ctx context.Context, url string) error
 	checkFactorKeyReady func(ctx context.Context) error
-	now       func() time.Time
+	now                 func() time.Time
 	// reloadWait bounds the wait for the proxy to re-read its token, polled
 	// every pollEvery.
 	reloadWait time.Duration
