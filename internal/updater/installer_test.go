@@ -33,7 +33,7 @@ func TestInstallerResolvesMovingRefsOnceAndPinsTheScript(t *testing.T) {
 					fmt.Fprint(w, `{"tag_name":"v0.2.0"}`)
 				case "/repos/example/Felis/commits/" + tc.commitRef:
 					fmt.Fprintf(w, `{"sha":%q}`, installerTestSHA)
-				case "/repos/example/Felis/contents/deploy/bootstrap.sh":
+				case "/repos/example/Felis/contents/deploy/install.sh":
 					if r.URL.Query().Get("ref") != installerTestSHA || r.Header.Get("Accept") != "application/vnd.github.raw+json" {
 						t.Errorf("script not pinned/raw: %v", r)
 					}
@@ -55,7 +55,7 @@ func TestInstallerResolvesMovingRefsOnceAndPinsTheScript(t *testing.T) {
 				wantRelease = "v0.2.0"
 				wantCalls = append(wantCalls, "/repos/example/Felis/"+tc.releasePath)
 			}
-			wantCalls = append(wantCalls, "/repos/example/Felis/commits/"+tc.commitRef, "/repos/example/Felis/contents/deploy/bootstrap.sh")
+			wantCalls = append(wantCalls, "/repos/example/Felis/commits/"+tc.commitRef, "/repos/example/Felis/contents/deploy/install.sh")
 			if target.Release != wantRelease || target.Revision != installerTestSHA || target.Script != script || !reflect.DeepEqual(calls, wantCalls) {
 				t.Fatalf("target %+v, calls %v; want %v", target, calls, wantCalls)
 			}

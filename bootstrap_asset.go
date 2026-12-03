@@ -7,7 +7,7 @@ import (
 	"io/fs"
 )
 
-//go:embed deploy/bootstrap.sh
+//go:embed deploy/install.sh
 var bootstrapScript string
 
 //go:embed deploy/crd/*.yaml

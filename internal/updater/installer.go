@@ -102,7 +102,7 @@ func (s InstallerSource) Resolve(ctx context.Context, ref string) (string, error
 }
 
 func (s InstallerSource) script(ctx context.Context, revision string) (string, error) {
-	resp, err := s.github.get(ctx, "/repos/"+s.repo+"/contents/deploy/bootstrap.sh?ref="+revision, "application/vnd.github.raw+json")
+	resp, err := s.github.get(ctx, "/repos/"+s.repo+"/contents/deploy/install.sh?ref="+revision, "application/vnd.github.raw+json")
 	if err != nil {
 		return "", err
 	}

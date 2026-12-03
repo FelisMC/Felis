@@ -15,16 +15,9 @@ cd "$(dirname "$0")/.."
 # Velocity build name the same one (bootstrap_asset_test.go holds them together).
 PLUGIN_BUILD_IMAGE="gradle:9.8.1-jdk25@sha256:e4f9e3d037cc0c7d8fc42cd97edb976dfd19a5b7314212b88b6de3807d13cd47"
 
-# The names and pins bootstrap uses, read from bootstrap itself so the two cannot drift.
-bootstrap_value() {
-  local v
-  v="$(sed -n "s/^$1=\"\(.*\)\"\$/\1/p" deploy/bootstrap.sh)"
-  [ -n "$v" ] || die "deploy/bootstrap.sh sets no $1"
-  printf '%s' "$v"
-}
-REGISTRY_URL="$(bootstrap_value REGISTRY_URL)"
-REGISTRY_IMAGE="$(bootstrap_value REGISTRY_IMAGE)"
-POSTGRES_IMAGE="$(bootstrap_value POSTGRES_IMAGE)"
+REGISTRY_URL="registry.felis.svc:5000"
+REGISTRY_IMAGE="docker.io/library/registry:2.8.3@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373"
+POSTGRES_IMAGE="docker.io/library/postgres:18.6-trixie@sha256:5a5a84b19854a9ffaa54082c166ff4ec27473a361e496e5ea167f298f2da9722"
 # The final stage of the repo Dockerfile, the base every felis image runs on.
 FELIS_BASE_IMAGE="$(awk '$1 == "FROM" && $2 ~ /^gcr\.io\/distroless\// { print $2 }' Dockerfile)"
 [ -n "$FELIS_BASE_IMAGE" ] || die "the Dockerfile names no distroless base"

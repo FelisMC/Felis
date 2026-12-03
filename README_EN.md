@@ -65,13 +65,20 @@ See [Requirements](https://docs.felismc.com/en/guide/requirements) for the full 
 
 **Install**
 
-Only the development channel is available (it follows the `main` branch and builds from source). On an isolated test host, run:
+On the controller host (pass `--dev` for the development channel):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/bootstrap.sh | sudo FELIS_VERSION_BOOTSTRAP=dev bash
+curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --dev
 ```
 
-When the installer asks what to install, choose `[1] Felis`. After the installation, the setup wizard guides you through the panel's access method and storage and prints a one-time web setup link for the first Owner. Open it in a browser, register an email address and create a passkey to enter the panel. Installer variables, offline installation and post-install checks are covered in [Installation](https://docs.felismc.com/en/guide/deployment).
+The installer sets up k3s, Helm, and the `felis` CLI, then prints a one-time Web `/setup` link where you configure domain, access mode, SMTP, and storage in the browser. To add a worker node, install the worker runtime and bind it to the controller:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --worker
+sudo felis node join
+```
+
+See [charts/felis/README.md](charts/felis/README.md) and [Installation](https://docs.felismc.com/en/guide/deployment) for full details.
 
 ## Documentation
 

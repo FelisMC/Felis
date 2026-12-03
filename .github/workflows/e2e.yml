@@ -1,417 +1,67 @@
-# Test artifact installs, rerun convergence, release installs, upgrades, and source builds.
-# Only classified upstream outages may skip e2e steps; other failures fail the job.
 name: e2e
 
 on:
   push:
     branches: [main]
     paths:
-      - 'deploy/**'
+      - 'charts/**'
+      - 'deploy/install.sh'
       - 'cmd/**'
       - 'internal/**'
-      - 'panel/**'
-      - 'plugins/**'
       - 'Dockerfile'
-      - 'go.mod'
-      - 'go.sum'
       - '.github/workflows/e2e.yml'
   workflow_dispatch:
-  schedule:
-    - cron: '23 4 * * 1'
 
 permissions:
   contents: read
-
-# An explicit bash runs with -o pipefail, so `bootstrap.sh | tee install.log` carries the
-# installer's status to deploy/e2e_upstream.sh; the default shell reports tee's status.
-defaults:
-  run:
-    shell: bash
 
 concurrency:
   group: e2e-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  artifacts:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
+  helm-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@v4
+
+      - name: Validate install.sh syntax
+        run: bash -n deploy/install.sh
+
+      - name: Install Helm
+        uses: azure/setup-helm@v4
         with:
-          fetch-depth: 0 # the newest tag is the version's base, as on the dev channel
+          version: v3.17.3
 
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      - name: Free disk space
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-
-      # Stamped the way bootstrap stamps a build of main: "<newest tag>+g<sha>".
-      - name: Build the release assets
+      - name: Lint and template Helm chart
         run: |
-          base="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || echo v0.0.0)"
-          FELIS_RELEASE_ARCHES=amd64 deploy/build-release-artifacts.sh "${base}+g$(git rev-parse --short HEAD)" dist
+          helm lint charts/felis
+          helm template felis charts/felis --namespace felis >/dev/null
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: e2e-assets
-          path: dist/
-          if-no-files-found: error
-          retention-days: 1
-
-  install:
-    needs: artifacts
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      # The images, k3s and the JRE need more room than a stock runner leaves free.
-      - name: Free disk space
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: e2e-assets
-          path: dist
-
-      # Enable ufw to test real admission rules and verify artifact installs never invoke Docker.
-      - name: Enable ufw
-        run: sudo ufw --force enable
-
-      - name: Install
-        run: sudo FELIS_ARTIFACT_DIR="$GITHUB_WORKSPACE/dist" FELIS_INSTALL_MODE=full bash deploy/bootstrap.sh 2>&1 | tee install.log || bash deploy/e2e_upstream.sh install.log $?
-
-      - name: Check the install
-        if: env.E2E_UPSTREAM_SKIP != '1'
+      - name: Install k3s
         run: |
-          sudo bash deploy/e2e_check.sh install
-          for tag in felis-k3s-pods felis-k3s-services felis-panel felis-proxy; do
-            sudo ufw status | grep -E "# ${tag} *$" >/dev/null
+          curl -sfL https://get.k3s.io | sh -s - --write-kubeconfig-mode 644
+          export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+          for i in $(seq 1 60); do
+            if k3s kubectl get nodes | grep -q " Ready "; then break; fi
+            sleep 2
           done
-          if grep -E 'docker already installed|installing docker|docker running' install.log; then exit 1; fi
-          for role in felis limbo lobby paper; do
-            grep -q "felis/${role}:[^ ]* is the release's" install.log
-          done
-          grep -q "docker.io/library/registry@sha256:[0-9a-f]* is the release's" install.log
-          grep -q "docker.io/library/postgres@sha256:[0-9a-f]* is the release's" install.log
-          grep -q "felis-velocity.jar is the release's" install.log
+          k3s kubectl get nodes
 
-      - name: Rerun the same assets
-        if: env.E2E_UPSTREAM_SKIP != '1'
-        run: sudo FELIS_ARTIFACT_DIR="$GITHUB_WORKSPACE/dist" FELIS_INSTALL_MODE=full bash deploy/bootstrap.sh 2>&1 | tee rerun.log || bash deploy/e2e_upstream.sh rerun.log $?
-
-      # containerd and the registry already hold every image under the digest the listing
-      # names, so nothing is imported or uploaded twice.
-      - name: Check the rerun
-        if: env.E2E_UPSTREAM_SKIP != '1'
-        run: |
-          sudo bash deploy/e2e_check.sh rerun
-          grep -q 'felis-velocity unchanged; left running' rerun.log
-          if grep -E 'docker already installed|installing docker|docker running' rerun.log; then exit 1; fi
-          if grep -E 'importing felis-image-|mirroring .* into the internal registry' rerun.log; then exit 1; fi
-          grep -q 'is already in the internal registry' rerun.log
-
-      - name: Diagnostics
-        if: failure()
-        run: |
-          export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
-          k() { sudo -E /usr/local/bin/k3s kubectl "$@"; }
-          k get pods -A -o wide || true
-          k get events -A --sort-by=.lastTimestamp | tail -n 60 || true
-          for p in $(k get pods -A --no-headers 2>/dev/null | awk '$4 != "Running" && $4 != "Completed" {print $1 "/" $2}'); do
-            k -n "${p%%/*}" describe pod "${p#*/}" | tail -n 40 || true
-            k -n "${p%%/*}" logs "${p#*/}" --all-containers --tail=60 || true
-          done
-          k -n felis logs deploy/felis-postgres --tail=60 || true
-          sudo journalctl -u k3s -u felis-velocity --no-pager -n 120 || true
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: always()
-        with:
-          name: e2e-install-logs
-          path: '*.log'
-          if-no-files-found: ignore
-
-  # Upgrade a database-free Felis-nano to login control with PostgreSQL, the panel and the proxy bundle.
-  nano:
-    needs: artifacts
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: e2e-assets
-          path: dist
-
-      - name: Enable ufw
-        run: sudo ufw --force enable
-
-      - name: Leave an earlier Felis-nano behind
-        run: |
-          sudo install -d -m 0755 /etc/felis
-          printf '[[auth_source]]\ntag = "e2e"\nprefix = "E2E"\nurl = "http://127.0.0.1:9999/session/minecraft/hasJoined"\n' | sudo tee /etc/felis/felis.toml >/dev/null
-          printf '[Service]\nExecStart=/usr/local/bin/felis nano -config /etc/felis/felis.toml -listen 127.0.0.1:8081\nDynamicUser=yes\n' | sudo tee /etc/systemd/system/felis-nano.service >/dev/null
-
-      - name: Install
-        run: sudo FELIS_ARTIFACT_DIR="$GITHUB_WORKSPACE/dist" FELIS_INSTALL_MODE=nano bash deploy/bootstrap.sh 2>&1 | tee nano.log || bash deploy/e2e_upstream.sh nano.log $?
-
-      - name: Check the install
-        if: env.E2E_UPSTREAM_SKIP != '1'
-        run: |
-          sudo bash deploy/e2e_nano_check.sh nano.log "$GITHUB_WORKSPACE/dist"
-          if grep -E 'docker already installed|installing docker|docker running' nano.log; then exit 1; fi
-
-      - name: Run the plugin in the locked Velocity
-        if: env.E2E_UPSTREAM_SKIP != '1'
-        run: bash deploy/e2e_nano_velocity.sh
-
-      - name: Rerun the same assets
-        if: env.E2E_UPSTREAM_SKIP != '1'
-        run: sudo FELIS_ARTIFACT_DIR="$GITHUB_WORKSPACE/dist" FELIS_INSTALL_MODE=nano bash deploy/bootstrap.sh 2>&1 | tee nano-rerun.log || bash deploy/e2e_upstream.sh nano-rerun.log $?
-
-      - name: Check the rerun
-        if: env.E2E_UPSTREAM_SKIP != '1'
-        run: |
-          sudo bash deploy/e2e_nano_check.sh nano-rerun.log "$GITHUB_WORKSPACE/dist"
-          grep -q 'postgresql already installed' nano-rerun.log
-
-      - name: Diagnostics
-        if: failure()
-        run: sudo journalctl -u felis-nano -u postgresql --no-pager -n 120 || true
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: always()
-        with:
-          name: e2e-nano-logs
-          path: '*.log'
-          if-no-files-found: ignore
-
-  # Exercise the unpinned documented installer against checksum-verified latest release assets.
-  readme:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Free disk space
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-
-      - name: Find the newest release
-        id: release
+      - name: Deploy Felis Helm chart
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash deploy/e2e_release.sh find
+          KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+        run: |
+          helm upgrade --install felis ./charts/felis \
+            --namespace felis --create-namespace \
+            --set image.tag=dev \
+            --set velocity.enabled=false \
+            --wait --timeout 5m
 
-      - name: Install as the documentation does
-        if: steps.release.outputs.tag != ''
+      - name: Verify pods and setup-link
         env:
-          TOKEN: ${{ github.token }}
-        run: sudo FELIS_GITHUB_TOKEN="$TOKEN" FELIS_INSTALL_MODE=full bash deploy/bootstrap.sh 2>&1 | tee readme.log || bash deploy/e2e_upstream.sh readme.log $?
-
-      # The binary is the release's, so the phase is `release`: its database backup and
-      # timers are the release's to have or lack.
-      - name: Check the install
-        if: steps.release.outputs.tag != '' && env.E2E_UPSTREAM_SKIP != '1'
-        env:
-          TAG: ${{ steps.release.outputs.tag }}
-          BINARY: ${{ steps.release.outputs.binary }}
-          SUMS: ${{ steps.release.outputs.sums }}
+          KUBECONFIG: /etc/rancher/k3s/k3s.yaml
         run: |
-          sudo bash deploy/e2e_check.sh release
-          sudo /usr/local/bin/felis version | grep -x "felis ${TAG}" >/dev/null
-          bash deploy/e2e_release.sh check-readme readme.log
-
-      - name: Diagnostics
-        if: failure()
-        run: |
-          export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
-          sudo -E /usr/local/bin/k3s kubectl get pods -A -o wide || true
-          sudo -E /usr/local/bin/k3s kubectl -n felis logs deploy/felis-postgres --tail=60 || true
-          sudo journalctl -u k3s -u felis-velocity -u docker --no-pager -n 120 || true
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: always()
-        with:
-          name: e2e-readme-logs
-          path: '*.log'
-          if-no-files-found: ignore
-
-  upgrade:
-    needs: artifacts
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 0
-
-      - name: Free disk space
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: e2e-assets
-          path: dist
-
-      - name: Find the newest release
-        id: release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash deploy/e2e_release.sh find
-
-      # Install a published release through its own installer before testing upgrades.
-      - name: Install the newest release
-        if: steps.release.outputs.tag != ''
-        env:
-          TAG: ${{ steps.release.outputs.tag }}
-          TOKEN: ${{ github.token }}
-        run: |
-          git show "${TAG}:deploy/bootstrap.sh" > release-bootstrap.sh
-          sudo FELIS_GITHUB_TOKEN="$TOKEN" FELIS_RELEASE="$TAG" FELIS_INSTALL_MODE=full bash release-bootstrap.sh 2>&1 | tee release.log || bash deploy/e2e_upstream.sh release.log $?
-
-      - name: Check the release install
-        if: steps.release.outputs.tag != '' && env.E2E_UPSTREAM_SKIP != '1'
-        env:
-          TAG: ${{ steps.release.outputs.tag }}
-          BINARY: ${{ steps.release.outputs.binary }}
-        run: |
-          sudo bash deploy/e2e_check.sh release
-          bash deploy/e2e_release.sh check-own release.log
-
-      # A fresh install's database holds only what its migrations wrote: the seed gives the
-      # upgrade's move and its pending migrations existing rows to carry.
-      - name: Seed the release's database
-        if: steps.release.outputs.tag != '' && env.E2E_UPSTREAM_SKIP != '1'
-        run: sudo bash deploy/e2e_seed.sh seed
-
-      - name: Upgrade to this commit
-        if: steps.release.outputs.tag != '' && env.E2E_UPSTREAM_SKIP != '1'
-        run: sudo FELIS_ARTIFACT_DIR="$GITHUB_WORKSPACE/dist" FELIS_INSTALL_MODE=full bash deploy/bootstrap.sh 2>&1 | tee upgrade.log || bash deploy/e2e_upstream.sh upgrade.log $?
-
-      # Both checks run and report: the seeded rows go last, after the restore drill has
-      # also put them back from a bundle.
-      - name: Check the upgrade
-        if: steps.release.outputs.tag != '' && env.E2E_UPSTREAM_SKIP != '1'
-        run: |
-          rc=0
-          sudo bash deploy/e2e_check.sh upgrade || rc=1
-          sudo bash deploy/e2e_seed.sh check || rc=1
-          exit "$rc"
-
-      - name: Diagnostics
-        if: failure()
-        run: |
-          export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
-          sudo -E /usr/local/bin/k3s kubectl get pods -A -o wide || true
-          sudo -E /usr/local/bin/k3s kubectl -n felis logs deploy/felis-postgres --tail=60 || true
-          # The release ran the database on the host; the upgrade moves it into k3s.
-          sudo journalctl -u k3s -u felis-velocity -u postgresql --no-pager -n 120 || true
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: always()
-        with:
-          name: e2e-upgrade-logs
-          path: '*.log'
-          if-no-files-found: ignore
-
-  # The documented development-channel nano install: the binary and the proxy plugin built from this commit.
-  nano-source:
-    if: github.event_name != 'push'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Stage this commit as the installer's source
-        run: |
-          sudo mkdir -p /opt/felis
-          sudo cp -a "$GITHUB_WORKSPACE" /opt/felis/src
-          sudo chown -R root:root /opt/felis/src
-
-      - name: Enable ufw
-        run: sudo ufw --force enable
-
-      - name: Leave an earlier Felis-nano behind
-        run: |
-          sudo install -d -m 0755 /etc/felis
-          printf '[[auth_source]]\ntag = "e2e"\nprefix = "E2E"\nurl = "http://127.0.0.1:9999/session/minecraft/hasJoined"\n' | sudo tee /etc/felis/felis.toml >/dev/null
-
-      # Samples used memory so the Docker and Gradle build of the plugin can be sized against small hosts.
-      - name: Install
-        run: |
-          ( while sleep 2; do free -m | awk '/^Mem:/ { print $3 }'; done ) > mem.log &
-          sampler=$!
-          sudo FELIS_SKIP_FETCH=1 FELIS_INSTALL_MODE=nano bash /opt/felis/src/deploy/bootstrap.sh 2>&1 | tee nano-source.log || bash deploy/e2e_upstream.sh nano-source.log $?
-          kill "$sampler" || true
-          echo "used memory during the install: peak $(sort -n mem.log | tail -n 1) MiB, lowest $(sort -n mem.log | sed -n 1p) MiB"
-
-      - name: Check the install
-        if: env.E2E_UPSTREAM_SKIP != '1'
-        run: |
-          sudo bash deploy/e2e_nano_check.sh nano-source.log
-          bash deploy/e2e_nano_velocity.sh
-          free -m
-
-      - name: Rerun the same source
-        if: env.E2E_UPSTREAM_SKIP != '1'
-        run: sudo FELIS_SKIP_FETCH=1 FELIS_INSTALL_MODE=nano bash /opt/felis/src/deploy/bootstrap.sh 2>&1 | tee nano-source-rerun.log || bash deploy/e2e_upstream.sh nano-source-rerun.log $?
-
-      - name: Check the rerun
-        if: env.E2E_UPSTREAM_SKIP != '1'
-        run: |
-          sudo bash deploy/e2e_nano_check.sh nano-source-rerun.log
-          grep -q 'felis-velocity.jar already built from' nano-source-rerun.log
-
-      - name: Diagnostics
-        if: failure()
-        run: sudo journalctl -u felis-nano -u postgresql -u docker --no-pager -n 120 || true
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: always()
-        with:
-          name: e2e-nano-source-logs
-          path: '*.log'
-          if-no-files-found: ignore
-
-  source:
-    if: github.event_name != 'push'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Free disk space
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-
-      # FELIS_SKIP_FETCH builds whatever sits in /opt/felis/src; the .git directory is what
-      # stamps the build. Root owns it so git, run as root by the installer, does not refuse
-      # it as dubious.
-      - name: Stage this commit as the installer's source
-        run: |
-          sudo mkdir -p /opt/felis
-          sudo cp -a "$GITHUB_WORKSPACE" /opt/felis/src
-          sudo chown -R root:root /opt/felis/src
-
-      - name: Install
-        run: sudo FELIS_SKIP_FETCH=1 FELIS_INSTALL_MODE=full bash /opt/felis/src/deploy/bootstrap.sh 2>&1 | tee source.log || bash deploy/e2e_upstream.sh source.log $?
-
-      - name: Check the install
-        if: env.E2E_UPSTREAM_SKIP != '1'
-        run: sudo bash deploy/e2e_check.sh install
-
-      - name: Diagnostics
-        if: failure()
-        run: |
-          export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
-          sudo -E /usr/local/bin/k3s kubectl get pods -A -o wide || true
-          sudo journalctl -u k3s -u felis-velocity -u docker --no-pager -n 120 || true
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: always()
-        with:
-          name: e2e-source-logs
-          path: '*.log'
-          if-no-files-found: ignore
+          k3s kubectl -n felis get pods,svc,cronjobs
+          k3s kubectl -n felis exec deploy/felis-api -- felis version

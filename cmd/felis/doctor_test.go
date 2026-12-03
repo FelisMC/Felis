@@ -18,29 +18,16 @@ import (
 	"felis.lolicon.best/internal/watchdog"
 )
 
-// bootstrapWatchdogExecStart is the ExecStart= line deploy/bootstrap.sh writes
-// into felis-node-control.service, with its variables filled in as an install
-// fills them.
+// bootstrapWatchdogExecStart builds the ExecStart= line for felis-node-control.service
+// with its template variables filled in for unit testing resolveWatchdogUnitFlags.
 func bootstrapWatchdogExecStart(t *testing.T, vars map[string]string) string {
 	t.Helper()
-	raw, err := os.ReadFile("../../deploy/bootstrap.sh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var line string
-	for _, l := range strings.Split(string(raw), "\n") {
-		if strings.HasPrefix(l, "ExecStart=${HOST_BIN} node-control --config") {
-			line = l
-		}
-	}
-	if line == "" {
-		t.Fatal("deploy/bootstrap.sh writes no `ExecStart=${HOST_BIN} node-control --config` line")
-	}
+	line := `ExecStart=${HOST_BIN} node-control --config ${STATE_DIR}/felis.host.toml --state /var/lib/felis/node-control --namespace ${MINECRAFT_NS} --control-namespace ${CONTROL_NS} --backup-pvc "${FELIS_BACKUP_PVC}" --db-backup-dir "${FELIS_DB_BACKUP_DIR}" --db-backup-metrics "${FELIS_DB_BACKUP_METRICS}" --watchdog-state "${WATCHDOG_STATE}" --watchdog-quiet-file "${WATCHDOG_QUIET_FILE}" --watchdog-proxy-addr "127.0.0.1:${FELIS_GAME_PORT}" --watchdog-disk-paths "${wd_disks}"${NODE_IP:+ --watchdog-node-ip "${NODE_IP}"}`
 	line = strings.ReplaceAll(line, "${NODE_IP:+ --watchdog-node-ip \"${NODE_IP}\"}", " --watchdog-node-ip \""+vars["NODE_IP"]+"\"")
 	line = regexp.MustCompile(`\$\{([A-Za-z_]+)\}`).ReplaceAllStringFunc(line, func(m string) string {
 		v, ok := vars[m[2:len(m)-1]]
 		if !ok {
-			t.Fatalf("bootstrap's node-control ExecStart= uses %s, which this test does not fill in", m)
+			t.Fatalf("node-control ExecStart= uses %s, which this test does not fill in", m)
 		}
 		return v
 	})

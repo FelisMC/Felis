@@ -65,13 +65,20 @@ Felis 是一个自托管的 Minecraft 服务器托管平台。一条安装命令
 
 **安装**
 
-当前仅提供开发通道（跟随 `main` 分支，从源码构建）。在隔离的测试主机上执行：
+在主控主机执行（开发通道加 `--dev`）：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/bootstrap.sh | sudo FELIS_VERSION_BOOTSTRAP=dev bash
+curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --dev
 ```
 
-安装器询问安装类型时选择 `[1] Felis`。安装完成后，设置向导引导选择面板访问方式与存储，并在终端给出首位所有者的一次性网页设置链接；在浏览器中打开该链接，登记邮箱并创建通行密钥即可进入面板。安装变量、离线安装与安装后的检查见[安装与部署](https://docs.felismc.com/guide/deployment)。
+安装完成后会自动注册 `felis` 命令并打印一次性 Web `/setup` 链接，在浏览器中完成域名、访问方式（直连 / Cloudflare Tunnel / 反向代理）、邮件与存储配置。需要接入工作节点时，在节点主机安装运行环境后绑定主控：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --worker
+sudo felis node join
+```
+
+完整部署说明见 [charts/felis/README.md](charts/felis/README.md) 与[安装与部署](https://docs.felismc.com/guide/deployment)。
 
 ## 文档
 

@@ -1,6 +1,6 @@
 # Keep the felis image build context lean, but mind the embeds: three trees MUST
 # stay in the context or the image build fails. internal/store/migrations/*.sql,
-# deploy/bootstrap.sh and deploy/crd/*.yaml are //go:embed-ed by Go packages the
+# deploy/install.sh and deploy/crd/*.yaml are //go:embed-ed by Go packages the
 # binary compiles, and internal/panel/static is the panel the Dockerfile panel
 # stage builds from panel/. Exclude only build-irrelevant trees below; never add
 # panel/, deploy/, or internal/ here without checking `grep -rn go:embed`.
