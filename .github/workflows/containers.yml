@@ -1,0 +1,88 @@
+name: containers
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    paths:
+      - 'Dockerfile'
+      - 'charts/**'
+      - '.github/workflows/containers.yml'
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  helm-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: azure/setup-helm@b9e51907a09c216f16ebe8536097933489208112 # v4.3.0
+        with:
+          version: v3.17.3
+      - name: Lint and template charts/felis
+        run: |
+          helm lint charts/felis
+          helm template felis charts/felis --namespace felis --set domain=example.com >/dev/null
+          helm template felis charts/felis --namespace felis --set domain=example.com --set access.mode=cloudflare --set access.cloudflareTunnelToken=eyJhIjoiMSJ9 >/dev/null
+
+  publish:
+    needs: helm-lint
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@9780b0c442fbb1117ed29e0efdff1e18412f7567 # v3.3.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve image & chart metadata
+        id: meta
+        run: |
+          OWNER="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          SHORT_SHA="${GITHUB_SHA::8}"
+          echo "owner=${OWNER}" >> "$GITHUB_OUTPUT"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            CHART_VER="${TAG#v}"
+            echo "version=${TAG}" >> "$GITHUB_OUTPUT"
+            echo "chart_version=${CHART_VER}" >> "$GITHUB_OUTPUT"
+            echo "tags=ghcr.io/${OWNER}/felis:${TAG},ghcr.io/${OWNER}/felis:latest" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=dev-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+            echo "chart_version=0.0.0-dev.${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+            echo "tags=ghcr.io/${OWNER}/felis:dev,ghcr.io/${OWNER}/felis:sha-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build and push multi-arch felis image
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          build-args: |
+            FELIS_VERSION=${{ steps.meta.outputs.version }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - uses: azure/setup-helm@b9e51907a09c216f16ebe8536097933489208112 # v4.3.0
+        with:
+          version: v3.17.3
+
+      - name: Package and push Helm Chart to GHCR OCI
+        env:
+          HELM_REGISTRY_CONFIG: /tmp/helm-registry.json
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+          helm package charts/felis --version "${{ steps.meta.outputs.chart_version }}" --app-version "${{ steps.meta.outputs.version }}" -d /tmp
+          helm push "/tmp/felis-${{ steps.meta.outputs.chart_version }}.tgz" "oci://ghcr.io/${{ steps.meta.outputs.owner }}/charts"
