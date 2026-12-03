@@ -129,9 +129,9 @@ USAGE
 esac
 
 if [ -t 0 ] && [ -t 1 ]; then
-  exec \$KUBECTL -n "\$NS" exec -it deploy/felis-api -- /usr/local/bin/felis "\$@"
+  exec \$KUBECTL -n "\$NS" exec -it deploy/felis-api -c api -- /usr/local/bin/felis "\$@"
 else
-  exec \$KUBECTL -n "\$NS" exec deploy/felis-api -- /usr/local/bin/felis "\$@"
+  exec \$KUBECTL -n "\$NS" exec deploy/felis-api -c api -- /usr/local/bin/felis "\$@"
 fi
 EOF
   chmod 0755 /usr/local/bin/felis
@@ -210,9 +210,32 @@ if ! command -v helm >/dev/null 2>&1; then
   install -m 0755 "${tmp}/linux-${arch}/helm" /usr/local/bin/helm
 fi
 
+recover_stuck_helm_release() {
+  local status
+  status="$(helm status felis -n "$NAMESPACE" -o json 2>/dev/null | sed -n 's/.*"status":"\([^"]*\)".*/\1/p' || true)"
+  case "$status" in
+    pending-install|failed)
+      log "previous install was interrupted (${status}); cleaning up stuck Helm release..."
+      helm uninstall felis -n "$NAMESPACE" --no-hooks >/dev/null 2>&1 || true
+      ;;
+    pending-upgrade|pending-rollback)
+      log "previous upgrade was interrupted (${status}); rolling back stuck Helm release..."
+      helm rollback felis -n "$NAMESPACE" --no-hooks >/dev/null 2>&1 || true
+      ;;
+  esac
+}
+
+pull_felis_image() {
+  local img="ghcr.io/felismc/felis:${1}"
+  log "pulling ${img}..."
+  /usr/local/bin/k3s ctr -n k8s.io images pull "$img" || true
+}
+
 run_helm() {
   local tag="$1"
   shift
+  recover_stuck_helm_release
+  pull_felis_image "$tag"
   helm upgrade --install felis "$CHART_OCI" \
     --namespace "$NAMESPACE" --create-namespace \
     --set "image.tag=${tag}" \
@@ -236,8 +259,36 @@ fi
 
 install_controller_cli_wrapper
 
-log "waiting for felis-api rollout..."
-/usr/local/bin/k3s kubectl -n "$NAMESPACE" rollout status deploy/felis-api --timeout=300s
+wait_for_api_ready() {
+  log "waiting for felis-api to become Ready..."
+  local last_state=""
+  for _ in $(seq 1 100); do
+    local ready
+    ready="$(/usr/local/bin/k3s kubectl -n "$NAMESPACE" get deploy felis-api -o jsonpath='{.status.readyReplicas}' 2>/dev/null || true)"
+    if [ "${ready:-0}" -ge 1 ] 2>/dev/null; then
+      log "felis-api is Ready."
+      return 0
+    fi
+    local state
+    state="$(/usr/local/bin/k3s kubectl -n "$NAMESPACE" get pods -l app.kubernetes.io/component=api --no-headers 2>/dev/null | awk '{print $1 ":" $3}' | tr '\n' ' ' || true)"
+    if [ -n "$state" ] && [ "$state" != "$last_state" ]; then
+      log "pod status: ${state}"
+      last_state="$state"
+    fi
+    case "$state" in
+      *CrashLoopBackOff*|*Init:CrashLoopBackOff*|*ErrImagePull*|*ImagePullBackOff*)
+        log "WARNING: felis-api pod hit error state (${state}); recent logs:"
+        /usr/local/bin/k3s kubectl -n "$NAMESPACE" logs deploy/felis-api --all-containers --tail=20 2>/dev/null || true
+        ;;
+    esac
+    sleep 3
+  done
+  log "felis-api did not become Ready in time; current pods:"
+  /usr/local/bin/k3s kubectl -n "$NAMESPACE" get pods || true
+  return 1
+}
+
+wait_for_api_ready
 
 log "generating one-time Web /setup link..."
 /usr/local/bin/felis setup-link || true

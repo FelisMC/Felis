@@ -94,7 +94,11 @@ func cmdSetup(args []string, stdout, stderr io.Writer) int {
 }
 
 func setupPanelURL(cfg *config.Config, fallbackHost string) string {
-	host := defaultAdminHostname(cfg.Server.RootDomain, cfg.Auth.AdminHostname)
+	rootDomain := cfg.Server.RootDomain
+	if strings.EqualFold(strings.TrimSpace(rootDomain), "felis.local") {
+		rootDomain = ""
+	}
+	host := defaultAdminHostname(rootDomain, cfg.Auth.AdminHostname)
 	if host == "" {
 		host = strings.TrimSpace(fallbackHost)
 	}

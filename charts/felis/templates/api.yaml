@@ -17,6 +17,8 @@ spec:
       app.kubernetes.io/component: api
   template:
     metadata:
+      annotations:
+        felis.lolicon.best/config-hash: {{ printf "%s|%v|%v|%v" (default "felis.local" .Values.domain) .Values.access .Values.namespaces .Values.velocity.gamePort | sha256sum | trunc 16 | quote }}
       labels:
         app.kubernetes.io/name: felis
         app.kubernetes.io/component: api
@@ -30,6 +32,24 @@ spec:
         fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
+      initContainers:
+        - name: migrate
+          image: {{ include "felis.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/usr/local/bin/felis"]
+          args: ["migrate", "up"]
+          securityContext:
+            privileged: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/felis
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
       containers:
         - name: api
           image: {{ include "felis.image" . }}

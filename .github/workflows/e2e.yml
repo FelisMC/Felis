@@ -65,3 +65,11 @@ jobs:
         run: |
           k3s kubectl -n felis get pods,svc,cronjobs
           k3s kubectl -n felis exec deploy/felis-api -- felis version
+
+      - name: Dump cluster state on failure
+        if: failure()
+        env:
+          KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+        run: |
+          k3s kubectl -n felis get pods,svc,events --sort-by=.lastTimestamp || true
+          k3s kubectl -n felis logs deploy/felis-api --all-containers --tail=100 || true
