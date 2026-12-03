@@ -52,6 +52,91 @@ configure_firewalld_for_k3s() {
   fi
 }
 
+install_shell_profile() {
+  cat > /etc/profile.d/felis.sh <<'EOF'
+case ":$PATH:" in
+  *:/usr/local/bin:*) ;;
+  *) export PATH="/usr/local/bin:$PATH" ;;
+esac
+if [ -r /etc/rancher/k3s/k3s.yaml ] && [ -z "${KUBECONFIG:-}" ]; then
+  export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+fi
+EOF
+  chmod 0644 /etc/profile.d/felis.sh
+}
+
+install_controller_cli_wrapper() {
+  cat > /usr/local/bin/felis <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+
+NS="\${FELIS_NAMESPACE:-${NAMESPACE}}"
+KUBECTL="/usr/local/bin/k3s kubectl"
+
+case "\${1:-}" in
+  ""|-h|--help|help)
+    cat <<'USAGE'
+felis — Felis control-plane CLI
+
+Usage:
+  felis setup-link [-new-link]   Generate or regenerate one-time Web /setup link
+  felis status                   Show control-plane pods, services and cronjobs
+  felis logs [api|operator|postgres]
+                                 Tail control-plane logs (default: api)
+  felis node list                List cluster nodes
+  felis node token [ttl]         Create a worker join token (default: 10m)
+  felis break-glass              Open emergency break-glass console
+  felis version                  Show running Felis version
+  felis <subcommand> [args...]   Run any felis subcommand inside deploy/felis-api
+USAGE
+    exit 0
+    ;;
+  status)
+    exec \$KUBECTL -n "\$NS" get pods,svc,cronjobs
+    ;;
+  logs)
+    shift
+    target="\${1:-api}"
+    case "\$target" in
+      api|operator|postgres)
+        shift || true
+        exec \$KUBECTL -n "\$NS" logs -f "deploy/felis-\${target}" "\$@"
+        ;;
+      registry)
+        shift || true
+        exec \$KUBECTL -n "\$NS" logs -f deploy/registry "\$@"
+        ;;
+      *)
+        exec \$KUBECTL -n "\$NS" logs -f deploy/felis-api "\$@"
+        ;;
+    esac
+    ;;
+  node)
+    case "\${2:-}" in
+      list)
+        shift 2
+        exec \$KUBECTL get nodes -o wide "\$@"
+        ;;
+      token)
+        shift 2
+        if [ "\$#" -eq 0 ]; then
+          exec /usr/local/bin/k3s token create --ttl 10m
+        fi
+        exec /usr/local/bin/k3s token create --ttl "\$1"
+        ;;
+    esac
+    ;;
+esac
+
+if [ -t 0 ] && [ -t 1 ]; then
+  exec \$KUBECTL -n "\$NS" exec -it deploy/felis-api -- /usr/local/bin/felis "\$@"
+else
+  exec \$KUBECTL -n "\$NS" exec deploy/felis-api -- /usr/local/bin/felis "\$@"
+fi
+EOF
+  chmod 0755 /usr/local/bin/felis
+}
+
 install_felis_cli() {
   if [ -x /usr/local/bin/felis ]; then
     log "felis CLI already installed"
@@ -89,6 +174,7 @@ if [ "$MODE" = "worker" ]; then
   else
     log "k3s binary already installed"
   fi
+  install_shell_profile
   install_felis_cli
   log "worker software installed."
   log "next step — bind this worker to your controller:"
@@ -104,6 +190,7 @@ else
   log "k3s already installed"
 fi
 
+install_shell_profile
 export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
 
 log "waiting for k3s node to become Ready..."
@@ -147,9 +234,16 @@ else
   fi
 fi
 
+install_controller_cli_wrapper
+
 log "waiting for felis-api rollout..."
 /usr/local/bin/k3s kubectl -n "$NAMESPACE" rollout status deploy/felis-api --timeout=300s
 
 log "generating one-time Web /setup link..."
-/usr/local/bin/k3s kubectl -n "$NAMESPACE" exec deploy/felis-api -- felis setup-link || true
-log "done."
+/usr/local/bin/felis setup-link || true
+
+log "done. Useful commands:"
+log "  felis setup-link   # regenerate one-time Web /setup link"
+log "  felis status       # check control-plane pods & services"
+log "  felis logs         # tail felis-api logs"
+log "  felis node token   # generate a worker join token"

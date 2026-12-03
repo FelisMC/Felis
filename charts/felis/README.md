@@ -14,9 +14,19 @@ curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.s
 curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --dev
 ```
 
-Then open the printed one-time Web `/setup` URL to configure domain, Cloudflare Tunnel / reverse proxy, SMTP, and S3 in the browser.
+The installer sets up k3s, Helm, `/etc/profile.d/felis.sh` (`KUBECONFIG`), and `/usr/local/bin/felis`, then prints your one-time Web `/setup` URL to configure domain, Cloudflare Tunnel / reverse proxy, SMTP, and S3 in the browser.
 
-## 2. Manual Helm Install (Existing k3s / Kubernetes)
+## 2. Common Commands on the Controller
+
+```bash
+felis setup-link   # print or regenerate one-time Web /setup link
+felis status       # check control-plane pods, services & cronjobs
+felis logs         # tail felis-api logs (or: felis logs operator / postgres)
+felis node token   # generate a worker join token
+felis node list    # list cluster nodes
+```
+
+## 3. Manual Helm Install (Existing k3s / Kubernetes)
 
 ```bash
 helm upgrade --install felis oci://ghcr.io/felismc/charts/felis \
@@ -31,7 +41,7 @@ helm upgrade --install felis oci://ghcr.io/felismc/charts/felis \
   --set image.tag=dev
 ```
 
-## 3. Get Your One-Time Web `/setup` Link
+Without the host `felis` wrapper:
 
 ```bash
 kubectl -n felis exec deploy/felis-api -- felis setup-link
@@ -39,15 +49,16 @@ kubectl -n felis exec deploy/felis-api -- felis setup-link
 
 ## 4. Add Worker Nodes
 
-Install worker software on the worker host (no controller IP or token needed at install time):
+Generate a join token on the controller:
+
+```bash
+felis node token
+```
+
+Install worker software on the worker host (no controller IP or token needed at install time), then bind it:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --worker
-```
-
-Bind the worker to the controller:
-
-```bash
 sudo felis node join
 ```
 

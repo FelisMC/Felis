@@ -1,10 +1,11 @@
 Felis control plane has been deployed in namespace {{ .Release.Namespace }}.
 
 1. Generate your one-time Web /setup link (after pods are Ready):
-   kubectl -n {{ .Release.Namespace }} exec deploy/felis-api -- felis setup-link
+   felis setup-link
+   (or without the host CLI wrapper: kubectl -n {{ .Release.Namespace }} exec deploy/felis-api -- felis setup-link)
 
 2. Check rollout status:
-   kubectl -n {{ .Release.Namespace }} get pods,svc,cronjobs
+   felis status
 {{- if eq .Values.access.mode "cloudflare" }}
 
 3. Cloudflare Tunnel mode is active (origin NodePort is closed).
@@ -15,8 +16,9 @@ Felis control plane has been deployed in namespace {{ .Release.Namespace }}.
 {{- end }}
 
 4. To add a worker node:
-   Install worker software (no config required):
+   On the controller, generate a join token:
+     felis node token
+   On the worker host, install worker software and bind to this controller:
      curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --worker
-   Then bind to this controller:
      sudo felis node join
-   Finally approve the node in the Felis Web panel (Nodes -> Approve).
+   Then approve the node in the Felis Web panel (Nodes -> Approve).
