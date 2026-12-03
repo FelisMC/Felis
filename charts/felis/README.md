@@ -1,61 +1,57 @@
 # Felis Helm Chart (100% Containerized Deployment)
 
-Zero host scripts, zero Docker on target servers, zero `/etc/felis` host files, zero systemd timers.
+Zero host config files, zero Docker on target servers, zero systemd timers.
 
-## 1. Install k3s (Base Runtime)
+## 1. Quick Install (Recommended)
 
 On any Linux host (Ubuntu, Debian, Rocky Linux, amd64 or arm64):
 
 ```bash
-curl -sfL https://get.k3s.io | sh -
-export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+# Stable
+curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash
+
+# Dev channel
+curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --dev
 ```
 
-## 2. Install Felis via Helm
+Then open the printed one-time Web `/setup` URL to configure domain, Cloudflare Tunnel / reverse proxy, SMTP, and S3 in the browser.
 
-### Release / Production
+## 2. Manual Helm Install (Existing k3s / Kubernetes)
+
 ```bash
 helm upgrade --install felis oci://ghcr.io/felismc/charts/felis \
-  --namespace felis --create-namespace \
-  --set domain=example.com \
-  --set image.tag=latest
+  --namespace felis --create-namespace
 ```
 
-### Dev Channel (`main` branch auto-built on GHCR)
+Dev channel:
+
 ```bash
 helm upgrade --install felis oci://ghcr.io/felismc/charts/felis \
-  --namespace felis --create-namespace \
-  --set domain=example.com \
+  --devel --namespace felis --create-namespace \
   --set image.tag=dev
-```
-
-### Cloudflare Tunnel Mode (Origin NodePort Closed)
-```bash
-helm upgrade --install felis oci://ghcr.io/felismc/charts/felis \
-  --namespace felis --create-namespace \
-  --set domain=example.com \
-  --set access.mode=cloudflare \
-  --set access.cloudflareTunnelToken=<YOUR_TUNNEL_TOKEN>
 ```
 
 ## 3. Get Your One-Time Web `/setup` Link
 
 ```bash
-kubectl -n felis exec deploy/felis-api -- felis setup-link -config /etc/felis/felis.toml
+kubectl -n felis exec deploy/felis-api -- felis setup-link
 ```
 
-## 4. Add Worker Nodes (Native k3s)
+## 4. Add Worker Nodes
 
-On the worker host:
+Install worker software on the worker host (no controller IP or token needed at install time):
 
 ```bash
-curl -sfL https://get.k3s.io | \
-  K3S_URL=https://<CONTROLLER_IP>:6443 \
-  K3S_TOKEN=<CONTROLLER_NODE_TOKEN> \
-  sh -s - agent --node-taint felis.lolicon.best/unapproved=true:NoSchedule
+curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --worker
 ```
 
-Then approve the worker node directly in the Felis Web panel (**Nodes -> Approve**).
+Bind the worker to the controller:
+
+```bash
+sudo felis node join
+```
+
+Then approve the worker node in the Felis Web panel (**Nodes -> Approve**).
 
 ## 5. Felis-nano (No k3s Required)
 

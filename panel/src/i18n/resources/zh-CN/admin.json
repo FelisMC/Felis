@@ -357,7 +357,7 @@
   "platform_distribution_join": "接入与批准 worker 节点",
   "platform_distribution_prepare": "先备份数据库与 k3s 状态，按部署文档配置主控，并更新所有现有节点的完整对等地址列表。worker 必须与主控使用相同架构和 k3s 版本。",
   "platform_distribution_token": "在主控以 root 为每个 worker 创建独立的限时接入令牌。令牌文件须通过可信 SSH/SCP 传输，不得向 worker 提供 server token 或管理员 kubeconfig。以下命令中的占位符须替换为实际值。",
-  "platform_distribution_worker": "在 worker 执行部署文档中的 felis node join，填写主控地址、固定节点地址、令牌文件、Registry 地址及完整对等地址列表。新节点在批准前保持 NoSchedule 隔离状态。",
+  "platform_distribution_worker": "在 worker 安装运行环境后执行 sudo felis node join 绑定主控地址与节点令牌。新节点在批准前保持 NoSchedule 隔离状态。",
   "platform_distribution_approve": "在主控批准节点。该命令验证节点身份、网络隔离、镜像拉取和跨节点连通性；任何检查失败均保留隔离状态。批准检查会删除指定缓存镜像，须在该节点尚无游戏任务时执行。",
   "platform_distribution_runbook": "查看完整部署与验收流程",
   "platform_distribution_management": "在线且已批准的 worker 可在创建服务器时选择。已有服务器须完全停止后才能迁移；迁移完成后仍保持停止，源世界卷保留。",

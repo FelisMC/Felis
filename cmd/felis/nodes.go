@@ -378,7 +378,7 @@ func runNodeJoinCode(ctx context.Context, kubeconfig, controlNS, name, serverOve
 		return 1
 	}
 	fmt.Fprintln(stdout, code)
-	fmt.Fprintf(stderr, "\nOn the worker host, run:\n  sudo FELIS_INSTALL_MODE=worker bash deploy/bootstrap.sh\nThen paste the join code above when prompted (valid for %s).\nAfter the worker joins, approve it from this controller or in the panel.\n", ttl)
+	fmt.Fprintf(stderr, "\nOn the worker host, install worker software and bind to this controller:\n  curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --worker\n  sudo felis node join\nJoin token valid for %s. After the worker joins, approve it in the panel.\n", ttl)
 	return 0
 }
 

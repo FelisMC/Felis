@@ -150,8 +150,6 @@ fi
 log "waiting for felis-api rollout..."
 /usr/local/bin/k3s kubectl -n "$NAMESPACE" rollout status deploy/felis-api --timeout=300s
 
-host_ip="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<=NF;i++) if ($i=="src") {print $(i+1); exit}}' || true)"
 log "generating one-time Web /setup link..."
-/usr/local/bin/k3s kubectl -n "$NAMESPACE" exec deploy/felis-api -- \
-  /usr/local/bin/felis setup-link -config /etc/felis/felis.toml -public-host "${host_ip}" || true
+/usr/local/bin/k3s kubectl -n "$NAMESPACE" exec deploy/felis-api -- felis setup-link || true
 log "done."

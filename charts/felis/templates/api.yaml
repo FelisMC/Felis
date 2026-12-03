@@ -47,6 +47,10 @@ spec:
             - "--tls-key"
             - "/etc/felis/tls/tls.key"
           env:
+            - name: FELIS_HOST_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
             - name: FELIS_IMAGE
               value: {{ include "felis.image" . | quote }}
             - name: FELIS_API_BASE_URL

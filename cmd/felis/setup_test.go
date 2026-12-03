@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"felis.lolicon.best/internal/config"
 )
 
 func TestSetupConfigPathPrefersGeneratedHostConfig(t *testing.T) {
@@ -135,5 +137,20 @@ func TestRunHeadlessSetup(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "https://op.console.example.com/setup?token=") {
 		t.Fatalf("expected fresh setup URL with -new-link, got:\n%s", out.String())
+	}
+}
+
+func TestSetupPanelURLFallsBackToHostIPEnv(t *testing.T) {
+	t.Setenv("KUBERNETES_SERVICE_HOST", "10.43.0.1")
+	t.Setenv("FELIS_HOST_IP", "10.211.55.8")
+
+	cfg := &config.Config{}
+	got := setupPanelURL(cfg, "")
+	want := "https://10.211.55.8:30443"
+	if got != want {
+		t.Fatalf("setupPanelURL() = %q, want %q", got, want)
+	}
+	if override := setupPanelURL(cfg, "203.0.113.10"); override != "https://203.0.113.10:30443" {
+		t.Fatalf("explicit fallbackHost = %q, want https://203.0.113.10:30443", override)
 	}
 }

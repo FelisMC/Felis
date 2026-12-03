@@ -51,22 +51,25 @@ func cmdSetup(args []string, stdout, stderr io.Writer) int {
 		}
 	})
 
-	inClusterPod := configFlagSet && os.Getenv("KUBERNETES_SERVICE_HOST") != ""
+	inClusterPod := os.Getenv("KUBERNETES_SERVICE_HOST") != ""
 	if os.Geteuid() != 0 && !inClusterPod {
 		fmt.Fprintln(stderr, "felis setup: refused — the setup console must run as root (try: sudo felis setup)")
 		return 1
 	}
 
 	ctx := context.Background()
-	if !configFlagSet && !hostBootstrapReady(hostBootstrapDonePath, hostSetupConfigPath, hostBootstrapBinPath, hostBootstrapKubeconfigPath) {
-		fmt.Fprintln(stderr, "felis setup: host bootstrap is not complete — run deploy/bootstrap.sh first")
-		return 1
+	effectiveCfgPath := *cfgPath
+	if !inClusterPod {
+		if !configFlagSet && !hostBootstrapReady(hostBootstrapDonePath, hostSetupConfigPath, hostBootstrapBinPath, hostBootstrapKubeconfigPath) {
+			fmt.Fprintln(stderr, "felis setup: host bootstrap is not complete — run deploy/install.sh first")
+			return 1
+		}
+		if err := repairDefaultSetupConfig(configFlagSet); err != nil {
+			fmt.Fprintf(stderr, "felis setup: repair default config: %v\n", err)
+			return 1
+		}
+		effectiveCfgPath = setupConfigPath(*cfgPath, configFlagSet)
 	}
-	if err := repairDefaultSetupConfig(configFlagSet); err != nil {
-		fmt.Fprintf(stderr, "felis setup: repair default config: %v\n", err)
-		return 1
-	}
-	effectiveCfgPath := setupConfigPath(*cfgPath, configFlagSet)
 	setup, err := openConfiguredSetup(ctx, effectiveCfgPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "felis setup: %v\n", err)
@@ -94,6 +97,12 @@ func setupPanelURL(cfg *config.Config, fallbackHost string) string {
 	host := defaultAdminHostname(cfg.Server.RootDomain, cfg.Auth.AdminHostname)
 	if host == "" {
 		host = strings.TrimSpace(fallbackHost)
+	}
+	if host == "" {
+		host = strings.TrimSpace(os.Getenv("FELIS_HOST_IP"))
+	}
+	if host == "" && os.Getenv("KUBERNETES_SERVICE_HOST") == "" {
+		host = firstNonLoopbackIPv4()
 	}
 	if host == "" {
 		return ""
@@ -141,7 +150,10 @@ func directIPSetupURL(rawURL string) string {
 	if port == "" || net.ParseIP(host) != nil {
 		return ""
 	}
-	ip := firstNonLoopbackIPv4()
+	ip := strings.TrimSpace(os.Getenv("FELIS_HOST_IP"))
+	if ip == "" {
+		ip = firstNonLoopbackIPv4()
+	}
 	if ip == "" {
 		return ""
 	}
