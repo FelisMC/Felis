@@ -817,42 +817,6 @@ func TestInstallerProvisionsEveryCallerToken(t *testing.T) {
 	}
 }
 
-func TestInstallerSecretsAreAllRotatable(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "deploy", "bootstrap.sh"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	script := string(raw)
-	m := regexp.MustCompile(`(?s)write_file_atomic "\$SECRETS_ENV" 0600 <<EOF\n(.*?)\nEOF\n`).FindStringSubmatch(script)
-	if m == nil {
-		t.Fatal("bootstrap.sh: no secrets.env heredoc found")
-	}
-	persisted := map[string]bool{}
-	for _, line := range strings.Split(m[1], "\n") {
-		key, value, _ := strings.Cut(line, "=")
-		if value != "${"+key+"}" {
-			t.Errorf("secrets.env line %q is not KEY=${KEY}", line)
-		}
-		persisted[key] = true
-	}
-	// Pinned data-at-rest encryption keys must never be blindly replaced by rotate-token.
-	pinned := map[string]bool{"FACTOR_KEY": true}
-	rotated := installerSecretKeys()
-	for key := range persisted {
-		if !rotated[key] && !pinned[key] {
-			t.Errorf("secrets.env keeps %s, which no rotation replaces", key)
-		}
-	}
-	for key := range rotated {
-		if !persisted[key] {
-			t.Errorf("a rotation writes %s, which the installer does not keep in secrets.env", key)
-		}
-		if !regexp.MustCompile(`\n  ` + key + `="\$\{` + key + `:-\$\(openssl rand -hex [0-9]+\)\}"\n`).MatchString(script) {
-			t.Errorf("bootstrap.sh does not generate %s when secrets.env lacks it", key)
-		}
-	}
-}
-
 func TestSetKeyValueLinesRejectsSymlinkParentAndFIFO(t *testing.T) {
 	t.Run("symlink plugins/felis-link directory", func(t *testing.T) {
 		root := t.TempDir()

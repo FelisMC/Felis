@@ -11,6 +11,15 @@ import (
 	"time"
 )
 
+func readGameStackFile(t *testing.T, rel string) string {
+	t.Helper()
+	b, err := os.ReadFile(rel)
+	if err != nil {
+		t.Fatalf("read %s: %v", rel, err)
+	}
+	return string(b)
+}
+
 // Login rewrites its player cap every boot; lobby seeds it only when absent.
 
 func runEntrypoint(t *testing.T, name, runtimeVar string, files []string, props string, env ...string) string {

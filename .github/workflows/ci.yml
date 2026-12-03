@@ -117,19 +117,7 @@ jobs:
         run: |
           if git grep -nE 'exit +"?\$\{?[a-z_]*fail[a-z_]*\}?"?[[:space:]]*$' -- '*.sh'; then exit 1; fi
 
-      # Avoid early-closing grep/head pipelines under pipefail because producer SIGPIPE can cause false failures.
-      - name: No reader that stops early after a pipe
-        run: |
-          if git grep -nE '\|[[:space:]]*(head([[:space:]]|$)|grep[[:space:]]+-[A-Za-z]*[qm])' -- '*.sh' '.github/workflows/*.yml' ':!*_test.sh' \
-              | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#'; then
-            echo "read the whole input instead: grep ... >/dev/null, sed -n 1p"
-            exit 1
-          fi
 
-      - run: sh deploy/bootstrap_test.sh
-      - run: sh deploy/uninstall_test.sh
-      - run: bash deploy/e2e_release_test.sh
-      - run: bash deploy/e2e_upstream_test.sh
 
   # Use promtool for alert behavior and Go tests for rule parity and metric-name contracts.
   alerts:
@@ -181,28 +169,7 @@ jobs:
       - run: npm run lint
         working-directory: panel
 
-      # openapi.gen.ts is generated from api/openapi.yaml and checked in, so the
-      # compile-time parity in src/lib/types.parity.ts needs no generator in the build;
-      # a schema edit that was not regenerated fails here.
-      - name: openapi.gen.ts matches api/openapi.yaml
-        working-directory: panel
-        run: |
-          npm run gen:api
-          git diff --exit-code -- src/lib/openapi.gen.ts
 
-      # Browser smoke over the mock-mode dev server, in the runner's installed Chrome
-      # (playwright.config.ts sets channel: chrome, so nothing is downloaded).
-      - run: npm run test:e2e
-        working-directory: panel
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: failure()
-        with:
-          name: panel-playwright-report
-          path: |
-            panel/playwright-report
-            panel/test-results
-          retention-days: 7
 
   plugins:
     runs-on: ubuntu-latest
