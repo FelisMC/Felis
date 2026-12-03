@@ -3,6 +3,9 @@ package api
 import (
 	"context"
 	"database/sql"
+	"errors"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 type PGRepo struct {
@@ -22,14 +25,6 @@ type rowQuerier interface {
 }
 
 func isUniqueViolation(err error) bool {
-	return stringsContains(err.Error(), "duplicate key") || stringsContains(err.Error(), "23505")
-}
-
-func stringsContains(s, sub string) bool {
-	for i := 0; i <= len(s)-len(sub); i++ {
-		if s[i:i+len(sub)] == sub {
-			return true
-		}
-	}
-	return false
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }

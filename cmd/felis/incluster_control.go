@@ -256,7 +256,9 @@ func (c *inClusterNodeControl) configureConnection(ctx context.Context, req node
 		fmt.Fprintln(out, "Cloudflare Tunnel deployed in cluster; felis-api switched to ClusterIP")
 	case "reverse-proxy":
 		stage("update_config")
-		_ = c.removeCloudflared(ctx)
+		if err := c.removeCloudflared(ctx); err != nil {
+			return fmt.Errorf("remove cloudflared deployment: %w", err)
+		}
 		cfg.Auth.AccessJWTAud = ""
 		if cfg.Auth.ClientIPHeader == "" || cfg.Auth.ClientIPHeader == "CF-Connecting-IP" {
 			cfg.Auth.ClientIPHeader = "X-Forwarded-For"
@@ -267,7 +269,9 @@ func (c *inClusterNodeControl) configureConnection(ctx context.Context, req node
 		fmt.Fprintln(out, "Reverse-proxy mode applied in cluster")
 	default:
 		stage("update_config")
-		_ = c.removeCloudflared(ctx)
+		if err := c.removeCloudflared(ctx); err != nil {
+			return fmt.Errorf("remove cloudflared deployment: %w", err)
+		}
 		cfg.Auth.AccessJWTAud = ""
 		cfg.Auth.ClientIPHeader = ""
 		if err := c.setAPIServiceType(ctx, corev1.ServiceTypeNodePort); err != nil {
@@ -294,10 +298,7 @@ func (c *inClusterNodeControl) removeCloudflared(ctx context.Context) error {
 func (c *inClusterNodeControl) setAPIServiceType(ctx context.Context, svcType corev1.ServiceType) error {
 	var svc corev1.Service
 	if err := c.cl.Get(ctx, client.ObjectKey{Namespace: c.controlNS, Name: platform.SAAPI}, &svc); err != nil {
-		if apierrors.IsNotFound(err) {
-			return nil
-		}
-		return err
+		return fmt.Errorf("get service %s/%s: %w", c.controlNS, platform.SAAPI, err)
 	}
 	svc.Spec.Type = svcType
 	if svcType == corev1.ServiceTypeClusterIP {
@@ -344,6 +345,9 @@ func (c *inClusterNodeControl) configureStorage(ctx context.Context, req nodecon
 			return fmt.Errorf("apply uploads S3 secret: %w", err)
 		}
 		bucket := strings.TrimSpace(req.Params["bucket"])
+		if bucket == "" {
+			return errors.New("S3 bucket is required")
+		}
 		cfg.Registry.UserUploadsContext = "s3://" + bucket
 		cfg.Registry.S3 = config.RegistryS3Config{
 			Endpoint:     strings.TrimSpace(req.Params["endpoint"]),
@@ -494,9 +498,11 @@ func (c *inClusterNodeControl) Host(ctx context.Context) (json.RawMessage, error
 	return json.RawMessage(raw), err
 }
 
-func (c *inClusterNodeControl) Quiet(_ context.Context, _ time.Time) error { return nil }
+func (c *inClusterNodeControl) Quiet(_ context.Context, _ time.Time) error {
+	return errors.New("alert quiet window is not supported in containerized mode")
+}
 func (c *inClusterNodeControl) Ignore(_ context.Context, _ string, _ bool) error {
-	return nil
+	return errors.New("alert ignore rules are not supported in containerized mode")
 }
 func (c *inClusterNodeControl) Artifact(_ context.Context, _ string) (io.ReadCloser, int64, string, error) {
 	return nil, 0, "", nodecontrol.ErrNotFound
