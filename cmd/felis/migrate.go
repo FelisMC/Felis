@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"felis.lolicon.best/internal/config"
@@ -20,6 +21,7 @@ func cmdMigrate(args []string, stdout, stderr io.Writer) int {
 	cfgPath := fs.String("config", "/etc/felis/felis.toml", "path to felis.toml")
 	backupDir := fs.String("backup-dir", dbbackup.DefaultDir, "where the pre-migration snapshot goes")
 	noBackup := fs.Bool("no-backup", false, "apply pending migrations without snapshotting the database first")
+	waitTimeout := fs.Duration("wait", 90*time.Second, "max time to wait for PostgreSQL to accept connections during startup")
 	// The "up" verb precedes any flags: Go's flag.Parse stops at the first non-flag token, so the verb is pulled off the front before the rest is parsed.
 	if len(args) == 0 || args[0] != "up" {
 		fmt.Fprintln(stderr, "usage: felis migrate up [-config path]")
@@ -36,7 +38,7 @@ func cmdMigrate(args []string, stdout, stderr io.Writer) int {
 	}
 
 	ctx := context.Background()
-	drv, err := store.Open(ctx, cfg.Database.URL)
+	drv, err := openDatabaseWithWait(ctx, cfg.Database.URL, *waitTimeout, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "felis migrate: open database: %v\n", err)
 		return 1
@@ -163,4 +165,54 @@ func checkSchema(ctx context.Context, drv *store.PostgresDriver, allowPending bo
 		return nil, err
 	}
 	return drv, nil
+}
+
+func isTransientDBStartupError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	for _, needle := range []string{
+		"connection refused",
+		"no such host",
+		"the database system is starting up",
+		"connection reset by peer",
+		"i/o timeout",
+		"eof",
+	} {
+		if strings.Contains(msg, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+func openDatabaseWithWait(ctx context.Context, dbURL string, maxWait time.Duration, log io.Writer) (*store.PostgresDriver, error) {
+	return openDatabaseWithWaitUsing(ctx, maxWait, 2*time.Second, log, func(ctx context.Context) (*store.PostgresDriver, error) {
+		return store.Open(ctx, dbURL)
+	})
+}
+
+func openDatabaseWithWaitUsing[T any](ctx context.Context, maxWait, interval time.Duration, log io.Writer, opener func(context.Context) (T, error)) (T, error) {
+	var zero T
+	deadline := time.Now().Add(maxWait)
+	announced := false
+	for {
+		drv, err := opener(ctx)
+		if err == nil {
+			return drv, nil
+		}
+		if maxWait <= 0 || !isTransientDBStartupError(err) || time.Now().After(deadline) {
+			return zero, err
+		}
+		if !announced && log != nil {
+			fmt.Fprintln(log, "felis migrate: waiting for database to become ready...")
+			announced = true
+		}
+		select {
+		case <-ctx.Done():
+			return zero, ctx.Err()
+		case <-time.After(interval):
+		}
+	}
 }
