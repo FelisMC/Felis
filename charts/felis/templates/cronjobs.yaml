@@ -1,0 +1,240 @@
+{{- if .Values.backups.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: felis-backups
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- if .Values.storageClassName }}
+  storageClassName: {{ .Values.storageClassName | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.backups.storageSize }}
+---
+{{- end }}
+{{- if .Values.cronjobs.dbBackup.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: felis-db-backup
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+    app.kubernetes.io/component: db-backup
+spec:
+  schedule: {{ .Values.cronjobs.dbBackup.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        spec:
+          serviceAccountName: felis-api
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: db-backup
+              image: {{ include "felis.image" . }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command: ["/usr/local/bin/felis"]
+              args: ["db", "backup", "-config", "/etc/felis/felis.toml", "-state-dir", "", "-no-servers", "-dir", "/var/backups/felis"]
+              securityContext:
+                privileged: false
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: config
+                  mountPath: /etc/felis
+                  readOnly: true
+                - name: backups
+                  mountPath: /var/backups/felis
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: config
+              secret:
+                secretName: felis-config
+            - name: backups
+              {{- if .Values.backups.enabled }}
+              persistentVolumeClaim:
+                claimName: felis-backups
+              {{- else }}
+              emptyDir: {}
+              {{- end }}
+            - name: tmp
+              emptyDir: {}
+---
+{{- end }}
+{{- if .Values.cronjobs.watchdog.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: felis-watchdog
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+    app.kubernetes.io/component: watchdog
+spec:
+  schedule: {{ .Values.cronjobs.watchdog.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        spec:
+          serviceAccountName: felis-api
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: watchdog
+              image: {{ include "felis.image" . }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command: ["/usr/local/bin/felis"]
+              args: ["watchdog", "-config", "/etc/felis/felis.toml"]
+              env:
+                - name: FELIS_SMTP_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: felis-smtp
+                      key: password
+                      optional: true
+              securityContext:
+                privileged: false
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: config
+                  mountPath: /etc/felis
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: config
+              secret:
+                secretName: felis-config
+            - name: tmp
+              emptyDir: {}
+---
+{{- end }}
+{{- if .Values.cronjobs.updateCheck.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: felis-update-check
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+    app.kubernetes.io/component: update-check
+spec:
+  schedule: {{ .Values.cronjobs.updateCheck.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        spec:
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: update-check
+              image: {{ include "felis.image" . }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command: ["/usr/local/bin/felis"]
+              args: ["update", "--check"]
+              securityContext:
+                privileged: false
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir: {}
+---
+{{- end }}
+{{- if .Values.cronjobs.reaper.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: felis-reaper
+  namespace: {{ .Values.namespaces.minecraft }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+    app.kubernetes.io/component: reaper
+spec:
+  schedule: {{ .Values.cronjobs.reaper.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        spec:
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: reaper
+              image: {{ include "felis.image" . }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command: ["/usr/local/bin/felis", "reaper"]
+              args: ["--config", "/etc/felis/felis.toml", "--retention-only"]
+              securityContext:
+                privileged: false
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: config
+                  mountPath: /etc/felis
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: config
+              secret:
+                secretName: felis-config
+            - name: tmp
+              emptyDir: {}
+{{- end }}

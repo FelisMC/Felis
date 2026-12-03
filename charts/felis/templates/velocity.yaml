@@ -1,0 +1,71 @@
+{{- if .Values.velocity.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: felis-velocity
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+    app.kubernetes.io/component: velocity
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: felis
+      app.kubernetes.io/component: velocity
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: felis
+        app.kubernetes.io/component: velocity
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: velocity
+          image: {{ .Values.velocity.image }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: FELIS_API_BASE_URL
+              value: {{ printf "http://felis-api-internal.%s.svc.cluster.local:8081" .Release.Namespace | quote }}
+            - name: FELIS_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: felis-service-token
+                  key: token
+            - name: FELIS_FORWARDING_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: felis-forwarding-secret
+                  key: secret
+            - name: VELOCITY_XMX
+              value: {{ .Values.velocity.xmx | quote }}
+          ports:
+            - name: minecraft
+              containerPort: {{ .Values.velocity.gamePort }}
+              hostPort: {{ .Values.velocity.gamePort }}
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "2"
+              memory: 1536Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: felis-velocity
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+    app.kubernetes.io/component: velocity
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: felis
+    app.kubernetes.io/component: velocity
+  ports:
+    - name: minecraft
+      port: {{ .Values.velocity.gamePort }}
+      targetPort: minecraft
+{{- end }}

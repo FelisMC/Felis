@@ -1,0 +1,65 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: felis-operator
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+    app.kubernetes.io/component: operator
+    app.kubernetes.io/part-of: felis-control-plane
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: felis
+      app.kubernetes.io/component: operator
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: felis
+        app.kubernetes.io/component: operator
+        app.kubernetes.io/part-of: felis-control-plane
+    spec:
+      serviceAccountName: felis-operator
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: operator
+          image: {{ include "felis.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/usr/local/bin/felis", "operator"]
+          args: ["--config", "/etc/felis/felis.toml"]
+          env:
+            - name: FELIS_IMAGE
+              value: {{ include "felis.image" . | quote }}
+            - name: FELIS_API_BASE_URL
+              value: {{ printf "http://felis-api-internal.%s.svc.cluster.local:8081" .Release.Namespace | quote }}
+          securityContext:
+            privileged: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/felis
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+      volumes:
+        - name: config
+          secret:
+            secretName: felis-config
+        - name: tmp
+          emptyDir: {}

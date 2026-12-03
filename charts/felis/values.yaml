@@ -1,0 +1,62 @@
+# Default values for Felis (100% containerized Kubernetes deployment).
+image:
+  repository: ghcr.io/felismc/felis
+  tag: dev
+  pullPolicy: IfNotPresent
+
+# Root domain for console.<domain> and op.console.<domain>; leave empty for IP-only access.
+domain: ""
+
+# StorageClass for PVCs; leave empty to use the cluster default (e.g. k3s local-path).
+storageClassName: ""
+
+namespaces:
+  create: true
+  minecraft: minecraft
+  build: felis-build
+
+access:
+  # local | reverse-proxy | cloudflare
+  mode: local
+  panelHostname: ""
+  adminHostname: ""
+  panelNodePort: 30443
+  clientIPHeader: ""
+  trustedProxies: []
+  # Required only when mode is "cloudflare".
+  cloudflareTunnelToken: ""
+
+cloudflared:
+  image: cloudflare/cloudflared:2026.9.1
+
+postgres:
+  image: docker.io/library/postgres:18.6-trixie@sha256:5a5a84b19854a9ffaa54082c166ff4ec27473a361e496e5ea167f298f2da9722
+  storageSize: 10Gi
+
+registry:
+  image: docker.io/library/registry:2.8.3@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+  storageSize: 20Gi
+
+backups:
+  enabled: true
+  storageSize: 20Gi
+
+velocity:
+  enabled: true
+  image: ghcr.io/felismc/felis-velocity:dev
+  gamePort: 25565
+  xmx: 512M
+
+cronjobs:
+  dbBackup:
+    enabled: true
+    schedule: "0 3 * * *"
+  watchdog:
+    enabled: true
+    schedule: "*/5 * * * *"
+  updateCheck:
+    enabled: true
+    schedule: "15 4 * * *"
+  reaper:
+    enabled: true
+    schedule: "*/15 * * * *"

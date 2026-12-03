@@ -1,0 +1,45 @@
+{{- $dbPass := include "felis.secretValue" (list .Release.Namespace "felis-db-password" "password" 32) -}}
+{{- $panelHost := include "felis.panelHost" . -}}
+{{- $adminHost := include "felis.adminHost" . -}}
+{{- $clientIPHeader := include "felis.clientIPHeader" . -}}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: felis-config
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+type: Opaque
+stringData:
+  felis.toml: |
+    [server]
+    listen = ":8080"
+    root_domain = {{ .Values.domain | quote }}
+
+    [database]
+    url = {{ printf "postgres://felis:%s@felis-postgres.%s.svc.cluster.local:5432/felis?sslmode=disable" $dbPass .Release.Namespace | quote }}
+
+    [k8s]
+    namespace = {{ .Values.namespaces.minecraft | quote }}
+
+    [registry]
+    url = {{ printf "registry.%s.svc:5000" .Release.Namespace | quote }}
+    build_namespace = {{ .Values.namespaces.build | quote }}
+
+    [velocity]
+    game_port = {{ .Values.velocity.gamePort }}
+
+    [auth]
+    panel_hostname = {{ $panelHost | quote }}
+    admin_hostname = {{ $adminHost | quote }}
+    {{- if eq .Values.access.mode "cloudflare" }}
+    access_jwt_aud = "cloudflare-tunnel"
+    {{- end }}
+    {{- if $clientIPHeader }}
+    client_ip_header = {{ $clientIPHeader | quote }}
+    {{- end }}
+    {{- if .Values.access.trustedProxies }}
+    trusted_proxies = [{{- range $i, $cidr := .Values.access.trustedProxies }}{{ if $i }}, {{ end }}{{ $cidr | quote }}{{- end }}]
+    {{- else if eq .Values.access.mode "cloudflare" }}
+    trusted_proxies = ["10.42.0.0/16", "127.0.0.1/32", "::1/128"]
+    {{- end }}

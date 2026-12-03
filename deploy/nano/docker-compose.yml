@@ -1,0 +1,46 @@
+# Felis-nano: lightweight login-control & multi-Yggdrasil hasJoined multiplexer (no k3s required).
+# Usage:
+#   export FELIS_DB_PASSWORD=... FELIS_SERVICE_TOKEN=... FELIS_FACTOR_KEY=...
+#   docker compose up -d
+services:
+  postgres:
+    image: postgres:18.6-trixie
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: felis
+      POSTGRES_DB: felis
+      POSTGRES_PASSWORD: ${FELIS_DB_PASSWORD:?set FELIS_DB_PASSWORD}
+    volumes:
+      - felis-nano-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U felis -d felis"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  felis-nano:
+    image: ghcr.io/felismc/felis:${FELIS_TAG:-dev}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command:
+      - "nano"
+      - "--config"
+      - "/etc/felis/felis.toml"
+      - "--listen"
+      - "0.0.0.0:8081"
+      - "--panel-port"
+      - "8443"
+    environment:
+      FELIS_SERVICE_TOKEN: ${FELIS_SERVICE_TOKEN:?set FELIS_SERVICE_TOKEN}
+      FELIS_FACTOR_KEY: ${FELIS_FACTOR_KEY:?set FELIS_FACTOR_KEY (at least 32 chars)}
+    ports:
+      - "127.0.0.1:8081:8081"
+      - "8443:8443"
+    volumes:
+      - ./felis.toml:/etc/felis/felis.toml:ro
+      - ./certs:/etc/felis/certs:ro
+
+volumes:
+  felis-nano-pg:

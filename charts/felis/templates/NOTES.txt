@@ -1,0 +1,20 @@
+Felis control plane has been deployed in namespace {{ .Release.Namespace }}.
+
+1. Generate your one-time Web /setup link (after pods are Ready):
+   kubectl -n {{ .Release.Namespace }} exec deploy/felis-api -- felis setup-link -config /etc/felis/felis.toml
+
+2. Check rollout status:
+   kubectl -n {{ .Release.Namespace }} get pods,svc,cronjobs
+{{- if eq .Values.access.mode "cloudflare" }}
+
+3. Cloudflare Tunnel mode is active (origin NodePort is closed).
+   Recommended: add a Cloudflare Zero Trust Access policy in front of your admin hostname.
+{{- else }}
+
+3. Panel HTTPS NodePort: {{ .Values.access.panelNodePort }} (ExternalTrafficPolicy: Local)
+{{- end }}
+
+4. To add a worker node (pure k3s, no Felis host script required):
+   Run on the worker host:
+     curl -sfL https://get.k3s.io | K3S_URL=https://<CONTROLLER_IP>:6443 K3S_TOKEN=<K3S_NODE_TOKEN> sh -s - agent --node-taint felis.lolicon.best/unapproved=true:NoSchedule
+   Then approve the node in the Felis Web panel (Nodes -> Approve).
