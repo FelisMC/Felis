@@ -130,7 +130,7 @@ func WatchdogCronJob(p Params) *batchv1.CronJob {
 			},
 		},
 	}
-	args := []string{"watchdog", "-config", configFilePath}
+	args := []string{"watchdog", "-config", configFilePath, "-state", "/tmp/watchdog-state.json", "-backup-dir", ""}
 	return maintenanceCronBase(p, WatchdogCronJobName, "watchdog", defaultWatchdogSchedule, args, SAAPI, true, env, nil, nil)
 }
 

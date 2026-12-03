@@ -30,6 +30,7 @@ func cmdSetup(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	cfgPath := fs.String("config", defaultSetupConfigPath, "path to felis.toml")
 	newLink := fs.Bool("new-link", false, "mint a fresh one-time Web setup URL even if an Owner already exists")
+	publicHost := fs.String("public-host", "", "fallback IP or hostname for the printed setup link when root_domain is unset")
 	dev := fs.Bool("dev", false, "rejected: the install channel is chosen by the bootstrap installer, not by setup")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -50,7 +51,8 @@ func cmdSetup(args []string, stdout, stderr io.Writer) int {
 		}
 	})
 
-	if os.Geteuid() != 0 {
+	inClusterPod := configFlagSet && os.Getenv("KUBERNETES_SERVICE_HOST") != ""
+	if os.Geteuid() != 0 && !inClusterPod {
 		fmt.Fprintln(stderr, "felis setup: refused — the setup console must run as root (try: sudo felis setup)")
 		return 1
 	}
@@ -80,7 +82,7 @@ func cmdSetup(args []string, stdout, stderr io.Writer) int {
 	}
 
 	stdout.Write(games.Bytes())
-	panelURL := setupPanelURL(setup.cfg)
+	panelURL := setupPanelURL(setup.cfg, *publicHost)
 	if err := runHeadlessSetup(ctx, setup.repo, panelURL, accountableOSUser(), setup.adminExists, *newLink, stdout); err != nil {
 		fmt.Fprintf(stderr, "felis setup: %v\n", err)
 		return 1
@@ -88,8 +90,11 @@ func cmdSetup(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func setupPanelURL(cfg *config.Config) string {
+func setupPanelURL(cfg *config.Config, fallbackHost string) string {
 	host := defaultAdminHostname(cfg.Server.RootDomain, cfg.Auth.AdminHostname)
+	if host == "" {
+		host = strings.TrimSpace(fallbackHost)
+	}
 	if host == "" {
 		return ""
 	}

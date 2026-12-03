@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -48,8 +50,9 @@ func cmdNode(args []string, stdout, stderr io.Writer) int {
 	remote := fs.String("ssh-target", "", "SSH target of the trusted worker (normal SSH host verification applies)")
 	out := fs.String("out", "", "token output file; never printed to stdout")
 	ttl := fs.Duration("ttl", 10*time.Minute, "bootstrap token lifetime (maximum 1h)")
-	server := fs.String("server", "", "A's https://address:6443 endpoint for join")
-	tokenFile := fs.String("token-file", "", "CA-pinned bootstrap token file for join")
+	server := fs.String("server", "", "controller endpoint (IP or https://address:6443) for join")
+	token := fs.String("token", "", "cluster join token (or use --token-file / interactive prompt)")
+	tokenFile := fs.String("token-file", "", "token file for join")
 	registry := fs.String("registry-ip", "", "registry ClusterIP for join")
 	peers := fs.String("peers", "", "comma-separated exact peer CIDRs for host firewall")
 	external := fs.String("external-ip", "", "this worker's fixed external IP")
@@ -68,10 +71,13 @@ func cmdNode(args []string, stdout, stderr io.Writer) int {
 	case "join-code":
 		return runNodeJoinCode(ctx, *kubeconfig, *controlNS, *name, *server, *registry, *peers, *ttl, stdout, stderr)
 	case "join":
-		return runNodeBootstrap(ctx, "worker", []string{
-			"FELIS_NODE_NAME=" + *name, "FELIS_SERVER_URL=" + *server, "FELIS_BOOTSTRAP_TOKEN_FILE=" + *tokenFile,
-			"FELIS_REGISTRY_CLUSTER_IP=" + *registry, "FELIS_PEER_CIDRS=" + *peers, "FELIS_NODE_EXTERNAL_IP=" + *external,
-		}, stdout, stderr)
+		if *registry != "" || *peers != "" {
+			return runNodeBootstrap(ctx, "worker", []string{
+				"FELIS_NODE_NAME=" + *name, "FELIS_SERVER_URL=" + *server, "FELIS_BOOTSTRAP_TOKEN_FILE=" + *tokenFile,
+				"FELIS_REGISTRY_CLUSTER_IP=" + *registry, "FELIS_PEER_CIDRS=" + *peers, "FELIS_NODE_EXTERNAL_IP=" + *external,
+			}, stdout, stderr)
+		}
+		return runNativeWorkerJoin(ctx, *name, *server, *token, *tokenFile, stdout, stderr)
 	case "join-controller":
 		return runNodeBootstrap(ctx, "controller-join", []string{
 			"FELIS_NODE_NAME=" + *name, "FELIS_SERVER_URL=" + *server, "FELIS_SERVER_TOKEN_FILE=" + *serverToken,
@@ -373,5 +379,88 @@ func runNodeJoinCode(ctx context.Context, kubeconfig, controlNS, name, serverOve
 	}
 	fmt.Fprintln(stdout, code)
 	fmt.Fprintf(stderr, "\nOn the worker host, run:\n  sudo FELIS_INSTALL_MODE=worker bash deploy/bootstrap.sh\nThen paste the join code above when prompted (valid for %s).\nAfter the worker joins, approve it from this controller or in the panel.\n", ttl)
+	return 0
+}
+
+func normalizeControllerURL(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", fmt.Errorf("controller address is required")
+	}
+	if !strings.Contains(s, "://") {
+		if strings.Contains(s, ":") && !strings.HasPrefix(s, "[") {
+			s = "https://" + s
+		} else {
+			s = "https://" + net.JoinHostPort(strings.Trim(s, "[]"), "6443")
+		}
+	}
+	if !strings.HasPrefix(s, "https://") {
+		return "", fmt.Errorf("controller address must use https:// (got %q)", s)
+	}
+	return s, nil
+}
+
+func writeWorkerAgentConfig(configDir, tokenPath, nodeName, serverURL, token string) error {
+	if err := os.MkdirAll(configDir, 0o750); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(tokenPath), 0o750); err != nil {
+		return err
+	}
+	if err := os.WriteFile(tokenPath, []byte(strings.TrimSpace(token)+"\n"), 0o600); err != nil {
+		return err
+	}
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "server: %q\n", serverURL)
+	if nodeName != "" {
+		fmt.Fprintf(&sb, "node-name: %q\n", nodeName)
+	}
+	fmt.Fprintf(&sb, "token-file: %q\n", tokenPath)
+	sb.WriteString("node-taint:\n  - \"felis.lolicon.best/unapproved=true:NoSchedule\"\n")
+	return os.WriteFile(filepath.Join(configDir, "10-felis-worker.yaml"), []byte(sb.String()), 0o600)
+}
+
+func runNativeWorkerJoin(ctx context.Context, name, server, token, tokenFile string, stdout, stderr io.Writer) int {
+	reader := bufio.NewReader(os.Stdin)
+	if strings.TrimSpace(server) == "" {
+		fmt.Fprint(stderr, "Controller address (IP or https://host:6443): ")
+		line, _ := reader.ReadString('\n')
+		server = strings.TrimSpace(line)
+	}
+	serverURL, err := normalizeControllerURL(server)
+	if err != nil {
+		fmt.Fprintln(stderr, "node join:", err)
+		return 2
+	}
+	tok := strings.TrimSpace(token)
+	if tok == "" && strings.TrimSpace(tokenFile) != "" {
+		raw, err := os.ReadFile(tokenFile)
+		if err != nil {
+			fmt.Fprintln(stderr, "node join: read token-file:", err)
+			return 1
+		}
+		tok = strings.TrimSpace(string(raw))
+	}
+	if tok == "" {
+		fmt.Fprint(stderr, "Controller join token: ")
+		line, _ := reader.ReadString('\n')
+		tok = strings.TrimSpace(line)
+	}
+	if tok == "" {
+		fmt.Fprintln(stderr, "node join: token is required (pass --token, --token-file, or enter interactively)")
+		return 2
+	}
+	if err := writeWorkerAgentConfig("/etc/rancher/k3s/config.yaml.d", "/etc/rancher/k3s/felis-worker-token", strings.TrimSpace(name), serverURL, tok); err != nil {
+		fmt.Fprintln(stderr, "node join: write k3s-agent config:", err)
+		return 1
+	}
+	cmd := exec.CommandContext(ctx, "systemctl", "enable", "--now", "k3s-agent")
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	if err := cmd.Run(); err != nil {
+		fmt.Fprintln(stderr, "node join: start k3s-agent:", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "Worker bound to %s and k3s-agent started. Approve this node in the Felis Web panel (Nodes -> Approve).\n", serverURL)
 	return 0
 }

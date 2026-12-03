@@ -32,7 +32,7 @@ spec:
           image: {{ include "felis.image" . }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command: ["/usr/local/bin/felis", "operator"]
-          args: ["--config", "/etc/felis/felis.toml"]
+          args: ["-namespace", {{ .Values.namespaces.minecraft | quote }}]
           env:
             - name: FELIS_IMAGE
               value: {{ include "felis.image" . | quote }}

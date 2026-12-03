@@ -111,7 +111,7 @@ spec:
               image: {{ include "felis.image" . }}
               imagePullPolicy: {{ .Values.image.pullPolicy }}
               command: ["/usr/local/bin/felis"]
-              args: ["watchdog", "-config", "/etc/felis/felis.toml"]
+              args: ["watchdog", "-config", "/etc/felis/felis.toml", "-state", "/tmp/watchdog-state.json", "-backup-dir", ""]
               env:
                 - name: FELIS_SMTP_PASSWORD
                   valueFrom:
