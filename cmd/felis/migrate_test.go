@@ -48,16 +48,22 @@ func TestOpenPodStoreRetriesARefusedDial(t *testing.T) {
 }
 
 func TestOpenDatabaseWithWaitRetriesTransientStartupErrors(t *testing.T) {
+	origOpen, origDelay := migrateOpenStore, migrateRetryDelay
+	t.Cleanup(func() {
+		migrateOpenStore, migrateRetryDelay = origOpen, origDelay
+	})
+	migrateRetryDelay = 5 * time.Millisecond
+
 	var attempts int
 	var logBuf strings.Builder
-	_, err := openDatabaseWithWaitUsing(context.Background(), time.Second, 5*time.Millisecond, &logBuf, func(context.Context) (store.Driver, error) {
+	migrateOpenStore = func(context.Context, string) (*store.PostgresDriver, error) {
 		attempts++
 		if attempts < 3 {
 			return nil, errors.New("dial tcp 10.43.0.10:5432: connect: connection refused")
 		}
 		return nil, nil
-	})
-	if err != nil {
+	}
+	if _, err := openDatabaseWithWait(context.Background(), "postgres://unused", time.Second, &logBuf); err != nil {
 		t.Fatalf("unexpected error after retries: %v", err)
 	}
 	if attempts != 3 {
@@ -69,11 +75,11 @@ func TestOpenDatabaseWithWaitRetriesTransientStartupErrors(t *testing.T) {
 
 	// Auth errors must fail immediately without waiting.
 	attempts = 0
-	_, err = openDatabaseWithWaitUsing(context.Background(), time.Second, 5*time.Millisecond, &logBuf, func(context.Context) (store.Driver, error) {
+	migrateOpenStore = func(context.Context, string) (*store.PostgresDriver, error) {
 		attempts++
 		return nil, errors.New("FATAL: password authentication failed for user felis")
-	})
-	if err == nil || attempts != 1 {
+	}
+	if _, err := openDatabaseWithWait(context.Background(), "postgres://unused", time.Second, &logBuf); err == nil || attempts != 1 {
 		t.Fatalf("permanent error should fail on attempt 1, got attempts=%d err=%v", attempts, err)
 	}
 }

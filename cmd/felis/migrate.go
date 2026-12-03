@@ -187,23 +187,21 @@ func isTransientDBStartupError(err error) bool {
 	return false
 }
 
-func openDatabaseWithWait(ctx context.Context, dbURL string, maxWait time.Duration, log io.Writer) (*store.PostgresDriver, error) {
-	return openDatabaseWithWaitUsing(ctx, maxWait, 2*time.Second, log, func(ctx context.Context) (*store.PostgresDriver, error) {
-		return store.Open(ctx, dbURL)
-	})
-}
+var (
+	migrateOpenStore  = store.Open
+	migrateRetryDelay = 2 * time.Second
+)
 
-func openDatabaseWithWaitUsing[T any](ctx context.Context, maxWait, interval time.Duration, log io.Writer, opener func(context.Context) (T, error)) (T, error) {
-	var zero T
+func openDatabaseWithWait(ctx context.Context, dbURL string, maxWait time.Duration, log io.Writer) (*store.PostgresDriver, error) {
 	deadline := time.Now().Add(maxWait)
 	announced := false
 	for {
-		drv, err := opener(ctx)
+		drv, err := migrateOpenStore(ctx, dbURL)
 		if err == nil {
 			return drv, nil
 		}
 		if maxWait <= 0 || !isTransientDBStartupError(err) || time.Now().After(deadline) {
-			return zero, err
+			return nil, err
 		}
 		if !announced && log != nil {
 			fmt.Fprintln(log, "felis migrate: waiting for database to become ready...")
@@ -211,8 +209,8 @@ func openDatabaseWithWaitUsing[T any](ctx context.Context, maxWait, interval tim
 		}
 		select {
 		case <-ctx.Done():
-			return zero, ctx.Err()
-		case <-time.After(interval):
+			return nil, ctx.Err()
+		case <-time.After(migrateRetryDelay):
 		}
 	}
 }

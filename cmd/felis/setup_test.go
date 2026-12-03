@@ -142,12 +142,12 @@ func TestRunHeadlessSetup(t *testing.T) {
 
 func TestSetupPanelURLFallsBackToHostIPEnv(t *testing.T) {
 	t.Setenv("KUBERNETES_SERVICE_HOST", "10.43.0.1")
-	t.Setenv("FELIS_HOST_IP", "10.211.55.8")
+	t.Setenv("FELIS_HOST_IP", "198.51.100.10")
 
 	cfg := &config.Config{}
 	cfg.Server.RootDomain = "felis.local"
 	got := setupPanelURL(cfg, "")
-	want := "https://10.211.55.8:30443"
+	want := "https://198.51.100.10:30443"
 	if got != want {
 		t.Fatalf("setupPanelURL() = %q, want %q", got, want)
 	}
