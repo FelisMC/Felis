@@ -10,19 +10,24 @@ trap 'rm -rf "$work"' EXIT
 
 # adventure-api 4.26.1 is what velocity-api 3.5.1 resolves through its adventure-bom.
 # Pinned with digests because these exact bytes go on the compile/run classpath.
-fetch() { # url sha256 -> path
-  local url="$1" want="$2" file
-  file="$work/$(basename "$url")"
-  curl -fsSL --retry 5 --retry-delay 2 -o "$file" "$url"
+fetch() { # relpath sha256 -> path
+  local rel="$1" want="$2" file base
+  file="$work/$(basename "$rel")"
+  for base in \
+    https://repo1.maven.org/maven2/net/kyori \
+    https://maven-central.storage-download.googleapis.com/maven2/net/kyori; do
+    if curl -fsSL --retry 3 --retry-delay 2 -o "$file" "$base/$rel"; then
+      break
+    fi
+  done
   printf '%s  %s\n' "$want" "$file" | sha256sum -c - >&2
   printf '%s\n' "$file"
 }
-central=https://repo1.maven.org/maven2/net/kyori
-adventure_api="$(fetch "$central/adventure-api/4.26.1/adventure-api-4.26.1.jar" \
+adventure_api="$(fetch "adventure-api/4.26.1/adventure-api-4.26.1.jar" \
   551e536b9ea868f30e72c7900a309b35124ee7d4889fa3b3aed0910299751a26)"
-adventure_key="$(fetch "$central/adventure-key/4.26.1/adventure-key-4.26.1.jar" \
+adventure_key="$(fetch "adventure-key/4.26.1/adventure-key-4.26.1.jar" \
   eec172d63db77b40eb7abeeb25f65eedea89bd30264d057b68b12fecb731be5e)"
-examination_api="$(fetch "$central/examination-api/1.3.0/examination-api-1.3.0.jar" \
+examination_api="$(fetch "examination-api/1.3.0/examination-api-1.3.0.jar" \
   c9237ffecb05428f6eff86216246ac70ce0b47b04c08ea7ca35020fde57f8492)"
 
 echo "==> ControlRoundTripTest (felis:control codec, shared)"

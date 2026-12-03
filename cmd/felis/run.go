@@ -42,6 +42,7 @@ Commands:
   manifests         Render the control-plane RBAC + NetworkPolicy install bundle as YAML
   apply             Create a MinecraftServer CRD (direct K8s write; use -f server.json)
   setup             Print or regenerate the one-time Web setup link (requires root/sudo)
+  setup-link        Alias of setup: print or regenerate the one-time Web setup link (requires root/sudo)
   converge          Fill in fields a newer desired spec added to already-installed system servers
   rotate-token      Replace a generated credential and restart what reads it (velocity|limbo|build|ops|registry|forwarding|db; prints the plan, -yes applies; requires root/sudo)
   domain            Move the install to a new root domain on every surface that carries it, or check each one (set|check; requires root/sudo)

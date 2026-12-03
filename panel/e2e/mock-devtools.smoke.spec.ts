@@ -43,21 +43,22 @@ test("DevTools panel switches scenarios and injects server faults live", async (
   await expect(page.getByText(t("servers:diag_image_pull"))).toBeVisible();
 });
 
-test("mock /setup flow records email and registers synthetic Passkey via WebAuthn shim", async ({ page, request }) => {
+test("mock /setup flow walks 5-step wizard and registers synthetic Passkey via WebAuthn shim", async ({ page, request }) => {
   const prep = await request.post("/api/v1/__mock/setup/prepare", { data: { mailAvailable: false } });
   expect(prep.ok()).toBe(true);
   const { url } = (await prep.json()) as { url: string };
 
   await page.goto(`${url}&mocktools=1`);
-  await expect(page.getByText(t("auth:setup_email_step"))).toBeVisible();
-  await page.getByLabel(t("auth:email_address")).fill("owner@custom.local");
-  await page.getByRole("button", { name: t("auth:setup_email_save") }).click();
+  await expect(page.getByText(t("auth:setup_wizard_header_pending"))).toBeVisible();
 
-  await expect(page.getByText(t("auth:setup_passkey_step"))).toBeVisible();
+  for (let i = 0; i < 4; i++) {
+    await page.getByRole("button", { name: t("auth:setup_wizard_next") }).click();
+  }
+
   await page.getByRole("button", { name: t("auth:setup_create_passkey") }).click();
-
-  await expect(page.getByText(t("auth:setup_done_title"))).toBeVisible();
-  await page.getByRole("button", { name: t("auth:setup_goto_dashboard") }).click();
+  const finishBtn = page.getByRole("button", { name: t("auth:setup_wizard_finish") });
+  await expect(finishBtn).toBeEnabled();
+  await finishBtn.click();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole("heading", { name: t("dashboard:title") })).toBeVisible();
 });
