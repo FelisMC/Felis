@@ -42,13 +42,9 @@ esac
 configure_firewalld_for_k3s() {
   if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld 2>/dev/null; then
     log "configuring firewalld for k3s and Felis ports..."
-    firewall-cmd --permanent --add-port=6443/tcp >/dev/null 2>&1 || true
-    firewall-cmd --permanent --add-port=8472/udp >/dev/null 2>&1 || true
-    firewall-cmd --permanent --add-port=30443/tcp >/dev/null 2>&1 || true
-    firewall-cmd --permanent --add-port=25565/tcp >/dev/null 2>&1 || true
-    firewall-cmd --permanent --zone=trusted --add-source=10.42.0.0/16 >/dev/null 2>&1 || true
-    firewall-cmd --permanent --zone=trusted --add-source=10.43.0.0/16 >/dev/null 2>&1 || true
-    firewall-cmd --reload >/dev/null 2>&1 || true
+    firewall-cmd --permanent --add-port=6443/tcp --add-port=8472/udp --add-port=30443/tcp --add-port=25565/tcp >/dev/null
+    firewall-cmd --permanent --zone=trusted --add-source=10.42.0.0/16 --add-source=10.43.0.0/16 >/dev/null
+    firewall-cmd --reload >/dev/null
   fi
 }
 
@@ -216,11 +212,11 @@ recover_stuck_helm_release() {
   case "$status" in
     pending-install|failed)
       log "previous install was interrupted (${status}); cleaning up stuck Helm release..."
-      helm uninstall felis -n "$NAMESPACE" --no-hooks >/dev/null 2>&1 || true
+      helm uninstall felis -n "$NAMESPACE" --no-hooks
       ;;
     pending-upgrade|pending-rollback)
       log "previous upgrade was interrupted (${status}); rolling back stuck Helm release..."
-      helm rollback felis -n "$NAMESPACE" --no-hooks >/dev/null 2>&1 || true
+      helm rollback felis -n "$NAMESPACE" --no-hooks
       ;;
   esac
 }
@@ -229,7 +225,7 @@ pull_felis_image() {
   local img="ghcr.io/felismc/felis:${1}"
   if [ ! -t 1 ]; then
     log "pulling ${img}..."
-    /usr/local/bin/k3s crictl pull "$img" >/dev/null 2>&1 || true
+    /usr/local/bin/k3s crictl pull "$img"
     return 0
   fi
   local err_log
@@ -251,8 +247,10 @@ pull_felis_image() {
     elapsed=$(( $(date +%s) - start_ts ))
     printf '\r[felis] pulled %s (%ds)          \n' "$img" "$elapsed"
   else
-    printf '\r[felis] pull %s failed (continuing; kubelet will retry)\n' "$img"
-    cat "$err_log" >&2 || true
+    printf '\r[felis] ERROR: failed to pull %s\n' "$img" >&2
+    cat "$err_log" >&2
+    rm -f "$err_log"
+    return 1
   fi
   rm -f "$err_log"
 }
@@ -316,7 +314,7 @@ wait_for_api_ready() {
 wait_for_api_ready
 
 log "generating one-time Web /setup link..."
-/usr/local/bin/felis setup-link || true
+/usr/local/bin/felis setup-link
 
 log "done. Useful commands:"
 log "  felis setup-link   # regenerate one-time Web /setup link"

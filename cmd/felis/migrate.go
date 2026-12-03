@@ -6,12 +6,14 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"strings"
+	"net"
+	"syscall"
 	"time"
 
 	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/dbbackup"
 	"felis.lolicon.best/internal/store"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Take a pre-migration bundle unless -no-backup explicitly overrides the safety check.
@@ -171,18 +173,24 @@ func isTransientDBStartupError(err error) bool {
 	if err == nil {
 		return false
 	}
-	msg := strings.ToLower(err.Error())
-	for _, needle := range []string{
-		"connection refused",
-		"no such host",
-		"the database system is starting up",
-		"connection reset by peer",
-		"i/o timeout",
-		"eof",
-	} {
-		if strings.Contains(msg, needle) {
-			return true
-		}
+	if errors.Is(err, syscall.ECONNREFUSED) ||
+		errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return true
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "57P03" {
+		// 57P03 = cannot_connect_now (PostgreSQL is still starting up).
+		return true
 	}
 	return false
 }

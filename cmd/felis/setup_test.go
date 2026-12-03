@@ -145,7 +145,6 @@ func TestSetupPanelURLFallsBackToHostIPEnv(t *testing.T) {
 	t.Setenv("FELIS_HOST_IP", "198.51.100.10")
 
 	cfg := &config.Config{}
-	cfg.Server.RootDomain = "felis.local"
 	got := setupPanelURL(cfg, "")
 	want := "https://198.51.100.10:30443"
 	if got != want {

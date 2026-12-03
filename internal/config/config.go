@@ -462,10 +462,7 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("config: [database] deployment %q is not namespace/name", d)
 		}
 	}
-	if c.Server.RootDomain == "" {
-		return fmt.Errorf("config: [server] root_domain is required")
-	}
-	if !strings.Contains(c.Server.RootDomain, ".") {
+	if c.Server.RootDomain != "" && !strings.Contains(c.Server.RootDomain, ".") {
 		return fmt.Errorf("config: [server] root_domain %q is not a domain", c.Server.RootDomain)
 	}
 	if _, ok := archiveStores[c.Archive.Store]; !ok {

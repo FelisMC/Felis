@@ -166,13 +166,24 @@ func TestLoadDatabaseDeployment(t *testing.T) {
 	}
 }
 
-func TestLoadRejectsMissingRootDomain(t *testing.T) {
-	_, err := config.Load(writeTOML(t, `
+func TestLoadAllowsEmptyRootDomainAndRejectsMalformed(t *testing.T) {
+	cfg, err := config.Load(writeTOML(t, `
 [database]
 url = "postgres://felis@db/felis"
 `))
-	if err == nil {
-		t.Fatal("expected error when root_domain is missing")
+	if err != nil {
+		t.Fatalf("empty root_domain should be allowed before Web /setup: %v", err)
+	}
+	if cfg.Server.RootDomain != "" {
+		t.Fatalf("root_domain = %q, want empty", cfg.Server.RootDomain)
+	}
+	if _, err := config.Load(writeTOML(t, `
+[server]
+root_domain = "localhost"
+[database]
+url = "postgres://felis@db/felis"
+`)); err == nil {
+		t.Fatal("expected error for malformed root_domain without dot")
 	}
 }
 

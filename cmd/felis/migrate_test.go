@@ -59,7 +59,7 @@ func TestOpenDatabaseWithWaitRetriesTransientStartupErrors(t *testing.T) {
 	migrateOpenStore = func(context.Context, string) (*store.PostgresDriver, error) {
 		attempts++
 		if attempts < 3 {
-			return nil, errors.New("dial tcp 10.43.0.10:5432: connect: connection refused")
+			return nil, fmt.Errorf("dial tcp 10.43.0.10:5432: %w", syscall.ECONNREFUSED)
 		}
 		return nil, nil
 	}

@@ -18,7 +18,7 @@ spec:
   template:
     metadata:
       annotations:
-        felis.lolicon.best/config-hash: {{ printf "%s|%v|%v|%v" (default "felis.local" .Values.domain) .Values.access .Values.namespaces .Values.velocity.gamePort | sha256sum | trunc 16 | quote }}
+        felis.lolicon.best/config-hash: {{ printf "%s|%v|%v|%v" .Values.domain .Values.access .Values.namespaces .Values.velocity.gamePort | sha256sum | trunc 16 | quote }}
       labels:
         app.kubernetes.io/name: felis
         app.kubernetes.io/component: api

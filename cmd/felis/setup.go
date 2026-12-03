@@ -94,11 +94,7 @@ func cmdSetup(args []string, stdout, stderr io.Writer) int {
 }
 
 func setupPanelURL(cfg *config.Config, fallbackHost string) string {
-	rootDomain := cfg.Server.RootDomain
-	if strings.EqualFold(strings.TrimSpace(rootDomain), "felis.local") {
-		rootDomain = ""
-	}
-	host := defaultAdminHostname(rootDomain, cfg.Auth.AdminHostname)
+	host := defaultAdminHostname(cfg.Server.RootDomain, cfg.Auth.AdminHostname)
 	if host == "" {
 		host = strings.TrimSpace(fallbackHost)
 	}
@@ -251,8 +247,7 @@ func provisionSystemServers(ctx context.Context, cfg *config.Config, out io.Writ
 		return nil
 	}
 	if cfg.Velocity.LoginImage == "" && cfg.Velocity.LobbyImage == "" {
-		return fail("login/lobby system servers NOT provisioned — set [velocity] login_image " +
-			"and lobby_image in felis.toml (build them from deploy/limbo and deploy/lobby), then re-run `sudo felis setup`")
+		return nil
 	}
 	cl, err := buildSystemServerClient()
 	if err != nil {
