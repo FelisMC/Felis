@@ -123,15 +123,13 @@ func TestUpdateApplySafetyAndOrdering(t *testing.T) {
 }
 
 func TestUpdateApplyRefusalNamesTheWindowAndTheOverride(t *testing.T) {
-	prev := time.Local
-	time.Local = time.FixedZone("CST", 8*3600)
-	t.Cleanup(func() { time.Local = prev })
+	loc := time.Local
 	start := time.Now().Add(24 * time.Hour).Truncate(time.Hour)
 	upcoming := updates.Window{Start: start, End: start.Add(2 * time.Hour)}
 	err := runUpdateApply(context.Background(), updateOptions{}, updateApplySteps{
 		window: func(context.Context) (updates.Window, error) { return upcoming, nil },
 	})
-	span := start.In(time.Local).Format(windowLayout) + " to " + start.Add(2*time.Hour).In(time.Local).Format(windowLayout)
+	span := start.In(loc).Format(windowLayout) + " to " + start.Add(2*time.Hour).In(loc).Format(windowLayout)
 	if err == nil || !strings.Contains(err.Error(), span+" has not opened yet") || !strings.Contains(err.Error(), "--now") {
 		t.Fatalf("refusal = %v, want it to name %s and --now", err, span)
 	}

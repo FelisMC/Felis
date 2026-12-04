@@ -146,6 +146,7 @@ func TestAuditWriteFailureIsCountedNotFatal(t *testing.T) {
 	if w := do(api.ExternalHandler(), "POST", "/api/v1/auth/email/start", `{"email":"player@example.net"}`, jsonHeader); w.Code != http.StatusAccepted {
 		t.Fatalf("start with the audit store down = %d, want 202", w.Code)
 	}
+	api.WaitAsyncMail()
 	if got := testutil.ToFloat64(metrics.AuditWriteFailuresTotal) - before; got != 1 {
 		t.Fatalf("audit write failures counted %v, want 1", got)
 	}

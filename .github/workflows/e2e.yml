@@ -119,7 +119,7 @@ jobs:
           echo "$version_out"
           echo "$version_out" | grep -qF "${{ steps.meta.outputs.version }}"
           setup_out="$(k3s kubectl -n felis exec deploy/felis-api -c api -- felis setup-link)"
-          echo "$setup_out" | grep -q '/setup?token='
+          echo "$setup_out" | grep -q '/setup#token='
 
       - name: Dump cluster state on failure
         if: failure()

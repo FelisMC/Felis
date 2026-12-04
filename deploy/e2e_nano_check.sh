@@ -82,7 +82,7 @@ else
 fi
 pass "the proxy bundle carries nano mode, the token and the plugin"
 
-grep -q '/setup?token=' "$log" || fail "the installer printed no setup link"
+grep -q '/setup#token=' "$log" || fail "the installer printed no setup link"
 out="$(ufw status)"
 [[ "$out" == *'felis-nano-panel'* ]] || fail "ufw does not admit the panel port"
 if felis update >/dev/null 2>"${TMPDIR:-/tmp}/nano-update.err"; then fail "felis update ran on a nano host"; fi
