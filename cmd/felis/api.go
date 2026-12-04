@@ -185,7 +185,7 @@ func cmdAPI(args []string, stdout, stderr io.Writer) int {
 	wireDistributionBackupRecorder(distribution, archive, drv.DB(), stdout, stderr)
 
 	jobStatus := api.NewK8sJobStatus(cl, cfg.K8s.Namespace)
-	a := buildAPIHandler(apiBuildDeps{
+	a, err := buildAPIHandler(apiBuildDeps{
 		cfg: cfg, db: drv.DB(), cl: cl, clientset: clientset, restCfg: restCfg,
 		repo: repo, cluster: cluster, internalAuth: internalAuth, builder: builder,
 		restorer: restorer, backuper: backuper, jobStatus: jobStatus,
@@ -193,6 +193,10 @@ func cmdAPI(args []string, stdout, stderr io.Writer) int {
 		exporter: exporter, submissions: submissions, mailer: mailer,
 		smtpPassword: smtpPassword, rcfg: rcfg, archive: archive, distribution: distribution,
 	}, stderr)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
 	if migrated, err := a.MigrateLegacyTOTPSecrets(ctx); err != nil {
 		fmt.Fprintf(stderr, "felis api: totp factor key migration failed: %v\n", err)
 		return 1
@@ -200,10 +204,10 @@ func cmdAPI(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "felis api: re-encrypted %d legacy TOTP secret(s) onto dedicated factor key\n", migrated)
 	}
 
-	externalHandler := panel.Handler(a.ExternalHandler(), cfg.Server.RootDomain,
+	externalHandler := a.WrapAdminEdgeGuard(panel.Handler(a.ExternalHandler(), cfg.Server.RootDomain,
 		defaultPanelHostname(cfg.Server.RootDomain, cfg.Auth.PanelHostname),
 		defaultAdminHostname(cfg.Server.RootDomain, cfg.Auth.AdminHostname),
-		cfg.Velocity.GamePort, cfg.Velocity.GameVersion, resolvedVersion(), panel.Topology{Distributed: distribution != nil, ControllerHA: distribution != nil && os.Getenv("FELIS_CONTROLLER_HA") == "true", NoLobby: cfg.Velocity.LobbyImage == ""})
+		cfg.Velocity.GamePort, cfg.Velocity.GameVersion, resolvedVersion(), panel.Topology{Distributed: distribution != nil, ControllerHA: distribution != nil && os.Getenv("FELIS_CONTROLLER_HA") == "true", NoLobby: cfg.Velocity.LobbyImage == ""}))
 	servers, errc := startAPIListeners(*internalAddr, cfg.Server.Listen, *httpsAddr, *tlsCert, *tlsKey, a, externalHandler, stdout)
 
 	if fileStage != nil {
@@ -422,7 +426,7 @@ type apiBuildDeps struct {
 	distribution *distributed.Manager
 }
 
-func buildAPIHandler(d apiBuildDeps, stderr io.Writer) *api.API {
+func buildAPIHandler(d apiBuildDeps, stderr io.Writer) (*api.API, error) {
 	cfg := d.cfg
 	a := &api.API{
 		NoLobby:                 cfg.Velocity.LobbyImage == "",
@@ -472,14 +476,32 @@ func buildAPIHandler(d apiBuildDeps, stderr io.Writer) *api.API {
 		AuditExport: func(ctx context.Context, since, until time.Time, w io.Writer) (int, error) {
 			return retention.ExportAudit(ctx, d.db, since, until, w)
 		},
-		SubmitCreateCooldown:   30 * time.Second,
-		SubmitUploadCooldown:   15 * time.Second,
-		MaxStreamsPerPrincipal: 16,
-		AuthDoorLimit:          api.RateLimit{Burst: 20, PerMinute: 20},
-		ClientIPHeader:         cfg.Auth.EffectiveClientIPHeader(),
-		TrustedProxies:         cfg.Auth.MustTrustedProxies(),
-		MailLimit:              api.MailRateLimit(cfg.SMTP.MaxPerHour),
-		UnauthMailLimit:        api.UnauthMailRateLimit(cfg.SMTP.MaxPerHour),
+		SubmitCreateCooldown:        30 * time.Second,
+		SubmitUploadCooldown:        15 * time.Second,
+		MaxStreamsPerPrincipal:      16,
+		AuthDoorLimit:               api.RateLimit{Burst: 20, PerMinute: 20},
+		ClientIPHeader:              cfg.Auth.EffectiveClientIPHeader(),
+		TrustedProxies:              cfg.Auth.MustTrustedProxies(),
+		RequireTrustedProxyForAdmin: cfg.Auth.AccessJWTAud != "",
+		MailLimit:                   api.MailRateLimit(cfg.SMTP.MaxPerHour),
+		UnauthMailLimit:             api.UnauthMailRateLimit(cfg.SMTP.MaxPerHour),
+	}
+	if cfg.Auth.AccessJWTAud != "" && d.cl != nil && !cfg.Auth.HasNonLoopbackTrustedProxy() {
+		a.TrustedPeerCheck = newCloudflaredPeerCache(d.cl, podNamespace()).Contains
+	}
+	if cfg.Auth.AccessTeamDomain != "" && cfg.Auth.HasExplicitAccessAUD() {
+		a.AdminAccessVerifier = api.NewCloudflareAccessVerifier(cfg.Auth.AccessTeamDomain, cfg.Auth.AccessJWTAud)
+	} else if cfg.Auth.HasExplicitAccessAUD() {
+		fmt.Fprintln(stderr, "felis api: warning: [auth] access_jwt_aud is set without [auth] access_team_domain — origin does not verify Cf-Access-Jwt-Assertion signatures")
+	}
+	a.External = api.SessionAuth{
+		Repo:           d.repo,
+		RootDomain:     cfg.Server.RootDomain,
+		AdminHostname:  cfg.Auth.AdminHostname,
+		AdminEdgeCheck: a.AdminEdgeAllowed,
+	}
+	if err := checkTrustedProxyConfig(cfg.Auth, a.TrustedPeerCheck != nil, os.Getenv("KUBERNETES_SERVICE_HOST") != "", stderr, "felis api"); err != nil {
+		return nil, err
 	}
 	if a.ClientIPHeader != "" {
 		fmt.Fprintf(stderr, "felis api: sign-in rate limit keys on the %s header\n", a.ClientIPHeader)
@@ -515,7 +537,19 @@ func buildAPIHandler(d apiBuildDeps, stderr io.Writer) *api.API {
 		a.NodeControl = newInClusterNodeControl(d.cl, platform.DefaultControlNamespace, d.cfg)
 		d.cluster.NodeMaintenanceGuard = api.NodeMaintenanceGuard(a.NodeControl)
 	}
-	return a
+	return a, nil
+}
+
+func checkTrustedProxyConfig(auth config.AuthConfig, hasPeerCheck, inK8s bool, stderr io.Writer, prog string) error {
+	if auth.EffectiveClientIPHeader() == "" || hasPeerCheck || auth.HasNonLoopbackTrustedProxy() {
+		return nil
+	}
+	msg := fmt.Sprintf("%s: [auth] client_ip_header %q is set without non-loopback [auth] trusted_proxies; non-loopback reverse proxies fall back to a shared rate-limit bucket", prog, auth.EffectiveClientIPHeader())
+	if inK8s {
+		return errors.New(msg)
+	}
+	fmt.Fprintln(stderr, "WARNING:", msg)
+	return nil
 }
 
 func startAPIListeners(internalAddr, externalAddr, httpsAddr, tlsCert, tlsKey string, a *api.API, externalHandler http.Handler, stdout io.Writer) ([]*http.Server, chan error) {

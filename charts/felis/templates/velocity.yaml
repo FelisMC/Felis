@@ -7,6 +7,7 @@ metadata:
   labels:
     {{- include "felis.labels" . | nindent 4 }}
     app.kubernetes.io/component: velocity
+    app.kubernetes.io/part-of: felis-control-plane
 spec:
   replicas: 1
   selector:
@@ -18,6 +19,7 @@ spec:
       labels:
         app.kubernetes.io/name: felis
         app.kubernetes.io/component: velocity
+        app.kubernetes.io/part-of: felis-control-plane
     spec:
       automountServiceAccountToken: false
       containers:
@@ -59,6 +61,7 @@ metadata:
   labels:
     {{- include "felis.labels" . | nindent 4 }}
     app.kubernetes.io/component: velocity
+    app.kubernetes.io/part-of: felis-control-plane
 spec:
   type: ClusterIP
   selector:

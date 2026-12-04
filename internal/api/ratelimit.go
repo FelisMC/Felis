@@ -253,9 +253,21 @@ func (a *API) checkUnauthMailBudget(ctx context.Context) error {
 	return nil
 }
 
+func requestPeerIP(r *http.Request) netip.Addr {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = strings.Trim(r.RemoteAddr, "[]")
+	}
+	peer, _ := netip.ParseAddr(host)
+	return peer.Unmap()
+}
+
 func (a *API) isTrustedProxy(peer netip.Addr) bool {
 	if !peer.IsValid() {
 		return false
+	}
+	if a.TrustedPeerCheck != nil && a.TrustedPeerCheck(peer) {
+		return true
 	}
 	if len(a.TrustedProxies) > 0 {
 		for _, pfx := range a.TrustedProxies {
@@ -270,13 +282,40 @@ func (a *API) isTrustedProxy(peer netip.Addr) bool {
 	return peer.IsLoopback()
 }
 
-func (a *API) clientIP(r *http.Request) netip.Addr {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = r.RemoteAddr
+// AdminEdgeAllowed verifies that operator-console requests arrive via a trusted edge proxy and carry a valid Access assertion when configured.
+func (a *API) AdminEdgeAllowed(r *http.Request) bool {
+	if !hostIsAdminConsole(r, a.RootDomain, a.AdminHostname) {
+		return true
 	}
-	peer, _ := netip.ParseAddr(host)
-	peer = peer.Unmap()
+	if a.RequireTrustedProxyForAdmin && !a.isTrustedProxy(requestPeerIP(r)) {
+		return false
+	}
+	if a.AdminAccessVerifier != nil {
+		tok := strings.TrimSpace(r.Header.Get("Cf-Access-Jwt-Assertion"))
+		if tok == "" || a.AdminAccessVerifier.Verify(r.Context(), tok) != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// WrapAdminEdgeGuard enforces AdminEdgeAllowed in front of panel handlers serving static assets alongside the API.
+func (a *API) WrapAdminEdgeGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/healthz" && !a.AdminEdgeAllowed(r) {
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.Header().Set("X-Frame-Options", "DENY")
+			w.Header().Set("Referrer-Policy", "no-referrer")
+			writeError(w, r, newError(http.StatusForbidden, "access_denied",
+				"operator console requests require the configured edge access path"))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (a *API) clientIP(r *http.Request) netip.Addr {
+	peer := requestPeerIP(r)
 
 	name := a.ClientIPHeader
 	if name == "" || !a.isTrustedProxy(peer) {

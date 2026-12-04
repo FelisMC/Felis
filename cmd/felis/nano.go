@@ -87,10 +87,10 @@ func cmdNano(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "felis nano:", err)
 		return 1
 	}
-	panelSrv := newAPIServer("", panel.Handler(a.ExternalHandler(), cfg.Server.RootDomain,
+	panelSrv := newAPIServer("", a.WrapAdminEdgeGuard(panel.Handler(a.ExternalHandler(), cfg.Server.RootDomain,
 		defaultPanelHostname(cfg.Server.RootDomain, cfg.Auth.PanelHostname),
 		defaultAdminHostname(cfg.Server.RootDomain, cfg.Auth.AdminHostname),
-		cfg.Velocity.GamePort, cfg.Velocity.GameVersion, resolvedVersion(), panel.Topology{Nano: true}))
+		cfg.Velocity.GamePort, cfg.Velocity.GameVersion, resolvedVersion(), panel.Topology{Nano: true})))
 	fmt.Fprintf(stderr, "felis nano: hasJoined and the proxy plugin on %s; panel on port %d, operators sign in at %s\n",
 		*listen, *panelPort, httpsOrigin(defaultAdminHostname(cfg.Server.RootDomain, cfg.Auth.AdminHostname), *publicPort))
 	defer a.WaitAsyncMail()
@@ -133,17 +133,30 @@ func nanoAPI(cfg *config.Config, repo api.Repo, publicPort int, auditExport func
 			RootDomain:    cfg.Server.RootDomain,
 			AdminHostname: cfg.Auth.AdminHostname,
 		},
-		RootDomain:      cfg.Server.RootDomain,
-		AdminHostname:   cfg.Auth.AdminHostname,
-		PanelHostname:   cfg.Auth.PanelHostname,
-		PanelPort:       publicPort,
-		AuditExport:     auditExport,
-		AuthDoorLimit:   api.RateLimit{Burst: 20, PerMinute: 20},
-		ClientIPHeader:  cfg.Auth.EffectiveClientIPHeader(),
-		TrustedProxies:  cfg.Auth.MustTrustedProxies(),
-		MailLimit:       api.MailRateLimit(cfg.SMTP.MaxPerHour),
-		UnauthMailLimit: api.UnauthMailRateLimit(cfg.SMTP.MaxPerHour),
+		RootDomain:                  cfg.Server.RootDomain,
+		AdminHostname:               cfg.Auth.AdminHostname,
+		PanelHostname:               cfg.Auth.PanelHostname,
+		PanelPort:                   publicPort,
+		AuditExport:                 auditExport,
+		AuthDoorLimit:               api.RateLimit{Burst: 20, PerMinute: 20},
+		ClientIPHeader:              cfg.Auth.EffectiveClientIPHeader(),
+		TrustedProxies:              cfg.Auth.MustTrustedProxies(),
+		RequireTrustedProxyForAdmin: cfg.Auth.AccessJWTAud != "",
+		MailLimit:                   api.MailRateLimit(cfg.SMTP.MaxPerHour),
+		UnauthMailLimit:             api.UnauthMailRateLimit(cfg.SMTP.MaxPerHour),
 	}
+	if cfg.Auth.AccessTeamDomain != "" && cfg.Auth.HasExplicitAccessAUD() {
+		a.AdminAccessVerifier = api.NewCloudflareAccessVerifier(cfg.Auth.AccessTeamDomain, cfg.Auth.AccessJWTAud)
+	} else if cfg.Auth.HasExplicitAccessAUD() {
+		fmt.Fprintln(stderr, "felis nano: warning: [auth] access_jwt_aud is set without [auth] access_team_domain — origin does not verify Cf-Access-Jwt-Assertion signatures")
+	}
+	a.External = api.SessionAuth{
+		Repo:           repo,
+		RootDomain:     cfg.Server.RootDomain,
+		AdminHostname:  cfg.Auth.AdminHostname,
+		AdminEdgeCheck: a.AdminEdgeAllowed,
+	}
+	_ = checkTrustedProxyConfig(cfg.Auth, false, false, stderr, "felis nano")
 	a.AuthSources = authSourcesFromConfig(cfg.AuthSources, cfg.Auth.DefaultMojang())
 	a.AuthSourceSettings = &api.AuthSourceSettings{Repo: repo, Defaults: authSourcesFromConfig(cfg.AuthSources, true), DefaultMojangDisabled: !cfg.Auth.DefaultMojang()}
 	a.MailSettings = &api.MailSettings{Repo: repo, Host: hostMailSettings(cfg.SMTP, smtpPassword), NewMailer: func(s mailsettings.Settings) api.OTPMailer { return s.SMTP() }}

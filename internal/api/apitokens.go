@@ -122,12 +122,13 @@ func (s SessionAuth) authenticateAPIToken(r *http.Request, key string) (*Princip
 			log.Printf("api: record api key use (request_id=%s): %v", requestIDFromContext(ctx), err)
 		}
 	}
+	adminEdge := s.AdminEdgeCheck == nil || s.AdminEdgeCheck(r)
 	return &Principal{
 		UserID:         u.ID,
 		Username:       u.Username,
 		Email:          u.Email,
 		Role:           u.Role,
-		ViaAdminAccess: tok.Admin && staffRole(u.Role) && hostIsAdminConsole(r, s.RootDomain, s.AdminHostname),
+		ViaAdminAccess: tok.Admin && staffRole(u.Role) && hostIsAdminConsole(r, s.RootDomain, s.AdminHostname) && adminEdge,
 		EmailVerified:  u.EmailVerified,
 		APIKey:         tok.Prefix,
 	}, nil

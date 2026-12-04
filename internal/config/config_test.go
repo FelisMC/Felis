@@ -693,8 +693,31 @@ url = "postgres://felis@db/felis"
 	if pfxs := cfg.Auth.MustTrustedProxies(); len(pfxs) != 2 || pfxs[0].String() != "127.0.0.1/32" || pfxs[1].String() != "10.42.0.0/16" {
 		t.Fatalf("MustTrustedProxies = %v", pfxs)
 	}
+	if !cfg.Auth.HasNonLoopbackTrustedProxy() {
+		t.Fatal("expected HasNonLoopbackTrustedProxy to report true for 10.42.0.0/16")
+	}
+	loopOnly, err := config.Load(writeTOML(t, base+"[auth]\ntrusted_proxies = [\"127.0.0.1/32\", \"::1/128\"]\n"))
+	if err != nil {
+		t.Fatalf("Load loopback trusted_proxies: %v", err)
+	}
+	if loopOnly.Auth.HasNonLoopbackTrustedProxy() {
+		t.Fatal("loopback-only trusted_proxies must not report non-loopback")
+	}
 	if _, err := config.Load(writeTOML(t, base+"[auth]\ntrusted_proxies = [\"not-a-cidr\"]\n")); err == nil {
 		t.Fatal("invalid trusted_proxies entry was accepted")
+	}
+	if _, err := config.Load(writeTOML(t, base+"[auth]\naccess_team_domain = \"team.cloudflareaccess.com\"\n")); err == nil {
+		t.Fatal("access_team_domain without explicit access_jwt_aud was accepted")
+	}
+	if _, err := config.Load(writeTOML(t, base+"[auth]\naccess_jwt_aud = \"cloudflare-tunnel\"\naccess_team_domain = \"team.cloudflareaccess.com\"\n")); err == nil {
+		t.Fatal("access_team_domain with generic tunnel marker was accepted")
+	}
+	if _, err := config.Load(writeTOML(t, base+"[auth]\naccess_jwt_aud = \"aud123\"\naccess_team_domain = \"https://team.cloudflareaccess.com\"\n")); err == nil {
+		t.Fatal("access_team_domain with URL scheme was accepted")
+	}
+	cfCfg, err := config.Load(writeTOML(t, base+"[auth]\naccess_jwt_aud = \"aud123\"\naccess_team_domain = \"team.cloudflareaccess.com\"\n"))
+	if err != nil || !cfCfg.Auth.HasExplicitAccessAUD() {
+		t.Fatalf("Load valid access_team_domain: err=%v cfg=%+v", err, cfCfg)
 	}
 	if _, err := config.Load(writeTOML(t, base+"[smtp]\nhost = \"smtp.example.net\"\nfrom = \"f@example.net\"\nmax_per_hour = -1\n")); err == nil {
 		t.Fatal("negative max_per_hour accepted")

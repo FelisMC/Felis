@@ -122,8 +122,11 @@ type API struct {
 	MailLimit       RateLimit
 	UnauthMailLimit RateLimit
 	// ClientIPHeader names the edge header carrying the client address; empty means the TCP peer.
-	ClientIPHeader string
-	TrustedProxies []netip.Prefix
+	ClientIPHeader              string
+	TrustedProxies              []netip.Prefix
+	TrustedPeerCheck            func(netip.Addr) bool
+	RequireTrustedProxyForAdmin bool
+	AdminAccessVerifier         AccessJWTVerifier
 
 	AccessLog *slog.Logger
 
@@ -697,6 +700,11 @@ func (a *API) buildFace(face string, routes []apiRoute, guard func(http.Handler)
 		guarded.ServeHTTP(w, r)
 	}))
 	top := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if face == "external" && r.URL.Path != "/healthz" && !a.AdminEdgeAllowed(r) {
+			writeError(w, r, newError(http.StatusForbidden, "access_denied",
+				"operator console requests require the configured edge access path"))
+			return
+		}
 		if _, pattern := mux.Handler(r); pattern == "" {
 			writeNoRoute(w, r, mux, auth)
 			return

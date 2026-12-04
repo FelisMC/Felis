@@ -1,7 +1,9 @@
 package platform
 
 import (
+	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/build"
+	"felis.lolicon.best/internal/naming"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -14,6 +16,9 @@ const (
 	cloudflaredUID         int64 = 65532
 	cloudflaredMetricsPort int32 = 2000
 	cloudflaredEdgePort    int32 = 7844
+
+	// APICloudflaredIngressPolicyName isolates felis-api HTTPS (8443) to cloudflared and internal (8081) to service-token callers.
+	APICloudflaredIngressPolicyName = "felis-api-cloudflared-ingress"
 )
 
 // CloudflaredObjects renders the in-cluster connector with TUNNEL_TOKEN sourced from Secret felis-cloudflared.
@@ -22,6 +27,7 @@ func CloudflaredObjects(p Params) []Object {
 	return []Object{
 		cloudflaredDeployment(p),
 		CloudflaredNetworkPolicy(p),
+		APICloudflaredIngressPolicy(p),
 	}
 }
 
@@ -168,4 +174,67 @@ func CloudflaredNetworkPolicy(p Params) *networkingv1.NetworkPolicy {
 			},
 		},
 	}
+}
+
+// APICloudflaredIngressPolicy restricts felis-api:8443 to cloudflared pods and felis-api:8081 to control, build, login, and maintenance callers.
+func APICloudflaredIngressPolicy(p Params) *networkingv1.NetworkPolicy {
+	p = p.withDefaults()
+	tcp := corev1.ProtocolTCP
+	apiHTTPS := intstr.FromInt32(apiHTTPSPort)
+	apiInternal := intstr.FromInt32(apiInternalPort)
+	maintenanceSel := metav1.LabelSelector{
+		MatchExpressions: []metav1.LabelSelectorRequirement{{
+			Key:      v1alpha1.LabelManagedBy,
+			Operator: metav1.LabelSelectorOpIn,
+			Values:   []string{"felis-files", "felis-export", "felis-restore", "felis-backup"},
+		}},
+	}
+	loginSel := metav1.LabelSelector{
+		MatchLabels: map[string]string{
+			v1alpha1.LabelServer:     naming.SystemLoginServer,
+			v1alpha1.LabelSystemRole: naming.SystemLoginServer,
+		},
+	}
+	return netpol(APICloudflaredIngressPolicyName, p.ControlNamespace,
+		metav1.LabelSelector{MatchLabels: map[string]string{
+			LabelName:      appName,
+			LabelComponent: ComponentAPI,
+		}},
+		[]networkingv1.NetworkPolicyIngressRule{
+			{
+				From: []networkingv1.NetworkPolicyPeer{{
+					NamespaceSelector: namespaceSelector(p.ControlNamespace),
+					PodSelector:       &metav1.LabelSelector{MatchLabels: cloudflaredLabels()},
+				}},
+				Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &apiHTTPS}},
+			},
+			{
+				From: []networkingv1.NetworkPolicyPeer{
+					{
+						NamespaceSelector: namespaceSelector(p.ControlNamespace),
+						PodSelector:       &metav1.LabelSelector{MatchLabels: map[string]string{LabelPartOf: controlPlanePartOf}},
+					},
+					{
+						NamespaceSelector: namespaceSelector(p.ControlNamespace),
+						PodSelector: &metav1.LabelSelector{MatchLabels: map[string]string{
+							LabelName:      appName,
+							LabelComponent: ComponentVelocity,
+						}},
+					},
+					{
+						NamespaceSelector: namespaceSelector(p.BuildNamespace),
+					},
+					{
+						NamespaceSelector: namespaceSelector(p.MinecraftNamespace),
+						PodSelector:       &loginSel,
+					},
+					{
+						NamespaceSelector: namespaceSelector(p.MinecraftNamespace),
+						PodSelector:       &maintenanceSel,
+					},
+				},
+				Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &apiInternal}},
+			},
+		},
+	)
 }

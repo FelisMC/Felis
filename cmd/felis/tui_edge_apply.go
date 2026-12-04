@@ -294,10 +294,23 @@ func updateAuthConfig(path, panelHost, adminHost, aud, clientIPHeader string) er
 	}
 	cfg.Auth.AdminHostname = adminHost
 	cfg.Auth.AccessJWTAud = aud
+	if aud == "" {
+		cfg.Auth.AccessTeamDomain = ""
+	}
 	cfg.Auth.ClientIPHeader = clientIPHeader
-	if aud == "cloudflare-tunnel" && len(cfg.Auth.TrustedProxies) == 0 {
-		// In-cluster cloudflared connects from the k3s pod CIDR; felis-api's NetworkPolicy restricts 443 to cloudflared.
-		cfg.Auth.TrustedProxies = []string{"10.42.0.0/16", "127.0.0.1/32", "::1/128"}
+	switch {
+	case aud == "cloudflare-tunnel":
+		if len(cfg.Auth.TrustedProxies) == 0 || isManagedDefaultTrustedProxies(cfg.Auth.TrustedProxies) {
+			cfg.Auth.TrustedProxies = []string{"127.0.0.1/32", "::1/128"}
+		}
+	case aud != "" || clientIPHeader != "":
+		if len(cfg.Auth.TrustedProxies) == 0 || isManagedDefaultTrustedProxies(cfg.Auth.TrustedProxies) {
+			cfg.Auth.TrustedProxies = defaultReverseProxyCIDRs(nil, os.Getenv("FELIS_HOST_IP"))
+		}
+	default:
+		if isManagedDefaultTrustedProxies(cfg.Auth.TrustedProxies) {
+			cfg.Auth.TrustedProxies = nil
+		}
 	}
 	return writeConfig(path, cfg)
 }

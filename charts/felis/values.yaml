@@ -22,9 +22,13 @@ access:
   adminHostname: ""
   panelNodePort: 30443
   clientIPHeader: ""
+  # Add external reverse-proxy CIDRs/IPs when mode is "reverse-proxy" and traffic does not arrive via the k3s CNI gateway.
   trustedProxies: []
   # Required only when mode is "cloudflare".
   cloudflareTunnelToken: ""
+  # Optional Cloudflare Access JWT origin validation for op.console hostnames.
+  cloudflareAccessAud: ""
+  cloudflareAccessTeamDomain: ""
 
 cloudflared:
   image: cloudflare/cloudflared:2026.9.1

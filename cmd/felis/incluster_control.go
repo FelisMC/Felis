@@ -9,6 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
+	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -22,6 +25,7 @@ import (
 	"github.com/BurntSushi/toml"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -244,15 +248,22 @@ func (c *inClusterNodeControl) configureConnection(ctx context.Context, req node
 		if err := c.upsertObject(ctx, cfSec); err != nil {
 			return fmt.Errorf("apply cloudflared secret: %w", err)
 		}
-		for _, obj := range platform.CloudflaredObjects(platform.Params{ControlNamespace: c.controlNS}) {
+		cfParams := platform.Params{
+			ControlNamespace:   c.controlNS,
+			MinecraftNamespace: cfg.K8s.Namespace,
+			BuildNamespace:     cfg.Registry.BuildNamespace,
+		}
+		for _, obj := range platform.CloudflaredObjects(cfParams) {
 			if err := c.upsertObject(ctx, obj); err != nil {
 				return fmt.Errorf("apply cloudflared workload: %w", err)
 			}
 		}
-		cfg.Auth.AccessJWTAud = "cloudflare-tunnel"
+		if !cfg.Auth.HasExplicitAccessAUD() {
+			cfg.Auth.AccessJWTAud = "cloudflare-tunnel"
+		}
 		cfg.Auth.ClientIPHeader = "CF-Connecting-IP"
-		if len(cfg.Auth.TrustedProxies) == 0 {
-			cfg.Auth.TrustedProxies = []string{"10.42.0.0/16", "127.0.0.1/32", "::1/128"}
+		if len(cfg.Auth.TrustedProxies) == 0 || slices.Contains(cfg.Auth.TrustedProxies, "10.42.0.0/16") {
+			cfg.Auth.TrustedProxies = []string{"127.0.0.1/32", "::1/128"}
 		}
 		if err := c.setAPIServiceType(ctx, corev1.ServiceTypeClusterIP); err != nil {
 			return err
@@ -264,8 +275,16 @@ func (c *inClusterNodeControl) configureConnection(ctx context.Context, req node
 			return fmt.Errorf("remove cloudflared deployment: %w", err)
 		}
 		cfg.Auth.AccessJWTAud = ""
+		cfg.Auth.AccessTeamDomain = ""
 		if cfg.Auth.ClientIPHeader == "" || cfg.Auth.ClientIPHeader == "CF-Connecting-IP" {
 			cfg.Auth.ClientIPHeader = "X-Forwarded-For"
+		}
+		if len(cfg.Auth.TrustedProxies) == 0 || isManagedDefaultTrustedProxies(cfg.Auth.TrustedProxies) {
+			var nodeList corev1.NodeList
+			if err := c.cl.List(ctx, &nodeList); err != nil {
+				return fmt.Errorf("list cluster nodes for reverse proxy allowlist: %w", err)
+			}
+			cfg.Auth.TrustedProxies = defaultReverseProxyCIDRs(nodeList.Items, os.Getenv("FELIS_HOST_IP"))
 		}
 		if err := c.setAPIServiceType(ctx, corev1.ServiceTypeNodePort); err != nil {
 			return err
@@ -277,7 +296,11 @@ func (c *inClusterNodeControl) configureConnection(ctx context.Context, req node
 			return fmt.Errorf("remove cloudflared deployment: %w", err)
 		}
 		cfg.Auth.AccessJWTAud = ""
+		cfg.Auth.AccessTeamDomain = ""
 		cfg.Auth.ClientIPHeader = ""
+		if isManagedDefaultTrustedProxies(cfg.Auth.TrustedProxies) {
+			cfg.Auth.TrustedProxies = nil
+		}
 		if err := c.setAPIServiceType(ctx, corev1.ServiceTypeNodePort); err != nil {
 			return err
 		}
@@ -294,11 +317,90 @@ func (c *inClusterNodeControl) configureConnection(ctx context.Context, req node
 }
 
 func (c *inClusterNodeControl) removeCloudflared(ctx context.Context) error {
-	dep := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: platform.CloudflaredName, Namespace: c.controlNS}}
-	if err := c.cl.Delete(ctx, dep); err != nil && !apierrors.IsNotFound(err) {
-		return err
+	targets := []client.Object{
+		&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: platform.CloudflaredName, Namespace: c.controlNS}},
+		&networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: platform.CloudflaredName + "-egress", Namespace: c.controlNS}},
+		&networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: platform.APICloudflaredIngressPolicyName, Namespace: c.controlNS}},
+	}
+	for _, obj := range targets {
+		if err := c.cl.Delete(ctx, obj); err != nil && !apierrors.IsNotFound(err) {
+			return err
+		}
 	}
 	return nil
+}
+
+func defaultReverseProxyCIDRs(nodes []corev1.Node, hostIP string) []string {
+	seen := map[string]struct{}{
+		"127.0.0.1/32": {},
+		"::1/128":      {},
+	}
+	hasPodCIDR := false
+	for _, n := range nodes {
+		cidrs := n.Spec.PodCIDRs
+		if len(cidrs) == 0 && n.Spec.PodCIDR != "" {
+			cidrs = []string{n.Spec.PodCIDR}
+		}
+		for _, raw := range cidrs {
+			pfx, err := netip.ParsePrefix(strings.TrimSpace(raw))
+			if err != nil || !pfx.Addr().Is4() || pfx.Bits() > 30 {
+				continue
+			}
+			gw := pfx.Masked().Addr().Next()
+			seen[gw.String()+"/32"] = struct{}{}
+			hasPodCIDR = true
+		}
+	}
+	if !hasPodCIDR {
+		seen["10.42.0.1/32"] = struct{}{}
+	}
+	if ip, err := netip.ParseAddr(strings.TrimSpace(hostIP)); err == nil && ip.IsValid() {
+		u := ip.Unmap()
+		seen[netip.PrefixFrom(u, u.BitLen()).String()] = struct{}{}
+	}
+	addNodeIPs := func(onlyControllers bool) int {
+		added := 0
+		for _, n := range nodes {
+			isCtrl := n.Labels[placement.LabelRole] == placement.RoleController || n.Labels["node-role.kubernetes.io/control-plane"] == "true"
+			if onlyControllers && !isCtrl {
+				continue
+			}
+			for _, a := range n.Status.Addresses {
+				if a.Type != corev1.NodeInternalIP {
+					continue
+				}
+				if ip, err := netip.ParseAddr(strings.TrimSpace(a.Address)); err == nil && ip.IsValid() {
+					u := ip.Unmap()
+					seen[netip.PrefixFrom(u, u.BitLen()).String()] = struct{}{}
+					added++
+				}
+			}
+		}
+		return added
+	}
+	if addNodeIPs(true) == 0 {
+		addNodeIPs(false)
+	}
+	out := make([]string, 0, len(seen))
+	for cidr := range seen {
+		out = append(out, cidr)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func isManagedDefaultTrustedProxies(list []string) bool {
+	if len(list) == 0 {
+		return true
+	}
+	for _, raw := range list {
+		switch strings.TrimSpace(raw) {
+		case "127.0.0.1/32", "127.0.0.1", "::1/128", "::1", "10.42.0.0/16", "10.42.0.1/32":
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func (c *inClusterNodeControl) setAPIServiceType(ctx context.Context, svcType corev1.ServiceType) error {

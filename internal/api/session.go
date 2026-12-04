@@ -184,10 +184,11 @@ func rootDomainIP(rootDomain string) (netip.Addr, bool) {
 
 // SessionAuth requires an enabled local_auth_enabled setting and a cookie hash resolving to a live user.
 type SessionAuth struct {
-	Repo          Repo
-	RootDomain    string
-	AdminHostname string
-	Now           func() time.Time
+	Repo           Repo
+	RootDomain     string
+	AdminHostname  string
+	AdminEdgeCheck func(*http.Request) bool
+	Now            func() time.Time
 }
 
 func (s SessionAuth) now() time.Time {
@@ -230,12 +231,13 @@ func (s SessionAuth) Authenticate(r *http.Request) (*Principal, error) {
 			log.Printf("api: record session activity (request_id=%s): %v", requestIDFromContext(ctx), err)
 		}
 	}
+	adminEdge := s.AdminEdgeCheck == nil || s.AdminEdgeCheck(r)
 	return &Principal{
 		UserID:         u.ID,
 		Username:       u.Username,
 		Email:          u.Email,
 		Role:           u.Role,
-		ViaAdminAccess: staffRole(u.Role) && hostIsAdminConsole(r, s.RootDomain, s.AdminHostname),
+		ViaAdminAccess: staffRole(u.Role) && hostIsAdminConsole(r, s.RootDomain, s.AdminHostname) && adminEdge,
 		EmailVerified:  u.EmailVerified,
 		ViaSession:     true,
 		ReauthAt:       u.ReauthAt,

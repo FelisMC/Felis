@@ -548,6 +548,7 @@ func takeDownCloudflareEdge(ctx context.Context, out io.Writer) error {
 		{"deployment", platform.CloudflaredName},
 		{"secret", platform.CloudflaredSecretName},
 		{"networkpolicy", platform.CloudflaredName + "-egress"},
+		{"networkpolicy", platform.APICloudflaredIngressPolicyName},
 	} {
 		if err := kubectl(ctx, "-n", platform.DefaultControlNamespace, "delete", target[0], target[1], "--ignore-not-found"); err != nil {
 			return fmt.Errorf("delete %s %s: %w", target[0], target[1], err)

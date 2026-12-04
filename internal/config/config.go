@@ -151,11 +151,12 @@ func (v VelocityConfig) DefaultUseLobby() bool {
 	return true
 }
 
-// AuthConfig is the [auth] table; the API does not verify Access JWTs, a set audience only marks an install behind Cloudflare.
+// AuthConfig configures web hostnames, client IP extraction, and optional Cloudflare Access origin checks.
 type AuthConfig struct {
-	AdminHostname string `toml:"admin_hostname"`
-	PanelHostname string `toml:"panel_hostname"`
-	AccessJWTAud  string `toml:"access_jwt_aud"`
+	AdminHostname    string `toml:"admin_hostname"`
+	PanelHostname    string `toml:"panel_hostname"`
+	AccessJWTAud     string `toml:"access_jwt_aud"`
+	AccessTeamDomain string `toml:"access_team_domain"`
 	// ClientIPHeader defaults to the TCP peer, or CF-Connecting-IP when AccessJWTAud is set.
 	ClientIPHeader string   `toml:"client_ip_header"`
 	TrustedProxies []string `toml:"trusted_proxies"`
@@ -205,6 +206,32 @@ func (a AuthConfig) EffectiveClientIPHeader() string {
 // DirectAccess reports that no reverse proxy or Cloudflare Tunnel fronts the panel, so it is reached on its NodePort.
 func (a AuthConfig) DirectAccess() bool {
 	return a.ClientIPHeader == "" && a.AccessJWTAud == ""
+}
+
+// HasNonLoopbackTrustedProxy reports whether trusted_proxies authorizes at least one non-loopback address.
+func (a AuthConfig) HasNonLoopbackTrustedProxy() bool {
+	pfxs, err := a.ParsedTrustedProxies()
+	if err != nil {
+		return false
+	}
+	for _, pfx := range pfxs {
+		if !pfx.Addr().IsLoopback() {
+			return true
+		}
+	}
+	return false
+}
+
+// HasExplicitAccessAUD reports a configured Cloudflare Access application audience rather than the tunnel marker.
+func (a AuthConfig) HasExplicitAccessAUD() bool {
+	return a.AccessJWTAud != "" && a.AccessJWTAud != "cloudflare-tunnel"
+}
+
+func validateAccessTeamDomain(raw string) error {
+	if strings.TrimSpace(raw) != raw || strings.ContainsAny(raw, " \t\r\n/:?#") || !strings.Contains(raw, ".") {
+		return fmt.Errorf("config: [auth] access_team_domain %q must be a bare Cloudflare Access team hostname (e.g. team.cloudflareaccess.com)", raw)
+	}
+	return nil
 }
 
 type K8sConfig struct {
@@ -532,6 +559,14 @@ func (c *Config) Validate() error {
 	}
 	if _, err := c.Auth.ParsedTrustedProxies(); err != nil {
 		return err
+	}
+	if c.Auth.AccessTeamDomain != "" {
+		if err := validateAccessTeamDomain(c.Auth.AccessTeamDomain); err != nil {
+			return err
+		}
+		if !c.Auth.HasExplicitAccessAUD() {
+			return fmt.Errorf("config: [auth] access_team_domain requires an explicit Access application audience in access_jwt_aud")
+		}
 	}
 	return c.validateAuthSources()
 }

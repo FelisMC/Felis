@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -11,8 +12,10 @@ import (
 	"felis.lolicon.best/internal/placement"
 	"felis.lolicon.best/internal/platform"
 
+	"github.com/BurntSushi/toml"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -25,6 +28,7 @@ func newInClusterTestRig(t *testing.T) (*inClusterNodeControl, client.Client) {
 	scheme := runtime.NewScheme()
 	_ = corev1.AddToScheme(scheme)
 	_ = appsv1.AddToScheme(scheme)
+	_ = networkingv1.AddToScheme(scheme)
 
 	cfgSecret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: platform.ConfigSecretName, Namespace: platform.DefaultControlNamespace},
@@ -157,5 +161,91 @@ func TestInClusterNodeControlValidation(t *testing.T) {
 	}
 	if err := nc.restartDeployment(ctx, platform.SAAPI); !apierrors.IsNotFound(err) {
 		t.Fatalf("restartDeployment missing = %v, want NotFound error", err)
+	}
+}
+
+func TestInClusterConnectionModeProxyTrustAndPolicies(t *testing.T) {
+	nc, cl := newInClusterTestRig(t)
+	ctx := context.Background()
+	ctrlNode := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:   "ctrl-1",
+			Labels: map[string]string{placement.LabelRole: placement.RoleController},
+		},
+		Spec:   corev1.NodeSpec{PodCIDR: "10.42.0.0/24"},
+		Status: corev1.NodeStatus{Addresses: []corev1.NodeAddress{{Type: corev1.NodeInternalIP, Address: "192.168.10.5"}}},
+	}
+	if err := cl.Create(ctx, ctrlNode); err != nil {
+		t.Fatalf("create controller node: %v", err)
+	}
+
+	readCfg := func() config.Config {
+		t.Helper()
+		var sec corev1.Secret
+		if err := cl.Get(ctx, client.ObjectKey{Namespace: platform.DefaultControlNamespace, Name: platform.ConfigSecretName}, &sec); err != nil {
+			t.Fatalf("get config secret: %v", err)
+		}
+		var cfg config.Config
+		if _, err := toml.Decode(string(sec.Data["felis.toml"]), &cfg); err != nil {
+			t.Fatalf("decode felis.toml: %v", err)
+		}
+		return cfg
+	}
+
+	// Switch to Cloudflare mode: deploys APICloudflaredIngressPolicy and narrows trusted_proxies away from 10.42.0.0/16.
+	tok := "eyJhIjoiMSIsInQiOiIyIiwicyI6IjMifQ=="
+	task, err := nc.Start(ctx, nodecontrol.Request{
+		Action:  "connection-configure",
+		Params:  map[string]string{"mode": "cloudflare", "adminHost": "op.console.example.com"},
+		Secrets: map[string]string{"tunnelToken": tok},
+	}, "u-owner")
+	if err != nil {
+		t.Fatalf("Start cloudflare: %v", err)
+	}
+	if done := waitTaskDone(t, nc, task.ID); done.State != "succeeded" {
+		t.Fatalf("cloudflare failed: %s", done.Error)
+	}
+	var apiNP networkingv1.NetworkPolicy
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: platform.DefaultControlNamespace, Name: platform.APICloudflaredIngressPolicyName}, &apiNP); err != nil {
+		t.Fatalf("expected API ingress policy: %v", err)
+	}
+	cfCfg := readCfg()
+	if slices.Contains(cfCfg.Auth.TrustedProxies, "10.42.0.0/16") {
+		t.Fatalf("cloudflare trusted_proxies leaked broad pod CIDR: %v", cfCfg.Auth.TrustedProxies)
+	}
+
+	// Switch to reverse-proxy mode: removes cloudflared policies and populates CNI gateway + node internal IP.
+	task, err = nc.Start(ctx, nodecontrol.Request{
+		Action: "connection-configure",
+		Params: map[string]string{"mode": "reverse-proxy", "adminHost": "op.console.example.com"},
+	}, "u-owner")
+	if err != nil {
+		t.Fatalf("Start reverse-proxy: %v", err)
+	}
+	if done := waitTaskDone(t, nc, task.ID); done.State != "succeeded" {
+		t.Fatalf("reverse-proxy failed: %s", done.Error)
+	}
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: platform.DefaultControlNamespace, Name: platform.APICloudflaredIngressPolicyName}, &apiNP); !apierrors.IsNotFound(err) {
+		t.Fatalf("expected API ingress policy deleted on reverse-proxy switch, got err=%v", err)
+	}
+	rpCfg := readCfg()
+	if !rpCfg.Auth.HasNonLoopbackTrustedProxy() || !slices.Contains(rpCfg.Auth.TrustedProxies, "10.42.0.1/32") || !slices.Contains(rpCfg.Auth.TrustedProxies, "192.168.10.5/32") {
+		t.Fatalf("reverse-proxy trusted_proxies = %v, want CNI gateway and node IP", rpCfg.Auth.TrustedProxies)
+	}
+
+	// Switch to local mode clears ClientIPHeader.
+	task, err = nc.Start(ctx, nodecontrol.Request{
+		Action: "connection-configure",
+		Params: map[string]string{"mode": "local"},
+	}, "u-owner")
+	if err != nil {
+		t.Fatalf("Start local: %v", err)
+	}
+	if done := waitTaskDone(t, nc, task.ID); done.State != "succeeded" {
+		t.Fatalf("local failed: %s", done.Error)
+	}
+	localCfg := readCfg()
+	if localCfg.Auth.ClientIPHeader != "" || localCfg.Auth.AccessJWTAud != "" {
+		t.Fatalf("local mode kept edge fields: %+v", localCfg.Auth)
 	}
 }

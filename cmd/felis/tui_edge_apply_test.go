@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -192,5 +193,46 @@ func TestConnectorConnCount(t *testing.T) {
 				t.Errorf("connectorConnCount(%s) = %d, want %d", c.json, got, c.want)
 			}
 		})
+	}
+}
+
+func TestUpdateAuthConfigModes(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "felis.toml")
+	base := "[server]\nroot_domain = \"example.com\"\n[database]\nurl = \"postgres://felis@db/felis\"\n"
+	if err := os.WriteFile(path, []byte(base), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	load := func() *config.Config {
+		t.Helper()
+		cfg, err := config.Load(path)
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		return cfg
+	}
+
+	if err := updateAuthConfig(path, "console.example.com", "op.console.example.com", "cloudflare-tunnel", "CF-Connecting-IP"); err != nil {
+		t.Fatalf("cloudflare mode: %v", err)
+	}
+	cfg := load()
+	if slices.Contains(cfg.Auth.TrustedProxies, "10.42.0.0/16") {
+		t.Fatalf("cloudflare mode kept broad pod CIDR: %v", cfg.Auth.TrustedProxies)
+	}
+
+	if err := updateAuthConfig(path, "console.example.com", "op.console.example.com", "", "X-Forwarded-For"); err != nil {
+		t.Fatalf("reverse-proxy mode: %v", err)
+	}
+	cfg = load()
+	if !cfg.Auth.HasNonLoopbackTrustedProxy() || !slices.Contains(cfg.Auth.TrustedProxies, "10.42.0.1/32") {
+		t.Fatalf("reverse-proxy mode trusted_proxies = %v, want CNI gateway", cfg.Auth.TrustedProxies)
+	}
+
+	if err := updateAuthConfig(path, "console.example.com", "op.console.example.com", "", ""); err != nil {
+		t.Fatalf("local mode: %v", err)
+	}
+	cfg = load()
+	if len(cfg.Auth.TrustedProxies) != 0 || cfg.Auth.ClientIPHeader != "" {
+		t.Fatalf("local mode did not clear managed proxy config: %+v", cfg.Auth)
 	}
 }

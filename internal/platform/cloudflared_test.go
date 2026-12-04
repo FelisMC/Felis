@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	appsv1 "k8s.io/api/apps/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 )
@@ -11,8 +12,8 @@ import (
 func TestCloudflaredObjects_SecurityBoundaries(t *testing.T) {
 	p := Params{VelocityCIDRs: []string{"10.0.0.5/32"}}.withDefaults()
 	objs := CloudflaredObjects(p)
-	if len(objs) != 2 {
-		t.Fatalf("CloudflaredObjects len = %d, want 2", len(objs))
+	if len(objs) != 3 {
+		t.Fatalf("CloudflaredObjects len = %d, want 3", len(objs))
 	}
 	dep, ok := objs[0].(*appsv1.Deployment)
 	if !ok {
@@ -21,6 +22,10 @@ func TestCloudflaredObjects_SecurityBoundaries(t *testing.T) {
 	np, ok := objs[1].(*networkingv1.NetworkPolicy)
 	if !ok {
 		t.Fatalf("obj[1] = %T, want *networkingv1.NetworkPolicy", objs[1])
+	}
+	apiNP, ok := objs[2].(*networkingv1.NetworkPolicy)
+	if !ok {
+		t.Fatalf("obj[2] = %T, want *networkingv1.NetworkPolicy", objs[2])
 	}
 
 	pod := dep.Spec.Template.Spec
@@ -77,5 +82,37 @@ func TestCloudflaredObjects_SecurityBoundaries(t *testing.T) {
 	}
 	if len(np.Spec.Egress[1].Ports) != 1 || np.Spec.Egress[1].Ports[0].Port.IntVal != apiHTTPSPort {
 		t.Fatalf("cloudflared API egress must be restricted to HTTPS port %d, got %+v", apiHTTPSPort, np.Spec.Egress[1].Ports)
+	}
+
+	// Verify API ingress policy isolates HTTPS (8443) to cloudflared and internal (8081) to service callers.
+	if !admits(t, apiNP, DefaultControlNamespace, cfLabels, apiHTTPSPort) {
+		t.Fatal("API policy must admit cloudflared on 8443")
+	}
+	if admits(t, apiNP, DefaultControlNamespace, cfLabels, apiInternalPort) || admits(t, apiNP, DefaultControlNamespace, cfLabels, 8080) {
+		t.Fatal("cloudflared must NOT reach internal port 8081 or external HTTP 8080")
+	}
+	tenantLabels := map[string]string{v1alpha1.LabelManagedBy: "felis-operator", v1alpha1.LabelComponent: "server"}
+	for _, port := range []int32{apiHTTPSPort, apiInternalPort, 8080} {
+		if admits(t, apiNP, DefaultMinecraftNamespace, tenantLabels, port) {
+			t.Fatalf("tenant game server must NOT reach felis-api port %d", port)
+		}
+	}
+	velLabels := map[string]string{LabelName: appName, LabelComponent: ComponentVelocity}
+	if !admits(t, apiNP, DefaultControlNamespace, velLabels, apiInternalPort) {
+		t.Fatal("velocity must reach internal port 8081")
+	}
+	if !admits(t, apiNP, DefaultControlNamespace, controlPlanePodLabels(ComponentOperator), apiInternalPort) {
+		t.Fatal("control plane operator must reach internal port 8081")
+	}
+	if !admits(t, apiNP, DefaultBuildNamespace, map[string]string{"job-name": "kaniko-1"}, apiInternalPort) {
+		t.Fatal("build pods must reach internal port 8081")
+	}
+	loginLabels := map[string]string{v1alpha1.LabelServer: "login", v1alpha1.LabelSystemRole: "login"}
+	if !admits(t, apiNP, DefaultMinecraftNamespace, loginLabels, apiInternalPort) {
+		t.Fatal("login system server must reach internal port 8081")
+	}
+	maintLabels := map[string]string{v1alpha1.LabelManagedBy: "felis-files"}
+	if !admits(t, apiNP, DefaultMinecraftNamespace, maintLabels, apiInternalPort) {
+		t.Fatal("maintenance job must reach internal port 8081")
 	}
 }
