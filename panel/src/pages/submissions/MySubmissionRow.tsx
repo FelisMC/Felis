@@ -1,0 +1,172 @@
+import { ChevronDown, ChevronUp, Trash2 } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { InlineConfirm } from "@/components/InlineConfirm";
+import { SubmissionStatusBadge } from "@/components/SubmissionStatusBadge";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { formatAbsolute, formatRelative } from "@/lib/format";
+import type { Submission } from "@/lib/types";
+import { cn } from "@/lib/utils";
+import { BUILD_STATUS_I18N, BUILD_STATUS_STYLE } from "./mySubmissions.utils";
+
+export function MySubmissionRow({
+  sub,
+  locale,
+  now,
+  isExpanded,
+  onToggleExpand,
+  confirmingWithdraw,
+  withdrawing,
+  anyWithdrawing,
+  onRequestWithdraw,
+  onCancelWithdraw,
+  onConfirmWithdraw,
+}: {
+  sub: Submission;
+  locale: string;
+  now: number;
+  isExpanded: boolean;
+  onToggleExpand: () => void;
+  confirmingWithdraw: boolean;
+  withdrawing: boolean;
+  anyWithdrawing: boolean;
+  onRequestWithdraw: () => void;
+  onCancelWithdraw: () => void;
+  onConfirmWithdraw: () => void;
+}) {
+  const { t } = useTranslation("submissions");
+
+  return (
+    <div className="flex flex-col">
+      <div
+        onClick={onToggleExpand}
+        className={cn(
+          "grid grid-cols-1 md:grid-cols-12 gap-3 px-4 py-3.5 items-center cursor-pointer transition-colors text-sm hover:bg-muted/30",
+          isExpanded && "bg-muted/20",
+        )}
+      >
+        <div className="col-span-1 md:col-span-6 flex items-center gap-2 min-w-0">
+          {isExpanded ? (
+            <ChevronUp className="h-4 w-4 shrink-0 text-muted-foreground/80" />
+          ) : (
+            <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground/80" />
+          )}
+          <div className="truncate flex flex-col">
+            <span className="font-medium text-foreground truncate" title={sub.display_name}>
+              {sub.display_name}
+            </span>
+            <span className="font-mono text-[10px] text-muted-foreground/75 truncate mt-0.5">
+              ID: {sub.id}
+            </span>
+          </div>
+        </div>
+
+        <div className="col-span-1 md:col-span-3 md:text-center">
+          <SubmissionStatusBadge status={sub.status} />
+        </div>
+
+        <div className="col-span-1 md:col-span-3 text-muted-foreground text-xs" title={formatAbsolute(sub.created_at, locale)}>
+          {formatRelative(sub.created_at, now, locale)}
+        </div>
+      </div>
+
+      {isExpanded && (
+        <div className="px-10 py-3 bg-muted/20 border-t border-b border-border/40 text-xs text-muted-foreground space-y-2">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <p className="font-semibold text-foreground mb-1">{t("field_context_ref")}</p>
+              <pre className="font-mono bg-background border rounded p-1.5 truncate select-all">{sub.context_ref}</pre>
+            </div>
+            {sub.context_sha256 && (
+              <div>
+                <p className="font-semibold text-foreground mb-1">{t("field_context_sha256")}</p>
+                <pre className="font-mono bg-background border rounded p-1.5 truncate select-all" title={t("field_context_sha256_hint")}>
+                  {sub.context_sha256}
+                </pre>
+              </div>
+            )}
+            {sub.image_ref && (
+              <div>
+                <p className="font-semibold text-foreground mb-1">{t("field_image_ref")}</p>
+                <pre className="font-mono bg-background border rounded p-1.5 truncate select-all">{sub.image_ref}</pre>
+              </div>
+            )}
+          </div>
+
+          {sub.status === "pending_review" && (
+            <div className="pt-2 border-t border-border/20 mt-2 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] text-muted-foreground/80">{t("withdraw_hint")}</span>
+              {confirmingWithdraw ? (
+                <InlineConfirm
+                  open={true}
+                  confirming={withdrawing}
+                  onConfirm={onConfirmWithdraw}
+                  onCancel={onCancelWithdraw}
+                  confirmLabel={t("withdraw_confirm")}
+                  cancelLabel={t("withdraw_cancel")}
+                  className="flex shrink-0 items-center gap-1"
+                />
+              ) : (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-7 shrink-0 border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                  onClick={onRequestWithdraw}
+                  disabled={anyWithdrawing}
+                  title={t("withdraw_hint")}
+                >
+                  <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                  {t("withdraw_btn")}
+                </Button>
+              )}
+            </div>
+          )}
+
+          {sub.status !== "pending_review" && (
+            <div className="pt-1 border-t border-border/20 mt-2 flex flex-col gap-1.5">
+              {sub.reviewed_by && (
+                <div>
+                  <span className="font-semibold text-foreground mr-1.5">{t("table_reviewed_by")}:</span>
+                  <code className="font-mono text-muted-foreground">{sub.reviewed_by}</code>
+                  {sub.reviewed_at && (
+                    <span className="text-[10px] text-muted-foreground/60 ml-2">
+                      ({formatAbsolute(sub.reviewed_at, locale)})
+                    </span>
+                  )}
+                </div>
+              )}
+              {sub.status === "rejected" && sub.reject_reason && (
+                <div className="text-rose-500 font-medium">
+                  <span className="font-semibold text-foreground mr-1.5">{t("table_reject_reason")}:</span>
+                  {sub.reject_reason}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Submitters rely on this panel to inspect linked build failures because build logs are admin-tier. */}
+          {sub.build_id && sub.build_status && (
+            <div className="pt-1 border-t border-border/20 mt-2 flex flex-col gap-1.5">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-semibold text-foreground">{t("table_build_status")}:</span>
+                <Badge
+                  variant="outline"
+                  className={cn("font-medium select-none pointer-events-none", BUILD_STATUS_STYLE[sub.build_status])}
+                >
+                  {t(BUILD_STATUS_I18N[sub.build_status])}
+                </Badge>
+                <code className="font-mono text-[10px] text-muted-foreground/75">{sub.build_id}</code>
+              </div>
+              {sub.build_status === "failed" && sub.build_error && (
+                <div className="text-rose-500 font-medium break-all whitespace-pre-wrap">
+                  <span className="font-semibold text-foreground mr-1.5">{t("table_build_error")}:</span>
+                  {sub.build_error}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,7 +1,18 @@
 import { shownPhase } from "@/components/PhaseBadge";
+import type { TagOption } from "@/components/TagFilterPopover";
+import { isDisabledLobbyServer, type PlatformCapabilities } from "@/lib/capabilities";
 import { AccessRoles, ServerPhase } from "@/lib/domain";
+import { matchScore } from "@/lib/fuzzy";
 import { canOperateRole, type EffectiveAccessRole } from "@/lib/ownership";
-import type { AccessRole, AutostartPolicy, DesiredState, Phase, RetireState } from "@/lib/types";
+import type {
+  AccessRole,
+  AutostartPolicy,
+  DesiredState,
+  FleetServer,
+  MyServerView,
+  Phase,
+  RetireState,
+} from "@/lib/types";
 
 export const PHASES: Phase[] = [
   ServerPhase.Running,
@@ -113,4 +124,133 @@ export function rowAccessRole(s: UnifiedServer, isAdmin: boolean): EffectiveAcce
 // Platform services have their own controls; everything else requires operator or higher access.
 export function selectable(s: UnifiedServer, isAdmin: boolean): boolean {
   return !s.system && canOperateRole(rowAccessRole(s, isAdmin));
+}
+
+function toBaseServer(
+  s: FleetServer | MyServerView,
+  phase: Phase,
+  ready: boolean,
+): UnifiedServer {
+  return {
+    cpu: s.cpu,
+    memory: s.memory,
+    cpuMilli: s.cpuMilli,
+    memoryBytes: s.memoryBytes,
+    name: s.name,
+    displayName: s.displayName,
+    subdomain: s.subdomain,
+    phase,
+    ready,
+    desiredState: s.desiredState,
+    diskFull: s.diskFull,
+    autostartPolicy: s.autostartPolicy,
+    playersOnline: s.playersOnline,
+    playersMax: s.playersMax,
+    playerCountUnknown: s.playerCountUnknown,
+    autoRestarts: s.autoRestarts,
+    startGaveUp: s.startGaveUp,
+    claimable: s.claimable,
+    owned: s.owned,
+    retiring: s.retiring,
+    tags: s.tags,
+    protected: s.protected,
+    accessRole: s.accessRole,
+  };
+}
+
+export function toUnifiedServers(
+  data: FleetServer[] | MyServerView[] | null | undefined,
+  isAdmin: boolean,
+  caps: PlatformCapabilities,
+  mineLabel: string,
+): UnifiedServer[] {
+  if (!data) return [];
+  if (isAdmin) {
+    return (data as FleetServer[])
+      .filter((s) => !isDisabledLobbyServer(s.name, caps))
+      .map((s) => ({
+        ...toBaseServer(s, s.phase, s.ready),
+        nodeName: s.nodeName,
+        owner: s.owner,
+        endpointAddress: s.endpointAddress,
+        ownerUnknown: s.ownerUnknown,
+        system: s.system,
+      }));
+  }
+  return (data as MyServerView[])
+    .filter((s) => !isDisabledLobbyServer(s.name, caps))
+    .map((s) => ({
+      ...toBaseServer(s, s.phase ?? "Unknown", s.phase === "Running"),
+      owner: s.owned ? mineLabel : undefined,
+    }));
+}
+
+export function collectAvailableTags(servers: UnifiedServer[]): TagOption[] {
+  const map = new Map<string, TagOption>();
+  for (const s of servers) {
+    const seen = new Set<string>();
+    for (const tag of s.tags ?? []) {
+      const key = tag.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const existing = map.get(key);
+      if (existing) existing.count += 1;
+      else map.set(key, { key, label: tag, count: 1 });
+    }
+  }
+  return [...map.values()].sort((a, b) => labelOrder.compare(a.label, b.label));
+}
+
+export interface FleetStats {
+  counts: Record<Phase, number>;
+  playersOnline: number;
+  playersMax: number;
+  total: number;
+}
+
+export function computeFleetStats(servers: UnifiedServer[]): FleetStats {
+  const counts: Record<Phase, number> = {
+    Running: 0,
+    Starting: 0,
+    Stopping: 0,
+    Stopped: 0,
+    Failed: 0,
+    Unknown: 0,
+    Hibernating: 0,
+    Hibernated: 0,
+  };
+  let playersOnline = 0;
+  let playersMax = 0;
+  for (const s of servers) {
+    const phase = shownPhase(s);
+    if (counts[phase] !== undefined) counts[phase]++;
+    else counts.Unknown++;
+    playersOnline += s.playersOnline ?? 0;
+    playersMax += s.playersMax ?? 0;
+  }
+  return { counts, playersOnline, playersMax, total: servers.length };
+}
+
+export function filterAndSortServers(
+  servers: UnifiedServer[],
+  query: string,
+  phaseFilter: Phase | "all",
+  activeTags: string[],
+  sort: SortKey,
+): UnifiedServer[] {
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const rowOk = (s: UnifiedServer) =>
+    (phaseFilter === "all" || shownPhase(s) === phaseFilter) &&
+    activeTags.every((key) => s.tags?.some((tag) => tag.toLowerCase() === key));
+  const order = compareBy(sort);
+  if (terms.length === 0) return servers.filter(rowOk).sort(order);
+  const scored: { s: UnifiedServer; score: number }[] = [];
+  for (const s of servers) {
+    if (!rowOk(s)) continue;
+    const score = matchScore([s.name, s.displayName ?? "", s.subdomain ?? "", s.owner ?? ""], terms);
+    if (score >= 0) scored.push({ s, score });
+  }
+  // A search leads with the best match; the picked order ranks equal matches.
+  scored.sort((a, b) => b.score - a.score || order(a.s, b.s));
+  return scored.map((x) => x.s);
 }
