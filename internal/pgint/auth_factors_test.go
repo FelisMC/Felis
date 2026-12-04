@@ -144,3 +144,50 @@ func TestTrustedDevicesCapRevocationAndRefund(t *testing.T) {
 		t.Fatalf("attempts after refund = %d, want 2", attempts)
 	}
 }
+
+func TestUpdateUserRoleChangeRevokesSessionsKeysAndDevices(t *testing.T) {
+	ctx := context.Background()
+	u := newUser(t, "user", "role-rev")
+	now := mustNow().Truncate(time.Second)
+
+	sessHash := newSession(t, u.ID, "role-sess", now.Add(time.Hour))
+	if err := repo.CreateAPIToken(ctx, &api.APIToken{
+		ID: "tok-plain-" + suffix(t), UserID: u.ID, Name: "plain", Prefix: "felis_pat_11111111",
+	}, "hash-plain-"+suffix(t), 10, now); err != nil {
+		t.Fatalf("CreateAPIToken plain: %v", err)
+	}
+	devID := "dev-role-" + u.ID
+	if err := repo.UpsertTrustedDevice(ctx, u.ID, devID, now, now.Add(time.Hour), 10); err != nil {
+		t.Fatalf("UpsertTrustedDevice: %v", err)
+	}
+
+	// Username-only update must leave sessions, API keys, and trusted devices intact.
+	newName := u.Username + "-renamed"
+	if _, err := repo.UpdateUser(ctx, u.ID, api.UpdateUserInput{Username: &newName}, "owner"); err != nil {
+		t.Fatalf("UpdateUser username: %v", err)
+	}
+	if _, err := repo.SessionUser(ctx, sessHash, now); err != nil {
+		t.Fatalf("session revoked on username edit: %v", err)
+	}
+	if toks, err := repo.ListAPITokens(ctx, u.ID, now); err != nil || len(toks) != 1 {
+		t.Fatalf("api tokens after username edit = (%d, %v), want 1", len(toks), err)
+	}
+	if ok, err := repo.IsTrustedDeviceActive(ctx, u.ID, devID, now); err != nil || !ok {
+		t.Fatalf("device after username edit = (%v, %v), want true", ok, err)
+	}
+
+	// Role change (promotion OR demotion) must revoke all sessions, API keys, and trusted devices atomically.
+	adminRole := "admin"
+	if _, err := repo.UpdateUser(ctx, u.ID, api.UpdateUserInput{Role: &adminRole}, "owner"); err != nil {
+		t.Fatalf("UpdateUser role: %v", err)
+	}
+	if _, err := repo.SessionUser(ctx, sessHash, now); !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("session remained valid after promotion: %v", err)
+	}
+	if toks, err := repo.ListAPITokens(ctx, u.ID, now); err != nil || len(toks) != 0 {
+		t.Fatalf("api tokens remained active after promotion: (%d, %v)", len(toks), err)
+	}
+	if ok, err := repo.IsTrustedDeviceActive(ctx, u.ID, devID, now); err != nil || ok {
+		t.Fatalf("device remained active after promotion: (%v, %v)", ok, err)
+	}
+}

@@ -405,6 +405,8 @@ type Repo interface {
 	ListAPITokens(ctx context.Context, userID string, now time.Time) ([]APIToken, error)
 	// RevokeAPIToken returns ErrNotFound for another user's or an already revoked key.
 	RevokeAPIToken(ctx context.Context, userID, id string, now time.Time) error
+	// RevokeAllUserAPITokens revokes all active API keys owned by userID.
+	RevokeAllUserAPITokens(ctx context.Context, userID string, now time.Time) error
 	// APITokenUser resolves a live key of an active account.
 	APITokenUser(ctx context.Context, hash string, now time.Time) (*StaffUser, *APIToken, error)
 	TouchAPIToken(ctx context.Context, id string, now time.Time) error

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 const (
@@ -97,5 +98,17 @@ func TestPanelLanguageFallsBackToEmptyOnStoreFailure(t *testing.T) {
 	repo.settings[defaultLanguageKey] = []byte(`{"language":"fr"}`)
 	if got := read(); got != "" {
 		t.Fatalf("invalid stored value returned %q", got)
+	}
+}
+
+func TestDefaultLanguageRequiresReauth(t *testing.T) {
+	repo := newFakeRepo()
+	a := newTestAPI(repo, newFakeCluster())
+	repo.passkeyCreds["pk"] = PasskeyCredential{ID: "pk", UserID: "owner", UserVerified: true, CreatedAt: frozenNow}
+	a.External = staticExternal{p: &Principal{
+		UserID: "owner", Role: "owner", ViaAdminAccess: true, ViaSession: true, ReauthAt: frozenNow.Add(-time.Hour),
+	}}
+	if w := do(a.ExternalHandler(), "PUT", defaultLanguagePath, `{"language":"en-US","revision":"x"}`, jsonHeader); w.Code != 403 || decodeErr(t, w) != "reauth_required" {
+		t.Fatalf("stale-reauth PUT = %d %s, want 403 reauth_required", w.Code, w.Body.String())
 	}
 }

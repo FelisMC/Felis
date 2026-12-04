@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestOwnerAccountProtectedFromPanelMutations(t *testing.T) {
@@ -293,5 +294,59 @@ func TestAPIKeyRefusedForUserIdentityMutations(t *testing.T) {
 				t.Fatalf("code = %d (%s), want 403 session_required", w.Code, w.Body.String())
 			}
 		})
+	}
+}
+
+func TestRoleChangeRevokesSessionsKeysAndDevicesAndQuotaWritesRequireReauth(t *testing.T) {
+	now := frozenNow
+	repo := newFakeRepo()
+	repo.seedUser(UserView{ID: "usr-root", Username: "root", Email: "root@example.net", Role: "owner"})
+	repo.seedUser(UserView{ID: "u2", Username: "alice", Email: "alice@example.net", Role: "user"})
+	repo.staff["alice"] = &StaffUser{ID: "u2", Username: "alice", Email: "alice@example.net", Role: "user"}
+	repo.passkeyCreds["pk-root"] = PasskeyCredential{ID: "pk-root", UserID: "usr-root", CredentialID: "c-root", UserVerified: true, CreatedAt: now}
+
+	repo.sessions[hashCookie("root-sess")] = &fakeSession{userID: "usr-root", lastSeen: now, expiresAt: now.Add(time.Hour)}
+	repo.sessions[hashCookie("alice-sess")] = &fakeSession{userID: "u2", lastSeen: now, expiresAt: now.Add(time.Hour)}
+	_ = repo.CreateAPIToken(context.Background(), &APIToken{ID: "k-plain", UserID: "u2", Name: "p", Prefix: "felis_pat_aaaaaaaa"}, "h-p", 10, now)
+	_ = repo.CreateAPIToken(context.Background(), &APIToken{ID: "k-admin", UserID: "u2", Name: "a", Prefix: "felis_pat_bbbbbbbb", Admin: true}, "h-a", 10, now)
+	_ = repo.UpsertTrustedDevice(context.Background(), "u2", "0123456789abcdef0123456789abcdef", now, now.Add(time.Hour), 10)
+
+	api := newTestAPI(repo, newFakeCluster())
+	api.External = staticExternal{p: &Principal{
+		UserID: "usr-root", Username: "root", Email: "root@example.net", Role: "owner",
+		ViaAdminAccess: true, ViaSession: true, ReauthAt: now.Add(-time.Hour),
+	}}
+	eh := api.ExternalHandler()
+
+	// Stale-reauth Owner session cannot modify or clear quotas.
+	if w := do(eh, "PUT", "/api/v1/users/u2/quotas", `{"max_servers":3}`, jsonHeader); w.Code != http.StatusForbidden || decodeErr(t, w) != "reauth_required" {
+		t.Fatalf("set quotas without reauth = %d %s, want 403 reauth_required", w.Code, w.Body.String())
+	}
+	if w := do(eh, "DELETE", "/api/v1/users/u2/quotas", "", nil); w.Code != http.StatusForbidden || decodeErr(t, w) != "reauth_required" {
+		t.Fatalf("clear quotas without reauth = %d %s, want 403 reauth_required", w.Code, w.Body.String())
+	}
+
+	// Grant fresh reauth; promotion to admin must revoke all existing sessions, API keys, and trusted devices of target user.
+	api.External = staticExternal{p: &Principal{
+		UserID: "usr-root", Username: "root", Email: "root@example.net", Role: "owner",
+		ViaAdminAccess: true, ViaSession: true, ReauthAt: now,
+	}}
+	eh = api.ExternalHandler()
+	if w := do(eh, "PUT", "/api/v1/users/u2/quotas", `{"max_servers":3}`, jsonHeader); w.Code != http.StatusOK {
+		t.Fatalf("set quotas after reauth = %d %s", w.Code, w.Body.String())
+	}
+	if w := do(eh, "PATCH", "/api/v1/users/u2", `{"role":"admin"}`, jsonHeader); w.Code != http.StatusOK {
+		t.Fatalf("promote user = %d %s", w.Code, w.Body.String())
+	}
+	if !repo.sessions[hashCookie("alice-sess")].revoked {
+		t.Fatal("role promotion must revoke existing sessions")
+	}
+	for _, tok := range repo.apiTokens {
+		if !tok.revoked {
+			t.Fatalf("role promotion left API key %q active", tok.ID)
+		}
+	}
+	if ok, _ := repo.IsTrustedDeviceActive(context.Background(), "u2", "0123456789abcdef0123456789abcdef", now); ok {
+		t.Fatal("role promotion left trusted device active")
 	}
 }

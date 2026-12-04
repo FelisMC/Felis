@@ -253,6 +253,42 @@ func (a *API) WaitAsyncMail() {
 	a.asyncMailWG.Wait()
 }
 
+func (a *API) enqueueUnauthOTP(r *http.Request, u *StaffUser, code, auditAction string, releaseCooldown func(), flow string) error {
+	ctx := r.Context()
+	mailer := a.mailer(ctx)
+	if mailer == nil {
+		return errMailUnavailable()
+	}
+	if ok, wait := a.unauthMailGate().take(unauthMailGateKey); !ok {
+		metrics.MailTotal.WithLabelValues("otp", "throttled").Inc()
+		log.Printf("api: OTP mail refused by the unauthenticated mail budget (request_id=%s)", requestIDFromContext(ctx))
+		return errMailRateLimited(wait)
+	}
+	sentAudit := a.accountAuditEntry(r, u, auditAction, "")
+	reqID := requestIDFromContext(ctx)
+	email := u.Email
+	dispatched := a.dispatchAsyncMail(func(bgCtx context.Context) {
+		if err := mailer.SendOTP(bgCtx, email, code); err != nil {
+			metrics.MailTotal.WithLabelValues("otp", "failed").Inc()
+			log.Printf("api: %s OTP delivery failed (request_id=%s): %v", flow, reqID, err)
+			if releaseCooldown != nil {
+				releaseCooldown()
+			}
+			return
+		}
+		metrics.MailTotal.WithLabelValues("otp", "sent").Inc()
+		a.writeAudit(bgCtx, sentAudit)
+	})
+	if !dispatched {
+		metrics.MailTotal.WithLabelValues("otp", "throttled").Inc()
+		log.Printf("api: %s OTP queue saturated (request_id=%s)", flow, reqID)
+		if releaseCooldown != nil {
+			releaseCooldown()
+		}
+	}
+	return nil
+}
+
 // deliverOTP spends the shared mail budget; codes must never appear in responses or logs.
 func (a *API) deliverOTP(ctx context.Context, email, code string) error {
 	mailer := a.mailer(ctx)

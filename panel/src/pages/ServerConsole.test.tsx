@@ -436,7 +436,7 @@ describe("ServerConsole command line", () => {
   beforeEach(() => {
     calls.status.mockResolvedValue(status({ phase: "Running", desiredState: "Running", ready: true }));
     calls.sendCommand.mockResolvedValue({ name: "survival", output: "", transport: "stdin" });
-    localStorage.clear();
+    sessionStorage.clear();
   });
   afterEach(() => vi.useRealTimers());
 
@@ -645,7 +645,7 @@ describe("ServerConsole command line", () => {
   });
 
   it("walks the history with Up and Down, and brings back the line being typed", async () => {
-    localStorage.setItem(HISTORY, JSON.stringify(["say hi", "list"]));
+    sessionStorage.setItem(HISTORY, JSON.stringify(["say hi", "list"]));
     const user = userEvent.setup();
     const box = await commandLine();
 
@@ -660,7 +660,7 @@ describe("ServerConsole command line", () => {
   });
 
   it("leaves a fresh line alone on Down", async () => {
-    localStorage.setItem(HISTORY, JSON.stringify(["say hi", "list"]));
+    sessionStorage.setItem(HISTORY, JSON.stringify(["say hi", "list"]));
     const user = userEvent.setup();
     const box = await commandLine();
 
@@ -670,7 +670,7 @@ describe("ServerConsole command line", () => {
   });
 
   it("keeps each server's last 50 commands across visits, without repeats in a row", async () => {
-    localStorage.setItem(HISTORY, JSON.stringify(Array.from({ length: 50 }, (_, i) => `cmd ${i}`)));
+    sessionStorage.setItem(HISTORY, JSON.stringify(Array.from({ length: 50 }, (_, i) => `cmd ${i}`)));
     const user = userEvent.setup();
     const box = await commandLine();
 
@@ -679,7 +679,7 @@ describe("ServerConsole command line", () => {
     await user.type(box, "list{Enter}");
     await waitFor(() => expect(calls.sendCommand).toHaveBeenCalledTimes(2));
 
-    const kept = JSON.parse(localStorage.getItem(HISTORY) ?? "[]") as string[];
+    const kept = JSON.parse(sessionStorage.getItem(HISTORY) ?? "[]") as string[];
     expect(kept).toHaveLength(50);
     expect(kept[0]).toBe("cmd 1");
     expect(kept.slice(-2)).toEqual(["cmd 49", "list"]);

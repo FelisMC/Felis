@@ -117,9 +117,10 @@ type API struct {
 	// MailSettings=nil retains the static Mailer; otherwise it resolves the effective relay per send.
 	MailSettings *MailSettings
 
-	// AuthDoorLimit is per client address and MailLimit install-wide; zero disables each limit.
-	AuthDoorLimit RateLimit
-	MailLimit     RateLimit
+	// MailLimit bounds authenticated OTP/notice traffic; UnauthMailLimit falls back to MailLimit when unset.
+	AuthDoorLimit   RateLimit
+	MailLimit       RateLimit
+	UnauthMailLimit RateLimit
 	// ClientIPHeader names the edge header carrying the client address; empty means the TCP peer.
 	ClientIPHeader string
 	TrustedProxies []netip.Prefix
@@ -156,6 +157,8 @@ type API struct {
 	authDoorBuckets      *bucketSet
 	mailOnce             sync.Once
 	mailBuckets          *bucketSet
+	unauthMailOnce       sync.Once
+	unauthMailBuckets    *bucketSet
 	ServerNoticeLimit    RateLimit
 	serverNoticeOnce     sync.Once
 	serverNoticeBuckets  *bucketSet

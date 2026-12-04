@@ -74,6 +74,7 @@ func TestSignInFailuresAreAuditedAndCounted(t *testing.T) {
 	if w := do(eh, "POST", "/api/v1/auth/email/start", `{"email":"player@example.net"}`, jsonHeader); w.Code != http.StatusAccepted {
 		t.Fatalf("start = %d", w.Code)
 	}
+	api.WaitAsyncMail()
 	wrong := "000000"
 	if mailer.code == wrong {
 		wrong = "111111"

@@ -62,9 +62,9 @@ const fresh = {
   mail_available: false,
 };
 
-function renderSetup() {
+function renderSetup(initialEntry = "/setup#token=raw-token") {
   return render(
-    <MemoryRouter initialEntries={["/setup?token=raw-token"]}>
+    <MemoryRouter initialEntries={[initialEntry]}>
       <Setup />
     </MemoryRouter>,
   );
@@ -196,5 +196,13 @@ describe("Setup", () => {
 
     expect(await screen.findByText(t("auth:setup_wizard_disconnected_title"))).toBeTruthy();
     expect((screen.getByRole("button", { name: t("auth:setup_wizard_next") }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("also falls back to legacy query ?token= when fragment #token= is absent", async () => {
+    calls.setupRedeem.mockResolvedValue(fresh);
+    renderSetup("/setup?token=query-token");
+
+    expect(await screen.findByText(t("auth:setup_wizard_header_pending"))).toBeTruthy();
+    expect(calls.setupRedeem).toHaveBeenCalledWith("query-token");
   });
 });

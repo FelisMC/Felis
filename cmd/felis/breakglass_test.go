@@ -700,7 +700,7 @@ func TestPerformSetupOwner(t *testing.T) {
 	if out.ownerUsername != "owner" {
 		t.Fatalf("username = %q", out.ownerUsername)
 	}
-	const prefix = "https://op.console.example.com:30443/setup?token="
+	const prefix = "https://op.console.example.com:30443/setup#token="
 	if !strings.HasPrefix(out.setupTokenURL, prefix) {
 		t.Fatalf("URL = %q", out.setupTokenURL)
 	}

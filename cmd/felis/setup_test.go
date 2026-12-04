@@ -119,7 +119,7 @@ func TestRunHeadlessSetup(t *testing.T) {
 	if err := runHeadlessSetup(context.Background(), store, "https://op.console.example.com:30443", "root", false, false, &out); err != nil {
 		t.Fatalf("fresh headless setup: %v", err)
 	}
-	if !strings.Contains(out.String(), "https://op.console.example.com:30443/setup?token=") {
+	if !strings.Contains(out.String(), "https://op.console.example.com:30443/setup#token=") {
 		t.Fatalf("expected one-time setup URL in output, got:\n%s", out.String())
 	}
 
@@ -127,7 +127,7 @@ func TestRunHeadlessSetup(t *testing.T) {
 	if err := runHeadlessSetup(context.Background(), store, "https://op.console.example.com", "root", true, false, &out); err != nil {
 		t.Fatalf("existing owner headless setup: %v", err)
 	}
-	if strings.Contains(out.String(), "/setup?token=") || !strings.Contains(out.String(), "Platform settings") {
+	if strings.Contains(out.String(), "/setup#token=") || !strings.Contains(out.String(), "Platform settings") {
 		t.Fatalf("existing owner without -new-link should direct to Web panel, got:\n%s", out.String())
 	}
 
@@ -135,7 +135,7 @@ func TestRunHeadlessSetup(t *testing.T) {
 	if err := runHeadlessSetup(context.Background(), store, "https://op.console.example.com", "root", true, true, &out); err != nil {
 		t.Fatalf("existing owner with -new-link: %v", err)
 	}
-	if !strings.Contains(out.String(), "https://op.console.example.com/setup?token=") {
+	if !strings.Contains(out.String(), "https://op.console.example.com/setup#token=") {
 		t.Fatalf("expected fresh setup URL with -new-link, got:\n%s", out.String())
 	}
 }

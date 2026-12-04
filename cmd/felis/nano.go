@@ -93,6 +93,7 @@ func cmdNano(args []string, stdout, stderr io.Writer) int {
 		cfg.Velocity.GamePort, cfg.Velocity.GameVersion, resolvedVersion(), panel.Topology{Nano: true}))
 	fmt.Fprintf(stderr, "felis nano: hasJoined and the proxy plugin on %s; panel on port %d, operators sign in at %s\n",
 		*listen, *panelPort, httpsOrigin(defaultAdminHostname(cfg.Server.RootDomain, cfg.Auth.AdminHostname), *publicPort))
+	defer a.WaitAsyncMail()
 	return serveNano(ctx, stderr,
 		nanoListener{newAPIServer("", a.InternalHandler()), ln, nil},
 		nanoListener{panelSrv, panelLn, &tlsFiles{*tlsCert, *tlsKey}})
@@ -132,15 +133,16 @@ func nanoAPI(cfg *config.Config, repo api.Repo, publicPort int, auditExport func
 			RootDomain:    cfg.Server.RootDomain,
 			AdminHostname: cfg.Auth.AdminHostname,
 		},
-		RootDomain:     cfg.Server.RootDomain,
-		AdminHostname:  cfg.Auth.AdminHostname,
-		PanelHostname:  cfg.Auth.PanelHostname,
-		PanelPort:      publicPort,
-		AuditExport:    auditExport,
-		AuthDoorLimit:  api.RateLimit{Burst: 20, PerMinute: 20},
-		ClientIPHeader: cfg.Auth.EffectiveClientIPHeader(),
-		TrustedProxies: cfg.Auth.MustTrustedProxies(),
-		MailLimit:      api.MailRateLimit(cfg.SMTP.MaxPerHour),
+		RootDomain:      cfg.Server.RootDomain,
+		AdminHostname:   cfg.Auth.AdminHostname,
+		PanelHostname:   cfg.Auth.PanelHostname,
+		PanelPort:       publicPort,
+		AuditExport:     auditExport,
+		AuthDoorLimit:   api.RateLimit{Burst: 20, PerMinute: 20},
+		ClientIPHeader:  cfg.Auth.EffectiveClientIPHeader(),
+		TrustedProxies:  cfg.Auth.MustTrustedProxies(),
+		MailLimit:       api.MailRateLimit(cfg.SMTP.MaxPerHour),
+		UnauthMailLimit: api.UnauthMailRateLimit(cfg.SMTP.MaxPerHour),
 	}
 	a.AuthSources = authSourcesFromConfig(cfg.AuthSources, cfg.Auth.DefaultMojang())
 	a.AuthSourceSettings = &api.AuthSourceSettings{Repo: repo, Defaults: authSourcesFromConfig(cfg.AuthSources, true), DefaultMojangDisabled: !cfg.Auth.DefaultMojang()}

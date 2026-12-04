@@ -184,3 +184,29 @@ func TestAdminAPIToken(t *testing.T) {
 		t.Fatalf("non-admin key on the operator console = %d", w.Code)
 	}
 }
+
+func TestNonAdminAPITokenRequiresReauthAndRevokesOnFactorChange(t *testing.T) {
+	f := newTokenFixture(t)
+	f.repo.passkeyCreds["player-key"] = PasskeyCredential{ID: "player-key", UserID: "u1", CredentialID: "c-u1", UserVerified: true}
+
+	// Creating even a regular API key without fresh reauth must return 403 reauth_required.
+	w := f.withSession("POST", tokenPlayerHost, "/api/v1/account/api-tokens", `{"name":"ci"}`, "player-session")
+	if w.Code != http.StatusForbidden || decodeErr(t, w) != "reauth_required" {
+		t.Fatalf("non-admin key without reauth = %d %s, want 403 reauth_required", w.Code, w.Body.String())
+	}
+
+	// Grant fresh reauth and create key.
+	f.repo.sessions[hashCookie("player-session")].reauthAt = f.api.now()
+	key, _ := f.create(t, tokenPlayerHost, "player-session", `{"name":"ci"}`)
+	if w := f.withKey("GET", tokenPlayerHost, "/api/v1/me", "", key); w.Code != http.StatusOK {
+		t.Fatalf("key before factor change = %d", w.Code)
+	}
+
+	// Removing passkey must immediately revoke all active API keys for the account.
+	if w := f.withSession("DELETE", tokenPlayerHost, "/api/v1/account/passkey/credentials/player-key", "", "player-session"); w.Code != http.StatusNoContent {
+		t.Fatalf("delete passkey = %d %s", w.Code, w.Body.String())
+	}
+	if w := f.withKey("GET", tokenPlayerHost, "/api/v1/me", "", key); w.Code != http.StatusUnauthorized {
+		t.Fatalf("key after passkey removal = %d, want 401", w.Code)
+	}
+}

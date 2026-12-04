@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { AuthLayout } from "@/components/AuthLayout";
@@ -32,9 +32,16 @@ async function resolveSetupState(token: string | null): Promise<SetupState> {
   }
 }
 
+export function readSetupToken(hash: string, params: URLSearchParams): string | null {
+  const rawHash = hash.startsWith("#") ? hash.slice(1) : hash;
+  const hashToken = rawHash ? new URLSearchParams(rawHash).get("token") : null;
+  return hashToken ?? params.get("token");
+}
+
 export function Setup() {
   const [params] = useSearchParams();
-  const tokenRef = useRef<string | null>(params.get("token"));
+  const { hash } = useLocation();
+  const tokenRef = useRef<string | null>(readSetupToken(hash, params));
   const navigate = useNavigate();
   const { refresh } = useTier();
   const { t } = useTranslation("auth");

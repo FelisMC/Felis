@@ -86,6 +86,13 @@ func (p *PGRepo) RevokeAPIToken(ctx context.Context, userID, id string, now time
 	return nil
 }
 
+func (p *PGRepo) RevokeAllUserAPITokens(ctx context.Context, userID string, now time.Time) error {
+	_, err := p.db.ExecContext(ctx,
+		`UPDATE api_tokens SET revoked_at = $2 WHERE user_id = $1 AND revoked_at IS NULL`,
+		userID, now)
+	return err
+}
+
 func (p *PGRepo) APITokenUser(ctx context.Context, hash string, now time.Time) (*StaffUser, *APIToken, error) {
 	var u StaffUser
 	t, err := scanAPIToken(p.db.QueryRowContext(ctx,

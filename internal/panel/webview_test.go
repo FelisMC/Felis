@@ -142,3 +142,35 @@ func TestGuardHonorsAcknowledgement(t *testing.T) {
 		t.Fatalf("ack cookie was not honored: %d %q", w.Code, w.Body.String())
 	}
 }
+
+func TestWebViewInterstitialRejectsOpenRedirectPathsAndSchemes(t *testing.T) {
+	h := newPanelHandler(t)
+	for _, tc := range []struct {
+		name       string
+		target     string
+		proto      string
+		wantHref   string
+		wantScheme string
+	}{
+		{"double slash", "//evil.com/login", "https", `href="/evil.com/login?ua_ack=1"`, "https://"},
+		{"backslash slash", "/\\evil.com/login", "javascript", `href="/evil.com/login?ua_ack=1"`, "https://"},
+		{"triple slash", "///evil.com/x", "http", `href="/evil.com/x?ua_ack=1"`, "http://"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.URL.Path = tc.target
+			req.Header.Set("Accept", "text/html")
+			req.Header.Set("User-Agent", "MicroMessenger")
+			req.Header.Set("X-Forwarded-Proto", tc.proto)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+			body := w.Body.String()
+			if !strings.Contains(body, tc.wantHref) {
+				t.Fatalf("missing safe %s in body:\n%s", tc.wantHref, body)
+			}
+			if !strings.Contains(body, tc.wantScheme+"example.com/") {
+				t.Fatalf("missing safe scheme %s in body:\n%s", tc.wantScheme, body)
+			}
+		})
+	}
+}

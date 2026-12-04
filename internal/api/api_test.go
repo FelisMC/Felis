@@ -49,6 +49,7 @@ type fakeRepo struct {
 	resourceUpdates        map[string]ResourceSpec
 	resizeErr              error // ResizeServer fails with it (a store outage)
 	quotaChecked           []ResourceSpec
+	auditMu                sync.Mutex
 	audits                 []AuditEntry
 	auditRows              []AuditRecord
 	auditQuery             AuditQuery
@@ -1133,6 +1134,8 @@ func (f *fakeRepo) Audit(_ context.Context, e AuditEntry) error {
 	if f.failAudit != nil {
 		return f.failAudit
 	}
+	f.auditMu.Lock()
+	defer f.auditMu.Unlock()
 	f.audits = append(f.audits, e)
 	if e.Action == "backup.create" || e.Action == "backup.restore" {
 		if f.backupRequested == nil {
@@ -1564,6 +1567,15 @@ func (f *fakeRepo) RevokeAPIToken(_ context.Context, userID, id string, _ time.T
 	return ErrNotFound
 }
 
+func (f *fakeRepo) RevokeAllUserAPITokens(_ context.Context, userID string, _ time.Time) error {
+	for i := range f.apiTokens {
+		if f.apiTokens[i].UserID == userID && !f.apiTokens[i].revoked {
+			f.apiTokens[i].revoked = true
+		}
+	}
+	return nil
+}
+
 func (f *fakeRepo) APITokenUser(_ context.Context, hash string, now time.Time) (*StaffUser, *APIToken, error) {
 	for i := range f.apiTokens {
 		t := &f.apiTokens[i]
@@ -1819,8 +1831,32 @@ func (f *fakeRepo) UpdateUser(_ context.Context, userID string, patch UpdateUser
 			f.seededUsers[i].detail.Email = *patch.Email
 		}
 		if patch.Role != nil {
+			prevRole := f.seededUsers[i].view.Role
 			f.seededUsers[i].view.Role = *patch.Role
 			f.seededUsers[i].detail.Role = *patch.Role
+			for _, st := range f.staff {
+				if st.ID == userID {
+					st.Role = *patch.Role
+				}
+			}
+			if *patch.Role != prevRole {
+				for _, s := range f.sessions {
+					if s.userID == userID {
+						s.revoked = true
+					}
+				}
+				for j := range f.apiTokens {
+					if f.apiTokens[j].UserID == userID {
+						f.apiTokens[j].revoked = true
+					}
+				}
+				f.deviceMu.Lock()
+				f.revokeTrustedDevicesLocked(userID, "")
+				f.deviceMu.Unlock()
+				if !isOwnerRole(*patch.Role) {
+					delete(f.ownerPasswords, userID)
+				}
+			}
 		}
 		v := f.seededUsers[i].view
 		return &v, nil

@@ -236,7 +236,7 @@ func (p *PGRepo) RedeemMigration(ctx context.Context, targetUserID, codeHash str
 }
 
 const (
-	maxPendingOpLoginsPerUser = 3
+	maxPendingOpLoginsPerUser = 10
 	maxPendingOpLoginsListed  = 100
 )
 

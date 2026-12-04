@@ -105,6 +105,7 @@ import type {
   UpdateReport,
 } from "./types";
 import { loadConfig } from "./config";
+import { clearCommandHistory } from "./commandHistory";
 import { noteServerDate } from "./clock";
 import { base64Sha256, sha256Of } from "./digest";
 
@@ -413,7 +414,13 @@ export const api = rejectingSync({
   // Sign-in endpoints set HttpOnly cookies and may reject local_auth_disabled.
 
   // Logout is idempotent; reloading /me after clearing the session returns 401.
-  logout: () => request<{ ok: boolean }>("POST", "/auth/logout"),
+  logout: async () => {
+    try {
+      return await request<{ ok: boolean }>("POST", "/auth/logout");
+    } finally {
+      clearCommandHistory();
+    }
+  },
 
   bind: (code: string) =>
     request<BindResult>("POST", "/auth/bind", { code }),

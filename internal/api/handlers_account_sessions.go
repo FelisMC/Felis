@@ -103,6 +103,9 @@ func (a *API) revokeOtherSessionsAfter(r *http.Request, change string) {
 	if err := a.Repo.RevokeTrustedDevices(r.Context(), p.UserID, keepDev, a.now()); err != nil {
 		log.Printf("api: revoke other trusted devices after %s (request_id=%s): %v", change, requestIDFromContext(r.Context()), err)
 	}
+	if err := a.Repo.RevokeAllUserAPITokens(r.Context(), p.UserID, a.now()); err != nil {
+		log.Printf("api: revoke api tokens after %s (request_id=%s): %v", change, requestIDFromContext(r.Context()), err)
+	}
 }
 
 func callerSessionHash(r *http.Request, p *Principal) string {

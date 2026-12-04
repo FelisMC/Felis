@@ -505,16 +505,6 @@ func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	uidBucket, knownDev, admitted, wait, err := a.reserveLoginFactorAttempt(r.Context(), r, "totp-login", u.ID)
-	if err != nil {
-		writeError(w, r, errAuthUnavailable)
-		return
-	}
-	if !admitted {
-		a.notifyFactorLockout(r, u, "totp")
-		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "too many attempts; retry shortly").retryAfter(wait))
-		return
-	}
 	rec, err := a.Repo.GetTOTP(r.Context(), u.ID)
 	if errors.Is(err, ErrNotFound) || (err == nil && rec.Pending) {
 		a.authFailure(r, "totp_login", "no_totp", u)
@@ -523,6 +513,16 @@ func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		writeError(w, r, err)
+		return
+	}
+	uidBucket, knownDev, admitted, wait, err := a.reserveLoginFactorAttempt(r.Context(), r, "totp-login", u.ID)
+	if err != nil {
+		writeError(w, r, errAuthUnavailable)
+		return
+	}
+	if !admitted {
+		a.notifyFactorLockout(r, u, "totp")
+		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "too many attempts; retry shortly").retryAfter(wait))
 		return
 	}
 	secret, err := a.decryptTOTPSecret(u.ID, rec.SecretEnc)
@@ -848,16 +848,6 @@ func (a *API) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	uidBucket, knownDev, admitted, wait, err := a.reserveLoginFactorAttempt(r.Context(), r, "pw-login", u.ID)
-	if err != nil {
-		writeError(w, r, errAuthUnavailable)
-		return
-	}
-	if !admitted {
-		a.notifyFactorLockout(r, u, "password")
-		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "too many attempts; retry shortly").retryAfter(wait))
-		return
-	}
 	if !isOwnerRole(u.Role) {
 		if _, busy := verifyPasswordWithSlot(r.Context(), req.Password, authfactor.DummyPasswordHash); busy {
 			writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "authentication busy; retry shortly").retryAfter(2*time.Second))
@@ -872,16 +862,31 @@ func (a *API) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	targetHash := hash
-	if targetHash == "" {
-		targetHash = authfactor.DummyPasswordHash
+	if hash == "" {
+		if _, busy := verifyPasswordWithSlot(r.Context(), req.Password, authfactor.DummyPasswordHash); busy {
+			writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "authentication busy; retry shortly").retryAfter(2*time.Second))
+			return
+		}
+		a.authFailure(r, "password_login", "bad_password", u)
+		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or password"))
+		return
 	}
-	valid, busy := verifyPasswordWithSlot(r.Context(), req.Password, targetHash)
+	uidBucket, knownDev, admitted, wait, err := a.reserveLoginFactorAttempt(r.Context(), r, "pw-login", u.ID)
+	if err != nil {
+		writeError(w, r, errAuthUnavailable)
+		return
+	}
+	if !admitted {
+		a.notifyFactorLockout(r, u, "password")
+		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "too many attempts; retry shortly").retryAfter(wait))
+		return
+	}
+	valid, busy := verifyPasswordWithSlot(r.Context(), req.Password, hash)
 	if busy {
 		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "authentication busy; retry shortly").retryAfter(2*time.Second))
 		return
 	}
-	if hash == "" || !valid {
+	if !valid {
 		a.authFailure(r, "password_login", "bad_password", u)
 		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or password"))
 		return

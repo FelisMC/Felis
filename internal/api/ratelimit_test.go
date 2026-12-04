@@ -231,7 +231,9 @@ func TestMailBudgetRefusesEveryAddressAlike(t *testing.T) {
 		return do(eh, "POST", "/api/v1/auth/email/start", `{"email":"`+email+`"}`, jsonHeader)
 	}
 
-	if w := start("player@example.net"); w.Code != http.StatusAccepted || mailer.calls != 1 {
+	w := start("player@example.net")
+	api.WaitAsyncMail()
+	if w.Code != http.StatusAccepted || mailer.calls != 1 {
 		t.Fatalf("first send = %d, %d mails", w.Code, mailer.calls)
 	}
 	// Budget spent: a real account and an unknown address get the same 429,
@@ -246,8 +248,36 @@ func TestMailBudgetRefusesEveryAddressAlike(t *testing.T) {
 		t.Fatalf("a spent budget still mailed: %d sends", mailer.calls)
 	}
 	clock = clock.Add(time.Minute)
-	if w := start("second@example.net"); w.Code != http.StatusAccepted || mailer.calls != 2 {
+	w = start("second@example.net")
+	api.WaitAsyncMail()
+	if w.Code != http.StatusAccepted || mailer.calls != 2 {
 		t.Fatalf("after refill = %d, %d mails", w.Code, mailer.calls)
+	}
+}
+
+func TestUnauthenticatedMailSpamDoesNotExhaustAuthenticatedDoor(t *testing.T) {
+	api, _, mailer := seedLoginEmailAPI(t)
+	api.External = staticExternal{p: &Principal{UserID: "u1", Email: "u1@example.net", Role: "user"}}
+	api.MailLimit = RateLimit{Burst: 1, PerMinute: 0.5}
+	api.UnauthMailLimit = RateLimit{Burst: 1, PerMinute: 0.5}
+	eh := api.ExternalHandler()
+
+	// Drain unauthenticated login email budget completely.
+	w := do(eh, "POST", "/api/v1/auth/email/start", `{"email":"player@example.net"}`, jsonHeader)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("first unauth start = %d (%s)", w.Code, w.Body.String())
+	}
+	api.WaitAsyncMail()
+	if w := do(eh, "POST", "/api/v1/auth/email/start", `{"email":"second@example.net"}`, jsonHeader); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("second unauth start = %d, want 429", w.Code)
+	}
+
+	// Authenticated onboarding OTP must remain unaffected by unauth mail saturation.
+	if w := do(eh, "POST", "/api/v1/account/email/start", `{"email":"new@example.net"}`, nil); w.Code != http.StatusAccepted {
+		t.Fatalf("authenticated email start during unauth exhaustion = %d (%s), want 202", w.Code, w.Body.String())
+	}
+	if mailer.calls != 2 {
+		t.Fatalf("mailer calls = %d, want 2", mailer.calls)
 	}
 }
 
@@ -352,6 +382,7 @@ func TestPasskeyNoticesThrottledPerAccountAndIsolatedFromOTPBucket(t *testing.T)
 			t.Fatalf("otp start for %s after notice bucket drained = %d (%s), want 202", email, w.Code, w.Body.String())
 		}
 	}
+	f.api.WaitAsyncMail()
 	if mailer.calls != 2 {
 		t.Fatalf("otp mailer calls = %d, want 2", mailer.calls)
 	}

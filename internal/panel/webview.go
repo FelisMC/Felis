@@ -3,6 +3,7 @@ package panel
 import (
 	"html/template"
 	"net/http"
+	"net/url"
 	"strings"
 )
 
@@ -69,26 +70,43 @@ func serveWebViewInterstitial(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// externalURL strips ua_ack and prefers the edge scheme from X-Forwarded-Proto.
-func externalURL(r *http.Request) string {
-	scheme := "https"
-	if proto := r.Header.Get("X-Forwarded-Proto"); proto != "" {
-		scheme = proto
-	} else if r.TLS == nil {
-		scheme = "https"
+func safeInterstitialPath(raw string) string {
+	cleaned := strings.ReplaceAll(raw, "\\", "/")
+	trimmed := strings.TrimLeft(cleaned, "/")
+	if trimmed == "" {
+		return "/"
 	}
-	u := *r.URL
-	q := u.Query()
+	return "/" + trimmed
+}
+
+func safeForwardedScheme(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "http":
+		return "http"
+	default:
+		return "https"
+	}
+}
+
+// externalURL strips ua_ack and prefers a safe edge scheme from X-Forwarded-Proto.
+func externalURL(r *http.Request) string {
+	scheme := safeForwardedScheme(r.Header.Get("X-Forwarded-Proto"))
+	q := r.URL.Query()
 	q.Del("ua_ack")
-	u.RawQuery = q.Encode()
+	u := url.URL{
+		Path:     safeInterstitialPath(r.URL.Path),
+		RawQuery: q.Encode(),
+	}
 	return scheme + "://" + r.Host + u.RequestURI()
 }
 
 func ackURL(r *http.Request) string {
-	u := *r.URL
-	q := u.Query()
+	q := r.URL.Query()
 	q.Set("ua_ack", "1")
-	u.RawQuery = q.Encode()
+	u := url.URL{
+		Path:     safeInterstitialPath(r.URL.Path),
+		RawQuery: q.Encode(),
+	}
 	return u.RequestURI()
 }
 

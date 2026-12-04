@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -15,7 +14,7 @@ type loginEmailStartRequest struct {
 	Email string `json:"email"`
 }
 
-func (a *API) issueLoginEmailOTP(ctx context.Context, u *StaffUser, expiresAt time.Time) error {
+func (a *API) issueLoginEmailOTP(r *http.Request, u *StaffUser, expiresAt time.Time, releaseCooldown func()) error {
 	code, err := newEmailOTP()
 	if err != nil {
 		return err
@@ -25,10 +24,10 @@ func (a *API) issueLoginEmailOTP(ctx context.Context, u *StaffUser, expiresAt ti
 		return err
 	}
 	// Deliver to the stored address; lookup is case-insensitive.
-	if err := a.Repo.AddLoginEmailOTP(ctx, id, u.ID, u.Email, otpCodeHash(code), otpPurposeLogin, a.now(), expiresAt); err != nil {
+	if err := a.Repo.AddLoginEmailOTP(r.Context(), id, u.ID, u.Email, otpCodeHash(code), otpPurposeLogin, a.now(), expiresAt); err != nil {
 		return err
 	}
-	return a.deliverOTP(ctx, u.Email, code)
+	return a.enqueueUnauthOTP(r, u, code, "auth.login_email.otp_sent", releaseCooldown, "login_email")
 }
 
 // handleLoginEmailStart preserves existing codes and returns the same 202 for unknown, locked and verified accounts.
@@ -51,8 +50,8 @@ func (a *API) handleLoginEmailStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "a valid email is required"))
 		return
 	}
-	// Check the mail budget before resolving the address so every address receives the same 429.
-	if err := a.checkMailBudget(r.Context()); err != nil {
+	// Check the unauthenticated mail budget before resolving the address so every address receives the same 429.
+	if err := a.checkUnauthMailBudget(r.Context()); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -96,12 +95,11 @@ func (a *API) handleLoginEmailStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := a.issueLoginEmailOTP(r.Context(), u, expiresAt); err != nil {
+	if err := a.issueLoginEmailOTP(r, u, expiresAt, func() { lim.release(emailKey, emailAt) }); err != nil {
 		writeError(w, r, err)
 		return
 	}
 	committed = true
-	a.auditAccount(r, u, "auth.login_email.otp_sent", "")
 	writeJSON(w, http.StatusAccepted, map[string]any{"sent": true, "expires_at": expiresAt.UTC()})
 }
 

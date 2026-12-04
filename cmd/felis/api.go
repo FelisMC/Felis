@@ -218,6 +218,7 @@ func cmdAPI(args []string, stdout, stderr io.Writer) int {
 	select {
 	case <-ctx.Done():
 		shutdownServers(servers, apiShutdownGrace, stderr)
+		a.WaitAsyncMail()
 		return 0
 	case err := <-errc:
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -478,6 +479,7 @@ func buildAPIHandler(d apiBuildDeps, stderr io.Writer) *api.API {
 		ClientIPHeader:         cfg.Auth.EffectiveClientIPHeader(),
 		TrustedProxies:         cfg.Auth.MustTrustedProxies(),
 		MailLimit:              api.MailRateLimit(cfg.SMTP.MaxPerHour),
+		UnauthMailLimit:        api.UnauthMailRateLimit(cfg.SMTP.MaxPerHour),
 	}
 	if a.ClientIPHeader != "" {
 		fmt.Fprintf(stderr, "felis api: sign-in rate limit keys on the %s header\n", a.ClientIPHeader)

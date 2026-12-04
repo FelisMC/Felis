@@ -221,14 +221,12 @@ func (a *API) handleCreateAPIToken(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	if body.Admin {
-		if !p.IsAdmin() {
-			writeError(w, r, newError(http.StatusForbidden, "forbidden", "only staff on the operator console create admin keys"))
-			return
-		}
-		if !a.requireReauth(w, r, p) {
-			return
-		}
+	if body.Admin && !p.IsAdmin() {
+		writeError(w, r, newError(http.StatusForbidden, "forbidden", "only staff on the operator console create admin keys"))
+		return
+	}
+	if !a.requireReauth(w, r, p) {
+		return
 	}
 	key, prefix, hash, err := newAPIToken()
 	if err != nil {

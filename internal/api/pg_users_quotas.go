@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -255,6 +256,25 @@ func (p *PGRepo) CreateUser(ctx context.Context, input CreateUserInput, _ string
 }
 
 func (p *PGRepo) UpdateUser(ctx context.Context, userID string, patch UpdateUserInput, _ string) (*UserView, error) {
+	if patch.Username == nil && patch.Email == nil && patch.Role == nil {
+		return p.userView(ctx, userID)
+	}
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var prevRole string
+	switch err := tx.QueryRowContext(ctx,
+		`SELECT role::text FROM users WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
+		userID).Scan(&prevRole); {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil, ErrNotFound
+	case err != nil:
+		return nil, err
+	}
+
 	var sets []string
 	var args []any
 	argn := 0
@@ -276,26 +296,16 @@ func (p *PGRepo) UpdateUser(ctx context.Context, userID string, patch UpdateUser
 		sets = append(sets, fmt.Sprintf("role = $%d::user_role", argn))
 		args = append(args, *patch.Role)
 	}
-	if len(sets) == 0 {
-		v, err := p.userView(ctx, userID)
-		if err != nil {
-			return nil, err
-		}
-		return v, nil
-	}
 	argn++
 	args = append(args, userID)
 
-	q := "UPDATE users SET " + sets[0]
-	for _, s := range sets[1:] {
-		q += ", " + s
-	}
+	q := "UPDATE users SET " + strings.Join(sets, ", ")
 	q += fmt.Sprintf(` WHERE id = $%d AND deleted_at IS NULL`, argn)
 	q += ` RETURNING id, username, COALESCE(email, ''), role::text, disabled,
 		email_verified, created_at, updated_at,
 		(SELECT count(*) FROM servers WHERE owner_id = users.id AND deleted_at IS NULL)`
 	var v UserView
-	switch err := p.db.QueryRowContext(ctx, q, args...).Scan(
+	switch err := tx.QueryRowContext(ctx, q, args...).Scan(
 		&v.ID, &v.Username, &v.Email, &v.Role,
 		&v.Disabled, &v.EmailVerified,
 		&v.CreatedAt, &v.UpdatedAt, &v.ServerCount); {
@@ -307,12 +317,26 @@ func (p *PGRepo) UpdateUser(ctx context.Context, userID string, patch UpdateUser
 		}
 		return nil, err
 	}
-	if patch.Role != nil && !staffRole(*patch.Role) {
-		if _, err := p.db.ExecContext(ctx,
-			`UPDATE api_tokens SET revoked_at = now() WHERE user_id = $1 AND admin = true AND revoked_at IS NULL`,
-			userID); err != nil {
-			return nil, err
+	if patch.Role != nil && *patch.Role != prevRole {
+		stmts := []string{
+			`UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
+			`UPDATE api_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
+			`UPDATE trusted_devices SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
 		}
+		for _, stmt := range stmts {
+			if _, err := tx.ExecContext(ctx, stmt, userID); err != nil {
+				return nil, err
+			}
+		}
+		if !isOwnerRole(*patch.Role) {
+			if _, err := tx.ExecContext(ctx,
+				`UPDATE users SET owner_password_hash = NULL WHERE id = $1`, userID); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
 	}
 	return &v, nil
 }

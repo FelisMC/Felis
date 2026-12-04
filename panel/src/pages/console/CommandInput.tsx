@@ -5,27 +5,10 @@ import { Button } from "@/components/ui/button";
 import { FormattedText } from "@/components/LogConsole";
 import { InlineError } from "@/components/MessageLine";
 import { api, humanizeError } from "@/lib/api";
+import { loadCommandHistory, persistCommandHistory } from "@/lib/commandHistory";
 import { parseFormatting, rconLines, type Formatted } from "@/lib/mcformat";
 
-function loadHistory(name: string): string[] {
-  try {
-    const raw = localStorage.getItem(HISTORY_KEY(name));
-    return raw ? JSON.parse(raw) : [];
-  } catch {
-    return [];
-  }
-}
-
-function persistHistory(name: string, h: string[]): void {
-  try {
-    localStorage.setItem(HISTORY_KEY(name), JSON.stringify(h));
-  } catch {
-    /* storage full — silently drop */
-  }
-}
-
 const MAX_HISTORY = 50;
-const HISTORY_KEY = (name: string) => `felis:cmd:history:${name}`;
 
 export type Echo = (raw: string, input?: boolean) => boolean;
 
@@ -37,7 +20,7 @@ export function CommandInput({ name, echo }: { name: string; echo: Echo }) {
   const [note, setNote] = useState<Formatted | null>(null);
   const inFlight = useRef(false);
   const generation = useRef(0);
-  const historyRef = useRef<string[]>(loadHistory(name));
+  const historyRef = useRef<string[]>(loadCommandHistory(name));
   const cursorRef = useRef(-1);
   const draftRef = useRef("");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -56,7 +39,7 @@ export function CommandInput({ name, echo }: { name: string; echo: Echo }) {
     if (h.length === 0 || h[h.length - 1] !== text) {
       if (h.length >= MAX_HISTORY) h.shift();
       h.push(text);
-      persistHistory(name, h);
+      persistCommandHistory(name, h);
     }
     cursorRef.current = h.length;
     try {

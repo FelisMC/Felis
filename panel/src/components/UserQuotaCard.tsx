@@ -7,6 +7,7 @@ import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/componen
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MessageLine } from "@/components/MessageLine";
+import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { parseCap, showCap } from "@/components/SelfServiceQuotaCard";
 import { ErrorState, Loading } from "@/components/States";
@@ -36,6 +37,7 @@ function draftOf(q: QuotaView): Draft {
 // UserQuotaCard is one user's quota. Users without their own quota are held to the default; their own caps win over it, and going back to the default removes them.
 export function UserQuotaCard({ userId }: { userId: string }) {
   const { t } = useTranslation("admin");
+  const reauth = useReauth();
   const quotas = useAsync(() => api.getUserQuotas(userId), [userId]);
   const defaults = useAsync(api.getSelfServiceQuota, []);
   const [mode, setMode] = useState<Mode>("default");
@@ -76,90 +78,99 @@ export function UserQuotaCard({ userId }: { userId: string }) {
     setMessage(null);
     try {
       if (mode === "default") {
-        await api.clearUserQuotas(userId);
+        await reauth.guard(() => api.clearUserQuotas(userId));
         setMessage({ kind: "success", text: t("user_quota_cleared") });
       } else {
-        await api.setUserQuotas(userId, caps as Record<keyof typeof caps, number | null>);
+        await reauth.guard(() => api.setUserQuotas(userId, caps as Record<keyof typeof caps, number | null>));
         setMessage({ kind: "success", text: t("user_quota_saved") });
       }
       quotas.reload();
     } catch (e) {
-      setMessage({ kind: "error", text: humanizeError(e) });
+      if (!isReauthCancelled(e)) setMessage({ kind: "error", text: humanizeError(e) });
     } finally {
       setSaving(false);
     }
   }
 
-  if (quotas.loading && !saved) return <Loading label={t("common:loading")} />;
-  if (quotas.error) {
-    return (
+  let body;
+  if (quotas.loading && !saved) {
+    body = <Loading label={t("common:loading")} />;
+  } else if (quotas.error) {
+    body = (
       <Card>
         <CardHeader><CardTitle>{t("users_quotas")}</CardTitle></CardHeader>
         <CardContent><ErrorState error={quotas.error} onRetry={quotas.reload} /></CardContent>
       </Card>
     );
+  } else {
+    const field = (id: string, key: keyof Draft, label: string) => (
+      <div className="space-y-2">
+        <Label htmlFor={id}>{label}</Label>
+        <Input
+          id={id}
+          inputMode="decimal"
+          placeholder={t("self_service_unlimited")}
+          value={draft[key]}
+          disabled={saving}
+          onChange={(e) => set(key, e.target.value)}
+        />
+      </div>
+    );
+
+    body = (
+      <Card>
+        <CardHeader className="flex-row flex-wrap items-center justify-between gap-3">
+          <CardTitle>{t("users_quotas")}</CardTitle>
+          <SegmentedControl
+            label={t("user_quota_source")}
+            value={mode}
+            onChange={(next) => { setMode(next); setMessage(null); }}
+            segments={[
+              { key: "default", label: t("user_quota_mode_default") },
+              { key: "custom", label: t("user_quota_mode_custom") },
+            ]}
+          />
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {mode === "default" ? (
+            <div className="space-y-2 text-sm leading-relaxed">
+              <DefaultSummary settings={defaults.data} loading={defaults.loading} />
+              <p className="text-xs text-muted-foreground">
+                {t("user_quota_default_where")}{" "}
+                <Link to="/admin/users" className="font-medium text-primary underline-offset-4 hover:underline">
+                  {t("user_quota_default_link")}
+                </Link>
+              </p>
+            </div>
+          ) : (
+            <>
+              <div className="grid gap-4 sm:grid-cols-2">
+                {field("user-quota-servers", "servers", t("self_service_servers"))}
+                {field("user-quota-memory", "memoryGB", t("self_service_memory"))}
+                {field("user-quota-cpu", "cpuCores", t("self_service_cpu"))}
+                {field("user-quota-storage", "storageGB", t("self_service_storage"))}
+              </div>
+              <p className="text-xs leading-relaxed text-muted-foreground">{t("user_quota_custom_hint")}</p>
+              {!valid && <MessageLine kind="error" message={t("self_service_invalid")} />}
+            </>
+          )}
+          {message && <MessageLine kind={message.kind} message={message.text} />}
+        </CardContent>
+        <CardFooter className="justify-end">
+          <Button onClick={() => void save()} disabled={!dirty || !valid || saving} size="sm" className="gap-1.5">
+            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+            {t("user_quota_save")}
+          </Button>
+        </CardFooter>
+      </Card>
+    );
   }
 
-  const field = (id: string, key: keyof Draft, label: string) => (
-    <div className="space-y-2">
-      <Label htmlFor={id}>{label}</Label>
-      <Input
-        id={id}
-        inputMode="decimal"
-        placeholder={t("self_service_unlimited")}
-        value={draft[key]}
-        disabled={saving}
-        onChange={(e) => set(key, e.target.value)}
-      />
-    </div>
-  );
-
   return (
-    <Card>
-      <CardHeader className="flex-row flex-wrap items-center justify-between gap-3">
-        <CardTitle>{t("users_quotas")}</CardTitle>
-        <SegmentedControl
-          label={t("user_quota_source")}
-          value={mode}
-          onChange={(next) => { setMode(next); setMessage(null); }}
-          segments={[
-            { key: "default", label: t("user_quota_mode_default") },
-            { key: "custom", label: t("user_quota_mode_custom") },
-          ]}
-        />
-      </CardHeader>
-      <CardContent className="space-y-4">
-        {mode === "default" ? (
-          <div className="space-y-2 text-sm leading-relaxed">
-            <DefaultSummary settings={defaults.data} loading={defaults.loading} />
-            <p className="text-xs text-muted-foreground">
-              {t("user_quota_default_where")}{" "}
-              <Link to="/admin/users" className="font-medium text-primary underline-offset-4 hover:underline">
-                {t("user_quota_default_link")}
-              </Link>
-            </p>
-          </div>
-        ) : (
-          <>
-            <div className="grid gap-4 sm:grid-cols-2">
-              {field("user-quota-servers", "servers", t("self_service_servers"))}
-              {field("user-quota-memory", "memoryGB", t("self_service_memory"))}
-              {field("user-quota-cpu", "cpuCores", t("self_service_cpu"))}
-              {field("user-quota-storage", "storageGB", t("self_service_storage"))}
-            </div>
-            <p className="text-xs leading-relaxed text-muted-foreground">{t("user_quota_custom_hint")}</p>
-            {!valid && <MessageLine kind="error" message={t("self_service_invalid")} />}
-          </>
-        )}
-        {message && <MessageLine kind={message.kind} message={message.text} />}
-      </CardContent>
-      <CardFooter className="justify-end">
-        <Button onClick={() => void save()} disabled={!dirty || !valid || saving} size="sm" className="gap-1.5">
-          {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-          {t("user_quota_save")}
-        </Button>
-      </CardFooter>
-    </Card>
+    <>
+      {body}
+      {reauth.dialog}
+    </>
   );
 }
 

@@ -321,6 +321,7 @@ func TestServerNoticesThrottledPerServerAndIsolatedFromOTPBucket(t *testing.T) {
 	if w := do(eh, "POST", "/api/v1/auth/email/start", `{"email":"player@example.net"}`, jsonHeader); w.Code != http.StatusAccepted {
 		t.Fatalf("otp start after server notices drained notice bucket = %d (%s), want 202", w.Code, w.Body.String())
 	}
+	api.WaitAsyncMail()
 	if mailer.calls != 1 {
 		t.Fatalf("otp mailer calls = %d, want 1", mailer.calls)
 	}

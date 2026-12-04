@@ -340,6 +340,9 @@ func (a *API) handleGetQuotas(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) handleSetQuotas(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
+	if !a.requireReauth(w, r, p) {
+		return
+	}
 	id := r.PathValue("id")
 	if id == "" {
 		writeError(w, r, errBadRequest)
@@ -384,6 +387,9 @@ func (a *API) handleSetQuotas(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleClearQuotas(w http.ResponseWriter, r *http.Request) {
+	if !a.requireReauth(w, r, principalFromContext(r.Context())) {
+		return
+	}
 	id := r.PathValue("id")
 	if id == "" {
 		writeError(w, r, errBadRequest)

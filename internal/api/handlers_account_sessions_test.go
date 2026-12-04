@@ -287,6 +287,7 @@ func TestSignInRecordsTheDevice(t *testing.T) {
 	if w := do(eh, "POST", "/api/v1/auth/email/start", `{"email":"player@example.net"}`, jsonHeader); w.Code != http.StatusAccepted {
 		t.Fatalf("start = %d", w.Code)
 	}
+	api.WaitAsyncMail()
 	ua := "Mozilla/5.0 x" + strings.Repeat("é", 200) // 413 bytes, é two each
 	w := do(eh, "POST", "/api/v1/auth/email/verify", `{"email":"player@example.net","code":"`+mailer.code+`"}`, map[string]string{
 		"Content-Type": "application/json", "User-Agent": ua, "CF-Connecting-IP": "2001:db8::7",

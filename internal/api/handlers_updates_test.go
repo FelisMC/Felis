@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
+	"time"
 )
 
 // Platform maintenance handlers require Owner access through the operator host.
@@ -157,5 +158,18 @@ func TestUpdateWindowOwnerGating(t *testing.T) {
 				t.Fatalf("PUT code = %d, want %d (%s)", put.Code, tc.want, put.Body.String())
 			}
 		})
+	}
+}
+
+func TestUpdateWindowRequiresReauth(t *testing.T) {
+	api, _ := seedUpdatesAPI(t)
+	api.Repo.(*fakeRepo).passkeyCreds["pk"] = PasskeyCredential{ID: "pk", UserID: "o1", UserVerified: true, CreatedAt: frozenNow}
+	api.External = staticExternal{p: &Principal{
+		UserID: "o1", Role: "owner", ViaAdminAccess: true, ViaSession: true, ReauthAt: frozenNow.Add(-time.Hour),
+	}}
+	w := do(api.ExternalHandler(), "PUT", "/api/v1/updates/window",
+		`{"start":"2026-08-01T02:00:00Z","end":"2026-08-01T04:00:00Z"}`, jsonHeader)
+	if w.Code != http.StatusForbidden || decodeErr(t, w) != "reauth_required" {
+		t.Fatalf("stale-reauth PUT = %d %s, want 403 reauth_required", w.Code, w.Body.String())
 	}
 }

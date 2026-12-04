@@ -46,6 +46,7 @@ func TestSigningInByEmailCodeCountsAsReauth(t *testing.T) {
 	if w := do(eh, "POST", "/api/v1/auth/email/start", `{"email":"player@example.net"}`, jsonHeader); w.Code != http.StatusAccepted {
 		t.Fatalf("start = %d (%s)", w.Code, w.Body.String())
 	}
+	api.WaitAsyncMail()
 	w := do(eh, "POST", "/api/v1/auth/email/verify", `{"email":"player@example.net","code":"`+mailer.code+`"}`, jsonHeader)
 	if w.Code != http.StatusOK {
 		t.Fatalf("verify = %d (%s)", w.Code, w.Body.String())

@@ -312,7 +312,8 @@ func performSetupOwner(ctx context.Context, s ownerStore, panelURL, osUser strin
 		return out, err
 	}
 	base.Path = "/setup"
-	base.RawQuery = url.Values{"token": {raw}}.Encode()
+	base.RawQuery = ""
+	base.Fragment = url.Values{"token": {raw}}.Encode()
 	out.setupTokenURL = base.String()
 	blob, _ := json.Marshal(map[string]string{"os_user": osUser, "user_id": userID, "username": username})
 	out.auditErr = s.Audit(ctx, api.AuditEntry{

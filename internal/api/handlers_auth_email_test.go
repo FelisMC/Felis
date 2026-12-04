@@ -41,6 +41,7 @@ func TestLoginEmailVertical(t *testing.T) {
 	if w.Code != http.StatusAccepted {
 		t.Fatalf("start: code = %d, want 202 (%s)", w.Code, w.Body.String())
 	}
+	api.WaitAsyncMail()
 	b := acctBody(t, w)
 	if b["sent"] != true {
 		t.Errorf("start body sent = %v, want true", b["sent"])
@@ -248,9 +249,11 @@ func TestLoginEmailStartRateLimited(t *testing.T) {
 		if w := start(eh, "player@example.net"); w.Code != http.StatusAccepted {
 			t.Fatalf("first send: code = %d, want 202 (%s)", w.Code, w.Body.String())
 		}
+		api.WaitAsyncMail()
 		code := mailer.code
 		clock = clock.Add(30 * time.Second)
 		w := start(eh, "player@example.net")
+		api.WaitAsyncMail()
 		if w.Code != http.StatusAccepted {
 			t.Fatalf("resend inside the window: code = %d, want 202 (%s)", w.Code, w.Body.String())
 		}
@@ -266,7 +269,9 @@ func TestLoginEmailStartRateLimited(t *testing.T) {
 			t.Fatalf("first code after a resend: code = %d, want 200 (%s)", w.Code, w.Body.String())
 		}
 		clock = clock.Add(otpResendCooldown)
-		if w := start(eh, "player@example.net"); w.Code != http.StatusAccepted || mailer.calls != 2 {
+		w = start(eh, "player@example.net")
+		api.WaitAsyncMail()
+		if w.Code != http.StatusAccepted || mailer.calls != 2 {
 			t.Fatalf("post-cooldown send: code = %d mails = %d, want 202 and a second mail (%s)",
 				w.Code, mailer.calls, w.Body.String())
 		}
@@ -278,7 +283,10 @@ func TestLoginEmailStartRateLimited(t *testing.T) {
 		if w := start(eh, "Player@Example.NET"); w.Code != http.StatusAccepted {
 			t.Fatalf("first send: code = %d, want 202 (%s)", w.Code, w.Body.String())
 		}
-		if w := start(eh, "player@example.net"); w.Code != http.StatusAccepted || mailer.calls != 1 {
+		api.WaitAsyncMail()
+		w := start(eh, "player@example.net")
+		api.WaitAsyncMail()
+		if w.Code != http.StatusAccepted || mailer.calls != 1 {
 			t.Fatalf("recased resend: code = %d mails = %d, want 202 and no second mail (key must be lowercased)",
 				w.Code, mailer.calls)
 		}
@@ -292,6 +300,7 @@ func TestLoginEmailStartRateLimited(t *testing.T) {
 		if w := start(eh, "player@example.net"); w.Code != http.StatusAccepted {
 			t.Fatalf("login start: code = %d, want 202 (%s)", w.Code, w.Body.String())
 		}
+		api.WaitAsyncMail()
 		if w := do(eh, "POST", "/api/v1/account/email/start", `{"email":"player@example.net"}`, nil); w.Code != http.StatusAccepted {
 			t.Fatalf("onboard start same mailbox, same instant: code = %d, want 202 — the doors must not share a throttle key (%s)",
 				w.Code, w.Body.String())
@@ -351,6 +360,7 @@ func TestLoginEmailStartKeepsEarlierCodes(t *testing.T) {
 		if w := do(eh, "POST", "/api/v1/auth/email/start", `{"email":"player@example.net"}`, jsonHeader); w.Code != http.StatusAccepted {
 			t.Fatalf("start: code = %d, want 202 (%s)", w.Code, w.Body.String())
 		}
+		api.WaitAsyncMail()
 		code := mailer.code
 		clock = clock.Add(otpResendCooldown)
 		return code
@@ -546,6 +556,7 @@ func staffEmailSignIn(t *testing.T, role string, hasPasskey bool) {
 	if w := do(eh, "POST", "/api/v1/auth/email/start", `{"email":"boss@example.net"}`, jsonHeader); w.Code != http.StatusAccepted {
 		t.Fatalf("start = %d, want 202 (%s)", w.Code, w.Body.String())
 	}
+	api.WaitAsyncMail()
 	good := mailer.code
 	w := do(eh, "POST", "/api/v1/auth/email/verify", `{"email":"boss@example.net","code":"`+good+`"}`, jsonHeader)
 
@@ -588,15 +599,18 @@ func TestLoginEmailStartFailedDeliveryReleasesCooldown(t *testing.T) {
 	api.Mailer = mailer
 	eh := api.ExternalHandler()
 
-	if w := do(eh, "POST", "/api/v1/auth/email/start", `{"email":"player@example.net"}`, jsonHeader); w.Code < 500 {
-		t.Fatalf("first send (mailer fails): code = %d, want 5xx (%s)", w.Code, w.Body.String())
+	if w := do(eh, "POST", "/api/v1/auth/email/start", `{"email":"player@example.net"}`, jsonHeader); w.Code != http.StatusAccepted {
+		t.Fatalf("first send (mailer fails): code = %d, want neutral 202 (%s)", w.Code, w.Body.String())
 	}
+	api.WaitAsyncMail()
 	for _, a := range repo.audits {
 		if a.Action == "auth.login_email.otp_sent" {
 			t.Error("a failed delivery must not be audited as otp_sent")
 		}
 	}
-	if w := do(eh, "POST", "/api/v1/auth/email/start", `{"email":"player@example.net"}`, jsonHeader); w.Code != http.StatusAccepted {
+	w := do(eh, "POST", "/api/v1/auth/email/start", `{"email":"player@example.net"}`, jsonHeader)
+	api.WaitAsyncMail()
+	if w.Code != http.StatusAccepted {
 		t.Fatalf("retry after failed delivery: code = %d, want 202 (the failed send must release the cooldown) (%s)",
 			w.Code, w.Body.String())
 	}

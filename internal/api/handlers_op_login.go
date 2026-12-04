@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -33,7 +32,7 @@ func (a *API) createOpLoginRecord(r *http.Request, u *StaffUser, expiresAt time.
 	return id, err
 }
 
-func (a *API) issueOpLoginOTP(ctx context.Context, u *StaffUser, expiresAt time.Time) error {
+func (a *API) issueOpLoginOTP(r *http.Request, u *StaffUser, expiresAt time.Time, releaseCooldown func()) error {
 	code, err := newEmailOTP()
 	if err != nil {
 		return err
@@ -43,10 +42,10 @@ func (a *API) issueOpLoginOTP(ctx context.Context, u *StaffUser, expiresAt time.
 		return err
 	}
 	// Deliver to the stored address; lookup is case-insensitive.
-	if err := a.Repo.AddLoginEmailOTP(ctx, otpID, u.ID, u.Email, otpCodeHash(code), otpPurposeOpLogin, a.now(), expiresAt); err != nil {
+	if err := a.Repo.AddLoginEmailOTP(r.Context(), otpID, u.ID, u.Email, otpCodeHash(code), otpPurposeOpLogin, a.now(), expiresAt); err != nil {
 		return err
 	}
-	return a.deliverOTP(ctx, u.Email, code)
+	return a.enqueueUnauthOTP(r, u, code, "auth.op_login.otp_sent", releaseCooldown, "op_login")
 }
 
 // handleOpLoginStart preserves existing codes and returns indistinguishable responses for unknown or non-staff addresses.
@@ -69,8 +68,8 @@ func (a *API) handleOpLoginStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "a valid email is required"))
 		return
 	}
-	// Check the mail budget before resolving the address so every address receives the same 429.
-	if err := a.checkMailBudget(r.Context()); err != nil {
+	// Check the unauthenticated mail budget before resolving the address so every address receives the same 429.
+	if err := a.checkUnauthMailBudget(r.Context()); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -125,22 +124,21 @@ func (a *API) handleOpLoginStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !fresh {
+		a.auditAccount(r, u, "auth.op_login.requested", "")
+		neutral()
+		return
+	}
 	id, err := a.createOpLoginRecord(r, u, expiresAt)
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
-	if !fresh {
-		a.auditAccount(r, u, "auth.op_login.requested", "")
-		writeJSON(w, http.StatusAccepted, map[string]any{"request_id": id, "expires_at": expiresAt.UTC()})
-		return
-	}
-	if err := a.issueOpLoginOTP(r.Context(), u, expiresAt); err != nil {
+	if err := a.issueOpLoginOTP(r, u, expiresAt, func() { lim.release(emailKey, emailAt) }); err != nil {
 		writeError(w, r, err)
 		return
 	}
 	committed = true
-	a.auditAccount(r, u, "auth.op_login.otp_sent", "")
 	writeJSON(w, http.StatusAccepted, map[string]any{"request_id": id, "expires_at": expiresAt.UTC()})
 }
 

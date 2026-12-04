@@ -52,6 +52,7 @@ func TestOpLoginVertical(t *testing.T) {
 	if w.Code != http.StatusAccepted {
 		t.Fatalf("start: code = %d, want 202 (%s)", w.Code, w.Body.String())
 	}
+	api.WaitAsyncMail()
 	b := acctBody(t, w)
 	reqID, _ := b["request_id"].(string)
 	if reqID == "" {
@@ -167,6 +168,7 @@ func TestOpLoginOwnerAdmitted(t *testing.T) {
 	if w.Code != http.StatusAccepted {
 		t.Fatalf("owner start: code = %d, want 202 (%s)", w.Code, w.Body.String())
 	}
+	api.WaitAsyncMail()
 	reqID, _ := acctBody(t, w)["request_id"].(string)
 	if reqID == "" || mailer.calls != 1 || len(repo.opLogins) != 1 {
 		t.Fatalf("owner start must mint a request + mail a code: req=%q mails=%d rows=%d",
@@ -255,12 +257,13 @@ func TestOpLoginStartByAStranger(t *testing.T) {
 	}
 
 	strangers := requestID(startOp(eh, "op@example.net"))
+	api.WaitAsyncMail()
 	inboxCode := mailer.code
 	clock = clock.Add(30 * time.Second)
 	w := startOp(eh, "op@example.net")
 	own := requestID(w)
-	if own == strangers || repo.opLogins[own] == nil {
-		t.Fatalf("own request %q must be a new, stored request beside the stranger's %q", own, strangers)
+	if own == strangers || repo.opLogins[own] != nil || len(repo.opLogins) != 1 || repo.opLogins[strangers] == nil {
+		t.Fatalf("cooldown probe %q must be a neutral non-persisted ID preserving existing request %q (rows=%d)", own, strangers, len(repo.opLogins))
 	}
 	if b := acctBody(t, w); b["expires_at"] != "2023-11-14T22:23:20Z" {
 		t.Errorf("own start expires_at = %v, want 2023-11-14T22:23:20Z (the live code's)", b["expires_at"])
@@ -268,19 +271,21 @@ func TestOpLoginStartByAStranger(t *testing.T) {
 	if mailer.calls != 1 || len(repo.otps) != 1 {
 		t.Fatalf("start inside the cooldown: mails=%d otps=%d, want 1/1", mailer.calls, len(repo.otps))
 	}
-	if w := approveOp(ih, own, opUUID, "op"); w.Code != http.StatusOK {
+	if w := approveOp(ih, strangers, opUUID, "op"); w.Code != http.StatusOK {
 		t.Fatalf("approve: code = %d (%s)", w.Code, w.Body.String())
 	}
-	if w := finishOp(eh, own, inboxCode); w.Code != http.StatusOK {
-		t.Fatalf("finish own request with the inbox code: code = %d, want 200 (%s)", w.Code, w.Body.String())
+	if w := finishOp(eh, strangers, inboxCode); w.Code != http.StatusOK {
+		t.Fatalf("finish existing request with the inbox code: code = %d, want 200 (%s)", w.Code, w.Body.String())
 	}
 
 	// After the cooldown a start mails a second code; the first one still works.
 	clock = clock.Add(otpResendCooldown)
 	first := requestID(startOp(eh, "op@example.net"))
+	api.WaitAsyncMail()
 	firstCode := mailer.code
 	clock = clock.Add(otpResendCooldown)
 	requestID(startOp(eh, "op@example.net"))
+	api.WaitAsyncMail()
 	if mailer.calls != 3 {
 		t.Fatalf("mails = %d, want 3", mailer.calls)
 	}
@@ -324,6 +329,7 @@ func TestOpLoginFinishUniform(t *testing.T) {
 		api, _, mailer := seedOpLoginAPI(t)
 		eh, ih := api.ExternalHandler(), api.InternalHandler()
 		reqID := acctBody(t, startOp(eh, "op@example.net"))["request_id"].(string)
+		api.WaitAsyncMail()
 		code := mailer.code
 		if w := approveOp(ih, reqID, opUUID, "op"); w.Code != http.StatusOK {
 			t.Fatalf("approve: %d (%s)", w.Code, w.Body.String())
@@ -346,6 +352,7 @@ func TestOpLoginFinishUniform(t *testing.T) {
 		api, repo, mailer := seedOpLoginAPI(t)
 		eh, ih := api.ExternalHandler(), api.InternalHandler()
 		reqID := acctBody(t, startOp(eh, "op@example.net"))["request_id"].(string)
+		api.WaitAsyncMail()
 		code := mailer.code
 
 		if w := finishOp(eh, reqID, code); w.Code != http.StatusBadRequest || decodeErr(t, w) != "op_login_invalid" {
@@ -369,6 +376,7 @@ func TestOpLoginFinishUniform(t *testing.T) {
 		api, repo, mailer := seedOpLoginAPI(t)
 		eh, ih := api.ExternalHandler(), api.InternalHandler()
 		reqID := acctBody(t, startOp(eh, "op@example.net"))["request_id"].(string)
+		api.WaitAsyncMail()
 		code := mailer.code
 		if w := approveOp(ih, reqID, opUUID, "op"); w.Code != http.StatusOK {
 			t.Fatalf("approve: %d (%s)", w.Code, w.Body.String())
@@ -407,6 +415,7 @@ func TestOpLoginFinishRefusesRetiredAccount(t *testing.T) {
 			api, repo, mailer := seedOpLoginAPI(t)
 			eh, ih := api.ExternalHandler(), api.InternalHandler()
 			reqID := acctBody(t, startOp(eh, "op@example.net"))["request_id"].(string)
+			api.WaitAsyncMail()
 			if w := approveOp(ih, reqID, opUUID, "op"); w.Code != http.StatusOK {
 				t.Fatalf("approve: %d (%s)", w.Code, w.Body.String())
 			}
@@ -434,6 +443,7 @@ func TestOpLoginFinishRefusesRetiredAccount(t *testing.T) {
 		api, repo, mailer := seedOpLoginAPI(t)
 		eh, ih := api.ExternalHandler(), api.InternalHandler()
 		reqID := acctBody(t, startOp(eh, "op@example.net"))["request_id"].(string)
+		api.WaitAsyncMail()
 		if w := approveOp(ih, reqID, opUUID, "op"); w.Code != http.StatusOK {
 			t.Fatalf("approve: %d (%s)", w.Code, w.Body.String())
 		}

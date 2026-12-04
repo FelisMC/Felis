@@ -45,6 +45,7 @@ func TestLoginDoorLocksAfterDailyWrongCodeBudget(t *testing.T) {
 		if w := do(eh, "POST", "/api/v1/auth/email/start", `{"email":"player@example.net"}`, jsonHeader); w.Code != http.StatusAccepted {
 			t.Fatalf("start = %d (%s)", w.Code, w.Body.String())
 		}
+		api.WaitAsyncMail()
 	}
 	verify := func(code string) int {
 		t.Helper()
@@ -89,6 +90,7 @@ func TestLoginDoorLocksAfterDailyWrongCodeBudget(t *testing.T) {
 		t.Fatalf("right code while locked = %d, want 400", code)
 	}
 	start()
+	api.WaitAsyncMail()
 	if mailer.calls != sends {
 		t.Fatalf("a locked door mailed a code (%d sends, want %d)", mailer.calls, sends)
 	}

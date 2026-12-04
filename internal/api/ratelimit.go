@@ -160,8 +160,20 @@ func (a *API) mailGate() *bucketSet {
 	return a.mailBuckets
 }
 
+func (a *API) unauthMailGate() *bucketSet {
+	a.unauthMailOnce.Do(func() {
+		lim := a.UnauthMailLimit
+		if !lim.enabled() {
+			lim = a.MailLimit
+		}
+		a.unauthMailBuckets = newBucketSet(lim, a.now)
+	})
+	return a.unauthMailBuckets
+}
+
 const (
 	mailGateKey          = "mail"
+	unauthMailGateKey    = "mail:unauth"
 	accountNoticeGateKey = "notice:account"
 	serverNoticeGateKey  = "notice:server"
 )
@@ -223,6 +235,18 @@ func (a *API) checkMailBudget(ctx context.Context) error {
 		return errMailUnavailable()
 	}
 	if ok, wait := a.mailGate().peek(mailGateKey); !ok {
+		metrics.MailTotal.WithLabelValues("otp", "throttled").Inc()
+		return errMailRateLimited(wait)
+	}
+	return nil
+}
+
+// checkUnauthMailBudget isolates unauthenticated login OTP traffic from authenticated mail flows.
+func (a *API) checkUnauthMailBudget(ctx context.Context) error {
+	if a.mailer(ctx) == nil {
+		return errMailUnavailable()
+	}
+	if ok, wait := a.unauthMailGate().peek(unauthMailGateKey); !ok {
 		metrics.MailTotal.WithLabelValues("otp", "throttled").Inc()
 		return errMailRateLimited(wait)
 	}
