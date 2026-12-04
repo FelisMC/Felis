@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowRight, DoorOpen, Globe, Loader2, LogIn, Route, Save, Server, ShieldCheck } from "lucide-react";
+import { Loader2, Route, Save } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -16,82 +16,13 @@ import { EntryModes, OfflineActions } from "@/lib/domain";
 import { useCapabilities, useFeatures } from "@/lib/features";
 import { useAsync, useRefreshSignal, useUnsavedGuard } from "@/lib/hooks";
 import type { EntryPolicySettings } from "@/lib/types";
-
-const modes = [
-  { value: EntryModes.Lobby, icon: DoorOpen },
-  { value: EntryModes.Direct, icon: Server },
-  { value: EntryModes.Domain, icon: Globe },
-] as const;
-
-const offlineActions = [OfflineActions.Wake, OfflineActions.Fallback, OfflineActions.Disconnect] as const;
-
-// The route preview hangs from the chosen mode as a callout. Its colours are solid, so the
-// tail's fill covers the strip's top edge where the two meet.
-const calloutFill = "bg-[color:color-mix(in_srgb,hsl(var(--primary))_5%,hsl(var(--card)))]";
-const calloutEdge = "border-[color:color-mix(in_srgb,hsl(var(--primary))_40%,hsl(var(--card)))]";
-
-const initial: EntryPolicySettings = {
-  useLobby: true,
-  mode: EntryModes.Domain,
-  defaultServer: "",
-  requireAccountLink: true,
-  offlineAction: OfflineActions.Wake,
-  waitingSpace: SystemSpace.Lobby,
-  fallbackServer: "",
-  revision: "",
-};
-
-function applyLobbyAvailability(draft: EntryPolicySettings, useLobby: boolean): EntryPolicySettings {
-  if (draft.useLobby === useLobby) return draft;
-  if (!useLobby) {
-    return {
-      ...draft,
-      useLobby: false,
-      mode: draft.mode === EntryModes.Lobby ? EntryModes.Domain : draft.mode,
-      waitingSpace: SystemSpace.Login,
-    };
-  }
-  return {
-    ...draft,
-    useLobby: true,
-    waitingSpace: draft.requireAccountLink ? SystemSpace.Lobby : draft.waitingSpace,
-  };
-}
-
-function nextRadioIndex(key: string, current: number, total: number): number | null {
-  if (key === "Home") return 0;
-  if (key === "End") return total - 1;
-  if (key === "ArrowLeft" || key === "ArrowUp") return (current - 1 + total) % total;
-  if (key === "ArrowRight" || key === "ArrowDown") return (current + 1) % total;
-  return null;
-}
-
-function modeChangePatch(mode: EntryPolicySettings["mode"]): Partial<EntryPolicySettings> {
-  if (mode === EntryModes.Lobby) {
-    return { mode, defaultServer: "" };
-  }
-  if (mode === EntryModes.Direct) {
-    return {
-      mode,
-      requireAccountLink: false,
-      offlineAction: OfflineActions.Disconnect,
-      waitingSpace: SystemSpace.Login,
-      fallbackServer: "",
-    };
-  }
-  return { mode };
-}
-
-function previewTargetLabel(draft: EntryPolicySettings, t: ReturnType<typeof useTranslation>["t"]): string {
-  if (draft.mode === EntryModes.Lobby) return t("entry_lobby");
-  if (draft.mode === EntryModes.Domain) return t("entry_domain_target");
-  return draft.defaultServer || t("entry_select_server");
-}
-
-function defaultServerHintKey(mode: EntryPolicySettings["mode"], effectiveNoLobby: boolean): string {
-  if (mode === EntryModes.Direct) return "entry_main_hint";
-  return effectiveNoLobby ? "entry_default_hint_no_lobby" : "entry_default_hint";
-}
+import { EntryModeSelector } from "./entry/EntryModeSelector";
+import {
+  applyLobbyAvailability,
+  defaultServerHintKey,
+  INITIAL_ENTRY_POLICY,
+  OFFLINE_ACTIONS,
+} from "./entry/playerEntry.utils";
 
 export function PlayerEntrySettings({
   onSaved,
@@ -107,12 +38,11 @@ export function PlayerEntrySettings({
   const fleet = useAsync(api.fleet, []);
   const reauth = useReauth();
   const lobbyInstalled = caps.lobbyInstalled;
-  const [draft, setDraft] = useState(initial);
+  const [draft, setDraft] = useState(INITIAL_ENTRY_POLICY);
   const [saved, setSaved] = useState<EntryPolicySettings | null>(null);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const effectiveNoLobby = !lobbyInstalled || !draft.useLobby;
-  const choices = effectiveNoLobby ? modes.filter(({ value }) => value !== EntryModes.Lobby) : modes;
   const dirty = saved !== null && JSON.stringify(draft) !== JSON.stringify(saved);
 
   useUnsavedGuard(dirty);
@@ -138,7 +68,6 @@ export function PlayerEntrySettings({
   const servers = (fleet.data ?? []).filter(
     (server) => !server.system && server.name !== SystemSpace.Login && server.name !== SystemSpace.Lobby,
   );
-  const modeIndex = choices.findIndex(({ value }) => value === draft.mode);
   const valid =
     (draft.mode !== EntryModes.Direct || !!draft.defaultServer) &&
     (draft.offlineAction !== OfflineActions.Fallback ||
@@ -230,90 +159,9 @@ export function PlayerEntrySettings({
             )}
           </div>
         )}
-        <div className="space-y-3">
-          <div
-            role="radiogroup"
-            aria-label={t("entry_mode")}
-            className={`grid gap-3 ${effectiveNoLobby ? "sm:grid-cols-2" : "sm:grid-cols-3"}`}
-            onKeyDown={(event) => {
-              if (busy) return;
-              const radios = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
-              const next = nextRadioIndex(event.key, radios.indexOf(event.target as HTMLButtonElement), radios.length);
-              if (next === null) return;
-              event.preventDefault();
-              radios[next].focus();
-              radios[next].click();
-            }}
-          >
-            {choices.map(({ value: mode, icon: Icon }) => {
-              const selected = draft.mode === mode;
-              return (
-                <Button
-                  key={mode}
-                  type="button"
-                  role="radio"
-                  tabIndex={selected ? 0 : -1}
-                  aria-checked={selected}
-                  variant="outline"
-                  disabled={busy}
-                  className={[
-                    "h-auto justify-start whitespace-normal px-4 py-3 text-left active:scale-100",
-                    selected ? "border-primary/40 bg-primary/5 ring-1 ring-primary/20" : "",
-                  ].filter(Boolean).join(" ")}
-                  onClick={() => {
-                    if (selected) return;
-                    change(modeChangePatch(mode));
-                  }}
-                >
-                  <span className="space-y-1">
-                    <span className="flex items-center gap-2">
-                      <Icon className={selected ? "text-primary" : "text-muted-foreground"} aria-hidden="true" />
-                      {t(`entry_${mode}`)}
-                    </span>
-                    <span className="block text-xs font-normal leading-relaxed text-muted-foreground">
-                      {t(`entry_${mode}_hint`)}
-                    </span>
-                  </span>
-                </Button>
-              );
-            })}
-          </div>
-          <div
-            className={`relative flex flex-wrap items-center gap-2 rounded-lg border px-4 py-3 text-sm ${calloutFill} ${calloutEdge}`}
-            aria-label={t("entry_preview")}
-          >
-            {modeIndex >= 0 && (
-              <span
-                data-testid="entry-preview-tail"
-                aria-hidden="true"
-                className={[
-                  "absolute -top-[7px] hidden h-3.5 w-3.5 -translate-x-1/2 rotate-45 border-l border-t",
-                  "transition-[left] duration-200 ease-out motion-reduce:transition-none sm:block",
-                  calloutFill,
-                  calloutEdge,
-                ].join(" ")}
-                style={{
-                  left: `calc((100% + 0.75rem) * ${modeIndex} / ${choices.length} + (100% - ${(choices.length - 1) * 0.75}rem) / ${choices.length * 2})`,
-                }}
-              />
-            )}
-            <span className="flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4 text-primary" aria-hidden="true" />
-              {t("entry_identity")}
-            </span>
-            {draft.requireAccountLink && (
-              <>
-                <ArrowRight className="h-4 w-4 text-muted-foreground" />
-                <span className="flex items-center gap-2">
-                  <LogIn className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-                  {t("entry_web")}
-                </span>
-              </>
-            )}
-            <ArrowRight className="h-4 w-4 text-muted-foreground" />
-            <span className="font-medium">{previewTargetLabel(draft, t)}</span>
-          </div>
-        </div>
+
+        <EntryModeSelector draft={draft} effectiveNoLobby={effectiveNoLobby} busy={busy} onModeChange={change} />
+
         <div className="grid gap-6 md:grid-cols-2">
           {draft.mode !== EntryModes.Lobby && (
             <div className="space-y-2">
@@ -343,7 +191,7 @@ export function PlayerEntrySettings({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {offlineActions.map((action) => (
+                {OFFLINE_ACTIONS.map((action) => (
                   <SelectItem key={action} value={action}>{t(`entry_${action}`)}</SelectItem>
                 ))}
               </SelectContent>
