@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,12 +14,21 @@ import (
 
 type noticeMailer struct {
 	captureMailer
-	notices []string // "to|subject|body"
+	noticeMu sync.Mutex
+	notices  []string // "to|subject|body"
 }
 
 func (m *noticeMailer) SendNotice(_ context.Context, email, subject, body string) error {
+	m.noticeMu.Lock()
 	m.notices = append(m.notices, email+"|"+subject+"|"+body)
+	m.noticeMu.Unlock()
 	return nil
+}
+
+func (m *noticeMailer) noticeCount() int {
+	m.noticeMu.Lock()
+	defer m.noticeMu.Unlock()
+	return len(m.notices)
 }
 
 func TestLoginDoorLocksAfterDailyWrongCodeBudget(t *testing.T) {

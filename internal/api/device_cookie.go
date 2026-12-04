@@ -1,18 +1,21 @@
 package api
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"log"
 	"net/http"
 	"strings"
 	"time"
 )
 
 const (
-	deviceCookieName = "__Host-felis_device"
-	deviceCookieTTL  = 180 * 24 * time.Hour
+	deviceCookieName         = "__Host-felis_device"
+	deviceCookieTTL          = 180 * 24 * time.Hour
+	maxTrustedDevicesPerUser = 10
 )
 
 func (a *API) deviceCookieSigningKey() []byte {
@@ -39,27 +42,39 @@ func signDeviceToken(key []byte, userID, deviceID string) string {
 	return "v1." + userID + "." + deviceID + "." + hex.EncodeToString(mac.Sum(nil))
 }
 
+func parseSignedDeviceToken(raw string, key []byte) (userID, deviceID string, ok bool) {
+	parts := strings.Split(raw, ".")
+	if len(parts) != 4 || parts[0] != "v1" || parts[1] == "" || len(parts[2]) < 16 {
+		return "", "", false
+	}
+	expected := signDeviceToken(key, parts[1], parts[2])
+	if !hmac.Equal([]byte(raw), []byte(expected)) {
+		return "", "", false
+	}
+	return parts[1], parts[2], true
+}
+
 func (a *API) knownDeviceID(r *http.Request, userID string) (string, bool) {
-	if r == nil || userID == "" {
+	if r == nil || userID == "" || a.Repo == nil {
 		return "", false
 	}
 	c, err := r.Cookie(deviceCookieName)
 	if err != nil || c.Value == "" {
 		return "", false
 	}
-	parts := strings.Split(c.Value, ".")
-	if len(parts) != 4 || parts[0] != "v1" || parts[1] != userID || len(parts[2]) < 16 {
+	uid, devID, ok := parseSignedDeviceToken(c.Value, a.deviceCookieSigningKey())
+	if !ok || uid != userID {
 		return "", false
 	}
-	expected := signDeviceToken(a.deviceCookieSigningKey(), userID, parts[2])
-	if !hmac.Equal([]byte(c.Value), []byte(expected)) {
+	active, err := a.Repo.IsTrustedDeviceActive(r.Context(), userID, devID, a.now())
+	if err != nil || !active {
 		return "", false
 	}
-	return parts[2], true
+	return devID, true
 }
 
 func (a *API) setDeviceCookie(w http.ResponseWriter, r *http.Request, userID string) {
-	if userID == "" {
+	if userID == "" || a.Repo == nil {
 		return
 	}
 	devID, ok := a.knownDeviceID(r, userID)
@@ -70,11 +85,17 @@ func (a *API) setDeviceCookie(w http.ResponseWriter, r *http.Request, userID str
 		}
 		devID = hex.EncodeToString(raw[:])
 	}
+	now := a.now()
+	expires := now.Add(deviceCookieTTL)
+	if err := a.Repo.UpsertTrustedDevice(r.Context(), userID, devID, now, expires, maxTrustedDevicesPerUser); err != nil {
+		log.Printf("api: record trusted device (request_id=%s): %v", requestIDFromContext(r.Context()), err)
+		return
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     deviceCookieName,
 		Value:    signDeviceToken(a.deviceCookieSigningKey(), userID, devID),
 		Path:     "/",
-		Expires:  a.now().Add(deviceCookieTTL),
+		Expires:  expires,
 		HttpOnly: true,
 		Secure:   true,
 		SameSite: http.SameSiteLaxMode,
@@ -82,22 +103,22 @@ func (a *API) setDeviceCookie(w http.ResponseWriter, r *http.Request, userID str
 }
 
 func (a *API) anyKnownDeviceID(r *http.Request) (string, bool) {
-	if r == nil {
+	if r == nil || a.Repo == nil {
 		return "", false
 	}
 	c, err := r.Cookie(deviceCookieName)
 	if err != nil || c.Value == "" {
 		return "", false
 	}
-	parts := strings.Split(c.Value, ".")
-	if len(parts) != 4 || parts[0] != "v1" || parts[1] == "" || len(parts[2]) < 16 {
+	uid, devID, ok := parseSignedDeviceToken(c.Value, a.deviceCookieSigningKey())
+	if !ok {
 		return "", false
 	}
-	expected := signDeviceToken(a.deviceCookieSigningKey(), parts[1], parts[2])
-	if !hmac.Equal([]byte(c.Value), []byte(expected)) {
+	active, err := a.Repo.IsTrustedDeviceActive(r.Context(), uid, devID, a.now())
+	if err != nil || !active {
 		return "", false
 	}
-	return parts[2], true
+	return devID, true
 }
 
 func (a *API) loginIdentGateKey(r *http.Request, prefix, ident string) string {
@@ -112,9 +133,30 @@ func (a *API) loginIdentGateKey(r *http.Request, prefix, ident string) string {
 	return prefix + ":src:" + src + ":" + low
 }
 
-func (a *API) loginAttemptBucket(r *http.Request, prefix, userID string) (bucket string, window time.Duration, maxAttempts int) {
+func (a *API) reserveLoginFactorAttempt(ctx context.Context, r *http.Request, prefix, userID string) (bucket string, knownDevice, admitted bool, wait time.Duration, err error) {
+	now := a.now()
 	if devID, ok := a.knownDeviceID(r, userID); ok {
-		return prefix + ":dev:" + userID + ":" + devID, factorDeviceWindow, factorDeviceMaxAttempts
+		devBucket := prefix + ":dev:" + userID + ":" + devID
+		devAdmitted, devWait, devErr := a.Repo.ReserveFactorAttempt(ctx, devBucket, now, factorDeviceWindow, factorDeviceMaxAttempts)
+		if devErr != nil || !devAdmitted {
+			return "", true, devAdmitted, devWait, devErr
+		}
+		acctAdmitted, acctWait, acctErr := a.Repo.ReserveFactorAttempt(ctx, prefix+":dev-acct:"+userID, now, factorDeviceAccountWindow, factorDeviceAccountMaxAttempts)
+		if acctErr != nil || !acctAdmitted {
+			return "", true, acctAdmitted, acctWait, acctErr
+		}
+		return devBucket, true, true, 0, nil
 	}
-	return prefix + ":anon:" + userID, factorAnonWindow, factorAnonMaxAttempts
+	anonBucket := prefix + ":anon:" + userID
+	anonAdmitted, anonWait, anonErr := a.Repo.ReserveFactorAttempt(ctx, anonBucket, now, factorAnonWindow, factorAnonMaxAttempts)
+	return anonBucket, false, anonAdmitted, anonWait, anonErr
+}
+
+func (a *API) completeLoginFactorAttempt(ctx context.Context, prefix, userID, bucket string, knownDevice bool) {
+	if bucket != "" {
+		_ = a.Repo.ClearFactorAttempt(ctx, bucket)
+	}
+	if knownDevice {
+		_ = a.Repo.RefundFactorAttempt(ctx, prefix+":dev-acct:"+userID)
+	}
 }

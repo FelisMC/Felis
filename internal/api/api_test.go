@@ -87,6 +87,8 @@ type fakeRepo struct {
 	ownerPasswords         map[string]string
 	factorMu               sync.Mutex
 	factorAttempts         map[string]fakeFactorAttempt
+	deviceMu               sync.Mutex
+	trustedDevices         map[string]*fakeTrustedDevice
 	passkeyChallenges      map[string]*fakePasskeyChallenge
 	discoverableChallenges map[string]*fakeDiscoverableChallenge // keyed by opaque handle
 	discoverableFull       bool                                  // forces the capped-out path (ErrTooManyDiscoverableChallenges)
@@ -683,6 +685,15 @@ func (f *fakeRepo) GetOwnerPasswordHash(_ context.Context, userID string) (strin
 	return f.ownerPasswords[userID], nil
 }
 
+type fakeTrustedDevice struct {
+	id         string
+	userID     string
+	createdAt  time.Time
+	lastUsedAt time.Time
+	expiresAt  time.Time
+	revoked    bool
+}
+
 type fakeFactorAttempt struct {
 	windowStart time.Time
 	attempts    int
@@ -751,10 +762,93 @@ func (f *fakeRepo) ReserveFactorAttempt(_ context.Context, bucketKey string, now
 	return false, wait, nil
 }
 
+func (f *fakeRepo) RefundFactorAttempt(_ context.Context, bucketKey string) error {
+	f.factorMu.Lock()
+	defer f.factorMu.Unlock()
+	if rec, ok := f.factorAttempts[bucketKey]; ok && rec.attempts > 0 {
+		rec.attempts--
+		f.factorAttempts[bucketKey] = rec
+	}
+	return nil
+}
+
 func (f *fakeRepo) ClearFactorAttempt(_ context.Context, bucketKey string) error {
 	f.factorMu.Lock()
 	defer f.factorMu.Unlock()
 	delete(f.factorAttempts, bucketKey)
+	return nil
+}
+
+func (f *fakeRepo) UpsertTrustedDevice(_ context.Context, userID, deviceID string, now, expiresAt time.Time, maxActive int) error {
+	if maxActive <= 0 {
+		return errors.New("maxActive must be positive")
+	}
+	f.deviceMu.Lock()
+	defer f.deviceMu.Unlock()
+	if f.trustedDevices == nil {
+		f.trustedDevices = make(map[string]*fakeTrustedDevice)
+	}
+	if d, ok := f.trustedDevices[deviceID]; ok && d.userID == userID && !d.revoked && d.expiresAt.After(now) {
+		d.lastUsedAt = now
+		d.expiresAt = expiresAt
+		return nil
+	}
+	var live []*fakeTrustedDevice
+	for id, d := range f.trustedDevices {
+		if d.userID != userID {
+			continue
+		}
+		if d.revoked || !d.expiresAt.After(now) {
+			delete(f.trustedDevices, id)
+			continue
+		}
+		live = append(live, d)
+	}
+	sort.Slice(live, func(i, j int) bool {
+		if !live[i].lastUsedAt.Equal(live[j].lastUsedAt) {
+			return live[i].lastUsedAt.After(live[j].lastUsedAt)
+		}
+		return live[i].id > live[j].id
+	})
+	for i := maxActive - 1; i < len(live); i++ {
+		live[i].revoked = true
+	}
+	f.trustedDevices[deviceID] = &fakeTrustedDevice{
+		id: deviceID, userID: userID, createdAt: now, lastUsedAt: now, expiresAt: expiresAt,
+	}
+	return nil
+}
+
+func (f *fakeRepo) IsTrustedDeviceActive(_ context.Context, userID, deviceID string, now time.Time) (bool, error) {
+	f.deviceMu.Lock()
+	defer f.deviceMu.Unlock()
+	d, ok := f.trustedDevices[deviceID]
+	if !ok || d.userID != userID || d.revoked || !d.expiresAt.After(now) {
+		return false, nil
+	}
+	if f.deletedIDs[userID] {
+		return false, nil
+	}
+	for _, su := range f.seededUsers {
+		if su.view.ID == userID && su.view.Disabled {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func (f *fakeRepo) revokeTrustedDevicesLocked(userID, keepDeviceID string) {
+	for _, d := range f.trustedDevices {
+		if d.userID == userID && (keepDeviceID == "" || d.id != keepDeviceID) {
+			d.revoked = true
+		}
+	}
+}
+
+func (f *fakeRepo) RevokeTrustedDevices(_ context.Context, userID, keepDeviceID string, _ time.Time) error {
+	f.deviceMu.Lock()
+	defer f.deviceMu.Unlock()
+	f.revokeTrustedDevicesLocked(userID, keepDeviceID)
 	return nil
 }
 
@@ -1767,6 +1861,9 @@ func (f *fakeRepo) DeleteUser(ctx context.Context, userID, _ string, clearPorts 
 			for _, users := range f.collaborators {
 				delete(users, userID)
 			}
+			f.deviceMu.Lock()
+			f.revokeTrustedDevicesLocked(userID, "")
+			f.deviceMu.Unlock()
 			return nil
 		}
 	}
@@ -1795,6 +1892,11 @@ func (f *fakeRepo) SetUserDisabled(_ context.Context, userID string, disabled bo
 		if su.view.ID == userID {
 			f.seededUsers[i].view.Disabled = disabled
 			f.seededUsers[i].detail.Disabled = disabled
+			if disabled {
+				f.deviceMu.Lock()
+				f.revokeTrustedDevicesLocked(userID, "")
+				f.deviceMu.Unlock()
+			}
 			return nil
 		}
 	}
@@ -2032,6 +2134,9 @@ func (f *fakeRepo) RevokeAllUserSessions(_ context.Context, userID string) error
 			s.revoked = true
 		}
 	}
+	f.deviceMu.Lock()
+	f.revokeTrustedDevicesLocked(userID, "")
+	f.deviceMu.Unlock()
 	return nil
 }
 

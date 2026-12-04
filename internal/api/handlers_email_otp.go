@@ -217,6 +217,42 @@ func (a *API) handleEmailOTPVerify(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"verified": true, "email": email})
 }
 
+const (
+	asyncMailMaxConcurrent = 16
+	asyncMailTimeout       = 15 * time.Second
+)
+
+func (a *API) mailSem() chan struct{} {
+	a.asyncMailSemOnce.Do(func() {
+		a.asyncMailSem = make(chan struct{}, asyncMailMaxConcurrent)
+	})
+	return a.asyncMailSem
+}
+
+// dispatchAsyncMail bounds background SMTP goroutines so request latency and external timeouts are decoupled from auth responses.
+func (a *API) dispatchAsyncMail(fn func(context.Context)) bool {
+	sem := a.mailSem()
+	select {
+	case sem <- struct{}{}:
+	default:
+		return false
+	}
+	a.asyncMailWG.Add(1)
+	go func() {
+		defer a.asyncMailWG.Done()
+		defer func() { <-sem }()
+		ctx, cancel := context.WithTimeout(context.Background(), asyncMailTimeout)
+		defer cancel()
+		fn(ctx)
+	}()
+	return true
+}
+
+// WaitAsyncMail drains in-flight background authentication emails for tests and graceful shutdown.
+func (a *API) WaitAsyncMail() {
+	a.asyncMailWG.Wait()
+}
+
 // deliverOTP spends the shared mail budget; codes must never appear in responses or logs.
 func (a *API) deliverOTP(ctx context.Context, email, code string) error {
 	mailer := a.mailer(ctx)

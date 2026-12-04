@@ -18,12 +18,15 @@ import (
 // captureMailer is the OTPMailer seam under test: it records the last code so a
 // test can read the digits that production would only ever email out of band.
 type captureMailer struct {
+	mu          sync.Mutex
 	email, code string
 	calls       int
 	err         error
 }
 
 func (m *captureMailer) SendOTP(_ context.Context, email, code string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.calls++
 	if m.err != nil {
 		return m.err
@@ -465,10 +468,13 @@ func TestEmailOTPMailerError(t *testing.T) {
 
 // flakyMailer fails once to expose whether delivery failure releases the resend cooldown.
 type flakyMailer struct {
+	mu    sync.Mutex
 	calls int
 }
 
 func (m *flakyMailer) SendOTP(_ context.Context, _, _ string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.calls++
 	if m.calls == 1 {
 		return errors.New("smtp down")

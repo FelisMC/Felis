@@ -19,18 +19,20 @@ const (
 	ownerPasswordFallbackEnabledVal  = "enabled"
 	ownerPasswordFallbackDisabledVal = "disabled"
 
-	factorMaxFailures       = 5
-	factorLockoutWindow     = 10 * time.Minute
-	factorAnonMaxAttempts   = 5
-	factorAnonWindow        = 24 * time.Hour
-	factorDeviceMaxAttempts = 5
-	factorDeviceWindow      = 10 * time.Minute
-	factorReauthMaxAttempts = 5
-	factorReauthWindow      = 10 * time.Minute
-	factorMaxGateKeys       = 4096
-	totpEnrollTTL           = 10 * time.Minute
-	argonMaxConcurrent      = 4
-	argonAcquireTimeout     = 2 * time.Second
+	factorMaxFailures              = 5
+	factorLockoutWindow            = 10 * time.Minute
+	factorAnonMaxAttempts          = 5
+	factorAnonWindow               = 24 * time.Hour
+	factorDeviceMaxAttempts        = 5
+	factorDeviceWindow             = 10 * time.Minute
+	factorDeviceAccountMaxAttempts = 15
+	factorDeviceAccountWindow      = 24 * time.Hour
+	factorReauthMaxAttempts        = 5
+	factorReauthWindow             = 10 * time.Minute
+	factorMaxGateKeys              = 4096
+	totpEnrollTTL                  = 10 * time.Minute
+	argonMaxConcurrent             = 4
+	argonAcquireTimeout            = 2 * time.Second
 
 	reauthFactorTOTP     = "totp"
 	reauthFactorPassword = "password"
@@ -503,13 +505,13 @@ func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	uidBucket, bucketWindow, bucketMax := a.loginAttemptBucket(r, "totp-login", u.ID)
-	admitted, wait, err := a.Repo.ReserveFactorAttempt(r.Context(), uidBucket, a.now(), bucketWindow, bucketMax)
+	uidBucket, knownDev, admitted, wait, err := a.reserveLoginFactorAttempt(r.Context(), r, "totp-login", u.ID)
 	if err != nil {
 		writeError(w, r, errAuthUnavailable)
 		return
 	}
 	if !admitted {
+		a.notifyFactorLockout(r, u, "totp")
 		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "too many attempts; retry shortly").retryAfter(wait))
 		return
 	}
@@ -556,7 +558,7 @@ func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	// Clear only the bucket this caller consumed so Owner logins never refresh an external attacker's daily anonymous quota.
 	a.identFails.clear(identKey)
-	_ = a.Repo.ClearFactorAttempt(r.Context(), uidBucket)
+	a.completeLoginFactorAttempt(r.Context(), "totp-login", u.ID, uidBucket, knownDev)
 	token, session, err := a.mintSession(r, u.ID, provenSignIn)
 	if err != nil {
 		writeError(w, r, err)
@@ -846,13 +848,13 @@ func (a *API) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	uidBucket, bucketWindow, bucketMax := a.loginAttemptBucket(r, "pw-login", u.ID)
-	admitted, wait, err := a.Repo.ReserveFactorAttempt(r.Context(), uidBucket, a.now(), bucketWindow, bucketMax)
+	uidBucket, knownDev, admitted, wait, err := a.reserveLoginFactorAttempt(r.Context(), r, "pw-login", u.ID)
 	if err != nil {
 		writeError(w, r, errAuthUnavailable)
 		return
 	}
 	if !admitted {
+		a.notifyFactorLockout(r, u, "password")
 		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "too many attempts; retry shortly").retryAfter(wait))
 		return
 	}
@@ -885,7 +887,7 @@ func (a *API) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.identFails.clear(identKey)
-	_ = a.Repo.ClearFactorAttempt(r.Context(), uidBucket)
+	a.completeLoginFactorAttempt(r.Context(), "pw-login", u.ID, uidBucket, knownDev)
 	token, session, err := a.mintSession(r, u.ID, provenSignIn)
 	if err != nil {
 		writeError(w, r, err)

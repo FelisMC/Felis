@@ -71,7 +71,12 @@ func TestBindRedeemBootstrapsPlayer(t *testing.T) {
 	}
 
 	// The minted session must resolve through the external face: /me returns the
-	// player identity, role=user, is_admin=false.
+	// player identity, role=user, is_admin=false. Bind-code logins must NOT mint a trusted device cookie.
+	for _, c := range w.Result().Cookies() {
+		if c.Name == deviceCookieName {
+			t.Fatalf("bind-code redeem must not set %s cookie", deviceCookieName)
+		}
+	}
 	token := sessionCookieValue(t, w)
 	me := do(api.ExternalHandler(), "GET", "/api/v1/me", "",
 		map[string]string{"Cookie": sessionCookieName + "=" + token})

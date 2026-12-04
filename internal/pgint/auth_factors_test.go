@@ -6,7 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
+	"time"
 
 	"felis.lolicon.best/internal/api"
 )
@@ -86,5 +88,59 @@ func TestOwnerPasswordFallbackPGAndPasskeyDelete(t *testing.T) {
 	}
 	if err := repo.DeletePasskeyCredential(ctx, o1.ID, pkID2); !errors.Is(err, api.ErrLastPasskey) {
 		t.Fatalf("DeletePasskeyCredential without fallback = %v, want ErrLastPasskey", err)
+	}
+}
+
+func TestTrustedDevicesCapRevocationAndRefund(t *testing.T) {
+	ctx := context.Background()
+	u := newUser(t, "user", "dev")
+	base := mustNow().Truncate(time.Second)
+
+	for i := 0; i < 12; i++ {
+		at := base.Add(time.Duration(i) * time.Minute)
+		id := fmt.Sprintf("dev-%s-%02d", suffix(t)[:4], i)
+		if i == 0 {
+			id = "dev-oldest-" + u.ID
+		}
+		if i == 11 {
+			id = "dev-newest-" + u.ID
+		}
+		if err := repo.UpsertTrustedDevice(ctx, u.ID, id, at, at.Add(24*time.Hour), 10); err != nil {
+			t.Fatalf("UpsertTrustedDevice %d: %v", i, err)
+		}
+	}
+	oldestOK, err := repo.IsTrustedDeviceActive(ctx, u.ID, "dev-oldest-"+u.ID, base.Add(15*time.Minute))
+	if err != nil || oldestOK {
+		t.Fatalf("oldest device should be evicted past maxActive=10: ok=%v err=%v", oldestOK, err)
+	}
+	newestOK, err := repo.IsTrustedDeviceActive(ctx, u.ID, "dev-newest-"+u.ID, base.Add(15*time.Minute))
+	if err != nil || !newestOK {
+		t.Fatalf("newest device should stay active: ok=%v err=%v", newestOK, err)
+	}
+
+	if err := repo.RevokeTrustedDevices(ctx, u.ID, "", base.Add(16*time.Minute)); err != nil {
+		t.Fatalf("RevokeTrustedDevices: %v", err)
+	}
+	newestOK, err = repo.IsTrustedDeviceActive(ctx, u.ID, "dev-newest-"+u.ID, base.Add(17*time.Minute))
+	if err != nil || newestOK {
+		t.Fatalf("newest device remained active after revoke all: ok=%v err=%v", newestOK, err)
+	}
+
+	bKey := "totp-login:dev-acct:" + u.ID
+	for i := 0; i < 3; i++ {
+		admitted, _, err := repo.ReserveFactorAttempt(ctx, bKey, base, time.Hour, 5)
+		if err != nil || !admitted {
+			t.Fatalf("ReserveFactorAttempt %d = (%v, %v)", i, admitted, err)
+		}
+	}
+	if err := repo.RefundFactorAttempt(ctx, bKey); err != nil {
+		t.Fatalf("RefundFactorAttempt: %v", err)
+	}
+	var attempts int
+	if err := db.QueryRow(`SELECT attempts FROM auth_factor_attempts WHERE bucket_key = $1`, bKey).Scan(&attempts); err != nil {
+		t.Fatalf("scan attempts: %v", err)
+	}
+	if attempts != 2 {
+		t.Fatalf("attempts after refund = %d, want 2", attempts)
 	}
 }

@@ -373,7 +373,11 @@ type Repo interface {
 	GetOwnerPasswordHash(ctx context.Context, userID string) (string, error)
 	SetOwnerPasswordFallback(ctx context.Context, userID, hash string, enabled bool) error
 	ReserveFactorAttempt(ctx context.Context, bucketKey string, now time.Time, window time.Duration, maxAttempts int) (bool, time.Duration, error)
+	RefundFactorAttempt(ctx context.Context, bucketKey string) error
 	ClearFactorAttempt(ctx context.Context, bucketKey string) error
+	UpsertTrustedDevice(ctx context.Context, userID, deviceID string, now, expiresAt time.Time, maxActive int) error
+	IsTrustedDeviceActive(ctx context.Context, userID, deviceID string, now time.Time) (bool, error)
+	RevokeTrustedDevices(ctx context.Context, userID, keepDeviceID string, now time.Time) error
 	// AdvanceCredentialSignCount requires accepted clone policy; missing credentials are a no-op and counters cannot regress.
 	AdvanceCredentialSignCount(ctx context.Context, credentialID string, newSignCount uint32, usedAt time.Time) error
 

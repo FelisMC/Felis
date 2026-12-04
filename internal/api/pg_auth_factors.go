@@ -230,7 +230,93 @@ func (r *PGRepo) ReserveFactorAttempt(ctx context.Context, bucketKey string, now
 	return false, wait, nil
 }
 
+func (r *PGRepo) RefundFactorAttempt(ctx context.Context, bucketKey string) error {
+	_, err := r.db.ExecContext(ctx,
+		`UPDATE auth_factor_attempts SET attempts = GREATEST(attempts - 1, 0) WHERE bucket_key = $1`,
+		bucketKey)
+	return err
+}
+
 func (r *PGRepo) ClearFactorAttempt(ctx context.Context, bucketKey string) error {
 	_, err := r.db.ExecContext(ctx, `DELETE FROM auth_factor_attempts WHERE bucket_key = $1`, bucketKey)
+	return err
+}
+
+// UpsertTrustedDevice records or refreshes a persistent trusted device, revoking the oldest active ones past maxActive.
+func (r *PGRepo) UpsertTrustedDevice(ctx context.Context, userID, deviceID string, now, expiresAt time.Time, maxActive int) error {
+	if maxActive <= 0 {
+		return errors.New("maxActive must be positive")
+	}
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx,
+		`SELECT pg_advisory_xact_lock(hashtext('trusted-dev:' || $1))`, userID); err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx, `
+		UPDATE trusted_devices
+		   SET last_used_at = $3,
+		       expires_at = $4
+		 WHERE id = $2 AND user_id = $1 AND revoked_at IS NULL AND expires_at > $3
+	`, userID, deviceID, now, expiresAt)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 1 {
+		return tx.Commit()
+	}
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM trusted_devices WHERE user_id = $1 AND (revoked_at IS NOT NULL OR expires_at <= $2)`,
+		userID, now); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE trusted_devices
+		   SET revoked_at = $3
+		 WHERE user_id = $1 AND revoked_at IS NULL
+		   AND id NOT IN (
+		       SELECT id FROM trusted_devices
+		        WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > $3
+		        ORDER BY last_used_at DESC, id DESC
+		        LIMIT $2
+		   )
+	`, userID, maxActive-1, now); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO trusted_devices (id, user_id, created_at, last_used_at, expires_at)
+		VALUES ($1, $2, $3, $3, $4)
+	`, deviceID, userID, now, expiresAt); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (r *PGRepo) IsTrustedDeviceActive(ctx context.Context, userID, deviceID string, now time.Time) (bool, error) {
+	var ok bool
+	err := r.db.QueryRowContext(ctx, `
+		SELECT EXISTS(
+			SELECT 1
+			  FROM trusted_devices t
+			  JOIN users u ON u.id = t.user_id
+			 WHERE t.id = $1 AND t.user_id = $2
+			   AND t.revoked_at IS NULL AND t.expires_at > $3
+			   AND u.disabled = false AND u.deleted_at IS NULL
+		)
+	`, deviceID, userID, now).Scan(&ok)
+	return ok, err
+}
+
+func (r *PGRepo) RevokeTrustedDevices(ctx context.Context, userID, keepDeviceID string, now time.Time) error {
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE trusted_devices
+		   SET revoked_at = $3
+		 WHERE user_id = $1 AND revoked_at IS NULL AND ($2 = '' OR id <> $2)
+	`, userID, keepDeviceID, now)
 	return err
 }

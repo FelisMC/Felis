@@ -348,3 +348,89 @@ func TestOwnerPasswordFallbackJSONAndPanelReauth(t *testing.T) {
 		t.Fatalf("panel owner reauth/password = %d %s, want 200", w.Code, w.Body.String())
 	}
 }
+
+func TestTrustedDeviceRevocationAndAccountWideTOTPCap(t *testing.T) {
+	a, repo, now, ownerTok := newFactorTestAPI(t)
+	mailer := &noticeMailer{}
+	a.Mailer = mailer
+	repo.staff["owner"].Email = "owner@example.net"
+	repo.staff["owner"].EmailVerified = true
+	repo.sessions[hashCookie(ownerTok)] = &fakeSession{userID: "u-owner", lastSeen: *now, expiresAt: now.Add(time.Hour), reauthAt: *now}
+	h := a.ExternalHandler()
+
+	// Enroll TOTP.
+	w := doWithCookie(h, http.MethodPost, "/api/v1/account/totp/enroll/begin", "{}", ownerTok)
+	if w.Code != http.StatusOK {
+		t.Fatalf("enroll/begin = %d %s", w.Code, w.Body.String())
+	}
+	var beginResp struct {
+		Secret string `json:"secret"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &beginResp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	code, _ := authfactor.TOTPCode(beginResp.Secret, *now)
+	if w := doWithCookie(h, http.MethodPost, "/api/v1/account/totp/enroll/finish", `{"code":"`+code+`"}`, ownerTok); w.Code != http.StatusOK {
+		t.Fatalf("enroll/finish = %d %s", w.Code, w.Body.String())
+	}
+
+	// Mint 4 valid trusted device cookies via separate logins.
+	var devCookies []*http.Cookie
+	for i := 0; i < 4; i++ {
+		*now = now.Add(30 * time.Second)
+		c, _ := authfactor.TOTPCode(beginResp.Secret, *now)
+		w = doWithCookie(h, http.MethodPost, "/api/v1/auth/totp/login", `{"email":"owner","code":"`+c+`"}`, "")
+		if w.Code != http.StatusOK {
+			t.Fatalf("login %d = %d %s", i, w.Code, w.Body.String())
+		}
+		var dev *http.Cookie
+		for _, ck := range w.Result().Cookies() {
+			if ck.Name == deviceCookieName {
+				dev = ck
+			}
+		}
+		if dev == nil {
+			t.Fatalf("login %d missing device cookie", i)
+		}
+		devCookies = append(devCookies, dev)
+	}
+
+	// Across 3 devices, 5 wrong guesses each (= 15 total) succeed up to the account cap; 4th device hits 429 on 16th attempt!
+	sendTOTPWithDev := func(dev *http.Cookie, c string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/totp/login", strings.NewReader(`{"email":"owner","code":"`+c+`"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(dev)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	for d := 0; d < 3; d++ {
+		for aIdx := 0; aIdx < factorDeviceMaxAttempts; aIdx++ {
+			if w := sendTOTPWithDev(devCookies[d], "999999"); w.Code != http.StatusUnauthorized {
+				t.Fatalf("dev %d attempt %d = %d, want 401", d, aIdx+1, w.Code)
+			}
+		}
+	}
+	if w := sendTOTPWithDev(devCookies[3], "999999"); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("16th cross-device attempt = %d, want 429", w.Code)
+	}
+	a.WaitAsyncMail()
+	if mailer.noticeCount() != 1 {
+		t.Fatalf("lockout notice count = %d, want 1", mailer.noticeCount())
+	}
+	// Repeating lockout inside cooldown must NOT spam notices.
+	_ = sendTOTPWithDev(devCookies[3], "999999")
+	a.WaitAsyncMail()
+	if mailer.noticeCount() != 1 {
+		t.Fatalf("lockout notice count after repeat = %d, want 1", mailer.noticeCount())
+	}
+
+	// Revoking sessions also revokes all trusted devices for that user.
+	if err := repo.RevokeAllUserSessions(t.Context(), "u-owner"); err != nil {
+		t.Fatalf("RevokeAllUserSessions: %v", err)
+	}
+	active, err := repo.IsTrustedDeviceActive(t.Context(), "u-owner", strings.Split(devCookies[0].Value, ".")[2], *now)
+	if err != nil || active {
+		t.Fatalf("device remained active after RevokeAllUserSessions: active=%v err=%v", active, err)
+	}
+}

@@ -69,6 +69,11 @@ func (a *API) handleRevokeMyOtherSessions(w http.ResponseWriter, r *http.Request
 		writeError(w, r, err)
 		return
 	}
+	keepDev, _ := a.knownDeviceID(r, p.UserID)
+	if err := a.Repo.RevokeTrustedDevices(r.Context(), p.UserID, keepDev, a.now()); err != nil {
+		writeError(w, r, err)
+		return
+	}
 	metrics.SessionsRevokedTotal.WithLabelValues("self").Add(float64(n))
 	a.audit(r, "account.session.revoked_others", "")
 	writeJSON(w, http.StatusOK, map[string]any{"revoked": n})
@@ -93,6 +98,10 @@ func (a *API) revokeOtherSessionsAfter(r *http.Request, change string) {
 	}
 	if n > 0 {
 		metrics.SessionsRevokedTotal.WithLabelValues("security").Add(float64(n))
+	}
+	keepDev, _ := a.knownDeviceID(r, p.UserID)
+	if err := a.Repo.RevokeTrustedDevices(r.Context(), p.UserID, keepDev, a.now()); err != nil {
+		log.Printf("api: revoke other trusted devices after %s (request_id=%s): %v", change, requestIDFromContext(r.Context()), err)
 	}
 }
 

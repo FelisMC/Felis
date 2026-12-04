@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"net/http"
@@ -12,7 +13,50 @@ import (
 
 // Account-change notices are best effort after the change; email-change notices go to the previous verified address.
 
-const passkeyNoticeCooldown = 5 * time.Minute
+const (
+	passkeyNoticeCooldown       = 5 * time.Minute
+	factorLockoutNoticeCooldown = time.Hour
+)
+
+func (a *API) notifyFactorLockout(r *http.Request, u *StaffUser, factor string) {
+	if u == nil || !u.EmailVerified || u.Email == "" {
+		return
+	}
+	sender, ok := a.mailer(r.Context()).(noticeSender)
+	if !ok {
+		return
+	}
+	if _, ok := a.otpLimiter().reserve("notice:factor-lockout:"+factor+":"+u.ID, factorLockoutNoticeCooldown); !ok {
+		return
+	}
+	if ok, _ := a.mailGate().take(accountNoticeGateKey); !ok {
+		metrics.MailTotal.WithLabelValues("notice", "throttled").Inc()
+		return
+	}
+	zhLabel, enLabel := "动态口令（TOTP）", "authenticator code (TOTP)"
+	if factor == "password" {
+		zhLabel, enLabel = "Owner 应急密码", "Owner emergency password"
+	}
+	subject, body := accountChangeNotice(
+		"登录验证多次失败触发保护", "sign-in protection triggered",
+		"你的 Felis 账户在 "+zhLabel+" 登录验证上短时间内失败次数过多，已触发临时保护。",
+		"Too many failed "+enLabel+" sign-in attempts were made on your Felis account, triggering a temporary rate limit.",
+		"检查并撤销未知的登录设备、重置相关认证凭据",
+		"review your sessions, revoke unfamiliar devices, and update your sign-in factors",
+		a.now(), a.noticeIP(r))
+	to := u.Email
+	reqID := requestIDFromContext(r.Context())
+	if !a.dispatchAsyncMail(func(ctx context.Context) {
+		if err := sender.SendNotice(ctx, to, subject, body); err != nil {
+			metrics.MailTotal.WithLabelValues("notice", "failed").Inc()
+			log.Printf("auth: factor lockout notice failed (request_id=%s): %v", reqID, err)
+			return
+		}
+		metrics.MailTotal.WithLabelValues("notice", "sent").Inc()
+	}) {
+		metrics.MailTotal.WithLabelValues("notice", "throttled").Inc()
+	}
+}
 
 func (a *API) notifyAccountChange(r *http.Request, to, subject, body string) {
 	if to == "" {

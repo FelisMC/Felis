@@ -175,6 +175,10 @@ type API struct {
 	drainClose sync.Once
 	drain      chan struct{}
 
+	asyncMailWG      sync.WaitGroup
+	asyncMailSemOnce sync.Once
+	asyncMailSem     chan struct{}
+
 	recentJoinsMu sync.Mutex
 	recentJoins   map[string]time.Time
 }

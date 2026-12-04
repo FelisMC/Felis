@@ -63,7 +63,9 @@ func (a *API) startSession(w http.ResponseWriter, r *http.Request, userID string
 		return err
 	}
 	setSessionCookie(w, token, s.ExpiresAt)
-	a.setDeviceCookie(w, r, userID)
+	if proof == provenSignIn {
+		a.setDeviceCookie(w, r, userID)
+	}
 	return nil
 }
 

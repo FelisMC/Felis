@@ -126,10 +126,22 @@ func (p *PGRepo) ListUserSessions(ctx context.Context, userID string, now time.T
 }
 
 func (p *PGRepo) RevokeAllUserSessions(ctx context.Context, userID string) error {
-	_, err := p.db.ExecContext(ctx,
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx,
 		`UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
-		userID)
-	return err
+		userID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE trusted_devices SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
+		userID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (p *PGRepo) RevokeUserSession(ctx context.Context, userID, tokenHash string) error {
