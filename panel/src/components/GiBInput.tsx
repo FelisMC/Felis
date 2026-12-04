@@ -32,16 +32,15 @@ export function quantityGiB(q: string | undefined): string {
   const m = /^(\d+(?:\.\d+)?)(GiB|Gi|GB|G|MiB|Mi|MB|M)$/i.exec(q?.trim() ?? "");
   if (!m) return "";
   const n = Number(m[1]);
-  const unit = m[2];
-  const lower = unit.toLowerCase();
-  const gib =
-    lower === "gi" || lower === "gib"
-      ? n
-      : lower === "mi" || lower === "mib"
-        ? n / 1024
-        : lower === "g" || lower === "gb"
-          ? (n * 1e9) / 2 ** 30
-          : (n * 1e6) / 2 ** 30;
+  const lower = m[2].toLowerCase();
+  let gib = (n * 1e6) / 2 ** 30;
+  if (lower === "gi" || lower === "gib") {
+    gib = n;
+  } else if (lower === "mi" || lower === "mib") {
+    gib = n / 1024;
+  } else if (lower === "g" || lower === "gb") {
+    gib = (n * 1e9) / 2 ** 30;
+  }
   return String(Math.round(gib * 100) / 100);
 }
 

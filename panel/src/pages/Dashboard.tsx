@@ -91,30 +91,35 @@ export function Dashboard() {
         }
       />
 
-      {servers.loading && !servers.data ? (
-        <Loading />
-      ) : servers.error && !servers.data ? (
-        <ErrorState error={servers.error} onRetry={servers.reload} />
-      ) : !cfg ? (
-        <Loading />
-      ) : (
-        <>
-          {servers.error && <RefreshError error={servers.error} />}
-          <FleetView
-            cfg={cfg}
-            servers={list}
-            counts={counts}
-            link={link}
-            images={images.error ? null : images.data}
-            customImages={features.customImages}
-            teamMode={features.mode === "team"}
-            isAdmin={isAdmin}
-            isOwner={isOwner}
-            distributed={caps.isDistributed}
-            onboarding={onboarding}
-          />
-        </>
-      )}
+      {(() => {
+        if (servers.loading && !servers.data) {
+          return <Loading />;
+        }
+        if (servers.error && !servers.data) {
+          return <ErrorState error={servers.error} onRetry={servers.reload} />;
+        }
+        if (!cfg) {
+          return <Loading />;
+        }
+        return (
+          <>
+            {servers.error && <RefreshError error={servers.error} />}
+            <FleetView
+              cfg={cfg}
+              servers={list}
+              counts={counts}
+              link={link}
+              images={images.error ? null : images.data}
+              customImages={features.customImages}
+              teamMode={features.mode === "team"}
+              isAdmin={isAdmin}
+              isOwner={isOwner}
+              distributed={caps.isDistributed}
+              onboarding={onboarding}
+            />
+          </>
+        );
+      })()}
     </div>
   );
 }

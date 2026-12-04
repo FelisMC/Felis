@@ -74,7 +74,14 @@ export function FailoverDialog({ node, controllers = [], onChanged }: { node: st
       );
     }
     if (s.backup) {
-      return <p className="text-muted-foreground">{t("failover_backup", { when: formatRelative(s.backup.createdAt, now, i18n.language), size: formatBytes(s.backup.sizeBytes) })}</p>;
+      return (
+        <p className="text-muted-foreground">
+          {t("failover_backup", {
+            when: formatRelative(s.backup.createdAt, now, i18n.language),
+            size: formatBytes(s.backup.sizeBytes),
+          })}
+        </p>
+      );
     }
     return <p className="text-amber-700 dark:text-amber-300">{t("failover_no_backup")}</p>;
   }
@@ -87,7 +94,12 @@ export function FailoverDialog({ node, controllers = [], onChanged }: { node: st
           <DialogTitle>{t("failover_title", { node })}</DialogTitle>
           <DialogDescription>{t("failover_hint")}</DialogDescription>
         </DialogHeader>
-        {!p && plan.loading && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />{t("failover_loading")}</p>}
+        {!p && plan.loading && (
+          <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            {t("failover_loading")}
+          </p>
+        )}
         {!!plan.error && <InlineError message={humanizeError(plan.error)} />}
         {p && !p.lost && <MessageLine kind="error" message={t("failover_online")} />}
         {p && p.lost && (
@@ -102,7 +114,13 @@ export function FailoverDialog({ node, controllers = [], onChanged }: { node: st
                     <li key={s.name} className="space-y-1 p-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <code className="font-medium">{s.name}</code>
-                        <Badge variant="muted">{t(s.desiredState === "Running" || s.operation?.resume === "Running" ? "failover_resume_running" : "failover_resume_stopped")}</Badge>
+                        <Badge variant="muted">
+                          {t(
+                            s.desiredState === "Running" || s.operation?.resume === "Running"
+                              ? "failover_resume_running"
+                              : "failover_resume_stopped",
+                          )}
+                        </Badge>
                       </div>
                       {status(s)}
                     </li>
@@ -116,13 +134,29 @@ export function FailoverDialog({ node, controllers = [], onChanged }: { node: st
                   <Label htmlFor={`failover-target-${node}`}>{t("failover_target")}</Label>
                   <Select value={target} onValueChange={setTarget} disabled={busy}>
                     <SelectTrigger id={`failover-target-${node}`}><SelectValue placeholder={t("node_choose")} /></SelectTrigger>
-                    <SelectContent>{p.targets.map((n) => <SelectItem key={n} value={n}>{controllers.includes(n) ? t("failover_target_controller", { name: n }) : n}</SelectItem>)}</SelectContent>
+                    <SelectContent>
+                      {p.targets.map((n) => (
+                        <SelectItem key={n} value={n}>
+                          {controllers.includes(n) ? t("failover_target_controller", { name: n }) : n}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
                   </Select>
                   {p.targets.length === 0 && <p className="text-sm text-muted-foreground">{t("failover_no_targets")}</p>}
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor={`failover-confirm-${node}`}>{t("failover_confirm_label", { node })}</Label>
-                  <Input id={`failover-confirm-${node}`} value={confirm} disabled={busy} autoComplete="off" spellCheck={false} onChange={(e) => { setConfirm(e.target.value); setError(null); }} />
+                  <Input
+                    id={`failover-confirm-${node}`}
+                    value={confirm}
+                    disabled={busy}
+                    autoComplete="off"
+                    spellCheck={false}
+                    onChange={(e) => {
+                      setConfirm(e.target.value);
+                      setError(null);
+                    }}
+                  />
                 </div>
               </>
             )}
@@ -136,7 +170,10 @@ export function FailoverDialog({ node, controllers = [], onChanged }: { node: st
             <InlineError message={error} />
             {movable.length > 0 && (
               <div className="flex justify-end">
-                <Button variant="destructive" disabled={!canStart} onClick={() => void start()}>{busy ? <Loader2 className="animate-spin" /> : <ShieldAlert />}{t("failover_start")}</Button>
+                <Button variant="destructive" disabled={!canStart} onClick={() => void start()}>
+                  {busy ? <Loader2 className="animate-spin" /> : <ShieldAlert />}
+                  {t("failover_start")}
+                </Button>
               </div>
             )}
           </div>

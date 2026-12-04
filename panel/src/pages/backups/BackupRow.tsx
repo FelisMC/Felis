@@ -42,19 +42,47 @@ export function BackupRow({
   onExport: (target: ExportTarget) => void;
 }) {
   const { t } = useTranslation("backups");
+const BACKUP_REASON_KEY: Record<string, string> = {
+  inactive_15d: "reason_inactive",
+  released: "reason_released",
+  manual: "reason_manual",
+  pre_restore: "reason_pre_restore",
+  scheduled: "reason_scheduled",
+};
+
   const expired = isExpired(b.expires_at, now);
-  const reasonLabel =
-    b.reason === "inactive_15d"
-      ? t("reason_inactive")
-      : b.reason === "released"
-      ? t("reason_released")
-      : b.reason === "manual"
-      ? t("reason_manual")
-      : b.reason === "pre_restore"
-      ? t("reason_pre_restore")
-      : b.reason === "scheduled"
-      ? t("reason_scheduled")
-      : t("reason_label", { reason: b.reason });
+  const reasonKey = BACKUP_REASON_KEY[b.reason];
+  const reasonLabel = reasonKey ? t(reasonKey) : t("reason_label", { reason: b.reason });
+
+  function renderManageActions() {
+    if (b.corrupt) {
+      return (
+        <span className="text-xs text-destructive/70 font-medium px-3 py-1.5">
+          {t("corrupt_short")}
+        </span>
+      );
+    }
+    if (!expired) {
+      return (
+        <>
+          <RestoreControls
+            serverName={serverName}
+            backup={b}
+            now={now}
+            locale={locale}
+            onReloadStatus={onReloadStatus}
+            buttonVariant="outline"
+          />
+          <DownloadBackupButton id={b.id} exporting={exporting} onExport={onExport} />
+        </>
+      );
+    }
+    return (
+      <span className="text-xs text-muted-foreground/40 font-medium px-3 py-1.5">
+        {t("expired")}
+      </span>
+    );
+  }
 
   return (
     <tr className="flex flex-wrap items-center gap-x-4 gap-y-2 px-3.5 py-2.5 transition-colors hover:bg-accent/40 md:table-row md:p-0">
@@ -106,27 +134,7 @@ export function BackupRow({
       {canManage && (
         <td className={cn(CELL, "ml-auto text-right")}>
           <div className="flex items-center justify-end gap-1">
-            {b.corrupt ? (
-              <span className="text-xs text-destructive/70 font-medium px-3 py-1.5">
-                {t("corrupt_short")}
-              </span>
-            ) : !expired ? (
-              <>
-                <RestoreControls
-                  serverName={serverName}
-                  backup={b}
-                  now={now}
-                  locale={locale}
-                  onReloadStatus={onReloadStatus}
-                  buttonVariant="outline"
-                />
-                <DownloadBackupButton id={b.id} exporting={exporting} onExport={onExport} />
-              </>
-            ) : (
-              <span className="text-xs text-muted-foreground/40 font-medium px-3 py-1.5">
-                {t("expired")}
-              </span>
-            )}
+            {renderManageActions()}
             <DeleteBackupButton
               backup={b}
               now={now}
@@ -348,12 +356,12 @@ export function ChainNote({ job }: { job: ServerJob }) {
   if (job.then_restore === "abandoned") {
     const known = ["snapshot_failed", "not_configured", "server_gone", "server_started", "restore_busy"];
     const reason = job.then_restore_reason;
-    const text =
-      reason && known.includes(reason)
-        ? t(`chain_abandoned_${reason}`)
-        : job.message
-        ? t("chain_abandoned_because", { reason: job.message })
-        : t("chain_abandoned");
+    let text = t("chain_abandoned");
+    if (reason && known.includes(reason)) {
+      text = t(`chain_abandoned_${reason}`);
+    } else if (job.message) {
+      text = t("chain_abandoned_because", { reason: job.message });
+    }
     return (
       <span
         className="max-w-[22rem] truncate text-xs text-amber-600 dark:text-amber-500"

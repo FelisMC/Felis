@@ -26,11 +26,12 @@ export function DangerZone({
   const reasonId = useId();
 
   // Explain self/owner protection before confirmation; re-enabling a disabled owner remains permitted.
-  const reason = isSelf
-    ? t("users_protected_self")
-    : user.role === "owner"
-      ? t("users_protected_owner")
-      : null;
+  let reason: string | null = null;
+  if (isSelf) {
+    reason = t("users_protected_self");
+  } else if (user.role === "owner") {
+    reason = t("users_protected_owner");
+  }
   const blocked = reason ? { reason, id: reasonId } : undefined;
   const toggleBlocked = isSelf || (user.role === "owner" && !user.disabled);
 
@@ -210,7 +211,14 @@ export function DangerDialogs({
             </DialogDescription>
           </DialogHeader>
           <InlineError message={err} />
-          <ConfirmFooter onCancel={close} onConfirm={handleDisable} loading={loading} cancelLabel={t("common:cancel")} confirmLabel={user.disabled ? t("users_danger_enable_btn") : t("users_danger_disable_btn")} confirmVariant={user.disabled ? "default" : "destructive"} />
+          <ConfirmFooter
+            onCancel={close}
+            onConfirm={handleDisable}
+            loading={loading}
+            cancelLabel={t("common:cancel")}
+            confirmLabel={user.disabled ? t("users_danger_enable_btn") : t("users_danger_disable_btn")}
+            confirmVariant={user.disabled ? "default" : "destructive"}
+          />
         </DialogContent>
       </Dialog>
 

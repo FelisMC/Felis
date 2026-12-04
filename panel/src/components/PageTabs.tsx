@@ -29,13 +29,24 @@ export function PageTabs<K extends string>({ tabs, value, onChange, label, idPre
     toTop();
   }, [value, toTop]);
 
+  function resolveTabMoveIndex(key: string, current: number): number {
+    switch (key) {
+      case "Home":
+        return 0;
+      case "End":
+        return tabs.length - 1;
+      case "ArrowLeft":
+        return (current - 1 + tabs.length) % tabs.length;
+      case "ArrowRight":
+        return (current + 1) % tabs.length;
+      default:
+        return -1;
+    }
+  }
+
   function move(event: KeyboardEvent<HTMLDivElement>) {
     const current = tabs.findIndex((tab) => tab.key === value);
-    const next = event.key === "Home" ? 0
-      : event.key === "End" ? tabs.length - 1
-      : event.key === "ArrowLeft" ? (current - 1 + tabs.length) % tabs.length
-      : event.key === "ArrowRight" ? (current + 1) % tabs.length
-      : -1;
+    const next = resolveTabMoveIndex(event.key, current);
     if (next < 0) return;
     event.preventDefault();
     event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus();
@@ -129,12 +140,31 @@ function tabClass(selected: boolean) {
 function TabFace({ icon: Icon, text, selected, sliding = false }: { icon?: LucideIcon; text: string; selected: boolean; sliding?: boolean }) {
   return (
     <>
-      <span className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 transition-[background-color,transform] duration-150 ease-out group-hover:bg-accent/60 group-active:scale-[0.98] group-focus-visible:ring-2 group-focus-visible:ring-ring/40">
-        {Icon && <Icon className={cn("h-3.5 w-3.5 shrink-0 transition-colors duration-150", selected ? "text-foreground" : "text-muted-foreground group-hover:text-foreground")} aria-hidden="true" />}
+      <span
+        className={cn(
+          "inline-flex items-center gap-1.5 rounded-md px-2 py-1 transition-[background-color,transform] duration-150 ease-out",
+          "group-hover:bg-accent/60 group-active:scale-[0.98] group-focus-visible:ring-2 group-focus-visible:ring-ring/40",
+        )}
+      >
+        {Icon && (
+          <Icon
+            className={cn(
+              "h-3.5 w-3.5 shrink-0 transition-colors duration-150",
+              selected ? "text-foreground" : "text-muted-foreground group-hover:text-foreground",
+            )}
+            aria-hidden="true"
+          />
+        )}
         {text}
       </span>
       {!sliding && (
-        <span aria-hidden="true" className={cn("absolute inset-x-1.5 -bottom-px h-[1.5px] rounded-full transition-colors duration-150", selected ? "bg-primary" : "bg-transparent")} />
+        <span
+          aria-hidden="true"
+          className={cn(
+            "absolute inset-x-1.5 -bottom-px h-[1.5px] rounded-full transition-colors duration-150",
+            selected ? "bg-primary" : "bg-transparent",
+          )}
+        />
       )}
     </>
   );

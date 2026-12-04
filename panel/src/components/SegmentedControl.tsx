@@ -18,13 +18,26 @@ export function SegmentedControl<K extends string>({ segments, value, onChange, 
   const groupRef = useRef<HTMLDivElement>(null);
   const indicator = useSlidingIndicator(groupRef, '[aria-checked="true"]', `${value}:${segments.length}`, "x");
 
+  function resolveSegmentIndex(key: string, current: number): number {
+    switch (key) {
+      case "Home":
+        return 0;
+      case "End":
+        return segments.length - 1;
+      case "ArrowLeft":
+      case "ArrowUp":
+        return (current - 1 + segments.length) % segments.length;
+      case "ArrowRight":
+      case "ArrowDown":
+        return (current + 1) % segments.length;
+      default:
+        return -1;
+    }
+  }
+
   function move(event: KeyboardEvent<HTMLDivElement>) {
     const current = segments.findIndex((segment) => segment.key === value);
-    const next = event.key === "Home" ? 0
-      : event.key === "End" ? segments.length - 1
-      : event.key === "ArrowLeft" || event.key === "ArrowUp" ? (current - 1 + segments.length) % segments.length
-      : event.key === "ArrowRight" || event.key === "ArrowDown" ? (current + 1) % segments.length
-      : -1;
+    const next = resolveSegmentIndex(event.key, current);
     if (next < 0) return;
     event.preventDefault();
     event.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')[next]?.focus();
@@ -68,7 +81,8 @@ export function SegmentedControl<K extends string>({ segments, value, onChange, 
             aria-label={count === undefined ? undefined : `${text} (${count})`}
             onClick={() => { if (!checked) onChange(key); }}
             className={cn(
-              "relative z-10 inline-flex h-full shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-xs font-medium transition-[color,transform] duration-150 ease-out active:scale-[0.98]",
+              "relative z-10 inline-flex h-full shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-xs font-medium",
+              "transition-[color,transform] duration-150 ease-out active:scale-[0.98]",
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
               checked
                 ? cn("text-foreground", !indicator.ready && "bg-card shadow-sm ring-1 ring-border/70")

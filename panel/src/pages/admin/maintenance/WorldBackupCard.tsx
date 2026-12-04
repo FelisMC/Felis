@@ -122,7 +122,8 @@ export function WorldBackupCard() {
           <Switch id="world-backup-stop" checked={stop} disabled={host.busy} onCheckedChange={setStop} />
         </div>
         <Button disabled={!host.available || host.busy || !ready} onClick={() => (stop ? setConfirming(true) : void request())}>
-          {host.starting ? <Loader2 className="animate-spin" /> : <Play />}{all || chosen.length === 0 ? t("world_backup_start") : t("world_backup_start_some", { count: chosen.length })}
+          {host.starting ? <Loader2 className="animate-spin" /> : <Play />}
+          {all || chosen.length === 0 ? t("world_backup_start") : t("world_backup_start_some", { count: chosen.length })}
         </Button>
         {host.error && <MessageLine kind="error" message={host.error} />}
         {host.task && <HostTaskStatus task={host.task} />}

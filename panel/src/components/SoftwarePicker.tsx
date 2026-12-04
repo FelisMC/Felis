@@ -173,11 +173,19 @@ export function SoftwarePicker({ value, onChange, idPrefix, disabled = false, ja
               <SelectValue placeholder={detail.loading ? t("software_version_loading") : ""} />
             </SelectTrigger>
             <SelectContent>
-              {(info?.builds ?? []).map((b) => (
-                <SelectItem key={b.id} value={b.id}>
-                  {b.recommended ? t("software_build_recommended", { id: b.id }) : b.stable ? b.id : t("software_build_unstable", { id: b.id })}
-                </SelectItem>
-              ))}
+              {(info?.builds ?? []).map((b) => {
+                let buildLabelText = b.id;
+                if (b.recommended) {
+                  buildLabelText = t("software_build_recommended", { id: b.id });
+                } else if (!b.stable) {
+                  buildLabelText = t("software_build_unstable", { id: b.id });
+                }
+                return (
+                  <SelectItem key={b.id} value={b.id}>
+                    {buildLabelText}
+                  </SelectItem>
+                );
+              })}
             </SelectContent>
           </Select>
         </div>

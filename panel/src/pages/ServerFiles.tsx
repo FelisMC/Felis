@@ -80,6 +80,66 @@ import type { FileOp, ServerFileEntry } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { ConflictList, conflictCount } from "@/components/files/ConflictList";
 
+function resolveWaitTitle(
+  t: (key: string) => string,
+  opRunning: boolean,
+  downloading: boolean,
+  held: Parameters<typeof holderText>[0] | null,
+): string {
+  if (opRunning) return t("wait_for_op");
+  if (downloading) return t("wait_for_download");
+  if (held !== null) return t(holderText(held));
+  return t("wait_for_uploads");
+}
+
+function downloadErrorText(
+  t: (key: string, opts?: Record<string, unknown>) => string,
+  message?: string,
+): string {
+  if (message?.includes("OOMKilled")) return t("download_out_of_memory");
+  return message ? t("download_failed_because", { reason: message }) : t("download_failed");
+}
+
+function downloadSuccessKey(path: string): string {
+  if (path === "server.properties") return "download_started_props";
+  if (path === parentOf(SECRET_CONFIG_PATH)) return "download_started_config";
+  return "download_started";
+}
+
+function namingDialogTitle(
+  t: (key: string, opts?: Record<string, unknown>) => string,
+  naming: { kind: "file" | "folder" | "rename"; entry?: { name: string } },
+): string {
+  if (naming.kind === "rename" && naming.entry) return t("rename_title", { name: naming.entry.name });
+  return t(naming.kind === "file" ? "new_file" : "new_folder");
+}
+
+function downloadTooltipTitle(
+  t: (key: string, opts?: Record<string, unknown>) => string,
+  isSecretConfig: boolean,
+  isDownloading: boolean,
+  changing: boolean,
+  waitTitle: string,
+  entry: ServerFileEntry,
+): string {
+  if (isSecretConfig) return t("secret_config_no_download");
+  if (isDownloading) return t("download_preparing", { name: entry.name });
+  if (changing) return waitTitle;
+  return t(entry.is_dir ? "download_folder_item" : "download_item", { name: entry.name });
+}
+
+function renameTooltipTitle(
+  t: (key: string, opts?: Record<string, unknown>) => string,
+  managed: boolean,
+  changing: boolean,
+  waitTitle: string,
+  name: string,
+): string {
+  if (managed) return t("managed_no_rename");
+  if (changing) return waitTitle;
+  return t("rename_item", { name });
+}
+
 import { BINARY_EXTENSION, base64ToBytes, bytesToBase64, decodeText, isArchive } from "@/components/files/encoding";
 
 const MAX_WRITE_BYTES = 5 * 1024 * 1024;
@@ -191,10 +251,10 @@ export function ServerFiles() {
     [name],
   );
 
-  // Exclude dir from dependencies because load changes it; including it would duplicate directory fetches.
+  // Exclude dir from dependencies because load updates it and would duplicate fetches.
   useEffect(() => {
     if (owned && accessible) void load(dir);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Exclude dir because load updates it and would duplicate fetches.
   }, [owned, accessible, load]);
   useEffect(() => {
     if (!accessible) folders.current.clear();
@@ -306,7 +366,12 @@ export function ServerFiles() {
       }
       return;
     }
-    const preview = BINARY_EXTENSION.test(entry.name) ? "binary" : entry.size > MAX_READ_BYTES ? "large" : undefined;
+    let preview: "binary" | "large" | undefined;
+    if (BINARY_EXTENSION.test(entry.name)) {
+      preview = "binary";
+    } else if (entry.size > MAX_READ_BYTES) {
+      preview = "large";
+    }
     if (preview) {
       setOpen({ path: p, text: "", original: "", editable: false, sha256: "", conflict: false, error: null, preview, size: entry.size });
       return;
@@ -437,14 +502,7 @@ export function ServerFiles() {
   // Each change is a Job holding the world lock, so any other holder blocks it.
   const changing = uploads.busy || fileOps.running || downloading !== null || unzipping !== null || startingTask || held !== null;
   // Names the current lock holder; queued uploads come last.
-  const waitTitle =
-    fileOps.running || unzipping !== null
-      ? t("wait_for_op")
-      : downloading !== null
-        ? t("wait_for_download")
-        : held !== null
-          ? t(holderText(held))
-          : t("wait_for_uploads");
+  const waitTitle = resolveWaitTitle(t, fileOps.running || unzipping !== null, downloading !== null, held);
   useEffect(() => {
     if (uploads.busy || landedCount.current === 0) return;
     const count = landedCount.current;
@@ -590,11 +648,15 @@ export function ServerFiles() {
     requireWorldConfirmation(taskTargets(request));
     setStartingTask(true);
     try {
-      const { op } = request.kind === "transfer"
-        ? await api.transferServerFiles(name, request.op, request.paths, request.to, overwrite)
-        : request.kind === "zip"
-          ? await api.zipServerFiles(name, request.paths, request.to, overwrite)
-          : await api.fetchServerFile(name, request.url, request.path, overwrite);
+      let result: { op: FileOp };
+      if (request.kind === "transfer") {
+        result = await api.transferServerFiles(name, request.op, request.paths, request.to, overwrite);
+      } else if (request.kind === "zip") {
+        result = await api.zipServerFiles(name, request.paths, request.to, overwrite);
+      } else {
+        result = await api.fetchServerFile(name, request.url, request.path, overwrite);
+      }
+      const { op } = result;
       startedHere.current.add(op.id);
       taskRequests.current.set(op.id, request);
       fileOps.started(op);
@@ -606,9 +668,12 @@ export function ServerFiles() {
   }
 
   function taskTargets(request: FileTask) {
-    const targets = request.kind === "transfer"
-      ? request.paths.map((p) => joinPath(request.to, p.split("/").pop()!))
-      : [request.kind === "zip" ? request.to : request.path];
+    let targets: string[];
+    if (request.kind === "transfer") {
+      targets = request.paths.map((p) => joinPath(request.to, p.split("/").pop()!));
+    } else {
+      targets = [request.kind === "zip" ? request.to : request.path];
+    }
     return request.kind === "transfer" && request.op === "move" ? [...targets, ...request.paths] : targets;
   }
 
@@ -695,26 +760,16 @@ export function ServerFiles() {
         // A folder of more files than the zipping Job has memory to list gets it
         // killed, and felis-api names that OOMKilled; a single file streams through
         // in constant memory.
-        const oom = s.message?.includes("OOMKilled");
         setMsg({
           kind: "error",
-          text: oom
-            ? t("download_out_of_memory")
-            : s.message
-              ? t("download_failed_because", { reason: s.message })
-              : t("download_failed"),
+          text: downloadErrorText(t, s.message),
         });
         return;
       }
       saveDownload(await api.exportDownloadURL(tk.ticket), tk.filename);
       // Its Job holds the world until the browser has all of it.
       worldJobs.refresh();
-      const note =
-        p === "server.properties"
-          ? "download_started_props"
-          : p === parentOf(SECRET_CONFIG_PATH)
-            ? "download_started_config"
-            : "download_started";
+      const note = downloadSuccessKey(p);
       setMsg({ kind: "success", text: t(note, { filename: tk.filename }) });
     } catch (e) {
       if (!alive.current) return;
@@ -748,6 +803,7 @@ export function ServerFiles() {
     );
   }
   if (!statusQ.data) return null;
+  const statusData = statusQ.data;
 
   const now = Date.now();
   const segments = dir === "" ? [] : dir.split("/");
@@ -763,90 +819,75 @@ export function ServerFiles() {
   );
   const header = <TabHeader description={t("servers:files_link_desc")} />;
 
-  return (
-    <>
-      {header}
-      {pending ? (
-        <Loading />
-      ) : mineQ.error ? (
-        <ErrorState error={mineQ.error} onRetry={mineQ.reload} />
-      ) : !owned ? (
-        <NotYours title={t("not_yours_title")} body={t("not_yours_body")} />
-      ) : (
-        <div className="space-y-4">
-          {statusQ.data.diskFull && diskCard}
-          {live && <p role="status" className="flex items-start gap-2 text-xs text-muted-foreground">
-            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />{t("live_warning")}
-          </p>}
-          {msg && <MessageLine kind={msg.kind} message={msg.text} />}
-          {statusQ.error != null && (
-            <MessageLine
-              kind="error"
-              message={t("status_refresh_failed", { reason: humanizeError(statusQ.error) })}
+  function renderAccessibleFiles() {
+    if (!accessible) {
+      return (
+        <Card>
+          <CardContent className="flex flex-col items-center gap-3 py-14 text-center">
+            {hibernated ? <Snowflake className="h-7 w-7 text-muted-foreground/70" /> : <Square className="h-7 w-7 text-muted-foreground/70" />}
+            <div>
+              <p className="font-medium">{t(hibernated ? "hibernated_files_title" : "stopped_required_title")}</p>
+              <p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">
+                {t(hibernated ? "hibernated_files_body" : "stopped_required_body")}
+              </p>
+            </div>
+            <PowerButton
+              name={name}
+              phase={statusData.phase}
+              desiredState={statusData.desiredState}
+              failed={startFailure(statusData) !== null}
+              playersOnline={statusData.playersOnline}
+              playerCountUnknown={statusData.playerCountUnknown}
+              retiring={statusData.retiring}
+              diskFull={statusData.diskFull}
+              stopOnly={!hibernated}
+              onChanged={statusQ.reload}
+              className="items-center"
             />
-          )}
-          {!accessible ? (
-            <Card>
-              <CardContent className="flex flex-col items-center gap-3 py-14 text-center">
-                {hibernated ? <Snowflake className="h-7 w-7 text-muted-foreground/70" /> : <Square className="h-7 w-7 text-muted-foreground/70" />}
-                <div>
-                  <p className="font-medium">{t(hibernated ? "hibernated_files_title" : "stopped_required_title")}</p>
-                  <p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">
-                    {t(hibernated ? "hibernated_files_body" : "stopped_required_body")}
-                  </p>
-                </div>
-                <PowerButton
-                  name={name}
-                  phase={statusQ.data.phase}
-                  desiredState={statusQ.data.desiredState}
-                  failed={startFailure(statusQ.data) !== null}
-                  playersOnline={statusQ.data.playersOnline}
-                  playerCountUnknown={statusQ.data.playerCountUnknown}
-                  retiring={statusQ.data.retiring}
-                  diskFull={statusQ.data.diskFull}
-                  stopOnly={!hibernated}
-                  onChanged={statusQ.reload}
-                  className="items-center"
-                />
-              </CardContent>
-            </Card>
-          ) : listLoading && entries === null ? (
-            <Loading />
-          ) : listErr ? (
-            <ErrorState error={listErr} onRetry={() => load(dir)} />
-          ) : (
-            <Card
-              className="relative overflow-hidden"
-              onDragEnter={(e) => {
-                if (!draggingFiles(e)) return;
-                e.preventDefault();
-                setDragDepth((d) => d + 1);
-              }}
-              onDragOver={(e) => {
-                if (!draggingFiles(e)) return;
-                e.preventDefault();
-                e.dataTransfer.dropEffect = "copy";
-              }}
-              onDragLeave={(e) => {
-                if (!draggingFiles(e)) return;
-                setDragDepth((d) => Math.max(0, d - 1));
-              }}
-              onDrop={(e) => {
-                if (!draggingFiles(e)) return;
-                e.preventDefault();
-                setDragDepth(0);
-                void addDropped(e.dataTransfer);
-              }}
-            >
-              {dragDepth > 0 && (
-                <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-primary bg-background/85 text-center backdrop-blur-[1px]">
-                  <Upload className="h-7 w-7 text-primary" />
-                  <p className="px-4 text-sm font-medium">
-                    {t("drop_here", { dir: dir === "" ? t("root") : dir })}
-                  </p>
-                </div>
-              )}
-              <CardContent className="p-0">
+          </CardContent>
+        </Card>
+      );
+    }
+    if (listLoading && entries === null) return <Loading />;
+    if (listErr) return <ErrorState error={listErr} onRetry={() => load(dir)} />;
+    return (
+      <Card
+        className="relative overflow-hidden"
+        onDragEnter={(e) => {
+          if (!draggingFiles(e)) return;
+          e.preventDefault();
+          setDragDepth((d) => d + 1);
+        }}
+        onDragOver={(e) => {
+          if (!draggingFiles(e)) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+        }}
+        onDragLeave={(e) => {
+          if (!draggingFiles(e)) return;
+          setDragDepth((d) => Math.max(0, d - 1));
+        }}
+        onDrop={(e) => {
+          if (!draggingFiles(e)) return;
+          e.preventDefault();
+          setDragDepth(0);
+          void addDropped(e.dataTransfer);
+        }}
+      >
+        {dragDepth > 0 && (
+          <div
+            className={cn(
+              "pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-2",
+              "rounded-lg border-2 border-dashed border-primary bg-background/85 text-center backdrop-blur-[1px]",
+            )}
+          >
+            <Upload className="h-7 w-7 text-primary" />
+            <p className="px-4 text-sm font-medium">
+              {t("drop_here", { dir: dir === "" ? t("root") : dir })}
+            </p>
+          </div>
+        )}
+        <CardContent className="p-0">
                 {/* Location bar: parent button + clickable breadcrumbs + actions */}
                 <div className="flex flex-wrap items-center gap-2 border-b border-border/60 px-3.5 py-2.5">
                   <Button
@@ -986,7 +1027,15 @@ export function ServerFiles() {
                   <Button size="sm" variant="outline" disabled={changing || checked.has(SECRET_CONFIG_PATH)} onClick={() => {
                     setTaskPath(joinPath(dir, "archive.zip")); setTaskDialog("zip");
                   }}>{t("zip_selected")}</Button>
-                  <Button size="sm" variant="outline" disabled={changing} onClick={() => setBatchDeleteOpen(true)} className="text-destructive hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive">{t("delete_selected")}</Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={changing}
+                    onClick={() => setBatchDeleteOpen(true)}
+                    className="text-destructive hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
+                  >
+                    {t("delete_selected")}
+                  </Button>
                 </div>}
 
                 {listLoading && (
@@ -1128,15 +1177,7 @@ export function ServerFiles() {
                                     onClick={() => void download(e)}
                                     disabled={p === SECRET_CONFIG_PATH || changing}
                                     aria-label={t(e.is_dir ? "download_folder_item" : "download_item", { name: e.name })}
-                                    title={
-                                      p === SECRET_CONFIG_PATH
-                                        ? t("secret_config_no_download")
-                                        : downloading === p
-                                          ? t("download_preparing", { name: e.name })
-                                          : changing
-                                            ? waitTitle
-                                            : t(e.is_dir ? "download_folder_item" : "download_item", { name: e.name })
-                                    }
+                                    title={downloadTooltipTitle(t, p === SECRET_CONFIG_PATH, downloading === p, changing, waitTitle, e)}
                                   >
                                     {downloading === p ? (
                                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1151,13 +1192,7 @@ export function ServerFiles() {
                                     onClick={() => ask({ kind: "rename", dir: parentOf(p), entry: { ...e, name: p.split("/").pop()! } })}
                                     disabled={managed || changing}
                                     aria-label={t("rename_item", { name: e.name })}
-                                    title={
-                                      managed
-                                        ? t("managed_no_rename")
-                                        : changing
-                                          ? waitTitle
-                                          : t("rename_item", { name: e.name })
-                                    }
+                                    title={renameTooltipTitle(t, managed, changing, waitTitle, e.name)}
                                   >
                                     <Pencil className="h-3.5 w-3.5" />
                                   </Button>
@@ -1176,13 +1211,22 @@ export function ServerFiles() {
                                   >
                                     <Trash2 className="h-3.5 w-3.5" />
                                   </Button>
-                                  <FileMenu name={e.name} open={menuPath === p} onOpenChange={(v) => setMenuPath(v ? p : null)} actions={[
-                                    { label: t("copy"), disabled: changing || managed, run: () => copyPaths("copy", [p]) },
-                                    { label: t("cut"), disabled: changing || managed, run: () => copyPaths("move", [p]) },
-                                    { label: t("download_file"), disabled: changing || p === SECRET_CONFIG_PATH, run: () => void download(e) },
-                                    { label: t("rename"), disabled: changing || managed, run: () => ask({ kind: "rename", dir: parentOf(p), entry: { ...e, name: p.split("/").pop()! } }) },
-                                    { label: t("delete"), disabled: changing, run: () => { setDeleting(e); setDeleteOpen(true); } },
-                                  ]} />
+                                  <FileMenu
+                                    name={e.name}
+                                    open={menuPath === p}
+                                    onOpenChange={(v) => setMenuPath(v ? p : null)}
+                                    actions={[
+                                      { label: t("copy"), disabled: changing || managed, run: () => copyPaths("copy", [p]) },
+                                      { label: t("cut"), disabled: changing || managed, run: () => copyPaths("move", [p]) },
+                                      { label: t("download_file"), disabled: changing || p === SECRET_CONFIG_PATH, run: () => void download(e) },
+                                      {
+                                        label: t("rename"),
+                                        disabled: changing || managed,
+                                        run: () => ask({ kind: "rename", dir: parentOf(p), entry: { ...e, name: p.split("/").pop()! } }),
+                                      },
+                                      { label: t("delete"), disabled: changing, run: () => { setDeleting(e); setDeleteOpen(true); } },
+                                    ]}
+                                  />
                                 </div>
                               </td>
                             </tr>
@@ -1199,10 +1243,39 @@ export function ServerFiles() {
                 )}
               </CardContent>
             </Card>
-          )}
-          {!statusQ.data.diskFull && diskCard}
-        </div>
-      )}
+    );
+  }
+
+  function renderFilesPageContent() {
+    if (pending) return <Loading />;
+    if (mineQ.error) return <ErrorState error={mineQ.error} onRetry={mineQ.reload} />;
+    if (!owned) return <NotYours title={t("not_yours_title")} body={t("not_yours_body")} />;
+    return (
+      <div className="space-y-4">
+        {statusData.diskFull && diskCard}
+        {live && (
+          <p role="status" className="flex items-start gap-2 text-xs text-muted-foreground">
+            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            {t("live_warning")}
+          </p>
+        )}
+        {msg && <MessageLine kind={msg.kind} message={msg.text} />}
+        {statusQ.error != null && (
+          <MessageLine
+            kind="error"
+            message={t("status_refresh_failed", { reason: humanizeError(statusQ.error) })}
+          />
+        )}
+        {renderAccessibleFiles()}
+        {!statusData.diskFull && diskCard}
+      </div>
+    );
+  }
+
+  return (
+    <>
+      {header}
+      {renderFilesPageContent()}
 
       <Dialog open={image !== null} onOpenChange={(v) => { if (!v) setImage(null); }}>
         <DialogContent className="max-w-4xl">
@@ -1211,9 +1284,15 @@ export function ServerFiles() {
         </DialogContent>
       </Dialog>
 
-      <ConfirmDialog open={taskDialog !== null} onOpenChange={(v) => { if (!v) setTaskDialog(null); }}
-        title={t(taskDialog === "zip" ? "zip_selected" : "from_url")} confirmLabel={t(taskDialog === "zip" ? "zip_create" : "from_url_start")}
-        confirmVariant="default" onConfirm={submitTask} confirmDisabled={!taskPath.trim() || (taskDialog === "url" && !sourceURL.trim()) || needsWorldConfirmation([taskPath.trim()])}>
+      <ConfirmDialog
+        open={taskDialog !== null}
+        onOpenChange={(v) => { if (!v) setTaskDialog(null); }}
+        title={t(taskDialog === "zip" ? "zip_selected" : "from_url")}
+        confirmLabel={t(taskDialog === "zip" ? "zip_create" : "from_url_start")}
+        confirmVariant="default"
+        onConfirm={submitTask}
+        confirmDisabled={!taskPath.trim() || (taskDialog === "url" && !sourceURL.trim()) || needsWorldConfirmation([taskPath.trim()])}
+      >
         {taskDialog === "url" && <label className="grid gap-2 text-sm">{t("url_label")}
           <Input type="url" value={sourceURL} maxLength={8192} onChange={(e) => setSourceURL(e.target.value)} placeholder="https://example.com/file.jar" />
         </label>}
@@ -1293,37 +1372,81 @@ export function ServerFiles() {
                 </div>
               )}
               {open.error && <MessageLine kind="error" message={open.error} />}
-              {open.editable && open.path === "server.properties" ? (
-                <ServerPropertiesEditor key={open.path} server={name} value={open.text} original={open.original}
-                  onChange={(text) => setOpen({ ...open, text })} onSave={() => void handleSave()}
-                  onValidityChange={setConfigValid} disabled={saving || reloading} />
-              ) : open.editable && YAML_FIELDS[open.path] ? (
-                <YamlConfigEditor key={open.path} path={open.path} value={open.text} original={open.original}
-                  onChange={(text) => setOpen({ ...open, text })} onSave={() => void handleSave()}
-                  onValidityChange={setConfigValid} disabled={saving || reloading} />
-              ) : open.editable ? (
-                <Suspense fallback={<Loading />}>
-                  <TextFileEditor path={open.path} value={open.text} label={t("file_content")}
-                    onChange={(text) => setOpen({ ...open, text })} onSave={() => void handleSave()} />
-                </Suspense>
-              ) : (
-                <div className="flex min-h-52 flex-col items-center justify-center gap-3 rounded-md border border-border bg-muted/20 px-6 py-8 text-center">
-                  <FileArchive className="h-9 w-9 text-muted-foreground" />
-                  <p className="font-medium">{t(open.preview === "large" ? "preview_large_title" : "binary_title")}</p>
-                  <p className="max-w-md text-sm text-muted-foreground">{t(open.preview === "large" ? "preview_large_hint" : "binary_hint", { limit: formatBytes(MAX_READ_BYTES) })}</p>
-                  <Button variant="outline" disabled={changing}
-                    onClick={() => void download({ name: open.path.slice(dir.length ? dir.length + 1 : 0), is_dir: false, size: open.size ?? 0, mod_time: "" })}>
-                    {downloading === open.path ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-                    {t("download_file")}
-                  </Button>
-                </div>
-              )}
+              {(() => {
+                if (open.editable && open.path === "server.properties") {
+                  return (
+                    <ServerPropertiesEditor
+                      key={open.path}
+                      server={name}
+                      value={open.text}
+                      original={open.original}
+                      onChange={(text) => setOpen({ ...open, text })}
+                      onSave={() => void handleSave()}
+                      onValidityChange={setConfigValid}
+                      disabled={saving || reloading}
+                    />
+                  );
+                }
+                if (open.editable && YAML_FIELDS[open.path]) {
+                  return (
+                    <YamlConfigEditor
+                      key={open.path}
+                      path={open.path}
+                      value={open.text}
+                      original={open.original}
+                      onChange={(text) => setOpen({ ...open, text })}
+                      onSave={() => void handleSave()}
+                      onValidityChange={setConfigValid}
+                      disabled={saving || reloading}
+                    />
+                  );
+                }
+                if (open.editable) {
+                  return (
+                    <Suspense fallback={<Loading />}>
+                      <TextFileEditor
+                        path={open.path}
+                        value={open.text}
+                        label={t("file_content")}
+                        onChange={(text) => setOpen({ ...open, text })}
+                        onSave={() => void handleSave()}
+                      />
+                    </Suspense>
+                  );
+                }
+                return (
+                  <div className="flex min-h-52 flex-col items-center justify-center gap-3 rounded-md border border-border bg-muted/20 px-6 py-8 text-center">
+                    <FileArchive className="h-9 w-9 text-muted-foreground" />
+                    <p className="font-medium">{t(open.preview === "large" ? "preview_large_title" : "binary_title")}</p>
+                    <p className="max-w-md text-sm text-muted-foreground">
+                      {t(open.preview === "large" ? "preview_large_hint" : "binary_hint", { limit: formatBytes(MAX_READ_BYTES) })}
+                    </p>
+                    <Button
+                      variant="outline"
+                      disabled={changing}
+                      onClick={() =>
+                        void download({
+                          name: open.path.slice(dir.length ? dir.length + 1 : 0),
+                          is_dir: false,
+                          size: open.size ?? 0,
+                          mod_time: "",
+                        })
+                      }
+                    >
+                      {downloading === open.path ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+                      {t("download_file")}
+                    </Button>
+                  </div>
+                );
+              })()}
               {!open.editable && msg && <MessageLine kind={msg.kind} message={msg.text} />}
               <DialogFooter className="items-center gap-2 sm:justify-between">
                 <span className={cn("text-xs", tooLarge ? "text-destructive" : "text-muted-foreground")}>
-                  {tooLarge
-                    ? t("too_large", { limit: formatBytes(MAX_WRITE_BYTES) })
-                    : `${formatBytes(open.editable ? dirtyBytes : open.size ?? 0)}${open.editable ? " · UTF-8 · Ctrl/⌘ S" : ""}`}
+                  {(() => {
+                    if (tooLarge) return t("too_large", { limit: formatBytes(MAX_WRITE_BYTES) });
+                    if (open.editable) return `${formatBytes(dirtyBytes)} · UTF-8 · Ctrl/⌘ S`;
+                    return formatBytes(open.size ?? 0);
+                  })()}
                 </span>
                 {confirmDiscard ? (
                   <div role="alert" className="flex flex-wrap items-center justify-end gap-2">
@@ -1383,11 +1506,7 @@ export function ServerFiles() {
         <NameDialog
           open
           onOpenChange={(v) => !v && setNaming(null)}
-          title={
-            naming.kind === "rename"
-              ? t("rename_title", { name: naming.entry.name })
-              : t(naming.kind === "file" ? "new_file" : "new_folder")
-          }
+          title={namingDialogTitle(t, naming)}
           description={t("in_folder", { dir: naming.dir === "" ? t("root") : naming.dir })}
           label={t("name_label")}
           confirmLabel={t(naming.kind === "rename" ? "rename" : "create")}
@@ -1395,7 +1514,7 @@ export function ServerFiles() {
           problem={(v) =>
             problemText(nameProblem(v, entries, naming.kind === "rename" ? naming.entry.name : undefined))
           }
-          onSubmit={naming.kind === "file" ? createFile : naming.kind === "folder" ? makeFolder : renameEntry}
+          onSubmit={({ file: createFile, folder: makeFolder, rename: renameEntry })[naming.kind]}
         >
           {live && worldConfirmation("name-world-confirm")}
         </NameDialog>
@@ -1423,7 +1542,12 @@ export function ServerFiles() {
         description={t(conflicts?.op === "unzip" ? "unzip_conflicts_body" : "task_conflicts_body")}
         confirmLabel={t(conflicts?.op === "unzip" ? "unzip_overwrite" : "task_overwrite")}
         onConfirm={overwriteConflicts}
-        confirmDisabled={needsWorldConfirmation(conflicts && taskRequests.current.has(conflicts.id) ? taskTargets(taskRequests.current.get(conflicts.id)!) : []) || (conflicts?.op !== "unzip" && !!conflicts && !taskRequests.current.has(conflicts.id))}
+        confirmDisabled={
+          needsWorldConfirmation(
+            conflicts && taskRequests.current.has(conflicts.id) ? taskTargets(taskRequests.current.get(conflicts.id)!) : [],
+          ) ||
+          (conflicts?.op !== "unzip" && !!conflicts && !taskRequests.current.has(conflicts.id))
+        }
       >
         {live && worldConfirmation("unzip-world-confirm")}
         {conflicts && conflicts.op !== "unzip" && !taskRequests.current.has(conflicts.id) && <p className="text-sm text-muted-foreground">{t("task_retry_unavailable")}</p>}

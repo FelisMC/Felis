@@ -108,11 +108,21 @@ export function LuckPermsHistoryCard({
                   </div>
 
                   <details className="group/details">
-                    <summary className="cursor-pointer select-none text-[10px] text-muted-foreground/70 hover:text-foreground font-mono transition-colors list-none flex items-center gap-1">
+                    <summary
+                      className={cn(
+                        "cursor-pointer select-none text-[10px] text-muted-foreground/70 hover:text-foreground",
+                        "font-mono transition-colors list-none flex items-center gap-1",
+                      )}
+                    >
                       <span className="transition-transform group-open/details:rotate-90">▶</span>
                       {t("luckperms_rcon_output")}
                     </summary>
-                    <pre className="mt-1.5 p-2 rounded bg-muted/60 border border-border/80 font-mono text-[10px] text-foreground/80 overflow-x-auto whitespace-pre-wrap break-all max-h-24">
+                    <pre
+                      className={cn(
+                        "mt-1.5 p-2 rounded bg-muted/60 border border-border/80 font-mono text-[10px]",
+                        "text-foreground/80 overflow-x-auto whitespace-pre-wrap break-all max-h-24",
+                      )}
+                    >
                       {h.output}
                     </pre>
                   </details>

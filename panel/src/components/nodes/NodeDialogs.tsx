@@ -25,10 +25,29 @@ export function UnfenceController({ node, onChanged }: { node: string; onChanged
     } catch (e) { if (!isReauthCancelled(e)) setError(humanizeError(e)); }
     finally { setBusy(false); }
   }
+  function renderUnfenceStatus() {
+    if (started) return <p role="status" className="text-muted-foreground">{t("node_unfence_started")}</p>;
+    if (!confirming) {
+      return <Button variant="outline" size="sm" onClick={() => setConfirming(true)}>{t("node_unfence")}</Button>;
+    }
+    return (
+      <div className="min-w-[15rem] space-y-2 rounded-md border p-3 text-left">
+        <p className="text-muted-foreground">{t("node_unfence_confirm")}</p>
+        <InlineConfirm
+          open
+          confirming={busy}
+          onConfirm={() => void unfence()}
+          onCancel={() => setConfirming(false)}
+          confirmLabel={t("node_unfence")}
+          cancelLabel={t("common:cancel")}
+          confirmVariant="default"
+          className="flex justify-end gap-2"
+        />
+      </div>
+    );
+  }
   return <div className="basis-full space-y-2">
-    {started ? <p role="status" className="text-muted-foreground">{t("node_unfence_started")}</p>
-      : confirming ? <div className="min-w-[15rem] space-y-2 rounded-md border p-3 text-left"><p className="text-muted-foreground">{t("node_unfence_confirm")}</p><InlineConfirm open confirming={busy} onConfirm={() => void unfence()} onCancel={() => setConfirming(false)} confirmLabel={t("node_unfence")} cancelLabel={t("common:cancel")} confirmVariant="default" className="flex justify-end gap-2" /></div>
-      : <Button variant="outline" size="sm" onClick={() => setConfirming(true)}>{t("node_unfence")}</Button>}
+    {renderUnfenceStatus()}
     {error && <InlineError message={error} />}
     {reauth.dialog}
   </div>;
@@ -95,7 +114,13 @@ export function MigrationDialog({ name, nodeName, stopped, onChanged }: {
         <Label htmlFor={`target-${name}`}>{t("node_choose")}</Label>
         <Select value={target} onValueChange={setTarget} disabled={active || busy || failed}>
           <SelectTrigger id={`target-${name}`}><SelectValue placeholder={t("node_choose")} /></SelectTrigger>
-          <SelectContent>{workers.map((n) => <SelectItem key={n.name} value={n.name}>{n.role === "controller" ? t("failover_target_controller", { name: n.name }) : n.name}</SelectItem>)}</SelectContent>
+          <SelectContent>
+            {workers.map((n) => (
+              <SelectItem key={n.name} value={n.name}>
+                {n.role === "controller" ? t("failover_target_controller", { name: n.name }) : n.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
         </Select>
         {!stopped && <p className="text-sm text-muted-foreground">{t("migration_stop")}</p>}
         <InlineError message={error} />
@@ -123,7 +148,12 @@ export function MigrationDialog({ name, nodeName, stopped, onChanged }: {
             )}
           </div>
         ) : (
-          <Button onClick={() => run(false)} disabled={!stopped || active || busy || progress.loading || !!progress.error || !workers.some((n) => n.name === target)}>{t("migration_start")}</Button>
+          <Button
+            onClick={() => run(false)}
+            disabled={!stopped || active || busy || progress.loading || !!progress.error || !workers.some((n) => n.name === target)}
+          >
+            {t("migration_start")}
+          </Button>
         )}
       </DialogContent>
     </Dialog>

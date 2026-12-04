@@ -360,14 +360,14 @@ export function SessionsCard({ userId, onChanged }: { userId: string; onChanged:
         {ok && (
           <MessageLine kind="success" message={ok} />
         )}
-        {loading ? (
-          <Loading label="" />
-        ) : error ? (
-          <ErrorState error={error} onRetry={reload} />
-        ) : !sessions || sessions.length === 0 ? (
-          <p className="text-sm text-muted-foreground">{t("users_no_sessions")}</p>
-        ) : (
-          <div className="space-y-2 max-h-[350px] overflow-y-auto">
+        {(() => {
+          if (loading) return <Loading label="" />;
+          if (error) return <ErrorState error={error} onRetry={reload} />;
+          if (!sessions || sessions.length === 0) {
+            return <p className="text-sm text-muted-foreground">{t("users_no_sessions")}</p>;
+          }
+          return (
+            <div className="space-y-2 max-h-[350px] overflow-y-auto">
             {sessions.map((s: SessionView) => {
               const device = deviceLabel(s.user_agent, t);
               return (
@@ -414,8 +414,9 @@ export function SessionsCard({ userId, onChanged }: { userId: string; onChanged:
               </div>
               );
             })}
-          </div>
-        )}
+            </div>
+          );
+        })()}
       </CardContent>
     </Card>
 

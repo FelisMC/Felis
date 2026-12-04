@@ -216,24 +216,38 @@ export function ImageAdmin({
           {/* Filters Bar */}
           <div className="flex flex-col gap-2.5 border-b border-border/60 px-3.5 py-2.5 sm:flex-row">
             <SearchInput value={search} onChange={setSearch} placeholder={t("images_search_placeholder")} />
-            <SegmentedControl label={t("table_status")} value={statusFilter} onChange={(key) => { setStatusFilter(key); setPage(1); }}
-              segments={[{ key: "all", label: t("filter_all"), count: stats.total }, { key: "enabled", label: t("filter_enabled"), count: stats.enabled }, { key: "disabled", label: t("filter_disabled"), count: stats.disabled }]} />
+            <SegmentedControl
+              label={t("table_status")}
+              value={statusFilter}
+              onChange={(key) => {
+                setStatusFilter(key);
+                setPage(1);
+              }}
+              segments={[
+                { key: "all", label: t("filter_all"), count: stats.total },
+                { key: "enabled", label: t("filter_enabled"), count: stats.enabled },
+                { key: "disabled", label: t("filter_disabled"), count: stats.disabled },
+              ]}
+            />
           </div>
 
           {/* List Content */}
-          {loading && !data ? (
-            <div className="py-12"><Loading /></div>
-          ) : error ? (
-            <div className="py-12"><ErrorState error={error} onRetry={reload} /></div>
-          ) : filteredImages.length === 0 ? (
-            <div className="p-4 border-b-0">
-              <EmptyState
-                title={search.trim() || statusFilter !== "all" ? t("search_no_results") : t("no_images_title")}
-                hint={search.trim() || statusFilter !== "all" ? t("search_no_results_hint") : t("no_images_hint")}
-              />
-            </div>
-          ) : (
-            <div className="w-full">
+          {(() => {
+            if (loading && !data) return <div className="py-12"><Loading /></div>;
+            if (error) return <div className="py-12"><ErrorState error={error} onRetry={reload} /></div>;
+            if (filteredImages.length === 0) {
+              const filtered = Boolean(search.trim() || statusFilter !== "all");
+              return (
+                <div className="p-4 border-b-0">
+                  <EmptyState
+                    title={filtered ? t("search_no_results") : t("no_images_title")}
+                    hint={filtered ? t("search_no_results_hint") : t("no_images_hint")}
+                  />
+                </div>
+              );
+            }
+            return (
+              <div className="w-full">
               {/* Table Header */}
               <div className="hidden select-none grid-cols-12 gap-3 border-b border-border/60 bg-muted px-3.5 py-2 text-[11px] font-normal text-muted-foreground md:grid">
                 <div className="col-span-7">{t("table_ref")}</div>
@@ -313,8 +327,9 @@ export function ImageAdmin({
                   />
                 </div>
               )}
-            </div>
-          )}
+              </div>
+            );
+          })()}
         </CardContent>
       </Card>
 

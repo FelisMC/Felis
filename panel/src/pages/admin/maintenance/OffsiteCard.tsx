@@ -32,7 +32,15 @@ export function OffsiteCard({ overview }: { overview: AsyncState<HostOverview> }
   const [keyError, setKeyError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<"take-over" | "disable" | null>(null);
   useEffect(() => {
-    if (offsite && editing) setForm((f) => ({ ...f, endpoint: offsite.endpoint ?? "", bucket: offsite.bucket ?? "", region: offsite.region ?? "", prefix: offsite.prefix ?? "", dbKeep: offsite.dbKeep ? String(offsite.dbKeep) : "" }));
+    if (!offsite || !editing) return;
+    setForm((f) => ({
+      ...f,
+      endpoint: offsite.endpoint ?? "",
+      bucket: offsite.bucket ?? "",
+      region: offsite.region ?? "",
+      prefix: offsite.prefix ?? "",
+      dbKeep: offsite.dbKeep ? String(offsite.dbKeep) : "",
+    }));
   }, [offsite, editing]);
   useUnsavedGuard(editing && (form.accessKey !== "" || form.secretKey !== "" || form.key !== ""));
   const needsKeys = !offsite?.configured;
@@ -72,33 +80,75 @@ export function OffsiteCard({ overview }: { overview: AsyncState<HostOverview> }
     </div>
   );
   const healthy = !!status?.last_success && !status.key_mismatch && !status.standby && !status.displaced && (!status.last_attempt || status.last_attempt <= status.last_success);
+  let offsiteBadgeVariant: "muted" | "default" | "destructive" = "destructive";
+  let offsiteBadgeKey = "offsite_state_attention";
+  if (!offsite?.configured) {
+    offsiteBadgeVariant = "muted";
+    offsiteBadgeKey = "offsite_state_off";
+  } else if (healthy) {
+    offsiteBadgeVariant = "default";
+    offsiteBadgeKey = "offsite_state_ok";
+  }
   return (
     <Card>
       <CardHeader className="flex-row flex-wrap items-center gap-3">
         <CardTitle className="flex items-center gap-2"><CloudUpload className="h-4 w-4 text-primary" aria-hidden="true" />{t("offsite_title")}</CardTitle>
-        {offsite && <Badge variant={!offsite.configured ? "muted" : healthy ? "default" : "destructive"}>{t(!offsite.configured ? "offsite_state_off" : healthy ? "offsite_state_ok" : "offsite_state_attention")}</Badge>}
+        {offsite && <Badge variant={offsiteBadgeVariant}>{t(offsiteBadgeKey)}</Badge>}
       </CardHeader>
       <CardContent className="space-y-5">
         <p className="text-sm leading-relaxed text-muted-foreground">{t("offsite_description")}</p>
         <HostTaskNotice otherRunning={host.otherRunning} available={host.available} loading={host.loading} />
         {offsite?.configured && !editing && (
           <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
-            <div className="min-w-0"><dt className="text-[11px] font-medium text-muted-foreground">{t("offsite_bucket")}</dt><dd className="truncate font-mono text-xs">{offsite.bucket}{offsite.prefix ? `/${offsite.prefix}` : ""}</dd></div>
-            <div className="min-w-0"><dt className="text-[11px] font-medium text-muted-foreground">{t("offsite_endpoint")}</dt><dd className="truncate font-mono text-xs">{offsite.endpoint}</dd></div>
-            <div><dt className="text-[11px] font-medium text-muted-foreground">{t("offsite_last_success")}</dt><dd>{status?.last_success ? <span title={formatAbsolute(status.last_success, locale)}>{formatRelative(status.last_success, Date.now(), locale)}</span> : t("offsite_never")}</dd></div>
-            <div><dt className="text-[11px] font-medium text-muted-foreground">{t("offsite_last_attempt")}</dt><dd>{status?.last_attempt ? <span title={formatAbsolute(status.last_attempt, locale)}>{formatRelative(status.last_attempt, Date.now(), locale)}</span> : "—"}</dd></div>
+            <div className="min-w-0">
+              <dt className="text-[11px] font-medium text-muted-foreground">{t("offsite_bucket")}</dt>
+              <dd className="truncate font-mono text-xs">{offsite.bucket}{offsite.prefix ? `/${offsite.prefix}` : ""}</dd>
+            </div>
+            <div className="min-w-0">
+              <dt className="text-[11px] font-medium text-muted-foreground">{t("offsite_endpoint")}</dt>
+              <dd className="truncate font-mono text-xs">{offsite.endpoint}</dd>
+            </div>
+            <div>
+              <dt className="text-[11px] font-medium text-muted-foreground">{t("offsite_last_success")}</dt>
+              <dd>
+                {status?.last_success ? (
+                  <span title={formatAbsolute(status.last_success, locale)}>{formatRelative(status.last_success, Date.now(), locale)}</span>
+                ) : (
+                  t("offsite_never")
+                )}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[11px] font-medium text-muted-foreground">{t("offsite_last_attempt")}</dt>
+              <dd>
+                {status?.last_attempt ? (
+                  <span title={formatAbsolute(status.last_attempt, locale)}>{formatRelative(status.last_attempt, Date.now(), locale)}</span>
+                ) : (
+                  "—"
+                )}
+              </dd>
+            </div>
           </dl>
         )}
-        {offsite?.configured && !editing && status?.last_error && status.last_attempt && (!status.last_success || status.last_attempt > status.last_success) && <MessageLine kind="error" message={t("offsite_last_error", { error: status.last_error })} />}
+        {offsite?.configured && !editing && status?.last_error && status.last_attempt && (!status.last_success || status.last_attempt > status.last_success) && (
+          <MessageLine kind="error" message={t("offsite_last_error", { error: status.last_error })} />
+        )}
         {status?.key_mismatch && <MessageLine kind="error" message={t("offsite_key_mismatch")} />}
         {(status?.standby || status?.displaced) && (
           <div className="space-y-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-900 dark:text-amber-200">
-            <p className="flex items-start gap-2"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{t(status.displaced ? "offsite_displaced" : "offsite_standby", { host: status.writer?.host ?? "?" })}</p>
+            <p className="flex items-start gap-2">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              {t(status.displaced ? "offsite_displaced" : "offsite_standby", { host: status.writer?.host ?? "?" })}
+            </p>
             <Button size="sm" variant="outline" disabled={host.busy} onClick={() => setConfirm("take-over")}>{t("offsite_take_over")}</Button>
           </div>
         )}
         {offsite?.error && <MessageLine kind="error" message={offsite.error} />}
-        {offsite && !offsite.configured && !editing && <p className="rounded-md border border-dashed border-border p-4 text-sm text-muted-foreground">{t("offsite_not_configured")}</p>}
+        {offsite && !offsite.configured && !editing && (
+          <p className="rounded-md border border-dashed border-border p-4 text-sm text-muted-foreground">
+            {t("offsite_not_configured")}
+          </p>
+        )}
 
         {editing ? (
           <section aria-label={t("offsite_configure")} className="space-y-4 rounded-lg border border-border p-4">
@@ -120,11 +170,37 @@ export function OffsiteCard({ overview }: { overview: AsyncState<HostOverview> }
         ) : (
           <div className="flex flex-wrap gap-2">
             {offsite?.configured && <>
-              <Button size="sm" disabled={host.busy} onClick={() => void host.start({ action: "offsite-sync", confirmMaintenance: false })}><Play />{t("offsite_sync_now")}</Button>
-              <Button size="sm" variant="outline" disabled={host.busy} onClick={() => void host.start({ action: "offsite-check-key", confirmMaintenance: false })}><ShieldCheck />{t("offsite_check_key")}</Button>
-              <Button size="sm" variant="outline" disabled={host.busy} onClick={() => void host.start({ action: "offsite-list", confirmMaintenance: false })}><ListTree />{t("offsite_list")}</Button>
+              <Button
+                size="sm"
+                disabled={host.busy}
+                onClick={() => void host.start({ action: "offsite-sync", confirmMaintenance: false })}
+              >
+                <Play />
+                {t("offsite_sync_now")}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={host.busy}
+                onClick={() => void host.start({ action: "offsite-check-key", confirmMaintenance: false })}
+              >
+                <ShieldCheck />
+                {t("offsite_check_key")}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={host.busy}
+                onClick={() => void host.start({ action: "offsite-list", confirmMaintenance: false })}
+              >
+                <ListTree />
+                {t("offsite_list")}
+              </Button>
             </>}
-            <Button size="sm" variant="outline" disabled={!host.available || host.busy} onClick={() => setEditing(true)}><CloudUpload />{t(offsite?.configured ? "offsite_change" : "offsite_configure")}</Button>
+            <Button size="sm" variant="outline" disabled={!host.available || host.busy} onClick={() => setEditing(true)}>
+              <CloudUpload />
+              {t(offsite?.configured ? "offsite_change" : "offsite_configure")}
+            </Button>
             {offsite?.configured && <Button size="sm" variant="outline" disabled={host.busy} onClick={() => setConfirm("disable")}><Power />{t("offsite_disable")}</Button>}
           </div>
         )}
@@ -140,7 +216,15 @@ export function OffsiteCard({ overview }: { overview: AsyncState<HostOverview> }
             {key && (
               <div className="flex items-center gap-2 rounded-md border border-border bg-muted/40 py-1 pl-3 pr-1">
                 <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap py-1 font-mono text-xs">{key}</code>
-                <Button size="icon" variant="ghost" className="h-7 w-7" aria-label={t("offsite_key_copy")} onClick={() => void navigator.clipboard?.writeText(key)}><Copy className="h-3.5 w-3.5" /></Button>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  className="h-7 w-7"
+                  aria-label={t("offsite_key_copy")}
+                  onClick={() => void navigator.clipboard?.writeText(key)}
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                </Button>
               </div>
             )}
             {keyError && <MessageLine kind="error" message={keyError} />}
@@ -149,7 +233,12 @@ export function OffsiteCard({ overview }: { overview: AsyncState<HostOverview> }
 
         {host.error && <MessageLine kind="error" message={host.error} />}
         {host.task && <HostTaskStatus task={host.task} />}
-        {host.task?.state === "succeeded" && host.task.request.action === "offsite-configure" && !offsite?.keyKept && <p className="flex items-center gap-2 text-sm text-muted-foreground"><CheckCircle2 className="h-4 w-4 text-primary" />{t("offsite_saved_reload")}</p>}
+        {host.task?.state === "succeeded" && host.task.request.action === "offsite-configure" && !offsite?.keyKept && (
+          <p className="flex items-center gap-2 text-sm text-muted-foreground">
+            <CheckCircle2 className="h-4 w-4 text-primary" />
+            {t("offsite_saved_reload")}
+          </p>
+        )}
       </CardContent>
       <ConfirmDialog
         open={confirm !== null}
@@ -189,16 +278,29 @@ export function RestoreHostCard({ overview }: { overview: AsyncState<HostOvervie
         <div className="grid gap-4 md:grid-cols-2">
           <div className="space-y-2 md:col-span-2">
             <Label htmlFor="restore-bundle">{t("restore_host_bundle")}</Label>
-            <Input id="restore-bundle" value={bundle} placeholder="felis-db-20261001T033000Z-offsite.tar" className="font-mono text-xs" disabled={host.busy} onChange={(e) => setBundle(e.target.value.trim())} />
+            <Input
+              id="restore-bundle"
+              value={bundle}
+              placeholder="felis-db-20261001T033000Z-offsite.tar"
+              className="font-mono text-xs"
+              disabled={host.busy}
+              onChange={(e) => setBundle(e.target.value.trim())}
+            />
             <p className="text-xs leading-relaxed text-muted-foreground">{t("restore_host_bundle_hint")}</p>
           </div>
         </div>
         <div className="flex items-start justify-between gap-4 rounded-lg border border-border p-4">
-          <div className="space-y-1"><Label htmlFor="restore-take-over">{t("restore_host_take_over")}</Label><p className="text-xs leading-relaxed text-muted-foreground">{t("restore_host_take_over_hint")}</p></div>
+          <div className="space-y-1">
+            <Label htmlFor="restore-take-over">{t("restore_host_take_over")}</Label>
+            <p className="text-xs leading-relaxed text-muted-foreground">{t("restore_host_take_over_hint")}</p>
+          </div>
           <Switch id="restore-take-over" checked={takeOver} disabled={host.busy} onCheckedChange={setTakeOver} />
         </div>
         <div className="flex items-start justify-between gap-4 rounded-lg border border-destructive/30 p-4">
-          <div className="space-y-1"><Label htmlFor="restore-force">{t("restore_host_force")}</Label><p className="text-xs leading-relaxed text-muted-foreground">{t("restore_host_force_hint")}</p></div>
+          <div className="space-y-1">
+            <Label htmlFor="restore-force">{t("restore_host_force")}</Label>
+            <p className="text-xs leading-relaxed text-muted-foreground">{t("restore_host_force_hint")}</p>
+          </div>
           <Switch id="restore-force" checked={force} disabled={host.busy} onCheckedChange={setForce} />
         </div>
         <Button variant="destructive" disabled={!configured || !validBundle || host.busy} onClick={() => { setTyped(""); setOpen(true); }}>

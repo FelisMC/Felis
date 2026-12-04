@@ -18,6 +18,18 @@ const LEVEL_CLASS: Record<LogLevel, string> = {
 
 const PIN_THRESHOLD_PX = 24;
 
+function emptyLogMessage(
+  t: (key: string) => string,
+  status: StreamStatus,
+  starting: boolean,
+  retryable: boolean,
+  hiddenCount: number,
+): string {
+  if (status === "ended" && (!starting || !retryable)) return t("log_ended_empty");
+  if (hiddenCount > 0) return t("log_rcon_only");
+  return t(starting ? "log_starting_wait" : "log_waiting");
+}
+
 function segmentStyle(s: Segment): CSSProperties | undefined {
   const decoration = [s.underline && "underline", s.strike && "line-through"].filter(Boolean).join(" ");
   if (!s.color && !s.bold && !s.italic && !decoration) return undefined;
@@ -166,9 +178,7 @@ export function LogConsole({ url, className, starting = false, onWriter }: { url
         >
           {visibleLines.length === 0 ? (
             <p className="select-none py-8 text-center text-zinc-600">
-              {status === "ended" && (!starting || !retryable)
-                ? t("log_ended_empty")
-                : t(hiddenCount > 0 ? "log_rcon_only" : starting ? "log_starting_wait" : "log_waiting")}
+              {emptyLogMessage(t, status, starting, retryable, hiddenCount)}
             </p>
           ) : (
             chunks.map((chunk) => <LogChunk key={chunk.key} lines={chunk.lines} />)
@@ -181,7 +191,10 @@ export function LogConsole({ url, className, starting = false, onWriter }: { url
           <button
             type="button"
             onClick={jumpToLatest}
-            className="absolute bottom-3 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-primary px-3 py-1 text-xs font-medium text-primary-foreground shadow-lg transition-colors hover:bg-primary/90"
+            className={cn(
+              "absolute bottom-3 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-primary",
+              "px-3 py-1 text-xs font-medium text-primary-foreground shadow-lg transition-colors hover:bg-primary/90",
+            )}
           >
             <ArrowDown className="h-3.5 w-3.5" /> {t("log_jump_latest")}
           </button>

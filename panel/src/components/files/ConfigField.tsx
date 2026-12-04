@@ -5,6 +5,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import type { ConfigFieldSpec } from "./configFields";
 
+function fieldOptions(field: ConfigFieldSpec): string[] | null {
+  if (field.type === "boolean") return ["true", "false"];
+  if (field.type === "enum") return field.options.map(String);
+  return null;
+}
+
 export function ConfigField({ field, value, onChange, problem, disabled }: {
   field: ConfigFieldSpec;
   value: string;
@@ -14,27 +20,42 @@ export function ConfigField({ field, value, onChange, problem, disabled }: {
 }) {
   const { t } = useTranslation("files");
   const id = `config-${field.id}`;
-  const options = field.type === "boolean" ? ["true", "false"] : field.type === "enum" ? field.options.map(String) : null;
+  const options = fieldOptions(field);
   const attributes = { id, disabled, "aria-invalid": !!problem, "aria-describedby": `${id}-path${field.hint ? ` ${id}-hint` : ""}${problem ? ` ${id}-error` : ""}` };
+
+  function renderControl() {
+    if (options) {
+      return (
+        <Select value={`value:${value}`} onValueChange={(next) => onChange(next.slice(6))} disabled={disabled}>
+          <SelectTrigger {...attributes}><SelectValue /></SelectTrigger>
+          <SelectContent>
+            {!options.includes(value) && <SelectItem value={`value:${value}`}>{t("properties_current_value", { value: value || t("properties_empty_value") })}</SelectItem>}
+            {options.map((option) => (
+              <SelectItem key={option} value={`value:${option}`}>
+                {field.type === "boolean" ? t(`properties_option_${option}`) : option}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      );
+    }
+    if (field.type === "text") {
+      return <Textarea {...attributes} value={value} onChange={(event) => onChange(event.target.value)} rows={3} />;
+    }
+    return (
+      <Input
+        {...attributes}
+        value={value}
+        inputMode={field.type === "number" ? "decimal" : "numeric"}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    );
+  }
+
   return <div className="grid min-w-0 content-start gap-1.5">
     <Label htmlFor={id} className="leading-relaxed">{t(`config_field_${field.id}`)}</Label>
     <code id={`${id}-path`} className="break-all text-[11px] text-muted-foreground">{field.path.join(".")}</code>
-    {options ? (
-      <Select value={`value:${value}`} onValueChange={(next) => onChange(next.slice(6))} disabled={disabled}>
-        <SelectTrigger {...attributes}><SelectValue /></SelectTrigger>
-        <SelectContent>
-          {!options.includes(value) && <SelectItem value={`value:${value}`}>{t("properties_current_value", { value: value || t("properties_empty_value") })}</SelectItem>}
-          {options.map((option) => <SelectItem key={option} value={`value:${option}`}>
-            {field.type === "boolean" ? t(`properties_option_${option}`) : option}
-          </SelectItem>)}
-        </SelectContent>
-      </Select>
-    ) : field.type === "text" ? (
-      <Textarea {...attributes} value={value} onChange={(event) => onChange(event.target.value)} rows={3} />
-    ) : (
-      <Input {...attributes} value={value} inputMode={field.type === "number" ? "decimal" : "numeric"}
-        onChange={(event) => onChange(event.target.value)} />
-    )}
+    {renderControl()}
     {field.hint && <p id={`${id}-hint`} className="break-words text-xs leading-relaxed text-muted-foreground">{t(field.hint)}</p>}
     {problem && <p id={`${id}-error`} role="alert" className="text-xs text-destructive">
       {t(`config_invalid_${problem}`, {

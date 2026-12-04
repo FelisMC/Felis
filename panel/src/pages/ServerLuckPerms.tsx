@@ -317,6 +317,7 @@ export function ServerLuckPerms() {
     );
   }
   if (!data) return null;
+  const serverData = data;
 
   const pending = ownershipPending(tierLoading, isAdmin, mine, mineError);
   const owned = canManageRole(resolveServerAccessRole(isAdmin, data, mine, name));
@@ -325,31 +326,112 @@ export function ServerLuckPerms() {
 
   const header = <TabHeader description={t("servers:luckperms_desc")} />;
 
-  return (
-    <>
-      {header}
-      {error && <RefreshError error={error} className="mb-4" />}
-      {pending ? (
-        <Loading />
-      ) : mineError ? (
-        <ErrorState error={mineError} onRetry={reloadMine} />
-      ) : !owned ? (
-        <NotYours title={t("players_not_yours_title")} body={t("players_not_yours_body")} />
-      ) : phase !== "Running" ? (
+  function renderOnlinePlayersList() {
+    if (playersLoading && onlinePlayers.length === 0) {
+      return (
+        <div className="flex justify-center py-6">
+          <Loader2 className="h-5 w-5 animate-spin text-primary" />
+        </div>
+      );
+    }
+    if (onlinePlayers.length === 0) {
+      return (
+        <p className="text-xs text-muted-foreground/60 text-center py-8 italic select-none">
+          {t("access_online_empty")}
+        </p>
+      );
+    }
+    return onlinePlayers.map((player) => (
+      <button
+        key={player}
+        type="button"
+        onClick={() => {
+          setSelectedPlayer(player);
+          setSearchQuery(player);
+          setFormFeedback(null);
+        }}
+        className={cn(
+          "w-full text-left px-3 py-2 rounded-md text-xs font-mono transition-all flex items-center justify-between border focus:outline-none",
+          selectedPlayer === player
+            ? "bg-primary/10 border-primary/20 text-primary font-semibold"
+            : "hover:bg-muted/40 text-muted-foreground bg-transparent border-transparent",
+        )}
+      >
+        <span>{player}</span>
+        {selectedPlayer === player && (
+          <div className="h-1.5 w-1.5 rounded-full bg-primary" />
+        )}
+      </button>
+    ));
+  }
+
+  function renderParentGroups() {
+    if (lpInfo?.groups && lpInfo.groups.length > 0) {
+      return lpInfo.groups.map((group) => (
+        <Badge
+          key={group}
+          variant="muted"
+          className="font-mono text-xs py-1.5 pl-3 pr-2 gap-1.5 flex items-center border border-border/80 bg-muted/40 text-foreground hover:bg-muted"
+        >
+          {group}
+          <button
+            type="button"
+            onClick={() => handleRemoveGroup(group)}
+            disabled={submitting}
+            aria-label={t("luckperms_remove_group", { group })}
+            title={t("luckperms_remove_group", { group })}
+            className="text-muted-foreground hover:text-destructive hover:bg-muted p-0.5 rounded transition-all focus:outline-none"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        </Badge>
+      ));
+    }
+    if (lpUnread) {
+      return <p className="text-xs text-muted-foreground py-1">{t("luckperms_groups_unread")}</p>;
+    }
+    return <p className="text-xs text-muted-foreground/60 italic py-1">{t("luckperms_no_parent_groups")}</p>;
+  }
+
+  function renderDirectoryAndEditor() {
+    if (pending) return <Loading />;
+    if (mineError) return <ErrorState error={mineError} onRetry={reloadMine} />;
+    if (!owned) return <NotYours title={t("players_not_yours_title")} body={t("players_not_yours_body")} />;
+    if (phase !== "Running") {
+      return (
         <NotRunning
           title={t("players_not_running_title")}
           body={t("players_not_running_body")}
           serverName={name}
-          phase={data.phase}
-          desiredState={data.desiredState}
+          phase={serverData.phase}
+          desiredState={serverData.desiredState}
           failure={failure}
-          autoRestarts={data.autoRestarts}
-          retiring={data.retiring}
-          diskFull={data.diskFull}
+          autoRestarts={serverData.autoRestarts}
+          retiring={serverData.retiring}
+          diskFull={serverData.diskFull}
           onWoken={reload}
         />
-      ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 items-start">
+      );
+    }
+    return null;
+  }
+
+  const blockedView = renderDirectoryAndEditor();
+  if (blockedView) {
+    return (
+      <>
+        {header}
+        {error && <RefreshError error={error} className="mb-4" />}
+        {blockedView}
+      </>
+    );
+  }
+
+  return (
+    <>
+      {header}
+      {error && <RefreshError error={error} className="mb-4" />}
+      <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 items-start">
           {/* Left Directory Sidebar: Single card for Search + Online Players. On a
               wide screen it fills the column; on a phone it fits its content and the
               list scrolls inside it, so the player's panel below is on the first screen. */}
@@ -380,38 +462,7 @@ export function ServerLuckPerms() {
               </span>
             </div>
             <CardContent className="p-2 overflow-y-auto max-h-48 lg:max-h-none flex-1 space-y-0.5 min-h-0">
-              {playersLoading && onlinePlayers.length === 0 ? (
-                <div className="flex justify-center py-6">
-                  <Loader2 className="h-5 w-5 animate-spin text-primary" />
-                </div>
-              ) : onlinePlayers.length === 0 ? (
-                <p className="text-xs text-muted-foreground/60 text-center py-8 italic select-none">
-                  {t("access_online_empty")}
-                </p>
-              ) : (
-                onlinePlayers.map((player) => (
-                  <button
-                    key={player}
-                    type="button"
-                    onClick={() => {
-                      setSelectedPlayer(player);
-                      setSearchQuery(player);
-                      setFormFeedback(null);
-                    }}
-                    className={cn(
-                      "w-full text-left px-3 py-2 rounded-md text-xs font-mono transition-all flex items-center justify-between border focus:outline-none",
-                      selectedPlayer === player
-                        ? "bg-primary/10 border-primary/20 text-primary font-semibold"
-                        : "hover:bg-muted/40 text-muted-foreground bg-transparent border-transparent"
-                    )}
-                  >
-                    <span>{player}</span>
-                    {selectedPlayer === player && (
-                      <div className="h-1.5 w-1.5 rounded-full bg-primary" />
-                    )}
-                  </button>
-                ))
-              )}
+              {renderOnlinePlayersList()}
             </CardContent>
           </Card>
 
@@ -441,11 +492,21 @@ export function ServerLuckPerms() {
                     Same disclosure the whitelist/ban/online rosters carry. */}
                 {lpInfo?.output?.trim() && (
                   <details className="group/details">
-                    <summary className="cursor-pointer select-none text-[10px] text-muted-foreground/70 hover:text-foreground font-mono transition-colors list-none flex items-center gap-1">
+                    <summary
+                      className={cn(
+                        "cursor-pointer select-none text-[10px] text-muted-foreground/70 hover:text-foreground",
+                        "font-mono transition-colors list-none flex items-center gap-1",
+                      )}
+                    >
                       <span className="transition-transform group-open/details:rotate-90">▶</span>
                       {t("luckperms_rcon_output")}
                     </summary>
-                    <pre className="mt-1.5 p-2 rounded bg-muted/60 border border-border/80 font-mono text-[10px] text-foreground/80 overflow-x-auto whitespace-pre-wrap break-all max-h-24">
+                    <pre
+                      className={cn(
+                        "mt-1.5 p-2 rounded bg-muted/60 border border-border/80 font-mono text-[10px]",
+                        "text-foreground/80 overflow-x-auto whitespace-pre-wrap break-all max-h-24",
+                      )}
+                    >
                       {lpInfo.output}
                     </pre>
                   </details>
@@ -492,31 +553,7 @@ export function ServerLuckPerms() {
                     ) : (
                       <div className={cn("space-y-4 transition-opacity", lpLoading && "opacity-60 pointer-events-none")}>
                         <div className="flex flex-wrap gap-1.5">
-                          {lpInfo?.groups && lpInfo.groups.length > 0 ? (
-                            lpInfo.groups.map((group) => (
-                              <Badge
-                                key={group}
-                                variant="muted"
-                                className="font-mono text-xs py-1.5 pl-3 pr-2 gap-1.5 flex items-center border border-border/80 bg-muted/40 text-foreground hover:bg-muted"
-                              >
-                                {group}
-                                <button
-                                  type="button"
-                                  onClick={() => handleRemoveGroup(group)}
-                                  disabled={submitting}
-                                  aria-label={t("luckperms_remove_group", { group })}
-                                  title={t("luckperms_remove_group", { group })}
-                                  className="text-muted-foreground hover:text-destructive hover:bg-muted p-0.5 rounded transition-all focus:outline-none"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              </Badge>
-                            ))
-                          ) : lpUnread ? (
-                            <p className="text-xs text-muted-foreground py-1">{t("luckperms_groups_unread")}</p>
-                          ) : (
-                            <p className="text-xs text-muted-foreground/60 italic py-1">{t("luckperms_no_parent_groups")}</p>
-                          )}
+                          {renderParentGroups()}
                         </div>
 
                         <div className="border-t border-border/50 pt-4 flex flex-col sm:flex-row gap-3 items-end">
@@ -790,7 +827,6 @@ export function ServerLuckPerms() {
             />
           </div>
         </div>
-      )}
     </>
   );
 }

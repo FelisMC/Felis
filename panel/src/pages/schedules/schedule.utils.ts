@@ -187,10 +187,16 @@ export function newForm(over: Partial<Form> = {}): Form {
   };
 }
 
+function scheduleMode(s: Schedule): Form["mode"] {
+  if (s.run_once_at) return "once";
+  if (s.every_minutes) return "interval";
+  return "daily";
+}
+
 export function fromSchedule(s: Schedule): Form {
   return {
     steps: draftsOf(s.steps),
-    mode: s.run_once_at ? "once" : s.every_minutes ? "interval" : "daily",
+    mode: scheduleMode(s),
     time: hhmm(s.minute_of_day),
     every: s.every_minutes || 60,
     weekdays: s.weekdays,

@@ -68,20 +68,46 @@ export function HeartbeatCard() {
       </CardHeader>
       <CardContent className="space-y-4">
         <p className="text-sm leading-relaxed text-muted-foreground">{t("heartbeat_description")}</p>
-        {query.loading && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />{t("heartbeat_loading")}</p>}
+        {query.loading && (
+          <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            {t("heartbeat_loading")}
+          </p>
+        )}
         {query.error != null && <MessageLine kind="error" message={humanizeError(query.error)} />}
         {saved?.set && <p className="text-sm">{t("heartbeat_current", { url: saved.display })}</p>}
         <div className="space-y-2">
           <Label htmlFor="heartbeat-url">{t(saved?.set ? "heartbeat_replace" : "heartbeat_url")}</Label>
-          <Input id="heartbeat-url" type="url" inputMode="url" value={url} disabled={disabled} placeholder="https://hc-ping.com/…" autoComplete="off" spellCheck={false} aria-invalid={typed !== "" && !valid}
-            onChange={(e) => { setURL(e.target.value); setMessage(null); }} />
+          <Input
+            id="heartbeat-url"
+            type="url"
+            inputMode="url"
+            value={url}
+            disabled={disabled}
+            placeholder="https://hc-ping.com/…"
+            autoComplete="off"
+            spellCheck={false}
+            aria-invalid={typed !== "" && !valid}
+            onChange={(e) => {
+              setURL(e.target.value);
+              setMessage(null);
+            }}
+          />
           <p className={typed !== "" && !valid ? "text-xs leading-relaxed text-destructive" : "text-xs leading-relaxed text-muted-foreground"}>{t("heartbeat_url_hint")}</p>
         </div>
         {message && <MessageLine kind={message.kind} message={message.text} />}
         {confirmClear && (
           <div className="space-y-2 rounded-md border p-3">
             <p className="text-sm text-muted-foreground">{t("heartbeat_clear_confirm")}</p>
-            <InlineConfirm open confirming={busy === "clear"} onConfirm={() => void run("clear")} onCancel={() => setConfirmClear(false)} confirmLabel={t("heartbeat_clear")} cancelLabel={t("common:cancel")} className="flex justify-end gap-2" />
+            <InlineConfirm
+              open
+              confirming={busy === "clear"}
+              onConfirm={() => void run("clear")}
+              onCancel={() => setConfirmClear(false)}
+              confirmLabel={t("heartbeat_clear")}
+              cancelLabel={t("common:cancel")}
+              className="flex justify-end gap-2"
+            />
           </div>
         )}
       </CardContent>

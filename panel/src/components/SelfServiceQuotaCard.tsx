@@ -12,6 +12,7 @@ import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { api, humanizeError } from "@/lib/api";
 import { useAsync, useRefreshSignal, useUnsavedGuard } from "@/lib/hooks";
 import type { SelfServiceQuotaSettings } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 interface Draft {
   enabled: boolean;
@@ -120,7 +121,11 @@ export function SelfServiceQuotaCard({ collapsible = false }: { collapsible?: bo
           type="button"
           aria-expanded={expanded}
           onClick={() => setExpanded((v) => !v)}
-          className="flex w-full items-center justify-between gap-3 border-b border-border/60 px-3.5 py-2.5 text-left transition-colors last:border-b-0 hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40"
+          className={cn(
+            "flex w-full items-center justify-between gap-3 border-b border-border/60 px-3.5 py-2.5 text-left",
+            "transition-colors last:border-b-0 hover:bg-accent/40 focus-visible:outline-none",
+            "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40",
+          )}
         >
           <span className="flex min-w-0 flex-1 items-center gap-2.5">
             <span className="shrink-0 text-primary"><ServerCog className="h-3.5 w-3.5" /></span>
@@ -147,10 +152,18 @@ export function SelfServiceQuotaCard({ collapsible = false }: { collapsible?: bo
         <>
           <CardContent className="space-y-4">
             <p className="text-xs leading-relaxed text-muted-foreground">{t("self_service_description")}</p>
-            {query.loading && <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="h-3.5 w-3.5 animate-spin" />{t("self_service_loading")}</p>}
+            {query.loading && (
+              <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                {t("self_service_loading")}
+              </p>
+            )}
             {query.error != null && <MessageLine kind="error" message={humanizeError(query.error)} />}
             <label htmlFor="self-service-enabled" className="flex min-h-10 cursor-pointer items-center justify-between gap-4 text-xs">
-              <span className="space-y-0.5"><span className="block font-medium text-foreground">{t("self_service_enabled")}</span><span className="block text-xs leading-relaxed text-muted-foreground">{t("self_service_enabled_hint")}</span></span>
+              <span className="space-y-0.5">
+                <span className="block font-medium text-foreground">{t("self_service_enabled")}</span>
+                <span className="block text-xs leading-relaxed text-muted-foreground">{t("self_service_enabled_hint")}</span>
+              </span>
               <Switch id="self-service-enabled" checked={draft?.enabled ?? false} disabled={disabled} onCheckedChange={(value) => set("enabled", value)} />
             </label>
             <div className="grid gap-4 border-t border-border/60 pt-3.5 md:grid-cols-2">
@@ -166,8 +179,23 @@ export function SelfServiceQuotaCard({ collapsible = false }: { collapsible?: bo
           <CardFooter className="flex-wrap gap-2">
             <p className="text-xs text-muted-foreground">{t(dirty ? "failover_unsaved" : "failover_live")}</p>
             <div className="flex flex-wrap gap-2">
-              {dirty && <Button variant="outline" size="sm" disabled={saving} onClick={() => { if (saved) setDraft(draftOf(saved)); setMessage(null); }}>{t("platform_discard")}</Button>}
-              <Button size="sm" disabled={disabled || !valid || !dirty} onClick={() => void save()}>{saving ? <Loader2 className="animate-spin" /> : <Save />}{t("self_service_save")}</Button>
+              {dirty && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={saving}
+                  onClick={() => {
+                    if (saved) setDraft(draftOf(saved));
+                    setMessage(null);
+                  }}
+                >
+                  {t("platform_discard")}
+                </Button>
+              )}
+              <Button size="sm" disabled={disabled || !valid || !dirty} onClick={() => void save()}>
+                {saving ? <Loader2 className="animate-spin" /> : <Save />}
+                {t("self_service_save")}
+              </Button>
             </div>
           </CardFooter>
         </>

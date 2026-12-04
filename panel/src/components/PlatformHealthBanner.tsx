@@ -7,6 +7,11 @@ import { useAsync, usePolling } from "@/lib/hooks";
 import type { OffsiteStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
+function resolveOffsiteStateKey(configured: boolean, healthy: boolean): string {
+  if (!configured) return "offsite_state_off";
+  return healthy ? "offsite_state_ok" : "offsite_state_attention";
+}
+
 // Hide host-health summaries when host state cannot be read.
 export function PlatformHealthBanner({ inline = false }: { inline?: boolean }) {
   const { t, i18n } = useTranslation("admin");
@@ -21,11 +26,40 @@ export function PlatformHealthBanner({ inline = false }: { inline?: boolean }) {
   const status = data.offsite.status as OffsiteStatus | undefined;
   const offsiteOk = data.offsite.configured && !!status?.last_success && !status.key_mismatch && !status.standby && !status.displaced;
   const open = data.alerts.filter((a) => !a.ignored).length;
+  const offsiteStateKey = resolveOffsiteStateKey(data.offsite.configured, offsiteOk);
   const items = [
-    { key: "alerts", dot: true, bad: open > 0, text: open ? t("host_alerts_open", { count: open }) : t("host_alerts_none"), tab: "status" },
-    { key: "db", dot: !newest, bad: !newest, text: newest ? t("health_db_newest", { time: formatRelative(newest.created, now, i18n.language) }) : t("db_bundles_none"), tab: "backups" },
-    { key: "offsite", dot: !offsiteOk, bad: !offsiteOk, text: t("health_offsite", { state: t(!data.offsite.configured ? "offsite_state_off" : offsiteOk ? "offsite_state_ok" : "offsite_state_attention") }), tab: "offsite" },
-    ...(disk ? [{ key: "disk", dot: diskFree < 0.1, bad: diskFree < 0.1, text: t("health_disk_free", { free: formatBytes(disk.available), path: disk.path }), tab: "status" }] : []),
+    {
+      key: "alerts",
+      dot: true,
+      bad: open > 0,
+      text: open ? t("host_alerts_open", { count: open }) : t("host_alerts_none"),
+      tab: "status",
+    },
+    {
+      key: "db",
+      dot: !newest,
+      bad: !newest,
+      text: newest ? t("health_db_newest", { time: formatRelative(newest.created, now, i18n.language) }) : t("db_bundles_none"),
+      tab: "backups",
+    },
+    {
+      key: "offsite",
+      dot: !offsiteOk,
+      bad: !offsiteOk,
+      text: t("health_offsite", { state: t(offsiteStateKey) }),
+      tab: "offsite",
+    },
+    ...(disk
+      ? [
+          {
+            key: "disk",
+            dot: diskFree < 0.1,
+            bad: diskFree < 0.1,
+            text: t("health_disk_free", { free: formatBytes(disk.available), path: disk.path }),
+            tab: "status",
+          },
+        ]
+      : []),
   ];
 
   if (inline) {
@@ -79,7 +113,10 @@ export function PlatformHealthBanner({ inline = false }: { inline?: boolean }) {
       ))}
       <Link
         to="/admin/updates"
-        className="ml-auto inline-flex h-6 items-center gap-1 rounded-md border border-border bg-background px-2 text-[11px] font-medium text-foreground transition-colors hover:border-muted-foreground/30 hover:bg-accent/70"
+        className={cn(
+          "ml-auto inline-flex h-6 items-center gap-1 rounded-md border border-border bg-background px-2",
+          "text-[11px] font-medium text-foreground transition-colors hover:border-muted-foreground/30 hover:bg-accent/70",
+        )}
       >
         {t("health_open")}
         <ArrowRight className="h-3 w-3" />

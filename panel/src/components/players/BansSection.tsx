@@ -158,46 +158,57 @@ export function BansSection({ name }: { name: string }) {
           )}
         </div>
 
-        {loading && !data ? (
-          <div className="flex items-center gap-2 py-2 text-xs text-muted-foreground">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" /> {t("log_connecting")}
-          </div>
-        ) : error ? (
-          <LoadError message={t("access_ban_load_error")} error={error} />
-        ) : players.length === 0 ? (
-          <div className="rounded-md border border-dashed border-border bg-muted/20 px-4 py-8 text-center">
-            <p className="text-sm text-muted-foreground">{t("access_ban_empty")}</p>
-            <p className="mt-1 text-xs text-muted-foreground/80">{t("access_ban_empty_hint")}</p>
-          </div>
-        ) : (
-          <div className={cn("space-y-2 transition-opacity", loading && "opacity-60 pointer-events-none")}>
-            {showSearch && <SearchBox value={query} onChange={onQuery} />}
+        {(() => {
+          if (loading && !data) {
+            return (
+              <div className="flex items-center gap-2 py-2 text-xs text-muted-foreground">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" /> {t("log_connecting")}
+              </div>
+            );
+          }
+          if (error) {
+            return <LoadError message={t("access_ban_load_error")} error={error} />;
+          }
+          if (players.length === 0) {
+            return (
+              <div className="rounded-md border border-dashed border-border bg-muted/20 px-4 py-8 text-center">
+                <p className="text-sm text-muted-foreground">{t("access_ban_empty")}</p>
+                <p className="mt-1 text-xs text-muted-foreground/80">{t("access_ban_empty_hint")}</p>
+              </div>
+            );
+          }
+          return (
+            <div className={cn("space-y-2 transition-opacity", loading && "opacity-60 pointer-events-none")}>
+              {showSearch && <SearchBox value={query} onChange={onQuery} />}
 
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {shown.length === 0 ? (
-                <div className="col-span-full py-6 text-center text-xs text-muted-foreground">
-                  {t("access_search_no_match", { query: query.trim() })}
-                </div>
-              ) : (
-                pageItems.map((p) => (
-                  <div
-                    key={p}
-                    className="flex items-center justify-between gap-3 rounded-md border border-border/80 bg-card px-3 py-2 transition-colors hover:border-muted-foreground/30 hover:bg-accent/40"
-                  >
-                    <span className="flex min-w-0 items-center gap-2">
-                      <Ban className="h-3.5 w-3.5 shrink-0 text-destructive/70" />
-                      <span className="truncate font-mono text-[13px] font-medium text-muted-foreground line-through decoration-destructive/30" title={p}>{p}</span>
-                    </span>
-                    {/* Pardon lets a player back in, so it asks once: one tap arms the
-                        row (取消 / 解封), a second confirms. Lighter than the ban-by-name
-                        confirm because a mistaken pardon is re-bannable in one tap. */}
-                    {confirming === p ? (
-                      <InlineConfirm
-                        open={true}
-                        confirming={pardoning !== null}
-                        onConfirm={() => pardon(p)}
-                        onCancel={() => setConfirming(null)}
-                        confirmLabel={t("access_pardon_btn")}
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {shown.length === 0 ? (
+                  <div className="col-span-full py-6 text-center text-xs text-muted-foreground">
+                    {t("access_search_no_match", { query: query.trim() })}
+                  </div>
+                ) : (
+                  pageItems.map((p) => (
+                    <div
+                      key={p}
+                      className={cn(
+                        "flex items-center justify-between gap-3 rounded-md border border-border/80 bg-card px-3 py-2 transition-colors",
+                        "hover:border-muted-foreground/30 hover:bg-accent/40",
+                      )}
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <Ban className="h-3.5 w-3.5 shrink-0 text-destructive/70" />
+                        <span className="truncate font-mono text-[13px] font-medium text-muted-foreground line-through decoration-destructive/30" title={p}>{p}</span>
+                      </span>
+                      {/* Pardon lets a player back in, so it asks once: one tap arms the
+                          row (取消 / 解封), a second confirms. Lighter than the ban-by-name
+                          confirm because a mistaken pardon is re-bannable in one tap. */}
+                      {confirming === p ? (
+                        <InlineConfirm
+                          open={true}
+                          confirming={pardoning !== null}
+                          onConfirm={() => pardon(p)}
+                          onCancel={() => setConfirming(null)}
+                          confirmLabel={t("access_pardon_btn")}
                         cancelLabel={t("access_cancel")}
                         size="sm"
                         className="flex shrink-0 items-center gap-1"
@@ -230,7 +241,8 @@ export function BansSection({ name }: { name: string }) {
               />
             )}
           </div>
-        )}
+          );
+        })()}
 
         {/* Verbatim server reply — the escape hatch when the vanilla-only parse can't
             tokenize a plugin or localized "banlist". Collapsed by default. */}

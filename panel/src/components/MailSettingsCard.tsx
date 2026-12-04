@@ -15,6 +15,11 @@ import { api, humanizeError } from "@/lib/api";
 import { useAsync, useRefreshSignal, useUnsavedGuard } from "@/lib/hooks";
 import type { MailSettings, MailSettingsRequest } from "@/lib/types";
 
+const MAIL_SOURCE_VARIANT: Record<string, "warning" | "default" | "muted"> = {
+  none: "warning",
+  panel: "default",
+};
+
 const PORTS = [587, 465, 25, 2525] as const;
 type Port = (typeof PORTS)[number];
 
@@ -104,7 +109,7 @@ export function MailSettingsCard() {
       <CardHeader className="flex-row flex-wrap items-center gap-3">
         <span className="shrink-0 text-primary"><Mail className="h-4 w-4" /></span>
         <CardTitle>{t("mail_title")}</CardTitle>
-        <Badge variant={saved?.source === "none" ? "warning" : saved?.source === "panel" ? "default" : "muted"}>{t(sourceKey)}</Badge>
+        <Badge variant={MAIL_SOURCE_VARIANT[saved?.source ?? "default"] ?? "muted"}>{t(sourceKey)}</Badge>
       </CardHeader>
       <CardContent className="space-y-5">
         <p className="text-sm leading-relaxed text-muted-foreground">{t("mail_description")}</p>
@@ -113,7 +118,15 @@ export function MailSettingsCard() {
         <div className="grid gap-5 md:grid-cols-2">
           <div className="space-y-2">
             <Label htmlFor="mail-host">{t("mail_host")}</Label>
-            <Input id="mail-host" value={draft?.host ?? ""} disabled={disabled} onChange={(e) => set("host", e.target.value)} placeholder="smtp.example.com" autoComplete="off" spellCheck={false} />
+            <Input
+              id="mail-host"
+              value={draft?.host ?? ""}
+              disabled={disabled}
+              onChange={(e) => set("host", e.target.value)}
+              placeholder="smtp.example.com"
+              autoComplete="off"
+              spellCheck={false}
+            />
           </div>
           <div className="space-y-2">
             <Label htmlFor="mail-port">{t("mail_port")}</Label>
@@ -124,7 +137,16 @@ export function MailSettingsCard() {
           </div>
           <div className="space-y-2">
             <Label htmlFor="mail-from">{t("mail_from")}</Label>
-            <Input id="mail-from" type="email" value={draft?.from ?? ""} disabled={disabled} onChange={(e) => set("from", e.target.value)} placeholder="noreply@example.com" autoComplete="off" spellCheck={false} />
+            <Input
+              id="mail-from"
+              type="email"
+              value={draft?.from ?? ""}
+              disabled={disabled}
+              onChange={(e) => set("from", e.target.value)}
+              placeholder="noreply@example.com"
+              autoComplete="off"
+              spellCheck={false}
+            />
             <p className="text-xs leading-relaxed text-muted-foreground">{t("mail_from_hint")}</p>
           </div>
           <div className="space-y-2">
@@ -133,11 +155,38 @@ export function MailSettingsCard() {
           </div>
           <div className="space-y-2">
             <Label htmlFor="mail-password">{t("mail_password")}</Label>
-            <Input id="mail-password" type="password" value={draft?.password ?? ""} disabled={disabled} onChange={(e) => set("password", e.target.value)} placeholder={saved?.password_set ? t("mail_password_kept") : ""} autoComplete="new-password" />
+            <Input
+              id="mail-password"
+              type="password"
+              value={draft?.password ?? ""}
+              disabled={disabled}
+              onChange={(e) => set("password", e.target.value)}
+              placeholder={saved?.password_set ? t("mail_password_kept") : ""}
+              autoComplete="new-password"
+            />
+            <Input
+              id="mail-cap"
+              type="number"
+              min={0}
+              max={100000}
+              step={1}
+              value={draft?.maxPerHour ?? ""}
+              disabled={disabled}
+              onChange={(e) => set("maxPerHour", e.target.value)}
+            />
           </div>
           <div className="space-y-2">
             <Label htmlFor="mail-cap">{t("mail_cap")}</Label>
-            <Input id="mail-cap" type="number" min={0} max={100000} step={1} value={draft?.maxPerHour ?? ""} disabled={disabled} onChange={(e) => set("maxPerHour", e.target.value)} />
+            <Input
+              id="mail-cap"
+              type="number"
+              min={0}
+              max={100000}
+              step={1}
+              value={draft?.maxPerHour ?? ""}
+              disabled={disabled}
+              onChange={(e) => set("maxPerHour", e.target.value)}
+            />
             <p className="text-xs leading-relaxed text-muted-foreground">{t("mail_cap_hint")}</p>
           </div>
         </div>
@@ -149,7 +198,15 @@ export function MailSettingsCard() {
         {confirmClear && (
           <div className="space-y-2 rounded-md border p-3">
             <p className="text-sm text-muted-foreground">{t("mail_clear_confirm")}</p>
-            <InlineConfirm open confirming={busy === "clear"} onConfirm={() => void run("clear")} onCancel={() => setConfirmClear(false)} confirmLabel={t("mail_clear")} cancelLabel={t("common:cancel")} className="flex justify-end gap-2" />
+            <InlineConfirm
+              open
+              confirming={busy === "clear"}
+              onConfirm={() => void run("clear")}
+              onCancel={() => setConfirmClear(false)}
+              confirmLabel={t("mail_clear")}
+              cancelLabel={t("common:cancel")}
+              className="flex justify-end gap-2"
+            />
           </div>
         )}
       </CardContent>
@@ -159,8 +216,14 @@ export function MailSettingsCard() {
           {saved?.source === "panel" && !confirmClear && (
             <Button variant="outline" disabled={disabled} onClick={() => setConfirmClear(true)}><RotateCcw />{t("mail_clear")}</Button>
           )}
-          <Button variant="outline" disabled={disabled || !valid} onClick={() => void run("test")}>{busy === "test" ? <Loader2 className="animate-spin" /> : <Send />}{t("mail_test")}</Button>
-          <Button disabled={disabled || !valid || !dirty} onClick={() => void run("save")}>{busy === "save" ? <Loader2 className="animate-spin" /> : <Save />}{t(busy === "save" ? "mail_saving" : "mail_save")}</Button>
+          <Button variant="outline" disabled={disabled || !valid} onClick={() => void run("test")}>
+            {busy === "test" ? <Loader2 className="animate-spin" /> : <Send />}
+            {t("mail_test")}
+          </Button>
+          <Button disabled={disabled || !valid || !dirty} onClick={() => void run("save")}>
+            {busy === "save" ? <Loader2 className="animate-spin" /> : <Save />}
+            {t(busy === "save" ? "mail_saving" : "mail_save")}
+          </Button>
         </div>
       </CardFooter>
       {reauth.dialog}

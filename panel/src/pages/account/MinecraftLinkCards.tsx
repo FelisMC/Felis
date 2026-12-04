@@ -167,7 +167,12 @@ export function StaffLinkForm({ onLinked }: { onLinked: (uuid: string) => void }
             onChange={(e) => { setInput(e.target.value); setPreview(null); setError(null); }} />
         </div>
         {available === false && <p className="text-muted-foreground sm:col-span-2">{t("staff_lookup_unsupported")}</p>}
-        <div className="sm:col-span-2"><Button type="submit" disabled={busy || empty || !available || !input.trim()}>{busy ? <Loader2 className="animate-spin" /> : <Search />}{t(busy ? "staff_working" : "staff_lookup")}</Button></div>
+        <div className="sm:col-span-2">
+          <Button type="submit" disabled={busy || empty || !available || !input.trim()}>
+            {busy ? <Loader2 className="animate-spin" /> : <Search />}
+            {t(busy ? "staff_working" : "staff_lookup")}
+          </Button>
+        </div>
       </form>
       {preview && (
         <div className="space-y-3 rounded-md border border-border p-4 max-w-3xl">
@@ -189,10 +194,21 @@ export function MinecraftGuide() {
   const cfg = useConfig();
   const { lobbyEnabled } = useCapabilities();
   if (!cfg || cfg.nano) return null;
+  const gameVersionKey = !lobbyEnabled ? "game_version_no_lobby" : "game_version";
   return (
     <details className="group mt-4 border-t border-border pt-4 space-y-3">
-      <summary className="flex cursor-pointer list-none items-center gap-2 text-sm font-medium transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden"><ChevronRight className="h-4 w-4 shrink-0 transition-transform group-open:rotate-90" />{t("game_guide")}</summary>
-      <p className="text-muted-foreground">{cfg.gameVersion ? t(!lobbyEnabled ? "game_version_no_lobby" : "game_version", { version: cfg.gameVersion }) : t("game_version_unknown")}</p>
+      <summary
+        className={[
+          "flex cursor-pointer list-none items-center gap-2 text-sm font-medium transition-colors",
+          "hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden",
+        ].join(" ")}
+      >
+        <ChevronRight className="h-4 w-4 shrink-0 transition-transform group-open:rotate-90" />
+        {t("game_guide")}
+      </summary>
+      <p className="text-muted-foreground">
+        {cfg.gameVersion ? t(gameVersionKey, { version: cfg.gameVersion }) : t("game_version_unknown")}
+      </p>
       {!cfg.fallback && <CopyAddress address={entryAddress(cfg)} />}
       <p className="text-muted-foreground">{t(!lobbyEnabled ? "game_lobby_no_lobby" : "game_lobby")}</p>
       <p className="text-muted-foreground">{t("game_thirdparty")}</p>

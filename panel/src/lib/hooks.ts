@@ -53,7 +53,7 @@ export function useAsync<T>(
   const seq = useRef(0);
   const inFlight = useRef<{ run: () => Promise<T>; ticket: number } | null>(null);
 
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- Caller supplies explicit deps for fn.
   const run = useCallback(fn, deps);
 
   const reload = useCallback(() => {

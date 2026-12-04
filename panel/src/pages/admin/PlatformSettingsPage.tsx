@@ -83,9 +83,35 @@ export function PlatformSettingsPage() {
     } finally { setSaving(false); }
   }
   return <RefreshContext.Provider value={cards.scope}><div className="space-y-6">
-    <PageHeader icon={Settings} title={t("platform_title")} subtitle={t("platform_subtitle")} actions={<Button variant="outline" size="sm" disabled={dirty || cards.dirty || busy} onClick={() => { query.reload(); overview.reload(); cards.refresh(); }}><RefreshCw />{t("platform_reload")}</Button>}
-      tabs={<PageTabs label={t("platform_tabs")} idPrefix="platform" value={tab} tabs={platformTabs.map(({ key, icon }) => ({ key, icon, label: t(`platform_tab_${key}`) }))}
-        onChange={(key) => setParams((p) => { p.set("tab", key); return p; }, { replace: true })} />} />
+    <PageHeader
+      icon={Settings}
+      title={t("platform_title")}
+      subtitle={t("platform_subtitle")}
+      actions={
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={dirty || cards.dirty || busy}
+          onClick={() => {
+            query.reload();
+            overview.reload();
+            cards.refresh();
+          }}
+        >
+          <RefreshCw />
+          {t("platform_reload")}
+        </Button>
+      }
+      tabs={
+        <PageTabs
+          label={t("platform_tabs")}
+          idPrefix="platform"
+          value={tab}
+          tabs={platformTabs.map(({ key, icon }) => ({ key, icon, label: t(`platform_tab_${key}`) }))}
+          onChange={(key) => setParams((p) => { p.set("tab", key); return p; }, { replace: true })}
+        />
+      }
+    />
     <div role="tabpanel" id="platform-panel-general" aria-labelledby="platform-tab-general" hidden={tab !== "general"} className="space-y-6">
     <PlatformModeCard onApplied={cards.refresh} />
     <DefaultLanguageCard />
@@ -99,8 +125,40 @@ export function PlatformSettingsPage() {
     <Card><CardHeader><CardTitle>{t("platform_wake_title")}</CardTitle></CardHeader><CardContent className="space-y-6">
       {query.loading && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />{t("platform_loading")}</p>}
       <div className="grid gap-6 md:grid-cols-2">
-        <div className="space-y-2"><Label htmlFor="running-limit">{t("platform_limit")}</Label><Input id="running-limit" type="number" min={0} max={10000} step={1} value={limit} disabled={!saved || busy} onChange={(e) => { setLimit(e.target.value); setMessage(null); }} /><p className="text-xs leading-relaxed text-muted-foreground">{t("platform_limit_hint")}</p></div>
-        <div className="space-y-2"><Label htmlFor="wake-cooldown">{t("platform_cooldown")}</Label><Input id="wake-cooldown" type="number" min={0} max={3600} step={1} value={cooldown} disabled={!saved || busy} onChange={(e) => { setCooldown(e.target.value); setMessage(null); }} /><p className="text-xs leading-relaxed text-muted-foreground">{t("platform_cooldown_hint")}</p></div>
+        <div className="space-y-2">
+          <Label htmlFor="running-limit">{t("platform_limit")}</Label>
+          <Input
+            id="running-limit"
+            type="number"
+            min={0}
+            max={10000}
+            step={1}
+            value={limit}
+            disabled={!saved || busy}
+            onChange={(e) => {
+              setLimit(e.target.value);
+              setMessage(null);
+            }}
+          />
+          <p className="text-xs leading-relaxed text-muted-foreground">{t("platform_limit_hint")}</p>
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="wake-cooldown">{t("platform_cooldown")}</Label>
+          <Input
+            id="wake-cooldown"
+            type="number"
+            min={0}
+            max={3600}
+            step={1}
+            value={cooldown}
+            disabled={!saved || busy}
+            onChange={(e) => {
+              setCooldown(e.target.value);
+              setMessage(null);
+            }}
+          />
+          <p className="text-xs leading-relaxed text-muted-foreground">{t("platform_cooldown_hint")}</p>
+        </div>
       </div>
       <p className="text-sm leading-relaxed text-muted-foreground">{t("platform_scope")}</p>
     </CardContent></Card>

@@ -200,26 +200,76 @@ export function CreateServerDialog({ cfg, onCreated, self, triggerLabel }: Props
 
   const memoryGiB = parseGiB(memory);
   const storageGiB = parseGiB(form.storage);
-  const memoryIssue =
-    memoryGiB === null || memoryGiB < 1 ? "invalid" : memoryGiB * 1024 > memoryLeft ? "quota" : null;
-  const storageIssue =
-    storageGiB === null || storageGiB < 1 || !isWholeGiB(storageGiB) ? "invalid" : storageGiB * 1024 > storageLeft ? "quota" : null;
+  let memoryIssue: "invalid" | "quota" | null = null;
+  if (memoryGiB === null || memoryGiB < 1) {
+    memoryIssue = "invalid";
+  } else if (memoryGiB * 1024 > memoryLeft) {
+    memoryIssue = "quota";
+  }
+  let storageIssue: "invalid" | "quota" | null = null;
+  if (storageGiB === null || storageGiB < 1 || !isWholeGiB(storageGiB)) {
+    storageIssue = "invalid";
+  } else if (storageGiB * 1024 > storageLeft) {
+    storageIssue = "quota";
+  }
   const left = (mb: number) => String(Math.max(0, Math.floor((mb / 1024) * 10) / 10));
   const overFree = memoryIssue === null && memoryGiB !== null && memoryGiB * 1024 > freeMB;
   const hosts = fleetUsage.data?.freeMemory ?? [];
   const hostTooSmall = !distributed && hosts.length > 0 && hosts.every((n) => !!n.capacity && n.capacity < MIN_GAME_HOST_BYTES);
-  const ownerId = !showOwner || owner === "none" ? undefined : owner === "me" ? identity?.user_id : ownerUser?.id;
+  let ownerId: string | undefined;
+  if (showOwner && owner !== "none") {
+    ownerId = owner === "me" ? identity?.user_id : ownerUser?.id;
+  }
 
   const uploadJar = useSoftware && software.type === "custom" && !!jarFile;
-  const canSubmit = created ? !submitting : nameIssue === null &&
+  const softwareOrImageReady = useSoftware ? softwareReady(software) && eula : !!image;
+  const formReady =
+    nameIssue === null &&
     subdomainIssue === null &&
-    (useSoftware ? softwareReady(software) && eula : !!image) &&
+    softwareOrImageReady &&
     (!staff || !distributed || workers.some((n) => n.name === form.nodeName)) &&
     (!showOwner || owner !== "other" || !!ownerUser) &&
     memoryIssue === null &&
     storageIssue === null &&
     !hostTooSmall &&
     !submitting;
+  const canSubmit = created ? !submitting : formReady;
+
+  let dialogDescKey: "self_create_desc" | "create_server_desc" | "create_server_desc_software_only" =
+    "create_server_desc_software_only";
+  if (self) {
+    dialogDescKey = "self_create_desc";
+  } else if (canUseImages) {
+    dialogDescKey = "create_server_desc";
+  }
+
+  function imagePlaceholder(): string {
+    if (images.loading) return t("create_server_image_loading");
+    if (images.error) return t("create_server_image_unavailable");
+    return enabledImages.length ? t("create_server_image_choose") : t("create_server_image_none");
+  }
+
+  function memoryToneClass(): string {
+    if (memoryIssue) return "text-destructive";
+    if (overFree) return "text-amber-700 dark:text-amber-300";
+    return "text-muted-foreground";
+  }
+
+  function memoryHintText(): string {
+    if (memoryIssue === "invalid") return t("create_server_memory_invalid");
+    if (memoryIssue === "quota") return t("create_server_over_quota", { left: left(memoryLeft) });
+    if (overFree) return t("create_server_memory_over_free", { free: left(freeMB) });
+    if (freeBytes !== null) return t("create_server_memory_hint_free", { free: left(freeMB) });
+    if (memoryLeft !== Infinity) return t("create_server_memory_hint_left", { left: left(memoryLeft) });
+    return t("create_server_memory_hint");
+  }
+
+  function storageHintText(): string {
+    if (storageIssue === "invalid") return t("create_server_storage_invalid");
+    if (storageIssue === "quota") return t("create_server_over_quota", { left: left(storageLeft) });
+    if (storageLeft !== Infinity) return t("create_server_storage_hint_left", { left: left(storageLeft) });
+    return t("create_server_storage_hint");
+  }
 
   async function submit() {
     setSubmitting(true);
@@ -293,7 +343,7 @@ export function CreateServerDialog({ cfg, onCreated, self, triggerLabel }: Props
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>{t(self ? "self_create_title" : "create_server_title")}</DialogTitle>
-          <DialogDescription>{t(self ? "self_create_desc" : canUseImages ? "create_server_desc" : "create_server_desc_software_only")}</DialogDescription>
+          <DialogDescription>{t(dialogDescKey)}</DialogDescription>
         </DialogHeader>
 
         <fieldset disabled={!!created} className="grid min-w-0 gap-4">
@@ -413,17 +463,7 @@ export function CreateServerDialog({ cfg, onCreated, self, triggerLabel }: Props
               <Label htmlFor="create-server-image">{t("create_server_image")}</Label>
               <Select value={image} onValueChange={(v) => set("image", v)}>
                 <SelectTrigger id="create-server-image">
-                  <SelectValue
-                    placeholder={
-                      images.loading
-                        ? t("create_server_image_loading")
-                        : images.error
-                          ? t("create_server_image_unavailable")
-                          : enabledImages.length
-                            ? t("create_server_image_choose")
-                            : t("create_server_image_none")
-                    }
-                  />
+                  <SelectValue placeholder={imagePlaceholder()} />
                 </SelectTrigger>
                 <SelectContent>
                   {enabledImages.map((img) => (
@@ -486,19 +526,9 @@ export function CreateServerDialog({ cfg, onCreated, self, triggerLabel }: Props
               />
               <p
                 id="create-server-memory-hint"
-                className={cn("text-xs", memoryIssue ? "text-destructive" : overFree ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground")}
+                className={cn("text-xs", memoryToneClass())}
               >
-                {memoryIssue === "invalid"
-                  ? t("create_server_memory_invalid")
-                  : memoryIssue === "quota"
-                    ? t("create_server_over_quota", { left: left(memoryLeft) })
-                    : overFree
-                      ? t("create_server_memory_over_free", { free: left(freeMB) })
-                      : freeBytes !== null
-                        ? t("create_server_memory_hint_free", { free: left(freeMB) })
-                        : memoryLeft !== Infinity
-                          ? t("create_server_memory_hint_left", { left: left(memoryLeft) })
-                          : t("create_server_memory_hint")}
+                {memoryHintText()}
               </p>
             </div>
             <div className="grid content-start gap-2">
@@ -511,13 +541,7 @@ export function CreateServerDialog({ cfg, onCreated, self, triggerLabel }: Props
                 describedBy="create-server-storage-hint"
               />
               <p id="create-server-storage-hint" className={storageIssue ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
-                {storageIssue === "invalid"
-                  ? t("create_server_storage_invalid")
-                  : storageIssue === "quota"
-                    ? t("create_server_over_quota", { left: left(storageLeft) })
-                    : storageLeft !== Infinity
-                      ? t("create_server_storage_hint_left", { left: left(storageLeft) })
-                      : t("create_server_storage_hint")}
+                {storageHintText()}
               </p>
             </div>
           </div>

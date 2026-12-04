@@ -8,7 +8,19 @@ import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter } from "@/components/ui/card";
 import { api, humanizeError } from "@/lib/api";
-import { countEnabledAuthItems, emptyCustomSource, fromUnifiedAuthItems, isAuthSourcesConfigValid, isValidCustomSource, moveAuthItem, retiredForSource, toUnifiedAuthItems, wireCustomSources, type SourceDraft, type UnifiedAuthItem } from "@/lib/authSources";
+import {
+  countEnabledAuthItems,
+  emptyCustomSource,
+  fromUnifiedAuthItems,
+  isAuthSourcesConfigValid,
+  isValidCustomSource,
+  moveAuthItem,
+  retiredForSource,
+  toUnifiedAuthItems,
+  wireCustomSources,
+  type SourceDraft,
+  type UnifiedAuthItem,
+} from "@/lib/authSources";
 import { useAsync, useUnsavedGuard } from "@/lib/hooks";
 import type { AuthSourceConfig, AuthSourcesSettings, MojangAuthSourceConfig, RetiredAuthSource } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -157,6 +169,14 @@ export function AuthSourcesPage() {
   const customCount = currentParts?.sources.length ?? 0;
   let customCursor = 0;
 
+  function footerStatusText() {
+    if (draft) {
+      if (dirty) return t("unsaved");
+      return t(draft.managed ? "active" : "defaults");
+    }
+    return query.loading ? t("loading") : "";
+  }
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -296,7 +316,7 @@ export function AuthSourcesPage() {
       <Card>
         <CardFooter className="border-t-0">
           <p className="text-xs text-muted-foreground">
-            {draft ? t(dirty ? "unsaved" : draft.managed ? "active" : "defaults") : query.loading ? t("loading") : ""}
+            {footerStatusText()}
           </p>
           <div className="flex gap-2">
             {dirty && (

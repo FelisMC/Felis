@@ -102,7 +102,9 @@ export function AppShell() {
                   <span
                     aria-hidden="true"
                     className={cn(
-                      "pointer-events-none absolute inset-x-2 top-0 z-0 rounded-md bg-accent before:absolute before:inset-y-1.5 before:left-1 before:w-[2.5px] before:rounded-full before:bg-primary motion-reduce:transition-none",
+                      "pointer-events-none absolute inset-x-2 top-0 z-0 rounded-md bg-accent",
+                      "before:absolute before:inset-y-1.5 before:left-1 before:w-[2.5px] before:rounded-full before:bg-primary",
+                      "motion-reduce:transition-none",
                       navIndicator.animate && "transition-glide-y",
                     )}
                     style={{

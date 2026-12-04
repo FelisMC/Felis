@@ -83,21 +83,47 @@ export function FailoverPolicyCard() {
       </CardHeader>
       <CardContent className="space-y-5">
         <p className="text-sm leading-relaxed text-muted-foreground">{t("failover_description")}</p>
-        {query.loading && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />{t("failover_loading")}</p>}
+        {query.loading && (
+          <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            {t("failover_loading")}
+          </p>
+        )}
         {query.error != null && <MessageLine kind="error" message={humanizeError(query.error)} />}
         <label htmlFor="failover-auto" className="flex min-h-12 cursor-pointer items-center justify-between gap-4 text-sm">
-          <span className="space-y-1"><span className="block">{t("failover_auto")}</span><span className="block text-xs leading-relaxed text-muted-foreground">{t("failover_auto_hint")}</span></span>
+          <span className="space-y-1">
+            <span className="block">{t("failover_auto")}</span>
+            <span className="block text-xs leading-relaxed text-muted-foreground">{t("failover_auto_hint")}</span>
+          </span>
           <Switch id="failover-auto" checked={draft?.automatic ?? false} disabled={disabled} onCheckedChange={(value) => set("automatic", value)} />
         </label>
         <div className="grid gap-5 border-t border-border/60 pt-4 md:grid-cols-2">
           <div className="space-y-2">
             <Label htmlFor="failover-after">{t("failover_after")}</Label>
-            <Input id="failover-after" type="number" min={10} max={1440} step={1} value={draft?.afterMinutes ?? ""} disabled={disabled || !draft?.automatic} onChange={(e) => set("afterMinutes", e.target.value)} />
+            <Input
+              id="failover-after"
+              type="number"
+              min={10}
+              max={1440}
+              step={1}
+              value={draft?.afterMinutes ?? ""}
+              disabled={disabled || !draft?.automatic}
+              onChange={(e) => set("afterMinutes", e.target.value)}
+            />
             <p className="text-xs leading-relaxed text-muted-foreground">{t("failover_after_hint")}</p>
           </div>
           <div className="space-y-2">
             <Label htmlFor="failover-replica">{t("failover_replica")}</Label>
-            <Input id="failover-replica" type="number" min={0} max={1440} step={1} value={draft?.replicaMinutes ?? ""} disabled={disabled} onChange={(e) => set("replicaMinutes", e.target.value)} />
+            <Input
+              id="failover-replica"
+              type="number"
+              min={0}
+              max={1440}
+              step={1}
+              value={draft?.replicaMinutes ?? ""}
+              disabled={disabled}
+              onChange={(e) => set("replicaMinutes", e.target.value)}
+            />
             <p className="text-xs leading-relaxed text-muted-foreground">{t("failover_replica_hint")}</p>
           </div>
         </div>

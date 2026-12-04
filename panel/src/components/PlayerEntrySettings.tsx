@@ -256,7 +256,10 @@ export function PlayerEntrySettings({
                   aria-checked={selected}
                   variant="outline"
                   disabled={busy}
-                  className={`h-auto justify-start whitespace-normal px-4 py-3 text-left active:scale-100 ${selected ? "border-primary/40 bg-primary/5 ring-1 ring-primary/20" : ""}`}
+                  className={[
+                    "h-auto justify-start whitespace-normal px-4 py-3 text-left active:scale-100",
+                    selected ? "border-primary/40 bg-primary/5 ring-1 ring-primary/20" : "",
+                  ].filter(Boolean).join(" ")}
                   onClick={() => {
                     if (selected) return;
                     change(modeChangePatch(mode));
@@ -283,7 +286,12 @@ export function PlayerEntrySettings({
               <span
                 data-testid="entry-preview-tail"
                 aria-hidden="true"
-                className={`absolute -top-[7px] hidden h-3.5 w-3.5 -translate-x-1/2 rotate-45 border-l border-t transition-[left] duration-200 ease-out motion-reduce:transition-none sm:block ${calloutFill} ${calloutEdge}`}
+                className={[
+                  "absolute -top-[7px] hidden h-3.5 w-3.5 -translate-x-1/2 rotate-45 border-l border-t",
+                  "transition-[left] duration-200 ease-out motion-reduce:transition-none sm:block",
+                  calloutFill,
+                  calloutEdge,
+                ].join(" ")}
                 style={{
                   left: `calc((100% + 0.75rem) * ${modeIndex} / ${choices.length} + (100% - ${(choices.length - 1) * 0.75}rem) / ${choices.length * 2})`,
                 }}
@@ -378,12 +386,13 @@ export function PlayerEntrySettings({
             id="entry-link"
             checked={draft.requireAccountLink}
             disabled={busy}
-            onCheckedChange={(checked) =>
+            onCheckedChange={(checked) => {
+              const waitingSpace = effectiveNoLobby ? SystemSpace.Login : SystemSpace.Lobby;
               change({
                 requireAccountLink: checked,
-                ...(checked ? { waitingSpace: effectiveNoLobby ? SystemSpace.Login : SystemSpace.Lobby } : {}),
-              })
-            }
+                ...(checked ? { waitingSpace } : {}),
+              });
+            }}
           />
         </div>
         <p className="text-xs leading-relaxed text-muted-foreground">

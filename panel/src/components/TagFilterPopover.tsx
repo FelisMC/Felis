@@ -85,7 +85,9 @@ export function TagFilterPopover({
           });
         }}
         className={cn(
-          "flex h-8 w-full items-center justify-between gap-2 rounded-md border border-input bg-card px-2.5 py-1 text-[12.5px] text-foreground transition-[color,background-color,border-color,box-shadow] duration-150 hover:border-muted-foreground/35 focus:outline-none focus:ring-2 focus:ring-ring/20 dark:bg-background",
+          "flex h-8 w-full items-center justify-between gap-2 rounded-md border border-input bg-card px-2.5 py-1 text-[12.5px] text-foreground",
+          "transition-[color,background-color,border-color,box-shadow] duration-150 hover:border-muted-foreground/35",
+          "focus:outline-none focus:ring-2 focus:ring-ring/20 dark:bg-background",
           selected.length > 0 && "border-primary/45",
           open && "border-primary/70 ring-2 ring-ring/20",
         )}
@@ -109,7 +111,12 @@ export function TagFilterPopover({
       </button>
 
       {open && (
-        <div className="absolute right-0 top-full z-50 mt-1 w-60 max-w-[calc(100vw-2rem)] rounded-lg border border-border bg-popover p-1.5 text-popover-foreground shadow-lg sm:left-0 sm:right-auto">
+        <div
+          className={cn(
+            "absolute right-0 top-full z-50 mt-1 w-60 max-w-[calc(100vw-2rem)] rounded-lg border border-border",
+            "bg-popover p-1.5 text-popover-foreground shadow-lg sm:left-0 sm:right-auto",
+          )}
+        >
           {tags.length > SEARCH_THRESHOLD && (
             <div className="relative mb-1 border-b border-border/60 pb-1.5">
               <Search
@@ -121,7 +128,10 @@ export function TagFilterPopover({
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder={t("tags_search_placeholder")}
                 aria-label={t("tags_search_placeholder")}
-                className="flex h-7 w-full rounded-md border border-input bg-background pl-7 pr-2 text-xs text-foreground placeholder:text-muted-foreground/70 focus-visible:border-primary/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/20"
+                className={cn(
+                  "flex h-7 w-full rounded-md border border-input bg-background pl-7 pr-2 text-xs text-foreground placeholder:text-muted-foreground/70",
+                  "focus-visible:border-primary/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/20",
+                )}
               />
             </div>
           )}
@@ -139,7 +149,8 @@ export function TagFilterPopover({
                     aria-pressed={on}
                     onClick={() => onToggle(tag.key)}
                     className={cn(
-                      "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] transition-colors duration-100 hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+                      "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] transition-colors duration-100",
+                      "hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
                       on && "bg-primary/8 font-medium text-foreground",
                     )}
                   >
@@ -161,7 +172,10 @@ export function TagFilterPopover({
               <button
                 type="button"
                 onClick={onClear}
-                className="w-full rounded-md px-2 py-1 text-center text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                className={cn(
+                  "w-full rounded-md px-2 py-1 text-center text-xs text-muted-foreground transition-colors",
+                  "hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+                )}
               >
                 {t("tags_clear")}
               </button>

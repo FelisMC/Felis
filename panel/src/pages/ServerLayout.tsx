@@ -66,7 +66,10 @@ function ServerSidebarRail({
     <div className="flex animate-fade-in flex-col">
       <Link
         to="/servers"
-        className="group -mt-1 mb-1.5 flex items-center gap-1.5 border-b border-border/60 px-4 py-2 text-xs text-muted-foreground transition-colors duration-150 hover:bg-accent/55 hover:text-foreground"
+        className={cn(
+          "group -mt-1 mb-1.5 flex items-center gap-1.5 border-b border-border/60 px-4 py-2 text-xs text-muted-foreground",
+          "transition-colors duration-150 hover:bg-accent/55 hover:text-foreground",
+        )}
       >
         <ArrowLeft className="h-3.5 w-3.5 shrink-0 transition-transform duration-150 ease-out group-hover:-translate-x-0.5" />
         <span className="truncate">{backLabel}</span>
@@ -92,7 +95,9 @@ function ServerSidebarRail({
           <span
             aria-hidden="true"
             className={cn(
-              "pointer-events-none absolute inset-x-2 top-0 z-0 rounded-md bg-accent before:absolute before:inset-y-1.5 before:left-1 before:w-[2.5px] before:rounded-full before:bg-primary motion-reduce:transition-none",
+              "pointer-events-none absolute inset-x-2 top-0 z-0 rounded-md bg-accent",
+              "before:absolute before:inset-y-1.5 before:left-1 before:w-[2.5px] before:rounded-full before:bg-primary",
+              "motion-reduce:transition-none",
               indicator.animate && "transition-glide-y",
             )}
             style={{
@@ -108,11 +113,13 @@ function ServerSidebarRail({
             end={end}
             className={({ isActive }) =>
               cn(
-                "group relative z-10 flex items-center gap-2.5 rounded-md px-3 py-[6.5px] text-[12.5px] transition-[color,background-color,transform] duration-150 ease-out active:scale-[0.98]",
+                "group relative z-10 flex items-center gap-2.5 rounded-md px-3 py-[6.5px] text-[12.5px]",
+                "transition-[color,background-color,transform] duration-150 ease-out active:scale-[0.98]",
                 isActive
                   ? cn(
                       "font-medium text-foreground",
-                      !indicator.ready && "bg-accent before:absolute before:inset-y-1.5 before:left-1 before:w-[2.5px] before:rounded-full before:bg-primary",
+                      !indicator.ready &&
+                        "bg-accent before:absolute before:inset-y-1.5 before:left-1 before:w-[2.5px] before:rounded-full before:bg-primary",
                     )
                   : "text-muted-foreground hover:bg-accent/55 hover:text-foreground",
               )
@@ -188,6 +195,7 @@ export function ServerLayout() {
       </div>
     );
   }
+  const serverData = data;
 
   const failure = startFailure(data);
   const startup = data.startup;
@@ -212,11 +220,12 @@ export function ServerLayout() {
     { to: `${base}/players`, label: t("tab_players"), icon: Users },
     { to: `${base}/backups`, label: t("tab_backups"), icon: Archive },
   ];
-  const tabs: LinkTab[] = readonly
-    ? [{ to: base, end: true, label: t("tab_overview"), icon: Terminal }]
-    : accessRole === "operator"
-      ? operatorTabs
-      : allTabs;
+  let tabs: LinkTab[] = allTabs;
+  if (readonly) {
+    tabs = [{ to: base, end: true, label: t("tab_overview"), icon: Terminal }];
+  } else if (accessRole === "operator") {
+    tabs = operatorTabs;
+  }
   const facts = [
     data.software && softwareSummary(t, data.software),
     data.phase === "Running" && !data.playerCountUnknown && t("header_players", { online: data.playersOnline, max: data.playersMax }),
@@ -235,6 +244,20 @@ export function ServerLayout() {
   const inShellRail = Boolean(shell?.sidebarSlot);
 
   // Only the console fills the window; the other tabs grow with their content so the page keeps its bottom spacing.
+  function renderPhaseStatus() {
+    if (error != null) {
+      return <span role="status" className="text-xs font-medium text-destructive">{t("status_stale")}</span>;
+    }
+    if (startupBlocked) {
+      return (
+        <Badge variant="outline" className="border-amber-500/30 text-amber-600 dark:text-amber-400">
+          {t(startup?.stage === "failed" ? "startup_problem" : "startup_waiting_resources")}
+        </Badge>
+      );
+    }
+    return <PhaseBadge phase={shownPhase(serverData)} failure={failure} autoRestarts={serverData.autoRestarts} />;
+  }
+
   return (
     <div className={cn("flex flex-col gap-4", onConsole && "min-h-0 flex-1")}>
       {shell?.sidebarSlot &&
@@ -298,15 +321,7 @@ export function ServerLayout() {
                 {t("protected_badge")}
               </Badge>
             )}
-            {error != null ? (
-              <span role="status" className="text-xs font-medium text-destructive">{t("status_stale")}</span>
-            ) : startupBlocked ? (
-              <Badge variant="outline" className="border-amber-500/30 text-amber-600 dark:text-amber-400">
-                {t(startup?.stage === "failed" ? "startup_problem" : "startup_waiting_resources")}
-              </Badge>
-            ) : (
-              <PhaseBadge phase={shownPhase(data)} failure={failure} autoRestarts={data.autoRestarts} />
-            )}
+            {renderPhaseStatus()}
             {error == null && canOperate && (
               <PowerButton
                 name={name}

@@ -99,40 +99,44 @@ export function AccountSessionsCard({ version, staff, onSignOut, signingOut }: P
           {staff && <p className="text-xs">{t("sessions_staff_idle")}</p>}
         </div>
         {message && <MessageLine kind={message.kind} message={message.text} />}
-        {sessions.loading && !sessions.data ? (
-          <Loading label={t("loading_sessions")} />
-        ) : sessions.error && !sessions.data ? (
-          <ErrorState error={sessions.error} onRetry={sessions.reload} />
-        ) : list.length === 0 ? (
-          <p className="py-2 text-xs italic text-muted-foreground">{t("sessions_empty")}</p>
-        ) : (
-          <ul className="divide-y rounded-md border bg-background/50">
-            {list.map((s) => {
-              const device = deviceLabel(s.user_agent, t);
-              const Icon = guessDevice(s.user_agent).mobile ? Smartphone : Monitor;
-              const seen = new Date(s.last_seen_at).getTime();
-              const activeNow = s.current || now - seen < ACTIVE_NOW_MS;
-              return (
-                <li key={s.token_hash} className="flex items-center justify-between gap-3 p-3">
-                  <div className="flex min-w-0 items-start gap-3">
-                    <Icon className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-                    <div className="min-w-0 space-y-1">
-                      <p className="flex flex-wrap items-center gap-2 font-medium text-foreground">
-                        <span className="truncate" title={s.user_agent || undefined}>
-                          {device}
-                        </span>
-                        {s.current && <Badge>{t("session_this_device")}</Badge>}
-                      </p>
-                      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                        <span
-                          className={activeNow ? "text-emerald-500" : undefined}
-                          title={formatAbsolute(s.last_seen_at, locale)}
-                        >
-                          {activeNow
-                            ? t("session_active_now")
-                            : t("session_active", { when: formatRelative(s.last_seen_at, now, locale) })}
-                        </span>
-                        {s.client_ip && <span className="font-mono">{s.client_ip}</span>}
+        {(() => {
+          if (sessions.loading && !sessions.data) {
+            return <Loading label={t("loading_sessions")} />;
+          }
+          if (sessions.error && !sessions.data) {
+            return <ErrorState error={sessions.error} onRetry={sessions.reload} />;
+          }
+          if (list.length === 0) {
+            return <p className="py-2 text-xs italic text-muted-foreground">{t("sessions_empty")}</p>;
+          }
+          return (
+            <ul className="divide-y rounded-md border bg-background/50">
+              {list.map((s) => {
+                const device = deviceLabel(s.user_agent, t);
+                const Icon = guessDevice(s.user_agent).mobile ? Smartphone : Monitor;
+                const seen = new Date(s.last_seen_at).getTime();
+                const activeNow = s.current || now - seen < ACTIVE_NOW_MS;
+                return (
+                  <li key={s.token_hash} className="flex items-center justify-between gap-3 p-3">
+                    <div className="flex min-w-0 items-start gap-3">
+                      <Icon className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+                      <div className="min-w-0 space-y-1">
+                        <p className="flex flex-wrap items-center gap-2 font-medium text-foreground">
+                          <span className="truncate" title={s.user_agent || undefined}>
+                            {device}
+                          </span>
+                          {s.current && <Badge>{t("session_this_device")}</Badge>}
+                        </p>
+                        <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                          <span
+                            className={activeNow ? "text-emerald-500" : undefined}
+                            title={formatAbsolute(s.last_seen_at, locale)}
+                          >
+                            {activeNow
+                              ? t("session_active_now")
+                              : t("session_active", { when: formatRelative(s.last_seen_at, now, locale) })}
+                          </span>
+                          {s.client_ip && <span className="font-mono">{s.client_ip}</span>}
                         <span title={formatAbsolute(s.created_at, locale)}>
                           {t("session_signed_in", { when: formatRelative(s.created_at, now, locale) })}
                         </span>
@@ -160,7 +164,8 @@ export function AccountSessionsCard({ version, staff, onSignOut, signingOut }: P
               );
             })}
           </ul>
-        )}
+          );
+        })()}
         <div className="flex flex-wrap gap-2">
           <Button
             variant="outline"

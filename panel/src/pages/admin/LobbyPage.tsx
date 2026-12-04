@@ -423,7 +423,7 @@ function CreateSystemServers({ onCreated }: { onCreated: () => void }) {
   const done = host.task?.state === "succeeded" ? host.task.id : null;
   useEffect(() => {
     if (done) onCreated();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Reload once per succeeded task id; onCreated identity may change.
   }, [done]);
   return (
     <div className="space-y-3 pl-8">

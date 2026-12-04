@@ -105,13 +105,20 @@ export function BrandingCard() {
       </CardHeader>
       <CardContent className="space-y-6">
         <p className="text-sm leading-relaxed text-muted-foreground">{t("branding_description")}</p>
-        {query.loading && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />{t("branding_loading")}</p>}
+        {query.loading && (
+          <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            {t("branding_loading")}
+          </p>
+        )}
         {query.error != null && <MessageLine kind="error" message={humanizeError(query.error)} />}
         <div className="space-y-2 md:max-w-sm">
           <Label htmlFor="branding-name">{t("branding_name_label")}</Label>
           <Input id="branding-name" value={name} disabled={disabled} placeholder="Felis" autoComplete="off" aria-invalid={!nameOk} aria-describedby="branding-name-hint"
             onChange={(e) => { setName(e.target.value); setMessage(null); }} />
-          <p id="branding-name-hint" className={nameOk ? "text-xs leading-relaxed text-muted-foreground" : "text-xs leading-relaxed text-destructive"}>{t(nameOk ? "branding_name_hint" : "branding_name_invalid")}</p>
+          <p id="branding-name-hint" className={nameOk ? "text-xs leading-relaxed text-muted-foreground" : "text-xs leading-relaxed text-destructive"}>
+            {t(nameOk ? "branding_name_hint" : "branding_name_invalid")}
+          </p>
         </div>
         <div className="space-y-2">
           <Label htmlFor="branding-notice">{t("branding_notice_label")}</Label>
@@ -119,7 +126,11 @@ export function BrandingCard() {
             onChange={(e) => { setNotice(e.target.value); setMessage(null); }} />
           <p id="branding-notice-hint" className="text-xs leading-relaxed text-muted-foreground">{t("branding_notice_hint")}</p>
           <p id="branding-notice-count" className={noticeOk ? "text-xs text-muted-foreground" : "text-xs text-destructive"}>
-            {noticeControl ? t("branding_notice_control") : noticeLeft >= 0 ? t("branding_notice_remaining", { n: noticeLeft }) : t("branding_notice_over", { n: -noticeLeft })}
+            {(() => {
+              if (noticeControl) return t("branding_notice_control");
+              if (noticeLeft >= 0) return t("branding_notice_remaining", { n: noticeLeft });
+              return t("branding_notice_over", { n: Math.abs(noticeLeft) });
+            })()}
           </p>
         </div>
         <div className="flex items-start justify-between gap-4 border-t border-border pt-5">
@@ -131,9 +142,16 @@ export function BrandingCard() {
         </div>
         <div className="grid gap-6 border-t border-border pt-5 md:grid-cols-2">
           {(["logo", "background"] as const).map((kind) => (
-            <BrandingImage key={kind} kind={kind} present={saved?.[kind === "logo" ? "has_logo" : "has_background"] ?? false} preview={live[kind]} busy={busy === kind} disabled={disabled}
+            <BrandingImage
+              key={kind}
+              kind={kind}
+              present={saved?.[kind === "logo" ? "has_logo" : "has_background"] ?? false}
+              preview={live[kind]}
+              busy={busy === kind}
+              disabled={disabled}
               onPick={(file) => upload(kind, file)}
-              onRemove={() => void changeImage(kind, () => api.removeBrandingImage(kind), "branding_image_removed")} />
+              onRemove={() => void changeImage(kind, () => api.removeBrandingImage(kind), "branding_image_removed")}
+            />
           ))}
         </div>
         <p className="text-xs leading-relaxed text-muted-foreground">{t("branding_images_note")}</p>
@@ -143,7 +161,10 @@ export function BrandingCard() {
         <p className="text-xs text-muted-foreground">{t(dirty ? "platform_unsaved" : "branding_live")}</p>
         <div className="flex flex-wrap gap-2">
           {dirty && <Button variant="outline" disabled={busy !== null} onClick={() => { if (saved) load(saved); setMessage(null); }}>{t("platform_discard")}</Button>}
-          <Button disabled={disabled || !dirty || !valid} onClick={() => void save()}>{busy === "save" ? <Loader2 className="animate-spin" /> : <Save />}{t("branding_save")}</Button>
+          <Button disabled={disabled || !dirty || !valid} onClick={() => void save()}>
+            {busy === "save" ? <Loader2 className="animate-spin" /> : <Save />}
+            {t("branding_save")}
+          </Button>
         </div>
       </CardFooter>
       {reauth.dialog}

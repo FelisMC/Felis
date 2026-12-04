@@ -83,24 +83,26 @@ export function DBBackupCard({ onBackup, backupBusy = false, offsite }: { onBack
   // alone: it can still be restored from.
   const lastIsDaily = last?.label === "daily";
 
-  const state: "loading" | "error" | "never" | "stale" | "ok" = !data
-    ? error
-      ? "error"
-      : "loading"
-    : !last
-      ? "never"
-      : data.stale
-        ? "stale"
-        : "ok";
+  function resolveHealthState(): "loading" | "error" | "never" | "stale" | "ok" {
+    if (!data) return error ? "error" : "loading";
+    if (!last) return "never";
+    return data.stale ? "stale" : "ok";
+  }
+  const state = resolveHealthState();
   const dailyAlarm = state === "stale" && !lastIsDaily;
-  const staleTitle =
-    state === "never"
-      ? t("dbbackup_never_title")
-      : !dailyAlarm
-        ? t("dbbackup_stale_title", { hours: maxAgeHours })
-        : last?.daily_at
-          ? t("dbbackup_daily_stale_title", { hours: maxAgeHours, when: formatRelative(last.daily_at, Date.now(), locale) })
-          : t("dbbackup_daily_never_title");
+
+  function resolveStaleTitle(): string {
+    if (state === "never") return t("dbbackup_never_title");
+    if (!dailyAlarm) return t("dbbackup_stale_title", { hours: maxAgeHours });
+    if (last?.daily_at) {
+      return t("dbbackup_daily_stale_title", {
+        hours: maxAgeHours,
+        when: formatRelative(last.daily_at, Date.now(), locale),
+      });
+    }
+    return t("dbbackup_daily_never_title");
+  }
+  const staleTitle = resolveStaleTitle();
 
   const badge = (() => {
     switch (state) {
@@ -138,20 +140,15 @@ export function DBBackupCard({ onBackup, backupBusy = false, offsite }: { onBack
     }
   })();
 
+  let statusIconTone = "text-primary";
+  if (state === "stale" || state === "never") statusIconTone = "text-destructive";
+  else if (serversError) statusIconTone = "text-amber-600 dark:text-amber-400";
+
   return (
     <Card className="w-full">
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
-          <div
-            className={cn(
-              "hidden sm:block",
-              state === "stale" || state === "never"
-                ? "text-destructive"
-                : serversError
-                  ? "text-amber-600 dark:text-amber-400"
-                  : "text-primary",
-            )}
-          >
+          <div className={cn("hidden sm:block", statusIconTone)}>
             <Database className="h-4 w-4" />
           </div>
           <div className="min-w-0">

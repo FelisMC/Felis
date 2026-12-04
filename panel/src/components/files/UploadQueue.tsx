@@ -5,6 +5,11 @@ import { formatBytes } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { UploadItem } from "./useUploads";
 
+const UPLOAD_STATUS_CLASS: Partial<Record<UploadItem["state"], string>> = {
+  failed: "text-destructive",
+  exists: "text-amber-600 dark:text-amber-400",
+};
+
 interface Props {
   items: readonly UploadItem[];
   /** The folder on screen: an upload headed elsewhere names its folder. */
@@ -82,11 +87,12 @@ function UploadRow({
   // The body is all sent and the Job is landing it. A file sent in one request lands in seconds; one sent in parts is fetched by its Job afresh, which reports how far it has got.
   const landing = state === "uploading" && item.sent >= file.size;
   const written = landing && item.landing !== null && item.landing.total > 0 ? item.landing : null;
-  const percent = written
-    ? Math.min(100, Math.floor((written.done * 100) / written.total))
-    : file.size > 0
-      ? Math.min(100, Math.floor((item.sent * 100) / file.size))
-      : 100;
+  let percent = 100;
+  if (written) {
+    percent = Math.min(100, Math.floor((written.done * 100) / written.total));
+  } else if (file.size > 0) {
+    percent = Math.min(100, Math.floor((item.sent * 100) / file.size));
+  }
 
   const icon = {
     queued: <Clock className="h-4 w-4 text-muted-foreground" />,
@@ -124,11 +130,7 @@ function UploadRow({
           <p
             className={cn(
               "mt-0.5 text-xs tabular-nums",
-              state === "failed"
-                ? "text-destructive"
-                : state === "exists"
-                  ? "text-amber-600 dark:text-amber-400"
-                  : "text-muted-foreground",
+              UPLOAD_STATUS_CLASS[state] ?? "text-muted-foreground",
             )}
           >
             {status}

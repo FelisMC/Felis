@@ -73,14 +73,25 @@ export function RecoveryNotice({
     const disk = stop.reason === "DiskFull";
     const crashed = !disk && stop.reason !== "HostRestarted";
     const at = disk ? stop.at : crash?.at ?? stop.at;
-    const title = t(disk ? "autostop_disk_title" : crashed ? (stop.reason === "CrashLimit" ? "autostop_crash_limit_title" : "autostop_crashed_title") : "autostop_host_title");
-    const body = disk ? t("autostop_disk_body", { when: when(stop.at) }) : crashed
-      ? t(stop.reason === "CrashLimit" ? "autostop_crash_limit_body" : "autostop_crashed_body", {
-          cause: crash ? crashCause(t, crash.reason, crash.exitCode) : t("crash_cause_unknown"),
-          when: when(crash?.at ?? stop.at),
-          max: data.maxCrashRestarts,
-        })
-      : t("autostop_host_body", { when: when(stop.at) });
+    let titleKey = "autostop_host_title";
+    let nextKey = "autostop_host_next";
+    let body = t("autostop_host_body", { when: when(stop.at) });
+    if (disk) {
+      titleKey = "autostop_disk_title";
+      nextKey = data.diskFull ? "disk_full_blocked" : "autostop_disk_next";
+      body = t("autostop_disk_body", { when: when(stop.at) });
+    } else if (crashed) {
+      const limitReached = stop.reason === "CrashLimit";
+      titleKey = limitReached ? "autostop_crash_limit_title" : "autostop_crashed_title";
+      nextKey = "autostop_crash_next";
+      const cause = crash ? crashCause(t, crash.reason, crash.exitCode) : t("crash_cause_unknown");
+      body = t(limitReached ? "autostop_crash_limit_body" : "autostop_crashed_body", {
+        cause,
+        when: when(crash?.at ?? stop.at),
+        max: data.maxCrashRestarts,
+      });
+    }
+    const title = t(titleKey);
     return (
       <div role="status" aria-labelledby={titleId}
         className="flex shrink-0 items-start gap-2.5 rounded-lg border border-destructive/35 bg-destructive/10 px-3.5 py-2.5 text-xs">
@@ -89,7 +100,7 @@ export function RecoveryNotice({
           <div className="space-y-0.5">
             <p id={titleId} className="font-medium text-foreground">{title}</p>
             <p className="text-muted-foreground" title={formatAbsolute(at, i18n.language)}>{body}</p>
-            <p className="text-[11px] text-muted-foreground">{t(disk ? (data.diskFull ? "disk_full_blocked" : "autostop_disk_next") : crashed ? "autostop_crash_next" : "autostop_host_next")}</p>
+            <p className="text-[11px] text-muted-foreground">{t(nextKey)}</p>
           </div>
           <DiagnosisAction serverName={serverName} actionKind={diagnosis?.actionKind} canManage={canManage} />
           <TechnicalDetails

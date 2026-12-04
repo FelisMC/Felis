@@ -17,7 +17,7 @@ import { AccountSessionsCard } from "@/pages/AccountSessions";
 import { AccountAPITokensCard } from "@/pages/AccountAPITokens";
 import { isReauthCancelled, isReauthRequired, useReauth } from "@/components/ReauthDialog";
 import { useTier } from "@/lib/tier";
-import { base64urlToBytes, bytesToBase64url } from "@/lib/utils";
+import { base64urlToBytes, bytesToBase64url, cn } from "@/lib/utils";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { LinkedState, LinkForm, MinecraftGuide, StaffLinkForm, StepBadge } from "./account/MinecraftLinkCards";
 import { MigrationCard } from "./account/MigrationCard";
@@ -317,36 +317,53 @@ export function Account() {
           </CardTitle>
         </CardHeader>
         <CardContent className="text-sm">
-          {linked ? (
-            <LinkedState
-              uuid={verifiedUUID}
-              links={links}
-              staff={identity?.is_admin === true}
-              keepLastLink={keepLastLink}
-              onRequestUnlink={(mcUUID) => {
-                setUnlinkError(null);
-                setPendingUnlink(mcUUID);
-              }}
-            />
-          ) : status.loading && !status.data ? (
-            <Loading label={t("checking_link")} />
-          ) : status.error ? (
-            <ErrorState error={status.error} onRetry={status.reload} />
-          ) : identity?.is_admin ? (
-            <StaffLinkForm
-              onLinked={(uuid) => {
-                setVerifiedUUID(uuid);
-                myLinks.reload();
-                status.reload();
-                void refresh();
-              }}
-            />
-          ) : (
-            codeForm
-          )}
+          {(() => {
+            if (linked) {
+              return (
+                <LinkedState
+                  uuid={verifiedUUID}
+                  links={links}
+                  staff={identity?.is_admin === true}
+                  keepLastLink={keepLastLink}
+                  onRequestUnlink={(mcUUID) => {
+                    setUnlinkError(null);
+                    setPendingUnlink(mcUUID);
+                  }}
+                />
+              );
+            }
+            if (status.loading && !status.data) {
+              return <Loading label={t("checking_link")} />;
+            }
+            if (status.error) {
+              return <ErrorState error={status.error} onRetry={status.reload} />;
+            }
+            if (identity?.is_admin) {
+              return (
+                <StaffLinkForm
+                  onLinked={(uuid) => {
+                    setVerifiedUUID(uuid);
+                    myLinks.reload();
+                    status.reload();
+                    void refresh();
+                  }}
+                />
+              );
+            }
+            return codeForm;
+          })()}
           {identity?.is_admin && !linked && (
             <details className="group mt-4 space-y-3">
-              <summary className="flex cursor-pointer list-none items-center gap-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden"><ChevronRight className="h-4 w-4 shrink-0 transition-transform group-open:rotate-90" />{t("staff_code_alternative")}</summary>
+              <summary
+                className={cn(
+                  "flex cursor-pointer list-none items-center gap-2 text-sm font-medium text-muted-foreground",
+                  "transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  "[&::-webkit-details-marker]:hidden",
+                )}
+              >
+                <ChevronRight className="h-4 w-4 shrink-0 transition-transform group-open:rotate-90" />
+                {t("staff_code_alternative")}
+              </summary>
               {codeForm}
             </details>
           )}
@@ -534,52 +551,57 @@ export function Account() {
         </CardHeader>
         <CardContent className="text-sm space-y-4">
           <p className="text-muted-foreground">{t("passkeys_desc")}</p>
-          {passkeys.loading && !passkeys.data ? (
-            <Loading label={t("loading_passkeys")} />
-          ) : passkeys.error ? (
-            <ErrorState error={passkeys.error} onRetry={passkeys.reload} />
-          ) : credentials.length === 0 ? (
-            <p className="text-xs text-muted-foreground py-2 italic">{t("no_passkeys")}</p>
-          ) : (
-            <>
-              <ul className="border rounded-md divide-y bg-background/50">
-                {credentials.map((cred) => (
-                  <li key={cred.id} className="flex items-center justify-between gap-3 p-3">
-                    <div className="min-w-0 space-y-1">
-                      <p className="font-medium text-foreground flex items-center gap-1.5">
-                        <KeyRound className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                        <span className="truncate">{cred.name}</span>
-                      </p>
-                      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                        <span>
-                          {t("created_at")}
-                          {formatAbsolute(cred.created_at, i18n.language)}
-                        </span>
-                        <span>
-                          {t("last_used")}
-                          {cred.last_used_at ? formatAbsolute(cred.last_used_at, i18n.language) : t("never")}
-                        </span>
+          {(() => {
+            if (passkeys.loading && !passkeys.data) {
+              return <Loading label={t("loading_passkeys")} />;
+            }
+            if (passkeys.error) {
+              return <ErrorState error={passkeys.error} onRetry={passkeys.reload} />;
+            }
+            if (credentials.length === 0) {
+              return <p className="text-xs text-muted-foreground py-2 italic">{t("no_passkeys")}</p>;
+            }
+            return (
+              <>
+                <ul className="border rounded-md divide-y bg-background/50">
+                  {credentials.map((cred) => (
+                    <li key={cred.id} className="flex items-center justify-between gap-3 p-3">
+                      <div className="min-w-0 space-y-1">
+                        <p className="font-medium text-foreground flex items-center gap-1.5">
+                          <KeyRound className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                          <span className="truncate">{cred.name}</span>
+                        </p>
+                        <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                          <span>
+                            {t("created_at")}
+                            {formatAbsolute(cred.created_at, i18n.language)}
+                          </span>
+                          <span>
+                            {t("last_used")}
+                            {cred.last_used_at ? formatAbsolute(cred.last_used_at, i18n.language) : t("never")}
+                          </span>
+                        </div>
                       </div>
-                    </div>
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      onClick={() => askDeletePasskey(cred)}
-                      disabled={keepLastPasskey}
-                      aria-label={t("passkey_delete_aria", { name: cred.name })}
-                      title={keepLastPasskey ? t("passkey_last_hint") : t("passkey_delete_aria", { name: cred.name })}
-                      className="shrink-0 text-muted-foreground hover:text-destructive"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-              {keepLastPasskey && (
-                <p className="text-xs text-muted-foreground">{t("passkey_last_hint")}</p>
-              )}
-            </>
-          )}
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        onClick={() => askDeletePasskey(cred)}
+                        disabled={keepLastPasskey}
+                        aria-label={t("passkey_delete_aria", { name: cred.name })}
+                        title={keepLastPasskey ? t("passkey_last_hint") : t("passkey_delete_aria", { name: cred.name })}
+                        className="shrink-0 text-muted-foreground hover:text-destructive"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+                {keepLastPasskey && (
+                  <p className="text-xs text-muted-foreground">{t("passkey_last_hint")}</p>
+                )}
+              </>
+            );
+          })()}
           <Dialog
             open={pendingDelete !== null}
             onOpenChange={(open) => {

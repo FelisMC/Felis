@@ -37,11 +37,56 @@ export function ServerConsole() {
   const startupBlocked = startup?.stage === "failed" || startup?.reason === "Unschedulable";
   const hasTelemetry = !error && (data.phase === "Running" || data.cpuMilli != null || data.memoryBytes != null || data.disk != null);
   const showTelemetry = canOperate && hasTelemetry;
-  const canCancelRetire = data.retiring
-    ? data.retiring.delete
+  let canCancelRetire = false;
+  if (data.retiring) {
+    canCancelRetire = data.retiring.delete
       ? canDeleteServer(isOwner, isAdmin, data.protected)
-      : !data.protected && (isOwner || isAdmin || actualOwned)
-    : false;
+      : !data.protected && (isOwner || isAdmin || actualOwned);
+  }
+
+  function renderConsolePane() {
+    if (savedLogs) {
+      return <div className="flex min-h-0 flex-1 flex-col"><ConsoleHistory key={name} name={name} /></div>;
+    }
+    if (!streamable) {
+      return (
+        <div className="flex flex-1 items-center justify-center px-6 text-center">
+          {!error && startup ? (
+            <p className="text-sm text-zinc-500">{t("console_waiting_logs")}</p>
+          ) : (
+            <NotStreaming
+              phase={error ? "Unknown" : shownPhase(data)}
+              waitingForContainer={!error && data.startup?.logsAvailable === false}
+            />
+          )}
+        </div>
+      );
+    }
+    if (!cfg) {
+      return <div className="bg-[#09090b] p-6"><Loading /></div>;
+    }
+    return (
+      <div className="flex min-h-0 flex-1 flex-col bg-[#09090b]">
+        {failure && (
+          <FailedStartNotice
+            name={name}
+            data={data}
+            failure={failure}
+            autoRestarts={data.autoRestarts ?? 0}
+            canManage={canManage}
+            isOwner={isOwner}
+          />
+        )}
+        <LogConsole
+          key={name}
+          starting={!error && data.phase === "Starting"}
+          url={consoleStreamURL(cfg.apiBase, name)}
+          className="rounded-none border-0 bg-transparent"
+          onWriter={onWriter}
+        />
+      </div>
+    );
+  }
 
   if (isReadonlyRole(accessRole) || (!!data.protected && !canOperate)) {
     return (
@@ -89,39 +134,7 @@ export function ServerConsole() {
               onRetry={reload}
             />
           )}
-          {savedLogs ? (
-            <div className="flex min-h-0 flex-1 flex-col"><ConsoleHistory key={name} name={name} /></div>
-          ) : !streamable ? (
-            <div className="flex flex-1 items-center justify-center px-6 text-center">
-              {!error && startup ? (
-                <p className="text-sm text-zinc-500">{t("console_waiting_logs")}</p>
-              ) : (
-                <NotStreaming phase={error ? "Unknown" : shownPhase(data)} waitingForContainer={!error && data.startup?.logsAvailable === false} />
-              )}
-            </div>
-          ) : cfg ? (
-            <div className="flex min-h-0 flex-1 flex-col bg-[#09090b]">
-              {failure && (
-                <FailedStartNotice
-                  name={name}
-                  data={data}
-                  failure={failure}
-                  autoRestarts={data.autoRestarts ?? 0}
-                  canManage={canManage}
-                  isOwner={isOwner}
-                />
-              )}
-              <LogConsole
-                key={name}
-                starting={!error && data.phase === "Starting"}
-                url={consoleStreamURL(cfg.apiBase, name)}
-                className="rounded-none border-0 bg-transparent"
-                onWriter={onWriter}
-              />
-            </div>
-          ) : (
-            <div className="bg-[#09090b] p-6"><Loading /></div>
-          )}
+          {renderConsolePane()}
           {commandable && (
             <div className="shrink-0 border-t border-zinc-800/90 bg-[#121215] p-2.5">
               <CommandInput key={name} name={name} echo={echo} />

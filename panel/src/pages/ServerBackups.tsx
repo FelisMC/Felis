@@ -19,6 +19,55 @@ import { BackupRow, ChainNote, JobStateBadge, type ExportTarget } from "./backup
 
 const BACKUP_PAGE_SIZE = 20;
 
+function worldExportTitle(
+  t: (key: string) => string,
+  exporting: { kind: string } | null,
+  phase: string,
+  worldBusy: boolean,
+): string | undefined {
+  if (exporting?.kind === "backup") return t("export_another");
+  if (exporting) return undefined;
+  if (phase !== "Stopped") return t("export_requires_stopped");
+  return t(worldBusy ? "export_world_busy" : "export_world_hint");
+}
+
+function liveBackupTitle(
+  t: (key: string) => string,
+  backupReady: boolean,
+  worldBusy: boolean,
+  phase: string,
+): string | undefined {
+  if (!backupReady) return t("backup_requires_settled");
+  if (worldBusy) return t("backup_world_busy");
+  if (phase === "Running") return t("backup_live_hint");
+  if (phase === "Hibernated") return t("backup_hibernated_hint");
+  return undefined;
+}
+
+function backupJobIcon(kind: string) {
+  if (kind === "restore") return <RotateCcw className="h-3.5 w-3.5 shrink-0 text-muted-foreground/60" />;
+  if (kind === "export_world" || kind === "export_backup" || kind === "export_files") {
+    return <Download className="h-3.5 w-3.5 shrink-0 text-muted-foreground/60" />;
+  }
+  return <Archive className="h-3.5 w-3.5 shrink-0 text-muted-foreground/60" />;
+}
+
+const JOB_KIND_KEY: Record<string, string> = {
+  restore: "job_restore",
+  export_world: "job_export_world",
+  export_backup: "job_export_backup",
+  export_files: "job_export_files",
+};
+
+function backupJobLabel(t: (key: string) => string, j: { kind: string; then_restore?: string | boolean; scheduled?: boolean }): string {
+  if (j.kind === "backup") {
+    if (j.then_restore) return t("job_pre_restore");
+    return t(j.scheduled ? "job_scheduled" : "job_backup");
+  }
+  const key = JOB_KIND_KEY[j.kind];
+  return key ? t(key) : j.kind;
+}
+
 export function ServerBackups() {
   const { name = "" } = useParams();
   const { t, i18n } = useTranslation("backups");
@@ -194,17 +243,7 @@ export function ServerBackups() {
               variant="outline"
               onClick={() => runExport({ kind: "world" })}
               disabled={exporting !== null || phase !== "Stopped" || worldBusy}
-              title={
-                exporting?.kind === "backup"
-                  ? t("export_another")
-                  : exporting
-                    ? undefined
-                    : phase !== "Stopped"
-                      ? t("export_requires_stopped")
-                      : worldBusy
-                        ? t("export_world_busy")
-                        : t("export_world_hint")
-              }
+              title={worldExportTitle(t, exporting, phase, worldBusy)}
             >
               {exporting?.kind === "world" ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -220,17 +259,7 @@ export function ServerBackups() {
               variant="outline"
               onClick={handleBackupNow}
               disabled={backingUp || !backupReady || worldBusy}
-              title={
-                !backupReady
-                  ? t("backup_requires_settled")
-                  : worldBusy
-                    ? t("backup_world_busy")
-                    : phase === "Running"
-                      ? t("backup_live_hint")
-                      : phase === "Hibernated"
-                        ? t("backup_hibernated_hint")
-                        : undefined
-              }
+              title={liveBackupTitle(t, backupReady, worldBusy, phase)}
             >
               {backingUp ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -245,162 +274,139 @@ export function ServerBackups() {
     />
   );
 
+  function renderBackupsTable() {
+    if (backupsQ.loading && !backupsQ.data) return <Loading />;
+    if (backupsQ.error) return <ErrorState error={backupsQ.error} onRetry={backupsQ.reload} />;
+    if (all.length === 0) return <EmptyState title={t("empty_title")} hint={t("empty_hint")} />;
+    return (
+      <>
+        <Card className="overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="block w-full border-collapse text-xs md:table">
+              <thead className="hidden md:table-header-group">
+                <tr className="border-b border-border/60 bg-muted text-left text-[11px] text-muted-foreground">
+                  <th className="px-3.5 py-2 font-normal">{t("col_created")}</th>
+                  <th className="px-3.5 py-2 font-normal">{t("col_size")}</th>
+                  <th className="px-3.5 py-2 font-normal">{t("col_expires")}</th>
+                  {isAdmin && <th className="px-3.5 py-2 font-normal">{t("col_owner")}</th>}
+                  {canManage && <th className="px-3.5 py-2 text-right font-normal">{t("col_actions")}</th>}
+                </tr>
+              </thead>
+              <tbody className="block divide-y divide-border/50 md:table-row-group">
+                {all.map((b) => (
+                  <BackupRow
+                    key={b.id}
+                    b={b}
+                    isLatest={b.id === latestID}
+                    now={now}
+                    locale={locale}
+                    showOwner={isAdmin}
+                    canManage={canManage}
+                    serverName={name}
+                    jobs={jobsQ.data ?? []}
+                    only={total === 1}
+                    exporting={exporting}
+                    onReloadStatus={() => {
+                      statusQ.reload();
+                      jobsQ.reload();
+                    }}
+                    onDeleted={handleDeleted}
+                    onExport={runExport}
+                  />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+
+        {total > BACKUP_PAGE_SIZE && (
+          <Pagination page={page} pageSize={BACKUP_PAGE_SIZE} total={total} onChange={setPage} />
+        )}
+
+        <Card className="border-dashed bg-transparent">
+          <CardContent className="text-xs text-muted-foreground">
+            {t("history_note")}
+          </CardContent>
+        </Card>
+      </>
+    );
+  }
+
+  function renderJobList() {
+    if (jobsQ.error) return <ErrorState error={jobsQ.error} onRetry={jobsQ.reload} />;
+    const jobs = jobsQ.data ?? [];
+    return (
+      <Card className="overflow-hidden">
+        <CardHeader className="flex-row items-center gap-2">
+          <Clock className="h-3.5 w-3.5 text-muted-foreground" />
+          <CardTitle>{t("jobs_title")}</CardTitle>
+        </CardHeader>
+        <CardContent className="py-2.5">
+          {jobs.length === 0 ? (
+            <p className="py-1 text-xs text-muted-foreground">{t("jobs_empty")}</p>
+          ) : (
+            <ul className="divide-y divide-border/50">
+              {jobs.map((j) => {
+                const at = j.started_at || j.finished_at;
+                return (
+                  <li key={j.name} className="flex items-start justify-between gap-3 py-2.5">
+                    <div className="flex min-w-0 items-center gap-2">
+                      {backupJobIcon(j.kind)}
+                      <span className="text-sm">{backupJobLabel(t, j)}</span>
+                      {at && (
+                        <span className="text-xs text-muted-foreground" title={formatAbsolute(at, locale)}>
+                          {formatRelative(at, now, locale)}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex min-w-0 flex-col items-end gap-0.5">
+                      <JobStateBadge state={j.state} />
+                      {j.state === "failed" && j.message && (
+                        <span className="max-w-[22rem] truncate text-xs text-destructive" title={j.message}>
+                          {j.message}
+                        </span>
+                      )}
+                      {j.then_restore && <ChainNote job={j} />}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
+    );
+  }
+
+  function renderBackupsContent() {
+    if (pending) return <Loading />;
+    if (mineQ.error) return <ErrorState error={mineQ.error} onRetry={mineQ.reload} />;
+    if (!canOperate) return <NotYours title={t("not_yours_title")} body={t("not_yours_body")} />;
+    return (
+      <div className="space-y-4">
+        {exporting && (
+          <div
+            role="status"
+            className="flex items-center gap-2 rounded-md border border-sky-500/20 bg-sky-500/10 p-3 text-sm text-sky-600 dark:text-sky-400"
+          >
+            <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+            <p>{t(exporting.kind === "world" ? "export_progress_world" : "export_progress_backup")}</p>
+          </div>
+        )}
+        {backupMsg && <MessageLine kind={backupMsg.kind} message={backupMsg.text} />}
+        <p className="text-xs text-muted-foreground">{t("subtitle")}</p>
+        {renderBackupsTable()}
+        {/* Job history: failed jobs stay visible with their message. */}
+        {renderJobList()}
+      </div>
+    );
+  }
+
   return (
     <>
       {header}
       {!!statusQ.error && <RefreshError error={statusQ.error} className="mb-4" />}
-      {pending ? (
-        <Loading />
-      ) : mineQ.error ? (
-        <ErrorState error={mineQ.error} onRetry={mineQ.reload} />
-      ) : !canOperate ? (
-        <NotYours title={t("not_yours_title")} body={t("not_yours_body")} />
-      ) : (
-        <div className="space-y-4">
-          {exporting && (
-            <div
-              role="status"
-              className="flex items-center gap-2 rounded-md border border-sky-500/20 bg-sky-500/10 p-3 text-sm text-sky-600 dark:text-sky-400"
-            >
-              <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
-              <p>{t(exporting.kind === "world" ? "export_progress_world" : "export_progress_backup")}</p>
-            </div>
-          )}
-          {backupMsg && <MessageLine kind={backupMsg.kind} message={backupMsg.text} />}
-          <p className="text-xs text-muted-foreground">{t("subtitle")}</p>
-          {backupsQ.loading && !backupsQ.data ? (
-            <Loading />
-          ) : backupsQ.error ? (
-            <ErrorState error={backupsQ.error} onRetry={backupsQ.reload} />
-          ) : all.length === 0 ? (
-            <EmptyState title={t("empty_title")} hint={t("empty_hint")} />
-          ) : (
-            <>
-              <Card className="overflow-hidden">
-                <div className="overflow-x-auto">
-                  <table className="block w-full border-collapse text-xs md:table">
-                    <thead className="hidden md:table-header-group">
-                      <tr className="border-b border-border/60 bg-muted text-left text-[11px] text-muted-foreground">
-                        <th className="px-3.5 py-2 font-normal">{t("col_created")}</th>
-                        <th className="px-3.5 py-2 font-normal">{t("col_size")}</th>
-                        <th className="px-3.5 py-2 font-normal">{t("col_expires")}</th>
-                        {isAdmin && <th className="px-3.5 py-2 font-normal">{t("col_owner")}</th>}
-                        {canManage && <th className="px-3.5 py-2 text-right font-normal">{t("col_actions")}</th>}
-                      </tr>
-                    </thead>
-                    <tbody className="block divide-y divide-border/50 md:table-row-group">
-                      {all.map((b) => (
-                        <BackupRow
-                          key={b.id}
-                          b={b}
-                          isLatest={b.id === latestID}
-                          now={now}
-                          locale={locale}
-                          showOwner={isAdmin}
-                          canManage={canManage}
-                          serverName={name}
-                          jobs={jobsQ.data ?? []}
-                          only={total === 1}
-                          exporting={exporting}
-                          onReloadStatus={() => {
-                            statusQ.reload();
-                            jobsQ.reload();
-                          }}
-                          onDeleted={handleDeleted}
-                          onExport={runExport}
-                        />
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </Card>
-
-              {total > BACKUP_PAGE_SIZE && (
-                <Pagination page={page} pageSize={BACKUP_PAGE_SIZE} total={total} onChange={setPage} />
-              )}
-
-              <Card className="border-dashed bg-transparent">
-                <CardContent className="text-xs text-muted-foreground">
-                  {t("history_note")}
-                </CardContent>
-              </Card>
-            </>
-          )}
-
-          {/* Job history: failed jobs stay visible with their message. */}
-          {jobsQ.error ? (
-            <ErrorState error={jobsQ.error} onRetry={jobsQ.reload} />
-          ) : (
-            <Card className="overflow-hidden">
-              <CardHeader className="flex-row items-center gap-2">
-                <Clock className="h-3.5 w-3.5 text-muted-foreground" />
-                <CardTitle>{t("jobs_title")}</CardTitle>
-              </CardHeader>
-              <CardContent className="py-2.5">
-                {(jobsQ.data ?? []).length === 0 ? (
-                  <p className="py-1 text-xs text-muted-foreground">{t("jobs_empty")}</p>
-                ) : (
-                  <ul className="divide-y divide-border/50">
-                    {(jobsQ.data ?? []).map((j) => {
-                      const at = j.started_at || j.finished_at;
-                      return (
-                        <li key={j.name} className="flex items-start justify-between gap-3 py-2.5">
-                          <div className="flex min-w-0 items-center gap-2">
-                            {j.kind === "restore" ? (
-                              <RotateCcw className="h-3.5 w-3.5 shrink-0 text-muted-foreground/60" />
-                            ) : j.kind === "export_world" || j.kind === "export_backup" || j.kind === "export_files" ? (
-                              <Download className="h-3.5 w-3.5 shrink-0 text-muted-foreground/60" />
-                            ) : (
-                              <Archive className="h-3.5 w-3.5 shrink-0 text-muted-foreground/60" />
-                            )}
-                            <span className="text-sm">
-                              {j.kind === "restore"
-                                ? t("job_restore")
-                                : j.kind === "backup"
-                                ? j.then_restore
-                                  ? t("job_pre_restore")
-                                  : j.scheduled
-                                  ? t("job_scheduled")
-                                  : t("job_backup")
-                                : j.kind === "export_world"
-                                ? t("job_export_world")
-                                : j.kind === "export_backup"
-                                ? t("job_export_backup")
-                                : j.kind === "export_files"
-                                ? t("job_export_files")
-                                : j.kind}
-                            </span>
-                            {at && (
-                              <span
-                                className="text-xs text-muted-foreground"
-                                title={formatAbsolute(at, locale)}
-                              >
-                                {formatRelative(at, now, locale)}
-                              </span>
-                            )}
-                          </div>
-                          <div className="flex min-w-0 flex-col items-end gap-0.5">
-                            <JobStateBadge state={j.state} />
-                            {j.state === "failed" && j.message && (
-                              <span
-                                className="max-w-[22rem] truncate text-xs text-destructive"
-                                title={j.message}
-                              >
-                                {j.message}
-                              </span>
-                            )}
-                            {j.then_restore && <ChainNote job={j} />}
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </CardContent>
-            </Card>
-          )}
-        </div>
-      )}
+      {renderBackupsContent()}
     </>
   );
 }

@@ -39,7 +39,10 @@ export function MojangSourceCard({
         <CardTitle className="min-w-0 flex-1">
           <Button
             variant="ghost"
-            className="h-auto w-full justify-start gap-2 whitespace-normal border-0 bg-transparent p-0 text-left text-sm font-semibold text-foreground hover:border-0 hover:bg-transparent active:scale-100"
+            className={[
+              "h-auto w-full justify-start gap-2 whitespace-normal border-0 bg-transparent p-0",
+              "text-left text-sm font-semibold text-foreground hover:border-0 hover:bg-transparent active:scale-100",
+            ].join(" ")}
             aria-expanded={expanded}
             aria-controls="source-fields-mojang"
             aria-label={t(expanded ? "collapse" : "expand", { name: t("builtin_title") })}
@@ -149,7 +152,10 @@ export function CustomSourceCard({
         <CardTitle className="min-w-0 flex-1">
           <Button
             variant="ghost"
-            className="h-auto w-full justify-start gap-2 whitespace-normal border-0 bg-transparent p-0 text-left text-sm font-semibold text-foreground hover:border-0 hover:bg-transparent active:scale-100"
+            className={[
+              "h-auto w-full justify-start gap-2 whitespace-normal border-0 bg-transparent p-0",
+              "text-left text-sm font-semibold text-foreground hover:border-0 hover:bg-transparent active:scale-100",
+            ].join(" ")}
             aria-expanded={expanded}
             aria-controls={`source-fields-${fieldIndex}`}
             aria-label={t(expanded ? "collapse" : "expand", { name: source.tag || t("new_source") })}
@@ -231,13 +237,18 @@ export function CustomSourceCard({
               maxLength={128}
               onChange={(e) => onChange({ tag: e.target.value })}
             />
-            {retired && retired.url !== source.url ? (
-              <InlineError message={t("tag_retired", { url: retired.url })} />
-            ) : (
-              <p className="text-xs text-muted-foreground">
-                {t(locked ? "tag_locked" : retired ? "tag_restore" : "tag_hint")}
-              </p>
-            )}
+            {(() => {
+              if (retired && retired.url !== source.url) {
+                return <InlineError message={t("tag_retired", { url: retired.url })} />;
+              }
+              let hint = t("tag_hint");
+              if (locked) {
+                hint = t("tag_locked");
+              } else if (retired) {
+                hint = t("tag_restore");
+              }
+              return <p className="text-xs text-muted-foreground">{hint}</p>;
+            })()}
           </div>
           <div className="space-y-2">
             <Label htmlFor={`source-prefix-${fieldIndex}`}>{t("prefix")}</Label>

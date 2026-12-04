@@ -46,7 +46,7 @@ export function DatabaseBundlesCard({ overview, db }: { overview: AsyncState<Hos
   const finished = db.task?.state === "succeeded" && ["db-delete", "db-backup"].includes(db.task.request.action) ? db.task.id : null;
   useEffect(() => {
     if (finished) overview.reload();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Reload once per finished task id; overview identity changes on render.
   }, [finished]);
   const [typed, setTyped] = useState("");
   const [time, setTime] = useState("");
@@ -91,7 +91,12 @@ export function DatabaseBundlesCard({ overview, db }: { overview: AsyncState<Hos
                   <p className="truncate font-mono text-[11px] text-muted-foreground" title={b.name}>{b.name}</p>
                 </div>
                 <div className="flex shrink-0 gap-2">
-                  <Button variant="outline" size="sm" disabled={db.busy} onClick={() => void db.start({ action: "db-verify", params: { bundle: b.name }, confirmMaintenance: false })}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={db.busy}
+                    onClick={() => void db.start({ action: "db-verify", params: { bundle: b.name }, confirmMaintenance: false })}
+                  >
                     <ShieldCheck />{t("db_bundle_verify")}
                   </Button>
                   <Button variant="outline" size="sm" disabled={db.busy} onClick={() => { setRestore(b.name); setTyped(""); }}>
@@ -131,7 +136,18 @@ export function DatabaseBundlesCard({ overview, db }: { overview: AsyncState<Hos
             <Button disabled={!dirty || !validTime || !validKeep || schedule.busy} onClick={() => void saveSchedule()}>
               {schedule.starting ? <Loader2 className="animate-spin" /> : <Save />}{t("db_schedule_save")}
             </Button>
-            {dirty && <Button variant="outline" disabled={schedule.busy} onClick={() => { setTime(settings?.dbBackupTime ?? ""); setKeep(settings?.dbBackupKeep ? String(settings.dbBackupKeep) : ""); }}>{t("platform_discard")}</Button>}
+            {dirty && (
+              <Button
+                variant="outline"
+                disabled={schedule.busy}
+                onClick={() => {
+                  setTime(settings?.dbBackupTime ?? "");
+                  setKeep(settings?.dbBackupKeep ? String(settings.dbBackupKeep) : "");
+                }}
+              >
+                {t("platform_discard")}
+              </Button>
+            )}
           </div>
           {schedule.error && <MessageLine kind="error" message={schedule.error} />}
           {schedule.task && <HostTaskStatus task={schedule.task} />}
@@ -150,7 +166,15 @@ export function DatabaseBundlesCard({ overview, db }: { overview: AsyncState<Hos
       >
         <div className="space-y-2">
           <Label htmlFor="db-restore-confirm">{t("db_restore_type", { name: restore ?? "" })}</Label>
-          <Input id="db-restore-confirm" value={typed} autoComplete="off" spellCheck={false} onChange={(e) => setTyped(e.target.value)} placeholder={restore ?? ""} className="font-mono text-xs" />
+          <Input
+            id="db-restore-confirm"
+            value={typed}
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(e) => setTyped(e.target.value)}
+            placeholder={restore ?? ""}
+            className="font-mono text-xs"
+          />
         </div>
       </ConfirmDialog>
       <ConfirmDialog

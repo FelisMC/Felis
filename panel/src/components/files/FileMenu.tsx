@@ -4,6 +4,19 @@ import { MoreHorizontal } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 
+function resolveMenuFocusIndex(key: string, current: number, total: number): number {
+  switch (key) {
+    case "Home":
+      return 0;
+    case "End":
+      return total - 1;
+    case "ArrowDown":
+      return (current + 1 + total) % total;
+    default:
+      return (current - 1 + total) % total;
+  }
+}
+
 export interface FileAction { label: string; run: () => void; disabled?: boolean }
 
 export function FileMenu({ name, open, onOpenChange, actions }: {
@@ -45,7 +58,7 @@ export function FileMenu({ name, open, onOpenChange, actions }: {
         e.preventDefault();
         const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
         const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
-        const next = e.key === "Home" ? 0 : e.key === "End" ? buttons.length - 1 : (index + (e.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
+        const next = resolveMenuFocusIndex(e.key, index, buttons.length);
         buttons[next]?.focus();
       }}>
       {actions.map((action) => <button key={action.label} role="menuitem" type="button" disabled={action.disabled}

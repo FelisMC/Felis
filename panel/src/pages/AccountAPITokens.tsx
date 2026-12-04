@@ -88,41 +88,45 @@ export function AccountAPITokensCard() {
           <p className="rounded-md border bg-muted/40 p-3 text-muted-foreground">{t("api_tokens_off")}</p>
         )}
         {message && <MessageLine kind="success" message={message} />}
-        {tokens.loading && !data ? (
-          <Loading label={t("api_tokens_loading")} />
-        ) : tokens.error && !data ? (
-          <ErrorState error={tokens.error} onRetry={tokens.reload} />
-        ) : list.length === 0 ? (
-          <p className="py-2 text-xs italic text-muted-foreground">{t("api_tokens_empty")}</p>
-        ) : (
-          <ul className="divide-y rounded-md border bg-background/50">
-            {list.map((token) => (
-              <li key={token.id} className="flex items-center justify-between gap-3 p-3">
-                <div className="min-w-0 space-y-1">
-                  <p className="flex flex-wrap items-center gap-2 font-medium text-foreground">
-                    <span className="truncate" title={token.name}>
-                      {token.name}
-                    </span>
-                    {token.admin && <Badge variant="warning">{t("api_token_admin_badge")}</Badge>}
-                  </p>
-                  <p className="break-all font-mono text-xs text-muted-foreground">{`${token.prefix}…`}</p>
-                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                    <span title={formatAbsolute(token.created_at, locale)}>
-                      {t("api_token_created", { when: formatRelative(token.created_at, now, locale) })}
-                    </span>
-                    {token.expires_at ? (
-                      <span title={formatAbsolute(token.expires_at, locale)}>
-                        {t("api_token_expires", { when: formatRelative(token.expires_at, now, locale) })}
+        {(() => {
+          if (tokens.loading && !data) {
+            return <Loading label={t("api_tokens_loading")} />;
+          }
+          if (tokens.error && !data) {
+            return <ErrorState error={tokens.error} onRetry={tokens.reload} />;
+          }
+          if (list.length === 0) {
+            return <p className="py-2 text-xs italic text-muted-foreground">{t("api_tokens_empty")}</p>;
+          }
+          return (
+            <ul className="divide-y rounded-md border bg-background/50">
+              {list.map((token) => (
+                <li key={token.id} className="flex items-center justify-between gap-3 p-3">
+                  <div className="min-w-0 space-y-1">
+                    <p className="flex flex-wrap items-center gap-2 font-medium text-foreground">
+                      <span className="truncate" title={token.name}>
+                        {token.name}
                       </span>
-                    ) : (
-                      <span>{t("api_token_no_expiry")}</span>
-                    )}
-                    {token.last_used_at ? (
-                      <span title={formatAbsolute(token.last_used_at, locale)}>
-                        {t("api_token_last_used", { when: formatRelative(token.last_used_at, now, locale) })}
+                      {token.admin && <Badge variant="warning">{t("api_token_admin_badge")}</Badge>}
+                    </p>
+                    <p className="break-all font-mono text-xs text-muted-foreground">{`${token.prefix}…`}</p>
+                    <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                      <span title={formatAbsolute(token.created_at, locale)}>
+                        {t("api_token_created", { when: formatRelative(token.created_at, now, locale) })}
                       </span>
-                    ) : (
-                      <span>{t("api_token_never_used")}</span>
+                      {token.expires_at ? (
+                        <span title={formatAbsolute(token.expires_at, locale)}>
+                          {t("api_token_expires", { when: formatRelative(token.expires_at, now, locale) })}
+                        </span>
+                      ) : (
+                        <span>{t("api_token_no_expiry")}</span>
+                      )}
+                      {token.last_used_at ? (
+                        <span title={formatAbsolute(token.last_used_at, locale)}>
+                          {t("api_token_last_used", { when: formatRelative(token.last_used_at, now, locale) })}
+                        </span>
+                      ) : (
+                        <span>{t("api_token_never_used")}</span>
                     )}
                   </div>
                 </div>
@@ -142,7 +146,8 @@ export function AccountAPITokensCard() {
               </li>
             ))}
           </ul>
-        )}
+          );
+        })()}
         {full && <p className="text-xs text-muted-foreground">{t("api_tokens_limit_reached", { limit })}</p>}
       </CardContent>
       {revokeTarget && (

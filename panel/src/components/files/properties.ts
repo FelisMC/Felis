@@ -141,6 +141,9 @@ export function setProperty(text: string, key: string, value: string): string {
   const terminated = /[\r\n]$/.test(text);
   const separator = text !== "" && !terminated ? newline : "";
   // A trailing continuation must finish before an appended property can start.
-  const close = last?.end === text.length && last.pending ? (last.empty ? "=" : "") + newline : "";
+  let close = "";
+  if (last?.end === text.length && last.pending) {
+    close = (last.empty ? "=" : "") + newline;
+  }
   return text + separator + close + encode(key, true) + "=" + encoded + (terminated ? newline : "");
 }

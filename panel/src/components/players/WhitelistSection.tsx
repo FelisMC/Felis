@@ -134,65 +134,79 @@ export function WhitelistSection({ name, defaultOpen = false }: { name: string; 
           {invalid && <p className="text-xs text-destructive">{t("access_player_invalid")}</p>}
         </div>
 
-        {loading && !data ? (
-          <div className="flex items-center gap-2 py-2 text-xs text-muted-foreground">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" /> {t("log_connecting")}
-          </div>
-        ) : error ? (
-          <LoadError message={t("access_whitelist_load_error")} error={error} />
-        ) : players.length === 0 ? (
-          <div className="rounded-md border border-dashed border-border bg-muted/20 px-4 py-8 text-center">
-            <p className="text-sm text-muted-foreground">{t("access_whitelist_empty")}</p>
-            <p className="mt-1 text-xs text-muted-foreground/80">
-              {t("access_whitelist_empty_hint")}
-            </p>
-          </div>
-        ) : (
-          <div className={cn("space-y-2 transition-opacity", loading && "opacity-60 pointer-events-none")}>
-            {showSearch && <SearchBox value={query} onChange={onQuery} />}
+        {(() => {
+          if (loading && !data) {
+            return (
+              <div className="flex items-center gap-2 py-2 text-xs text-muted-foreground">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" /> {t("log_connecting")}
+              </div>
+            );
+          }
+          if (error) {
+            return <LoadError message={t("access_whitelist_load_error")} error={error} />;
+          }
+          if (players.length === 0) {
+            return (
+              <div className="rounded-md border border-dashed border-border bg-muted/20 px-4 py-8 text-center">
+                <p className="text-sm text-muted-foreground">{t("access_whitelist_empty")}</p>
+                <p className="mt-1 text-xs text-muted-foreground/80">
+                  {t("access_whitelist_empty_hint")}
+                </p>
+              </div>
+            );
+          }
+          return (
+            <div className={cn("space-y-2 transition-opacity", loading && "opacity-60 pointer-events-none")}>
+              {showSearch && <SearchBox value={query} onChange={onQuery} />}
 
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {shown.length === 0 ? (
-                <div className="col-span-full py-6 text-center text-xs text-muted-foreground">
-                  {t("access_search_no_match", { query: query.trim() })}
-                </div>
-              ) : (
-                pageItems.map((p) => (
-                  <div
-                    key={p}
-                    className="flex items-center justify-between gap-3 rounded-md border border-border/80 bg-card px-3 py-2 transition-colors hover:border-muted-foreground/30 hover:bg-accent/40"
-                  >
-                    <span className="truncate font-mono text-[13px] font-medium" title={p}>{p}</span>
-                    {/* Removal asks once before it fires: one click arms the row (X →
-                        取消 / 移除), a second confirms. Recoverable, but a name gone on
-                        a single stray tap is exactly the surprise to avoid. */}
-                    {confirming === p ? (
-                      <InlineConfirm
-                        open={true}
-                        confirming={removing !== null}
-                        onConfirm={() => remove(p)}
-                        onCancel={() => setConfirming(null)}
-                        confirmLabel={t("access_remove")}
-                        cancelLabel={t("access_cancel")}
-                        size="sm"
-                        className="flex shrink-0 items-center gap-1"
-                      />
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirming(p)}
-                        disabled={removing !== null}
-                        aria-label={t("access_whitelist_remove", { player: p })}
-                        title={t("access_whitelist_remove", { player: p })}
-                        className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-40"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    )}
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {shown.length === 0 ? (
+                  <div className="col-span-full py-6 text-center text-xs text-muted-foreground">
+                    {t("access_search_no_match", { query: query.trim() })}
                   </div>
-                ))
-              )}
-            </div>
+                ) : (
+                  pageItems.map((p) => (
+                    <div
+                      key={p}
+                      className={cn(
+                        "flex items-center justify-between gap-3 rounded-md border border-border/80 bg-card px-3 py-2 transition-colors",
+                        "hover:border-muted-foreground/30 hover:bg-accent/40",
+                      )}
+                    >
+                      <span className="truncate font-mono text-[13px] font-medium" title={p}>{p}</span>
+                      {/* Removal asks once before it fires: one click arms the row (X →
+                          取消 / 移除), a second confirms. Recoverable, but a name gone on
+                          a single stray tap is exactly the surprise to avoid. */}
+                      {confirming === p ? (
+                        <InlineConfirm
+                          open={true}
+                          confirming={removing !== null}
+                          onConfirm={() => remove(p)}
+                          onCancel={() => setConfirming(null)}
+                          confirmLabel={t("access_remove")}
+                          cancelLabel={t("access_cancel")}
+                          size="sm"
+                          className="flex shrink-0 items-center gap-1"
+                        />
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirming(p)}
+                          disabled={removing !== null}
+                          aria-label={t("access_whitelist_remove", { player: p })}
+                          title={t("access_whitelist_remove", { player: p })}
+                          className={cn(
+                            "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground",
+                            "transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-40",
+                          )}
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
 
             {needFooter && (
               <PagerFooter
@@ -205,7 +219,8 @@ export function WhitelistSection({ name, defaultOpen = false }: { name: string; 
               />
             )}
           </div>
-        )}
+          );
+        })()}
 
         {/* The server's verbatim reply, kept as an opt-in disclosure — the escape
             hatch when the vanilla-only parse can't tokenize a plugin or localized

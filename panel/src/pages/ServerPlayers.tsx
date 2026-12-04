@@ -46,6 +46,7 @@ export function ServerPlayers() {
     );
   }
   if (!data) return null;
+  const serverData = data;
 
   // Failed ownership reads offer retry rather than claiming the viewer does not own the server.
   const pending = ownershipPending(tierLoading, isAdmin, mine, mineError);
@@ -55,45 +56,49 @@ export function ServerPlayers() {
 
   const header = <TabHeader description={t("servers:players_link_desc")} />;
 
-  return (
-    <>
-      {header}
-      {error && <RefreshError error={error} className="mb-4" />}
-      {pending ? (
-        <Loading />
-      ) : mineError ? (
-        <ErrorState error={mineError} onRetry={reloadMine} />
-      ) : !owned ? (
-        <NotYours title={t("players_not_yours_title")} body={t("players_not_yours_body")} />
-      ) : phase !== "Running" ? (
+  function renderContent() {
+    if (pending) return <Loading />;
+    if (mineError) return <ErrorState error={mineError} onRetry={reloadMine} />;
+    if (!owned) return <NotYours title={t("players_not_yours_title")} body={t("players_not_yours_body")} />;
+    if (phase !== "Running") {
+      return (
         <div className="space-y-4">
           <NotRunning
             title={t("players_not_running_title")}
             body={t("players_not_running_body")}
             serverName={name}
-            phase={data.phase}
-            desiredState={data.desiredState}
+            phase={serverData.phase}
+            desiredState={serverData.desiredState}
             failure={failure}
-            autoRestarts={data.autoRestarts}
-            retiring={data.retiring}
-            diskFull={data.diskFull}
+            autoRestarts={serverData.autoRestarts}
+            retiring={serverData.retiring}
+            diskFull={serverData.diskFull}
             onWoken={reload}
           />
           {/* The wake list is Felis's own record, so it stays manageable while the
               server sleeps, which is when it decides who may start it. */}
-          <WakeListSection name={name} policy={data.autostartPolicy} defaultOpen />
+          <WakeListSection name={name} policy={serverData.autostartPolicy} defaultOpen />
         </div>
-      ) : (
-        <div className="space-y-4">
-          {/* Ordered as a who-may-be-here gradient: who is on right now → who may
-              join → who may NOT, then who may wake it while it sleeps. Each
-              collapses to an index row (shared.tsx). */}
-          <OnlineSection name={name} />
-          <WhitelistSection name={name} />
-          <BansSection name={name} />
-          <WakeListSection name={name} policy={data.autostartPolicy} />
-        </div>
-      )}
+      );
+    }
+    return (
+      <div className="space-y-4">
+        {/* Ordered as a who-may-be-here gradient: who is on right now → who may
+            join → who may NOT, then who may wake it while it sleeps. Each
+            collapses to an index row (shared.tsx). */}
+        <OnlineSection name={name} />
+        <WhitelistSection name={name} />
+        <BansSection name={name} />
+        <WakeListSection name={name} policy={serverData.autostartPolicy} />
+      </div>
+    );
+  }
+
+  return (
+    <>
+      {header}
+      {error && <RefreshError error={error} className="mb-4" />}
+      {renderContent()}
     </>
   );
 }

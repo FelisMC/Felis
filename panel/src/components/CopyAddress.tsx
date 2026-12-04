@@ -37,8 +37,12 @@ export function CopyAddress({ address, className }: { address: string; className
     timer.current = window.setTimeout(() => setState("idle"), FEEDBACK_MS);
   }
 
-  const feedback =
-    state === "copied" ? t("address_copied") : state === "failed" ? t("address_copy_failed") : "";
+  let feedback = "";
+  if (state === "copied") {
+    feedback = t("address_copied");
+  } else if (state === "failed") {
+    feedback = t("address_copy_failed");
+  }
 
   // After a refused copy the whole address shows, selected, with the hint on its
   // own line; truncated, the selection would hide what the menu is about to copy.
@@ -65,7 +69,12 @@ export function CopyAddress({ address, className }: { address: string; className
         onClick={() => void copy()}
         aria-label={t("copy_address", { address })}
         title={t("copy_address", { address })}
-        className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border border-transparent text-muted-foreground/55 transition-[color,background-color,transform] duration-150 ease-out hover:bg-accent hover:text-foreground active:scale-90 group-hover:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className={cn(
+          "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border border-transparent text-muted-foreground/55",
+          "transition-[color,background-color,transform] duration-150 ease-out",
+          "hover:bg-accent hover:text-foreground active:scale-90 group-hover:text-muted-foreground",
+          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        )}
       >
         {state === "copied" ? (
           <Check className="h-3 w-3 animate-check-pop text-emerald-500" />

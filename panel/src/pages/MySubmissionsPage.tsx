@@ -125,18 +125,15 @@ export function MySubmissionsPage() {
     return () => clearTimeout(timer);
   }, [search, query]);
 
-  const listMine = useCallback(
-    () =>
-      submissionsEnabled
-        ? api.listMySubmissions({
-            status: statusFilter === "all" ? undefined : statusFilter,
-            query: query || undefined,
-            limit: PAGE_SIZE,
-            offset: (page - 1) * PAGE_SIZE,
-          })
-        : Promise.resolve(null),
-    [submissionsEnabled, statusFilter, query, page],
-  );
+  const listMine = useCallback(() => {
+    if (!submissionsEnabled) return Promise.resolve(null);
+    return api.listMySubmissions({
+      status: statusFilter === "all" ? undefined : statusFilter,
+      query: query || undefined,
+      limit: PAGE_SIZE,
+      offset: (page - 1) * PAGE_SIZE,
+    });
+  }, [submissionsEnabled, statusFilter, query, page]);
   const { data, error: fetchError, loading, reload } = useAsync(listMine, [listMine], { keepPrevious: true });
   const submissions = useMemo<Submission[]>(() => data?.submissions ?? [], [data]);
   const matching = data?.total ?? 0;
@@ -356,53 +353,71 @@ export function MySubmissionsPage() {
           {/* Filters Bar */}
           <div className="flex flex-col sm:flex-row gap-3 p-4 border-b">
             <SearchInput value={search} onChange={setSearch} placeholder={t("search_placeholder")} />
-            <SegmentedControl label={t("table_status")} value={statusFilter} onChange={(key) => { setStatusFilter(key); setPage(1); }}
-              segments={[{ key: "all", label: t("filter_all"), count: stats.total }, { key: "pending_review", label: t("status_pending_review"), count: stats.pending }, { key: "approved", label: t("status_approved"), count: stats.approved }, { key: "rejected", label: t("status_rejected"), count: stats.rejected }]} />
+            <SegmentedControl
+              label={t("table_status")}
+              value={statusFilter}
+              onChange={(key) => {
+                setStatusFilter(key);
+                setPage(1);
+              }}
+              segments={[
+                { key: "all", label: t("filter_all"), count: stats.total },
+                { key: "pending_review", label: t("status_pending_review"), count: stats.pending },
+                { key: "approved", label: t("status_approved"), count: stats.approved },
+                { key: "rejected", label: t("status_rejected"), count: stats.rejected },
+              ]}
+            />
           </div>
 
           {/* List Content */}
-          {loading && !data ? (
-            <div className="py-12"><Loading /></div>
-          ) : fetchError && !data ? (
-            <div className="py-12"><ErrorState error={fetchError} onRetry={reload} /></div>
-          ) : submissions.length === 0 ? (
-            <div className="p-4 border-b-0">
-              <EmptyState
-                title={filtering ? t("search_no_results") : t("no_submissions_title")}
-                hint={filtering ? t("search_no_results_hint") : t("no_submissions_hint")}
-              />
-            </div>
-          ) : (
-            <div className="w-full">
-              {/* Table Header */}
-              <div className="hidden md:grid grid-cols-12 gap-3 px-4 py-2.5 text-[11px] font-semibold text-muted-foreground border-b select-none">
-                <div className="col-span-6">{t("table_display_name")}</div>
-                <div className="col-span-3 text-center">{t("table_status")}</div>
-                <div className="col-span-3">{t("table_created_at")}</div>
-              </div>
+          {(() => {
+            if (loading && !data) {
+              return <div className="py-12"><Loading /></div>;
+            }
+            if (fetchError && !data) {
+              return <div className="py-12"><ErrorState error={fetchError} onRetry={reload} /></div>;
+            }
+            if (submissions.length === 0) {
+              return (
+                <div className="p-4 border-b-0">
+                  <EmptyState
+                    title={filtering ? t("search_no_results") : t("no_submissions_title")}
+                    hint={filtering ? t("search_no_results_hint") : t("no_submissions_hint")}
+                  />
+                </div>
+              );
+            }
+            return (
+              <div className="w-full">
+                {/* Table Header */}
+                <div className="hidden md:grid grid-cols-12 gap-3 px-4 py-2.5 text-[11px] font-semibold text-muted-foreground border-b select-none">
+                  <div className="col-span-6">{t("table_display_name")}</div>
+                  <div className="col-span-3 text-center">{t("table_status")}</div>
+                  <div className="col-span-3">{t("table_created_at")}</div>
+                </div>
 
-              {/* Table Rows */}
-              <div className="divide-y divide-border/60">
-                {submissions.map((sub) => {
-                  const isExpanded = expandedId === sub.id;
-                  return (
-                    <div key={sub.id} className="flex flex-col">
-                      {/* Row Header */}
-                      <div
-                        onClick={() => setExpandedId(isExpanded ? null : sub.id)}
-                        className={cn(
-                          "grid grid-cols-1 md:grid-cols-12 gap-3 px-4 py-3.5 items-center cursor-pointer transition-colors text-sm hover:bg-muted/30",
-                          isExpanded && "bg-muted/20",
-                        )}
-                      >
-                        {/* Display Name */}
-                        <div className="col-span-1 md:col-span-6 flex items-center gap-2 min-w-0">
-                          {isExpanded ? (
-                            <ChevronUp className="h-4 w-4 shrink-0 text-muted-foreground/80" />
-                          ) : (
-                            <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground/80" />
+                {/* Table Rows */}
+                <div className="divide-y divide-border/60">
+                  {submissions.map((sub) => {
+                    const isExpanded = expandedId === sub.id;
+                    return (
+                      <div key={sub.id} className="flex flex-col">
+                        {/* Row Header */}
+                        <div
+                          onClick={() => setExpandedId(isExpanded ? null : sub.id)}
+                          className={cn(
+                            "grid grid-cols-1 md:grid-cols-12 gap-3 px-4 py-3.5 items-center cursor-pointer transition-colors text-sm hover:bg-muted/30",
+                            isExpanded && "bg-muted/20",
                           )}
-                          <div className="truncate flex flex-col">
+                        >
+                          {/* Display Name */}
+                          <div className="col-span-1 md:col-span-6 flex items-center gap-2 min-w-0">
+                            {isExpanded ? (
+                              <ChevronUp className="h-4 w-4 shrink-0 text-muted-foreground/80" />
+                            ) : (
+                              <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground/80" />
+                            )}
+                            <div className="truncate flex flex-col">
                             <span className="font-medium text-foreground truncate" title={sub.display_name}>
                               {sub.display_name}
                             </span>
@@ -543,7 +558,8 @@ export function MySubmissionsPage() {
                 </div>
               )}
             </div>
-          )}
+            );
+          })()}
         </CardContent>
       </Card>
 
@@ -610,7 +626,8 @@ export function MySubmissionsPage() {
                 onDrop={handleDrop}
                 onClick={() => !isSubmitting && fileInputRef.current?.click()}
                 className={cn(
-                  "flex flex-col items-center justify-center border border-dashed rounded-lg p-6 text-center cursor-pointer transition-colors min-h-[140px] peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-background",
+                  "flex flex-col items-center justify-center border border-dashed rounded-lg p-6 text-center cursor-pointer transition-colors min-h-[140px]",
+                  "peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-background",
                   dragActive ? "border-primary bg-primary/5" : "border-border hover:bg-muted/30",
                   isSubmitting && "opacity-50 cursor-not-allowed",
                 )}

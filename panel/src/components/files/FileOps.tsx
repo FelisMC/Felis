@@ -54,22 +54,21 @@ function OpRow({ op, onDismiss, onConflicts }: { op: FileOp; onDismiss: () => vo
       ? t("op_progress", { done: formatBytes(op.done), total: formatBytes(op.total), percent })
       : t("op_preparing");
   } else if (op.state === "succeeded") {
-    status =
-      op.op === "unzip"
-        ? t("op_unzip_done", { count: op.files ?? 0, bytes: formatBytes(op.bytes ?? 0) })
-        : t(op.op === "upload" ? "op_upload_done" : "op_task_done");
+    if (op.op === "unzip") {
+      status = t("op_unzip_done", { count: op.files ?? 0, bytes: formatBytes(op.bytes ?? 0) });
+    } else {
+      status = t(op.op === "upload" ? "op_upload_done" : "op_task_done");
+    }
   } else {
     status = opErrorText(op.op, failure);
   }
 
-  const icon =
-    op.state === "running" ? (
-      <Loader2 className="h-4 w-4 animate-spin text-primary" />
-    ) : op.state === "succeeded" ? (
-      <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-    ) : (
-      <AlertCircle className="h-4 w-4 text-destructive" />
-    );
+  let icon = <AlertCircle className="h-4 w-4 text-destructive" />;
+  if (op.state === "running") {
+    icon = <Loader2 className="h-4 w-4 animate-spin text-primary" />;
+  } else if (op.state === "succeeded") {
+    icon = <CheckCircle2 className="h-4 w-4 text-emerald-500" />;
+  }
 
   return (
     <li className="py-2">

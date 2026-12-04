@@ -104,7 +104,12 @@ export function RetentionCard() {
       </CardHeader>
       <CardContent className="space-y-6">
         <p className="text-sm leading-relaxed text-muted-foreground">{t("retention_description")}</p>
-        {query.loading && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />{t("retention_loading")}</p>}
+        {query.loading && (
+          <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            {t("retention_loading")}
+          </p>
+        )}
         {query.error != null && <MessageLine kind="error" message={humanizeError(query.error)} />}
         {GROUPS.map((g) => (
           <fieldset key={g.title} className="space-y-3 border-t border-border/60 pt-4 first-of-type:border-t-0 first-of-type:pt-0">
@@ -116,8 +121,21 @@ export function RetentionCard() {
                 return (
                   <div key={key} className="space-y-2">
                     <Label htmlFor={`retention-${key}`}>{t(`retention_${key}`)}</Label>
-                    <Input id={`retention-${key}`} type="number" min={f.allowZero ? 0 : f.min} max={f.max} step={1} value={draft?.[key] ?? ""} disabled={disabled} aria-invalid={bad}
-                      onChange={(e) => { const value = e.target.value; setDraft((d) => d && { ...d, [key]: value }); setMessage(null); }} />
+                    <Input
+                      id={`retention-${key}`}
+                      type="number"
+                      min={f.allowZero ? 0 : f.min}
+                      max={f.max}
+                      step={1}
+                      value={draft?.[key] ?? ""}
+                      disabled={disabled}
+                      aria-invalid={bad}
+                      onChange={(e) => {
+                        const value = e.target.value;
+                        setDraft((d) => d && { ...d, [key]: value });
+                        setMessage(null);
+                      }}
+                    />
                     <p className={bad ? "text-xs leading-relaxed text-destructive" : "text-xs leading-relaxed text-muted-foreground"}>{t(`retention_${key}_hint`)}</p>
                   </div>
                 );
@@ -129,7 +147,15 @@ export function RetentionCard() {
         {confirmClear && (
           <div className="space-y-2 rounded-md border p-3">
             <p className="text-sm text-muted-foreground">{t("retention_clear_confirm")}</p>
-            <InlineConfirm open confirming={busy === "clear"} onConfirm={() => void run("clear")} onCancel={() => setConfirmClear(false)} confirmLabel={t("retention_clear")} cancelLabel={t("common:cancel")} className="flex justify-end gap-2" />
+            <InlineConfirm
+              open
+              confirming={busy === "clear"}
+              onConfirm={() => void run("clear")}
+              onCancel={() => setConfirmClear(false)}
+              confirmLabel={t("retention_clear")}
+              cancelLabel={t("common:cancel")}
+              className="flex justify-end gap-2"
+            />
           </div>
         )}
       </CardContent>
@@ -140,7 +166,10 @@ export function RetentionCard() {
             <Button variant="outline" disabled={disabled} onClick={() => setConfirmClear(true)}><RotateCcw />{t("retention_clear")}</Button>
           )}
           {dirty && <Button variant="outline" disabled={disabled} onClick={() => { if (saved) setDraft(draftOf(saved)); setMessage(null); }}>{t("platform_discard")}</Button>}
-          <Button disabled={disabled || !dirty || invalid.length > 0} onClick={() => void run("save")}>{busy === "save" ? <Loader2 className="animate-spin" /> : <Save />}{t("retention_save")}</Button>
+          <Button disabled={disabled || !dirty || invalid.length > 0} onClick={() => void run("save")}>
+            {busy === "save" ? <Loader2 className="animate-spin" /> : <Save />}
+            {t("retention_save")}
+          </Button>
         </div>
       </CardFooter>
       {reauth.dialog}

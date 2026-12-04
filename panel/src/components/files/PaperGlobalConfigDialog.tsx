@@ -126,29 +126,48 @@ export function PaperGlobalConfigDialog({ name, onClose, onSaved, disabled = fal
         </div>
       </div>}
       {error !== null && <MessageLine kind="error" message={humanizeError(error)} />}
-      {!config ? busy ? (
-        <p role="status" className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />{t("opening_file")}</p>
-      ) : (
-        <Button variant="outline" disabled={disabled} onClick={() => void read()}>{t("common:retry")}</Button>
-      ) : <div className="max-h-[50vh] min-w-0 space-y-4 overflow-y-auto rounded-md border border-border p-3 sm:p-4">
-        <p className="text-xs leading-relaxed text-muted-foreground">{t("paper_global_form_hint")}</p>
-        {fields.length === 0 && <p className="text-sm text-muted-foreground">{t("paper_global_no_fields")}</p>}
-        <fieldset disabled={busy !== null || disabled} className="grid min-w-0 gap-4 sm:grid-cols-2">
-          {fields.map((field) => {
-            const key = fieldKey(field);
-            return <ConfigField key={key} field={field} value={changes[key] ?? String(config.values[key])} problem={errors.get(key)} disabled={busy !== null || disabled}
-              onChange={(value) => {
-                if (inFlight.current || disabled) return;
-                setChanges((previous) => {
-                  const next = { ...previous };
-                  if (value === String(config.values[key])) delete next[key];
-                  else next[key] = value;
-                  return next;
-                });
-              }} />;
-          })}
-        </fieldset>
-      </div>}
+      {(() => {
+        if (!config && busy) {
+          return (
+            <p role="status" className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              {t("opening_file")}
+            </p>
+          );
+        }
+        if (!config) {
+          return <Button variant="outline" disabled={disabled} onClick={() => void read()}>{t("common:retry")}</Button>;
+        }
+        return (
+          <div className="max-h-[50vh] min-w-0 space-y-4 overflow-y-auto rounded-md border border-border p-3 sm:p-4">
+            <p className="text-xs leading-relaxed text-muted-foreground">{t("paper_global_form_hint")}</p>
+            {fields.length === 0 && <p className="text-sm text-muted-foreground">{t("paper_global_no_fields")}</p>}
+            <fieldset disabled={busy !== null || disabled} className="grid min-w-0 gap-4 sm:grid-cols-2">
+              {fields.map((field) => {
+                const key = fieldKey(field);
+                return (
+                  <ConfigField
+                    key={key}
+                    field={field}
+                    value={changes[key] ?? String(config.values[key])}
+                    problem={errors.get(key)}
+                    disabled={busy !== null || disabled}
+                    onChange={(value) => {
+                      if (inFlight.current || disabled) return;
+                      setChanges((previous) => {
+                        const next = { ...previous };
+                        if (value === String(config.values[key])) delete next[key];
+                        else next[key] = value;
+                        return next;
+                      });
+                    }}
+                  />
+                );
+              })}
+            </fieldset>
+          </div>
+        );
+      })()}
       <DialogFooter className="flex-wrap gap-2">
         {discard ? <div role="alert" className="flex flex-wrap items-center justify-end gap-2">
           <span className="text-sm font-medium">{t("discard_prompt")}</span>

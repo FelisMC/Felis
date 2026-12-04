@@ -89,40 +89,48 @@ export function WakeListSection({
           </p>
         )}
 
-        {loading && !data ? (
-          <div className="flex items-center gap-2 py-2 text-xs text-muted-foreground">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" /> {t("log_connecting")}
-          </div>
-        ) : error ? (
-          <LoadError message={t("wake_list_load_error")} error={error} />
-        ) : entries.length === 0 ? (
-          <div className="rounded-md border border-dashed border-border bg-muted/20 px-4 py-8 text-center">
-            <p className="text-sm text-muted-foreground">{t("wake_list_empty")}</p>
-            <p className="mt-1 text-xs text-muted-foreground/80">{t("wake_list_empty_hint")}</p>
-          </div>
-        ) : (
-          <div className={cn("space-y-2 transition-opacity", loading && "pointer-events-none opacity-60")}>
-            {showSearch && <SearchBox value={query} onChange={onQuery} />}
+        {(() => {
+          if (loading && !data) {
+            return (
+              <div className="flex items-center gap-2 py-2 text-xs text-muted-foreground">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" /> {t("log_connecting")}
+              </div>
+            );
+          }
+          if (error) {
+            return <LoadError message={t("wake_list_load_error")} error={error} />;
+          }
+          if (entries.length === 0) {
+            return (
+              <div className="rounded-md border border-dashed border-border bg-muted/20 px-4 py-8 text-center">
+                <p className="text-sm text-muted-foreground">{t("wake_list_empty")}</p>
+                <p className="mt-1 text-xs text-muted-foreground/80">{t("wake_list_empty_hint")}</p>
+              </div>
+            );
+          }
+          return (
+            <div className={cn("space-y-2 transition-opacity", loading && "pointer-events-none opacity-60")}>
+              {showSearch && <SearchBox value={query} onChange={onQuery} />}
 
-            <ul className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-              {shown.length === 0 ? (
-                <li className="col-span-full py-6 text-center text-xs text-muted-foreground">
-                  {t("access_search_no_match", { query: query.trim() })}
-                </li>
-              ) : (
-                pageItems.map((key) => {
-                  const e = byKey.get(key)!;
-                  const player = label(e);
-                  return (
-                    <li
-                      key={e.mc_uuid}
-                      className={cn(
-                        "flex items-center justify-between gap-3 rounded-lg border border-border p-2.5 transition-colors",
-                        e.can_wake ? "bg-card/25 hover:bg-accent/40" : "bg-muted/30",
-                      )}
-                    >
-                      <div className="min-w-0">
-                        <div className="flex min-w-0 items-center gap-2">
+              <ul className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+                {shown.length === 0 ? (
+                  <li className="col-span-full py-6 text-center text-xs text-muted-foreground">
+                    {t("access_search_no_match", { query: query.trim() })}
+                  </li>
+                ) : (
+                  pageItems.map((key) => {
+                    const e = byKey.get(key)!;
+                    const player = label(e);
+                    return (
+                      <li
+                        key={e.mc_uuid}
+                        className={cn(
+                          "flex items-center justify-between gap-3 rounded-lg border border-border p-2.5 transition-colors",
+                          e.can_wake ? "bg-card/25 hover:bg-accent/40" : "bg-muted/30",
+                        )}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex min-w-0 items-center gap-2">
                           <span
                             className={cn(
                               "truncate text-sm font-medium",
@@ -175,7 +183,8 @@ export function WakeListSection({
               />
             )}
           </div>
-        )}
+          );
+        })()}
 
         <FeedbackLine fb={fb} />
       </div>

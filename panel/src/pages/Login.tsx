@@ -17,6 +17,7 @@ import { requestAssertion } from "@/lib/passkey";
 import { InlineError } from "@/components/MessageLine";
 import type { PlatformMode } from "@/lib/types";
 import { formatCountdown, opLoginDeadline, useOpLoginPoll } from "@/lib/opLoginPoll";
+import { cn } from "@/lib/utils";
 
 export function Login() {
   const { loading, identity, refresh } = useTier();
@@ -258,7 +259,25 @@ export function Login() {
   }
 
   const teamMode = platformMode === "team";
-  const subtitleKey = isOpHost ? "login_subtitle_op" : teamMode ? "login_subtitle_team" : "login_subtitle";
+  let subtitleKey = "login_subtitle";
+  if (isOpHost) {
+    subtitleKey = "login_subtitle_op";
+  } else if (teamMode) {
+    subtitleKey = "login_subtitle_team";
+  }
+
+  function otpButtonContent() {
+    if (submitting && !otpSent) {
+      return (
+        <>
+          <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+          {t("sending_otp")}
+        </>
+      );
+    }
+    if (countdown > 0) return `${countdown}${t("resend_in")}`;
+    return t("send_otp");
+  }
 
   return (
     <AuthLayout
@@ -335,16 +354,7 @@ export function Login() {
                       disabled={submitting || !email.trim() || countdown > 0}
                       className="shrink-0 font-normal"
                     >
-                      {submitting && !otpSent ? (
-                        <>
-                          <Loader2 className="mr-1 h-3 w-3 animate-spin" />
-                          {t("sending_otp")}
-                        </>
-                      ) : countdown > 0 ? (
-                        `${countdown}${t("resend_in")}`
-                      ) : (
-                        t("send_otp")
-                      )}
+                      {otpButtonContent()}
                     </Button>
                   </div>
                   {otpSent && (
@@ -499,7 +509,10 @@ export function Login() {
                     type="button"
                     onClick={() => switchTab("op")}
                     disabled={submitting}
-                    className="inline-flex items-center gap-1.5 text-xs text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline disabled:pointer-events-none disabled:opacity-50"
+                    className={cn(
+                      "inline-flex items-center gap-1.5 text-xs text-muted-foreground underline-offset-4 transition-colors",
+                      "hover:text-foreground hover:underline disabled:pointer-events-none disabled:opacity-50",
+                    )}
                   >
                     <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
                     {t("tab_op_btn")}

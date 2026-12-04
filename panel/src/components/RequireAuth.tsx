@@ -21,11 +21,12 @@ export function RequireAuth() {
   if (unauthenticated) {
     const back = location.pathname + location.search;
     const to = back === "/" ? "/login" : `/login?next=${encodeURIComponent(back)}`;
-    const state = teamModeBlocked
-      ? { teamModeBlocked: true }
-      : sessionEnded
-        ? { sessionEnded: true }
-        : undefined;
+    let state: { teamModeBlocked?: boolean; sessionEnded?: boolean } | undefined;
+    if (teamModeBlocked) {
+      state = { teamModeBlocked: true };
+    } else if (sessionEnded) {
+      state = { sessionEnded: true };
+    }
     return <Navigate to={to} replace state={state} />;
   }
   return <Outlet />;

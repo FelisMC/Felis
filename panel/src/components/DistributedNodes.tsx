@@ -13,7 +13,16 @@ import { shownPhase } from "@/components/PhaseBadge";
 import { formatBytes, formatRelative } from "@/lib/format";
 import { api, humanizeError } from "@/lib/api";
 import { useAsync, useConfig, usePolling, useRefreshSignal } from "@/lib/hooks";
-import { NODE_PAGE_SIZE, NODE_SEARCH_THRESHOLD, compareNodeServers, compareNodesByHealth, groupServersByNode, isNodeBehind, nodeHealthCategory, type NodeHealthCategory } from "@/lib/nodes";
+import {
+  NODE_PAGE_SIZE,
+  NODE_SEARCH_THRESHOLD,
+  compareNodeServers,
+  compareNodesByHealth,
+  groupServersByNode,
+  isNodeBehind,
+  nodeHealthCategory,
+  type NodeHealthCategory,
+} from "@/lib/nodes";
 import { useTier } from "@/lib/tier";
 import type { ExecutionNode, FleetServer, HostOverview, NodeFreeMemory, NodeLifecycleAction, NodeUsage } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -21,6 +30,31 @@ import { NodeLoadCell, NodeServerPanel } from "./nodes/NodePanels";
 import { MigrationDialog, UnfenceController } from "./nodes/NodeDialogs";
 
 export { MigrationDialog };
+
+type NodeClusterMode = "distributed" | "single" | "unknown";
+
+const NODE_MODE_BADGE: Record<NodeClusterMode, { variant: "muted" | "default"; key: string }> = {
+  unknown: { variant: "muted", key: "admin:platform_distribution_unknown" },
+  distributed: { variant: "default", key: "admin:platform_distribution_enabled" },
+  single: { variant: "muted", key: "admin:platform_distribution_disabled" },
+};
+
+const NODE_ROLE_KEY = {
+  controller: "nodes_role_controller",
+  worker: "nodes_role_worker",
+} as const;
+
+function resolveNodeMode(distributed: boolean | null | undefined): NodeClusterMode {
+  if (distributed === null) return "unknown";
+  if (distributed === false) return "single";
+  return "distributed";
+}
+
+function formatNodeVersion(k3sVersion?: string, felisVersion?: string): string {
+  if (k3sVersion) return `k3s ${k3sVersion}`;
+  if (felisVersion) return `Felis ${felisVersion}`;
+  return "";
+}
 
 const NODE_ROW_GRID =
   "md:grid md:grid-cols-[minmax(13rem,2.1fr)_minmax(10rem,1.35fr)_minmax(10.5rem,1.3fr)_minmax(6.5rem,0.85fr)_minmax(7.5rem,auto)] md:items-center md:gap-3";
@@ -60,8 +94,7 @@ export function DistributedNodes({
   const cfg = useConfig();
   const inRouter = useInRouterContext();
 
-  const mode: "distributed" | "single" | "unknown" =
-    distributed === null ? "unknown" : distributed === false ? "single" : "distributed";
+  const mode: NodeClusterMode = resolveNodeMode(distributed);
   const effectiveHA = controllerHA ?? !!cfg?.controllerHA;
   const buildVersion = cfg?.build?.version;
 
@@ -224,12 +257,8 @@ export function DistributedNodes({
   const showDistributedSummary = mode === "distributed" && !nodes.error && sortedNodes.length > 0;
   const showPager = mode === "distributed" && filteredNodes.length > NODE_PAGE_SIZE;
 
-  const modeBadge =
-    mode === "unknown"
-      ? { variant: "muted" as const, text: t("admin:platform_distribution_unknown") }
-      : mode === "distributed"
-        ? { variant: "default" as const, text: t("admin:platform_distribution_enabled") }
-        : { variant: "muted" as const, text: t("admin:platform_distribution_disabled") };
+  const modeMeta = NODE_MODE_BADGE[mode];
+  const modeBadge = { variant: modeMeta.variant, text: t(modeMeta.key) };
 
   return (
     <Card className="overflow-hidden">
@@ -400,11 +429,7 @@ export function DistributedNodes({
                   const nodeServers = serversForNode(n.name);
                   const runningCount = nodeServers.filter((s) => shownPhase(s) === "Running").length;
                   const addresses = (n.addresses ?? []).join(", ");
-                  const versionLabel = n.k3sVersion
-                    ? `k3s ${n.k3sVersion}`
-                    : n.felisVersion
-                      ? `Felis ${n.felisVersion}`
-                      : "";
+                  const versionLabel = formatNodeVersion(n.k3sVersion, n.felisVersion);
                   const metaLine = [addresses, n.architecture, versionLabel].filter(Boolean).join(" · ");
                   const showApproveAction =
                     isOwner && !!onSelectAction && mode === "distributed" && n.ready && n.role === "worker" && !n.approved && !n.fenced;
@@ -440,7 +465,7 @@ export function DistributedNodes({
                             <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", HEALTH_DOT_CLASS[category])} />
                             <code className="truncate font-mono text-[13px] font-semibold text-foreground">{n.name}</code>
                             <Badge variant="muted">
-                              {t(n.role === "controller" ? "nodes_role_controller" : n.role === "worker" ? "nodes_role_worker" : "node_unassigned")}
+                              {t(NODE_ROLE_KEY[n.role as keyof typeof NODE_ROLE_KEY] ?? "node_unassigned")}
                             </Badge>
                           </div>
                           {metaLine && (

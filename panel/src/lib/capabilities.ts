@@ -56,9 +56,15 @@ export function resolvePlatformCapabilities(
   const configFallback = config?.fallback === true;
   const distributed = !config || configFallback ? null : config.distributed === true;
   const isDistributed = distributed === true;
+function resolveLobbyInstalled(noLobby: boolean | undefined, loaded: boolean, available: boolean): boolean {
+  if (noLobby === true) return false;
+  if (loaded) return available;
+  return true;
+}
+
   const controllerHA = config?.controllerHA === true;
   const nano = config?.nano === true;
-  const lobbyInstalled = config?.noLobby === true ? false : loaded ? features.lobbyAvailable : true;
+  const lobbyInstalled = resolveLobbyInstalled(config?.noLobby, loaded, features.lobbyAvailable);
   const lobby = resolveLobbyState(lobbyInstalled, features.useLobby);
   const mode: PlatformMode = features.mode === PlatformModes.Community ? PlatformModes.Community : PlatformModes.Team;
   const customImages = features.customImages === true;

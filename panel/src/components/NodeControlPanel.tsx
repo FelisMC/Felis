@@ -125,26 +125,29 @@ export function NodeControlPanel({
     setSubmitting(true);
     setError(null);
     try {
-      const haParams =
-        action === "enable-ha" && vip.trim()
-          ? {
-              params: {
-                vip: vip.trim(),
-                ...(vipInterface.trim() ? { vipInterface: vipInterface.trim() } : {}),
-                ...(vrid.trim() ? { vrid: vrid.trim() } : {}),
-              },
-            }
-          : {};
+      const params: Record<string, string> = {};
+      if (action === "enable-ha" && vip.trim()) {
+        params.vip = vip.trim();
+        if (vipInterface.trim()) params.vipInterface = vipInterface.trim();
+        if (vrid.trim()) params.vrid = vrid.trim();
+      }
+      const startPayload: Parameters<typeof api.startNodeTask>[0] = {
+        action,
+        confirmMaintenance: confirmed,
+      };
+      if (needsNode) {
+        startPayload.name = name.trim();
+        startPayload.sshTarget = ssh.trim();
+      }
+      if (needsIP) {
+        startPayload.externalIP = ip.trim();
+        startPayload.peers = peers.split(/[\s,]+/).filter(Boolean);
+      }
+      if (Object.keys(params).length > 0) {
+        startPayload.params = params;
+      }
       const result: NodeControlTask = await reauth.guard(() =>
-        retry && id
-          ? api.retryNodeTask(id)
-          : api.startNodeTask({
-              action,
-              ...(needsNode ? { name: name.trim(), sshTarget: ssh.trim() } : {}),
-              ...(needsIP ? { externalIP: ip.trim(), peers: peers.split(/[\s,]+/).filter(Boolean) } : {}),
-              ...haParams,
-              confirmMaintenance: confirmed,
-            }),
+        retry && id ? api.retryNodeTask(id) : api.startNodeTask(startPayload),
       );
       setId(result.id);
       setConfirmed(false);

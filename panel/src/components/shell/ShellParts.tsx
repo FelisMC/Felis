@@ -20,8 +20,12 @@ import { PoweredBy } from "@/components/PoweredBy";
 import { phaseColor } from "@/components/PhaseBadge";
 import { type ActiveServerMeta } from "@/components/ShellContext";
 
-export const TOP_BTN =
-  "inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md border border-border bg-card px-2 text-xs font-medium text-foreground transition-[color,background-color,border-color,transform] duration-150 ease-out hover:border-muted-foreground/30 hover:bg-accent/70 active:scale-[0.97] active:duration-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-45";
+export const TOP_BTN = cn(
+  "inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md border border-border bg-card px-2 text-xs font-medium text-foreground",
+  "transition-[color,background-color,border-color,transform] duration-150 ease-out hover:border-muted-foreground/30 hover:bg-accent/70",
+  "active:scale-[0.97] active:duration-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+  "disabled:cursor-not-allowed disabled:opacity-45",
+);
 
 export function routeMotionKey(pathname: string): string {
   const serverMatch = pathname.match(/^\/servers\/[^/]+/);
@@ -64,7 +68,8 @@ export function SectionGroup({
           onClick={onNavigate}
           className={({ isActive }) =>
             cn(
-              "group relative z-10 flex items-center gap-2.5 rounded-md px-3 py-[6.5px] text-[12.5px] transition-[color,background-color,transform] duration-150 ease-out active:scale-[0.98]",
+              "group relative z-10 flex items-center gap-2.5 rounded-md px-3 py-[6.5px] text-[12.5px]",
+              "transition-[color,background-color,transform] duration-150 ease-out active:scale-[0.98]",
               isActive
                 ? cn(
                     "font-medium text-foreground",
@@ -112,7 +117,11 @@ export function UserStrip({ compact = false }: { compact?: boolean }) {
       <div className="flex min-w-0 items-center gap-1.5">
         <Link
           to="/account"
-          className="inline-flex h-7 min-w-0 items-center gap-2 rounded-md border border-border bg-card px-2.5 text-xs transition-[color,background-color,border-color,transform] duration-150 ease-out hover:border-muted-foreground/30 hover:bg-accent/70 active:scale-[0.98]"
+          className={cn(
+            "inline-flex h-7 min-w-0 items-center gap-2 rounded-md border border-border bg-card px-2.5 text-xs",
+            "transition-[color,background-color,border-color,transform] duration-150 ease-out",
+            "hover:border-muted-foreground/30 hover:bg-accent/70 active:scale-[0.98]",
+          )}
           title={identity?.email ?? ""}
         >
           <span className="max-w-[160px] truncate font-medium text-foreground">
@@ -183,10 +192,16 @@ export function LangToggle() {
   );
 }
 
+const THEME_LABEL_KEY: Record<ThemePreference, string> = {
+  light: "theme_light",
+  dark: "theme_dark",
+  system: "theme_system",
+};
+
 export function ThemeToggle() {
   const { preference, setTheme } = useTheme();
   const { t } = useTranslation("common");
-  const label = preference === "light" ? t("theme_light") : preference === "dark" ? t("theme_dark") : t("theme_system");
+  const label = t(THEME_LABEL_KEY[preference]);
 
   return (
     <Select value={preference} onValueChange={(value) => setTheme(value as ThemePreference)}>
@@ -218,7 +233,10 @@ export function ConnectionBanner() {
   return (
     <div
       role="alert"
-      className="flex animate-slide-down flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-800 dark:text-amber-200"
+      className={cn(
+        "flex animate-slide-down flex-wrap items-center justify-between gap-2 border-b border-amber-500/30",
+        "bg-amber-500/10 px-4 py-2 text-xs text-amber-800 dark:text-amber-200",
+      )}
     >
       <span className="flex min-w-0 items-center gap-2">
         <WifiOff className="h-3.5 w-3.5 shrink-0" />
@@ -303,10 +321,20 @@ export function MobileNav({ sections }: { sections: NavSection[] }) {
         <Menu className="h-4 w-4" />
       </DialogPrimitive.Trigger>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm duration-200 ease-out data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:duration-150 data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 md:hidden" />
+        <DialogPrimitive.Overlay
+          className={cn(
+            "fixed inset-0 z-50 bg-black/55 backdrop-blur-sm duration-200 ease-out md:hidden",
+            "data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:duration-150",
+            "data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
+          )}
+        />
         <DialogPrimitive.Content
           aria-describedby={undefined}
-          className="fixed inset-y-0 left-0 z-50 flex w-60 max-w-[82vw] flex-col border-r border-border bg-sidebar py-3 shadow-2xl duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:duration-200 data-[state=closed]:slide-out-to-left data-[state=open]:slide-in-from-left md:hidden"
+          className={cn(
+            "fixed inset-y-0 left-0 z-50 flex w-60 max-w-[82vw] flex-col border-r border-border bg-sidebar py-3 shadow-2xl",
+            "duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] data-[state=open]:animate-in data-[state=closed]:animate-out",
+            "data-[state=closed]:duration-200 data-[state=closed]:slide-out-to-left data-[state=open]:slide-in-from-left md:hidden",
+          )}
         >
           <div className="mb-2 flex h-9 items-center justify-between border-b border-border/60 px-4 pb-2">
             <DialogPrimitive.Title className="flex items-center gap-2 text-[13.5px] font-semibold tracking-tight">

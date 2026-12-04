@@ -14,6 +14,12 @@ import { useTheme } from "@/lib/theme";
 
 const languages = { yaml, yml: yaml, properties, toml, json, js: javascript, xml, sh: shell };
 
+function detectLineBreak(text: string): "\r\n" | "\r" | "\n" {
+  if (text.includes("\r\n")) return "\r\n";
+  if (text.includes("\r") && !text.includes("\n")) return "\r";
+  return "\n";
+}
+
 export function TextFileEditor({ path, value, onChange, onSave, label }: {
   path: string;
   value: string;
@@ -31,7 +37,7 @@ export function TextFileEditor({ path, value, onChange, onSave, label }: {
   useEffect(() => {
     const extension = path.split(".").pop()?.toLowerCase() ?? "";
     const language = languages[extension as keyof typeof languages];
-    const lineBreak = value.includes("\r\n") ? "\r\n" : value.includes("\r") && !value.includes("\n") ? "\r" : "\n";
+    const lineBreak = detectLineBreak(value);
     const editor = new EditorView({
       parent: host.current!,
       state: EditorState.create({
@@ -54,7 +60,7 @@ export function TextFileEditor({ path, value, onChange, onSave, label }: {
     editor.focus();
     return () => { editor.destroy(); view.current = null; };
     // A file gets one editor; text and theme changes update it without losing history.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Recreate editor only on file change; text and theme update in place.
   }, [path, label]);
 
   useEffect(() => {

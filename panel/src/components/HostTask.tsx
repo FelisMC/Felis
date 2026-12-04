@@ -11,6 +11,12 @@ import { saveBlob } from "@/lib/download";
 import { useAsync, usePolling, useRefreshSignal } from "@/lib/hooks";
 import type { HostTaskAction, NodeControlRequest, NodeControlTask } from "@/lib/types";
 
+function taskBadgeVariant(state: NodeControlTask["state"]): "destructive" | "default" | "muted" {
+  if (isJobFailed(state)) return "destructive";
+  if (isJobSucceeded(state)) return "default";
+  return "muted";
+}
+
 // Host tasks require fresh authentication; any active task makes the host busy.
 export function useHostTask(actions: HostTaskAction[]) {
   const reauth = useReauth();
@@ -24,10 +30,16 @@ export function useHostTask(actions: HostTaskAction[]) {
   const task = detail.data;
   const running = task?.state === JobStatus.Running;
   const otherRunning = !!list.data?.tasks.some((t) => t.state === JobStatus.Running && t.id !== id);
+  let pollIntervalMs = 30000;
+  if (running) {
+    pollIntervalMs = 2000;
+  } else if (otherRunning) {
+    pollIntervalMs = 5000;
+  }
   usePolling(() => {
     list.reload();
     if (id) detail.reload();
-  }, running ? 2000 : otherRunning ? 5000 : 30000);
+  }, pollIntervalMs);
   useRefreshSignal(list.reload);
   useRefreshSignal(detail.reload);
   async function start(request: NodeControlRequest): Promise<NodeControlTask | null> {
@@ -87,7 +99,7 @@ export function HostTaskStatus({ task, onRetry, retryDisabled }: { task: NodeCon
   return (
     <section aria-label={t("host_task_progress")} className="space-y-3 rounded-lg border border-border p-4">
       <div className="flex flex-wrap items-center gap-3">
-        <Badge variant={isJobFailed(task.state) ? "destructive" : isJobSucceeded(task.state) ? "default" : "muted"}>
+        <Badge variant={taskBadgeVariant(task.state)}>
           {task.state === JobStatus.Running && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
           {t(`node_control_state_${task.state}`)}
         </Badge>
@@ -134,7 +146,14 @@ export function HostTaskStatus({ task, onRetry, retryDisabled }: { task: NodeCon
 /** HostTaskNotice is the line a card shows while the host runs another task. */
 export function HostTaskNotice({ otherRunning, available, loading }: { otherRunning: boolean; available: boolean; loading: boolean }) {
   const { t } = useTranslation("admin");
-  if (loading) return <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />{t("node_control_loading")}</p>;
+  if (loading) {
+    return (
+      <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+        <Loader2 className="h-4 w-4 animate-spin" />
+        {t("node_control_loading")}
+      </p>
+    );
+  }
   if (!available) return <p role="status" className="text-sm text-muted-foreground">{t("node_control_unavailable")}</p>;
   if (otherRunning) return <p role="status" className="text-sm text-muted-foreground">{t("host_task_other_running")}</p>;
   return null;

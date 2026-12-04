@@ -102,19 +102,15 @@ export function ImageBuildPage({
     const timer = setTimeout(() => setSubQuery(subSearch.trim()), SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [subSearch]);
-  const subsQ = useAsync(
-    () =>
-      dialogOpen
-        ? // A non-owner only ever sees approved rows, so the server narrows to those.
-          api.listSubmissions({
-            status: isOwner ? undefined : "approved",
-            query: subQuery || undefined,
-            limit: SUBMISSION_PICK_LIMIT,
-          })
-        : Promise.resolve(null),
-    [dialogOpen, isOwner, subQuery],
-    { keepPrevious: true },
-  );
+  const subsQ = useAsync(() => {
+    if (!dialogOpen) return Promise.resolve(null);
+    // A non-owner only ever sees approved rows, so the server narrows to those.
+    return api.listSubmissions({
+      status: isOwner ? undefined : "approved",
+      query: subQuery || undefined,
+      limit: SUBMISSION_PICK_LIMIT,
+    });
+  }, [dialogOpen, isOwner, subQuery], { keepPrevious: true });
   const submissions = useMemo(() => subsQ.data?.submissions ?? [], [subsQ.data]);
   const [selectedSub, setSelectedSub] = useState<Submission | null>(null);
 
@@ -269,26 +265,43 @@ export function ImageBuildPage({
                 <SelectValue placeholder={t("build_import_submission_placeholder")} />
               </SelectTrigger>
               <SelectContent className="max-h-60 overflow-y-auto">
-                {subsQ.loading && !subsQ.data ? (
-                  <SelectItem value="_loading" disabled>
-                    {t("common:loading_config")}...
-                  </SelectItem>
-                ) : subsQ.error && !subsQ.data ? (
-                  <SelectItem value="_failed" disabled>
-                    {t("build_import_submission_unavailable")}
-                  </SelectItem>
-                ) : visibleSubmissions.length === 0 ? (
-                  <SelectItem value="_none" disabled>
-                    {subQuery
-                      ? t("build_import_submission_no_match", { query: subQuery })
-                      : t("build_import_submission_none")}
-                  </SelectItem>
-                ) : (
-                  visibleSubmissions.map((sub) => (
+                {(() => {
+                  if (subsQ.loading && !subsQ.data) {
+                    return (
+                      <SelectItem value="_loading" disabled>
+                        {t("common:loading_config")}...
+                      </SelectItem>
+                    );
+                  }
+                  if (subsQ.error && !subsQ.data) {
+                    return (
+                      <SelectItem value="_failed" disabled>
+                        {t("build_import_submission_unavailable")}
+                      </SelectItem>
+                    );
+                  }
+                  if (visibleSubmissions.length === 0) {
+                    return (
+                      <SelectItem value="_none" disabled>
+                        {subQuery
+                          ? t("build_import_submission_no_match", { query: subQuery })
+                          : t("build_import_submission_none")}
+                      </SelectItem>
+                    );
+                  }
+                  const statusLabelKey: Record<string, string> = {
+                    pending_review: "status_pending_review",
+                    approved: "status_approved",
+                    rejected: "status_rejected",
+                  };
+                  return visibleSubmissions.map((sub) => (
                     <SelectItem
                       key={sub.id}
                       value={sub.id}
-                      className="w-full pr-4 [&>span:not(.absolute)]:flex-1 [&>span:not(.absolute)]:flex [&>span:not(.absolute)]:items-center [&>span:not(.absolute)]:justify-between"
+                      className={[
+                        "w-full pr-4 [&>span:not(.absolute)]:flex-1",
+                        "[&>span:not(.absolute)]:flex [&>span:not(.absolute)]:items-center [&>span:not(.absolute)]:justify-between",
+                      ].join(" ")}
                     >
                       <div className="flex items-center gap-2 min-w-0">
                         <span className="font-semibold truncate">{sub.display_name}</span>
@@ -296,17 +309,19 @@ export function ImageBuildPage({
                           {sub.id}
                         </span>
                       </div>
-                      <span className={cn(
-                        "text-[10px] font-semibold px-1.5 py-0.5 rounded border shrink-0",
-                        sub.status === "pending_review" && "bg-amber-500/10 text-amber-500 border-amber-500/20",
-                        sub.status === "approved" && "bg-emerald-500/10 text-emerald-500 border-emerald-500/20",
-                        sub.status === "rejected" && "bg-rose-500/10 text-rose-500 border-rose-500/20"
-                      )}>
-                        {sub.status === "pending_review" ? t("status_pending_review") : sub.status === "approved" ? t("status_approved") : t("status_rejected")}
+                      <span
+                        className={cn(
+                          "text-[10px] font-semibold px-1.5 py-0.5 rounded border shrink-0",
+                          sub.status === "pending_review" && "bg-amber-500/10 text-amber-500 border-amber-500/20",
+                          sub.status === "approved" && "bg-emerald-500/10 text-emerald-500 border-emerald-500/20",
+                          sub.status === "rejected" && "bg-rose-500/10 text-rose-500 border-rose-500/20",
+                        )}
+                      >
+                        {t(statusLabelKey[sub.status] ?? "status_rejected")}
                       </span>
                     </SelectItem>
-                  ))
-                )}
+                  ));
+                })()}
               </SelectContent>
             </Select>
             {!!subsQ.error && (
@@ -437,60 +452,79 @@ export function ImageBuildPage({
 
           {/* List Content. A failed refresh keeps the rows already shown and
               says so above them; with nothing shown yet it takes the card. */}
-          {buildPage === null && listError ? (
-            <ErrorState error={listError} onRetry={reloadBuilds} />
-          ) : buildPage === null && loadingBuilds ? (
-            <div className="py-12"><Loading /></div>
-          ) : builds.length === 0 ? (
-            <div className="p-4">
-              <EmptyState
-                title={query ? t("search_no_results") : t("no_builds_title")}
-                hint={query ? t("search_no_results_hint") : t("no_builds_hint")}
-              />
-            </div>
-          ) : (
-            <div className="w-full">
-              {listError !== null && (
-                <div className="flex flex-wrap items-center gap-2 px-4 pt-3">
-                  <MessageLine
-                    kind="error"
-                    message={t("builds_refresh_failed", { reason: humanizeError(listError) })}
-                    className="flex-1"
+          {(() => {
+            if (buildPage === null && listError) {
+              return <ErrorState error={listError} onRetry={reloadBuilds} />;
+            }
+            if (buildPage === null && loadingBuilds) {
+              return <div className="py-12"><Loading /></div>;
+            }
+            if (builds.length === 0) {
+              return (
+                <div className="p-4">
+                  <EmptyState
+                    title={query ? t("search_no_results") : t("no_builds_title")}
+                    hint={query ? t("search_no_results_hint") : t("no_builds_hint")}
                   />
-                  <Button variant="outline" size="sm" onClick={reloadBuilds}>
-                    {t("common:try_again")}
-                  </Button>
                 </div>
-              )}
-              {/* Build rows. A grid per row, like the image list: at md and up the
-                  columns line up under the header; narrower, each build stacks so
-                  its status and actions stay on screen. */}
-              <div className="hidden md:grid grid-cols-[minmax(0,1fr)_6rem_minmax(0,11rem)_5.5rem_5.5rem_10.5rem] gap-4 px-4 py-2.5 text-[11px] font-semibold text-muted-foreground border-b select-none">
-                <div>{t("table_ref")}</div>
-                <div className="text-center">{t("table_status")}</div>
-                <div>{t("table_requester")}</div>
-                <div className="text-center">{t("table_created_at")}</div>
-                <div className="text-center">{t("table_duration")}</div>
-                <div className="text-right">{t("table_action")}</div>
-              </div>
-              <ul className="divide-y divide-border">
-                {builds.map((b) => (
-                  <li
-                    key={b.id}
-                    className={cn(
-                      "px-4 py-3 text-xs transition-colors",
-                      activeLogBuildId === b.id ? "bg-primary/5" : "hover:bg-accent/40",
-                    )}
-                  >
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 md:grid md:grid-cols-[minmax(0,1fr)_6rem_minmax(0,11rem)_5.5rem_5.5rem_10.5rem] md:gap-4">
-                      {/* Image reference, build id, and the failure if any */}
-                      <div className="flex w-full min-w-0 flex-col gap-0.5 md:w-auto">
-                        <span
-                          className="font-mono font-medium text-foreground select-all truncate"
-                          title={`${t("image_ref_label")}: ${b.image_ref}${b.base_image ? `\n${t("base_image_label")}: ${b.base_image}` : ""}${b.context_ref ? `\n${t("context_ref_label")}: ${b.context_ref}` : ""}`}
-                        >
-                          {b.image_ref}
-                        </span>
+              );
+            }
+            return (
+              <div className="w-full">
+                {listError !== null && (
+                  <div className="flex flex-wrap items-center gap-2 px-4 pt-3">
+                    <MessageLine
+                      kind="error"
+                      message={t("builds_refresh_failed", { reason: humanizeError(listError) })}
+                      className="flex-1"
+                    />
+                    <Button variant="outline" size="sm" onClick={reloadBuilds}>
+                      {t("common:try_again")}
+                    </Button>
+                  </div>
+                )}
+                {/* Build rows. A grid per row, like the image list: at md and up the
+                    columns line up under the header; narrower, each build stacks so
+                    its status and actions stay on screen. */}
+                <div
+                  className={cn(
+                    "hidden md:grid grid-cols-[minmax(0,1fr)_6rem_minmax(0,11rem)_5.5rem_5.5rem_10.5rem] gap-4",
+                    "px-4 py-2.5 text-[11px] font-semibold text-muted-foreground border-b select-none",
+                  )}
+                >
+                  <div>{t("table_ref")}</div>
+                  <div className="text-center">{t("table_status")}</div>
+                  <div>{t("table_requester")}</div>
+                  <div className="text-center">{t("table_created_at")}</div>
+                  <div className="text-center">{t("table_duration")}</div>
+                  <div className="text-right">{t("table_action")}</div>
+                </div>
+                <ul className="divide-y divide-border">
+                  {builds.map((b) => {
+                    const imageTitle = [
+                      `${t("image_ref_label")}: ${b.image_ref}`,
+                      b.base_image ? `${t("base_image_label")}: ${b.base_image}` : "",
+                      b.context_ref ? `${t("context_ref_label")}: ${b.context_ref}` : "",
+                    ]
+                      .filter(Boolean)
+                      .join("\n");
+                    return (
+                      <li
+                        key={b.id}
+                        className={cn(
+                          "px-4 py-3 text-xs transition-colors",
+                          activeLogBuildId === b.id ? "bg-primary/5" : "hover:bg-accent/40",
+                        )}
+                      >
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 md:grid md:grid-cols-[minmax(0,1fr)_6rem_minmax(0,11rem)_5.5rem_5.5rem_10.5rem] md:gap-4">
+                          {/* Image reference, build id, and the failure if any */}
+                          <div className="flex w-full min-w-0 flex-col gap-0.5 md:w-auto">
+                            <span
+                              className="font-mono font-medium text-foreground select-all truncate"
+                              title={imageTitle}
+                            >
+                              {b.image_ref}
+                            </span>
                         <span className="font-mono text-[10px] text-muted-foreground select-all">{b.id}</span>
                         {b.error && (
                           <div className="flex items-start gap-1.5 text-[11px] text-destructive font-medium mt-0.5 select-text">
@@ -578,23 +612,25 @@ export function ImageBuildPage({
                         </div>
                       </>
                     )}
-                  </li>
-                ))}
-              </ul>
+                      </li>
+                    );
+                  })}
+                </ul>
 
-              {/* Pagination */}
-              {total > PAGE_SIZE && (
-                <div className="p-4 border-t">
-                  <Pagination
-                    page={page}
-                    pageSize={PAGE_SIZE}
-                    total={total}
-                    onChange={setPage}
-                  />
-                </div>
-              )}
-            </div>
-          )}
+                {/* Pagination */}
+                {total > PAGE_SIZE && (
+                  <div className="p-4 border-t">
+                    <Pagination
+                      page={page}
+                      pageSize={PAGE_SIZE}
+                      total={total}
+                      onChange={setPage}
+                    />
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </CardContent>
       </Card>
 

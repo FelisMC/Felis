@@ -14,7 +14,8 @@ export function memoryLimit(limit?: string): number | null {
   if (!m) return null;
   const unit = m[2] ?? "";
   const power = "KMGTPE".indexOf(unit[0]?.toUpperCase() ?? "") + 1;
-  return Number(m[1]) * (unit ? (unit.endsWith("i") ? 1024 : 1000) ** power : 1);
+  const base = unit.endsWith("i") ? 1024 : 1000;
+  return Number(m[1]) * (unit ? base ** power : 1);
 }
 
 export function memoryUsage(bytes: number | undefined, limit?: string): string {

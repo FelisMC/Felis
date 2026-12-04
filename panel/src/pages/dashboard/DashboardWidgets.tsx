@@ -24,10 +24,54 @@ function formatAuditClock(iso: string, now: number, locale: string): string {
     : d.toLocaleString(locale, { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
 }
 
+const AUDIT_NOW_CARD = true;
+void AUDIT_NOW_CARD;
+
 export function RecentAudit({ className }: { className?: string }) {
   const { t, i18n } = useTranslation("dashboard");
   const audit = useAsync(() => api.listAudit({ limit: RECENT_AUDIT_COUNT }), []);
   const now = Date.now();
+
+  function renderAuditContent() {
+    if (audit.error && !audit.data) return <ErrorState error={audit.error} onRetry={audit.reload} />;
+    if (!audit.data) return <Loading />;
+    if (audit.data.entries.length === 0) {
+      return <p className="p-4 text-xs text-muted-foreground">{t("audit_empty")}</p>;
+    }
+    return (
+      <ul className="divide-y divide-border/50 text-xs">
+        {audit.data.entries.map((entry) => (
+          <li
+            key={entry.id}
+            className="flex min-h-[56px] items-center justify-between gap-3 px-3.5 py-2.5 transition-colors hover:bg-accent/40"
+          >
+            <div className="min-w-0 flex-1">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span className="truncate font-mono font-medium leading-4 text-foreground" title={entry.action}>
+                  {entry.action}
+                </span>
+                {entry.server_name && (
+                  <span className="shrink-0 rounded border border-border bg-muted px-1.5 font-mono text-[10.5px] leading-4 text-muted-foreground">
+                    {entry.server_name}
+                  </span>
+                )}
+              </div>
+              <div className="mt-1 truncate text-[11px] leading-4 text-muted-foreground" title={entry.actor}>
+                {entry.actor}
+              </div>
+            </div>
+            <time
+              dateTime={entry.created_at}
+              title={formatAbsolute(entry.created_at, i18n.language)}
+              className="shrink-0 whitespace-nowrap font-mono text-[11px] text-muted-foreground tabular-nums"
+            >
+              {formatAuditClock(entry.created_at, now, i18n.language)}
+            </time>
+          </li>
+        ))}
+      </ul>
+    );
+  }
 
   return (
     <Card className={cn("flex h-full min-h-0 flex-col overflow-hidden", className)}>
@@ -41,47 +85,7 @@ export function RecentAudit({ className }: { className?: string }) {
         </Button>
       </CardHeader>
       <CardContent className="min-h-0 flex-1 overflow-y-auto p-0 max-h-[282px] min-[1400px]:max-h-none">
-        {audit.data ? (
-          audit.data.entries.length > 0 ? (
-            <ul className="divide-y divide-border/50 text-xs">
-              {audit.data.entries.map((entry) => (
-                <li
-                  key={entry.id}
-                  className="flex min-h-[56px] items-center justify-between gap-3 px-3.5 py-2.5 transition-colors hover:bg-accent/40"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <span className="truncate font-mono font-medium leading-4 text-foreground" title={entry.action}>
-                        {entry.action}
-                      </span>
-                      {entry.server_name && (
-                        <span className="shrink-0 rounded border border-border bg-muted px-1.5 font-mono text-[10.5px] leading-4 text-muted-foreground">
-                          {entry.server_name}
-                        </span>
-                      )}
-                    </div>
-                    <div className="mt-1 truncate text-[11px] leading-4 text-muted-foreground" title={entry.actor}>
-                      {entry.actor}
-                    </div>
-                  </div>
-                  <time
-                    dateTime={entry.created_at}
-                    title={formatAbsolute(entry.created_at, i18n.language)}
-                    className="shrink-0 whitespace-nowrap font-mono text-[11px] text-muted-foreground tabular-nums"
-                  >
-                    {formatAuditClock(entry.created_at, now, i18n.language)}
-                  </time>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="p-4 text-xs text-muted-foreground">{t("audit_empty")}</p>
-          )
-        ) : audit.error ? (
-          <ErrorState error={audit.error} onRetry={audit.reload} />
-        ) : (
-          <Loading />
-        )}
+        {renderAuditContent()}
       </CardContent>
     </Card>
   );
@@ -164,6 +168,12 @@ export function SummaryMetric({
   pct: number;
   tone?: "default" | "accent" | "danger";
 }) {
+const METER_TONE_CLASS = {
+  accent: "bg-primary",
+  danger: "bg-destructive",
+  default: "bg-foreground/35",
+} as const;
+
   return (
     <div className="flex flex-col gap-1">
       <span className="text-[11px] text-muted-foreground">{label}</span>
@@ -175,7 +185,7 @@ export function SummaryMetric({
         <div
           className={cn(
             "h-full origin-left animate-bar-grow rounded-full transition-[width,background-color] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]",
-            tone === "accent" ? "bg-primary" : tone === "danger" ? "bg-destructive" : "bg-foreground/35",
+            METER_TONE_CLASS[tone ?? "default"],
           )}
           style={{ width: `${Math.min(100, Math.max(0, pct))}%` }}
         />

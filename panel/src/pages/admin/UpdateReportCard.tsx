@@ -34,15 +34,12 @@ export function UpdateReportCard() {
   const available = report?.components.filter((c) => c.state === "available") ?? [];
   const selectors = [...new Set(available.map((c) => c.selector).filter((s): s is string => !!s))];
 
-  const state: "loading" | "error" | "never" | "stale" | "ok" = !data
-    ? error
-      ? "error"
-      : "loading"
-    : !report
-      ? "never"
-      : data.stale
-        ? "stale"
-        : "ok";
+  function resolveReportState(): "loading" | "error" | "never" | "stale" | "ok" {
+    if (!data) return error ? "error" : "loading";
+    if (!report) return "never";
+    return data.stale ? "stale" : "ok";
+  }
+  const state = resolveReportState();
 
   const badge = (() => {
     if (state === "never") {
@@ -75,20 +72,15 @@ export function UpdateReportCard() {
     );
   })();
 
+  let reportIconTone = "text-primary";
+  if (state === "stale" || state === "never") reportIconTone = "text-destructive";
+  else if (available.length > 0) reportIconTone = "text-amber-500";
+
   return (
     <Card className="w-full">
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
-          <div
-            className={cn(
-              "hidden sm:block",
-              state === "stale" || state === "never"
-                ? "text-destructive"
-                : available.length > 0
-                  ? "text-amber-500"
-                  : "text-primary",
-            )}
-          >
+          <div className={cn("hidden sm:block", reportIconTone)}>
             <PackageCheck className="h-4 w-4" />
           </div>
           <div className="min-w-0">

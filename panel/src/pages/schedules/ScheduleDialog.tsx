@@ -13,7 +13,33 @@ import { SegmentedControl } from "@/components/SegmentedControl";
 import { api, humanizeError } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { Schedule, ScheduleEveryMinutes, ScheduleStep, ScheduleStepType, ScheduleWarnMinutes } from "@/lib/types";
-import { browserZone, DAY_PRESETS, DEFAULT_DELAY_SECONDS, draftOf, draftsOf, EVERY_OPTIONS, HOURLY, MAX_DELAY_SECONDS, MAX_LABEL, MAX_RUNS, MAX_STEPS, optionText, powers, problems, runTimes, settle, STEP_ICONS, STEP_TYPES, toInput, WARN_OPTIONS, warns, weekOrder, zoneList, type Form, type StepDraft } from "./schedule.utils";
+import {
+  browserZone,
+  DAY_PRESETS,
+  DEFAULT_DELAY_SECONDS,
+  draftOf,
+  draftsOf,
+  EVERY_OPTIONS,
+  HOURLY,
+  MAX_DELAY_SECONDS,
+  MAX_LABEL,
+  MAX_RUNS,
+  MAX_STEPS,
+  optionText,
+  powers,
+  problems,
+  runTimes,
+  settle,
+  STEP_ICONS,
+  STEP_TYPES,
+  toInput,
+  WARN_OPTIONS,
+  warns,
+  weekOrder,
+  zoneList,
+  type Form,
+  type StepDraft,
+} from "./schedule.utils";
 
 export function Why({ why, children }: { why?: string; children: React.ReactNode }) {
   return (
@@ -77,9 +103,10 @@ export function ScheduleDialog({
 
   function setType(key: number, type: ScheduleStepType) {
     setSteps((steps) =>
-      steps.map((s) =>
-        s.key === key ? { ...s, type, seconds: type === "delay" && !s.seconds ? DEFAULT_DELAY_SECONDS : s.seconds } : s,
-      ),
+      steps.map((s) => {
+        if (s.key !== key) return s;
+        return { ...s, type, seconds: type === "delay" && !s.seconds ? DEFAULT_DELAY_SECONDS : s.seconds };
+      }),
     );
   }
 

@@ -36,8 +36,12 @@ function FleetFocusCard({
   const attention = useMemo(() => servers.filter(isAttention), [servers]);
   const running = useMemo(() => servers.filter((s) => s.phase === "Running"), [servers]);
   const [picked, setPicked] = useState<FocusTab | null>(null);
-  const tab: FocusTab = picked ?? (attention.length > 0 ? "attention" : running.length > 0 ? "running" : "all");
-  const rows = tab === "attention" ? attention : tab === "running" ? running : servers;
+  let defaultTab: FocusTab = "all";
+  if (attention.length > 0) defaultTab = "attention";
+  else if (running.length > 0) defaultTab = "running";
+  const tab: FocusTab = picked ?? defaultTab;
+  const rowsByTab: Record<FocusTab, MyServerView[]> = { attention, running, all: servers };
+  const rows = rowsByTab[tab];
   const tabRowRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const tabIndicator = useSlidingIndicator(tabRowRef, '[aria-pressed="true"]', `${tab}:${servers.length}`, "x");

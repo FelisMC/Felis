@@ -229,13 +229,21 @@ function failed(path: string, status: number, statusText: string, text: string):
   } catch {
     /* no body, or not JSON: an ingress or tunnel answered */
   }
-  const err: ApiError = isApiError(parsed)
-    ? { status, code: parsed.error.code, message: parsed.error.message, ...(typeof parsed.error.request_id === "string" && { request_id: parsed.error.request_id }) }
-    : {
-        status,
-        code: status >= 500 ? "upstream_unavailable" : "error",
-        message: statusText,
-      };
+  let err: ApiError;
+  if (isApiError(parsed)) {
+    err = {
+      status,
+      code: parsed.error.code,
+      message: parsed.error.message,
+      ...(typeof parsed.error.request_id === "string" && { request_id: parsed.error.request_id }),
+    };
+  } else {
+    err = {
+      status,
+      code: status >= 500 ? "upstream_unavailable" : "error",
+      message: statusText,
+    };
+  }
   announceSetupRequired(err);
   announceSessionExpired(err, path);
   announceAccessRefused(err);

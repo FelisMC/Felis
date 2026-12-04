@@ -67,75 +67,82 @@ export function MigrationCard({ userId, hasPasskey }: { userId?: string; hasPass
           </div>
         )}
 
-        {mig.loading && !mig.data ? (
-          <Loading label={t("migration_checking")} />
-        ) : mig.error ? (
-          <ErrorState error={mig.error} onRetry={mig.reload} />
-        ) : (
-          <>
-            {!mig.data?.active && !redeemed && (
-              <p className="text-muted-foreground">
-                {t("migration_none_prefix")}
-                <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
-                  /felis migrate
-                </code>
-                {t("migration_none_suffix")}
-              </p>
-            )}
+        {(() => {
+          if (mig.loading && !mig.data) return <Loading label={t("migration_checking")} />;
+          if (mig.error) return <ErrorState error={mig.error} onRetry={mig.reload} />;
+          return (
+            <>
+              {!mig.data?.active && !redeemed && (
+                <p className="text-muted-foreground">
+                  {t("migration_none_prefix")}
+                  <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
+                    /felis migrate
+                  </code>
+                  {t("migration_none_suffix")}
+                </p>
+              )}
 
-            {state === "initiated" && (
-              <div className="space-y-2">
-                <p className="font-medium text-foreground">{t("migration_confirm_title")}</p>
-                <p className="text-muted-foreground">{t("migration_confirm_desc")}</p>
-                {hasPasskey ? (
-                  <Button size="sm" onClick={confirmWithPasskey} disabled={busy}>
-                    <Fingerprint className="mr-2 h-4 w-4" />
-                    {busy ? t("migration_confirming") : t("migration_confirm_passkey_btn")}
-                  </Button>
-                ) : !otpSent ? (
-                  <Button
-                    size="sm"
-                    disabled={busy}
-                    onClick={() =>
-                      void run(async () => {
-                        await api.migrateConfirmOTPStart();
-                        setOtpSent(true);
-                      })
+              {state === "initiated" && (
+                <div className="space-y-2">
+                  <p className="font-medium text-foreground">{t("migration_confirm_title")}</p>
+                  <p className="text-muted-foreground">{t("migration_confirm_desc")}</p>
+                  {(() => {
+                    if (hasPasskey) {
+                      return (
+                        <Button size="sm" onClick={confirmWithPasskey} disabled={busy}>
+                          <Fingerprint className="mr-2 h-4 w-4" />
+                          {busy ? t("migration_confirming") : t("migration_confirm_passkey_btn")}
+                        </Button>
+                      );
                     }
-                  >
-                    <Mail className="mr-2 h-4 w-4" />
-                    {busy ? t("sending_code") : t("migration_confirm_otp_btn")}
-                  </Button>
-                ) : (
-                  <form
-                    className="flex gap-2 max-w-md"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      void run(async () => {
-                        await api.migrateConfirmOTPVerify(otpCode.trim());
-                        // The code is spent; a later step-up (the confirmation lapsed)
-                        // starts from a fresh one.
-                        setOtpSent(false);
-                        setOtpCode("");
-                        await mig.reload();
-                      });
-                    }}
-                  >
-                    <Input
-                      value={otpCode}
-                      onChange={(e) => setOtpCode(e.target.value)}
-                      placeholder={t("otp_code_placeholder")}
-                      maxLength={6}
-                      disabled={busy}
-                      className="max-w-[12rem] font-mono text-center tracking-[0.2em]"
-                    />
-                    <Button type="submit" disabled={busy || otpCode.trim().length !== 6}>
-                      {busy ? t("migration_confirming") : t("email_verify_btn")}
-                    </Button>
-                  </form>
-                )}
-              </div>
-            )}
+                    if (!otpSent) {
+                      return (
+                        <Button
+                          size="sm"
+                          disabled={busy}
+                          onClick={() =>
+                            void run(async () => {
+                              await api.migrateConfirmOTPStart();
+                              setOtpSent(true);
+                            })
+                          }
+                        >
+                          <Mail className="mr-2 h-4 w-4" />
+                          {busy ? t("sending_code") : t("migration_confirm_otp_btn")}
+                        </Button>
+                      );
+                    }
+                    return (
+                      <form
+                        className="flex gap-2 max-w-md"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void run(async () => {
+                            await api.migrateConfirmOTPVerify(otpCode.trim());
+                            // The code is spent; a later step-up (the confirmation lapsed)
+                            // starts from a fresh one.
+                            setOtpSent(false);
+                            setOtpCode("");
+                            await mig.reload();
+                          });
+                        }}
+                      >
+                        <Input
+                          value={otpCode}
+                          onChange={(e) => setOtpCode(e.target.value)}
+                          placeholder={t("otp_code_placeholder")}
+                          maxLength={6}
+                          disabled={busy}
+                          className="max-w-[12rem] font-mono text-center tracking-[0.2em]"
+                        />
+                        <Button type="submit" disabled={busy || otpCode.trim().length !== 6}>
+                          {busy ? t("migration_confirming") : t("email_verify_btn")}
+                        </Button>
+                      </form>
+                    );
+                  })()}
+                </div>
+              )}
 
             {state === "confirmed" && (
               <form
@@ -232,8 +239,9 @@ export function MigrationCard({ userId, hasPasskey }: { userId?: string; hasPass
             )}
 
             <InlineError message={err} />
-          </>
-        )}
+            </>
+          );
+        })()}
       </CardContent>
     </Card>
   );

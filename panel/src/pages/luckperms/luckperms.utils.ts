@@ -37,7 +37,10 @@ export function formatHistoryActionLabel(h: ActionHistoryItem, t: TFunction): st
     return `${sign} ${t("luckperms_group_name")}: ${h.target}`;
   }
   const sign = h.action === "set" ? "+" : "-";
-  const shownValue = h.value === undefined ? "" : ` (${h.value ? "TRUE" : "FALSE"})`;
+  let shownValue = "";
+  if (h.value !== undefined) {
+    shownValue = h.value ? " (TRUE)" : " (FALSE)";
+  }
   const worldTag = h.world ? ` [${h.world}]` : "";
   return `${sign} ${h.target}${shownValue}${worldTag}`;
 }

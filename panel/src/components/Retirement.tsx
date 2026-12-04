@@ -146,7 +146,12 @@ export function DangerZone({
               <p className="text-sm font-medium">{row.title}</p>
               <p className="text-xs leading-relaxed text-muted-foreground">{row.body}</p>
             </div>
-            <Button size="sm" variant={row.destructive ? "destructive" : "outline"} className={cn(!row.destructive && "border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive")} onClick={() => setMode(row.mode)}>
+            <Button
+              size="sm"
+              variant={row.destructive ? "destructive" : "outline"}
+              className={cn(!row.destructive && "border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive")}
+              onClick={() => setMode(row.mode)}
+            >
               {row.title}
             </Button>
           </div>
@@ -244,12 +249,22 @@ function RetireDialog({
     }
   }
 
+  let retireTitle = t("retire_release_title", { name: label });
+  let retireConfirmLabel = t("retire_confirm_release");
+  if (stopping) {
+    retireTitle = t("emergency_stop");
+    retireConfirmLabel = t("emergency_stop");
+  } else if (del) {
+    retireTitle = t("retire_delete_title", { name: label });
+    retireConfirmLabel = t("retire_confirm_delete");
+  }
+
   return (
     <>
     <Dialog open onOpenChange={setOpen}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>{stopping ? t("emergency_stop") : del ? t("retire_delete_title", { name: label }) : t("retire_release_title", { name: label })}</DialogTitle>
+          <DialogTitle>{retireTitle}</DialogTitle>
           {stopping ? <DialogDescription>{t("emergency_stop_warning")}</DialogDescription> : <DialogDescription asChild>
             <ul className="list-disc space-y-1 pl-5 text-left">
               <li>{t("retire_step_stop")}</li>
@@ -282,7 +297,7 @@ function RetireDialog({
           disabled={typed !== name || accepted}
           loading={busy}
           cancelLabel={accepted ? t("common:close_sr") : t("access_cancel")}
-          confirmLabel={stopping ? t("emergency_stop") : del ? t("retire_confirm_delete") : t("retire_confirm_release")}
+          confirmLabel={retireConfirmLabel}
         />
       </DialogContent>
     </Dialog>

@@ -17,14 +17,26 @@ import { cn } from "@/lib/utils";
 function UsageBar({ used, total, label, icon: Icon, mono = false }: { used: number; total: number; label: string; icon: typeof HardDrive; mono?: boolean }) {
   const { t } = useTranslation("admin");
   const share = total > 0 ? Math.min(1, used / total) : 0;
-  const tone = share >= 0.9 ? "bg-destructive" : share >= 0.8 ? "bg-amber-500" : "bg-primary";
+  let tone = "bg-primary";
+  if (share >= 0.9) tone = "bg-destructive";
+  else if (share >= 0.8) tone = "bg-amber-500";
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-between gap-3 text-sm">
-        <span className="flex min-w-0 items-center gap-2"><Icon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" /><span className={cn("truncate text-xs", mono && "font-mono")}>{label}</span></span>
+        <span className="flex min-w-0 items-center gap-2">
+          <Icon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <span className={cn("truncate text-xs", mono && "font-mono")}>{label}</span>
+        </span>
         <span className="shrink-0 text-xs text-muted-foreground">{t("host_usage", { free: formatBytes(total - used), total: formatBytes(total) })}</span>
       </div>
-      <div className="h-1.5 overflow-hidden rounded-full bg-secondary" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(share * 100)}>
+      <div
+        className="h-1.5 overflow-hidden rounded-full bg-secondary"
+        role="meter"
+        aria-label={label}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(share * 100)}
+      >
         <div className={cn("h-full rounded-full", tone)} style={{ width: `${Math.round(share * 100)}%` }} />
       </div>
     </div>
@@ -78,7 +90,12 @@ export function HostStatusCard({ overview }: { overview: AsyncState<HostOverview
         {data && <span className="text-xs text-muted-foreground">{data.host} · {data.version}</span>}
       </CardHeader>
       <CardContent className="space-y-6">
-        {overview.loading && !data && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />{t("host_status_loading")}</p>}
+        {overview.loading && !data && (
+          <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            {t("host_status_loading")}
+          </p>
+        )}
         {overview.error != null && <MessageLine kind="error" message={humanizeError(overview.error)} />}
         {data && <>
           <div className="grid gap-4 md:grid-cols-2">
@@ -101,7 +118,10 @@ export function HostStatusCard({ overview }: { overview: AsyncState<HostOverview
                     <SelectTrigger className="h-8 w-32" aria-label={t("host_quiet_duration")}><SelectValue /></SelectTrigger>
                     <SelectContent>{holds.map((h) => <SelectItem key={h} value={String(h)}>{t("host_quiet_hours", { count: h })}</SelectItem>)}</SelectContent>
                   </Select>
-                  <Button variant="outline" size="sm" disabled={holding} onClick={() => void setQuiet(Number(hold))}>{holding ? <Loader2 className="animate-spin" /> : <BellOff />}{t("host_quiet_hold")}</Button>
+                  <Button variant="outline" size="sm" disabled={holding} onClick={() => void setQuiet(Number(hold))}>
+                    {holding ? <Loader2 className="animate-spin" /> : <BellOff />}
+                    {t("host_quiet_hold")}
+                  </Button>
                 </>}
               </div>
             </div>
@@ -122,8 +142,16 @@ export function HostStatusCard({ overview }: { overview: AsyncState<HostOverview
                     {a.hint && <p className="text-xs leading-relaxed text-muted-foreground">{a.hint}</p>}
                   </div>
                   {data.ignored && (
-                    <Button variant="outline" size="sm" className="shrink-0" disabled={ignoring !== null} aria-label={t("host_alert_ignore_label", { key: a.key })} onClick={() => void setIgnored(a.key, true)}>
-                      {ignoring === a.key ? <Loader2 className="animate-spin" /> : <EyeOff />}{t("host_alert_ignore")}
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="shrink-0"
+                      disabled={ignoring !== null}
+                      aria-label={t("host_alert_ignore_label", { key: a.key })}
+                      onClick={() => void setIgnored(a.key, true)}
+                    >
+                      {ignoring === a.key ? <Loader2 className="animate-spin" /> : <EyeOff />}
+                      {t("host_alert_ignore")}
                     </Button>
                   )}
                 </li>
@@ -145,8 +173,16 @@ export function HostStatusCard({ overview }: { overview: AsyncState<HostOverview
                             <p className="truncate text-sm">{firing ? summary(firing) : <code>{key}</code>}</p>
                             <p className="text-xs text-muted-foreground">{firing ? <code>{key}</code> : t("host_ignored_idle")}</p>
                           </div>
-                          <Button variant="outline" size="sm" className="shrink-0" disabled={ignoring !== null} aria-label={t("host_alert_restore_label", { key })} onClick={() => void setIgnored(key, false)}>
-                            {ignoring === key ? <Loader2 className="animate-spin" /> : <Bell />}{t("host_alert_restore")}
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="shrink-0"
+                            disabled={ignoring !== null}
+                            aria-label={t("host_alert_restore_label", { key })}
+                            onClick={() => void setIgnored(key, false)}
+                          >
+                            {ignoring === key ? <Loader2 className="animate-spin" /> : <Bell />}
+                            {t("host_alert_restore")}
                           </Button>
                         </li>
                       );
@@ -170,7 +206,11 @@ export function HostStatusCard({ overview }: { overview: AsyncState<HostOverview
                 </li>
               ))}
             </ul>
-            {data.proxy.address && <p className="text-xs text-muted-foreground">{t(data.proxy.reachable ? "host_proxy_ok" : "host_proxy_down", { address: data.proxy.address })}</p>}
+            {data.proxy.address && (
+              <p className="text-xs text-muted-foreground">
+                {t(data.proxy.reachable ? "host_proxy_ok" : "host_proxy_down", { address: data.proxy.address })}
+              </p>
+            )}
           </section>
         </>}
         {error && <MessageLine kind="error" message={error} />}

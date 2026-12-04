@@ -135,25 +135,27 @@ export function UsersPage() {
         </Button>
       </form>
 
-      {loading && !data ? (
-        <Loading />
-      ) : error ? (
-        <ErrorState error={error} onRetry={reload} />
-      ) : !data || data.users.length === 0 ? (
-        <EmptyState
-          title={t("users_empty_title")}
-          hint={t("users_empty_hint")}
-        >
-          <CreateUserDialog
-            onCreated={(id) => {
-              reload();
-              navigate(`/admin/users/${id}`);
-            }}
-          />
-        </EmptyState>
-      ) : (
-        <>
-          <Card className="overflow-hidden">
+      {(() => {
+        if (loading && !data) return <Loading />;
+        if (error) return <ErrorState error={error} onRetry={reload} />;
+        if (!data || data.users.length === 0) {
+          return (
+            <EmptyState
+              title={t("users_empty_title")}
+              hint={t("users_empty_hint")}
+            >
+              <CreateUserDialog
+                onCreated={(id) => {
+                  reload();
+                  navigate(`/admin/users/${id}`);
+                }}
+              />
+            </EmptyState>
+          );
+        }
+        return (
+          <>
+            <Card className="overflow-hidden">
             <CardContent className="p-0">
               <div className="overflow-x-auto">
                 <table className="w-full text-xs">
@@ -180,8 +182,9 @@ export function UsersPage() {
           {totalPages > 1 && (
             <Pagination page={page + 1} pageSize={pageSize} total={data.total} onChange={(p) => setPage(p - 1)} />
           )}
-        </>
-      )}
+          </>
+        );
+      })()}
     </div>
   );
 }

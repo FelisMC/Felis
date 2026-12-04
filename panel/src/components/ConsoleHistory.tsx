@@ -105,7 +105,12 @@ export function ConsoleHistory({ name }: { name: string }) {
             {loading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}{t("log_history_more")}
           </Button>
         </div>}
-        {loading && !data && <p role="status" className="flex items-center justify-center gap-2 py-8 text-zinc-400"><Loader2 className="h-4 w-4 animate-spin" />{t("log_history_loading")}</p>}
+        {loading && !data && (
+          <p role="status" className="flex items-center justify-center gap-2 py-8 text-zinc-400">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            {t("log_history_loading")}
+          </p>
+        )}
         {data && rows.length === 0 && <p className="py-8 text-center text-zinc-500">{t(lines.length > 0 ? "log_history_rcon_only" : "log_history_empty")}</p>}
         {rows.map(({ line, key }) => <LogRow key={key} line={line} />)}
       </div>

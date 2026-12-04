@@ -234,12 +234,13 @@ export function NotRunning({
         : { title: t("server_failed_title"), body: t("server_failed_body") };
   } else if (transitional) {
     icon = <Loader2 className="h-6 w-6 animate-spin text-muted-foreground/70" />;
-    copy =
-      shown === "Starting"
-        ? { title: t("server_waking_title"), body: t("server_waking_body") }
-        : shown === "Hibernating"
-          ? { title: t("server_hibernating_title"), body: t("server_hibernating_body") }
-          : { title: t("server_stopping_title"), body: t("server_stopping_body") };
+    if (shown === "Starting") {
+      copy = { title: t("server_waking_title"), body: t("server_waking_body") };
+    } else if (shown === "Hibernating") {
+      copy = { title: t("server_hibernating_title"), body: t("server_hibernating_body") };
+    } else {
+      copy = { title: t("server_stopping_title"), body: t("server_stopping_body") };
+    }
   } else if (shown === "Hibernated") {
     icon = <Snowflake className="h-6 w-6 text-muted-foreground/70" />;
     copy = { title: t("server_hibernated_title"), body: t("server_hibernated_body") };

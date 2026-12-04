@@ -531,7 +531,10 @@ export function ServerConfigForm({
                           type="button"
                           aria-label={t("edit_server_tag_remove", { tag })}
                           onClick={() => set("tags", form.tags.filter((other) => other !== tag))}
-                          className="shrink-0 rounded-full p-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          className={cn(
+                            "shrink-0 rounded-full p-0.5 text-muted-foreground transition-colors",
+                            "hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                          )}
                         >
                           <X className="h-3 w-3" />
                         </button>
@@ -658,13 +661,12 @@ export function ServerConfigForm({
                 <Select value={form.image} onValueChange={(v) => set("image", v)}>
                   <SelectTrigger id="edit-server-image">
                     <SelectValue
-                      placeholder={
-                        images.loading
-                          ? t("create_server_image_loading")
-                          : enabledImages.length
-                            ? t("create_server_image_choose")
-                            : t("create_server_image_none")
-                      }
+                      placeholder={(() => {
+                        if (images.loading) return t("create_server_image_loading");
+                        return enabledImages.length
+                          ? t("create_server_image_choose")
+                          : t("create_server_image_none");
+                      })()}
                     />
                   </SelectTrigger>
                   <SelectContent>
@@ -802,7 +804,10 @@ export function ServerConfigForm({
                 <Switch
                   id="es-idle"
                   checked={idleOn}
-                  onCheckedChange={(on) => set("idleStop", on ? (currentIdleStop !== "0" ? currentIdleStop : DEFAULT_IDLE_STOP) : "0")}
+                  onCheckedChange={(on) => {
+                    const nextIdle = currentIdleStop !== "0" ? currentIdleStop : DEFAULT_IDLE_STOP;
+                    set("idleStop", on ? nextIdle : "0");
+                  }}
                 />
               </div>
             </SettingRow>
@@ -892,7 +897,17 @@ export function ServerConfigForm({
                   <div key={index} className="grid min-w-0 gap-2 sm:grid-cols-[8rem_10rem_minmax(0,1fr)_auto] sm:items-end">
                     <div className="min-w-0 space-y-1">
                       <Label htmlFor={`${portsId}-protocol-${index}`} className="block text-xs">{t("extra_ports_protocol", { number: index + 1 })}</Label>
-                      <Select value={entry.protocol} disabled={submitting} onValueChange={(value) => setPortDraft(currentPorts.draft.map((item, at) => at === index ? { ...item, protocol: value as ServerExtraPort["protocol"] } : item))}>
+                      <Select
+                        value={entry.protocol}
+                        disabled={submitting}
+                        onValueChange={(value) =>
+                          setPortDraft(
+                            currentPorts.draft.map((item, at) =>
+                              at === index ? { ...item, protocol: value as ServerExtraPort["protocol"] } : item,
+                            ),
+                          )
+                        }
+                      >
                         <SelectTrigger id={`${portsId}-protocol-${index}`} aria-describedby={`${portsId}-hint`}><SelectValue /></SelectTrigger>
                         <SelectContent><SelectItem value="TCP">TCP</SelectItem><SelectItem value="UDP">UDP</SelectItem></SelectContent>
                       </Select>
@@ -904,7 +919,11 @@ export function ServerConfigForm({
                         onChange={(event) => setPortDraft(currentPorts.draft.map((item, at) => at === index ? { ...item, port: event.target.value } : item))} />
                     </div>
                     <div className="min-w-0 pb-2 text-xs text-muted-foreground">
-                      {live?.address ? <CopyAddress address={live.address} /> : live?.nodePort !== undefined ? t("extra_ports_external", { port: live.nodePort }) : null}
+                      {live?.address ? (
+                        <CopyAddress address={live.address} />
+                      ) : (
+                        live?.nodePort !== undefined && t("extra_ports_external", { port: live.nodePort })
+                      )}
                     </div>
                     <Button type="button" variant="ghost" size="icon" aria-label={t("extra_ports_remove", { number: index + 1 })}
                       onClick={() => setPortDraft(currentPorts.draft.filter((_, at) => at !== index))}><Trash2 className="h-4 w-4" /></Button>
@@ -931,8 +950,14 @@ export function ServerConfigForm({
               <ChevronRight className={`h-4 w-4 shrink-0 transition-transform ${startupOpen ? "rotate-90" : ""}`} />
               {t(startupOpen ? "settings_startup_hide" : "settings_startup_show")}
             </Button>
-            {startupOpen && <div id={startupId} className="mt-4 min-w-0 space-y-3">
-              {startupLoading && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />{t("edit_startup_loading")}</p>}
+            {startupOpen && (
+              <div id={startupId} className="mt-4 min-w-0 space-y-3">
+                {startupLoading && (
+                  <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    {t("edit_startup_loading")}
+                  </p>
+                )}
               {startupError && <div className="space-y-2">
                 <InlineError message={startupError} />
                 <Button type="button" variant="outline" size="sm" disabled={startupLoading} onClick={() => void loadStartup()}>{t("edit_startup_retry")}</Button>
@@ -954,13 +979,41 @@ export function ServerConfigForm({
                     <div className="grid min-w-0 gap-2 sm:grid-cols-2">
                       <div className="min-w-0 space-y-1">
                         <Label htmlFor={`${startupId}-env-name-${index}`}>{t("edit_startup_env_name", { number: index + 1 })}</Label>
-                        <Input id={`${startupId}-env-name-${index}`} value={entry.name} autoComplete="off" spellCheck={false} className="font-mono text-base sm:text-sm"
-                          aria-describedby={`${startupId}-env-hint`} onChange={(event) => setStartupField("env", currentStartup.draft.env.map((item, at) => at === index ? { ...item, name: event.target.value } : item))} />
+                        <Input
+                          id={`${startupId}-env-name-${index}`}
+                          value={entry.name}
+                          autoComplete="off"
+                          spellCheck={false}
+                          className="font-mono text-base sm:text-sm"
+                          aria-describedby={`${startupId}-env-hint`}
+                          onChange={(event) =>
+                            setStartupField(
+                              "env",
+                              currentStartup.draft.env.map((item, at) =>
+                                at === index ? { ...item, name: event.target.value } : item,
+                              ),
+                            )
+                          }
+                        />
                       </div>
                       <div className="min-w-0 space-y-1">
                         <Label htmlFor={`${startupId}-env-value-${index}`}>{t("edit_startup_env_value", { number: index + 1 })}</Label>
-                        <Textarea id={`${startupId}-env-value-${index}`} value={entry.value} rows={2} className="min-h-16 font-mono text-base sm:text-sm" spellCheck={false}
-                          aria-describedby={`${startupId}-env-hint`} onChange={(event) => setStartupField("env", currentStartup.draft.env.map((item, at) => at === index ? { ...item, value: event.target.value } : item))} />
+                        <Textarea
+                          id={`${startupId}-env-value-${index}`}
+                          value={entry.value}
+                          rows={2}
+                          className="min-h-16 font-mono text-base sm:text-sm"
+                          spellCheck={false}
+                          aria-describedby={`${startupId}-env-hint`}
+                          onChange={(event) =>
+                            setStartupField(
+                              "env",
+                              currentStartup.draft.env.map((item, at) =>
+                                at === index ? { ...item, value: event.target.value } : item,
+                              ),
+                            )
+                          }
+                        />
                       </div>
                     </div>
                   </div>)}
@@ -969,13 +1022,18 @@ export function ServerConfigForm({
                   <p className="text-xs text-muted-foreground">{t("edit_startup_count", { count: currentStartup.draft.env.length, max: 64 })}</p>
                 </fieldset>
               </fieldset>}
-            </div>}
+              </div>
+            )}
           </div>
         </SettingsSection>
 
         {(launchChanged && (currentPhase === "Starting" || currentPhase === "Running")) || (uploaded !== null && jarUpload) ? (
           <div className="space-y-1">
-            {launchChanged && (currentPhase === "Starting" || currentPhase === "Running") && <p role="status" className="text-xs text-amber-700 dark:text-amber-300">{t("edit_startup_restart_hint")}</p>}
+            {launchChanged && (currentPhase === "Starting" || currentPhase === "Running") && (
+              <p role="status" className="text-xs text-amber-700 dark:text-amber-300">
+                {t("edit_startup_restart_hint")}
+              </p>
+            )}
             {uploaded !== null && jarUpload && (
               <p role="status" className="text-xs text-muted-foreground">
                 {t("create_server_uploading", { sent: formatBytes(uploaded), total: formatBytes(jarUpload.size) })}
@@ -998,7 +1056,14 @@ export function ServerConfigForm({
             />
           </>
         ) : (hasChanges || error) && (
-          <div role="region" aria-label={t("settings_save_bar")} className="sticky bottom-4 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-background/95 px-4 py-3 shadow-lg backdrop-blur supports-[backdrop-filter]:bg-background/80">
+          <div
+            role="region"
+            aria-label={t("settings_save_bar")}
+            className={cn(
+              "sticky bottom-4 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border",
+              "bg-background/95 px-4 py-3 shadow-lg backdrop-blur supports-[backdrop-filter]:bg-background/80",
+            )}
+          >
             <div className="min-w-0 text-sm">
               {error ? <InlineError message={error} /> : <span className="text-muted-foreground">{t("settings_unsaved")}</span>}
             </div>

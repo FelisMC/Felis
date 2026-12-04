@@ -61,7 +61,11 @@ function ClaimAction({
           type="button"
           disabled={busy}
           onClick={() => setConfirmOpen(true)}
-          className="rounded px-1.5 py-0.5 text-[11px] font-medium text-primary/90 transition-[color,background-color,transform] duration-150 hover:bg-primary/12 hover:text-primary active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-45"
+          className={cn(
+            "rounded px-1.5 py-0.5 text-[11px] font-medium text-primary/90 transition-[color,background-color,transform] duration-150",
+            "hover:bg-primary/12 hover:text-primary active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+            "disabled:opacity-45",
+          )}
         >
           {ts("claim")}
         </button>
@@ -133,7 +137,10 @@ function ServerActions({
       <div className={cn("flex justify-end", className)}>
         {isAdmin ? (
           <Button asChild variant="outline" size="sm">
-            <Link to={`/admin/lobby?space=${server.name}`}>{server.name === "login" ? <BookOpen /> : <DoorOpen />}{ts(server.name === "login" ? "system_customize_login" : "system_customize")}</Link>
+            <Link to={`/admin/lobby?space=${server.name}`}>
+              {server.name === "login" ? <BookOpen /> : <DoorOpen />}
+              {ts(server.name === "login" ? "system_customize_login" : "system_customize")}
+            </Link>
           </Button>
         ) : (
           <span className="text-sm text-muted-foreground" title={ts(!lobbyEnabled ? "system_service_hint_no_lobby" : "system_service_hint")}>{ts("system_service")}</span>
@@ -162,7 +169,14 @@ function ServerActions({
           compact ? "flex-nowrap gap-1.5" : "flex-wrap gap-1.5",
         )}
       >
-        {showMigrate && <MigrationDialog name={server.name} nodeName={server.nodeName} stopped={server.phase === "Stopped" && !server.ready && server.desiredState === "Stopped" && !server.retiring} onChanged={onChanged} />}
+        {showMigrate && (
+          <MigrationDialog
+            name={server.name}
+            nodeName={server.nodeName}
+            stopped={server.phase === "Stopped" && !server.ready && server.desiredState === "Stopped" && !server.retiring}
+            onChanged={onChanged}
+          />
+        )}
         {showClaimHere && <ClaimAction server={server} onChanged={onChanged} />}
         {showPower && (
           <PowerButton
@@ -254,7 +268,12 @@ function PlayersLabel({ server }: { server: UnifiedServer }) {
 }
 
 function EndpointLabel({ server }: { server: UnifiedServer }) {
-  return <div className="space-y-0.5">{server.nodeName && <code className="block text-[11px] text-muted-foreground">{server.nodeName}</code>}<EndpointAddress server={server} /></div>;
+  return (
+    <div className="space-y-0.5">
+      {server.nodeName && <code className="block text-[11px] text-muted-foreground">{server.nodeName}</code>}
+      <EndpointAddress server={server} />
+    </div>
+  );
 }
 
 function EndpointAddress({ server }: { server: UnifiedServer }) {

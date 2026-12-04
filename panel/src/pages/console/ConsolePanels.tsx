@@ -26,13 +26,22 @@ function parseCpuMilli(limit?: string): number | null {
   return Number.isFinite(n) && n > 0 ? n * 1000 : null;
 }
 
+const MEM_UNIT_MULT: Record<string, number> = {
+  gi: 1024 ** 3,
+  g: 1024 ** 3,
+  mi: 1024 ** 2,
+  m: 1024 ** 2,
+  ki: 1024,
+  k: 1024,
+};
+
 function parseMemBytes(limit?: string): number | null {
   if (!limit) return null;
   const m = /^(\d+(?:\.\d+)?)\s*(Gi|Mi|Ki|G|M|K)?i?B?$/i.exec(limit.trim());
   if (!m) return null;
   const val = Number(m[1]);
   const unit = (m[2] ?? "").toLowerCase();
-  const mult = unit === "gi" || unit === "g" ? 1024 ** 3 : unit === "mi" || unit === "m" ? 1024 ** 2 : unit === "ki" || unit === "k" ? 1024 : 1;
+  const mult = MEM_UNIT_MULT[unit] ?? 1;
   return Number.isFinite(val) && val > 0 ? val * mult : null;
 }
 
@@ -62,7 +71,10 @@ export function LiveTelemetryStrip({ name, data, interactive }: { name: string; 
     <div
       role="region"
       aria-label={t("telemetry_label")}
-      className="grid shrink-0 grid-cols-2 divide-y divide-border/60 overflow-hidden rounded-lg border border-border bg-card shadow-[0_1px_2px_rgba(0,0,0,0.03)] sm:grid-cols-4 sm:divide-x sm:divide-y-0 dark:shadow-none"
+      className={cn(
+        "grid shrink-0 grid-cols-2 divide-y divide-border/60 overflow-hidden rounded-lg border border-border bg-card",
+        "shadow-[0_1px_2px_rgba(0,0,0,0.03)] sm:grid-cols-4 sm:divide-x sm:divide-y-0 dark:shadow-none",
+      )}
     >
       {cells.map(({ key, label, value, pct, accent, to }) => {
         const inner = (
@@ -206,13 +218,25 @@ export function HibernationStrip({
   const diagnosis = diagnoseHibernation(hibernation);
   const blocked = !!diagnosis;
   const frozen = hibernation.stage === "Frozen" && !waking;
-  const kind = hibernation.stage === "Freezing" ? "freezing" : frozen ? "frozen" : blocked ? "wake_blocked" : "waking";
-  const Icon = blocked ? ShieldAlert : frozen ? Snowflake : Loader2;
+  let kind: "freezing" | "frozen" | "wake_blocked" | "waking" = "waking";
+  if (hibernation.stage === "Freezing") kind = "freezing";
+  else if (frozen) kind = "frozen";
+  else if (blocked) kind = "wake_blocked";
+
+  let Icon = Loader2;
+  let iconClass = "animate-spin text-primary";
+  if (blocked) {
+    Icon = ShieldAlert;
+    iconClass = "text-amber-400";
+  } else if (frozen) {
+    Icon = Snowflake;
+    iconClass = "text-indigo-300";
+  }
   return (
     <div role="status" className={cn("shrink-0 space-y-2 border-b border-zinc-800 bg-zinc-900/70 px-4 py-3 text-sm text-zinc-300", blocked && "border-l-2 border-l-amber-500")}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="flex items-center gap-2 font-medium text-zinc-100">
-          <Icon className={cn("h-4 w-4", blocked ? "text-amber-400" : frozen ? "text-indigo-300" : "animate-spin text-primary")} />
+          <Icon className={cn("h-4 w-4", iconClass)} />
           {t(`hibernation_${kind}_title`)}
         </p>
         <DiagnosisAction serverName={name} actionKind={diagnosis?.actionKind} canManage={canManage} tone="console" />

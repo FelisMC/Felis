@@ -305,15 +305,13 @@ export function ServersPage() {
         </RefreshContext.Provider>
       )}
 
-      {showInitialLoading ? (
-        <Loading />
-      ) : showInitialError ? (
-        <ErrorState error={error} onRetry={reload} />
-      ) : !cfg ? (
-        <Loading />
-      ) : (
-        <>
-          {error && <RefreshError error={error} />}
+      {(() => {
+        if (showInitialLoading) return <Loading />;
+        if (showInitialError) return <ErrorState error={error} onRetry={reload} />;
+        if (!cfg) return <Loading />;
+        return (
+          <>
+            {error && <RefreshError error={error} />}
 
           <div className="flex flex-wrap items-center gap-2">
             <SearchInput
@@ -415,9 +413,13 @@ export function ServersPage() {
                     <span className="text-border">·</span>
                     <button
                       type="button"
-                      onClick={() => { setPhaseFilter(phaseFilter === "Running" ? "all" : "Running"); setPage(1); }}
+                      onClick={() => {
+                        setPhaseFilter(phaseFilter === "Running" ? "all" : "Running");
+                        setPage(1);
+                      }}
                       className={cn(
-                        "inline-flex items-center gap-1 rounded border border-transparent px-1.5 py-0.5 transition-[color,background-color,border-color,transform] duration-150 ease-out hover:bg-accent active:scale-[0.97]",
+                        "inline-flex items-center gap-1 rounded border border-transparent px-1.5 py-0.5",
+                        "transition-[color,background-color,border-color,transform] duration-150 ease-out hover:bg-accent active:scale-[0.97]",
                         phaseFilter === "Running" && "border-border bg-accent font-medium text-foreground",
                       )}
                     >
@@ -431,9 +433,13 @@ export function ServersPage() {
                       <button
                         key={p}
                         type="button"
-                        onClick={() => { setPhaseFilter(phaseFilter === p ? "all" : p); setPage(1); }}
+                        onClick={() => {
+                          setPhaseFilter(phaseFilter === p ? "all" : p);
+                          setPage(1);
+                        }}
                         className={cn(
-                          "inline-flex items-center gap-1 rounded border border-transparent px-1.5 py-0.5 transition-[color,background-color,border-color,transform] duration-150 ease-out hover:bg-accent active:scale-[0.97]",
+                          "inline-flex items-center gap-1 rounded border border-transparent px-1.5 py-0.5",
+                          "transition-[color,background-color,border-color,transform] duration-150 ease-out hover:bg-accent active:scale-[0.97]",
                           phaseFilter === p && "border-border bg-accent font-medium text-foreground",
                         )}
                       >
@@ -463,7 +469,11 @@ export function ServersPage() {
                           type="button"
                           aria-label={t("servers:tags_remove", { tag: label })}
                           onClick={() => toggleTag(key)}
-                          className="inline-flex items-center gap-1 rounded border border-primary/35 bg-primary/15 px-1.5 py-0.5 text-[11px] font-medium leading-none text-primary transition-[color,background-color,border-color,transform] duration-150 ease-out hover:bg-primary/20 active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                          className={cn(
+                            "inline-flex items-center gap-1 rounded border border-primary/35 bg-primary/15 px-1.5 py-0.5 text-[11px] font-medium leading-none text-primary",
+                            "transition-[color,background-color,border-color,transform] duration-150 ease-out hover:bg-primary/20 active:scale-[0.96]",
+                            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+                          )}
                         >
                           <span>{label}</span>
                           <X className="h-2.5 w-2.5" aria-hidden="true" />
@@ -473,7 +483,10 @@ export function ServersPage() {
                         <button
                           type="button"
                           onClick={clearTags}
-                          className="ml-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                          className={cn(
+                            "ml-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground",
+                            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+                          )}
                         >
                           {t("servers:tags_clear")}
                         </button>
@@ -546,7 +559,9 @@ export function ServersPage() {
                             <th className="px-2.5 py-2 font-normal 2xl:px-3">{t("fleet_col_status")}</th>
                             {isAdmin && showOwnership && <th className="px-2.5 py-2 font-normal 2xl:px-3">{t("fleet_col_owner")}</th>}
                             <th className="w-[1%] px-2.5 py-2 font-normal 2xl:px-3">{t("fleet_col_players")}</th>
-                            <th className={cn("w-[1%] px-2.5 py-2 font-normal 2xl:px-3", isAdmin && "hidden xl:table-cell")}>{t("servers:usage_cpu")} / {t("servers:usage_memory")}</th>
+                            <th className={cn("w-[1%] px-2.5 py-2 font-normal 2xl:px-3", isAdmin && "hidden xl:table-cell")}>
+                              {t("servers:usage_cpu")} / {t("servers:usage_memory")}
+                            </th>
                             {isAdmin && <th className="hidden w-[1%] py-2 pl-2.5 pr-5 font-normal min-[1400px]:table-cell 2xl:pl-3 2xl:pr-6">{t("fleet_col_endpoint")}</th>}
                             <th className="w-[1%] py-2 pl-6 pr-3 text-right font-normal 2xl:pl-8 2xl:pr-3.5">
                               {t("fleet_col_actions")}
@@ -583,8 +598,9 @@ export function ServersPage() {
               )}
             </>
           )}
-        </>
-      )}
+          </>
+        );
+      })()}
     </div>
   );
 }

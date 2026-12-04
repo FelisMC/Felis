@@ -182,19 +182,19 @@ export function NodeLoadCell({
   hostMemory?: HostOverview["memory"];
 }) {
   if (!ready) return <span className="text-muted-foreground">—</span>;
-  const capBytes =
-    freeMem?.capacity && freeMem.capacity > 0
-      ? freeMem.capacity
-      : hostMemory?.total && hostMemory.total > 0
-        ? hostMemory.total
-        : undefined;
-  const usedBytes =
-    usage?.memoryBytes ??
-    (capBytes !== undefined && freeMem
-      ? Math.max(0, capBytes - freeMem.bytes)
-      : capBytes !== undefined && hostMemory
-        ? Math.max(0, hostMemory.total - hostMemory.available)
-        : undefined);
+  let capBytes: number | undefined;
+  if (freeMem?.capacity && freeMem.capacity > 0) {
+    capBytes = freeMem.capacity;
+  } else if (hostMemory?.total && hostMemory.total > 0) {
+    capBytes = hostMemory.total;
+  }
+  let inferredUsedBytes: number | undefined;
+  if (capBytes !== undefined && freeMem) {
+    inferredUsedBytes = Math.max(0, capBytes - freeMem.bytes);
+  } else if (capBytes !== undefined && hostMemory) {
+    inferredUsedBytes = Math.max(0, hostMemory.total - hostMemory.available);
+  }
+  const usedBytes = usage?.memoryBytes ?? inferredUsedBytes;
 
   if (usage?.cpuMilli == null && (usedBytes == null || capBytes == null)) {
     return <span className="text-muted-foreground">—</span>;

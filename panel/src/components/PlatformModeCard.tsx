@@ -154,7 +154,8 @@ export function PlatformModeCard({ onApplied }: { onApplied?: () => void }) {
                 disabled={busy}
                 onClick={() => change({ mode: value })}
                 className={cn(
-                  "flex flex-col items-start gap-1 rounded-lg border px-3.5 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
+                  "flex flex-col items-start gap-1 rounded-lg border px-3.5 py-2.5 text-left transition-colors",
+                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
                   active
                     ? "border-primary/45 bg-primary/5 ring-1 ring-primary/20"
                     : "border-border hover:border-muted-foreground/30 hover:bg-accent/50",

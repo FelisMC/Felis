@@ -134,6 +134,119 @@ export function ServerAccessCard({
     }
   }
 
+  function renderCollaboratorContent() {
+    if (query.loading && !query.data) return <Loading />;
+    if (query.error && !query.data) return <ErrorState error={query.error} onRetry={query.reload} />;
+    return (
+      <>
+        <div className="grid gap-2 sm:grid-cols-[1fr_1fr_9rem_auto]">
+          <Input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={t("collaborator_search_placeholder")}
+            aria-label={t("collaborator_search_placeholder")}
+            disabled={busyKey !== null}
+          />
+          {available.length > 0 ? (
+            <Select value={activeUserId} onValueChange={setSelectedUserId} disabled={busyKey !== null}>
+              <SelectTrigger aria-label={t("collaborator_select_placeholder")}>
+                <SelectValue placeholder={t("collaborator_select_placeholder")} />
+              </SelectTrigger>
+              <SelectContent>
+                {available.map((c) => (
+                  <SelectItem key={c.id} value={c.id}>
+                    {candidateLabel(c)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : (
+            <div className="flex h-8 items-center rounded-md border border-dashed border-border px-2.5 text-xs text-muted-foreground">
+              {t("collaborator_no_candidates")}
+            </div>
+          )}
+          <Select
+            value={selectedRole}
+            onValueChange={(v) => setSelectedRole(v as CollaboratorRole)}
+            disabled={busyKey !== null}
+          >
+            <SelectTrigger aria-label={t("collaborator_role_label")}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="operator">{t("collaborator_role_operator")}</SelectItem>
+              <SelectItem value="manager">{t("collaborator_role_manager")}</SelectItem>
+            </SelectContent>
+          </Select>
+          <Button
+            type="button"
+            size="sm"
+            disabled={!activeUserId || busyKey !== null}
+            onClick={() => void handleAdd()}
+          >
+            {busyKey === "add" ? <Loader2 className="animate-spin" /> : <Plus />}
+            {t("collaborator_add")}
+          </Button>
+        </div>
+
+        {collaborators.length === 0 ? (
+          <p className="py-2 text-xs text-muted-foreground">{t("collaborator_empty")}</p>
+        ) : (
+          <ul className="divide-y divide-border rounded-lg border border-border">
+            {collaborators.map((c) => {
+              const rowBusy = busyKey === c.user_id;
+              return (
+                <li
+                  key={c.user_id}
+                  className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="truncate text-sm font-medium text-foreground">{c.username}</span>
+                      <RoleBadge role={c.user_role} />
+                    </div>
+                    {c.email && (
+                      <p className="truncate text-xs text-muted-foreground">{c.email}</p>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Select
+                      value={c.role}
+                      onValueChange={(v) => void handleRoleChange(c, v as CollaboratorRole)}
+                      disabled={busyKey !== null}
+                    >
+                      <SelectTrigger
+                        className="w-32"
+                        aria-label={t("collaborator_role_for", { name: c.username })}
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="operator">{t("collaborator_role_operator")}</SelectItem>
+                        <SelectItem value="manager">{t("collaborator_role_manager")}</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      disabled={busyKey !== null}
+                      onClick={() => void handleRemove(c)}
+                      aria-label={t("collaborator_remove_aria", { name: c.username })}
+                    >
+                      {rowBusy ? <Loader2 className="animate-spin" /> : <Trash2 />}
+                      <span className="sr-only sm:not-sr-only">{t("collaborator_remove")}</span>
+                    </Button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </>
+    );
+  }
+
   return (
     <Card>
       <CardHeader>
@@ -183,118 +296,7 @@ export function ServerAccessCard({
             <p>{t("collaborator_role_manager_hint")}</p>
           </div>
 
-          {query.loading && !query.data ? (
-            <Loading />
-          ) : query.error && !query.data ? (
-            <ErrorState error={query.error} onRetry={query.reload} />
-          ) : (
-            <>
-              <div className="grid gap-2 sm:grid-cols-[1fr_1fr_9rem_auto]">
-                <Input
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder={t("collaborator_search_placeholder")}
-                  aria-label={t("collaborator_search_placeholder")}
-                  disabled={busyKey !== null}
-                />
-                {available.length > 0 ? (
-                  <Select value={activeUserId} onValueChange={setSelectedUserId} disabled={busyKey !== null}>
-                    <SelectTrigger aria-label={t("collaborator_select_placeholder")}>
-                      <SelectValue placeholder={t("collaborator_select_placeholder")} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {available.map((c) => (
-                        <SelectItem key={c.id} value={c.id}>
-                          {candidateLabel(c)}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                ) : (
-                  <div className="flex h-8 items-center rounded-md border border-dashed border-border px-2.5 text-xs text-muted-foreground">
-                    {t("collaborator_no_candidates")}
-                  </div>
-                )}
-                <Select
-                  value={selectedRole}
-                  onValueChange={(v) => setSelectedRole(v as CollaboratorRole)}
-                  disabled={busyKey !== null}
-                >
-                  <SelectTrigger aria-label={t("collaborator_role_label")}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="operator">{t("collaborator_role_operator")}</SelectItem>
-                    <SelectItem value="manager">{t("collaborator_role_manager")}</SelectItem>
-                  </SelectContent>
-                </Select>
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={!activeUserId || busyKey !== null}
-                  onClick={() => void handleAdd()}
-                >
-                  {busyKey === "add" ? <Loader2 className="animate-spin" /> : <Plus />}
-                  {t("collaborator_add")}
-                </Button>
-              </div>
-
-              {collaborators.length === 0 ? (
-                <p className="py-2 text-xs text-muted-foreground">{t("collaborator_empty")}</p>
-              ) : (
-                <ul className="divide-y divide-border rounded-lg border border-border">
-                  {collaborators.map((c) => {
-                    const rowBusy = busyKey === c.user_id;
-                    return (
-                      <li
-                        key={c.user_id}
-                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="truncate text-sm font-medium text-foreground">{c.username}</span>
-                            <RoleBadge role={c.user_role} />
-                          </div>
-                          {c.email && (
-                            <p className="truncate text-xs text-muted-foreground">{c.email}</p>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <Select
-                            value={c.role}
-                            onValueChange={(v) => void handleRoleChange(c, v as CollaboratorRole)}
-                            disabled={busyKey !== null}
-                          >
-                            <SelectTrigger
-                              className="w-32"
-                              aria-label={t("collaborator_role_for", { name: c.username })}
-                            >
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="operator">{t("collaborator_role_operator")}</SelectItem>
-                              <SelectItem value="manager">{t("collaborator_role_manager")}</SelectItem>
-                            </SelectContent>
-                          </Select>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            disabled={busyKey !== null}
-                            onClick={() => void handleRemove(c)}
-                            aria-label={t("collaborator_remove_aria", { name: c.username })}
-                          >
-                            {rowBusy ? <Loader2 className="animate-spin" /> : <Trash2 />}
-                            <span className="sr-only sm:not-sr-only">{t("collaborator_remove")}</span>
-                          </Button>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </>
-          )}
+          {renderCollaboratorContent()}
         </div>
 
         {message && <MessageLine kind={message.kind} message={message.text} />}

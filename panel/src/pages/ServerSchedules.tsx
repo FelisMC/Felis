@@ -196,30 +196,31 @@ export function ServerSchedules() {
     );
   }
 
+  function renderScheduleBody() {
+    if (pending) return <Loading />;
+    if (mineQ.error) return <ErrorState error={mineQ.error} onRetry={mineQ.reload} />;
+    if (!owned) return <NotYours title={t("not_yours_title")} body={t("not_yours_body")} />;
+    return (
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <p className="text-sm text-muted-foreground">{t("subtitle")}</p>
+          {list && (
+            <span className="text-xs tabular-nums text-muted-foreground">
+              {t("count", { count: list.schedules.length, limit: list.limit })}
+            </span>
+          )}
+        </div>
+        {msg && <MessageLine kind={msg.kind} message={msg.text} />}
+        {body}
+      </div>
+    );
+  }
+
   return (
     <>
       {header}
       {!!statusQ.error && <RefreshError error={statusQ.error} className="mb-4" />}
-      {pending ? (
-        <Loading />
-      ) : mineQ.error ? (
-        <ErrorState error={mineQ.error} onRetry={mineQ.reload} />
-      ) : !owned ? (
-        <NotYours title={t("not_yours_title")} body={t("not_yours_body")} />
-      ) : (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <p className="text-sm text-muted-foreground">{t("subtitle")}</p>
-            {list && (
-              <span className="text-xs tabular-nums text-muted-foreground">
-                {t("count", { count: list.schedules.length, limit: list.limit })}
-              </span>
-            )}
-          </div>
-          {msg && <MessageLine kind={msg.kind} message={msg.text} />}
-          {body}
-        </div>
-      )}
+      {renderScheduleBody()}
 
       {editor && (
         <ScheduleDialog

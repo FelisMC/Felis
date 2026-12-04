@@ -98,25 +98,31 @@ export function ScheduleRow({
             ) : (
               <span>{t("next_run_off")}</span>
             )}
-            {result && s.last_run_at ? (
-              <span className="inline-flex items-center gap-1.5">
-                <span className={cn("inline-flex items-center gap-1 font-medium", result.className)}>
-                  <result.icon className="h-3.5 w-3.5" />
-                  {t(`result_${s.last_result}`)}
-                </span>
-                <span title={formatAbsolute(s.last_run_at, locale)}>
-                  {t("last_run", { when: formatRelative(s.last_run_at, now, locale) })}
-                </span>
-              </span>
-            ) : s.last_run_at ? (
-              // A claim sets last_run_at to its start and clears the result, so
-              // this is the run in progress.
-              <span title={formatAbsolute(s.last_run_at, locale)}>
-                {t("run_started_at", { when: formatRelative(s.last_run_at, now, locale) })}
-              </span>
-            ) : (
-              <span>{t("never_run")}</span>
-            )}
+            {(() => {
+              if (result && s.last_run_at) {
+                return (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className={cn("inline-flex items-center gap-1 font-medium", result.className)}>
+                      <result.icon className="h-3.5 w-3.5" />
+                      {t(`result_${s.last_result}`)}
+                    </span>
+                    <span title={formatAbsolute(s.last_run_at, locale)}>
+                      {t("last_run", { when: formatRelative(s.last_run_at, now, locale) })}
+                    </span>
+                  </span>
+                );
+              }
+              if (s.last_run_at) {
+                // A claim sets last_run_at to its start and clears the result, so
+                // this is the run in progress.
+                return (
+                  <span title={formatAbsolute(s.last_run_at, locale)}>
+                    {t("run_started_at", { when: formatRelative(s.last_run_at, now, locale) })}
+                  </span>
+                );
+              }
+              return <span>{t("never_run")}</span>;
+            })()}
           </div>
           {detail && (
             <p
@@ -142,7 +148,9 @@ export function ScheduleRow({
             disabled={busy || toggling}
             onClick={onToggle}
             className={cn(
-              "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
+              "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "disabled:cursor-not-allowed disabled:opacity-50",
               s.enabled ? "bg-primary" : "bg-input",
             )}
           >

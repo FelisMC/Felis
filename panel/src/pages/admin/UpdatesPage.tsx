@@ -337,8 +337,24 @@ export function UpdatesPage() {
   return (
     <RefreshContext.Provider value={cards.scope}>
       <div className="space-y-6">
-        <PageHeader icon={Clock} title={t("updates_title")} subtitle={t("updates_subtitle")}
-          actions={<Button variant="outline" size="sm" disabled={cards.dirty || overview.loading} onClick={() => { overview.reload(); cards.refresh(); }}><RefreshCw />{t("platform_reload")}</Button>}
+        <PageHeader
+          icon={Clock}
+          title={t("updates_title")}
+          subtitle={t("updates_subtitle")}
+          actions={
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={cards.dirty || overview.loading}
+              onClick={() => {
+                overview.reload();
+                cards.refresh();
+              }}
+            >
+              <RefreshCw />
+              {t("platform_reload")}
+            </Button>
+          }
           tabs={<PageTabs label={t("maintenance_tabs")} idPrefix="maintenance" value={tab} tabs={tabs.map(({ key, icon }) => ({ key, icon, label: t(`maintenance_tab_${key}`) }))}
             onChange={(key) => setParams((p) => { p.set("tab", key); return p; }, { replace: true })} />} />
         <div role="tabpanel" id="maintenance-panel-status" aria-labelledby="maintenance-tab-status" hidden={tab !== "status"} className="space-y-6">

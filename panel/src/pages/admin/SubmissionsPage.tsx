@@ -206,24 +206,38 @@ export function SubmissionsPage({ embedded = false }: { embedded?: boolean } = {
           {/* Filters Bar */}
           <div className="flex flex-col sm:flex-row gap-3 p-4 border-b">
             <SearchInput value={search} onChange={setSearch} placeholder={t("submissions_search_placeholder")} />
-            <SegmentedControl label={t("table_status")} value={statusFilter} onChange={(key) => { setStatusFilter(key); setPage(1); }}
-              segments={[{ key: "all", label: t("filter_all"), count: stats.total }, { key: "pending_review", label: t("status_pending_review"), count: stats.pending }, { key: "approved", label: t("status_approved"), count: stats.approved }, { key: "rejected", label: t("status_rejected"), count: stats.rejected }]} />
+            <SegmentedControl
+              label={t("table_status")}
+              value={statusFilter}
+              onChange={(key) => {
+                setStatusFilter(key);
+                setPage(1);
+              }}
+              segments={[
+                { key: "all", label: t("filter_all"), count: stats.total },
+                { key: "pending_review", label: t("status_pending_review"), count: stats.pending },
+                { key: "approved", label: t("status_approved"), count: stats.approved },
+                { key: "rejected", label: t("status_rejected"), count: stats.rejected },
+              ]}
+            />
           </div>
 
           {/* List Content */}
-          {loading && !data ? (
-            <div className="py-12"><Loading /></div>
-          ) : error ? (
-            <div className="py-12"><ErrorState error={error} onRetry={reload} /></div>
-          ) : submissions.length === 0 ? (
-            <div className="p-4 border-b-0">
-              <EmptyState
-                title={filtering ? t("search_no_results") : t("no_submissions_title")}
-                hint={filtering ? t("search_no_results_hint") : t("no_submissions_hint")}
-              />
-            </div>
-          ) : (
-            <div className="w-full">
+          {(() => {
+            if (loading && !data) return <div className="py-12"><Loading /></div>;
+            if (error) return <div className="py-12"><ErrorState error={error} onRetry={reload} /></div>;
+            if (submissions.length === 0) {
+              return (
+                <div className="p-4 border-b-0">
+                  <EmptyState
+                    title={filtering ? t("search_no_results") : t("no_submissions_title")}
+                    hint={filtering ? t("search_no_results_hint") : t("no_submissions_hint")}
+                  />
+                </div>
+              );
+            }
+            return (
+              <div className="w-full">
               {/* Table Header */}
               <div className="hidden md:grid grid-cols-12 gap-3 px-4 py-2.5 text-[11px] font-semibold text-muted-foreground border-b select-none">
                 <div className="col-span-4">{t("table_display_name")}</div>
@@ -453,8 +467,9 @@ export function SubmissionsPage({ embedded = false }: { embedded?: boolean } = {
                   />
                 </div>
               )}
-            </div>
-          )}
+              </div>
+            );
+          })()}
         </CardContent>
       </Card>
 
