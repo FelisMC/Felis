@@ -14,10 +14,12 @@ import (
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/metrics"
+	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/operator"
 	dto "github.com/prometheus/client_model/go"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -118,12 +120,30 @@ func rconSecret() *corev1.Secret {
 	}
 }
 
+func baselineNetworkPolicies(namespace string) []client.Object {
+	ingressType := networkingv1.PolicyTypeIngress
+	egressType := networkingv1.PolicyTypeEgress
+	mk := func(name string, types ...networkingv1.PolicyType) *networkingv1.NetworkPolicy {
+		return &networkingv1.NetworkPolicy{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
+			Spec:       networkingv1.NetworkPolicySpec{PolicyTypes: types},
+		}
+	}
+	return []client.Object{
+		mk("felis-default-deny-ingress", ingressType),
+		mk("felis-allow-rcon-from-control-plane", ingressType),
+		mk("felis-allow-game-from-velocity", ingressType),
+		mk("felis-server-egress", egressType),
+		mk("felis-login-to-internal-api", egressType),
+	}
+}
+
 func newReconciler(t *testing.T, prober operator.Prober, objs ...client.Object) (*operator.Reconciler, client.Client) {
 	t.Helper()
 	scheme := newScheme(t)
 	c := fake.NewClientBuilder().
 		WithScheme(scheme).
-		WithObjects(objs...).
+		WithObjects(append(baselineNetworkPolicies("minecraft"), objs...)...).
 		WithStatusSubresource(&v1alpha1.MinecraftServer{}, &appsv1.StatefulSet{}).
 		Build()
 	return &operator.Reconciler{Client: c, Scheme: scheme, Prober: prober, Now: fixedNow}, c
@@ -1471,6 +1491,88 @@ func TestReconcileRefusesForeignService(t *testing.T) {
 		owner := metav1.GetControllerOf(&after)
 		if owner == nil || owner.UID != attacker.UID || owner.Name != attacker.Name {
 			t.Errorf("controller owner = %+v, want %s (%s)", owner, attacker.Name, attacker.UID)
+		}
+	})
+}
+
+func TestReconcileRefusesStartWithoutBaselineNetworkPolicies(t *testing.T) {
+	for _, policyName := range []string{
+		"felis-default-deny-ingress",
+		"felis-allow-rcon-from-control-plane",
+		"felis-allow-game-from-velocity",
+		"felis-server-egress",
+	} {
+		t.Run("missing_"+policyName, func(t *testing.T) {
+			server := runningServer()
+			r, c := newReconciler(t, fakeProber{}, server, rconSecret())
+			if err := c.Delete(context.Background(), &networkingv1.NetworkPolicy{
+				ObjectMeta: metav1.ObjectMeta{Name: policyName, Namespace: "minecraft"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			res := reconcile(t, r, server.Name)
+			if res.RequeueAfter == 0 {
+				t.Error("expected RequeueAfter when baseline NetworkPolicy is missing")
+			}
+			var sts appsv1.StatefulSet
+			if err := c.Get(context.Background(), client.ObjectKeyFromObject(server), &sts); !apierrors.IsNotFound(err) {
+				t.Fatalf("StatefulSet created without %s: %v", policyName, err)
+			}
+			var updated v1alpha1.MinecraftServer
+			if err := c.Get(context.Background(), client.ObjectKeyFromObject(server), &updated); err != nil {
+				t.Fatal(err)
+			}
+			cond := meta.FindStatusCondition(updated.Status.Conditions, v1alpha1.ConditionReady)
+			if cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != "NetworkPolicyMissing" {
+				t.Fatalf("Ready condition = %+v, want False/NetworkPolicyMissing", cond)
+			}
+		})
+	}
+
+	t.Run("non_empty_default_deny_is_rejected", func(t *testing.T) {
+		server := runningServer()
+		r, c := newReconciler(t, fakeProber{}, server, rconSecret())
+		var dd networkingv1.NetworkPolicy
+		key := types.NamespacedName{Namespace: "minecraft", Name: "felis-default-deny-ingress"}
+		if err := c.Get(context.Background(), key, &dd); err != nil {
+			t.Fatal(err)
+		}
+		dd.Spec.Ingress = []networkingv1.NetworkPolicyIngressRule{{}}
+		if err := c.Update(context.Background(), &dd); err != nil {
+			t.Fatal(err)
+		}
+		reconcile(t, r, server.Name)
+		var sts appsv1.StatefulSet
+		if err := c.Get(context.Background(), client.ObjectKeyFromObject(server), &sts); !apierrors.IsNotFound(err) {
+			t.Fatalf("StatefulSet created with non-empty default-deny ingress: %v", err)
+		}
+
+		// Restoring default-deny allows the next reconcile to provision the StatefulSet.
+		dd.Spec.Ingress = nil
+		if err := c.Update(context.Background(), &dd); err != nil {
+			t.Fatal(err)
+		}
+		reconcile(t, r, server.Name)
+		if err := c.Get(context.Background(), client.ObjectKeyFromObject(server), &sts); err != nil {
+			t.Fatalf("StatefulSet not created after restoring policy: %v", err)
+		}
+	})
+
+	t.Run("login_server_requires_login_egress_policy", func(t *testing.T) {
+		server := runningServer()
+		server.Name = naming.SystemLoginServer
+		server.Labels = map[string]string{v1alpha1.LabelSystemRole: naming.SystemLoginServer}
+		r, c := newReconciler(t, fakeProber{}, server, rconSecret())
+		if err := c.Delete(context.Background(), &networkingv1.NetworkPolicy{
+			ObjectMeta: metav1.ObjectMeta{Name: "felis-login-to-internal-api", Namespace: "minecraft"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		reconcile(t, r, server.Name)
+		var sts appsv1.StatefulSet
+		if err := c.Get(context.Background(), client.ObjectKeyFromObject(server), &sts); !apierrors.IsNotFound(err) {
+			t.Fatalf("login StatefulSet created without felis-login-to-internal-api: %v", err)
 		}
 	})
 }

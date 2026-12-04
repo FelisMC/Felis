@@ -191,10 +191,6 @@ type podOptions struct {
 
 func buildStatefulSetWith(server *v1alpha1.MinecraftServer, replicas int32, o podOptions) (*appsv1.StatefulSet, error) {
 	felisImage := o.FelisImage
-	var gateProbe []string
-	if o.GateProbe != "" {
-		gateProbe = []string{o.GateProbe}
-	}
 	storageSize := server.Spec.Storage.Size
 	if storageSize == "" {
 		storageSize = defaultStorageSize
@@ -241,19 +237,12 @@ func buildStatefulSetWith(server *v1alpha1.MinecraftServer, replicas int32, o po
 	if felisImage != "" {
 		initContainers = append(initContainers, prepareDataInitContainer(felisImage))
 		if server.Labels[v1alpha1.LabelSystemRole] != naming.SystemLoginServer {
-			initContainers = append(initContainers, forwardingInitContainer(felisImage))
+			initContainers = append(initContainers, forwardingInitContainer(felisImage, needsForwardingSecret(server)))
 			if server.Labels[v1alpha1.LabelSystemRole] == naming.SystemLobbyServer {
 				container.Env = append(container.Env, corev1.EnvVar{Name: "FELIS_MANAGED_FORWARDING", Value: "true"})
 			}
 		}
-		gate := egressGateInitContainer(felisImage)
-		if server.Spec.NodeName != "" || (len(gateProbe) > 0 && gateProbe[0] != "") {
-			gate.Command = append(gate.Command[:len(gate.Command)-1], "--positive-probe", "kube-dns.kube-system.svc:53")
-			if len(gateProbe) > 0 && gateProbe[0] != "" {
-				gate.Command = append(gate.Command, "--probe", gateProbe[0])
-			}
-		}
-		initContainers = append(initContainers, gate)
+		initContainers = append(initContainers, egressGateInitContainer(felisImage, o.GateProbe))
 	}
 
 	grace := graceSeconds(server)
@@ -373,7 +362,7 @@ func applySoftware(pod *corev1.PodSpec, server *v1alpha1.MinecraftServer, o podO
 		Resources:       server.Spec.Resources,
 		SecurityContext: hardenedContainerSecurityContext(true),
 	}
-	forwarding := forwardingInitContainer(o.FelisImage)
+	forwarding := forwardingInitContainer(o.FelisImage, needsForwardingSecret(server))
 	forwarding.Env = append(forwarding.Env, corev1.EnvVar{Name: envSoftware, Value: spec})
 
 	var inits []corev1.Container
@@ -440,9 +429,20 @@ func buildEnv(server *v1alpha1.MinecraftServer) []corev1.EnvVar {
 			},
 		})
 	}
-	// All backends need the shared forwarding key; network policy enforces proxy ingress and Paper init writes config for images that ignore the env.
-	env = append(env, forwardingSecretEnvVar())
+	if needsForwardingSecret(server) {
+		env = append(env, forwardingSecretEnvVar())
+	}
 	return env
+}
+
+func needsForwardingSecret(server *v1alpha1.MinecraftServer) bool {
+	if server.Labels[v1alpha1.LabelForwarding] == v1alpha1.ForwardingLegacy {
+		return false
+	}
+	if server.Spec.Software != nil && server.Spec.Software.Forwarding != software.ForwardingVelocity {
+		return false
+	}
+	return true
 }
 
 // forwardingSecretEnvVar is optional so non-modern-forwarding installs can start without a Secret.
@@ -460,12 +460,16 @@ func forwardingSecretEnvVar() corev1.EnvVar {
 }
 
 // forwardingInitContainer merges Paper forwarding config as the game UID after prepare-data; Limbo handles its own format.
-func forwardingInitContainer(felisImage string) corev1.Container {
+func forwardingInitContainer(felisImage string, includeSecret bool) corev1.Container {
+	var env []corev1.EnvVar
+	if includeSecret {
+		env = append(env, forwardingSecretEnvVar())
+	}
 	return corev1.Container{
 		Name:    "init-forwarding",
 		Image:   felisImage,
 		Command: []string{felisBinaryPath, "init-forwarding"},
-		Env:     []corev1.EnvVar{forwardingSecretEnvVar()},
+		Env:     env,
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: dataVolumeName, MountPath: dataMountPath},
 		},
@@ -477,13 +481,20 @@ func forwardingInitContainer(felisImage string) corev1.Container {
 // egressGateWait bounds the policy-programming wait with margin for loaded nodes.
 const egressGateWait = 30 * time.Second
 
-// The server egress gate waits for policy but eventually fails open because explicit allow CIDRs can legitimately keep its probe reachable.
-func egressGateInitContainer(felisImage string) corev1.Container {
+// egressGateInitContainer always fails closed before executing untrusted server code.
+func egressGateInitContainer(felisImage, gateProbe string) corev1.Container {
+	cmd := []string{
+		felisBinaryPath, "egress-gate",
+		"--wait", egressGateWait.String(),
+		"--positive-probe", "kube-dns.kube-system.svc:53",
+	}
+	if gateProbe != "" {
+		cmd = append(cmd, "--probe", gateProbe)
+	}
 	return corev1.Container{
-		Name:  "egress-gate",
-		Image: felisImage,
-		Command: []string{felisBinaryPath, "egress-gate",
-			"--wait", egressGateWait.String(), "--fail-open"},
+		Name:            "egress-gate",
+		Image:           felisImage,
+		Command:         cmd,
 		Resources:       initContainerResources(),
 		SecurityContext: hardenedContainerSecurityContext(true),
 	}

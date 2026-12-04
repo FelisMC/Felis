@@ -34,6 +34,11 @@ spec:
     spec:
       backoffLimit: 1
       template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: felis
+            app.kubernetes.io/component: db-backup
+            app.kubernetes.io/part-of: felis-control-plane
         spec:
           serviceAccountName: felis-api
           restartPolicy: Never
@@ -97,6 +102,11 @@ spec:
     spec:
       backoffLimit: 1
       template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: felis
+            app.kubernetes.io/component: watchdog
+            app.kubernetes.io/part-of: felis-control-plane
         spec:
           serviceAccountName: felis-api
           restartPolicy: Never
@@ -157,6 +167,11 @@ spec:
     spec:
       backoffLimit: 1
       template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: felis
+            app.kubernetes.io/component: update-check
+            app.kubernetes.io/part-of: felis-control-plane
         spec:
           automountServiceAccountToken: false
           restartPolicy: Never
@@ -204,6 +219,11 @@ spec:
     spec:
       backoffLimit: 1
       template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: felis
+            app.kubernetes.io/component: reaper
+            app.kubernetes.io/part-of: felis-control-plane
         spec:
           automountServiceAccountToken: false
           restartPolicy: Never

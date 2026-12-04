@@ -64,3 +64,16 @@ cronjobs:
   reaper:
     enabled: true
     schedule: "*/15 * * * *"
+
+networkPolicies:
+  enabled: true
+  # Additional CIDRs allowed to reach Minecraft game port 25565 (e.g. external host Velocity proxy).
+  velocityCIDRs: []
+  # Extra CIDRs denied from game-server egress (private/RFC1918/link-local are always denied).
+  serverEgressDenyCIDRs: []
+  # Extra CIDRs explicitly allowed from game-server egress.
+  serverEgressAllowCIDRs: []
+  # Node CIDRs allowed to pull from the in-cluster registry on port 5000 (distributed workers).
+  registryNodeCIDRs: []
+  # External package mirror CIDRs allowed from build pods (empty = no internet egress from builds).
+  packageSourceCIDRs: []

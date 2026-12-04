@@ -38,6 +38,8 @@ spec:
               value: {{ include "felis.image" . | quote }}
             - name: FELIS_API_BASE_URL
               value: {{ printf "http://felis-api-internal.%s.svc.cluster.local:8081" .Release.Namespace | quote }}
+            - name: FELIS_EGRESS_PROBE
+              value: {{ printf "felis-api.%s.svc.cluster.local:443" .Release.Namespace | quote }}
           securityContext:
             privileged: false
             allowPrivilegeEscalation: false

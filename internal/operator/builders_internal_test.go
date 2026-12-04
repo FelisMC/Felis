@@ -7,6 +7,7 @@ import (
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/placement"
+	"felis.lolicon.best/internal/software"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -190,8 +191,8 @@ func TestBuildStatefulSetGatesEgress(t *testing.T) {
 		if gate.Name != "egress-gate" || gate.Image != "felis:demo" {
 			t.Fatalf("role %q: last init container = %s (%s), want egress-gate on the felis image", role, gate.Name, gate.Image)
 		}
-		want := []string{felisBinaryPath, "egress-gate", "--wait", "30s", "--fail-open"}
-		if !slices.Equal(gate.Command, want) || len(gate.Args) != 0 {
+		want := []string{felisBinaryPath, "egress-gate", "--wait", "30s", "--positive-probe", "kube-dns.kube-system.svc:53"}
+		if slices.Contains(gate.Command, "--fail-open") || !slices.Equal(gate.Command, want) || len(gate.Args) != 0 {
 			t.Errorf("role %q: gate runs %v %v, want %v", role, gate.Command, gate.Args, want)
 		}
 		if sc := gate.SecurityContext; sc == nil || sc.RunAsUser != nil || !dropsAll(sc) || len(sc.Capabilities.Add) != 0 ||
@@ -368,5 +369,44 @@ func TestBuildEnvInjectsForwardingSecretIntoEveryBackend(t *testing.T) {
 		if ref.Optional == nil || !*ref.Optional {
 			t.Errorf("%s: secretKeyRef must be optional, or a cluster without the Secret wedges every pod in CreateContainerConfigError", name)
 		}
+	}
+}
+
+func TestForwardingSecretOmittedForNonVelocityBackends(t *testing.T) {
+	legacy := &v1alpha1.MinecraftServer{}
+	legacy.Name = "legacy"
+	legacy.Labels = map[string]string{v1alpha1.LabelForwarding: v1alpha1.ForwardingLegacy}
+
+	vanilla := &v1alpha1.MinecraftServer{}
+	vanilla.Name = "vanilla"
+	vanilla.Spec.Software = &v1alpha1.SoftwareSpec{Type: "vanilla", MinecraftVersion: "1.21.4", Forwarding: software.ForwardingNone}
+
+	for _, s := range []*v1alpha1.MinecraftServer{legacy, vanilla} {
+		if tok := findEnv(buildEnv(s), envForwardingSecret); tok != nil {
+			t.Errorf("%s: %s leaked into non-velocity backend env", s.Name, envForwardingSecret)
+		}
+		sts, err := buildStatefulSet(s, 1, "felis:demo")
+		if err != nil {
+			t.Fatalf("%s: buildStatefulSet: %v", s.Name, err)
+		}
+		init := containerNamed(sts.Spec.Template.Spec.InitContainers, "init-forwarding")
+		if init != nil && findEnv(init.Env, envForwardingSecret) != nil {
+			t.Errorf("%s: %s leaked into init-forwarding container", s.Name, envForwardingSecret)
+		}
+	}
+
+	modern := &v1alpha1.MinecraftServer{}
+	modern.Name = "paper"
+	modern.Spec.Software = &v1alpha1.SoftwareSpec{Type: "paper", MinecraftVersion: "1.21.4", Forwarding: software.ForwardingVelocity}
+	if tok := findEnv(buildEnv(modern), envForwardingSecret); tok == nil {
+		t.Errorf("velocity software server missing %s", envForwardingSecret)
+	}
+	sts, err := buildStatefulSet(modern, 1, "felis:demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	init := containerNamed(sts.Spec.Template.Spec.InitContainers, "init-forwarding")
+	if init == nil || findEnv(init.Env, envForwardingSecret) == nil {
+		t.Errorf("velocity software init-forwarding missing %s", envForwardingSecret)
 	}
 }

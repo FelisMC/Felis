@@ -10,6 +10,8 @@ import (
 
 func shrinkEgressGate(t *testing.T) {
 	t.Helper()
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+	t.Setenv("KUBERNETES_SERVICE_PORT", "")
 	dial, poll := egressDialTimeout, egressPollInterval
 	egressDialTimeout, egressPollInterval = 200*time.Millisecond, 10*time.Millisecond
 	t.Cleanup(func() { egressDialTimeout, egressPollInterval = dial, poll })
@@ -86,35 +88,55 @@ func TestEgressGateRefusesAnOpenNetwork(t *testing.T) {
 	}
 }
 
-func TestEgressGateFailOpenWaitsThenWarns(t *testing.T) {
+func TestEgressGateRejectsFailOpenFlag(t *testing.T) {
 	shrinkEgressGate(t)
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	var out, errb bytes.Buffer
+	if code := cmdEgressGate([]string{"--probe", "127.0.0.1:1", "--fail-open"}, &out, &errb); code != 2 {
+		t.Fatalf("exit %d, want 2 (removed --fail-open flag must be rejected)", code)
+	}
+}
+
+func TestEgressGateRequiresEveryDeniedProbeBlocked(t *testing.T) {
+	shrinkEgressGate(t)
+	ln1, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
+	defer ln1.Close()
+	ln2, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln2.Close()
+
+	for _, ln := range []net.Listener{ln1, ln2} {
+		go func(l net.Listener) {
+			for {
+				c, err := l.Accept()
+				if err != nil {
+					return
+				}
+				_ = c.Close()
 			}
-			_ = c.Close()
-		}
-	}()
+		}(ln)
+	}
+
+	// Only one listener closed -> second probe still answers, so startup must refuse.
+	host2, port2, _ := net.SplitHostPort(ln2.Addr().String())
+	t.Setenv("KUBERNETES_SERVICE_HOST", host2)
+	t.Setenv("KUBERNETES_SERVICE_PORT", port2)
+	_ = ln1.Close()
 	var out, errb bytes.Buffer
-	start := time.Now()
-	if code := cmdEgressGate([]string{"--probe", ln.Addr().String(), "--wait", "150ms", "--fail-open"}, &out, &errb); code != 0 {
-		t.Fatalf("exit %d, want 0: %s", code, errb.String())
+	if code := cmdEgressGate([]string{"--probe", ln1.Addr().String(), "--wait", "80ms"}, &out, &errb); code != 1 {
+		t.Fatalf("exit %d while second denied probe %s still answers, want 1", code, ln2.Addr().String())
 	}
-	if waited := time.Since(start); waited < 150*time.Millisecond {
-		t.Errorf("gave up after %s, before --wait ran out", waited)
-	}
-	if !strings.Contains(errb.String(), ln.Addr().String()+" still answers after 150ms; starting anyway") {
-		t.Errorf("stderr = %q", errb.String())
-	}
-	if out.Len() != 0 {
-		t.Errorf("stdout = %q, want nothing: the lock was never seen", out.String())
+
+	// Both probes unreachable -> gate passes.
+	_ = ln2.Close()
+	out.Reset()
+	errb.Reset()
+	if code := cmdEgressGate([]string{"--probe", ln1.Addr().String() + "," + ln2.Addr().String(), "--wait", "80ms"}, &out, &errb); code != 0 {
+		t.Fatalf("exit %d when all probes unreachable: %s", code, errb.String())
 	}
 }
 

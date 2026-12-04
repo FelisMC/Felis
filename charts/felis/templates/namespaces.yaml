@@ -5,6 +5,13 @@ metadata:
   name: {{ .Values.namespaces.minecraft }}
   labels:
     {{- include "felis.labels" . | nindent 4 }}
+    kubernetes.io/metadata.name: {{ .Values.namespaces.minecraft | quote }}
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: baseline
+    pod-security.kubernetes.io/warn-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: latest
 ---
 apiVersion: v1
 kind: Namespace
@@ -12,4 +19,11 @@ metadata:
   name: {{ .Values.namespaces.build }}
   labels:
     {{- include "felis.labels" . | nindent 4 }}
+    kubernetes.io/metadata.name: {{ .Values.namespaces.build | quote }}
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: baseline
+    pod-security.kubernetes.io/warn-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: latest
 {{- end }}

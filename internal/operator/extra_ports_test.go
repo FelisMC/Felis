@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -66,10 +67,19 @@ func extraResources(t *testing.T, c client.Client) (*corev1.Service, *networking
 	if err := c.List(context.Background(), &policies, client.InNamespace("minecraft")); err != nil {
 		t.Fatal(err)
 	}
-	if service == nil || len(policies.Items) != 1 {
+	var policy *networkingv1.NetworkPolicy
+	for i := range policies.Items {
+		if strings.HasPrefix(policies.Items[i].Name, "extras-") {
+			if policy != nil {
+				t.Fatal("more than one extra port NetworkPolicy")
+			}
+			policy = &policies.Items[i]
+		}
+	}
+	if service == nil || policy == nil {
 		t.Fatal("expected one extra port Service and NetworkPolicy")
 	}
-	return service, &policies.Items[0]
+	return service, policy
 }
 
 func extraReady(t *testing.T, server *v1alpha1.MinecraftServer, ready bool) {

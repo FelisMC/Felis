@@ -8,12 +8,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/maintenance"
 	"felis.lolicon.best/internal/metrics"
+	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/placement"
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
@@ -447,6 +449,20 @@ func (r *Reconciler) reconcileRunning(ctx context.Context, server *v1alpha1.Mine
 		return res, err
 	}
 
+	missingPolicies, err := r.missingBaselineNetworkPolicies(ctx, server)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if len(missingPolicies) > 0 {
+		msg := "missing or invalid baseline NetworkPolicy: " + strings.Join(missingPolicies, ", ")
+		r.markStarting(server, "NetworkPolicyMissing", msg)
+		r.event(server, corev1.EventTypeWarning, "NetworkPolicyMissing", msg)
+		if perr := r.patchStatus(ctx, server); perr != nil {
+			return ctrl.Result{}, perr
+		}
+		return ctrl.Result{RequeueAfter: requeueSecret}, nil
+	}
+
 	endpointAddress, err := r.ensureServices(ctx, server)
 	if err != nil {
 		return ctrl.Result{}, err
@@ -511,6 +527,66 @@ func resolveExecutionNode(server *v1alpha1.MinecraftServer, pod *corev1.Pod, con
 		return pod.Spec.NodeName
 	}
 	return controllerNode
+}
+
+func requiredBaselineNetworkPolicies(server *v1alpha1.MinecraftServer) []string {
+	req := []string{
+		"felis-default-deny-ingress",
+		"felis-allow-rcon-from-control-plane",
+		"felis-allow-game-from-velocity",
+		"felis-server-egress",
+	}
+	if server.Name == naming.SystemLoginServer && server.Labels[v1alpha1.LabelSystemRole] == naming.SystemLoginServer {
+		req = append(req, "felis-login-to-internal-api")
+	}
+	return req
+}
+
+func hasPolicyType(np *networkingv1.NetworkPolicy, want networkingv1.PolicyType) bool {
+	for _, pt := range np.Spec.PolicyTypes {
+		if pt == want {
+			return true
+		}
+	}
+	return false
+}
+
+func baselineNetworkPolicyValid(name string, np *networkingv1.NetworkPolicy) bool {
+	if np == nil {
+		return false
+	}
+	switch name {
+	case "felis-default-deny-ingress":
+		return len(np.Spec.PodSelector.MatchLabels) == 0 &&
+			len(np.Spec.PodSelector.MatchExpressions) == 0 &&
+			hasPolicyType(np, networkingv1.PolicyTypeIngress) &&
+			len(np.Spec.Ingress) == 0
+	case "felis-allow-rcon-from-control-plane", "felis-allow-game-from-velocity":
+		return hasPolicyType(np, networkingv1.PolicyTypeIngress)
+	case "felis-server-egress", "felis-login-to-internal-api":
+		return hasPolicyType(np, networkingv1.PolicyTypeEgress)
+	default:
+		return false
+	}
+}
+
+func (r *Reconciler) missingBaselineNetworkPolicies(ctx context.Context, server *v1alpha1.MinecraftServer) ([]string, error) {
+	var missing []string
+	for _, name := range requiredBaselineNetworkPolicies(server) {
+		var np networkingv1.NetworkPolicy
+		err := r.Get(ctx, types.NamespacedName{Namespace: server.Namespace, Name: name}, &np)
+		if apierrors.IsNotFound(err) {
+			missing = append(missing, name)
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !baselineNetworkPolicyValid(name, &np) {
+			missing = append(missing, name)
+		}
+	}
+	return missing, nil
 }
 
 func idleDeadlineReached(emptySince *metav1.Time, now time.Time, thresholdSec int32) bool {
