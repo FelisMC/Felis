@@ -8,7 +8,21 @@ on:
       - 'deploy/install.sh'
       - 'cmd/**'
       - 'internal/**'
+      - 'panel/**'
       - 'Dockerfile'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/e2e.yml'
+  pull_request:
+    paths:
+      - 'charts/**'
+      - 'deploy/install.sh'
+      - 'cmd/**'
+      - 'internal/**'
+      - 'panel/**'
+      - 'Dockerfile'
+      - 'go.mod'
+      - 'go.sum'
       - '.github/workflows/e2e.yml'
   workflow_dispatch:
 
@@ -24,13 +38,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Validate install.sh syntax
         run: bash -n deploy/install.sh
 
       - name: Install Helm
-        uses: azure/setup-helm@v4
+        uses: azure/setup-helm@b9e51907a09c216f16ebe8536097933489208112 # v4.3.0
         with:
           version: v3.17.3
 
@@ -39,40 +53,87 @@ jobs:
           helm lint charts/felis
           helm template felis charts/felis --namespace felis >/dev/null
 
-      - name: Install k3s
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Resolve E2E image tag
+        id: meta
+        run: |
+          SHORT_SHA="${GITHUB_SHA::8}"
+          echo "tag=e2e-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "version=dev-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Build local linux/amd64 Felis image
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: .
+          platforms: linux/amd64
+          provenance: false
+          sbom: false
+          tags: ghcr.io/felismc/felis:${{ steps.meta.outputs.tag }}
+          build-args: |
+            FELIS_VERSION=${{ steps.meta.outputs.version }}
+          outputs: type=docker,dest=/tmp/felis-e2e.tar
+          cache-from: |
+            type=gha,scope=e2e
+            type=gha
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=e2e' || '' }}
+
+      - name: Install k3s and import built image
         run: |
           # GitHub ubuntu-latest ships with Docker enabled, which sets iptables FORWARD policy to DROP and blocks k3s pod-to-Service traffic.
           sudo iptables -P FORWARD ACCEPT || true
           sudo ip6tables -P FORWARD ACCEPT || true
-          curl -sfL https://get.k3s.io | sh -s - --write-kubeconfig-mode 644
+          curl -sfL https://get.k3s.io | sh -s - --write-kubeconfig-mode 644 --disable=traefik
           export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
           for i in $(seq 1 60); do
-            if k3s kubectl get nodes | grep -q " Ready "; then break; fi
+            if k3s kubectl get nodes 2>/dev/null | grep -q " Ready "; then break; fi
             sleep 2
           done
+          k3s kubectl get nodes | grep -q " Ready "
           k3s kubectl get nodes
+          sudo k3s ctr -n k8s.io images import /tmp/felis-e2e.tar
+          rm -f /tmp/felis-e2e.tar
+          sudo k3s crictl images | grep -F "${{ steps.meta.outputs.tag }}"
 
       - name: Deploy Felis Helm chart
         env:
           KUBECONFIG: /etc/rancher/k3s/k3s.yaml
         run: |
+          # Omit --wait because felis-backups is a CronJob-only PVC on k3s local-path (WaitForFirstConsumer).
           helm upgrade --install felis ./charts/felis \
             --namespace felis --create-namespace \
-            --set image.tag=dev \
-            --wait --timeout 5m
+            --set "image.tag=${{ steps.meta.outputs.tag }}" \
+            --set image.pullPolicy=Never
+          k3s kubectl -n felis rollout status deploy/felis-postgres --timeout=3m
+          k3s kubectl -n felis rollout status deploy/registry --timeout=3m
+          k3s kubectl -n felis rollout status deploy/felis-operator --timeout=3m
+          k3s kubectl -n felis rollout status deploy/felis-api --timeout=3m
 
       - name: Verify pods and setup-link
         env:
           KUBECONFIG: /etc/rancher/k3s/k3s.yaml
         run: |
-          k3s kubectl -n felis get pods,svc,cronjobs
-          k3s kubectl -n felis exec deploy/felis-api -- felis version
+          k3s kubectl -n felis get pods,svc,pvc,cronjobs -o wide
+          version_out="$(k3s kubectl -n felis exec deploy/felis-api -c api -- felis version)"
+          echo "$version_out"
+          echo "$version_out" | grep -qF "${{ steps.meta.outputs.version }}"
+          setup_out="$(k3s kubectl -n felis exec deploy/felis-api -c api -- felis setup-link)"
+          echo "$setup_out" | grep -q '/setup?token='
 
       - name: Dump cluster state on failure
         if: failure()
         env:
           KUBECONFIG: /etc/rancher/k3s/k3s.yaml
         run: |
-          k3s kubectl -n felis get pods,svc -o wide || true
-          k3s kubectl -n felis get events --sort-by=.lastTimestamp | tail -n 30 || true
+          k3s kubectl -n felis get pods,svc,pvc,deploy -o wide || true
+          k3s kubectl -n felis get events --sort-by=.lastTimestamp | tail -n 50 || true
+          echo "=== felis-postgres logs ==="
+          k3s kubectl -n felis logs deploy/felis-postgres --tail=100 || true
+          echo "=== felis-api logs ==="
           k3s kubectl -n felis logs deploy/felis-api --all-containers --tail=100 || true
+          echo "=== felis-operator logs ==="
+          k3s kubectl -n felis logs deploy/felis-operator --tail=50 || true
+          echo "=== registry logs ==="
+          k3s kubectl -n felis logs deploy/registry --all-containers --tail=50 || true
+          echo "=== describe pods ==="
+          k3s kubectl -n felis describe pods || true
