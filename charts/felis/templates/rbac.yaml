@@ -46,6 +46,24 @@ metadata:
 automountServiceAccountToken: false
 {{- end }}
 ---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: felis-build
+  namespace: {{ .Values.namespaces.build }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: felis-restore
+  namespace: {{ .Values.namespaces.minecraft }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:

@@ -1,0 +1,48 @@
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: felis-build-limits
+  namespace: {{ .Values.namespaces.build }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+    app.kubernetes.io/managed-by: felis-build
+spec:
+  limits:
+    - type: Container
+      default:
+        cpu: "1"
+        memory: 1Gi
+        ephemeral-storage: 1Gi
+      defaultRequest:
+        cpu: 100m
+        memory: 128Mi
+        ephemeral-storage: 64Mi
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: felis-build-quota
+  namespace: {{ .Values.namespaces.build }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+    app.kubernetes.io/managed-by: felis-build
+spec:
+  hard:
+    pods: "8"
+    persistentvolumeclaims: "0"
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: felis-files-quota
+  namespace: {{ .Values.namespaces.minecraft }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+    app.kubernetes.io/managed-by: felis-files
+spec:
+  scopes:
+    - Terminating
+  hard:
+    pods: "16"
+    requests.cpu: "8"
+    requests.memory: 4Gi

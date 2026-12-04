@@ -138,13 +138,18 @@ func runNodeToken(ctx context.Context, name, out string, ttl time.Duration, stdo
 }
 
 func runNodeBootstrap(ctx context.Context, mode string, extraEnv []string, stdout, stderr io.Writer) int {
+	script, err := felis.LegacyBootstrapScript()
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
 	cmd := exec.CommandContext(ctx, "bash", "-s")
-	cmd.Stdin = strings.NewReader(felis.BootstrapScript())
+	cmd.Stdin = strings.NewReader(script)
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	cmd.Env = append(os.Environ(), "FELIS_INSTALL_MODE="+mode, "FELIS_BOOTSTRAP_FROM_TUI=1", "FELIS_BOOTSTRAP_BINARY="+exe)

@@ -274,7 +274,7 @@ remove_firewalld_rules() { # game-port nano-port nano-panel-port
   local ports=("${game}/tcp" "${FELIS_PANEL_NODEPORT}/tcp")
   [ -n "$nano" ] && ports+=("${nano}/tcp")
   [ -n "$nano_panel" ] && ports+=("${nano_panel}/tcp")
-  [ "$K3S_MODE" = remove ] && ports+=("6443/tcp" "30000-32767/tcp" "30000-32767/udp")
+  [ "$K3S_MODE" = remove ] && ports+=("6443/tcp" "8472/udp" "30000-32767/tcp" "30000-32767/udp")
   for port in "${ports[@]}"; do
     if firewall-cmd --permanent --query-port="$port" >/dev/null 2>&1; then
       firewall-cmd --permanent --remove-port="$port" >/dev/null
@@ -342,6 +342,10 @@ retain_volumes_in_cluster() {
 
 remove_from_cluster() {
   [ "$PURGE" = 1 ] || retain_volumes_in_cluster
+  if command -v helm >/dev/null 2>&1 && helm status felis -n "$CONTROL_NS" >/dev/null 2>&1; then
+    log "uninstalling Felis Helm release"
+    helm uninstall felis -n "$CONTROL_NS" >/dev/null 2>&1 || true
+  fi
   log "deleting Felis's namespaces and CRD"
   # The operator is part of what goes, so nothing would clear a MinecraftServer finalizer
   # and the minecraft namespace would stay Terminating. Drop them first.
@@ -353,6 +357,12 @@ remove_from_cluster() {
   kube delete namespace "${FELIS_NAMESPACES[@]}" --ignore-not-found --wait=true --timeout=300s >/dev/null \
     || warn "a namespace is still terminating; check: k3s kubectl get namespaces"
   kube delete crd "$FELIS_CRD" --ignore-not-found >/dev/null || true
+  kube delete clusterrole,clusterrolebinding \
+    "felis-api-nodes-${CONTROL_NS}" \
+    "felis-operator-nodes-${CONTROL_NS}" \
+    "felis-watchdog-nodes-${CONTROL_NS}" \
+    "felis-control-plane-${CONTROL_NS}" \
+    --ignore-not-found >/dev/null 2>&1 || true
   if [ "$PURGE" = 1 ]; then
     local pv
     while IFS= read -r pv; do
@@ -401,6 +411,11 @@ remove_k3s() {
     "${K3S_BIN_DIR}/k3s-uninstall.sh" >/dev/null 2>&1 || warn "k3s-uninstall.sh reported an error; check /var/lib/rancher and /etc/rancher"
     remove_k3s_service_dropin
     ok "k3s removed"
+  elif [ -x "${K3S_BIN_DIR}/k3s-agent-uninstall.sh" ]; then
+    log "running k3s-agent-uninstall.sh"
+    "${K3S_BIN_DIR}/k3s-agent-uninstall.sh" >/dev/null 2>&1 || warn "k3s-agent-uninstall.sh reported an error; check /var/lib/rancher and /etc/rancher"
+    remove_k3s_service_dropin
+    ok "k3s-agent removed"
   else
     warn "k3s is at ${K3S_BIN_DIR}/k3s but ${K3S_BIN_DIR}/k3s-uninstall.sh is missing; remove k3s by hand"
   fi
@@ -430,6 +445,7 @@ remove_host_files() {
   rm -rf "$OPT_DIR"
   rm -f "$HOST_BIN" "${HOST_BIN}.new" "${HOST_BIN}.prev"
   if felis_bin_link; then rm -f "$HOST_BIN_LINK"; fi
+  rm -f /etc/profile.d/felis.sh /etc/rancher/k3s/config.yaml.d/10-felis-worker.yaml /etc/rancher/k3s/felis-worker-token
   # The release assets an install that stopped part way left for its rerun: downloads, not
   # data, so keep-data mode drops them too.
   rm -rf "${DATA_DIR}/artifacts"

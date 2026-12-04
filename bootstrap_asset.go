@@ -3,8 +3,10 @@ package felis
 import (
 	"archive/tar"
 	"embed"
+	"errors"
 	"io"
 	"io/fs"
+	"strings"
 )
 
 //go:embed deploy/install.sh
@@ -53,6 +55,22 @@ func GameStackTar(w io.Writer) error {
 		return err
 	}
 	return tw.Close()
+}
+
+// ErrLegacyBootstrapUnsupported marks builds where deploy/install.sh replaced the legacy host bootstrapper.
+var ErrLegacyBootstrapUnsupported = errors.New("legacy host bootstrap script is not available in this Helm-based build; manage this operation via Helm or the Web panel")
+
+// SupportsLegacyBootstrap reports whether script understands legacy FELIS_INSTALL_MODE host actions.
+func SupportsLegacyBootstrap(script string) bool {
+	return strings.Contains(script, "FELIS_INSTALL_MODE")
+}
+
+// LegacyBootstrapScript returns the embedded script only when it supports legacy host modes.
+func LegacyBootstrapScript() (string, error) {
+	if !SupportsLegacyBootstrap(bootstrapScript) {
+		return "", ErrLegacyBootstrapUnsupported
+	}
+	return bootstrapScript, nil
 }
 
 // BootstrapScript returns the host bootstrap installer embedded in the felis binary.

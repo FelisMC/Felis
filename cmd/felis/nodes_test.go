@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -93,5 +95,16 @@ func TestReadJoinToken(t *testing.T) {
 
 	if _, err := readJoinToken("", "", strings.NewReader("  \n"), nil, false); err == nil {
 		t.Fatal("expected empty token to be rejected")
+	}
+}
+
+func TestRunNodeBootstrapRefusesHelmInstaller(t *testing.T) {
+	var stderr bytes.Buffer
+	rc := runNodeBootstrap(context.Background(), "worker", nil, io.Discard, &stderr)
+	if rc != 1 {
+		t.Fatalf("runNodeBootstrap rc = %d, want 1", rc)
+	}
+	if !strings.Contains(stderr.String(), "Helm-based") {
+		t.Fatalf("unexpected stderr: %q", stderr.String())
 	}
 }

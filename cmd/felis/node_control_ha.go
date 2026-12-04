@@ -14,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	felis "felis.lolicon.best"
 	"felis.lolicon.best/internal/nodecontrol"
 	"felis.lolicon.best/internal/placement"
 	corev1 "k8s.io/api/core/v1"
@@ -96,6 +95,10 @@ func (e nodeExecutor) enableHA(ctx context.Context, r nodecontrol.Request, contr
 	if controller.Labels[placement.LabelRole] != placement.RoleController {
 		return errors.New("enable distributed mode first: controller high availability builds on it")
 	}
+	script, err := e.legacyBootstrapScript()
+	if err != nil {
+		return err
+	}
 	if err := stage("database_backup"); err != nil {
 		return err
 	}
@@ -115,7 +118,7 @@ func (e nodeExecutor) enableHA(ctx context.Context, r nodecontrol.Request, contr
 		return err
 	}
 	cmd := exec.CommandContext(ctx, "bash", "-s")
-	cmd.Stdin = strings.NewReader(felis.BootstrapScript())
+	cmd.Stdin = strings.NewReader(script)
 	cmd.Stdout = out
 	cmd.Stderr = out
 	cmd.Env = append(os.Environ(), "FELIS_DISTRIBUTED=1", "FELIS_CONTROLLER_HA=1", "FELIS_NODE_EXTERNAL_IP="+controllerIP(controller), "FELIS_PEER_CIDRS="+strings.Join(peers, ","),

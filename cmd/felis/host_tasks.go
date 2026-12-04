@@ -16,7 +16,6 @@ import (
 	"strings"
 	"time"
 
-	felis "felis.lolicon.best"
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/dbbackup"
@@ -203,12 +202,16 @@ func (e nodeExecutor) reloadScheduler() {
 
 // Reuse installer functions for targeted reconfiguration with persisted host settings.
 func (e nodeExecutor) reconfigure(ctx context.Context, out io.Writer, targets []string, env ...string) error {
+	script, err := e.legacyBootstrapScript()
+	if err != nil {
+		return err
+	}
 	shell := e.shell
 	if shell == "" {
 		shell = "bash"
 	}
 	cmd := exec.CommandContext(ctx, shell, "-s")
-	cmd.Stdin = strings.NewReader(felis.BootstrapScript())
+	cmd.Stdin = strings.NewReader(script)
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.Env = append(append(os.Environ(),
 		"FELIS_INSTALL_MODE=reconfigure", "FELIS_RECONFIGURE="+strings.Join(targets, ","),

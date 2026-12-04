@@ -58,3 +58,51 @@ X-Forwarded-For
 {{- end -}}
 {{- join "\n" $parts -}}
 {{- end -}}
+
+{{- define "felis.configToml" -}}
+{{- $root := .root -}}
+{{- $dbPass := .dbPass -}}
+{{- $panelHost := include "felis.panelHost" $root -}}
+{{- $adminHost := include "felis.adminHost" $root -}}
+{{- $clientIPHeader := include "felis.clientIPHeader" $root -}}
+[server]
+listen = ":8080"
+root_domain = {{ $root.Values.domain | quote }}
+
+[database]
+url = {{ printf "postgres://felis:%s@felis-postgres.%s.svc.cluster.local:5432/felis?sslmode=disable" $dbPass $root.Release.Namespace | quote }}
+
+[k8s]
+namespace = {{ $root.Values.namespaces.minecraft | quote }}
+
+[registry]
+url = {{ printf "registry.%s.svc:5000" $root.Release.Namespace | quote }}
+build_namespace = {{ $root.Values.namespaces.build | quote }}
+
+[velocity]
+game_port = {{ $root.Values.velocity.gamePort }}
+
+[auth]
+panel_hostname = {{ $panelHost | quote }}
+admin_hostname = {{ $adminHost | quote }}
+{{- if eq $root.Values.access.mode "cloudflare" }}
+{{- if $root.Values.access.cloudflareAccessAud }}
+access_jwt_aud = {{ $root.Values.access.cloudflareAccessAud | quote }}
+{{- else }}
+access_jwt_aud = "cloudflare-tunnel"
+{{- end }}
+{{- if $root.Values.access.cloudflareAccessTeamDomain }}
+access_team_domain = {{ $root.Values.access.cloudflareAccessTeamDomain | quote }}
+{{- end }}
+{{- end }}
+{{- if $clientIPHeader }}
+client_ip_header = {{ $clientIPHeader | quote }}
+{{- end }}
+{{- if $root.Values.access.trustedProxies }}
+trusted_proxies = [{{- range $i, $cidr := $root.Values.access.trustedProxies }}{{ if $i }}, {{ end }}{{ $cidr | quote }}{{- end }}]
+{{- else if eq $root.Values.access.mode "cloudflare" }}
+trusted_proxies = ["127.0.0.1/32", "::1/128"]
+{{- else if eq $root.Values.access.mode "reverse-proxy" }}
+trusted_proxies = ["10.42.0.1/32", "127.0.0.1/32", "::1/128"]
+{{- end }}
+{{- end -}}

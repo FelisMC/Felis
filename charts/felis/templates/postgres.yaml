@@ -1,4 +1,36 @@
 apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: felis-postgres-config
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgres
+data:
+  pg_hba.conf: |
+    local all all                trust
+    host  all postgres 0.0.0.0/0 reject
+    host  all postgres ::/0      reject
+    host  all all      0.0.0.0/0 scram-sha-256
+    host  all all      ::/0      scram-sha-256
+  01-felis-role.sh: |
+    #!/bin/sh
+    set -eu
+    psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres \
+      -v felis_pass="$FELIS_DB_PASSWORD" <<'EOSQL'
+    SELECT format('CREATE ROLE felis LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT PASSWORD %L', :'felis_pass')
+    WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'felis')
+    \gexec
+    SELECT 'CREATE DATABASE felis OWNER felis'
+    WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'felis')
+    \gexec
+    REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+    EOSQL
+    psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname felis <<'EOSQL'
+    GRANT ALL ON SCHEMA public TO felis;
+    EOSQL
+---
+apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: felis-postgres-data
@@ -38,18 +70,33 @@ spec:
         app.kubernetes.io/component: postgres
     spec:
       automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
       {{- with include "felis.controlPlanePlacement" . }}{{ . | nindent 6 }}{{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: postgres
           image: {{ .Values.postgres.image }}
+          args: ["postgres", "-c", "hba_file=/etc/felis-postgres/pg_hba.conf"]
           env:
             - name: POSTGRES_USER
-              value: felis
+              value: postgres
             - name: POSTGRES_DB
-              value: felis
+              value: postgres
             - name: PGDATA
               value: /var/lib/postgresql/data/pgdata
             - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: felis-postgres-superuser
+                  key: password
+            - name: FELIS_DB_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: felis-db-password
@@ -57,14 +104,49 @@ spec:
           ports:
             - name: postgres
               containerPort: 5432
+          startupProbe:
+            exec:
+              command: ["pg_isready", "-q", "-h", "127.0.0.1", "-p", "5432"]
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 120
           readinessProbe:
             exec:
-              command: ["pg_isready", "-U", "felis", "-d", "felis"]
-            initialDelaySeconds: 5
-            periodSeconds: 5
+              command: ["pg_isready", "-q", "-h", "127.0.0.1", "-p", "5432"]
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-q", "-h", "127.0.0.1", "-p", "5432"]
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 6
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/bin/sh", "-c", "pg_ctl -D \"$PGDATA\" -m fast -w -t 50 stop"]
+          securityContext:
+            privileged: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
           volumeMounts:
             - name: data
               mountPath: /var/lib/postgresql/data
+            - name: socket
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
+            - name: shm
+              mountPath: /dev/shm
+            - name: hba
+              mountPath: /etc/felis-postgres
+              readOnly: true
+            - name: initdb
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
           resources:
             requests:
               cpu: 50m
@@ -76,6 +158,27 @@ spec:
         - name: data
           persistentVolumeClaim:
             claimName: felis-postgres-data
+        - name: socket
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 256Mi
+        - name: hba
+          configMap:
+            name: felis-postgres-config
+            items:
+              - key: pg_hba.conf
+                path: pg_hba.conf
+        - name: initdb
+          configMap:
+            name: felis-postgres-config
+            defaultMode: 365
+            items:
+              - key: 01-felis-role.sh
+                path: 01-felis-role.sh
 ---
 apiVersion: v1
 kind: Service

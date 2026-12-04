@@ -24,7 +24,7 @@ deploys=(felis-api felis-operator registry)
 if [ "$phase" != release ] || "${KUBECTL[@]}" -n felis get deploy/felis-postgres >/dev/null 2>&1; then
   deploys=(felis-postgres "${deploys[@]}")
 fi
-if [ "$phase" != release ] || "${KUBECTL[@]}" -n felis get deploy/felis-velocity >/dev/null 2>&1; then
+if "${KUBECTL[@]}" -n felis get deploy/felis-velocity >/dev/null 2>&1; then
   deploys+=("felis-velocity")
 fi
 for d in "${deploys[@]}"; do
@@ -40,9 +40,10 @@ check "felis-api is ready (database and cluster reachable)" \
   curl -sf --retry 10 --retry-delay 3 --retry-all-errors -o /dev/null "http://${internal}/readyz"
 
 check "k3s is active" systemctl is-active --quiet k3s
-if "${KUBECTL[@]}" -n felis get deploy/felis-velocity >/dev/null 2>&1; then
+if systemctl cat felis-node-control.service >/dev/null 2>&1; then
   check "felis-node-control is active" systemctl is-active --quiet felis-node-control
-else
+fi
+if systemctl cat felis-velocity.service >/dev/null 2>&1; then
   check "felis-velocity is active" systemctl is-active --quiet felis-velocity
 fi
 # pod_psql runs one statement in the database's pod, over its socket, as the felis role on
@@ -50,6 +51,10 @@ fi
 pod_psql() {
   "${KUBECTL[@]}" -n felis exec -i deploy/felis-postgres -c postgres -- \
     psql -X -q -At -v ON_ERROR_STOP=1 -U felis -d felis -c "$1"
+}
+
+psql_rolsuper() {
+  pod_psql "SELECT rolsuper FROM pg_roles WHERE rolname = 'felis'"
 }
 
 # Verify restore refusal under live clients, safety backup, migration, and successful control-plane restart.
@@ -94,21 +99,36 @@ restore_drill() { # dir bundle
     curl -sf --retry 10 --retry-delay 3 --retry-all-errors -o /dev/null "http://${internal}/readyz"
 }
 
-# Verify backup bundles through containerized PostgreSQL tools to exercise the production connection path.
-if [ "$phase" != release ]; then
-  check "the host's own postgresql is stopped" sh -c '! systemctl is-active --quiet postgresql'
-  bundle_dir="$(mktemp -d)"
-  if out="$(/usr/local/bin/felis db backup -dir "$bundle_dir" -state-dir "" -no-servers 2>&1)"; then
-    bundle="$(printf '%s\n' "$out" | sed -n 's/^felis db backup: wrote //p' | tail -n 1)"
-    check "felis db backup writes a bundle that verifies" /usr/local/bin/felis db verify "$bundle"
-    # A rerun keeps what the install left; the install and the upgrade restore it.
-    [ "$phase" = rerun ] || restore_drill "$bundle_dir" "$bundle"
-  else
-    fail "felis db backup writes a bundle: ${out}"
+# Verify backup bundles in host mode, or verify Helm-mode setup-link, policies, cronjobs and DB role.
+if [ -f /etc/felis/felis.host.toml ]; then
+  if [ "$phase" != release ]; then
+    check "the host's own postgresql is stopped" sh -c '! systemctl is-active --quiet postgresql'
+    bundle_dir="$(mktemp -d)"
+    if out="$(/usr/local/bin/felis db backup -dir "$bundle_dir" -state-dir "" -no-servers 2>&1)"; then
+      bundle="$(printf '%s\n' "$out" | sed -n 's/^felis db backup: wrote //p' | tail -n 1)"
+      check "felis db backup writes a bundle that verifies" /usr/local/bin/felis db verify "$bundle"
+      # A rerun keeps what the install left; the install and the upgrade restore it.
+      [ "$phase" = rerun ] || restore_drill "$bundle_dir" "$bundle"
+    else
+      fail "felis db backup writes a bundle: ${out}"
+    fi
+    rm -rf "$bundle_dir"
+    check "felis-offsite.timer is not installed without an [offsite] bucket" test ! -e "/etc/systemd/system/felis-offsite.timer"
+    check "felis-build-tools CronJob exists" "${KUBECTL[@]}" -n felis get cronjob/felis-build-tools >/dev/null
   fi
-  rm -rf "$bundle_dir"
+else
+  check "felis setup-link issues a fragment token URL" sh -c '/usr/local/bin/felis setup-link | grep -q "/setup#token="'
+  check "minecraft default-deny NetworkPolicy exists" "${KUBECTL[@]}" -n minecraft get netpol/felis-default-deny-ingress >/dev/null
+  check "minecraft server-egress NetworkPolicy exists" "${KUBECTL[@]}" -n minecraft get netpol/felis-server-egress >/dev/null
+  check "felis postgres-ingress NetworkPolicy exists" "${KUBECTL[@]}" -n felis get netpol/felis-postgres-ingress >/dev/null
+  check "felis registry-ingress NetworkPolicy exists" "${KUBECTL[@]}" -n felis get netpol/felis-registry-ingress >/dev/null
+  check "felis-build egress NetworkPolicy exists" "${KUBECTL[@]}" -n felis-build get netpol/felis-build-egress >/dev/null
+  for cj in felis-db-backup felis-watchdog felis-update-check; do
+    check "CronJob ${cj} exists" "${KUBECTL[@]}" -n felis get "cronjob/${cj}" >/dev/null
+  done
+  check "felis postgres role is non-superuser" sh -c 'test "$(psql_rolsuper)" = f'
 fi
-# Run an actual reaper Job because accepted templates may reference missing ServiceAccounts.
+# Run an actual reaper Job because accepted templates may reference missing ServiceAccounts or Secrets.
 if [ "$phase" != release ]; then
   reaper_job="felis-e2e-reaper-${phase}"
   "${KUBECTL[@]}" -n minecraft delete job "$reaper_job" --ignore-not-found >/dev/null
@@ -119,11 +139,6 @@ if [ "$phase" != release ]; then
   else
     fail "a Job can be created from the reaper CronJob"
   fi
-fi
-# Periodic backup, watchdog, and update checks now run inside felis-node-control; build-tools runs as a k3s CronJob.
-if [ "$phase" != release ]; then
-  check "felis-offsite.timer is not installed without an [offsite] bucket" test ! -e "/etc/systemd/system/felis-offsite.timer"
-  check "felis-build-tools CronJob exists" "${KUBECTL[@]}" -n felis get cronjob/felis-build-tools >/dev/null
 fi
 
 # A status ping is the proxy's own answer (ping passthrough is off), so it proves the JRE,
@@ -171,35 +186,37 @@ EOF
 }
 # The installer returns once the unit is started; the JVM binds the port a few
 # seconds later.
-for _ in $(seq 30); do
-  if version="$(ping_proxy 2>&1)"; then
-    break
-  fi
-  sleep 2
-done
-if version="$(ping_proxy 2>&1)"; then
-  pass "the proxy answers a status ping (${version})"
-else
-  fail "the proxy answers a status ping: ${version}"
-fi
-
-if "${KUBECTL[@]}" -n felis get deploy/felis-velocity >/dev/null 2>&1; then
-  pid="$("${KUBECTL[@]}" -n felis get pods -l app.kubernetes.io/component=velocity -o jsonpath='{.items[0].metadata.uid}')"
-else
-  pid="$(systemctl show -p MainPID --value felis-velocity)"
-fi
-case "$phase" in
-  install | release) printf '%s\n' "$pid" > "$PID_FILE" ;;
-  rerun)
-    if [ "$pid" = "$(cat "$PID_FILE" 2>/dev/null)" ]; then
-      pass "the rerun left the proxy running (${pid})"
-    else
-      fail "the rerun restarted the proxy ($(cat "$PID_FILE" 2>/dev/null || echo '?') -> ${pid}) though nothing it runs changed"
+if "${KUBECTL[@]}" -n felis get deploy/felis-velocity >/dev/null 2>&1 || systemctl cat felis-velocity.service >/dev/null 2>&1; then
+  for _ in $(seq 30); do
+    if version="$(ping_proxy 2>&1)"; then
+      break
     fi
-    ;;
-  upgrade) ;; # a new release may well change what the proxy runs
-  *) fail "unknown phase ${phase}" ;;
-esac
+    sleep 2
+  done
+  if version="$(ping_proxy 2>&1)"; then
+    pass "the proxy answers a status ping (${version})"
+  else
+    fail "the proxy answers a status ping: ${version}"
+  fi
+
+  if "${KUBECTL[@]}" -n felis get deploy/felis-velocity >/dev/null 2>&1; then
+    pid="$("${KUBECTL[@]}" -n felis get pods -l app.kubernetes.io/component=velocity -o jsonpath='{.items[0].metadata.uid}')"
+  else
+    pid="$(systemctl show -p MainPID --value felis-velocity)"
+  fi
+  case "$phase" in
+    install | release) printf '%s\n' "$pid" > "$PID_FILE" ;;
+    rerun)
+      if [ "$pid" = "$(cat "$PID_FILE" 2>/dev/null)" ]; then
+        pass "the rerun left the proxy running (${pid})"
+      else
+        fail "the rerun restarted the proxy ($(cat "$PID_FILE" 2>/dev/null || echo '?') -> ${pid}) though nothing it runs changed"
+      fi
+      ;;
+    upgrade) ;; # a new release may well change what the proxy runs
+    *) fail "unknown phase ${phase}" ;;
+  esac
+fi
 
 if [ "$fails" -eq 0 ]; then
   echo "ALL PASS (${phase})"

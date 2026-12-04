@@ -195,11 +195,21 @@ type nodeExecutor struct {
 	self string
 	// Overrides for the host tasks (host_tasks.go): the shell the installer runs in, the
 	// host settings file and the support bundle directory; empty means the real ones.
-	shell, settingsFile, supportDir string
+	shell, settingsFile, supportDir, bootstrapScript string
 	// runHost and pollEvery stand in for systemd and its polling interval in the update task's tests.
 	runHost   func(context.Context, string, ...string) ([]byte, error)
 	pollEvery time.Duration
 	scheduler *hostScheduler
+}
+
+func (e nodeExecutor) legacyBootstrapScript() (string, error) {
+	if e.bootstrapScript != "" {
+		if !felis.SupportsLegacyBootstrap(e.bootstrapScript) {
+			return "", felis.ErrLegacyBootstrapUnsupported
+		}
+		return e.bootstrapScript, nil
+	}
+	return felis.LegacyBootstrapScript()
 }
 
 func (e nodeExecutor) selfName() string {
@@ -719,6 +729,10 @@ func (e nodeExecutor) waitReady(ctx context.Context, name string) error {
 	}
 }
 func (e nodeExecutor) enable(ctx context.Context, r nodecontrol.Request, controller *corev1.Node, peers []string, stage func(string) error, out io.Writer) error {
+	script, err := e.legacyBootstrapScript()
+	if err != nil {
+		return err
+	}
 	if controllerIP(controller) != r.ExternalIP {
 		return errors.New("controller IP must match the registered fixed node address")
 	}
@@ -780,7 +794,7 @@ func (e nodeExecutor) enable(ctx context.Context, r nodecontrol.Request, control
 		return err
 	}
 	cmd := exec.CommandContext(ctx, "bash", "-s")
-	cmd.Stdin = strings.NewReader(felis.BootstrapScript())
+	cmd.Stdin = strings.NewReader(script)
 	cmd.Stdout = out
 	cmd.Stderr = out
 	cmd.Env = append(os.Environ(), "FELIS_DISTRIBUTED=1", "FELIS_NODE_EXTERNAL_IP="+r.ExternalIP, "FELIS_PEER_CIDRS="+strings.Join(peers, ","), "FELIS_BOOTSTRAP_FROM_TUI=1", "FELIS_BOOTSTRAP_BINARY="+e.binary, "FELIS_NO_SETUP=1", "FELIS_NODE_CONTROL_TASK=1", "FELIS_INSTALL_MODE=full")

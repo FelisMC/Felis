@@ -32,14 +32,18 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-const unapprovedNodeTaintKey = "felis.lolicon.best/unapproved"
+const (
+	unapprovedNodeTaintKey    = "felis.lolicon.best/unapproved"
+	maxRetainedInClusterTasks = 100
+)
 
 // inClusterNodeControl implements api.NodeControl directly against the Kubernetes API
 // so pure containerized / Helm deployments work without a host-level felis-node-control daemon.
 type inClusterNodeControl struct {
-	cl        client.Client
-	controlNS string
-	cfg       *config.Config
+	cl         client.Client
+	controlNS  string
+	cfg        *config.Config
+	randReader io.Reader
 
 	mu      sync.Mutex
 	running bool
@@ -79,19 +83,66 @@ func (c *inClusterNodeControl) Get(_ context.Context, id string) (nodecontrol.Ta
 	return t, nil
 }
 
+func newInClusterTaskID(r io.Reader) (string, error) {
+	if r == nil {
+		r = rand.Reader
+	}
+	var raw [8]byte
+	if _, err := io.ReadFull(r, raw[:]); err != nil {
+		return "", fmt.Errorf("generate task id: %w", err)
+	}
+	return "k8s-" + hex.EncodeToString(raw[:]), nil
+}
+
+func pruneCompletedTasks(tasks map[string]nodecontrol.Task, limit int) {
+	if limit <= 0 || len(tasks) <= limit {
+		return
+	}
+	type completedEntry struct {
+		id string
+		at time.Time
+	}
+	completed := make([]completedEntry, 0, len(tasks))
+	for id, t := range tasks {
+		if t.State == "running" {
+			continue
+		}
+		at := t.StartedAt
+		if t.FinishedAt != nil {
+			at = *t.FinishedAt
+		}
+		completed = append(completed, completedEntry{id: id, at: at})
+	}
+	sort.Slice(completed, func(i, j int) bool {
+		if !completed[i].at.Equal(completed[j].at) {
+			return completed[i].at.Before(completed[j].at)
+		}
+		return completed[i].id < completed[j].id
+	})
+	for _, entry := range completed {
+		if len(tasks) <= limit {
+			break
+		}
+		delete(tasks, entry.id)
+	}
+}
+
 func (c *inClusterNodeControl) Start(_ context.Context, req nodecontrol.Request, actor string) (nodecontrol.Task, error) {
 	c.mu.Lock()
 	if c.running {
 		c.mu.Unlock()
 		return nodecontrol.Task{}, nodecontrol.ErrBusy
 	}
+	id, err := newInClusterTaskID(c.randReader)
+	if err != nil {
+		c.mu.Unlock()
+		return nodecontrol.Task{}, err
+	}
 	c.running = true
-	var raw [8]byte
-	_, _ = rand.Read(raw[:])
 	sanitized := req
 	sanitized.Secrets = nil
 	task := nodecontrol.Task{
-		ID:        "k8s-" + hex.EncodeToString(raw[:]),
+		ID:        id,
 		Request:   sanitized,
 		Actor:     actor,
 		State:     "running",
@@ -99,6 +150,7 @@ func (c *inClusterNodeControl) Start(_ context.Context, req nodecontrol.Request,
 		StartedAt: time.Now().UTC(),
 	}
 	c.tasks[task.ID] = task
+	pruneCompletedTasks(c.tasks, maxRetainedInClusterTasks)
 	c.mu.Unlock()
 
 	go c.runTask(task.ID, req)
@@ -134,6 +186,7 @@ func (c *inClusterNodeControl) runTask(id string, req nodecontrol.Request) {
 			t.Stage = "complete"
 		}
 		c.tasks[id] = t
+		pruneCompletedTasks(c.tasks, maxRetainedInClusterTasks)
 	}
 }
 
@@ -182,7 +235,33 @@ func (c *inClusterNodeControl) saveClusterConfig(ctx context.Context, sec *corev
 	if err := c.cl.Update(ctx, sec); err != nil {
 		return fmt.Errorf("update Secret %s/%s: %w", c.controlNS, platform.ConfigSecretName, err)
 	}
+	if mcNS := strings.TrimSpace(cfg.K8s.Namespace); mcNS != "" && mcNS != c.controlNS {
+		c.syncConfigSecretToNamespace(ctx, mcNS, buf.Bytes())
+	}
 	return nil
+}
+
+func (c *inClusterNodeControl) syncConfigSecretToNamespace(ctx context.Context, ns string, tomlBytes []byte) {
+	var mcSec corev1.Secret
+	key := client.ObjectKey{Namespace: ns, Name: platform.ConfigSecretName}
+	err := c.cl.Get(ctx, key, &mcSec)
+	if apierrors.IsNotFound(err) {
+		_ = c.cl.Create(ctx, &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: platform.ConfigSecretName},
+			Type:       corev1.SecretTypeOpaque,
+			Data:       map[string][]byte{platform.ConfigSecretKey: tomlBytes},
+		})
+		return
+	}
+	if err != nil {
+		return
+	}
+	before := mcSec.DeepCopy()
+	if mcSec.Data == nil {
+		mcSec.Data = make(map[string][]byte)
+	}
+	mcSec.Data[platform.ConfigSecretKey] = tomlBytes
+	_ = c.cl.Patch(ctx, &mcSec, client.MergeFrom(before))
 }
 
 func (c *inClusterNodeControl) restartDeployment(ctx context.Context, name string) error {

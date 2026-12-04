@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	felis "felis.lolicon.best"
 	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/nodecontrol"
 	"felis.lolicon.best/internal/platform"
@@ -167,7 +169,7 @@ func TestHostSettingsRecordAndReconfigure(t *testing.T) {
 	envLog := filepath.Join(dir, "env")
 	shell := filepath.Join(dir, "bash")
 	os.WriteFile(shell, []byte("#!/bin/sh\ncat > /dev/null\nprintf '%s %s\\n' \"$FELIS_INSTALL_MODE\" \"$FELIS_RECONFIGURE\" >> "+shellQuote(envLog)+"\n"), 0o755)
-	e := nodeExecutor{shell: shell, settingsFile: settings}
+	e := nodeExecutor{shell: shell, settingsFile: settings, bootstrapScript: "#!/bin/sh\n# FELIS_INSTALL_MODE\n"}
 	if err := e.hostSettings(context.Background(), map[string]string{"dbBackupTime": "04:15", "velocityXmx": "768M"}, func(string) error { return nil }, io.Discard); err != nil {
 		t.Fatal(err)
 	}
@@ -349,5 +351,22 @@ func TestDoctorViewGroupsByArea(t *testing.T) {
 	}
 	if v.Notes[0] != "no heartbeat" || v.Source == "" {
 		t.Fatalf("%s", raw)
+	}
+}
+
+func TestReconfigureRefusesHelmInstaller(t *testing.T) {
+	dir := t.TempDir()
+	called := filepath.Join(dir, "called")
+	shell := filepath.Join(dir, "bash")
+	if err := os.WriteFile(shell, []byte("#!/bin/sh\ntouch "+shellQuote(called)+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e := nodeExecutor{shell: shell}
+	err := e.reconfigure(context.Background(), io.Discard, []string{"velocity"})
+	if !errors.Is(err, felis.ErrLegacyBootstrapUnsupported) {
+		t.Fatalf("reconfigure err = %v, want %v", err, felis.ErrLegacyBootstrapUnsupported)
+	}
+	if _, statErr := os.Stat(called); !os.IsNotExist(statErr) {
+		t.Fatal("reconfigure executed shell despite embedded Helm installer")
 	}
 }

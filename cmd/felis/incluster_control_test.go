@@ -3,8 +3,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"felis.lolicon.best/internal/config"
@@ -397,5 +401,85 @@ func TestInClusterNodeApproveAndFenceHardening(t *testing.T) {
 
 	if done := run(nodecontrol.Request{Action: "fence", Name: "cp-label-node"}); done.State != "failed" {
 		t.Fatalf("fence(cp-label-node) state = %q, want failed", done.State)
+	}
+}
+
+func TestInClusterConfigSyncAndTaskBounds(t *testing.T) {
+	nc, cl := newInClusterTestRig(t)
+	ctx := context.Background()
+
+	// Seed K8s namespace into config so saveClusterConfig mirrors it into minecraft/felis-config.
+	var sec corev1.Secret
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: platform.DefaultControlNamespace, Name: platform.ConfigSecretName}, &sec); err != nil {
+		t.Fatal(err)
+	}
+	sec.Data["felis.toml"] = []byte("[server]\nroot_domain = \"example.com\"\n[k8s]\nnamespace = \"minecraft\"\n")
+	if err := cl.Update(ctx, &sec); err != nil {
+		t.Fatal(err)
+	}
+
+	// First save creates minecraft/felis-config; second save patches it.
+	for _, domain := range []string{"alpha.example.com", "beta.example.com"} {
+		task, err := nc.Start(ctx, nodecontrol.Request{
+			Action: "domain-set",
+			Params: map[string]string{"domain": domain},
+		}, "u-owner")
+		if err != nil {
+			t.Fatalf("Start domain-set(%s): %v", domain, err)
+		}
+		if done := waitTaskDone(t, nc, task.ID); done.State != "succeeded" {
+			t.Fatalf("domain-set(%s) failed: %s", domain, done.Error)
+		}
+		var mcSec corev1.Secret
+		if err := cl.Get(ctx, client.ObjectKey{Namespace: "minecraft", Name: platform.ConfigSecretName}, &mcSec); err != nil {
+			t.Fatalf("expected minecraft/felis-config synced for %s: %v", domain, err)
+		}
+		if !strings.Contains(string(mcSec.Data[platform.ConfigSecretKey]), domain) {
+			t.Fatalf("minecraft/felis-config missing %s: %s", domain, mcSec.Data[platform.ConfigSecretKey])
+		}
+	}
+
+	// Failing randReader returns an error and must not wedge nc.running.
+	nc.randReader = iotest.ErrReader(errors.New("entropy failure"))
+	if _, err := nc.Start(ctx, nodecontrol.Request{Action: "domain-check"}, "u-owner"); err == nil {
+		t.Fatal("expected Start with failing randReader to fail")
+	}
+	nc.randReader = nil
+	task, err := nc.Start(ctx, nodecontrol.Request{Action: "domain-check"}, "u-owner")
+	if err != nil {
+		t.Fatalf("expected Start after rand failure to succeed (not wedged): %v", err)
+	}
+	waitTaskDone(t, nc, task.ID)
+
+	// pruneCompletedTasks evicts oldest completed entries while keeping active running tasks.
+	base := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	tasks := make(map[string]nodecontrol.Task)
+	for i := 0; i < 5; i++ {
+		fin := base.Add(time.Duration(i) * time.Minute)
+		tasks[fmt.Sprintf("done-%d", i)] = nodecontrol.Task{
+			ID:         fmt.Sprintf("done-%d", i),
+			State:      "succeeded",
+			StartedAt:  fin.Add(-time.Second),
+			FinishedAt: &fin,
+		}
+	}
+	tasks["active-0"] = nodecontrol.Task{ID: "active-0", State: "running", StartedAt: base}
+	pruneCompletedTasks(tasks, 3)
+	if len(tasks) != 3 {
+		t.Fatalf("len(tasks) = %d, want 3", len(tasks))
+	}
+	if _, ok := tasks["active-0"]; !ok {
+		t.Fatal("running task was unexpectedly pruned")
+	}
+	for _, oldID := range []string{"done-0", "done-1", "done-2"} {
+		if _, ok := tasks[oldID]; ok {
+			t.Fatalf("oldest completed task %s should have been evicted", oldID)
+		}
+	}
+	if _, ok := tasks["done-3"]; !ok {
+		t.Fatal("newer completed task done-3 should be retained")
+	}
+	if _, ok := tasks["done-4"]; !ok {
+		t.Fatal("newest completed task done-4 should be retained")
 	}
 }
