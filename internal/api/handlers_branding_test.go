@@ -342,3 +342,11 @@ func TestBrandingImageMemoryCacheAndRateLimit(t *testing.T) {
 		t.Fatalf("4th request = %d %s, want 429 rate_limited", w.Code, w.Body.String())
 	}
 }
+
+func TestCheckBrandingImageRejectsUnknownType(t *testing.T) {
+	err := checkBrandingImage("image/svg+xml", []byte("<svg/>"))
+	var apiErr *apiError
+	if !errors.As(err, &apiErr) || apiErr.status != http.StatusUnsupportedMediaType {
+		t.Fatalf("checkBrandingImage error = %v, want 415 *apiError", err)
+	}
+}

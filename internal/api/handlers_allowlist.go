@@ -61,7 +61,7 @@ func (a *API) handleAllowlistSetWake(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.Repo.SetAllowlistWake(r.Context(), name, id.String(), *req.CanWake); err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
 	p := principalFromContext(r.Context())

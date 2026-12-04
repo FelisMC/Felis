@@ -82,9 +82,11 @@ func (a *API) startLiveBackup(ctx context.Context, name, formerOwner, reason str
 	f.Job, f.WasOff = job, wasOff
 	if err := lc.SaveLiveBackup(ctx, f); err != nil {
 		// Without a persisted Job record recovery cannot thaw safely; thaw immediately and discard the potentially torn copy.
-		if derr := lc.DeleteLiveBackupJob(context.Background(), name, job); derr != nil {
+		delCtx, delCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		if derr := lc.DeleteLiveBackupJob(delCtx, name, job); derr != nil {
 			log.Printf("api: live backup of %s: could not drop Job %s: %v", name, job, derr)
 		}
+		delCancel()
 		thaw(wasOff)
 		return err
 	}

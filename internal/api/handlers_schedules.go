@@ -40,7 +40,7 @@ func scheduleID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	return id, true
 }
 
-func (a *API) writeScheduleError(w http.ResponseWriter, r *http.Request, err error) {
+func writeScheduleError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, ErrScheduleRunning):
 		writeError(w, r, newError(http.StatusConflict, "schedule_running",
@@ -49,7 +49,7 @@ func (a *API) writeScheduleError(w http.ResponseWriter, r *http.Request, err err
 		writeError(w, r, newError(http.StatusConflict, "schedule_limit",
 			"a server can have at most %d scheduled tasks", maxSchedulesPerServer))
 	default:
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 	}
 }
 
@@ -100,7 +100,7 @@ func (a *API) handleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 	}
 	s.NextRunAt = a.firstRun(s)
 	if err := a.Schedules.CreateSchedule(r.Context(), s, maxSchedulesPerServer); err != nil {
-		a.writeScheduleError(w, r, err)
+		writeScheduleError(w, r, err)
 		return
 	}
 	a.auditSchedule(r, "schedule.create", s)
@@ -124,7 +124,7 @@ func (a *API) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 	}
 	s, err := a.Schedules.GetSchedule(r.Context(), rec.Name, id)
 	if err != nil {
-		a.writeScheduleError(w, r, err)
+		writeScheduleError(w, r, err)
 		return
 	}
 	wasEnabled := s.Enabled
@@ -141,7 +141,7 @@ func (a *API) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 	}
 	s.OwnerID, s.NextRunAt = rec.OwnerID, a.firstRun(s)
 	if err := a.Schedules.UpdateSchedule(r.Context(), s); err != nil {
-		a.writeScheduleError(w, r, err)
+		writeScheduleError(w, r, err)
 		return
 	}
 	a.auditSchedule(r, "schedule.update", s)
@@ -159,11 +159,11 @@ func (a *API) handleDeleteSchedule(w http.ResponseWriter, r *http.Request) {
 	}
 	s, err := a.Schedules.GetSchedule(r.Context(), rec.Name, id)
 	if err != nil {
-		a.writeScheduleError(w, r, err)
+		writeScheduleError(w, r, err)
 		return
 	}
 	if err := a.Schedules.DeleteSchedule(r.Context(), rec.Name, id); err != nil {
-		a.writeScheduleError(w, r, err)
+		writeScheduleError(w, r, err)
 		return
 	}
 	a.auditSchedule(r, "schedule.delete", s)
@@ -182,7 +182,7 @@ func (a *API) handleRunSchedule(w http.ResponseWriter, r *http.Request) {
 	}
 	s, err := a.Schedules.GetSchedule(r.Context(), rec.Name, id)
 	if err != nil {
-		a.writeScheduleError(w, r, err)
+		writeScheduleError(w, r, err)
 		return
 	}
 	if s.OwnerID != rec.OwnerID {
@@ -199,7 +199,7 @@ func (a *API) handleRunSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !claimed {
-		a.writeScheduleError(w, r, ErrScheduleRunning)
+		writeScheduleError(w, r, ErrScheduleRunning)
 		return
 	}
 	a.auditSchedule(r, "schedule.run_now", s)

@@ -99,7 +99,12 @@ func (a *API) writeHeartbeat(w http.ResponseWriter, r *http.Request, revision st
 	}
 	raw := []byte("null")
 	if s != nil {
-		raw, _ = json.Marshal(s)
+		var err error
+		raw, err = json.Marshal(s)
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
 	}
 	if err := a.Repo.CompareAndSetSetting(r.Context(), heartbeatsettings.Key, expected, raw); err != nil {
 		writeError(w, r, err)

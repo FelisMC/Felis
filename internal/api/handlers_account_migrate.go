@@ -32,16 +32,21 @@ const (
 // migrationStage resets expired codes and confirmations from another session or outside migrateConfirmWindow to initiated.
 func migrationStage(m *MigrationView, session string, now time.Time) migrationState {
 	switch migrationState(m.State) {
+	case migrationStateInitiated:
+		return migrationStateInitiated
 	case migrationStateConfirmed:
 		if m.ConfirmSession != session || m.ConfirmedAt == nil || !now.Before(m.ConfirmedAt.Add(migrateConfirmWindow)) {
 			return migrationStateInitiated
 		}
+		return migrationStateConfirmed
 	case migrationStateCodeIssued:
 		if m.CodeExpiresAt == nil || !now.Before(*m.CodeExpiresAt) {
 			return migrationStateInitiated
 		}
+		return migrationStateCodeIssued
+	default:
+		return migrationStateInitiated
 	}
-	return migrationState(m.State)
 }
 
 func newMigrationID() (string, error) {
@@ -97,7 +102,7 @@ func (a *API) handleMigrateStart(w http.ResponseWriter, r *http.Request) {
 		Source: internalSource(r),
 		Action: "account.migrate.start",
 	})
-	writeJSON(w, http.StatusCreated, map[string]any{"started": true, "state": "initiated"})
+	writeJSON(w, http.StatusCreated, map[string]any{"started": true, "state": string(migrationStateInitiated)})
 }
 
 func (a *API) handleMigrateStatus(w http.ResponseWriter, r *http.Request) {
@@ -137,7 +142,7 @@ func (a *API) requireInitiatedMigration(w http.ResponseWriter, r *http.Request, 
 		writeError(w, r, err)
 		return nil, false
 	}
-	if migrationStage(m, currentSessionHash(r), a.now()) != "initiated" {
+	if migrationStage(m, currentSessionHash(r), a.now()) != migrationStateInitiated {
 		writeError(w, r, newError(http.StatusConflict, "already_confirmed",
 			"this migration has already been confirmed"))
 		return nil, false

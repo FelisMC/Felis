@@ -254,23 +254,25 @@ func (a *API) clientIP(r *http.Request) netip.Addr {
 	peer, _ := netip.ParseAddr(host)
 	peer = peer.Unmap()
 
-	if name := a.ClientIPHeader; name != "" && a.isTrustedProxy(peer) {
-		vals := r.Header.Values(name)
-		for i := len(vals) - 1; i >= 0; i-- {
-			v := strings.TrimSpace(vals[i])
-			if v == "" {
-				continue
-			}
-			if strings.EqualFold(name, "X-Forwarded-For") {
-				if comma := strings.LastIndexByte(v, ','); comma >= 0 {
-					v = strings.TrimSpace(v[comma+1:])
-				}
-			}
-			if ip, err := netip.ParseAddr(v); err == nil {
-				return ip.Unmap()
-			}
-			break
+	name := a.ClientIPHeader
+	if name == "" || !a.isTrustedProxy(peer) {
+		return peer
+	}
+	vals := r.Header.Values(name)
+	for i := len(vals) - 1; i >= 0; i-- {
+		v := strings.TrimSpace(vals[i])
+		if v == "" {
+			continue
 		}
+		if strings.EqualFold(name, "X-Forwarded-For") {
+			if comma := strings.LastIndexByte(v, ','); comma >= 0 {
+				v = strings.TrimSpace(v[comma+1:])
+			}
+		}
+		if ip, err := netip.ParseAddr(v); err == nil {
+			return ip.Unmap()
+		}
+		break
 	}
 	return peer
 }

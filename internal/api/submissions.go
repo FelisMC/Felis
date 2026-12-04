@@ -497,7 +497,7 @@ func streamSubmissionContext(w http.ResponseWriter, r *http.Request, rc io.ReadC
 			held = append(held[:0], buf[:n]...)
 			h.Write(buf[:n])
 		}
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {

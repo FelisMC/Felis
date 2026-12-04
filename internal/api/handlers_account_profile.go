@@ -130,7 +130,10 @@ func buildProfileLookupRequest(ctx context.Context, src AuthSource, input string
 			method, target = http.MethodGet, base+"/sessionserver/session/minecraft/profile/"+strings.ReplaceAll(id.String(), "-", "")
 		} else {
 			method, target = http.MethodPost, base+"/api/profiles/minecraft"
-			encoded, _ := json.Marshal([]string{input})
+			encoded, err := json.Marshal([]string{input})
+			if err != nil {
+				return nil, err
+			}
 			body = bytes.NewReader(encoded)
 		}
 	}

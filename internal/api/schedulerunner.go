@@ -383,9 +383,11 @@ func (a *API) startBackupJob(ctx context.Context, s *Schedule, pos RunPos, then 
 		return err
 	}
 	releaseMaint := func() {
-		if rerr := a.Cluster.ReleaseMaintenance(context.WithoutCancel(ctx), s.Server); rerr != nil {
+		relCtx, relCancel := detachedCleanupCtx(ctx)
+		if rerr := a.Cluster.ReleaseMaintenance(relCtx, s.Server); rerr != nil {
 			log.Printf("api: release the maintenance lock on %s: %v (it lapses after %s)", s.Server, rerr, maintenance.Grace)
 		}
+		relCancel()
 	}
 	owner, done, oerr := a.currentScheduleOwner(ctx, s, pos)
 	if done {

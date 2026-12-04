@@ -30,7 +30,7 @@ func (a *API) collaboratorTarget(w http.ResponseWriter, r *http.Request) (*Serve
 	}
 	rec, err := a.Repo.ServerByName(r.Context(), name)
 	if err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return nil, false
 	}
 	p := principalFromContext(r.Context())
@@ -61,7 +61,7 @@ func (a *API) handleSetServerProtection(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if err := a.Repo.SetServerProtected(r.Context(), name, body.Protected); err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
 	a.auditDetail(r, "server.protection", name, map[string]any{"protected": body.Protected})

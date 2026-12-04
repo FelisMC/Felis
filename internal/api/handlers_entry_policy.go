@@ -171,7 +171,7 @@ func (a *API) handleSetEntryPolicy(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if _, err := a.Cluster.GetServer(r.Context(), name); err != nil {
-			a.writeLookupError(w, r, err)
+			writeLookupError(w, r, err)
 			return
 		}
 	}

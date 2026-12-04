@@ -230,7 +230,7 @@ func (a *API) userHasConfirmedTOTP(ctx context.Context, userID string) (bool, er
 }
 
 func (a *API) userHasOwnerPassword(ctx context.Context, userID, role string) (bool, error) {
-	if role != "owner" || !ownerPasswordFallbackEnabled(ctx, a.Repo) {
+	if !isOwnerRole(role) || !ownerPasswordFallbackEnabled(ctx, a.Repo) {
 		return false, nil
 	}
 	hash, err := a.Repo.GetOwnerPasswordHash(ctx, userID)
@@ -838,7 +838,7 @@ func (a *API) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "too many attempts; retry shortly").retryAfter(wait))
 		return
 	}
-	if u.Role != "owner" {
+	if !isOwnerRole(u.Role) {
 		if _, busy := verifyPasswordWithSlot(r.Context(), req.Password, authfactor.DummyPasswordHash); busy {
 			writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "authentication busy; retry shortly").retryAfter(2*time.Second))
 			return

@@ -103,7 +103,7 @@ func (s SessionAuth) authenticateAPIToken(r *http.Request, key string) (*Princip
 	for _, check := range []func(context.Context, Repo) (bool, error){localAuthEnabledStatus, apiTokensEnabled} {
 		on, err := check(ctx, s.Repo)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %v", errAuthBackend, err)
+			return nil, fmt.Errorf("%w: %w", errAuthBackend, err)
 		}
 		if !on {
 			return nil, fmt.Errorf("api keys are disabled")
@@ -115,7 +115,7 @@ func (s SessionAuth) authenticateAPIToken(r *http.Request, key string) (*Princip
 	case errors.Is(err, ErrNotFound):
 		return nil, fmt.Errorf("invalid api key: %w", err)
 	case err != nil:
-		return nil, fmt.Errorf("%w: %v", errAuthBackend, err)
+		return nil, fmt.Errorf("%w: %w", errAuthBackend, err)
 	}
 	if tok.LastUsedAt == nil || now.Sub(*tok.LastUsedAt) >= apiTokenTouchEvery {
 		if err := s.Repo.TouchAPIToken(ctx, tok.ID, now); err != nil {
@@ -267,7 +267,7 @@ func (a *API) handleRevokeAPIToken(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	if err := a.Repo.RevokeAPIToken(r.Context(), p.UserID, id, a.now()); err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
 	a.auditEntry(r, AuditEntry{Actor: auditActor(p), ActorUserID: p.UserID, Action: "account.api_token.revoke",

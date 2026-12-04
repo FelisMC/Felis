@@ -82,7 +82,7 @@ func (a *API) handleSetServerTags(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.Repo.SetServerTags(r.Context(), name, tags); err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
 

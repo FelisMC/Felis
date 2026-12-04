@@ -408,7 +408,7 @@ func (a *API) handleExportWorld(w http.ResponseWriter, r *http.Request) {
 	const notStopped = "stop the server before exporting its world"
 	info, err := a.Cluster.GetServer(r.Context(), name)
 	if err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
 	if info.Ready || info.DesiredState != string(v1alpha1.DesiredStopped) {
@@ -654,7 +654,7 @@ func relayExport(w http.ResponseWriter, up *exportUpload) (int64, string, error)
 			held = next[:k]
 			next, spare = spare, next
 		}
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
@@ -666,7 +666,7 @@ func relayExport(w http.ResponseWriter, up *exportUpload) (int64, string, error)
 	case up.size >= 0 && n != up.size:
 		return n, "", fmt.Errorf("%w: %d of %d", errExportLength, n, up.size)
 	case err != nil:
-		return n, "", fmt.Errorf("%w: %v", errExportDigest, err)
+		return n, "", fmt.Errorf("%w: %w", errExportDigest, err)
 	case subtle.ConstantTimeCompare(h.Sum(nil), want) != 1:
 		return n, "", errExportDigest
 	}

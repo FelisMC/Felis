@@ -278,7 +278,7 @@ func (a *API) handleUsage(w http.ResponseWriter, r *http.Request) {
 	name := rec.Name
 	info, err := a.Cluster.GetServer(r.Context(), name)
 	if err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
 	view := ServerUsage{History: []UsagePoint{}}

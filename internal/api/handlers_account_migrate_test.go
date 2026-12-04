@@ -452,3 +452,11 @@ func TestMigrateConfirmOTPRequiresVerifiedEmailAndUserCooldown(t *testing.T) {
 		t.Fatalf("mailer calls after cooldown hit = %d, want 1", mailer.calls)
 	}
 }
+
+func TestMigrationStageFailsClosedOnUnknownState(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	got := migrationStage(&MigrationView{State: "bogus"}, "sess", now)
+	if got != migrationStateInitiated {
+		t.Fatalf("migrationStage(bogus) = %q, want %q", got, migrationStateInitiated)
+	}
+}

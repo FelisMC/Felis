@@ -91,7 +91,7 @@ func (a *API) handleMigration(w http.ResponseWriter, r *http.Request) {
 	}
 	op, err := a.Distribution.BeginMigration(r.Context(), server, body.TargetNode, rec.OwnerID)
 	if err != nil {
-		a.writeMigrationError(w, r, err)
+		writeMigrationError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusAccepted, op)
@@ -106,7 +106,7 @@ func (a *API) handleMigrationStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	op, err := a.Distribution.Migration(r.Context(), r.PathValue("name"), r.PathValue("id"))
 	if err != nil {
-		a.writeMigrationError(w, r, err)
+		writeMigrationError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, op)
@@ -133,7 +133,7 @@ func (a *API) handleMigrationRetry(w http.ResponseWriter, r *http.Request) {
 	}
 	op, err := a.Distribution.RetryMigration(r.Context(), rec.Name, r.PathValue("id"))
 	if err != nil {
-		a.writeMigrationError(w, r, err)
+		writeMigrationError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusAccepted, op)
@@ -155,13 +155,13 @@ func (a *API) handleMigrationAbort(w http.ResponseWriter, r *http.Request) {
 	}
 	op, err := a.Distribution.AbortMigration(r.Context(), rec.Name, r.PathValue("id"))
 	if err != nil {
-		a.writeMigrationError(w, r, err)
+		writeMigrationError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, op)
 }
 
-func (a *API) writeMigrationError(w http.ResponseWriter, r *http.Request, err error) {
+func writeMigrationError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, distributed.ErrBusy):
 		writeError(w, r, newError(409, "migration_busy", "%v", err))

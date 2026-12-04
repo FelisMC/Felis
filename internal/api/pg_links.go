@@ -44,34 +44,14 @@ func (p *PGRepo) VerifyLinkCode(ctx context.Context, userID, code string, now ti
 	// A link owned by a soft-deleted account is taken over; a disabled account's link stays a conflict
 	// so a lockout cannot be bypassed.
 	var existingUser string
-	switch err := tx.QueryRowContext(ctx,
-		`SELECT user_id FROM account_links WHERE mc_uuid = $1`, mcUUID).Scan(&existingUser); {
-	case errors.Is(err, sql.ErrNoRows):
-	case err != nil:
+	err = tx.QueryRowContext(ctx,
+		`SELECT user_id FROM account_links WHERE mc_uuid = $1`, mcUUID).Scan(&existingUser)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", "", err
-	default:
-		if existingUser != userID {
-			var linkedDeleted bool
-			if err := tx.QueryRowContext(ctx,
-				`SELECT deleted_at IS NOT NULL FROM users WHERE id = $1`,
-				existingUser).Scan(&linkedDeleted); err != nil {
-				return "", "", err
-			}
-			if !linkedDeleted {
-				if _, err := tx.ExecContext(ctx, `DELETE FROM account_link_codes WHERE code = $1`, code); err != nil {
-					return "", "", fmt.Errorf("invalidate conflicted link code: %w", err)
-				}
-				if err := tx.Commit(); err != nil {
-					return "", "", err
-				}
-				return "", "", ErrConflict
-			}
-			if _, err := tx.ExecContext(ctx,
-				`UPDATE account_links SET user_id = $1, auth_source = $2, verified_at = $4
-				  WHERE mc_uuid = $3`,
-				userID, authSource, mcUUID, now); err != nil {
-				return "", "", fmt.Errorf("take over retired link: %w", err)
-			}
+	}
+	if err == nil && existingUser != userID {
+		if err := resolveExistingLinkConflict(ctx, tx, existingUser, userID, authSource, mcUUID, code, now); err != nil {
+			return "", "", err
 		}
 	}
 
@@ -89,6 +69,31 @@ func (p *PGRepo) VerifyLinkCode(ctx context.Context, userID, code string, now ti
 		return "", "", err
 	}
 	return mcUUID, authSource, nil
+}
+
+func resolveExistingLinkConflict(ctx context.Context, tx *sql.Tx, existingUser, userID, authSource, mcUUID, code string, now time.Time) error {
+	var linkedDeleted bool
+	if err := tx.QueryRowContext(ctx,
+		`SELECT deleted_at IS NOT NULL FROM users WHERE id = $1`,
+		existingUser).Scan(&linkedDeleted); err != nil {
+		return err
+	}
+	if !linkedDeleted {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM account_link_codes WHERE code = $1`, code); err != nil {
+			return fmt.Errorf("invalidate conflicted link code: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		return ErrConflict
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE account_links SET user_id = $1, auth_source = $2, verified_at = $4
+		  WHERE mc_uuid = $3`,
+		userID, authSource, mcUUID, now); err != nil {
+		return fmt.Errorf("take over retired link: %w", err)
+	}
+	return nil
 }
 
 func (p *PGRepo) RedeemPlayerBindCode(ctx context.Context, newUserID, code string, now time.Time) (string, string, string, error) {

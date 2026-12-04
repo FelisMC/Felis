@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 )
@@ -48,15 +49,17 @@ func validRequestID(id string) bool {
 func withRecover(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
-			if rec := recover(); rec != nil {
-				if rec == http.ErrAbortHandler {
-					// Let net/http abort an already-committed response instead of replacing it with a JSON error.
-					panic(rec)
-				}
-				log.Printf("api: %s %s: panic (request_id=%s): %v\n%s",
-					r.Method, r.URL.Path, requestIDFromContext(r.Context()), rec, debug.Stack())
-				writeError(w, r, newError(http.StatusInternalServerError, "panic", "internal error"))
+			rec := recover()
+			if rec == nil {
+				return
 			}
+			if rec == http.ErrAbortHandler {
+				// Let net/http abort an already-committed response instead of replacing it with a JSON error.
+				panic(rec)
+			}
+			log.Printf("api: %s %s: panic (request_id=%s): %v\n%s",
+				r.Method, r.URL.Path, requestIDFromContext(r.Context()), rec, debug.Stack())
+			writeError(w, r, newError(http.StatusInternalServerError, "panic", "internal error"))
 		}()
 		next.ServeHTTP(w, r)
 	})
@@ -86,12 +89,13 @@ func rejectCrossSiteWrites(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet, http.MethodHead, http.MethodOptions:
-		default:
-			if !keyOnlyRequest(r) && !sameOriginRequest(r) {
-				writeError(w, r, newError(http.StatusForbidden, "cross_site",
-					"requests from another site may not change anything here"))
-				return
-			}
+			next.ServeHTTP(w, r)
+			return
+		}
+		if !keyOnlyRequest(r) && !sameOriginRequest(r) {
+			writeError(w, r, newError(http.StatusForbidden, "cross_site",
+				"requests from another site may not change anything here"))
+			return
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -185,11 +189,9 @@ func (a *API) requireInternal(next http.Handler) http.Handler {
 func callersOnly(callers []Caller, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		caller := callerFromContext(r.Context())
-		for _, c := range callers {
-			if c == caller {
-				next(w, r)
-				return
-			}
+		if slices.Contains(callers, caller) {
+			next(w, r)
+			return
 		}
 		writeError(w, r, errWrongCaller)
 	}
@@ -225,7 +227,7 @@ func (a *API) requireExternal(next http.Handler) http.Handler {
 	})
 }
 
-func (a *API) adminOnly(next http.HandlerFunc) http.HandlerFunc {
+func adminOnly(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if p := principalFromContext(r.Context()); !p.IsAdmin() {
 			writeError(w, r, errForbidden)
@@ -235,7 +237,7 @@ func (a *API) adminOnly(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-func (a *API) ownerOnly(next http.HandlerFunc) http.HandlerFunc {
+func ownerOnly(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if p := principalFromContext(r.Context()); !p.IsOwner() {
 			writeError(w, r, errForbidden)

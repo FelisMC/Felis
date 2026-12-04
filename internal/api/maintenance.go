@@ -43,14 +43,18 @@ func maintenanceLabel(kind string) string {
 	return "another operation"
 }
 
+func detachedCleanupCtx(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+}
+
 // acquireWorld returns a release callback detached from the request so client disconnects cannot strand the admission lock.
 func (a *API) acquireWorld(w http.ResponseWriter, r *http.Request, name, kind, notStopped string) (func(), bool) {
 	if err := a.Cluster.AcquireMaintenance(r.Context(), name, kind); err != nil {
-		a.writeLookupError(w, r, maintenanceError(err, notStopped))
+		writeLookupError(w, r, maintenanceError(err, notStopped))
 		return nil, false
 	}
 	return func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
+		ctx, cancel := detachedCleanupCtx(r.Context())
 		defer cancel()
 		if err := a.Cluster.ReleaseMaintenance(ctx, name); err != nil {
 			log.Printf("api: release the maintenance lock on %s: %v (it lapses after %s)", name, err, maintenance.Grace)
@@ -96,7 +100,7 @@ func (a *API) recheckAuthorizedServer(w http.ResponseWriter, r *http.Request, na
 	p := principalFromContext(r.Context())
 	cur, err := a.managedServerRecord(r.Context(), name)
 	if err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return nil, false
 	}
 	action := ActionManage
@@ -128,7 +132,7 @@ func (a *API) acquireFileWorld(w http.ResponseWriter, r *http.Request, name, kin
 	}
 	info, err := a.Cluster.GetServer(r.Context(), name)
 	if err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return nil, false
 	}
 	if !serverIsRunning(*info) {
@@ -143,7 +147,7 @@ func (a *API) acquireFileWorld(w http.ResponseWriter, r *http.Request, name, kin
 		return release, true
 	}
 	if err := a.Cluster.CheckFileAccess(r.Context(), name); err != nil {
-		a.writeLookupError(w, r, maintenanceError(err, notStopped))
+		writeLookupError(w, r, maintenanceError(err, notStopped))
 		return nil, false
 	}
 	if _, ok := a.recheckAuthorizedServer(w, r, name); !ok {

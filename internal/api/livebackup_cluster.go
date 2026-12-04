@@ -83,7 +83,10 @@ func (k *K8sCluster) AcquireLiveBackup(ctx context.Context, name string) (LiveFr
 			return ErrNotRunning
 		}
 		f = LiveFreeze{Server: name, Started: k.clock().UTC(), PodUID: string(pod.UID), Restarts: podRestarts(pod)}
-		raw, _ := json.Marshal(f)
+		raw, err := json.Marshal(f)
+		if err != nil {
+			return err
+		}
 		patch := client.MergeFromWithOptions(ms.DeepCopy(), client.MergeFromWithOptimisticLock{})
 		if ms.Annotations == nil {
 			ms.Annotations = map[string]string{}
@@ -101,7 +104,10 @@ func (k *K8sCluster) SaveLiveBackup(ctx context.Context, f LiveFreeze) error {
 		if err := k.getServer(ctx, f.Server, &ms); err != nil {
 			return err
 		}
-		raw, _ := json.Marshal(f)
+		raw, err := json.Marshal(f)
+		if err != nil {
+			return err
+		}
 		patch := client.MergeFrom(ms.DeepCopy())
 		if ms.Annotations == nil {
 			ms.Annotations = map[string]string{}

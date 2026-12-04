@@ -221,7 +221,11 @@ func (a *API) handleSetBranding(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusConflict, "conflict", "branding changed; reload before saving"))
 		return
 	}
-	raw, _ := json.Marshal(body.brandingSettings)
+	raw, err := json.Marshal(body.brandingSettings)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
 	if err := a.Repo.CompareAndSetSetting(r.Context(), brandingKey, expected, raw); err != nil {
 		writeError(w, r, err)
 		return
@@ -256,7 +260,11 @@ func (a *API) handleSetBrandingImage(kind brandingImageKind) http.HandlerFunc {
 			return
 		}
 		sum := sha256.Sum256(data)
-		raw, _ := json.Marshal(brandingImage{Type: contentType, SHA256: hex.EncodeToString(sum[:]), Data: base64.StdEncoding.EncodeToString(data)})
+		raw, err := json.Marshal(brandingImage{Type: contentType, SHA256: hex.EncodeToString(sum[:]), Data: base64.StdEncoding.EncodeToString(data)})
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
 		if err := a.Repo.SetSetting(r.Context(), kind.key, raw); err != nil {
 			writeError(w, r, err)
 			return
@@ -294,6 +302,8 @@ func checkBrandingImage(contentType string, data []byte) error {
 		if !isWebP(data) {
 			return newError(http.StatusBadRequest, "bad_image", "the file is not a WebP image")
 		}
+	default:
+		return newError(http.StatusUnsupportedMediaType, "unsupported_media_type", "Content-Type must be image/png or image/webp")
 	}
 	return nil
 }

@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -398,7 +397,7 @@ func (a *API) handleOpLoginApprove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !strings.EqualFold(typed, loginReq.Username) {
-		payload, _ := json.Marshal(map[string]string{"request_id": id, "typed_username": typed})
+		payload := auditPayload(map[string]any{"request_id": id, "typed_username": typed})
 		a.auditEntry(r, AuditEntry{
 			Actor: approver.Username, ActorUserID: approver.ID, Source: internalSource(r),
 			Action: "auth.op_login.approve_mismatch", Payload: payload,
@@ -415,7 +414,7 @@ func (a *API) handleOpLoginApprove(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	payload, _ := json.Marshal(map[string]string{
+	payload := auditPayload(map[string]any{
 		"request_id": id, "approver_user_id": approver.ID,
 		"username": loginReq.Username, "client_ip": loginReq.ClientIP,
 	})

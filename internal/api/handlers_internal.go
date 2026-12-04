@@ -82,7 +82,7 @@ func (a *API) handleJoinEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.Repo.RecordJoin(r.Context(), name, mcUUID); err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -150,7 +150,7 @@ func (a *API) handleInternalWake(w http.ResponseWriter, r *http.Request) {
 
 	info, err := a.Cluster.GetServer(r.Context(), name)
 	if err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
 	// Joining an already-running server requires no wake policy check or cooldown.
@@ -181,7 +181,7 @@ func (a *API) handleInternalWake(w http.ResponseWriter, r *http.Request) {
 			writeError(w, r, errWorldReclaiming)
 			return
 		}
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
 	// Consume the cooldown only after a successful wake so capacity refusals and write failures do not throttle retries.
@@ -239,7 +239,7 @@ func (a *API) handleInternalClaim(w http.ResponseWriter, r *http.Request) {
 
 	res, err := a.claimResources(r.Context(), name)
 	if err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
 	ok, err := a.Repo.QuotaCheck(r.Context(), userID, "", res)
@@ -259,7 +259,7 @@ func (a *API) handleInternalClaim(w http.ResponseWriter, r *http.Request) {
 			writeError(w, r, newError(http.StatusForbidden, "quota_exceeded", "server quota exhausted"))
 			return
 		}
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
 	if !claimed {
@@ -282,7 +282,7 @@ func (a *API) handleInternalMenuStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	info, err := a.Cluster.GetServer(r.Context(), name)
 	if err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
 	claimable := true
@@ -429,7 +429,7 @@ func (a *API) policyAdmits(ctx context.Context, mcUUID string, s uuidStanding, i
 	return false, nil
 }
 
-func (a *API) writeLookupError(w http.ResponseWriter, r *http.Request, err error) {
+func writeLookupError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, ErrNotFound):
 		writeError(w, r, newError(http.StatusNotFound, "not_found", "not found"))

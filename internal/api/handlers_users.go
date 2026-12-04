@@ -13,7 +13,6 @@ import (
 )
 
 func (a *API) handleListUsers(w http.ResponseWriter, r *http.Request) {
-	p := principalFromContext(r.Context())
 	q := r.URL.Query()
 
 	limit, _ := strconv.Atoi(q.Get("limit"))
@@ -36,7 +35,6 @@ func (a *API) handleListUsers(w http.ResponseWriter, r *http.Request) {
 		users = []UserView{}
 	}
 
-	_ = p
 	writeJSON(w, http.StatusOK, map[string]any{"users": users, "total": total})
 }
 

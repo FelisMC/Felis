@@ -206,7 +206,7 @@ func (a *API) authorizeServerName(w http.ResponseWriter, r *http.Request, name s
 	}
 	rec, err := a.managedServerRecord(r.Context(), name)
 	if err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return nil, "", false
 	}
 	p := principalFromContext(r.Context())

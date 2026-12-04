@@ -275,8 +275,9 @@ func lookupPremiumName(ctx context.Context, username string) (bool, error) {
 		return true, nil
 	case http.StatusNotFound, http.StatusNoContent:
 		return false, nil
+	default:
+		return false, fmt.Errorf("mojang profile api: %s", resp.Status)
 	}
-	return false, fmt.Errorf("mojang profile api: %s", resp.Status)
 }
 
 // resolveHasJoined returns the first valid profile in priority order and distinguishes rejection from upstream failure.

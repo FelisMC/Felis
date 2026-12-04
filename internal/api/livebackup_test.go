@@ -19,6 +19,7 @@ type liveCluster struct {
 	progress            map[string]LiveProgress
 	acquireErr, saveErr error
 	deleted             []string
+	deleteHasDeadline   []bool
 	podUID              string
 }
 
@@ -58,8 +59,10 @@ func (c *liveCluster) ListLiveBackups(context.Context) ([]LiveFreeze, error) {
 func (c *liveCluster) LiveBackupProgress(_ context.Context, f LiveFreeze) (LiveProgress, error) {
 	return c.progress[f.Server], nil
 }
-func (c *liveCluster) DeleteLiveBackupJob(_ context.Context, name, job string) error {
+func (c *liveCluster) DeleteLiveBackupJob(ctx context.Context, name, job string) error {
 	c.deleted = append(c.deleted, name+"/"+job)
+	_, ok := ctx.Deadline()
+	c.deleteHasDeadline = append(c.deleteHasDeadline, ok)
 	return nil
 }
 
@@ -346,5 +349,16 @@ func TestScheduleWarningSaysTheServerStaysUp(t *testing.T) {
 	}
 	if got := scheduleWarning(StepBackup, 5, false); !strings.Contains(got, "Server pauses for a backup") {
 		t.Errorf("stop warning = %q", got)
+	}
+}
+
+func TestStartLiveBackupSaveFailureBoundsDeleteContext(t *testing.T) {
+	f := newLiveFixture()
+	f.cl.saveErr = errors.New("conflict")
+	if err := f.a.startLiveBackup(context.Background(), "survival", "owner1", ""); err == nil {
+		t.Fatal("startLiveBackup succeeded despite SaveLiveBackup error")
+	}
+	if len(f.cl.deleteHasDeadline) != 1 || !f.cl.deleteHasDeadline[0] {
+		t.Fatalf("deleteHasDeadline = %v, want [true]", f.cl.deleteHasDeadline)
 	}
 }

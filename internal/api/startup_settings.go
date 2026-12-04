@@ -58,7 +58,7 @@ func (a *API) handleStartupSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	settings, err := a.Cluster.GetStartupSettings(r.Context(), rec.Name)
 	if err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, settings)

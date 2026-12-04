@@ -15,7 +15,6 @@ import (
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/naming"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/resource"
 )
 
 var errEULARequired = newError(http.StatusBadRequest, "eula_required",
@@ -310,11 +309,10 @@ func (a *API) handleSelfCreateServer(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	storQ, _ := resource.ParseQuantity(storage)
 	res := ResourceSpec{
 		CPUMilli:  quantityToMilli(resources.Limits[corev1.ResourceCPU]),
 		MemoryMB:  quantityToMB(resources.Limits[corev1.ResourceMemory]),
-		StorageMB: quantityToMB(storQ),
+		StorageMB: worldStorageMB(storage),
 	}
 	seededAt, ok := a.seedSelfOwnedServer(w, r, body, p.UserID, res)
 	if !ok {
@@ -331,10 +329,12 @@ func (a *API) handleSelfCreateServer(w http.ResponseWriter, r *http.Request) {
 			writeError(w, r, newError(http.StatusConflict, "already_exists", "a server named %q already exists", body.Name))
 			return
 		}
-		if derr := a.Repo.DiscardSeededServer(context.WithoutCancel(ctx), body.Name, p.UserID, seededAt); derr != nil {
+		cleanupCtx, cancel := detachedCleanupCtx(ctx)
+		if derr := a.Repo.DiscardSeededServer(cleanupCtx, body.Name, p.UserID, seededAt); derr != nil {
 			log.Printf("api: self-created server %s refused by the cluster and its row could not be discarded (request_id=%s): %v",
 				body.Name, requestIDFromContext(ctx), derr)
 		}
+		cancel()
 		writeError(w, r, err)
 		return
 	}

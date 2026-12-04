@@ -668,10 +668,10 @@ func (a *API) buildFace(face string, routes []apiRoute, guard func(http.Handler)
 			h = callersOnly(rt.Callers, h)
 		}
 		if rt.Owner {
-			h = a.ownerOnly(h)
+			h = ownerOnly(h)
 		}
 		if rt.Admin {
-			h = a.adminOnly(h)
+			h = adminOnly(h)
 		}
 		if !rt.SetupAllowed {
 			h = a.requireOnboarded(h)
@@ -729,20 +729,22 @@ func writeNoRoute(w http.ResponseWriter, r *http.Request, muxes ...*http.ServeMu
 func (a *API) requireOnboarded(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		p := principalFromContext(r.Context())
-		if p != nil && staffRole(p.Role) && (p.ViaSession || p.APIKey != "") && !p.EmailVerified {
-			hasAlt, err := a.hasNonEmailSignInFactor(r.Context(), p.UserID, p.Role)
-			if err != nil {
-				// Treat store outages as retryable instead of falsely enforcing setup_required.
-				log.Printf("api: %s %s: onboarding check (request_id=%s): %v",
-					r.Method, r.URL.Path, requestIDFromContext(r.Context()), err)
-				writeError(w, r, errAuthUnavailable)
-				return
-			}
-			if !hasAlt {
-				writeError(w, r, newError(http.StatusForbidden, "setup_required",
-					"owner sign-in enrollment is required before this action is available"))
-				return
-			}
+		if p == nil || !staffRole(p.Role) || (!p.ViaSession && p.APIKey == "") || p.EmailVerified {
+			h(w, r)
+			return
+		}
+		hasAlt, err := a.hasNonEmailSignInFactor(r.Context(), p.UserID, p.Role)
+		if err != nil {
+			// Treat store outages as retryable instead of falsely enforcing setup_required.
+			log.Printf("api: %s %s: onboarding check (request_id=%s): %v",
+				r.Method, r.URL.Path, requestIDFromContext(r.Context()), err)
+			writeError(w, r, errAuthUnavailable)
+			return
+		}
+		if !hasAlt {
+			writeError(w, r, newError(http.StatusForbidden, "setup_required",
+				"owner sign-in enrollment is required before this action is available"))
+			return
 		}
 		h(w, r)
 	}
@@ -759,7 +761,7 @@ func hasVerifiedPasskey(creds []PasskeyCredential) bool {
 
 // setupRequired must match requireOnboarded: staff need a verified email, passkey, TOTP, or (for Owner) enabled fallback password.
 func setupRequired(role string, emailVerified, hasPasskey, hasTOTP, hasPassword bool) bool {
-	return staffRole(role) && !emailVerified && !hasPasskey && !hasTOTP && !(role == "owner" && hasPassword)
+	return staffRole(role) && !emailVerified && !hasPasskey && !hasTOTP && !(isOwnerRole(role) && hasPassword)
 }
 
 type ctxKey int

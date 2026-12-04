@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -45,7 +44,7 @@ func (a *API) noteOTPLock(r *http.Request, err error, userID, purpose string) {
 	if uerr == nil && u.Username != "" {
 		actor = u.Username
 	}
-	payload, _ := json.Marshal(map[string]any{
+	payload := auditPayload(map[string]any{
 		"user_id": userID, "purpose": purpose, "until": lock.Until.UTC(), "failures": otpFailureBudget,
 	})
 	a.auditEntry(r, AuditEntry{Actor: actor, ActorUserID: userID, Action: "auth.otp.locked", Payload: payload})

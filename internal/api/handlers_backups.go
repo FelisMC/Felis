@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -199,7 +198,7 @@ func (a *API) checkRestorePreconditions(w http.ResponseWriter, r *http.Request, 
 	// The Job can mount beside a live server on the same node; acquireWorld makes the stopped check atomic.
 	info, err := a.Cluster.GetServer(r.Context(), rec.Name)
 	if err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return false
 	}
 	if info.Ready || info.DesiredState != string(v1alpha1.DesiredStopped) {
@@ -300,7 +299,7 @@ func (a *API) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 				"a restore of another backup is still running on this server's world; retry once it finishes"))
 			return
 		}
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
 
@@ -339,22 +338,25 @@ func (a *API) backupAllowance(ctx context.Context, name, ownerID string) error {
 }
 
 func (a *API) backupCooldownAllowance(ctx context.Context, name string) error {
-	if cooldown := a.backupCooldown(ctx); cooldown > 0 {
-		now := a.now()
-		last, err := a.Repo.LastBackupRequest(ctx, name, now.Add(-cooldown))
-		if err != nil {
-			return err
-		}
-		if !last.IsZero() {
-			wait := last.Add(cooldown).Sub(now)
-			if wait > 0 {
-				return newError(http.StatusTooManyRequests, "backup_cooldown",
-					"a backup of this server was started %s ago; the next one can start in %s",
-					now.Sub(last).Round(time.Second), wait.Round(time.Second)).retryAfter(wait)
-			}
-		}
+	cooldown := a.backupCooldown(ctx)
+	if cooldown <= 0 {
+		return nil
 	}
-	return nil
+	now := a.now()
+	last, err := a.Repo.LastBackupRequest(ctx, name, now.Add(-cooldown))
+	if err != nil {
+		return err
+	}
+	if last.IsZero() {
+		return nil
+	}
+	wait := last.Add(cooldown).Sub(now)
+	if wait <= 0 {
+		return nil
+	}
+	return newError(http.StatusTooManyRequests, "backup_cooldown",
+		"a backup of this server was started %s ago; the next one can start in %s",
+		now.Sub(last).Round(time.Second), wait.Round(time.Second)).retryAfter(wait)
 }
 
 func (a *API) backupStoreAllowance(ctx context.Context, ownerID string) error {
@@ -408,7 +410,7 @@ func (a *API) handleInternalBackup(w http.ResponseWriter, r *http.Request) {
 
 	rec, err := a.Repo.ServerByName(r.Context(), name)
 	if err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
 
@@ -434,7 +436,7 @@ func (a *API) enqueueLiveBackup(w http.ResponseWriter, r *http.Request, info *Se
 		if errors.Is(err, ErrNotRunning) {
 			err = newError(http.StatusConflict, "not_stopped", "the server is starting or stopping; back it up once it is running or stopped")
 		}
-		a.writeLookupError(w, r, maintenanceError(err, "stop the server before backing up its world"))
+		writeLookupError(w, r, maintenanceError(err, "stop the server before backing up its world"))
 		return
 	}
 	a.auditBackupCreate(r, actor, source, name, []byte(`{"live":true}`))
@@ -445,7 +447,7 @@ func (a *API) enqueueLiveBackup(w http.ResponseWriter, r *http.Request, info *Se
 func (a *API) enqueueBackup(w http.ResponseWriter, r *http.Request, name string, rec *ServerRecord, actor, source string) {
 	info, err := a.Cluster.GetServer(r.Context(), name)
 	if err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
 	if info.hibernated() && info.Phase != string(v1alpha1.PhaseHibernated) {
@@ -480,7 +482,7 @@ func (a *API) enqueueBackup(w http.ResponseWriter, r *http.Request, name string,
 	defer release()
 
 	if err := a.Backuper.Backup(r.Context(), name, rec.OwnerID); err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
 	a.auditBackupCreate(r, actor, source, name, nil)
@@ -496,7 +498,7 @@ func (a *API) handleInternalRestore(w http.ResponseWriter, r *http.Request) {
 	}
 	rec, err := a.Repo.ServerByName(r.Context(), name)
 	if err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
 	backup, err := a.Repo.LatestBackupForOwner(r.Context(), name, rec.OwnerID)
@@ -510,7 +512,7 @@ func (a *API) handleInternalRestore(w http.ResponseWriter, r *http.Request) {
 	}
 	info, err := a.Cluster.GetServer(r.Context(), name)
 	if err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
 	if info.Ready || info.DesiredState != string(v1alpha1.DesiredStopped) {
@@ -522,7 +524,7 @@ func (a *API) handleInternalRestore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.Cluster.EnsureWorldVolume(r.Context(), name); err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
 	release, ok := a.acquireWorld(w, r, name, maintenance.KindRestore, "stop the server before restoring a backup")
@@ -536,10 +538,10 @@ func (a *API) handleInternalRestore(w http.ResponseWriter, r *http.Request) {
 				"a restore is still running on this server's world; retry once it finishes"))
 			return
 		}
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
-	payload, _ := json.Marshal(map[string]any{"backup_id": backup.ID, "rebuild": true})
+	payload := auditPayload(map[string]any{"backup_id": backup.ID, "rebuild": true})
 	a.auditEntry(r, AuditEntry{Actor: "restore-host", Source: internalSource(r), Action: "backup.restore", ServerName: name, Payload: payload})
 	writeJSON(w, http.StatusAccepted, map[string]any{"name": name, "backup_id": backup.ID})
 }

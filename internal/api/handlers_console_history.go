@@ -23,7 +23,7 @@ func (a *API) handleConsoleHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	info, err := a.Cluster.GetServer(r.Context(), name)
 	if err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
 	if info.DesiredState != string(v1alpha1.DesiredStopped) || info.Ready ||
@@ -32,12 +32,12 @@ func (a *API) handleConsoleHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.Cluster.CheckFileAccess(r.Context(), name); err != nil {
-		a.writeLookupError(w, r, maintenanceError(err, ""))
+		writeLookupError(w, r, maintenanceError(err, ""))
 		return
 	}
 	exists, err := a.Cluster.WorldVolumeExists(r.Context(), name)
 	if err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
 	if !exists {

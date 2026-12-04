@@ -27,7 +27,7 @@ func (a *API) retireServer(w http.ResponseWriter, r *http.Request) (*ServerRecor
 	}
 	rec, err := a.Repo.ServerByName(r.Context(), name)
 	if err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return nil, false
 	}
 	if !canRetireServer(principalFromContext(r.Context()), rec, false) {
@@ -77,7 +77,7 @@ func (a *API) handleRetire(w http.ResponseWriter, r *http.Request) {
 		}
 		info = nil
 	case err != nil:
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	case info.ReaperExempt:
 		writeError(w, r, newError(http.StatusConflict, "system_server",
@@ -87,13 +87,13 @@ func (a *API) handleRetire(w http.ResponseWriter, r *http.Request) {
 	// Stop before recording retirement so failed stops leave no pending request; the reaper repeats the stop before archival.
 	if info != nil && info.DesiredState != string(v1alpha1.DesiredStopped) {
 		if err := a.Cluster.SetDesiredState(r.Context(), rec.Name, v1alpha1.DesiredStopped); err != nil {
-			a.writeLookupError(w, r, err)
+			writeLookupError(w, r, err)
 			return
 		}
 	}
 	st, err := a.Repo.RequestRetire(r.Context(), rec.Name, req.Delete)
 	if err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
 
@@ -125,7 +125,7 @@ func (a *API) handleCancelRetire(w http.ResponseWriter, r *http.Request) {
 				"only an administrator can cancel the deletion of a server"))
 			return
 		}
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
 	if pending {

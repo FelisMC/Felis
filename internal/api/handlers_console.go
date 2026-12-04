@@ -40,7 +40,7 @@ func (a *API) handleCommand(w http.ResponseWriter, r *http.Request) {
 	// The transport repeats this check under its per-server lock.
 	info, err := a.Cluster.GetServer(r.Context(), name)
 	if err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
 	if !serverAcceptsConsole(*info) {
@@ -49,7 +49,7 @@ func (a *API) handleCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.Cluster.CheckFileAccess(r.Context(), name); err != nil {
-		a.writeLookupError(w, r, maintenanceError(err, ""))
+		writeLookupError(w, r, maintenanceError(err, ""))
 		return
 	}
 
@@ -74,7 +74,7 @@ func (a *API) handleCommand(w http.ResponseWriter, r *http.Request) {
 			"no writable game console is available; wait for startup or restart the server after updating"))
 		return
 	case err != nil:
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
 

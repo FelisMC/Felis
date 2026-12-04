@@ -208,7 +208,7 @@ func (s SessionAuth) Authenticate(r *http.Request) (*Principal, error) {
 	enabled, err := localAuthEnabledStatus(ctx, s.Repo)
 	if err != nil {
 		// Store outages return 503 so they do not appear as invalid credentials.
-		return nil, fmt.Errorf("%w: %v", errAuthBackend, err)
+		return nil, fmt.Errorf("%w: %w", errAuthBackend, err)
 	}
 	if !enabled {
 		return nil, fmt.Errorf("local auth disabled")
@@ -220,7 +220,7 @@ func (s SessionAuth) Authenticate(r *http.Request) (*Principal, error) {
 	case errors.Is(err, ErrNotFound):
 		return nil, fmt.Errorf("invalid session: %w", err)
 	case err != nil:
-		return nil, fmt.Errorf("%w: %v", errAuthBackend, err)
+		return nil, fmt.Errorf("%w: %w", errAuthBackend, err)
 	}
 	if now.Sub(u.LastSeenAt) >= sessionTouchEvery {
 		// A failed touch can cause an early idle sign-out but does not reject this request.

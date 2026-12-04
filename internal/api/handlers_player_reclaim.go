@@ -3,7 +3,6 @@ package api
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"net/http"
 	"time"
 )
@@ -50,8 +49,9 @@ func (a *API) handleReclaimUsername(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if protected {
-		payload, _ := json.Marshal(map[string]string{
-			"username": req.Username, "squatter_uuid": req.SquatterUUID, "reason": "protected_admin"})
+		payload := auditPayload(map[string]any{
+			"username": req.Username, "squatter_uuid": req.SquatterUUID, "reason": "protected_admin",
+		})
 		a.auditEntry(r, AuditEntry{
 			Actor: "velocity", Source: internalSource(r), Action: "player.reclaim.refused", Payload: payload,
 		})
@@ -71,7 +71,7 @@ func (a *API) handleReclaimUsername(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	payload, _ := json.Marshal(map[string]string{"username": req.Username, "squatter_uuid": req.SquatterUUID})
+	payload := auditPayload(map[string]any{"username": req.Username, "squatter_uuid": req.SquatterUUID})
 	a.auditEntry(r, AuditEntry{
 		Actor: "velocity", Source: internalSource(r), Action: "player.reclaim", Payload: payload,
 	})

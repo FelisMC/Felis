@@ -319,7 +319,7 @@ func (p *PGRepo) DeletePasskeyCredential(ctx context.Context, userID, id string)
 			return err
 		}
 		var pwFallbackEnabled bool
-		if role == "owner" && hasOwnerPw {
+		if isOwnerRole(role) && hasOwnerPw {
 			var raw []byte
 			if err := tx.QueryRowContext(ctx,
 				`SELECT value FROM settings WHERE key = $1`,

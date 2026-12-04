@@ -25,7 +25,7 @@ func (a *API) handleWake(w http.ResponseWriter, r *http.Request) {
 
 	info, err := a.Cluster.GetServer(r.Context(), name)
 	if err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
 	rec, err := a.Repo.ServerByName(r.Context(), name)
@@ -86,7 +86,7 @@ func (a *API) handleWake(w http.ResponseWriter, r *http.Request) {
 		err = a.Cluster.SetDesiredState(r.Context(), name, v1alpha1.DesiredRunning)
 	}
 	if err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
 	// Consume the cooldown only once the wake flipped, so a refused wake does not burn it.
@@ -108,7 +108,7 @@ func (a *API) handleRestart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.Cluster.RestartServer(r.Context(), rec.Name); err != nil {
-		a.writeLookupError(w, r, maintenanceError(err, "wait for maintenance to finish before restarting"))
+		writeLookupError(w, r, maintenanceError(err, "wait for maintenance to finish before restarting"))
 		return
 	}
 	a.audit(r, "server.restart", rec.Name)
@@ -121,7 +121,7 @@ func (a *API) handleKill(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.Cluster.KillServer(r.Context(), rec.Name); err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
 	a.audit(r, "server.kill", rec.Name)
@@ -135,7 +135,7 @@ func (a *API) handleStop(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := a.Cluster.SetDesiredState(r.Context(), rec.Name, v1alpha1.DesiredStopped); err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
 	a.audit(r, "stop", rec.Name)
@@ -170,7 +170,7 @@ func (a *API) handleClaim(w http.ResponseWriter, r *http.Request) {
 
 	res, err := a.claimResources(r.Context(), name)
 	if err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
 	ok, err := a.Repo.QuotaCheck(r.Context(), p.UserID, "", res)
@@ -190,7 +190,7 @@ func (a *API) handleClaim(w http.ResponseWriter, r *http.Request) {
 			writeError(w, r, newError(http.StatusForbidden, "quota_exceeded", "server quota exhausted"))
 			return
 		}
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
 	if !claimed {
@@ -249,7 +249,7 @@ func (a *API) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	info, err := a.Cluster.GetServer(r.Context(), name)
 	if err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
 	// The internal face (no principal) is the platform itself; externally, only the owner and staff get the full record.
@@ -507,11 +507,13 @@ func (a *API) seedAndAssignServer(w http.ResponseWriter, r *http.Request, body c
 	// Staff choose the owner deliberately, so the owner's self-service quota does not refuse it.
 	_, over, err := a.Repo.AssignServer(r.Context(), body.Name, body.OwnerID, res, true, nil)
 	if err != nil {
-		if derr := a.Repo.DiscardSeededServer(context.WithoutCancel(r.Context()), body.Name, "", time.Time{}); derr != nil {
+		cleanupCtx, cancel := detachedCleanupCtx(r.Context())
+		if derr := a.Repo.DiscardSeededServer(cleanupCtx, body.Name, "", time.Time{}); derr != nil {
 			log.Printf("api: server %s could not be given to its owner and its row could not be discarded (request_id=%s): %v",
 				body.Name, requestIDFromContext(r.Context()), derr)
 		}
-		a.writeAssignError(w, r, err, over)
+		cancel()
+		writeAssignError(w, r, err, over)
 		return nil, false
 	}
 	return over, true
@@ -585,11 +587,10 @@ func (a *API) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	storQ, _ := resource.ParseQuantity(storage)
 	res := ResourceSpec{
 		CPUMilli:  quantityToMilli(resources.Limits[corev1.ResourceCPU]),
 		MemoryMB:  quantityToMB(resources.Limits[corev1.ResourceMemory]),
-		StorageMB: quantityToMB(storQ),
+		StorageMB: worldStorageMB(storage),
 	}
 	over, ok := a.seedAndAssignServer(w, r, body, res)
 	if !ok {
@@ -608,10 +609,12 @@ func (a *API) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 		}
 		// An owned row with no server behind it would count against the owner's quota.
 		if body.OwnerID != "" {
-			if derr := a.Repo.DiscardSeededServer(context.WithoutCancel(r.Context()), body.Name, "", time.Time{}); derr != nil {
+			cleanupCtx, cancel := detachedCleanupCtx(r.Context())
+			if derr := a.Repo.DiscardSeededServer(cleanupCtx, body.Name, "", time.Time{}); derr != nil {
 				log.Printf("api: server %s refused by the cluster and its owned row could not be discarded (request_id=%s): %v",
 					body.Name, requestIDFromContext(r.Context()), derr)
 			}
+			cancel()
 		}
 		writeError(w, r, err)
 		return
@@ -1057,7 +1060,7 @@ func (a *API) applyImagePatch(w http.ResponseWriter, r *http.Request, body patch
 	}
 	info, err := current()
 	if err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return "", false
 	}
 	// Selecting the original tag again may resolve to a newer digest; only matching the current digest is a no-op.
@@ -1087,7 +1090,7 @@ func (a *API) applySoftwarePatch(w http.ResponseWriter, r *http.Request, body pa
 	}
 	info, err := current()
 	if err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return false
 	}
 	if info.Software == nil && !body.AcceptEULA {
@@ -1116,7 +1119,7 @@ func (a *API) applySoftwarePatch(w http.ResponseWriter, r *http.Request, body pa
 	return true
 }
 
-func (a *API) applyResourceAndStoragePatch(w http.ResponseWriter, r *http.Request, body patchServerRequest, current func() (*ServerInfo, error), patch *ServerSpecPatch, changed *[]string) (corev1.ResourceRequirements, bool, bool) {
+func applyResourceAndStoragePatch(w http.ResponseWriter, r *http.Request, body patchServerRequest, current func() (*ServerInfo, error), patch *ServerSpecPatch, changed *[]string) (corev1.ResourceRequirements, bool, bool) {
 	if body.Storage != nil {
 		if _, err := parsePositiveQuantity(*body.Storage, "storage"); err != nil {
 			writeError(w, r, err)
@@ -1124,7 +1127,7 @@ func (a *API) applyResourceAndStoragePatch(w http.ResponseWriter, r *http.Reques
 		}
 		info, err := current()
 		if err != nil {
-			a.writeLookupError(w, r, err)
+			writeLookupError(w, r, err)
 			return corev1.ResourceRequirements{}, false, false
 		}
 		size, err := validateStoragePatch(*body.Storage, info.Disk)
@@ -1140,7 +1143,7 @@ func (a *API) applyResourceAndStoragePatch(w http.ResponseWriter, r *http.Reques
 	}
 	info, err := current()
 	if err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return corev1.ResourceRequirements{}, false, false
 	}
 	javaMemory, memMoved, resources, err := mergeResources(info.Resources, body.Memory, body.Resources)
@@ -1179,7 +1182,7 @@ func (a *API) commitServerPatch(w http.ResponseWriter, r *http.Request, rec *Ser
 	}
 	if (!resUpdated && patch.StorageSize == nil) || naming.IsSystemServer(name) {
 		if err := applyPatch(); err != nil {
-			a.writeLookupError(w, r, err)
+			writeLookupError(w, r, err)
 			return false
 		}
 		return true
@@ -1187,7 +1190,7 @@ func (a *API) commitServerPatch(w http.ResponseWriter, r *http.Request, rec *Ser
 	// Resize the quota cache under the owner's claim lock before cluster writes; shrink-only changes remain allowed above quota.
 	info, err := current()
 	if err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return false
 	}
 	limits, storage := info.Resources.Limits, info.StorageSize
@@ -1213,14 +1216,15 @@ func (a *API) commitServerPatch(w http.ResponseWriter, r *http.Request, rec *Ser
 	}
 	if err := applyPatch(); err != nil {
 		// On cluster-write failure restore the cache from the cluster or, if unreadable, its previous values.
-		ctx := context.WithoutCancel(r.Context())
+		ctx, cancel := detachedCleanupCtx(r.Context())
 		if rerr := a.refreshServerResources(ctx, name); rerr != nil {
 			if rerr := a.Repo.UpdateServerResources(ctx, name, prev.CPUMilli, prev.MemoryMB, prev.StorageMB); rerr != nil {
 				log.Printf("api: resize of %s refused by the cluster, resource cache left at the new size (request_id=%s): %v",
 					name, requestIDFromContext(ctx), rerr)
 			}
 		}
-		a.writeLookupError(w, r, err)
+		cancel()
+		writeLookupError(w, r, err)
 		return false
 	}
 	return true
@@ -1264,7 +1268,7 @@ func (a *API) patchServer(w http.ResponseWriter, r *http.Request, rec *ServerRec
 	if !a.applySoftwarePatch(w, r, body, current, &patch, &changed) {
 		return
 	}
-	newResources, resUpdated, ok := a.applyResourceAndStoragePatch(w, r, body, current, &patch, &changed)
+	newResources, resUpdated, ok := applyResourceAndStoragePatch(w, r, body, current, &patch, &changed)
 	if !ok {
 		return
 	}

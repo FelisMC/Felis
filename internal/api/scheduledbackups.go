@@ -94,9 +94,11 @@ func (s *BackupScheduler) tryCandidate(ctx context.Context, b ScheduledBackuper,
 	}
 	err = b.BackupScheduled(ctx, c.Name, c.OwnerID)
 	// The Job holds the volume after creation; the annotation protects only the admission gap.
-	if rerr := s.API.Cluster.ReleaseMaintenance(context.WithoutCancel(ctx), c.Name); rerr != nil {
+	relCtx, relCancel := detachedCleanupCtx(ctx)
+	if rerr := s.API.Cluster.ReleaseMaintenance(relCtx, c.Name); rerr != nil {
 		log.Printf("api: release the maintenance lock on %s: %v (it lapses after %s)", c.Name, rerr, maintenance.Grace)
 	}
+	relCancel()
 	s.tried[c.Name] = now
 	if err != nil {
 		return false, fmt.Errorf("start the scheduled backup of %s: %w", c.Name, err)

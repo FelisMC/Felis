@@ -83,7 +83,7 @@ func (a *API) handleEmergencyStop(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	if err := stopper.EmergencyStop(ctx, name); err != nil {
 		a.audit(r, "emergency_stop.failed", name)
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
 	a.audit(r, "emergency_stop", name)

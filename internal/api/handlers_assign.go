@@ -37,7 +37,7 @@ func assignTarget(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return name, true
 }
 
-func (a *API) writeAssignError(w http.ResponseWriter, r *http.Request, err error, over []QuotaExcess) {
+func writeAssignError(w http.ResponseWriter, r *http.Request, err error, over []QuotaExcess) {
 	switch {
 	case errors.Is(err, ErrUnknownAssignee):
 		writeError(w, r, newError(http.StatusBadRequest, "unknown_user", "the new owner must be an active account"))
@@ -53,7 +53,7 @@ func (a *API) writeAssignError(w http.ResponseWriter, r *http.Request, err error
 		writeError(w, r, newError(http.StatusConflict, "quota_exceeded",
 			"the server exceeds the new owner's quota (%s); confirm to assign it anyway", strings.Join(parts, ", ")))
 	default:
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 	}
 }
 
@@ -72,12 +72,12 @@ func (a *API) handleAssignPreview(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := a.serverResources(r.Context(), name)
 	if err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
 	owner, over, err := a.Repo.AssignPreview(r.Context(), name, userID, res)
 	if err != nil {
-		a.writeAssignError(w, r, err, nil)
+		writeAssignError(w, r, err, nil)
 		return
 	}
 	writeJSON(w, http.StatusOK, assignmentView{Name: name, OwnerID: owner, Over: nonNilExcess(over)})
@@ -109,12 +109,12 @@ func (a *API) handleAssignServer(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := a.serverResources(r.Context(), name)
 	if err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return
 	}
 	previous, over, err := a.Repo.AssignServer(r.Context(), name, body.UserID, res, body.AllowOverQuota, a.clearOwnerSettings)
 	if err != nil {
-		a.writeAssignError(w, r, err, over)
+		writeAssignError(w, r, err, over)
 		return
 	}
 	p := principalFromContext(r.Context())

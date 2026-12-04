@@ -17,7 +17,7 @@ func (a *API) handleHostOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	raw, err := a.NodeControl.Host(r.Context())
 	if err != nil {
-		a.writeNodeControlError(w, r, err)
+		writeNodeControlError(w, r, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -43,14 +43,15 @@ func (a *API) handleHostQuiet(w http.ResponseWriter, r *http.Request) {
 	}
 	var until time.Time
 	if body.Until != nil {
+		now := time.Now()
 		until = body.Until.UTC()
-		if !until.After(time.Now()) || until.After(time.Now().Add(7*24*time.Hour)) {
+		if !until.After(now) || until.After(now.Add(7*24*time.Hour)) {
 			writeError(w, r, newError(400, "bad_request", "a hold ends within the next seven days"))
 			return
 		}
 	}
 	if err := a.NodeControl.Quiet(r.Context(), until); err != nil {
-		a.writeNodeControlError(w, r, err)
+		writeNodeControlError(w, r, err)
 		return
 	}
 	detail := "lifted"
@@ -84,7 +85,7 @@ func (a *API) handleHostIgnore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.NodeControl.Ignore(r.Context(), body.Key, body.Ignored); err != nil {
-		a.writeNodeControlError(w, r, err)
+		writeNodeControlError(w, r, err)
 		return
 	}
 	action := "platform.host.alert-restore"
@@ -102,7 +103,7 @@ func (a *API) handleOffsiteKey(w http.ResponseWriter, r *http.Request) {
 	}
 	key, err := a.NodeControl.OffsiteKey(r.Context())
 	if err != nil {
-		a.writeNodeControlError(w, r, err)
+		writeNodeControlError(w, r, err)
 		return
 	}
 	a.audit(r, "platform.host.offsite-key", "")
@@ -117,7 +118,7 @@ func (a *API) handleNodeTaskArtifact(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	body, size, name, err := a.NodeControl.Artifact(r.Context(), id)
 	if err != nil {
-		a.writeNodeControlError(w, r, err)
+		writeNodeControlError(w, r, err)
 		return
 	}
 	defer body.Close()

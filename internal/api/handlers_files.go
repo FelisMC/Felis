@@ -467,7 +467,7 @@ func (a *API) authorizeFileOp(w http.ResponseWriter, r *http.Request) (string, b
 
 	info, err := a.Cluster.GetServer(r.Context(), name)
 	if err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return "", false
 	}
 	if info.hibernated() {
@@ -482,7 +482,7 @@ func (a *API) authorizeFileOp(w http.ResponseWriter, r *http.Request) (string, b
 		return "", false
 	}
 	if err := a.Cluster.CheckFileAccess(r.Context(), name); err != nil {
-		a.writeLookupError(w, r, maintenanceError(err, ""))
+		writeLookupError(w, r, maintenanceError(err, ""))
 		return "", false
 	}
 
@@ -498,7 +498,7 @@ func (a *API) authorizeFileOp(w http.ResponseWriter, r *http.Request) (string, b
 		return "", false
 	} else if !exists {
 		if err := a.Cluster.EnsureWorldVolume(r.Context(), name); err != nil {
-			a.writeLookupError(w, r, err)
+			writeLookupError(w, r, err)
 			return "", false
 		}
 	}

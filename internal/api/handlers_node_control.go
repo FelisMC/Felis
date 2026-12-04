@@ -30,7 +30,7 @@ func (a *API) handleNodeTasks(w http.ResponseWriter, r *http.Request) {
 	}
 	tasks, err := a.NodeControl.List(r.Context())
 	if err != nil {
-		a.writeNodeControlError(w, r, err)
+		writeNodeControlError(w, r, err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"available": true, "tasks": tasks})
@@ -41,7 +41,7 @@ func (a *API) handleNodeTask(w http.ResponseWriter, r *http.Request) {
 	}
 	task, err := a.NodeControl.Get(r.Context(), r.PathValue("id"))
 	if err != nil {
-		a.writeNodeControlError(w, r, err)
+		writeNodeControlError(w, r, err)
 		return
 	}
 	writeJSON(w, 200, task)
@@ -67,10 +67,10 @@ func (a *API) handleRetryNodeTask(w http.ResponseWriter, r *http.Request) {
 	}
 	task, err := a.NodeControl.Get(r.Context(), r.PathValue("id"))
 	if err != nil {
-		a.writeNodeControlError(w, r, err)
+		writeNodeControlError(w, r, err)
 		return
 	}
-	if task.State != "failed" {
+	if task.State != nodecontrol.TaskStateFailed {
 		writeError(w, r, newError(409, "conflict", "only failed node tasks can be retried"))
 		return
 	}
@@ -109,9 +109,9 @@ func (a *API) startNodeTask(w http.ResponseWriter, r *http.Request, req nodecont
 			return
 		}
 	}
-	task, err := a.NodeControl.Start(r.Context(), req, principalFromContext(r.Context()).UserID)
+	task, err := a.NodeControl.Start(r.Context(), req, p.UserID)
 	if err != nil {
-		a.writeNodeControlError(w, r, err)
+		writeNodeControlError(w, r, err)
 		return
 	}
 	scope := "platform.host."
@@ -123,12 +123,12 @@ func (a *API) startNodeTask(w http.ResponseWriter, r *http.Request, req nodecont
 }
 func (a *API) nodeControlReady(w http.ResponseWriter, r *http.Request) bool {
 	if a.NodeControl == nil {
-		a.writeNodeControlError(w, r, errors.New("node-control not configured"))
+		writeNodeControlError(w, r, errors.New("node-control not configured"))
 		return false
 	}
 	return true
 }
-func (a *API) writeNodeControlError(w http.ResponseWriter, r *http.Request, err error) {
+func writeNodeControlError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, nodecontrol.ErrBusy):
 		writeError(w, r, newError(409, "node_operation_busy", "a host task is already running"))

@@ -188,7 +188,12 @@ func (a *API) writeArchivePolicy(w http.ResponseWriter, r *http.Request, revisio
 	}
 	raw := []byte("null")
 	if p != nil {
-		raw, _ = json.Marshal(p)
+		var err error
+		raw, err = json.Marshal(p)
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
 	}
 	if err := a.Repo.CompareAndSetSetting(r.Context(), archivepolicy.Key, expected, raw); err != nil {
 		writeError(w, r, err)

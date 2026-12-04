@@ -262,7 +262,7 @@ func (a *API) handleFailover(w http.ResponseWriter, r *http.Request) {
 	actor := auditActor(p)
 	res, err := a.failOver(r.Context(), node, body.TargetNode, actor)
 	if err != nil {
-		a.writeFailoverError(w, r, err)
+		writeFailoverError(w, r, err)
 		return
 	}
 	payload := auditPayload(map[string]any{"target": body.TargetNode, "operations": len(res.Operations), "skipped": res.Skipped})
@@ -274,12 +274,12 @@ func (a *API) handleFailover(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, res)
 }
 
-func (a *API) writeFailoverError(w http.ResponseWriter, r *http.Request, err error) {
+func writeFailoverError(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, distributed.ErrNodeNotLost) {
 		writeError(w, r, newError(http.StatusConflict, "node_not_lost", "only an offline worker can be failed over"))
 		return
 	}
-	a.writeMigrationError(w, r, err)
+	writeMigrationError(w, r, err)
 }
 
 // failOver preserves existing operations and skips servers without an intact backup or an admissible target.

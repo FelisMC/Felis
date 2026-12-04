@@ -55,7 +55,7 @@ func (a *API) issueAccessCommand(w http.ResponseWriter, r *http.Request, name, c
 	// Readiness may change after this check; the RCON call still maps connection failures to 503.
 	info, err := a.Cluster.GetServer(r.Context(), name)
 	if err != nil {
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return "", false
 	}
 	if !info.Ready {
@@ -77,7 +77,7 @@ func (a *API) issueAccessCommand(w http.ResponseWriter, r *http.Request, name, c
 			"server console is currently unreachable; wake the server and retry"))
 		return "", false
 	case err != nil:
-		a.writeLookupError(w, r, err)
+		writeLookupError(w, r, err)
 		return "", false
 	}
 	return out, true
