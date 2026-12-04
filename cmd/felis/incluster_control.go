@@ -316,6 +316,11 @@ func (c *inClusterNodeControl) configureConnection(ctx context.Context, req node
 		cfg.Auth.AdminHostname = adminHost
 	}
 
+	cfParams := platform.Params{
+		ControlNamespace:   c.controlNS,
+		MinecraftNamespace: cfg.K8s.Namespace,
+		BuildNamespace:     cfg.Registry.BuildNamespace,
+	}
 	switch mode {
 	case "cloudflare":
 		stage("deploy_tunnel")
@@ -327,15 +332,15 @@ func (c *inClusterNodeControl) configureConnection(ctx context.Context, req node
 		if err := c.upsertObject(ctx, cfSec); err != nil {
 			return fmt.Errorf("apply cloudflared secret: %w", err)
 		}
-		cfParams := platform.Params{
-			ControlNamespace:   c.controlNS,
-			MinecraftNamespace: cfg.K8s.Namespace,
-			BuildNamespace:     cfg.Registry.BuildNamespace,
-		}
 		for _, obj := range platform.CloudflaredObjects(cfParams) {
 			if err := c.upsertObject(ctx, obj); err != nil {
 				return fmt.Errorf("apply cloudflared workload: %w", err)
 			}
+		}
+		if err := c.deleteIfExists(ctx, &networkingv1.NetworkPolicy{
+			ObjectMeta: metav1.ObjectMeta{Name: platform.APIInternalIngressPolicyName, Namespace: c.controlNS},
+		}); err != nil {
+			return fmt.Errorf("remove internal API ingress policy: %w", err)
 		}
 		if !cfg.Auth.HasExplicitAccessAUD() {
 			cfg.Auth.AccessJWTAud = "cloudflare-tunnel"
@@ -350,6 +355,9 @@ func (c *inClusterNodeControl) configureConnection(ctx context.Context, req node
 		fmt.Fprintln(out, "Cloudflare Tunnel deployed in cluster; felis-api switched to ClusterIP")
 	case "reverse-proxy":
 		stage("update_config")
+		if err := c.upsertObject(ctx, platform.APIInternalIngressPolicy(cfParams)); err != nil {
+			return fmt.Errorf("apply API ingress policy: %w", err)
+		}
 		if err := c.removeCloudflared(ctx); err != nil {
 			return fmt.Errorf("remove cloudflared deployment: %w", err)
 		}
@@ -371,6 +379,9 @@ func (c *inClusterNodeControl) configureConnection(ctx context.Context, req node
 		fmt.Fprintln(out, "Reverse-proxy mode applied in cluster")
 	case "local":
 		stage("update_config")
+		if err := c.upsertObject(ctx, platform.APIInternalIngressPolicy(cfParams)); err != nil {
+			return fmt.Errorf("apply API ingress policy: %w", err)
+		}
 		if err := c.removeCloudflared(ctx); err != nil {
 			return fmt.Errorf("remove cloudflared deployment: %w", err)
 		}
@@ -395,6 +406,13 @@ func (c *inClusterNodeControl) configureConnection(ctx context.Context, req node
 	return c.restartDeployment(ctx, platform.SAAPI)
 }
 
+func (c *inClusterNodeControl) deleteIfExists(ctx context.Context, obj client.Object) error {
+	if err := c.cl.Delete(ctx, obj); err != nil && !apierrors.IsNotFound(err) {
+		return err
+	}
+	return nil
+}
+
 func (c *inClusterNodeControl) removeCloudflared(ctx context.Context) error {
 	targets := []client.Object{
 		&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: platform.CloudflaredName, Namespace: c.controlNS}},
@@ -402,7 +420,7 @@ func (c *inClusterNodeControl) removeCloudflared(ctx context.Context) error {
 		&networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: platform.APICloudflaredIngressPolicyName, Namespace: c.controlNS}},
 	}
 	for _, obj := range targets {
-		if err := c.cl.Delete(ctx, obj); err != nil && !apierrors.IsNotFound(err) {
+		if err := c.deleteIfExists(ctx, obj); err != nil {
 			return err
 		}
 	}

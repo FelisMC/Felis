@@ -128,3 +128,37 @@ func TestCloudflaredObjects_SecurityBoundaries(t *testing.T) {
 		t.Fatal("maintenance job must reach internal port 8081")
 	}
 }
+
+func TestAPIInternalIngressPolicy(t *testing.T) {
+	p := Params{FelisImage: "ghcr.io/felismc/felis:test"}
+	np := APIInternalIngressPolicy(p)
+
+	tenantLabels := map[string]string{v1alpha1.LabelManagedBy: "felis-operator", v1alpha1.LabelComponent: "server"}
+	for _, port := range []int32{apiHTTPSPort, apiHTTPPort} {
+		if !admits(t, np, DefaultMinecraftNamespace, tenantLabels, port) {
+			t.Fatalf("APIInternalIngressPolicy must allow external port %d when cloudflared is disabled", port)
+		}
+	}
+	if admits(t, np, DefaultMinecraftNamespace, tenantLabels, apiInternalPort) {
+		t.Fatal("tenant game server must NOT reach internal port 8081")
+	}
+	if admits(t, np, DefaultControlNamespace, cloudflaredLabels(), apiInternalPort) {
+		t.Fatal("cloudflared must NOT reach internal port 8081")
+	}
+	internalCallers := []struct {
+		name   string
+		ns     string
+		labels map[string]string
+	}{
+		{"velocity", DefaultControlNamespace, map[string]string{LabelName: appName, LabelComponent: ComponentVelocity}},
+		{"operator", DefaultControlNamespace, controlPlanePodLabels(ComponentOperator)},
+		{"build", DefaultBuildNamespace, map[string]string{"job-name": "kaniko-1"}},
+		{"login", DefaultMinecraftNamespace, map[string]string{v1alpha1.LabelServer: "login", v1alpha1.LabelSystemRole: "login"}},
+		{"maintenance", DefaultMinecraftNamespace, map[string]string{v1alpha1.LabelManagedBy: "felis-files"}},
+	}
+	for _, caller := range internalCallers {
+		if !admits(t, np, caller.ns, caller.labels, apiInternalPort) {
+			t.Fatalf("%s caller must reach internal port 8081", caller.name)
+		}
+	}
+}

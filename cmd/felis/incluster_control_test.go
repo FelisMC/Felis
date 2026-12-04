@@ -213,7 +213,11 @@ func TestInClusterConnectionModeProxyTrustAndPolicies(t *testing.T) {
 		return cfg
 	}
 
-	// Switch to Cloudflare mode: deploys APICloudflaredIngressPolicy and narrows trusted_proxies away from 10.42.0.0/16.
+	if err := cl.Create(ctx, platform.APIInternalIngressPolicy(platform.Params{ControlNamespace: platform.DefaultControlNamespace})); err != nil {
+		t.Fatalf("seed internal API ingress policy: %v", err)
+	}
+
+	// Switch to Cloudflare mode: deploys APICloudflaredIngressPolicy, removes internal ingress policy, and narrows trusted_proxies away from 10.42.0.0/16.
 	tok := "eyJhIjoiMSIsInQiOiIyIiwicyI6IjMifQ=="
 	task, err := nc.Start(ctx, nodecontrol.Request{
 		Action:  "connection-configure",
@@ -230,12 +234,15 @@ func TestInClusterConnectionModeProxyTrustAndPolicies(t *testing.T) {
 	if err := cl.Get(ctx, client.ObjectKey{Namespace: platform.DefaultControlNamespace, Name: platform.APICloudflaredIngressPolicyName}, &apiNP); err != nil {
 		t.Fatalf("expected API ingress policy: %v", err)
 	}
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: platform.DefaultControlNamespace, Name: platform.APIInternalIngressPolicyName}, &apiNP); !apierrors.IsNotFound(err) {
+		t.Fatalf("expected internal API ingress policy removed in cloudflare mode, got err=%v", err)
+	}
 	cfCfg := readCfg()
 	if slices.Contains(cfCfg.Auth.TrustedProxies, "10.42.0.0/16") {
 		t.Fatalf("cloudflare trusted_proxies leaked broad pod CIDR: %v", cfCfg.Auth.TrustedProxies)
 	}
 
-	// Switch to reverse-proxy mode: removes cloudflared policies and populates CNI gateway + node internal IP.
+	// Switch to reverse-proxy mode: removes cloudflared policies, restores internal API ingress policy, and populates CNI gateway + node internal IP.
 	task, err = nc.Start(ctx, nodecontrol.Request{
 		Action: "connection-configure",
 		Params: map[string]string{"mode": "reverse-proxy", "adminHost": "op.console.example.com"},
@@ -249,12 +256,15 @@ func TestInClusterConnectionModeProxyTrustAndPolicies(t *testing.T) {
 	if err := cl.Get(ctx, client.ObjectKey{Namespace: platform.DefaultControlNamespace, Name: platform.APICloudflaredIngressPolicyName}, &apiNP); !apierrors.IsNotFound(err) {
 		t.Fatalf("expected API ingress policy deleted on reverse-proxy switch, got err=%v", err)
 	}
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: platform.DefaultControlNamespace, Name: platform.APIInternalIngressPolicyName}, &apiNP); err != nil {
+		t.Fatalf("expected internal API ingress policy restored on reverse-proxy switch: %v", err)
+	}
 	rpCfg := readCfg()
 	if !rpCfg.Auth.HasNonLoopbackTrustedProxy() || !slices.Contains(rpCfg.Auth.TrustedProxies, "10.42.0.1/32") || !slices.Contains(rpCfg.Auth.TrustedProxies, "192.168.10.5/32") {
 		t.Fatalf("reverse-proxy trusted_proxies = %v, want CNI gateway and node IP", rpCfg.Auth.TrustedProxies)
 	}
 
-	// Switch to local mode clears ClientIPHeader.
+	// Switch to local mode clears ClientIPHeader and preserves internal API ingress policy.
 	task, err = nc.Start(ctx, nodecontrol.Request{
 		Action: "connection-configure",
 		Params: map[string]string{"mode": "local"},
@@ -264,6 +274,9 @@ func TestInClusterConnectionModeProxyTrustAndPolicies(t *testing.T) {
 	}
 	if done := waitTaskDone(t, nc, task.ID); done.State != "succeeded" {
 		t.Fatalf("local failed: %s", done.Error)
+	}
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: platform.DefaultControlNamespace, Name: platform.APIInternalIngressPolicyName}, &apiNP); err != nil {
+		t.Fatalf("expected internal API ingress policy kept in local mode: %v", err)
 	}
 	localCfg := readCfg()
 	if localCfg.Auth.ClientIPHeader != "" || localCfg.Auth.AccessJWTAud != "" {

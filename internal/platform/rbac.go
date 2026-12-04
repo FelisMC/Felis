@@ -32,6 +32,7 @@ func ControlPlaneRBAC(p Params) RBAC {
 		Roles: []*rbacv1.Role{
 			APIMinecraftRole(p),
 			APIBuildRole(p),
+			APICloudflaredPeerRole(p),
 			OperatorRole(p),
 			LeaseRole(p, SAAPI, LeaseAPILoops),
 			LeaseRole(p, SAOperator, LeaseOperator),
@@ -41,6 +42,7 @@ func ControlPlaneRBAC(p Params) RBAC {
 		RoleBindings: []*rbacv1.RoleBinding{
 			bindRole(p.MinecraftNamespace, "felis-api", p.ControlNamespace, SAAPI, ComponentAPI),
 			bindRole(p.BuildNamespace, "felis-api-builds", p.ControlNamespace, SAAPI, ComponentAPI),
+			bindRole(p.ControlNamespace, SAAPI+"-cloudflared-peers", p.ControlNamespace, SAAPI, ComponentAPI),
 			bindRole(p.MinecraftNamespace, "felis-operator", p.ControlNamespace, SAOperator, ComponentOperator),
 			bindRole(p.ControlNamespace, SAAPI+"-leases", p.ControlNamespace, SAAPI, ComponentAPI),
 			bindRole(p.ControlNamespace, SAOperator+"-leases", p.ControlNamespace, SAOperator, ComponentOperator),
@@ -79,6 +81,14 @@ func APIMinecraftRole(p Params) *rbacv1.Role {
 		rules = append(rules, rule([]string{groupApps}, []string{"statefulsets"}, []string{"get", "delete"}))
 	}
 	return role(p.MinecraftNamespace, "felis-api", ComponentAPI, rules)
+}
+
+// APICloudflaredPeerRole grants felis-api Pod list in its own namespace so edge proxy peer checks can resolve cloudflared Pods.
+func APICloudflaredPeerRole(p Params) *rbacv1.Role {
+	p = p.withDefaults()
+	return role(p.ControlNamespace, SAAPI+"-cloudflared-peers", ComponentAPI, []rbacv1.PolicyRule{
+		rule([]string{groupCore}, []string{"pods"}, []string{"list"}),
+	})
 }
 
 // APIBuildRole lives in the build namespace; its binding references the API account in the control namespace.

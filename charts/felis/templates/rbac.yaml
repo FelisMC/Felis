@@ -267,6 +267,9 @@ rules:
     resourceNames: ["felis-api-loops"]
     verbs: ["get", "update"]
   - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+  - apiGroups: [""]
     resources: ["events"]
     verbs: ["create", "patch"]
   - apiGroups: [""]
@@ -296,7 +299,7 @@ rules:
     verbs: ["create"]
   - apiGroups: ["networking.k8s.io"]
     resources: ["networkpolicies"]
-    resourceNames: ["felis-cloudflared-egress", "felis-api-cloudflared-ingress"]
+    resourceNames: ["felis-cloudflared-egress", "felis-api-cloudflared-ingress", "felis-api-internal-ingress"]
     verbs: ["get", "update", "delete"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -345,6 +348,37 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: felis-operator-leases
+subjects:
+  - kind: ServiceAccount
+    name: felis-operator
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: felis-operator-hibernate
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "create"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: felis-operator-hibernate
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: felis-operator-hibernate
 subjects:
   - kind: ServiceAccount
     name: felis-operator

@@ -17,9 +17,12 @@ const (
 	cloudflaredUID         int64 = 65532
 	cloudflaredMetricsPort int32 = 2000
 	cloudflaredEdgePort    int32 = 7844
+	apiHTTPPort            int32 = 8080
 
 	// APICloudflaredIngressPolicyName isolates felis-api HTTPS (8443) to cloudflared and internal (8081) to service-token callers.
 	APICloudflaredIngressPolicyName = "felis-api-cloudflared-ingress"
+	// APIInternalIngressPolicyName allows external 8443/8080 while isolating 8081 when cloudflared is disabled.
+	APIInternalIngressPolicyName = "felis-api-internal-ingress"
 )
 
 // CloudflaredObjects renders the in-cluster connector with TUNNEL_TOKEN sourced from Secret felis-cloudflared.
@@ -183,12 +186,15 @@ func CloudflaredNetworkPolicy(p Params) *networkingv1.NetworkPolicy {
 	}
 }
 
-// APICloudflaredIngressPolicy restricts felis-api:8443 to cloudflared pods and felis-api:8081 to control, build, login, and maintenance callers.
-func APICloudflaredIngressPolicy(p Params) *networkingv1.NetworkPolicy {
+func apiPodSelector() metav1.LabelSelector {
+	return metav1.LabelSelector{MatchLabels: map[string]string{
+		LabelName:      appName,
+		LabelComponent: ComponentAPI,
+	}}
+}
+
+func apiInternalPeers(p Params) []networkingv1.NetworkPolicyPeer {
 	p = p.withDefaults()
-	tcp := corev1.ProtocolTCP
-	apiHTTPS := intstr.FromInt32(apiHTTPSPort)
-	apiInternal := intstr.FromInt32(apiInternalPort)
 	maintenanceSel := metav1.LabelSelector{
 		MatchExpressions: []metav1.LabelSelectorRequirement{{
 			Key:      v1alpha1.LabelManagedBy,
@@ -202,11 +208,39 @@ func APICloudflaredIngressPolicy(p Params) *networkingv1.NetworkPolicy {
 			v1alpha1.LabelSystemRole: naming.SystemLoginServer,
 		},
 	}
-	return netpol(APICloudflaredIngressPolicyName, p.ControlNamespace,
-		metav1.LabelSelector{MatchLabels: map[string]string{
-			LabelName:      appName,
-			LabelComponent: ComponentAPI,
-		}},
+	return []networkingv1.NetworkPolicyPeer{
+		{
+			NamespaceSelector: namespaceSelector(p.ControlNamespace),
+			PodSelector:       &metav1.LabelSelector{MatchLabels: map[string]string{LabelPartOf: controlPlanePartOf}},
+		},
+		{
+			NamespaceSelector: namespaceSelector(p.ControlNamespace),
+			PodSelector: &metav1.LabelSelector{MatchLabels: map[string]string{
+				LabelName:      appName,
+				LabelComponent: ComponentVelocity,
+			}},
+		},
+		{
+			NamespaceSelector: namespaceSelector(p.BuildNamespace),
+		},
+		{
+			NamespaceSelector: namespaceSelector(p.MinecraftNamespace),
+			PodSelector:       &loginSel,
+		},
+		{
+			NamespaceSelector: namespaceSelector(p.MinecraftNamespace),
+			PodSelector:       &maintenanceSel,
+		},
+	}
+}
+
+// APICloudflaredIngressPolicy restricts felis-api:8443 to cloudflared pods and felis-api:8081 to control, build, login, and maintenance callers.
+func APICloudflaredIngressPolicy(p Params) *networkingv1.NetworkPolicy {
+	p = p.withDefaults()
+	tcp := corev1.ProtocolTCP
+	apiHTTPS := intstr.FromInt32(apiHTTPSPort)
+	apiInternal := intstr.FromInt32(apiInternalPort)
+	return netpol(APICloudflaredIngressPolicyName, p.ControlNamespace, apiPodSelector(),
 		[]networkingv1.NetworkPolicyIngressRule{
 			{
 				From: []networkingv1.NetworkPolicyPeer{{
@@ -216,30 +250,30 @@ func APICloudflaredIngressPolicy(p Params) *networkingv1.NetworkPolicy {
 				Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &apiHTTPS}},
 			},
 			{
-				From: []networkingv1.NetworkPolicyPeer{
-					{
-						NamespaceSelector: namespaceSelector(p.ControlNamespace),
-						PodSelector:       &metav1.LabelSelector{MatchLabels: map[string]string{LabelPartOf: controlPlanePartOf}},
-					},
-					{
-						NamespaceSelector: namespaceSelector(p.ControlNamespace),
-						PodSelector: &metav1.LabelSelector{MatchLabels: map[string]string{
-							LabelName:      appName,
-							LabelComponent: ComponentVelocity,
-						}},
-					},
-					{
-						NamespaceSelector: namespaceSelector(p.BuildNamespace),
-					},
-					{
-						NamespaceSelector: namespaceSelector(p.MinecraftNamespace),
-						PodSelector:       &loginSel,
-					},
-					{
-						NamespaceSelector: namespaceSelector(p.MinecraftNamespace),
-						PodSelector:       &maintenanceSel,
-					},
+				From:  apiInternalPeers(p),
+				Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &apiInternal}},
+			},
+		},
+	)
+}
+
+// APIInternalIngressPolicy allows external API traffic (8443/8080) while isolating internal routes (8081) when cloudflared is disabled.
+func APIInternalIngressPolicy(p Params) *networkingv1.NetworkPolicy {
+	p = p.withDefaults()
+	tcp := corev1.ProtocolTCP
+	apiHTTPS := intstr.FromInt32(apiHTTPSPort)
+	apiHTTP := intstr.FromInt32(apiHTTPPort)
+	apiInternal := intstr.FromInt32(apiInternalPort)
+	return netpol(APIInternalIngressPolicyName, p.ControlNamespace, apiPodSelector(),
+		[]networkingv1.NetworkPolicyIngressRule{
+			{
+				Ports: []networkingv1.NetworkPolicyPort{
+					{Protocol: &tcp, Port: &apiHTTPS},
+					{Protocol: &tcp, Port: &apiHTTP},
 				},
+			},
+			{
+				From:  apiInternalPeers(p),
 				Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &apiInternal}},
 			},
 		},

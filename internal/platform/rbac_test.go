@@ -539,3 +539,35 @@ func TestLeaseRolesAreNarrow(t *testing.T) {
 		}
 	}
 }
+
+func TestAPICloudflaredPeerRole(t *testing.T) {
+	p := testParams()
+	rbac := ControlPlaneRBAC(p)
+	r := roleByName(t, rbac.Roles, SAAPI+"-cloudflared-peers")
+	if r.Namespace != p.ControlNamespace || len(r.Rules) != 1 {
+		t.Fatalf("cloudflared peer role = %+v", r)
+	}
+	if !hasRule(r, groupCore, "pods", "list") {
+		t.Error("felis-api-cloudflared-peers must allow core/pods:list")
+	}
+	for _, verb := range []string{"get", "watch", "create", "update", "patch", "delete"} {
+		if hasRule(r, groupCore, "pods", verb) {
+			t.Errorf("felis-api-cloudflared-peers must NOT grant pods:%s", verb)
+		}
+	}
+	for _, res := range []string{"pods/exec", "pods/attach", "secrets"} {
+		if grantsResource(r, groupCore, res) {
+			t.Errorf("felis-api-cloudflared-peers must NOT touch %s", res)
+		}
+	}
+	bound := false
+	for _, rb := range rbac.RoleBindings {
+		if rb.RoleRef.Name == r.Name {
+			bound = rb.Namespace == p.ControlNamespace && len(rb.Subjects) == 1 &&
+				rb.Subjects[0].Name == SAAPI && rb.Subjects[0].Namespace == p.ControlNamespace
+		}
+	}
+	if !bound {
+		t.Fatal("felis-api-cloudflared-peers must bind to felis-api only")
+	}
+}
