@@ -1,0 +1,236 @@
+import type { ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { ConflictList, conflictCount } from "@/components/files/ConflictList";
+import { LiveWorldDialog } from "@/components/files/LiveWorldDialog";
+import { NameDialog } from "@/components/files/NameDialog";
+import { joinPath, nameProblem, SECRET_CONFIG_PATH, type NameProblem } from "@/components/files/names";
+import { PaperGlobalConfigDialog } from "@/components/files/PaperGlobalConfigDialog";
+import type { useFileWorldConfirmation } from "@/components/files/useFileWorldConfirmation";
+import { touchesWorld } from "@/components/files/worldPaths";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import type { FileOp, ServerFileEntry } from "@/lib/types";
+import { namingDialogTitle, taskTargets, type FileTask, type Naming } from "./serverFiles.utils";
+
+export function FileActionDialogs({
+  name,
+  dir,
+  live,
+  pending,
+  owned,
+  accessible,
+  statusError,
+  changing,
+  entries,
+  checked,
+  world,
+  worldConfirmation,
+  image,
+  onCloseImage,
+  taskDialog,
+  onCloseTaskDialog,
+  taskPath,
+  onTaskPathChange,
+  sourceURL,
+  onSourceURLChange,
+  onSubmitTask,
+  batchDeleteOpen,
+  onBatchDeleteOpenChange,
+  onDeleteChecked,
+  paperGlobalOpen,
+  onClosePaperGlobal,
+  onPaperGlobalSaved,
+  naming,
+  onCloseNaming,
+  onCreateFile,
+  onMakeFolder,
+  onRenameEntry,
+  deleting,
+  deleteOpen,
+  onDeleteOpenChange,
+  onDeleteEntry,
+  conflicts,
+  conflictsOpen,
+  onConflictsOpenChange,
+  activeConflictRequest,
+  onOverwriteConflicts,
+}: {
+  name: string;
+  dir: string;
+  live: boolean;
+  pending: boolean;
+  owned: boolean;
+  accessible: boolean;
+  statusError: boolean;
+  changing: boolean;
+  entries: ServerFileEntry[] | null;
+  checked: ReadonlySet<string>;
+  world: ReturnType<typeof useFileWorldConfirmation>;
+  worldConfirmation: (id: string) => ReactNode;
+  image: { path: string; url: string } | null;
+  onCloseImage: () => void;
+  taskDialog: "zip" | "url" | null;
+  onCloseTaskDialog: () => void;
+  taskPath: string;
+  onTaskPathChange: (path: string) => void;
+  sourceURL: string;
+  onSourceURLChange: (url: string) => void;
+  onSubmitTask: () => Promise<void>;
+  batchDeleteOpen: boolean;
+  onBatchDeleteOpenChange: (open: boolean) => void;
+  onDeleteChecked: () => Promise<void>;
+  paperGlobalOpen: boolean;
+  onClosePaperGlobal: () => void;
+  onPaperGlobalSaved: () => void;
+  naming: Naming | null;
+  onCloseNaming: () => void;
+  onCreateFile: (name: string) => Promise<void>;
+  onMakeFolder: (name: string) => Promise<void>;
+  onRenameEntry: (name: string) => Promise<void>;
+  deleting: ServerFileEntry | null;
+  deleteOpen: boolean;
+  onDeleteOpenChange: (open: boolean) => void;
+  onDeleteEntry: () => Promise<void>;
+  conflicts: FileOp | null;
+  conflictsOpen: boolean;
+  onConflictsOpenChange: (open: boolean) => void;
+  activeConflictRequest: FileTask | null;
+  onOverwriteConflicts: () => Promise<void>;
+}) {
+  const { t } = useTranslation("files");
+  const { directories: worldDirs, needsConfirmation: needsWorldConfirmation, requireConfirmation: requireWorldConfirmation } = world;
+
+  function problemText(p: NameProblem | null): string | null {
+    return p === null ? null : t(p);
+  }
+
+  return (
+    <>
+      <Dialog open={image !== null} onOpenChange={(v) => { if (!v) onCloseImage(); }}>
+        <DialogContent className="max-w-4xl">
+          <DialogHeader>
+            <DialogTitle className="break-all font-mono text-sm">{image?.path}</DialogTitle>
+          </DialogHeader>
+          {image && (
+            <img src={image.url} alt={t("image_preview", { path: image.path })} className="mx-auto max-h-[70vh] max-w-full object-contain" />
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <ConfirmDialog
+        open={taskDialog !== null}
+        onOpenChange={(v) => { if (!v) onCloseTaskDialog(); }}
+        title={t(taskDialog === "zip" ? "zip_selected" : "from_url")}
+        confirmLabel={t(taskDialog === "zip" ? "zip_create" : "from_url_start")}
+        confirmVariant="default"
+        onConfirm={onSubmitTask}
+        confirmDisabled={!taskPath.trim() || (taskDialog === "url" && !sourceURL.trim()) || needsWorldConfirmation([taskPath.trim()])}
+      >
+        {taskDialog === "url" && (
+          <label className="grid gap-2 text-sm">
+            {t("url_label")}
+            <Input
+              type="url"
+              value={sourceURL}
+              maxLength={8192}
+              onChange={(e) => onSourceURLChange(e.target.value)}
+              placeholder="https://example.com/file.jar"
+            />
+          </label>
+        )}
+        {taskDialog === "url" && <p className="text-xs text-muted-foreground">{t("url_hint")}</p>}
+        <label className="grid gap-2 text-sm">
+          {t("target_path")}
+          <Input value={taskPath} onChange={(e) => onTaskPathChange(e.target.value)} />
+        </label>
+        <p className="text-xs text-muted-foreground">{t("target_path_hint")}</p>
+        {live && worldConfirmation("task-world-confirm")}
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={batchDeleteOpen}
+        onOpenChange={onBatchDeleteOpenChange}
+        title={t("batch_delete_title", { count: checked.size })}
+        description={t("batch_delete_body")}
+        confirmLabel={t("delete")}
+        onConfirm={onDeleteChecked}
+        confirmDisabled={checked.size === 0 || needsWorldConfirmation([...checked])}
+      >
+        <ul className="max-h-48 overflow-auto font-mono text-xs">
+          {[...checked].map((path) => (
+            <li key={path}>{path}</li>
+          ))}
+        </ul>
+        {live && worldConfirmation("batch-delete-world-confirm")}
+      </ConfirmDialog>
+
+      {paperGlobalOpen && (
+        <PaperGlobalConfigDialog
+          key={name}
+          name={name}
+          onClose={onClosePaperGlobal}
+          onSaved={onPaperGlobalSaved}
+          disabled={pending || !owned || !accessible || statusError || changing}
+          needsWorldConfirmation={needsWorldConfirmation([SECRET_CONFIG_PATH])}
+          beforeSave={() => requireWorldConfirmation([SECRET_CONFIG_PATH])}
+          worldConfirmation={
+            live && (!worldDirs || touchesWorld(SECRET_CONFIG_PATH, worldDirs)) && worldConfirmation("paper-global-world-confirm")
+          }
+        />
+      )}
+
+      {naming && (
+        <NameDialog
+          open
+          onOpenChange={(v) => !v && onCloseNaming()}
+          title={namingDialogTitle(t, naming)}
+          description={t("in_folder", { dir: naming.dir === "" ? t("root") : naming.dir })}
+          label={t("name_label")}
+          confirmLabel={t(naming.kind === "rename" ? "rename" : "create")}
+          initial={naming.kind === "rename" ? naming.entry.name : ""}
+          problem={(v) => problemText(nameProblem(v, entries, naming.kind === "rename" ? naming.entry.name : undefined))}
+          onSubmit={({ file: onCreateFile, folder: onMakeFolder, rename: onRenameEntry })[naming.kind]}
+        >
+          {live && worldConfirmation("name-world-confirm")}
+        </NameDialog>
+      )}
+
+      <ConfirmDialog
+        open={deleteOpen}
+        onOpenChange={onDeleteOpenChange}
+        title={t(deleting?.is_dir ? "delete_folder_title" : "delete_file_title", { name: deleting?.name ?? "" })}
+        description={t(deleting?.is_dir ? "delete_folder_body" : "delete_file_body")}
+        confirmLabel={t("delete")}
+        onConfirm={onDeleteEntry}
+        confirmDisabled={deleting !== null && needsWorldConfirmation([joinPath(dir, deleting.name)])}
+      >
+        {live && deleting && (!worldDirs || touchesWorld(joinPath(dir, deleting.name), worldDirs)) && worldConfirmation("delete-world-confirm")}
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={conflictsOpen}
+        onOpenChange={onConflictsOpenChange}
+        title={t(conflicts?.op === "unzip" ? "unzip_conflicts_title" : "task_conflicts_title", {
+          name: conflicts?.path.split("/").pop() ?? "",
+          count: conflictCount(conflicts),
+        })}
+        description={t(conflicts?.op === "unzip" ? "unzip_conflicts_body" : "task_conflicts_body")}
+        confirmLabel={t(conflicts?.op === "unzip" ? "unzip_overwrite" : "task_overwrite")}
+        onConfirm={onOverwriteConflicts}
+        confirmDisabled={
+          needsWorldConfirmation(activeConflictRequest ? taskTargets(activeConflictRequest) : []) ||
+          (conflicts?.op !== "unzip" && !!conflicts && !activeConflictRequest)
+        }
+      >
+        {live && worldConfirmation("unzip-world-confirm")}
+        {conflicts && conflicts.op !== "unzip" && !activeConflictRequest && (
+          <p className="text-sm text-muted-foreground">{t("task_retry_unavailable")}</p>
+        )}
+        <ConflictList op={conflicts} />
+      </ConfirmDialog>
+
+      <LiveWorldDialog world={world} />
+    </>
+  );
+}

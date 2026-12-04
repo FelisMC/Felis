@@ -1,5 +1,15 @@
-import { EMPTY_SOFTWARE, type SoftwareChoice } from "@/components/SoftwarePicker";
-import type { AutostartPolicy, IdleAction, ServerExtraPort, ServerNotify, ServerSoftware } from "@/lib/types";
+import { EMPTY_SOFTWARE, softwareReady, softwareRequest, type SoftwareChoice } from "@/components/SoftwarePicker";
+import { gibQuantity, isWholeGiB, parseGiB } from "@/components/GiBInput";
+import { api } from "@/lib/api";
+import { MAX_SERVER_TAGS, mergeTags, tagIssue } from "@/lib/tags";
+import type {
+  AutostartPolicy,
+  IdleAction,
+  ServerExtraPort,
+  ServerNotify,
+  ServerSoftware,
+  ServerStartupSettings,
+} from "@/lib/types";
 
 /** cpuValid accepts what the API takes as a CPU limit: a positive number of
  *  cores ("2", "1.5") or millicores ("500m"). Empty is valid too: no limit. */
@@ -21,8 +31,10 @@ export function idleLabel(t: (key: string, opts?: Record<string, unknown>) => st
   return t("idle_stop_seconds", { count: seconds });
 }
 
-
-export function policyOptions(t: (key: string) => string, teamMode = false): { value: AutostartPolicy; label: string }[] {
+export function policyOptions(
+  t: (key: string) => string,
+  teamMode = false,
+): { value: AutostartPolicy; label: string }[] {
   return [
     { value: "ownerOnly", label: t(teamMode ? "create_server_policy_manual" : "create_server_policy_owner") },
     { value: "public", label: t("create_server_policy_public") },
@@ -58,10 +70,13 @@ export const DEFAULT_NOTIFY: ServerNotify = { started: false, stopped: false, pr
 export const NO_TAGS: string[] = [];
 export const NOTIFY_KEYS = ["problems", "started", "stopped"] as const;
 export const STARTUP_KEYS = ["java_flags", "args", "env", "stop_commands"] as const;
-export const STARTUP_LISTS = [{ key: "java_flags", max: 128 }, { key: "args", max: 128 }, { key: "stop_commands", max: 16 }] as const;
+export const STARTUP_LISTS = [
+  { key: "java_flags", max: 128 },
+  { key: "args", max: 128 },
+  { key: "stop_commands", max: 16 },
+] as const;
 export const MAX_EXTRA_PORTS = 5;
 export type ExtraPortDraft = { protocol: ServerExtraPort["protocol"]; port: string };
-
 
 /** choiceOf turns a server's software into the picker's value. */
 export function choiceOf(s?: ServerSoftware): SoftwareChoice {
@@ -76,3 +91,242 @@ export function softwareSummary(t: (key: string, opts?: Record<string, unknown>)
   return [name, s.minecraftVersion, s.build].filter(Boolean).join(" ");
 }
 
+export function extraPortsValid(extraPorts: ServerExtraPort[]): boolean {
+  if (extraPorts.length > MAX_EXTRA_PORTS) return false;
+  const portsOk = extraPorts.every(
+    ({ protocol, port }) =>
+      Number.isInteger(port) && port >= 1 && port <= 65535 && !(protocol === "TCP" && [25565, 25575].includes(port)),
+  );
+  if (!portsOk) return false;
+  return new Set(extraPorts.map(({ protocol, port }) => `${protocol}:${port}`)).size === extraPorts.length;
+}
+
+export function evaluateTagDraft(formTags: string[], tagDraft: string, tagsKey: string) {
+  const pendingTag = tagDraft.trim();
+  const pendingIssue = pendingTag === "" ? null : tagIssue(pendingTag);
+  const nextTags = pendingTag !== "" && pendingIssue === null ? mergeTags(formTags, [pendingTag]) : formTags;
+  const tagError = pendingIssue ?? (nextTags.length > MAX_SERVER_TAGS ? "full" : null);
+  const tagsChanged = tagError === null && JSON.stringify(nextTags) !== tagsKey;
+  return { pendingTag, nextTags, tagError, tagsChanged };
+}
+
+export function evaluateServerFormState(input: {
+  form: EditServerForm;
+  systemService: boolean;
+  canEditImage: boolean;
+  source: "software" | "image";
+  changingSoftware: boolean;
+  currentSoftware?: ServerSoftware;
+  software: SoftwareChoice;
+  jarFile: File | null;
+  currentDisplayName: string;
+  currentPolicy: AutostartPolicy;
+  currentImage: string;
+  currentMemoryGiB: string;
+  currentStorageGiB: string;
+  currentCpu: string;
+  currentIdleStop: string;
+  currentIdleAction: IdleAction;
+  currentResume: boolean;
+  currentCrashRestart: boolean;
+  currentMaxCrash: string;
+  currentNotify: ServerNotify;
+  tagsChanged: boolean;
+  tagError: string | null;
+  extraPortsChanged: boolean;
+  extraPortsOk: boolean;
+  startupChanges: Partial<ServerStartupSettings>;
+  submitting: boolean;
+  imageConfirmed: boolean;
+  softwareConfirmed: boolean;
+  eula: boolean;
+}) {
+  const displayName = input.form.displayName.trim();
+  const cpu = input.form.cpu.trim();
+  const cpuOk = cpuValid(cpu);
+  const pickingSoftware = input.source === "software" && (input.changingSoftware || !input.currentSoftware);
+  const jarUpload = pickingSoftware && input.software.type === "custom" ? input.jarFile : null;
+  const cur = choiceOf(input.currentSoftware);
+  const softwareChanged =
+    pickingSoftware &&
+    softwareReady(input.software) &&
+    (input.software.type !== cur.type ||
+      input.software.minecraftVersion !== cur.minecraftVersion ||
+      input.software.build !== cur.build ||
+      input.software.java !== cur.java ||
+      input.software.jar.trim() !== cur.jar);
+  const softwareMoves =
+    softwareChanged &&
+    (!input.currentSoftware || input.software.type !== cur.type || input.software.minecraftVersion !== cur.minecraftVersion);
+  const imageChanged = input.canEditImage && input.source === "image" && input.form.image !== input.currentImage;
+
+  const memoryGiB = parseGiB(input.form.memory);
+  const memoryOk = memoryGiB !== null && memoryGiB >= 1;
+  const memoryChanged =
+    memoryGiB === null ? input.form.memory.trim() !== input.currentMemoryGiB : memoryGiB !== parseGiB(input.currentMemoryGiB);
+  const storageGiB = parseGiB(input.form.storage);
+  const storageOk = storageGiB !== null && storageGiB >= 1 && isWholeGiB(storageGiB);
+  const storageChanged =
+    storageGiB === null
+      ? input.form.storage.trim() !== input.currentStorageGiB
+      : storageGiB !== parseGiB(input.currentStorageGiB);
+
+  const maxCrash = crashLimit(input.form.maxCrash);
+  const maxCrashChanged = input.form.crashRestart && input.form.maxCrash.trim() !== input.currentMaxCrash;
+  const notifyChanges = NOTIFY_KEYS.filter((k) => input.form.notify[k] !== input.currentNotify[k]);
+  const recoveryChanged =
+    !input.systemService &&
+    (input.form.resume !== input.currentResume ||
+      input.form.crashRestart !== input.currentCrashRestart ||
+      maxCrashChanged ||
+      notifyChanges.length > 0);
+
+  const hasChanges =
+    input.extraPortsChanged ||
+    Object.keys(input.startupChanges).length > 0 ||
+    recoveryChanged ||
+    input.tagsChanged ||
+    displayName !== input.currentDisplayName ||
+    input.form.autostartPolicy !== input.currentPolicy ||
+    imageChanged ||
+    softwareChanged ||
+    !!jarUpload ||
+    memoryChanged ||
+    storageChanged ||
+    cpu !== input.currentCpu ||
+    input.form.idleStop !== input.currentIdleStop ||
+    input.form.idleAction !== input.currentIdleAction;
+
+  const canSubmit =
+    hasChanges &&
+    cpuOk &&
+    input.tagError === null &&
+    (!memoryChanged || memoryOk) &&
+    (!storageChanged || storageOk) &&
+    (!maxCrashChanged || maxCrash !== null) &&
+    (!input.extraPortsChanged || input.extraPortsOk) &&
+    !input.submitting &&
+    (!imageChanged || input.imageConfirmed) &&
+    (!softwareMoves || input.softwareConfirmed) &&
+    (!softwareChanged || !!input.currentSoftware || input.eula);
+
+  return {
+    displayName,
+    cpu,
+    cpuOk,
+    pickingSoftware,
+    jarUpload,
+    softwareChanged,
+    softwareMoves,
+    imageChanged,
+    memoryGiB,
+    memoryOk,
+    memoryChanged,
+    storageGiB,
+    storageOk,
+    storageChanged,
+    maxCrash,
+    maxCrashChanged,
+    notifyChanges,
+    hasChanges,
+    canSubmit,
+  };
+}
+
+export function buildServerPatchPayload(input: {
+  form: EditServerForm;
+  systemService: boolean;
+  displayName: string;
+  currentDisplayName: string;
+  currentPolicy: AutostartPolicy;
+  imageChanged: boolean;
+  imageConfirmed: boolean;
+  softwareChanged: boolean;
+  softwareMoves: boolean;
+  currentSoftware?: ServerSoftware;
+  software: SoftwareChoice;
+  eula: boolean;
+  memoryChanged: boolean;
+  memoryGiB: number | null;
+  storageChanged: boolean;
+  storageGiB: number | null;
+  cpu: string;
+  currentCpu: string;
+  currentIdleStop: string;
+  currentIdleAction: IdleAction;
+  currentResume: boolean;
+  currentCrashRestart: boolean;
+  maxCrashChanged: boolean;
+  maxCrash: number | null;
+  notifyChanges: readonly (typeof NOTIFY_KEYS)[number][];
+  extraPortsChanged: boolean;
+  extraPorts: ServerExtraPort[];
+  startupChanges: Partial<ServerStartupSettings>;
+}): Parameters<typeof api.patchServer>[1] {
+  const payload: Parameters<typeof api.patchServer>[1] = { ...input.startupChanges };
+  if (input.extraPortsChanged) payload.extraPorts = input.extraPorts;
+  if (input.displayName !== input.currentDisplayName) payload.displayName = input.displayName;
+  if (!input.systemService && input.form.autostartPolicy !== input.currentPolicy) {
+    payload.autostartPolicy = input.form.autostartPolicy;
+  }
+  if (input.imageChanged) {
+    payload.image = input.form.image;
+    payload.confirmImageChange = input.imageConfirmed;
+  }
+  if (input.softwareChanged) {
+    payload.software = softwareRequest(input.software);
+    if (input.softwareMoves) payload.confirmSoftwareChange = true;
+    if (!input.currentSoftware) payload.acceptEula = input.eula;
+  }
+  if (input.memoryChanged && input.memoryGiB !== null) {
+    payload.memory = gibQuantity(input.memoryGiB);
+  }
+  if (input.storageChanged && input.storageGiB !== null) {
+    payload.storage = gibQuantity(input.storageGiB);
+  }
+  if (input.cpu !== input.currentCpu) {
+    payload.resources = { cpu: input.cpu };
+  }
+  if (!input.systemService) {
+    if (input.form.idleStop !== input.currentIdleStop) payload.idleStopSeconds = Number(input.form.idleStop);
+    if (input.form.idleAction !== input.currentIdleAction) payload.idleAction = input.form.idleAction;
+    if (input.form.resume !== input.currentResume) payload.resumeAfterHostRestart = input.form.resume;
+    if (input.form.crashRestart !== input.currentCrashRestart) payload.restartOnCrash = input.form.crashRestart;
+    if (input.maxCrashChanged && input.maxCrash !== null) payload.maxCrashRestarts = input.maxCrash;
+    if (input.notifyChanges.length > 0) {
+      const notify: Partial<ServerNotify> = {};
+      for (const k of input.notifyChanges) notify[k] = input.form.notify[k];
+      payload.notify = notify;
+    }
+  }
+  return payload;
+}
+
+export function resolveOwnerLabel(
+  ownerName: string,
+  fleetLoading: boolean,
+  hasFleetData: boolean,
+  ownerUnknown: boolean | undefined,
+  hasOwnerRow: boolean,
+  t: (key: string) => string,
+): string {
+  if (ownerName) return ownerName;
+  if (fleetLoading && !hasFleetData) return "—";
+  return t(hasOwnerRow && !ownerUnknown ? "ops:fleet_unclaimed" : "ops:fleet_owner_unknown");
+}
+
+export function applyCommaTagDraft(
+  currentTags: string[],
+  value: string,
+): { nextTags?: string[]; nextDraft: string } {
+  if (!value.includes(",")) {
+    return { nextDraft: value };
+  }
+  const parts = value.split(",");
+  const finished = parts.slice(0, -1).map((part) => part.trim()).filter((part) => part !== "");
+  const merged = mergeTags(currentTags, finished);
+  if (finished.some((part) => tagIssue(part) !== null) || merged.length > MAX_SERVER_TAGS) {
+    return { nextDraft: value.replaceAll(",", " ") };
+  }
+  return { nextTags: merged, nextDraft: parts[parts.length - 1] };
+}

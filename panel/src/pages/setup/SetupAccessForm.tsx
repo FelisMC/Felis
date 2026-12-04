@@ -1,0 +1,241 @@
+import { useEffect, useState } from "react";
+import { Globe2, Loader2, Save, SearchCheck } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { useHostTask } from "@/components/HostTask";
+import { MessageLine } from "@/components/MessageLine";
+import { isJobFailed, isJobSucceeded } from "@/lib/domain";
+import { cn } from "@/lib/utils";
+import { HOST_PATTERN, sharesPasskeyOrigin, type AccessMode, type OverviewQuery } from "./setupForms.utils";
+
+export function SetupAccessForm({ overview }: { overview: OverviewQuery }) {
+  const { t } = useTranslation(["auth", "admin"]);
+  const host = useHostTask(["connection-configure", "domain-set", "domain-check"]);
+  const conn = overview.data?.connection;
+  const [mode, setMode] = useState<AccessMode>("local");
+  const [panelHost, setPanelHost] = useState("");
+  const [adminHost, setAdminHost] = useState("");
+  const [tunnelToken, setTunnelToken] = useState("");
+  const [domain, setDomain] = useState("");
+  const [confirm, setConfirm] = useState<"connection" | "domain" | null>(null);
+  const [triggeredId, setTriggeredId] = useState<string | null>(null);
+
+  const changed =
+    conn !== undefined &&
+    (mode !== conn.mode || panelHost !== conn.panelHost || adminHost !== conn.adminHost || tunnelToken !== "");
+  const [hydratedConn, setHydratedConn] = useState(false);
+
+  useEffect(() => {
+    if (!conn || (hydratedConn && changed)) return;
+    setMode((conn.mode as AccessMode) || "local");
+    setPanelHost(conn.panelHost);
+    setAdminHost(conn.adminHost);
+    setHydratedConn(true);
+  }, [conn, hydratedConn, changed]);
+
+  useEffect(() => {
+    if (triggeredId && host.task?.id === triggeredId && isJobSucceeded(host.task.state)) {
+      overview.reload();
+    }
+  }, [triggeredId, host.task?.id, host.task?.state, overview]);
+
+  const fallbackPanel = overview.data?.rootDomain ? `console.${overview.data.rootDomain}` : "";
+  const effectivePanel = panelHost || conn?.panelHost || fallbackPanel;
+  const adminSharesPasskeys = sharesPasskeyOrigin(effectivePanel, adminHost);
+  const adminHostRequired = mode !== "local";
+  const adminHostValid = adminHost === "" ? !adminHostRequired : HOST_PATTERN.test(adminHost);
+  const hostsValid = (panelHost === "" || HOST_PATTERN.test(panelHost)) && adminHostValid && adminSharesPasskeys;
+  const cloudflareValid = mode !== "cloudflare" || tunnelToken.trim() !== "";
+  const domainValid = domain !== "" && HOST_PATTERN.test(domain) && domain !== overview.data?.rootDomain;
+
+  async function applyConnection() {
+    const params: Record<string, string> = { mode };
+    if (panelHost) params.panelHost = panelHost;
+    if (adminHost) params.adminHost = adminHost;
+    const secrets = mode === "cloudflare" && tunnelToken ? { tunnelToken } : undefined;
+    const created = await host.start({ action: "connection-configure", params, secrets, confirmMaintenance: true });
+    if (created) {
+      setTriggeredId(created.id);
+      setTunnelToken("");
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-medium text-foreground">{t("auth:setup_access_mode_section")}</h3>
+          {conn?.mode && <Badge variant="muted">{t(`admin:access_mode_${conn.mode}`)}</Badge>}
+        </div>
+        <div role="radiogroup" aria-label={t("admin:access_mode")} className="grid gap-3 md:grid-cols-3">
+          {(["local", "reverse-proxy", "cloudflare"] as const).map((opt) => {
+            const active = mode === opt;
+            return (
+              <button
+                key={opt}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                disabled={host.busy}
+                onClick={() => setMode(opt)}
+                className={cn(
+                  "flex flex-col gap-1 rounded-lg border p-2.5 text-left transition-colors disabled:opacity-50",
+                  active ? "border-primary/50 bg-primary/5" : "border-border bg-card/40 hover:bg-muted/40",
+                )}
+              >
+                <span className="text-xs font-semibold text-foreground">{t(`admin:access_mode_${opt}`)}</span>
+                <span className="text-[11px] leading-relaxed text-muted-foreground">{t(`admin:access_mode_${opt}_hint`)}</span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      <section className="space-y-2.5 border-t border-border/70 pt-3.5">
+        <div className="space-y-1">
+          <h3 className="text-sm font-medium text-foreground">{t("auth:setup_access_hosts_section")}</h3>
+          <p className="text-xs leading-relaxed text-muted-foreground">{t("auth:setup_access_hosts_policy")}</p>
+        </div>
+        <div className="grid gap-4 md:grid-cols-2">
+          <div className="space-y-1.5">
+            <Label htmlFor="setup-access-panel-host">{t("admin:access_panel_host")}</Label>
+            <Input
+              id="setup-access-panel-host"
+              value={panelHost}
+              disabled={host.busy}
+              onChange={(e) => setPanelHost(e.target.value.trim().toLowerCase())}
+              placeholder="console.example.com"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="setup-access-admin-host">{t("admin:access_admin_host")}</Label>
+            <Input
+              id="setup-access-admin-host"
+              value={adminHost}
+              disabled={host.busy}
+              onChange={(e) => setAdminHost(e.target.value.trim().toLowerCase())}
+              placeholder="op.console.example.com"
+              aria-invalid={!adminSharesPasskeys || undefined}
+            />
+            {!adminSharesPasskeys && (
+              <p className="text-xs text-destructive">{t("admin:access_admin_host_passkeys", { panel: effectivePanel })}</p>
+            )}
+          </div>
+          {mode === "cloudflare" && (
+            <div className="space-y-1.5 md:col-span-2">
+              <Label htmlFor="access-tunnel-token">{t("admin:access_tunnel_token")}</Label>
+              <Input
+                id="access-tunnel-token"
+                type="password"
+                value={tunnelToken}
+                autoComplete="off"
+                disabled={host.busy}
+                onChange={(e) => setTunnelToken(e.target.value.trim())}
+                placeholder="eyJhIjoi..."
+                className="font-mono text-xs"
+              />
+              <p className="text-xs text-muted-foreground">{t("admin:access_tunnel_token_hint")}</p>
+              <div className="mt-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+                <p className="font-medium text-foreground">{t("admin:access_cloudflare_access_title")}</p>
+                <p className="mt-0.5">
+                  {t("admin:access_cloudflare_access_hint", { host: adminHost || "op.console.example.com" })}
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <p className="text-xs text-muted-foreground">{t("auth:setup_access_restart_note")}</p>
+          <Button
+            size="sm"
+            disabled={!host.available || host.busy || !changed || !hostsValid || !cloudflareValid}
+            onClick={() => setConfirm("connection")}
+          >
+            {host.starting ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Save className="mr-1.5 h-3.5 w-3.5" />}
+            {t("admin:access_apply")}
+          </Button>
+        </div>
+      </section>
+
+      <section className="space-y-2.5 border-t border-border/70 pt-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="space-y-0.5">
+            <h3 className="text-sm font-medium text-foreground">{t("admin:domain_title")}</h3>
+            <p className="text-xs text-muted-foreground">{t("admin:domain_hint")}</p>
+          </div>
+          {overview.data?.rootDomain && <Badge variant="muted">{overview.data.rootDomain}</Badge>}
+        </div>
+        <div className="flex flex-wrap items-end gap-2.5">
+          <div className="min-w-56 flex-1 space-y-1.5">
+            <Label htmlFor="setup-domain-new">{t("admin:domain_new")}</Label>
+            <Input
+              id="setup-domain-new"
+              value={domain}
+              disabled={host.busy}
+              onChange={(e) => setDomain(e.target.value.trim().toLowerCase())}
+              placeholder="example.com"
+              aria-invalid={domain !== "" && !domainValid ? true : undefined}
+            />
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!host.available || host.busy}
+            onClick={async () => {
+              const created = await host.start({ action: "domain-check", confirmMaintenance: false });
+              if (created) setTriggeredId(created.id);
+            }}
+          >
+            <SearchCheck className="mr-1.5 h-3.5 w-3.5" />
+            {t("admin:domain_check")}
+          </Button>
+          <Button
+            variant="destructive"
+            size="sm"
+            disabled={!host.available || host.busy || !domainValid}
+            onClick={() => setConfirm("domain")}
+          >
+            <Globe2 className="mr-1.5 h-3.5 w-3.5" />
+            {t("admin:domain_set")}
+          </Button>
+        </div>
+        {domain !== "" && !domainValid && (
+          <p className="text-xs text-destructive">
+            {domain === overview.data?.rootDomain ? t("admin:domain_same_error") : t("admin:domain_invalid_error")}
+          </p>
+        )}
+      </section>
+
+      {host.error && <MessageLine kind="error" message={host.error} />}
+      {triggeredId && host.task?.id === triggeredId && isJobSucceeded(host.task.state) && (
+        <MessageLine kind="success" message={t("admin:node_control_stage_complete")} />
+      )}
+      {triggeredId && host.task?.id === triggeredId && isJobFailed(host.task.state) && (
+        <MessageLine kind="error" message={host.task.error || t("admin:node_control_state_failed")} />
+      )}
+
+      <ConfirmDialog
+        open={confirm !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirm(null);
+        }}
+        title={t(confirm === "domain" ? "admin:domain_confirm_title" : "admin:access_confirm_title")}
+        description={confirm === "domain" ? t("admin:domain_confirm", { domain }) : t("admin:access_confirm")}
+        confirmLabel={t(confirm === "domain" ? "admin:domain_set" : "admin:access_apply")}
+        onConfirm={async () => {
+          if (confirm === "domain") {
+            const created = await host.start({ action: "domain-set", params: { domain }, confirmMaintenance: true });
+            if (created) setTriggeredId(created.id);
+          } else {
+            await applyConnection();
+          }
+        }}
+      />
+      {host.reauth.dialog}
+    </div>
+  );
+}

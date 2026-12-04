@@ -1,69 +1,35 @@
-import { Checkbox } from "@/components/ui/checkbox";
-import { useState, useEffect, useRef, useCallback, useId, type ReactNode } from "react";
-import { ChevronRight, AlertTriangle, Loader2, Plus, Trash2, X } from "lucide-react";
+import { useState, useEffect, useCallback, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ConfirmFooter } from "@/components/ConfirmFooter";
-import { CopyAddress } from "@/components/CopyAddress";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
-import { api, humanizeError } from "@/lib/api";
-import { formatBytes, splitImageRef } from "@/lib/format";
-import { DISPLAY_NAME_MAX } from "@/lib/naming";
-import { MAX_SERVER_TAGS, MAX_SERVER_TAG_LENGTH, mergeTags, tagIssue } from "@/lib/tags";
+import { api } from "@/lib/api";
+import { splitImageRef } from "@/lib/format";
 import { useAsync, useUnsavedGuard } from "@/lib/hooks";
 import { useFeatures } from "@/lib/features";
 import { useTier } from "@/lib/tier";
-import { AssignServerDialog } from "@/components/AssignServerDialog";
-import type { AutostartPolicy, IdleAction, Phase, ServerExtraPort, ServerNotify, ServerSoftware, ServerStartupSettings } from "@/lib/types";
-import { InlineError } from "@/components/MessageLine";
+import type { AutostartPolicy, IdleAction, Phase, ServerExtraPort, ServerNotify, ServerSoftware } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { uploadFile } from "@/components/files/uploadFile";
-import { SegmentedControl } from "@/components/SegmentedControl";
-import { GiBInput, gibQuantity, isWholeGiB, parseGiB, quantityGiB } from "@/components/GiBInput";
+import { quantityGiB } from "@/components/GiBInput";
+import { EMPTY_SOFTWARE, type SoftwareChoice } from "@/components/SoftwarePicker";
 import {
-  EMPTY_SOFTWARE,
-  EulaCheckbox,
-  SoftwarePicker,
-  softwareReady,
-  softwareRequest,
-  type SoftwareChoice,
-} from "@/components/SoftwarePicker";
-import {
+  applyCommaTagDraft,
+  buildServerPatchPayload,
   choiceOf,
-  cpuValid,
-  crashLimit,
-  DEFAULT_IDLE_STOP,
   DEFAULT_NOTIFY,
-  IDLE_OPTIONS,
+  evaluateServerFormState,
+  evaluateTagDraft,
   idleLabel,
-  MAX_CRASH_RESTARTS,
-  MAX_EXTRA_PORTS,
   NO_TAGS,
-  NOTIFY_KEYS,
   policyOptions,
+  resolveOwnerLabel,
   softwareSummary,
-  STARTUP_KEYS,
-  STARTUP_LISTS,
   type EditServerForm,
-  type ExtraPortDraft,
 } from "./server-config/config.utils";
-import {
-  ImageLabel,
-  InDialog,
-  SettingRow,
-  SettingsSection,
-  StartupArgumentList,
-} from "./server-config/SettingsLayout";
+import { GeneralAndSoftwareSection } from "./server-config/GeneralAndSoftwareSection";
+import { NetworkAndStartupSection } from "./server-config/NetworkAndStartupSection";
+import { RuntimeSettingsSection } from "./server-config/RuntimeSettingsSection";
+import { ServerConfigFooter } from "./server-config/ServerConfigFooter";
+import { InDialog, SettingRow, SettingsSection } from "./server-config/SettingsLayout";
+import { useServerConfigSave } from "./server-config/useServerConfigSave";
+import { useStartupDraft } from "./server-config/useStartupDraft";
 
 export { idleLabel, policyOptions, softwareSummary, SettingsSection, SettingRow };
 
@@ -95,7 +61,6 @@ export interface ServerConfigProps {
   mode?: "admin" | "owner";
   onUpdated: () => void;
 }
-
 
 /** ServerConfigForm edits a server's parameters in place: on the settings page with a save bar, or inside a dialog with its footer. */
 export function ServerConfigForm({
@@ -133,7 +98,6 @@ export function ServerConfigForm({
 }) {
   const currentIdleStop = String(currentIdleStopSeconds);
   const currentMaxCrash = String(currentMaxCrashRestarts);
-  // The status poll hands a new object each time, so the form follows the values.
   const { started: notifyStarted, stopped: notifyStopped, problems: notifyProblems } = currentNotify;
   const { t } = useTranslation("servers");
   const { features } = useFeatures();
@@ -144,32 +108,20 @@ export function ServerConfigForm({
   const { isOwner } = useTier();
   const showOwner = isOwner && !systemService && !teamMode;
   const [assignOpen, setAssignOpen] = useState(false);
-  // The fleet is the only read that names a server's owner.
   const fleet = useAsync(() => (showOwner ? api.fleet() : Promise.resolve(null)), [showOwner]);
   const ownerRow = fleet.data?.find((s) => s.name === serverName);
   const ownerName = ownerRow?.owner ?? "";
-  let ownerLabel = ownerName;
-  if (!ownerLabel) {
-    if (fleet.loading && !fleet.data) ownerLabel = "—";
-    else ownerLabel = t(ownerRow && !ownerRow.ownerUnknown ? "ops:fleet_unclaimed" : "ops:fleet_owner_unknown");
-  }
-  // What runs the server: server software on the runtime image, or a whitelisted
-  // server image (staff only). Changing software is opened on purpose, so a
-  // plain settings edit never sends one.
+  const ownerLabel = resolveOwnerLabel(ownerName, fleet.loading, !!fleet.data, ownerRow?.ownerUnknown, !!ownerRow, t);
+
   const [source, setSource] = useState<"software" | "image">(currentSoftware ? "software" : "image");
   const [changingSoftware, setChangingSoftware] = useState(false);
   const [software, setSoftware] = useState<SoftwareChoice>(choiceOf(currentSoftware));
   const [softwareConfirmed, setSoftwareConfirmed] = useState(false);
   const [eula, setEula] = useState(false);
-  // A custom jar chosen here is uploaded into the server's files on save,
-  // replacing one of the same name.
   const [jarFile, setJarFile] = useState<File | null>(null);
-  const [uploaded, setUploaded] = useState<number | null>(null);
 
-  // Memory and storage are edited in GiB, as typed text.
   const currentMemoryGiB = quantityGiB(currentMemory);
   const currentStorageGiB = quantityGiB(currentStorage);
-  // The status poll hands a new array each time, so the form follows the tags by value.
   const tagsKey = JSON.stringify(currentTags);
   const [tagDraft, setTagDraft] = useState("");
   const [form, setForm] = useState<EditServerForm>({
@@ -187,87 +139,12 @@ export function ServerConfigForm({
     maxCrash: currentMaxCrash,
     notify: { started: notifyStarted, stopped: notifyStopped, problems: notifyProblems },
   });
-
-  const [error, setError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-  // An image change moves the world to another build for good, so saving one waits
-  // for this acknowledgement (the API refuses it with image_change_unconfirmed).
   const [imageConfirmed, setImageConfirmed] = useState(false);
-  const portsId = useId();
-  const portsKey = JSON.stringify((currentExtraPorts ?? []).map(({ protocol, port }) => ({ protocol, port })));
-  const [ports, setPorts] = useState<{ name: string; original: string; draft: ExtraPortDraft[] } | null>(null);
-  const startupId = useId();
-  const [startupOpen, setStartupOpen] = useState(false);
-  const [startup, setStartup] = useState<{ name: string; original: ServerStartupSettings; draft: ServerStartupSettings } | null>(null);
-  const [startupLoading, setStartupLoading] = useState(false);
-  const [startupError, setStartupError] = useState<string | null>(null);
-  const startupGeneration = useRef(0);
-  const startupBusy = useRef(false);
-  const saveGeneration = useRef(0);
-  const saving = useRef(false);
-  useEffect(() => {
-    startupGeneration.current += 1;
-    saveGeneration.current += 1;
-    startupBusy.current = false;
-    saving.current = false;
-    setStartupOpen(false);
-    setStartup(null);
-    setStartupError(null);
-    setStartupLoading(false);
-    setSubmitting(false);
-    setUploaded(null);
-    setPorts(null);
-    return () => { startupGeneration.current += 1; saveGeneration.current += 1; };
-  }, [serverName]);
 
-  useEffect(() => {
-    setPorts((previous) => previous?.name === serverName ? previous : {
-      name: serverName, original: portsKey,
-      draft: (JSON.parse(portsKey) as ServerExtraPort[]).map(({ protocol, port }) => ({ protocol, port: String(port) })),
-    });
-  }, [serverName, portsKey]);
-  const currentPorts = ports?.name === serverName ? ports : null;
-  const extraPorts = (currentPorts?.draft ?? []).map(({ protocol, port }) => ({ protocol, port: Number(port) }));
-  const extraPortsChanged = currentPorts !== null && JSON.stringify(extraPorts) !== currentPorts.original;
-  const extraPortsOk = extraPorts.length <= MAX_EXTRA_PORTS &&
-    extraPorts.every(({ protocol, port }) => Number.isInteger(port) && port >= 1 && port <= 65535 && !(protocol === "TCP" && [25565, 25575].includes(port))) &&
-    new Set(extraPorts.map(({ protocol, port }) => `${protocol}:${port}`)).size === extraPorts.length;
+  const drafts = useStartupDraft(serverName, currentExtraPorts);
+  const { error, setError, submitting, uploaded, executeSave } = useServerConfigSave(serverName);
 
-  function setPortDraft(draft: ExtraPortDraft[]) {
-    setPorts((previous) => previous?.name === serverName ? { ...previous, draft } : previous);
-  }
-
-  const currentStartup = startup?.name === serverName ? startup : null;
-  const startupChanges: Partial<ServerStartupSettings> = currentStartup ? Object.fromEntries(STARTUP_KEYS
-    .filter((key) => JSON.stringify(currentStartup.draft[key]) !== JSON.stringify(currentStartup.original[key]))
-    .map((key) => [key, currentStartup.draft[key]])) : {};
-  const launchChanged = ["java_flags", "args", "env"].some((key) => key in startupChanges);
-
-  async function loadStartup() {
-    if (startupBusy.current) return;
-    startupBusy.current = true;
-    const ticket = ++startupGeneration.current;
-    setStartupLoading(true);
-    setStartupError(null);
-    try {
-      const value = await api.getStartupSettings(serverName);
-      if (ticket === startupGeneration.current) setStartup({ name: serverName, original: value, draft: value });
-    } catch (reason) {
-      if (ticket === startupGeneration.current) setStartupError(humanizeError(reason));
-    } finally {
-      if (ticket === startupGeneration.current) { startupBusy.current = false; setStartupLoading(false); }
-    }
-  }
-
-  function setStartupField<K extends keyof ServerStartupSettings>(key: K, value: ServerStartupSettings[K]) {
-    setStartup((previous) => previous?.name === serverName ? { ...previous, draft: { ...previous.draft, [key]: value } } : previous);
-  }
-
-  // The console polls the status and hands a new software object each time, so
-  // the form follows what the server runs by value: a poll alone never clears
-  // a choice being made.
   const softwareKey = currentSoftware ? JSON.stringify(choiceOf(currentSoftware)) : "";
-
   const resetForm = useCallback(() => {
     setForm({
       displayName: currentDisplayName,
@@ -293,16 +170,12 @@ export function ServerConfigForm({
     setSoftwareConfirmed(false);
     setEula(false);
     setJarFile(null);
-  }, [currentDisplayName, tagsKey, currentPolicy, currentImage, currentMemoryGiB, currentStorageGiB, currentCpu, currentIdleStop, currentIdleAction, softwareKey,
-    currentResume, currentCrashRestart, currentMaxCrash, notifyStarted, notifyStopped, notifyProblems]);
-  // The form follows the server whenever what it runs with changes, as after a save.
+  }, [
+    currentDisplayName, tagsKey, currentPolicy, currentImage, currentMemoryGiB, currentStorageGiB,
+    currentCpu, currentIdleStop, currentIdleAction, softwareKey, currentResume, currentCrashRestart,
+    currentMaxCrash, notifyStarted, notifyStopped, notifyProblems, setError,
+  ]);
   useEffect(() => resetForm(), [resetForm]);
-
-  function discard() {
-    resetForm();
-    setPorts(null);
-    setStartup((previous) => previous && { ...previous, draft: previous.original });
-  }
 
   function set<K extends keyof EditServerForm>(k: K, v: EditServerForm[K]) {
     setForm((f) => ({ ...f, [k]: v }));
@@ -310,771 +183,193 @@ export function ServerConfigForm({
   }
 
   const enabledImages = (images.data ?? []).filter((i) => i.enabled);
-
-  // Text fields count as what they send: surrounding space is no change, and an
-  // emptied field is one (it clears the name, or lifts the CPU limit).
-  const displayName = form.displayName.trim();
-  const cpu = form.cpu.trim();
-  const cpuOk = cpuValid(cpu);
-
-  // A tag typed but not yet added is saved with the others, so Save never drops it.
-  const pendingTag = tagDraft.trim();
-  const pendingIssue = pendingTag === "" ? null : tagIssue(pendingTag);
-  const nextTags = pendingTag !== "" && pendingIssue === null ? mergeTags(form.tags, [pendingTag]) : form.tags;
-  const tagError = pendingIssue ?? (nextTags.length > MAX_SERVER_TAGS ? "full" : null);
-  const tagsChanged = tagError === null && JSON.stringify(nextTags) !== tagsKey;
-
-  function addPendingTag() {
-    if (pendingTag === "" || tagError !== null) return;
-    set("tags", nextTags);
-    setTagDraft("");
-  }
-
-  // A comma ends a tag: the finished ones are added, the rest stays in the box.
-  function changeTagDraft(value: string) {
-    if (!value.includes(",")) {
-      setTagDraft(value);
-      return;
-    }
-    const parts = value.split(",");
-    const finished = parts.slice(0, -1).map((part) => part.trim()).filter((part) => part !== "");
-    const merged = mergeTags(form.tags, finished);
-    if (finished.some((part) => tagIssue(part) !== null) || merged.length > MAX_SERVER_TAGS) {
-      setTagDraft(value.replaceAll(",", " "));
-      return;
-    }
-    set("tags", merged);
-    setTagDraft(parts[parts.length - 1]);
-  }
-
-  // Software changes may irreversibly upgrade worlds and require acknowledgement; leaving an image also requires EULA acceptance.
-  const pickingSoftware = source === "software" && (changingSoftware || !currentSoftware);
-  const jarUpload = pickingSoftware && software.type === "custom" ? jarFile : null;
-  const cur = choiceOf(currentSoftware);
-  const softwareChanged =
-    pickingSoftware &&
-    softwareReady(software) &&
-    (software.type !== cur.type || software.minecraftVersion !== cur.minecraftVersion || software.build !== cur.build ||
-      software.java !== cur.java || software.jar.trim() !== cur.jar);
-  const softwareMoves =
-    softwareChanged && (!currentSoftware || software.type !== cur.type || software.minecraftVersion !== cur.minecraftVersion);
-  const imageChanged = canEditImage && source === "image" && form.image !== currentImage;
-
-  const memoryGiB = parseGiB(form.memory);
-  const memoryOk = memoryGiB !== null && memoryGiB >= 1;
-  const memoryChanged = memoryGiB === null ? form.memory.trim() !== currentMemoryGiB : memoryGiB !== parseGiB(currentMemoryGiB);
-  const storageGiB = parseGiB(form.storage);
-  const storageOk = storageGiB !== null && storageGiB >= 1 && isWholeGiB(storageGiB);
-  const storageChanged = storageGiB === null ? form.storage.trim() !== currentStorageGiB : storageGiB !== parseGiB(currentStorageGiB);
-
-  const maxCrash = crashLimit(form.maxCrash);
-  const maxCrashChanged = form.crashRestart && form.maxCrash.trim() !== currentMaxCrash;
-  const notifyChanges = NOTIFY_KEYS.filter((k) => form.notify[k] !== currentNotify[k]);
-  const recoveryChanged =
-    !systemService &&
-    (form.resume !== currentResume || form.crashRestart !== currentCrashRestart || maxCrashChanged || notifyChanges.length > 0);
-
-  const hasChanges =
-    extraPortsChanged ||
-    Object.keys(startupChanges).length > 0 ||
-    recoveryChanged ||
-    tagsChanged ||
-    displayName !== currentDisplayName ||
-    form.autostartPolicy !== currentPolicy ||
-    imageChanged ||
-    softwareChanged ||
-    !!jarUpload ||
-    memoryChanged ||
-    storageChanged ||
-    cpu !== currentCpu ||
-    form.idleStop !== currentIdleStop ||
-    form.idleAction !== currentIdleAction;
-  useUnsavedGuard(!inDialog && hasChanges);
-
-  const pinnedBuild = splitImageRef(currentImage).short;
-  const canSubmit =
-    hasChanges &&
-    cpuOk &&
-    tagError === null &&
-    (!memoryChanged || memoryOk) &&
-    (!storageChanged || storageOk) &&
-    (!maxCrashChanged || maxCrash !== null) &&
-    (!extraPortsChanged || extraPortsOk) &&
-    !submitting &&
-    (!imageChanged || imageConfirmed) &&
-    (!softwareMoves || softwareConfirmed) &&
-    (!softwareChanged || !!currentSoftware || eula);
+  const { pendingTag, nextTags, tagError, tagsChanged } = evaluateTagDraft(form.tags, tagDraft, tagsKey);
+  const state = evaluateServerFormState({
+    form,
+    systemService,
+    canEditImage,
+    source,
+    changingSoftware,
+    currentSoftware,
+    software,
+    jarFile,
+    currentDisplayName,
+    currentPolicy,
+    currentImage,
+    currentMemoryGiB,
+    currentStorageGiB,
+    currentCpu,
+    currentIdleStop,
+    currentIdleAction,
+    currentResume,
+    currentCrashRestart,
+    currentMaxCrash,
+    currentNotify,
+    tagsChanged,
+    tagError,
+    extraPortsChanged: drafts.extraPortsChanged,
+    extraPortsOk: drafts.extraPortsOk,
+    startupChanges: drafts.startupChanges,
+    submitting,
+    imageConfirmed,
+    softwareConfirmed,
+    eula,
+  });
+  useUnsavedGuard(!inDialog && state.hasChanges);
 
   async function submit() {
-    if (!canSubmit || saving.current) return;
-    saving.current = true;
-    const ticket = ++saveGeneration.current;
-    setSubmitting(true);
-    setError(null);
-    try {
-      const payload: Parameters<typeof api.patchServer>[1] = { ...startupChanges };
-      if (extraPortsChanged) payload.extraPorts = extraPorts;
-
-      if (displayName !== currentDisplayName) {
-        payload.displayName = displayName;
-      }
-      if (!systemService && form.autostartPolicy !== currentPolicy) {
-        payload.autostartPolicy = form.autostartPolicy;
-      }
-      if (imageChanged) {
-        payload.image = form.image;
-        payload.confirmImageChange = imageConfirmed;
-      }
-      if (softwareChanged) {
-        payload.software = softwareRequest(software);
-        if (softwareMoves) payload.confirmSoftwareChange = true;
-        if (!currentSoftware) payload.acceptEula = eula;
-      }
-      // Memory, storage and CPU each go alone; the API keeps whatever is not sent.
-      if (memoryChanged && memoryGiB !== null) {
-        payload.memory = gibQuantity(memoryGiB);
-      }
-      if (storageChanged && storageGiB !== null) {
-        payload.storage = gibQuantity(storageGiB);
-      }
-      if (cpu !== currentCpu) {
-        payload.resources = { cpu };
-      }
-      if (!systemService && form.idleStop !== currentIdleStop) {
-        payload.idleStopSeconds = Number(form.idleStop);
-      }
-      if (!systemService && form.idleAction !== currentIdleAction) {
-        payload.idleAction = form.idleAction;
-      }
-      if (!systemService) {
-        if (form.resume !== currentResume) payload.resumeAfterHostRestart = form.resume;
-        if (form.crashRestart !== currentCrashRestart) payload.restartOnCrash = form.crashRestart;
-        if (maxCrashChanged && maxCrash !== null) payload.maxCrashRestarts = maxCrash;
-        if (notifyChanges.length > 0) {
-          const notify: Partial<ServerNotify> = {};
-          for (const k of notifyChanges) notify[k] = form.notify[k];
-          payload.notify = notify;
-        }
-      }
-
-      if (tagsChanged) {
-        await api.setServerTags(serverName, nextTags);
-        if (ticket !== saveGeneration.current) return;
-      }
-      // The jar goes first: the software then names a file that is there.
-      if (jarUpload) {
-        setUploaded(0);
-        await uploadFile(serverName, software.jar.trim(), jarUpload, { overwrite: true, onProgress: (sent) => {
-          if (ticket === saveGeneration.current) setUploaded(sent);
-        } });
-        if (ticket !== saveGeneration.current) return;
-      }
-      if (Object.keys(payload).length > 0) {
-        if (admin) {
-          await api.patchServer(serverName, payload);
-        } else {
-          const { resources, ...rest } = payload;
-          await api.patchMyServer(serverName, { ...rest, ...(resources ? { cpu: resources.cpu } : {}) });
-        }
-      }
-      if (ticket !== saveGeneration.current) return;
-      // What was saved becomes the base, so the page shows no change while the status catches up.
-      setPorts((previous) => previous && { ...previous, original: JSON.stringify(extraPorts) });
-      setStartup((previous) => previous && { ...previous, original: previous.draft });
-      onDone?.();
-      onUpdated();
-    } catch (e) {
-      if (ticket === saveGeneration.current) setError(humanizeError(e));
-    } finally {
-      if (ticket === saveGeneration.current) { saving.current = false; setSubmitting(false); setUploaded(null); }
-    }
+    const payload = buildServerPatchPayload({
+      form,
+      systemService,
+      displayName: state.displayName,
+      currentDisplayName,
+      currentPolicy,
+      imageChanged: state.imageChanged,
+      imageConfirmed,
+      softwareChanged: state.softwareChanged,
+      softwareMoves: state.softwareMoves,
+      currentSoftware,
+      software,
+      eula,
+      memoryChanged: state.memoryChanged,
+      memoryGiB: state.memoryGiB,
+      storageChanged: state.storageChanged,
+      storageGiB: state.storageGiB,
+      cpu: state.cpu,
+      currentCpu,
+      currentIdleStop,
+      currentIdleAction,
+      currentResume,
+      currentCrashRestart,
+      maxCrashChanged: state.maxCrashChanged,
+      maxCrash: state.maxCrash,
+      notifyChanges: state.notifyChanges,
+      extraPortsChanged: drafts.extraPortsChanged,
+      extraPorts: drafts.extraPorts,
+      startupChanges: drafts.startupChanges,
+    });
+    await executeSave({
+      canSubmit: state.canSubmit,
+      tagsChanged,
+      nextTags,
+      jarUpload: state.jarUpload,
+      jarPath: software.jar.trim(),
+      admin,
+      payload,
+      onCommitted: drafts.commitDrafts,
+      onDone,
+      onUpdated,
+    });
   }
-
-  const policies = policyOptions(t, teamMode);
-  const idleOn = form.idleStop !== "0";
-  const allocated = (protocol: string, port: string) => currentExtraPorts?.find((entry) => entry.protocol === protocol && String(entry.port) === port);
 
   return (
     <InDialog.Provider value={inDialog}>
       <div className={cn("grid", inDialog ? "gap-5" : "gap-6")}>
-        <SettingsSection title={t("settings_section_general")}>
-          <SettingRow label={t("settings_display_name")} hint={t("settings_display_name_hint", { name: serverName })} htmlFor="es-display">
-            <Input
-              id="es-display"
-              placeholder={serverName}
-              maxLength={DISPLAY_NAME_MAX}
-              value={form.displayName}
-              onChange={(e) => set("displayName", e.target.value)}
-            />
-          </SettingRow>
+        <GeneralAndSoftwareSection
+          serverName={serverName}
+          systemService={systemService}
+          admin={admin}
+          showOwner={showOwner}
+          ownerLabel={ownerLabel}
+          ownerName={ownerName}
+          currentDisplayName={currentDisplayName}
+          assignOpen={assignOpen}
+          onAssignOpenChange={setAssignOpen}
+          onAssigned={() => { fleet.reload(); onUpdated(); }}
+          form={form}
+          onSetField={set}
+          tagDraft={tagDraft}
+          onChangeTagDraft={(value) => {
+            const applied = applyCommaTagDraft(form.tags, value);
+            if (applied.nextTags) set("tags", applied.nextTags);
+            setTagDraft(applied.nextDraft);
+          }}
+          onAddPendingTag={() => {
+            if (pendingTag === "" || tagError !== null) return;
+            set("tags", nextTags);
+            setTagDraft("");
+          }}
+          pendingTag={pendingTag}
+          tagError={tagError}
+          canEditImage={canEditImage}
+          source={source}
+          onSourceChange={setSource}
+          onChangingSoftwareChange={setChangingSoftware}
+          currentSoftware={currentSoftware}
+          pickingSoftware={state.pickingSoftware}
+          software={software}
+          onSoftwareChange={setSoftware}
+          jarFile={jarFile}
+          onJarFileChange={(file) => { setJarFile(file); setError(null); }}
+          softwareMoves={state.softwareMoves}
+          softwareConfirmed={softwareConfirmed}
+          onSoftwareConfirmedChange={setSoftwareConfirmed}
+          eula={eula}
+          onEulaChange={setEula}
+          currentImage={currentImage}
+          pinnedBuild={splitImageRef(currentImage).short}
+          imagesLoading={images.loading}
+          enabledImages={enabledImages}
+          imageChanged={state.imageChanged}
+          imageConfirmed={imageConfirmed}
+          onImageConfirmedChange={setImageConfirmed}
+        />
 
-          {!systemService && (
-            <SettingRow
-              label={t("edit_server_tags")}
-              htmlFor="es-tags"
-              hint={<span id="es-tags-hint" className={tagError ? "text-destructive" : undefined}>
-                {tagError
-                  ? t(`edit_server_tags_${tagError}`, { length: MAX_SERVER_TAG_LENGTH, max: MAX_SERVER_TAGS })
-                  : t("edit_server_tags_hint", { length: MAX_SERVER_TAG_LENGTH, max: MAX_SERVER_TAGS })}
-              </span>}
-            >
-              <div className="grid gap-2">
-                {form.tags.length > 0 && (
-                  <ul aria-label={t("tags_label")} className="flex flex-wrap gap-1.5">
-                    {form.tags.map((tag) => (
-                      <li
-                        key={tag}
-                        className="inline-flex max-w-full items-center gap-1 rounded-full border border-border bg-muted/50 py-0.5 pl-2.5 pr-1 text-xs"
-                      >
-                        <span className="truncate">{tag}</span>
-                        <button
-                          type="button"
-                          aria-label={t("edit_server_tag_remove", { tag })}
-                          onClick={() => set("tags", form.tags.filter((other) => other !== tag))}
-                          className={cn(
-                            "shrink-0 rounded-full p-0.5 text-muted-foreground transition-colors",
-                            "hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                          )}
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                <div className="flex gap-2">
-                  <Input
-                    id="es-tags"
-                    placeholder={t("edit_server_tags_placeholder")}
-                    value={tagDraft}
-                    autoComplete="off"
-                    onChange={(e) => changeTagDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key !== "Enter") return;
-                      e.preventDefault();
-                      if (!e.nativeEvent.isComposing) addPendingTag();
-                    }}
-                    aria-invalid={tagError !== null}
-                    aria-describedby="es-tags-hint"
-                  />
-                  <Button type="button" variant="outline" disabled={pendingTag === "" || tagError !== null} onClick={addPendingTag}>
-                    {t("edit_server_tags_add")}
-                  </Button>
-                </div>
-              </div>
-            </SettingRow>
-          )}
+        <RuntimeSettingsSection
+          systemService={systemService}
+          form={form}
+          onSetField={set}
+          memoryChanged={state.memoryChanged}
+          memoryOk={state.memoryOk}
+          storageChanged={state.storageChanged}
+          storageOk={state.storageOk}
+          cpuOk={state.cpuOk}
+          policies={policyOptions(t, teamMode)}
+          idleOn={form.idleStop !== "0"}
+          currentIdleStop={currentIdleStop}
+          playerCountUnknown={playerCountUnknown}
+          maxCrashChanged={state.maxCrashChanged}
+          maxCrash={state.maxCrash}
+        />
 
-          {showOwner && (
-            <SettingRow label={t("edit_server_owner")} hint={t("settings_owner_hint")}>
-              <div className="flex items-center justify-between gap-2 lg:justify-end">
-                <span className="truncate text-sm font-medium">{ownerLabel}</span>
-                <Button type="button" variant="outline" size="sm" onClick={() => setAssignOpen(true)}>
-                  {t("edit_server_owner_change")}
-                </Button>
-              </div>
-              <AssignServerDialog
-                open={assignOpen}
-                onOpenChange={setAssignOpen}
-                server={{ name: serverName, label: currentDisplayName || serverName, owner: ownerName }}
-                onAssigned={() => {
-                  fleet.reload();
-                  onUpdated();
-                }}
-              />
-            </SettingRow>
-          )}
-        </SettingsSection>
+        <NetworkAndStartupSection
+          inDialog={inDialog}
+          network={network}
+          submitting={submitting}
+          portsId={drafts.portsId}
+          currentExtraPorts={currentExtraPorts}
+          currentExtraPortsPending={currentExtraPortsPending}
+          currentPortsDraft={drafts.currentPorts?.draft ?? null}
+          extraPortsChanged={drafts.extraPortsChanged}
+          extraPortsOk={drafts.extraPortsOk}
+          onSetPortDraft={drafts.setPortDraft}
+          startupId={drafts.startupId}
+          startupOpen={drafts.startupOpen}
+          onToggleStartupOpen={() => {
+            drafts.setStartupOpen(!drafts.startupOpen);
+            if (!drafts.startupOpen && !drafts.currentStartup) void drafts.loadStartup();
+          }}
+          currentStartupDraft={drafts.currentStartup?.draft ?? null}
+          startupLoading={drafts.startupLoading}
+          startupError={drafts.startupError}
+          onLoadStartup={drafts.loadStartup}
+          onSetStartupField={drafts.setStartupField}
+        />
 
-        <SettingsSection title={t("settings_section_software")}>
-          {canEditImage && !systemService && (
-            <SettingRow label={t("create_server_source")} hint={t("settings_source_hint")}>
-              <div className="flex lg:justify-end">
-                <SegmentedControl
-                  label={t("create_server_source")}
-                  value={source}
-                  onChange={(k) => { setSource(k); setChangingSoftware(false); setSoftware(choiceOf(currentSoftware)); }}
-                  segments={[
-                    { key: "software", label: t("software_source_software") },
-                    { key: "image", label: t("software_source_image") },
-                  ]}
-                />
-              </div>
-            </SettingRow>
-          )}
-
-          {source === "software" || !canEditImage ? (
-            <SettingRow label={t("edit_server_software")} hint={t("settings_software_hint")} block={pickingSoftware}>
-              {!pickingSoftware ? (
-                <div className="flex items-center justify-between gap-3 lg:justify-end">
-                  <span className="min-w-0 text-sm">
-                    {currentSoftware
-                      ? t("edit_server_software_current", { summary: softwareSummary(t, currentSoftware), java: currentSoftware.java })
-                      : t("edit_server_software_image", { image: splitImageRef(currentImage).tag || currentImage })}
-                  </span>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="shrink-0"
-                    onClick={() => { setSource("software"); setChangingSoftware(true); }}
-                  >
-                    {t(currentSoftware ? "edit_server_software_change" : "edit_server_software_switch")}
-                  </Button>
-                </div>
-              ) : (
-                <div className="grid gap-3 rounded-md border border-border p-3">
-                  <SoftwarePicker idPrefix="es-sw" value={software} onChange={setSoftware}
-                    jarFile={jarFile}
-                    onJarFile={(file) => { setJarFile(file); setError(null); }}
-                    jarServer={serverName}
-                  />
-                  {softwareMoves && (
-                    <div className="grid gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
-                      <p className="flex items-start gap-1.5 text-amber-700 dark:text-amber-300">
-                        <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" />
-                        {t("edit_server_software_warning")}
-                      </p>
-                      <label className="flex cursor-pointer items-center gap-2 font-medium text-foreground">
-                        <Checkbox className="mt-0.5" checked={softwareConfirmed} onChange={(e) => setSoftwareConfirmed(e.target.checked)} />
-                        {t("edit_server_software_confirm")}
-                      </label>
-                    </div>
-                  )}
-                  {!currentSoftware && <EulaCheckbox checked={eula} onChange={setEula} />}
-                  {(currentSoftware || !admin) && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="justify-self-start"
-                      onClick={() => { setChangingSoftware(false); setSoftware(choiceOf(currentSoftware)); if (!currentSoftware) setSource("image"); }}
-                    >
-                      {t("edit_server_software_cancel")}
-                    </Button>
-                  )}
-                </div>
-              )}
-            </SettingRow>
-          ) : (
-            <SettingRow label={t("create_server_image")} htmlFor="edit-server-image"
-              hint={!imageChanged && pinnedBuild ? t("edit_server_image_pinned_hint", { id: pinnedBuild }) : undefined}>
-              <div className="grid gap-2">
-                <Select value={form.image} onValueChange={(v) => set("image", v)}>
-                  <SelectTrigger id="edit-server-image">
-                    <SelectValue
-                      placeholder={(() => {
-                        if (images.loading) return t("create_server_image_loading");
-                        return enabledImages.length
-                          ? t("create_server_image_choose")
-                          : t("create_server_image_none");
-                      })()}
-                    />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {/* Fallback to display the current image even if not in the whitelist options list */}
-                    {form.image && !enabledImages.some((img) => img.image_ref === form.image) && (
-                      <SelectItem value={form.image}>
-                        <ImageLabel imageRef={form.image} t={t} />
-                      </SelectItem>
-                    )}
-                    {currentImage && form.image !== currentImage &&
-                      !enabledImages.some((img) => img.image_ref === currentImage) && (
-                      <SelectItem value={currentImage}>
-                        <ImageLabel imageRef={currentImage} t={t} />
-                      </SelectItem>
-                    )}
-                    {enabledImages.map((img) => (
-                      <SelectItem key={img.image_ref} value={img.image_ref}>
-                        {img.image_ref}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                {imageChanged && (
-                  <div className="grid gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
-                    <p className="flex items-start gap-1.5 text-amber-700 dark:text-amber-300">
-                      <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" />
-                      {t("edit_server_image_warning")}
-                    </p>
-                    <label className="flex cursor-pointer items-center gap-2 font-medium text-foreground">
-                      <Checkbox className="mt-0.5" checked={imageConfirmed} onChange={(e) => setImageConfirmed(e.target.checked)} />
-                      {t("edit_server_image_confirm")}
-                    </label>
-                  </div>
-                )}
-              </div>
-            </SettingRow>
-          )}
-        </SettingsSection>
-
-        <SettingsSection title={t("settings_section_resources")}>
-          <SettingRow
-            label={t("create_server_memory")}
-            htmlFor="edit-server-memory"
-            hint={<span id="edit-server-memory-hint" className={memoryChanged && !memoryOk ? "text-destructive" : undefined}>
-              {memoryChanged && !memoryOk ? t("create_server_memory_invalid") : t("create_server_memory_hint")}
-            </span>}
-          >
-            <GiBInput
-              id="edit-server-memory"
-              value={form.memory}
-              onChange={(v) => set("memory", v)}
-              invalid={memoryChanged && !memoryOk}
-              describedBy="edit-server-memory-hint"
-            />
-          </SettingRow>
-          <SettingRow
-            label={t("create_server_storage")}
-            htmlFor="edit-server-storage"
-            hint={<span id="edit-server-storage-hint" className={storageChanged && !storageOk ? "text-destructive" : undefined}>
-              {storageChanged && !storageOk ? t("create_server_storage_invalid") : t("edit_server_storage_hint")}
-            </span>}
-          >
-            <GiBInput
-              id="edit-server-storage"
-              value={form.storage}
-              onChange={(v) => set("storage", v)}
-              invalid={storageChanged && !storageOk}
-              describedBy="edit-server-storage-hint"
-            />
-          </SettingRow>
-          <SettingRow
-            label={t("edit_server_cpu")}
-            htmlFor="es-cpu"
-            hint={cpuOk ? t("settings_cpu_hint") : <span id="es-cpu-error" className="text-destructive">{t("edit_server_cpu_invalid")}</span>}
-          >
-            <Input
-              id="es-cpu"
-              placeholder={t("settings_unlimited")}
-              value={form.cpu}
-              onChange={(e) => set("cpu", e.target.value)}
-              aria-invalid={!cpuOk}
-              aria-describedby={cpuOk ? undefined : "es-cpu-error"}
-            />
-          </SettingRow>
-        </SettingsSection>
-
-        {!systemService && (
-          <SettingsSection title={t("settings_section_running")}>
-            <SettingRow label={t("create_server_policy")} hint={t("settings_policy_hint")} htmlFor="edit-server-policy">
-              <Select value={form.autostartPolicy} onValueChange={(v) => set("autostartPolicy", v as AutostartPolicy)}>
-                <SelectTrigger id="edit-server-policy">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {policies.map((p) => (
-                    <SelectItem key={p.value} value={p.value}>
-                      {p.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </SettingRow>
-            <SettingRow
-              label={t("edit_server_idle")}
-              htmlFor="es-idle"
-              hint={<>
-                {t("edit_server_idle_hint")}
-                {playerCountUnknown && idleOn && (
-                  <span className="mt-1 flex items-start gap-1.5 text-amber-600 dark:text-amber-400">
-                    <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" />
-                    {t("edit_server_idle_unknown")}
-                  </span>
-                )}
-              </>}
-            >
-              <div className="flex items-center gap-3 lg:justify-end">
-                {idleOn && (
-                  <Select value={form.idleStop} onValueChange={(v) => set("idleStop", v)}>
-                    <SelectTrigger id="edit-server-idle" aria-label={t("settings_idle_after")} className="w-44">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {/* A duration set outside the presets (kubectl, converge) stays selectable. */}
-                      {!IDLE_OPTIONS.includes(form.idleStop) && (
-                        <SelectItem value={form.idleStop}>{t("settings_idle_after_value", { duration: idleLabel(t, Number(form.idleStop)) })}</SelectItem>
-                      )}
-                      {IDLE_OPTIONS.map((s) => (
-                        <SelectItem key={s} value={s}>
-                          {t("settings_idle_after_value", { duration: idleLabel(t, Number(s)) })}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                )}
-                <Switch
-                  id="es-idle"
-                  checked={idleOn}
-                  onCheckedChange={(on) => {
-                    const nextIdle = currentIdleStop !== "0" ? currentIdleStop : DEFAULT_IDLE_STOP;
-                    set("idleStop", on ? nextIdle : "0");
-                  }}
-                />
-              </div>
-            </SettingRow>
-            {idleOn && (
-              <SettingRow label={t("edit_server_idle_action")} htmlFor="es-idle-action" hint={t(`edit_server_idle_action_${form.idleAction}_hint`)}>
-                <div className="flex lg:justify-end">
-                  <Select value={form.idleAction} onValueChange={(v) => set("idleAction", v as IdleAction)}>
-                    <SelectTrigger id="es-idle-action" className="w-44">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="hibernate">{t("idle_action_hibernate")}</SelectItem>
-                      <SelectItem value="stop">{t("idle_action_stop")}</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              </SettingRow>
-            )}
-            <SettingRow label={t("edit_server_resume")} hint={t("edit_server_resume_hint")} htmlFor="es-resume">
-              <div className="flex lg:justify-end">
-                <Switch id="es-resume" checked={form.resume} onCheckedChange={(v) => set("resume", v)} />
-              </div>
-            </SettingRow>
-            <SettingRow
-              label={t("edit_server_crash_restart")}
-              htmlFor="es-crash-restart"
-              hint={form.crashRestart ? t("edit_server_crash_restart_hint") : t("edit_server_crash_off_hint")}
-            >
-              <div className="flex lg:justify-end">
-                <Switch id="es-crash-restart" checked={form.crashRestart} onCheckedChange={(v) => set("crashRestart", v)} />
-              </div>
-            </SettingRow>
-            {form.crashRestart && (
-              <SettingRow
-                label={t("edit_server_crash_max")}
-                htmlFor="es-crash-max"
-                hint={<span id="es-crash-max-hint" className={maxCrashChanged && maxCrash === null ? "text-destructive" : undefined}>
-                  {maxCrashChanged && maxCrash === null
-                    ? t("edit_server_crash_max_invalid", { max: MAX_CRASH_RESTARTS })
-                    : t("edit_server_crash_max_hint")}
-                </span>}
-              >
-                <div className="flex items-center gap-2 text-sm lg:justify-end">
-                  <Input
-                    id="es-crash-max"
-                    inputMode="numeric"
-                    className="w-20 text-center"
-                    value={form.maxCrash}
-                    onChange={(e) => set("maxCrash", e.target.value)}
-                    aria-invalid={maxCrashChanged && maxCrash === null}
-                    aria-describedby="es-crash-max-hint"
-                  />
-                  <span className="text-muted-foreground">{t("edit_server_crash_max_unit")}</span>
-                </div>
-              </SettingRow>
-            )}
-          </SettingsSection>
-        )}
-
-        {!systemService && (
-          <SettingsSection title={t("edit_server_notify")} description={t("edit_server_notify_hint")}>
-            {NOTIFY_KEYS.map((k) => (
-              <SettingRow key={k} label={t(`edit_server_notify_${k}`)} htmlFor={`es-notify-${k}`}
-                hint={k === "problems" ? t("edit_server_notify_problems_hint") : undefined}>
-                <div className="flex lg:justify-end">
-                  <Switch id={`es-notify-${k}`} checked={form.notify[k]} onCheckedChange={(v) => set("notify", { ...form.notify, [k]: v })} />
-                </div>
-              </SettingRow>
-            ))}
-          </SettingsSection>
-        )}
-
-        <SettingsSection title={t("settings_network_title")}>
-          {network}
-          <SettingRow
-            label={t("extra_ports_title")}
-            block
-            hint={<>
-              <span id={`${portsId}-hint`}>{t("extra_ports_edit_hint")}</span>
-              {currentExtraPortsPending && <span role="status" className="mt-1 block">{t("extra_ports_pending")}</span>}
-            </>}
-          >
-            <fieldset disabled={submitting} className="min-w-0 space-y-3">
-              {currentPorts && currentPorts.draft.map((entry, index) => {
-                const live = allocated(entry.protocol, entry.port);
-                return (
-                  <div key={index} className="grid min-w-0 gap-2 sm:grid-cols-[8rem_10rem_minmax(0,1fr)_auto] sm:items-end">
-                    <div className="min-w-0 space-y-1">
-                      <Label htmlFor={`${portsId}-protocol-${index}`} className="block text-xs">{t("extra_ports_protocol", { number: index + 1 })}</Label>
-                      <Select
-                        value={entry.protocol}
-                        disabled={submitting}
-                        onValueChange={(value) =>
-                          setPortDraft(
-                            currentPorts.draft.map((item, at) =>
-                              at === index ? { ...item, protocol: value as ServerExtraPort["protocol"] } : item,
-                            ),
-                          )
-                        }
-                      >
-                        <SelectTrigger id={`${portsId}-protocol-${index}`} aria-describedby={`${portsId}-hint`}><SelectValue /></SelectTrigger>
-                        <SelectContent><SelectItem value="TCP">TCP</SelectItem><SelectItem value="UDP">UDP</SelectItem></SelectContent>
-                      </Select>
-                    </div>
-                    <div className="min-w-0 space-y-1">
-                      <Label htmlFor={`${portsId}-port-${index}`} className="block text-xs">{t("extra_ports_internal", { number: index + 1 })}</Label>
-                      <Input id={`${portsId}-port-${index}`} type="number" inputMode="numeric" min={1} max={65535} step={1} value={entry.port}
-                        aria-invalid={extraPortsChanged && !extraPortsOk} aria-describedby={`${portsId}-hint${extraPortsChanged && !extraPortsOk ? ` ${portsId}-error` : ""}`}
-                        onChange={(event) => setPortDraft(currentPorts.draft.map((item, at) => at === index ? { ...item, port: event.target.value } : item))} />
-                    </div>
-                    <div className="min-w-0 pb-2 text-xs text-muted-foreground">
-                      {live?.address ? (
-                        <CopyAddress address={live.address} />
-                      ) : (
-                        live?.nodePort !== undefined && t("extra_ports_external", { port: live.nodePort })
-                      )}
-                    </div>
-                    <Button type="button" variant="ghost" size="icon" aria-label={t("extra_ports_remove", { number: index + 1 })}
-                      onClick={() => setPortDraft(currentPorts.draft.filter((_, at) => at !== index))}><Trash2 className="h-4 w-4" /></Button>
-                  </div>
-                );
-              })}
-              <div className="flex flex-wrap items-center gap-3">
-                <Button type="button" variant="outline" size="sm" disabled={!currentPorts || currentPorts.draft.length >= MAX_EXTRA_PORTS}
-                  onClick={() => currentPorts && setPortDraft([...currentPorts.draft, { protocol: "TCP", port: "" }])}><Plus className="h-4 w-4" />{t("extra_ports_add")}</Button>
-                <span className="text-xs text-muted-foreground">{t("extra_ports_count", { count: currentPorts?.draft.length ?? 0, max: MAX_EXTRA_PORTS })}</span>
-              </div>
-              {extraPortsChanged && !extraPortsOk && <p id={`${portsId}-error`} className="text-xs text-destructive">{t("extra_ports_invalid")}</p>}
-            </fieldset>
-          </SettingRow>
-        </SettingsSection>
-
-        <SettingsSection title={t("edit_startup_title")} description={t("edit_startup_hint")}>
-          <div className={cn(!inDialog && "px-5 py-4")}>
-            <Button type="button" variant="outline" size="sm" aria-expanded={startupOpen} aria-controls={startupId}
-              onClick={() => {
-                setStartupOpen(!startupOpen);
-                if (!startupOpen && !currentStartup) void loadStartup();
-              }}>
-              <ChevronRight className={`h-4 w-4 shrink-0 transition-transform ${startupOpen ? "rotate-90" : ""}`} />
-              {t(startupOpen ? "settings_startup_hide" : "settings_startup_show")}
-            </Button>
-            {startupOpen && (
-              <div id={startupId} className="mt-4 min-w-0 space-y-3">
-                {startupLoading && (
-                  <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    {t("edit_startup_loading")}
-                  </p>
-                )}
-              {startupError && <div className="space-y-2">
-                <InlineError message={startupError} />
-                <Button type="button" variant="outline" size="sm" disabled={startupLoading} onClick={() => void loadStartup()}>{t("edit_startup_retry")}</Button>
-              </div>}
-              {currentStartup && <fieldset disabled={submitting} className="grid min-w-0 gap-3 lg:grid-cols-2">
-                {STARTUP_LISTS.map(({ key, max }) => <StartupArgumentList key={key} label={t(`edit_startup_${key}`)} hint={t(`edit_startup_${key}_hint`)}
-                  values={currentStartup.draft[key]} max={max} onChange={(value) => setStartupField(key, value)} />)}
-                <fieldset className="min-w-0 space-y-3 rounded-md border border-border p-3">
-                  <legend className="px-1 text-sm font-medium">{t("edit_startup_env")}</legend>
-                  <p id={`${startupId}-env-hint`} className="text-xs leading-relaxed text-muted-foreground">{t("edit_startup_env_hint")}</p>
-                  {currentStartup.draft.env.map((entry, index) => <div key={index} className="min-w-0 space-y-2 rounded-md border border-border p-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-medium">{t("edit_startup_env_item", { number: index + 1 })}</span>
-                      <Button type="button" variant="ghost" size="icon" aria-label={t("edit_startup_env_remove", { number: index + 1 })}
-                        onClick={() => setStartupField("env", currentStartup.draft.env.filter((_, at) => at !== index))}>
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
-                    </div>
-                    <div className="grid min-w-0 gap-2 sm:grid-cols-2">
-                      <div className="min-w-0 space-y-1">
-                        <Label htmlFor={`${startupId}-env-name-${index}`}>{t("edit_startup_env_name", { number: index + 1 })}</Label>
-                        <Input
-                          id={`${startupId}-env-name-${index}`}
-                          value={entry.name}
-                          autoComplete="off"
-                          spellCheck={false}
-                          className="font-mono text-base sm:text-sm"
-                          aria-describedby={`${startupId}-env-hint`}
-                          onChange={(event) =>
-                            setStartupField(
-                              "env",
-                              currentStartup.draft.env.map((item, at) =>
-                                at === index ? { ...item, name: event.target.value } : item,
-                              ),
-                            )
-                          }
-                        />
-                      </div>
-                      <div className="min-w-0 space-y-1">
-                        <Label htmlFor={`${startupId}-env-value-${index}`}>{t("edit_startup_env_value", { number: index + 1 })}</Label>
-                        <Textarea
-                          id={`${startupId}-env-value-${index}`}
-                          value={entry.value}
-                          rows={2}
-                          className="min-h-16 font-mono text-base sm:text-sm"
-                          spellCheck={false}
-                          aria-describedby={`${startupId}-env-hint`}
-                          onChange={(event) =>
-                            setStartupField(
-                              "env",
-                              currentStartup.draft.env.map((item, at) =>
-                                at === index ? { ...item, value: event.target.value } : item,
-                              ),
-                            )
-                          }
-                        />
-                      </div>
-                    </div>
-                  </div>)}
-                  <Button type="button" variant="outline" size="sm" disabled={currentStartup.draft.env.length >= 64}
-                    onClick={() => setStartupField("env", [...currentStartup.draft.env, { name: "", value: "" }])}><Plus className="h-4 w-4" />{t("edit_startup_env_add")}</Button>
-                  <p className="text-xs text-muted-foreground">{t("edit_startup_count", { count: currentStartup.draft.env.length, max: 64 })}</p>
-                </fieldset>
-              </fieldset>}
-              </div>
-            )}
-          </div>
-        </SettingsSection>
-
-        {(launchChanged && (currentPhase === "Starting" || currentPhase === "Running")) || (uploaded !== null && jarUpload) ? (
-          <div className="space-y-1">
-            {launchChanged && (currentPhase === "Starting" || currentPhase === "Running") && (
-              <p role="status" className="text-xs text-amber-700 dark:text-amber-300">
-                {t("edit_startup_restart_hint")}
-              </p>
-            )}
-            {uploaded !== null && jarUpload && (
-              <p role="status" className="text-xs text-muted-foreground">
-                {t("create_server_uploading", { sent: formatBytes(uploaded), total: formatBytes(jarUpload.size) })}
-              </p>
-            )}
-          </div>
-        ) : null}
-
-        {inDialog ? (
-          <>
-            <InlineError message={error} />
-            <ConfirmFooter
-              onCancel={() => onDone?.()}
-              onConfirm={submit}
-              disabled={!canSubmit}
-              loading={submitting}
-              cancelLabel={t("create_server_cancel")}
-              confirmLabel={t("edit_server_submit")}
-              confirmVariant="default"
-            />
-          </>
-        ) : (hasChanges || error) && (
-          <div
-            role="region"
-            aria-label={t("settings_save_bar")}
-            className={cn(
-              "sticky bottom-4 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border",
-              "bg-background/95 px-4 py-3 shadow-lg backdrop-blur supports-[backdrop-filter]:bg-background/80",
-            )}
-          >
-            <div className="min-w-0 text-sm">
-              {error ? <InlineError message={error} /> : <span className="text-muted-foreground">{t("settings_unsaved")}</span>}
-            </div>
-            <div className="flex gap-2">
-              <Button type="button" variant="outline" disabled={submitting} onClick={discard}>{t("settings_discard")}</Button>
-              <Button type="button" disabled={!canSubmit} onClick={() => void submit()}>
-                {submitting && <Loader2 className="h-4 w-4 animate-spin" />}{t("edit_server_submit")}
-              </Button>
-            </div>
-          </div>
-        )}
+        <ServerConfigFooter
+          inDialog={inDialog}
+          launchChanged={drafts.launchChanged}
+          currentPhase={currentPhase}
+          uploaded={uploaded}
+          jarUploadSize={state.jarUpload?.size ?? null}
+          error={error}
+          canSubmit={state.canSubmit}
+          submitting={submitting}
+          hasChanges={state.hasChanges}
+          onDone={onDone}
+          onDiscard={() => { resetForm(); drafts.discardDrafts(); }}
+          onSubmit={() => void submit()}
+        />
       </div>
     </InDialog.Provider>
   );
