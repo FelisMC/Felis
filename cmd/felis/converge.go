@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/config"
@@ -50,21 +52,24 @@ func cmdConverge(args []string, stdout, stderr io.Writer) int {
 	if buildNS == "" {
 		buildNS = platform.DefaultBuildNamespace
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	// A system server this pass creates mounts the Secrets setup replicates into the
 	// game namespace; only the replicas that changed or are unusable are reported.
 	var outcomes []systemServerOutcome
-	for _, o := range provisionSecretReplicas(context.Background(), cl, controlNS, cfg.K8s.Namespace, buildNS) {
+	for _, o := range provisionSecretReplicas(ctx, cl, controlNS, cfg.K8s.Namespace, buildNS) {
 		if o.created || o.updated || o.err != nil || !o.available {
 			outcomes = append(outcomes, o)
 		}
 	}
-	outcomes = append(outcomes, convergeSystemServers(context.Background(), cl, cfg.K8s.Namespace,
+	outcomes = append(outcomes, convergeSystemServers(ctx, cl, cfg.K8s.Namespace,
 		systemImagesFrom(cfg.Velocity),
 		platform.InternalAPIBaseURL(controlNS), cfg.Server.RootDomain,
 		defaultPanelHostname(cfg.Server.RootDomain, cfg.Auth.PanelHostname))...)
 
-	outcomes = append(outcomes, convergeUserServerIdle(context.Background(), cl, cfg.K8s.Namespace)...)
-	outcomes = append(outcomes, convergeUserServerRcon(context.Background(), cl, cfg.K8s.Namespace, *userRcon)...)
+	outcomes = append(outcomes, convergeUserServerIdle(ctx, cl, cfg.K8s.Namespace)...)
+	outcomes = append(outcomes, convergeUserServerRcon(ctx, cl, cfg.K8s.Namespace, *userRcon)...)
 
 	fmt.Fprintln(stdout, "felis converge: filling fields an installed server predates (operator-set values are never overwritten):")
 	exit := 0

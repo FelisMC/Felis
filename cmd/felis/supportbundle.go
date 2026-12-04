@@ -15,6 +15,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -75,7 +76,7 @@ func cmdSupportBundle(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	b := hostSupportBundle(*unitDir, *logLines, *since, *serverLogs)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := signalTimeout(5 * time.Minute)
 	defer cancel()
 	path, err := b.write(ctx, *outDir)
 	if err != nil {
@@ -781,10 +782,8 @@ func (s *scrubber) add(v string) bool {
 	if len(v) < minScrubLen {
 		return false
 	}
-	for _, have := range s.vals {
-		if have == v {
-			return true
-		}
+	if slices.Contains(s.vals, v) {
+		return true
 	}
 	s.vals = append(s.vals, v)
 	sort.SliceStable(s.vals, func(i, j int) bool { return len(s.vals[i]) > len(s.vals[j]) })

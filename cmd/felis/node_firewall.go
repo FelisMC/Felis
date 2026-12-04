@@ -1,14 +1,17 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"os/exec"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 // nodePeersFile records the peer list the host firewall last installed.
@@ -204,19 +207,23 @@ func installNodeFirewall(script string, v4, v6 []string, main bool, controlNS, m
 		svc := "[Unit]\nDescription=Refresh exact controller Pod access to the apiserver\nAfter=k3s.service\n[Service]\nType=oneshot\nExecStart=/etc/felis/control-firewall.sh\n"
 		timer := "[Unit]\nDescription=Track trusted controller Pods after rescheduling\n[Timer]\nOnBootSec=5s\nOnUnitActiveSec=5s\n[Install]\nWantedBy=timers.target\n"
 		if err := os.WriteFile("/etc/systemd/system/felis-control-firewall.service", []byte(svc), 0644); err != nil {
+			fmt.Fprintln(stderr, err)
 			return 1
 		}
 		if err := os.WriteFile("/etc/systemd/system/felis-control-firewall.timer", []byte(timer), 0644); err != nil {
+			fmt.Fprintln(stderr, err)
 			return 1
 		}
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	cmds := []*exec.Cmd{
-		exec.Command("systemctl", "daemon-reload"),
-		exec.Command("systemctl", "enable", "felis-node-firewall.service"),
-		exec.Command("bash", "/etc/felis/node-firewall.sh"),
+		exec.CommandContext(ctx, "systemctl", "daemon-reload"),
+		exec.CommandContext(ctx, "systemctl", "enable", "felis-node-firewall.service"),
+		exec.CommandContext(ctx, "bash", "/etc/felis/node-firewall.sh"),
 	}
 	if main {
-		cmds = append(cmds, exec.Command("systemctl", "enable", "--now", "felis-control-firewall.timer"))
+		cmds = append(cmds, exec.CommandContext(ctx, "systemctl", "enable", "--now", "felis-control-firewall.timer"))
 	}
 	for _, cmd := range cmds {
 		cmd.Stdout = stdout

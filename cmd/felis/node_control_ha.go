@@ -34,7 +34,7 @@ const (
 	longhornDiskLabel = "node.longhorn.io/create-default-disk"
 )
 
-func (e nodeExecutor) path(override, def string) string {
+func fallbackPath(override, def string) string {
 	if override != "" {
 		return override
 	}
@@ -80,7 +80,7 @@ func (e nodeExecutor) refreshFirewalls(ctx context.Context, nodes []corev1.Node,
 		default:
 			return fmt.Errorf("node %s has an unknown role", n.Name)
 		}
-		if err := e.ssh(ctx, n.Name, "if [ \"$(id -u)\" = 0 ]; then "+script+"; else sudo -n "+script+"; fi", nil, out); err != nil {
+		if err := runSSH(ctx, n.Name, "if [ \"$(id -u)\" = 0 ]; then "+script+"; else sudo -n "+script+"; fi", nil, out); err != nil {
 			return fmt.Errorf("update peer firewall on %s: %w", n.Name, err)
 		}
 	}
@@ -121,9 +121,13 @@ func (e nodeExecutor) enableHA(ctx context.Context, r nodecontrol.Request, contr
 	cmd.Env = append(os.Environ(), "FELIS_DISTRIBUTED=1", "FELIS_CONTROLLER_HA=1", "FELIS_NODE_EXTERNAL_IP="+controllerIP(controller), "FELIS_PEER_CIDRS="+strings.Join(peers, ","),
 		"FELIS_BOOTSTRAP_FROM_TUI=1", "FELIS_BOOTSTRAP_BINARY="+e.binary, "FELIS_NO_SETUP=1", "FELIS_NODE_CONTROL_TASK=1", "FELIS_INSTALL_MODE=full")
 	// The floating address the panel named, as the installer takes it (FELIS_HA_VIP*).
-	for param, env := range map[string]string{"vip": "FELIS_HA_VIP", "vipInterface": "FELIS_HA_VIP_INTERFACE", "vrid": "FELIS_HA_VRID"} {
-		if v := r.Params[param]; v != "" {
-			cmd.Env = append(cmd.Env, env+"="+v)
+	for _, kv := range [][2]string{
+		{"vip", "FELIS_HA_VIP"},
+		{"vipInterface", "FELIS_HA_VIP_INTERFACE"},
+		{"vrid", "FELIS_HA_VRID"},
+	} {
+		if v := r.Params[kv[0]]; v != "" {
+			cmd.Env = append(cmd.Env, kv[1]+"="+v)
 		}
 	}
 	if err := cmd.Run(); err != nil {
@@ -139,7 +143,7 @@ func (e nodeExecutor) joinController(ctx context.Context, r nodecontrol.Request,
 			return errors.New("node already exists")
 		}
 	}
-	if _, err := os.Stat(e.path(e.etcdDir, k3sEtcdDir)); err != nil {
+	if _, err := os.Stat(fallbackPath(e.etcdDir, k3sEtcdDir)); err != nil {
 		return errors.New("this cluster runs no embedded etcd: enable controller high availability first")
 	}
 	newIP, err := exactCIDR(r.ExternalIP)
@@ -161,7 +165,7 @@ func (e nodeExecutor) joinController(ctx context.Context, r nodecontrol.Request,
 		return err
 	}
 	defer os.RemoveAll(temp)
-	bundle, err := packEtcBundle(ctx, e.path(e.etcDir, felisEtcDir), temp, out)
+	bundle, err := packEtcBundle(ctx, fallbackPath(e.etcDir, felisEtcDir), temp, out)
 	if err != nil {
 		return err
 	}
@@ -169,7 +173,7 @@ func (e nodeExecutor) joinController(ctx context.Context, r nodecontrol.Request,
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		e.ssh(cleanup, r.SSHTarget, rootCommand, strings.NewReader("rm -rf -- "+shellQuote(remoteDir)), io.Discard)
+		_ = runSSH(cleanup, r.SSHTarget, rootCommand, strings.NewReader("rm -rf -- "+shellQuote(remoteDir)), io.Discard)
 	}()
 	if err := e.transferControllerArtifacts(ctx, r.SSHTarget, remoteDir, bundle, out); err != nil {
 		return err
@@ -182,7 +186,7 @@ func (e nodeExecutor) joinController(ctx context.Context, r nodecontrol.Request,
 		return err
 	}
 	script := controllerJoinScript(remoteDir, controller.Status.NodeInfo.KubeletVersion, r.Name, controllerIP(controller), r.ExternalIP, registry.Spec.ClusterIP, peers, controllers)
-	if err := e.ssh(ctx, r.SSHTarget, rootCommand, strings.NewReader(script), out); err != nil {
+	if err := runSSH(ctx, r.SSHTarget, rootCommand, strings.NewReader(script), out); err != nil {
 		return fmt.Errorf("controller installation failed: %w", err)
 	}
 	if err := stage("wait_ready"); err != nil {
@@ -226,13 +230,13 @@ func packEtcBundle(ctx context.Context, etc, temp string, out io.Writer) (string
 }
 
 func (e nodeExecutor) transferControllerArtifacts(ctx context.Context, target, remoteDir, bundle string, out io.Writer) error {
-	if err := e.ssh(ctx, target, rootCommand, strings.NewReader("set -eu; umask 077; mkdir "+shellQuote(remoteDir)), out); err != nil {
+	if err := runSSH(ctx, target, rootCommand, strings.NewReader("set -eu; umask 077; mkdir "+shellQuote(remoteDir)), out); err != nil {
 		return err
 	}
 	// Each file goes over stdin, so no secret is in a command line, a task record or a log.
 	for _, f := range []struct{ local, remote string }{
-		{e.path(e.serverToken, k3sServerTokenPath), "server-token"},
-		{e.path(e.agentToken, k3sAgentTokenPath), "agent-token"},
+		{fallbackPath(e.serverToken, k3sServerTokenPath), "server-token"},
+		{fallbackPath(e.agentToken, k3sAgentTokenPath), "agent-token"},
 		{bundle, "etc-felis.tar"},
 	} {
 		in, err := os.Open(f.local)
@@ -240,7 +244,7 @@ func (e nodeExecutor) transferControllerArtifacts(ctx context.Context, target, r
 			return err
 		}
 		script := "set -eu; umask 077; cat > " + shellQuote(remoteDir+"/"+f.remote)
-		err = e.ssh(ctx, target, "if [ \"$(id -u)\" = 0 ]; then "+script+"; else sudo -n sh -c "+shellQuote(script)+"; fi", in, out)
+		err = runSSH(ctx, target, "if [ \"$(id -u)\" = 0 ]; then "+script+"; else sudo -n sh -c "+shellQuote(script)+"; fi", in, out)
 		in.Close()
 		if err != nil {
 			return err

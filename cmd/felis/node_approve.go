@@ -125,8 +125,9 @@ func localInterfaceCIDRs() ([]string, error) {
 		for _, a := range addrs {
 			ip, _, err := net.ParseCIDR(a.String())
 			if err == nil && !ip.IsLoopback() {
-				cidr, _ := exactCIDR(ip.String())
-				cidrs = append(cidrs, cidr)
+				if cidr, err := exactCIDR(ip.String()); err == nil {
+					cidrs = append(cidrs, cidr)
+				}
 			}
 		}
 	}
@@ -359,7 +360,9 @@ func probeVelocitySources(ctx context.Context, cs kubernetes.Interface, ns strin
 		c.Close()
 	}
 	var observed []string
-	time.Sleep(500 * time.Millisecond)
+	if err := waitCtx(ctx, 500*time.Millisecond); err != nil {
+		return nil, err
+	}
 	for _, p := range echoPods {
 		stream, err := cs.CoreV1().Pods(ns).GetLogs(p.Name, &corev1.PodLogOptions{}).Stream(ctx)
 		if err != nil {
@@ -367,11 +370,11 @@ func probeVelocitySources(ctx context.Context, cs kubernetes.Interface, ns strin
 		}
 		matched, foundA, scanErr := extractObservedACIDRs(stream, aCIDRs)
 		stream.Close()
-		if !foundA {
-			return nil, fmt.Errorf("backend %s did not observe A as an exact source", p.Name)
-		}
 		if scanErr != nil {
 			return nil, scanErr
+		}
+		if !foundA {
+			return nil, fmt.Errorf("backend %s did not observe A as an exact source", p.Name)
 		}
 		observed = append(observed, matched...)
 	}
@@ -394,12 +397,13 @@ func extractObservedACIDRs(r io.Reader, aCIDRs []string) ([]string, bool, error)
 		if err != nil {
 			continue
 		}
-		cidr, _ := exactCIDR(host)
-		for _, a := range aCIDRs {
-			if cidr == a {
-				matched = append(matched, cidr)
-				foundA = true
-			}
+		cidr, err := exactCIDR(host)
+		if err != nil {
+			continue
+		}
+		if slices.Contains(aCIDRs, cidr) {
+			matched = append(matched, cidr)
+			foundA = true
 		}
 	}
 	return matched, foundA, scan.Err()

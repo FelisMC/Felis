@@ -162,7 +162,7 @@ func (m *ownerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case owAuthMsg:
 		if msg.err != nil {
-			return m, m.failCmd(msg.err)
+			return m, ownerFailCmd(msg.err)
 		}
 		m.admin = msg.start.admin
 		if msg.start.code != nil {
@@ -183,7 +183,7 @@ func (m *ownerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.form = m.sized(m.buildProvisionForm())
 				return m, m.form.Init()
 			}
-			return m, m.failCmd(msg.err)
+			return m, ownerFailCmd(msg.err)
 		}
 		m.step = owDone
 		m.setupTokenURL = msg.outcome.setupTokenURL
@@ -345,7 +345,7 @@ func (m *ownerModel) provisionCmd() tea.Cmd {
 	}
 }
 
-func (m *ownerModel) failCmd(err error) tea.Cmd {
+func ownerFailCmd(err error) tea.Cmd {
 	return func() tea.Msg { return ownerResultMsg{err: err} }
 }
 

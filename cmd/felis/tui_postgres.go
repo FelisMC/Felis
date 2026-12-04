@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/url"
 	"strings"
 	"time"
 
@@ -38,34 +39,36 @@ type dbCfg struct {
 	db   string
 }
 
-func parseDBURL(url string) (dbCfg, error) {
-	// Simple parser for postgres://user:pass@host:port/db?options
-	s := strings.TrimPrefix(url, "postgres://")
-	s = strings.TrimPrefix(s, "postgresql://")
-	parts := strings.SplitN(s, "@", 2)
-	if len(parts) != 2 {
-		return dbCfg{}, fmt.Errorf("malformed URL")
+func parseDBURL(rawURL string) (dbCfg, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return dbCfg{}, fmt.Errorf("malformed URL: %w", err)
 	}
-	auth := strings.SplitN(parts[0], ":", 2)
-	rest := strings.SplitN(parts[1], "/", 2)
-	if len(rest) < 2 {
+	if u.Scheme != "postgres" && u.Scheme != "postgresql" {
+		return dbCfg{}, fmt.Errorf("malformed URL: unexpected scheme %q", u.Scheme)
+	}
+	host := u.Hostname()
+	if host == "" {
+		return dbCfg{}, fmt.Errorf("malformed URL: no host")
+	}
+	port := u.Port()
+	if port == "" {
+		port = "5432"
+	}
+	dbname := strings.TrimPrefix(u.Path, "/")
+	if dbname == "" {
 		return dbCfg{}, fmt.Errorf("malformed URL: no database")
 	}
-	hostport := rest[0]
-	dbname := strings.SplitN(rest[1], "?", 2)[0]
-	if !strings.Contains(hostport, ":") {
-		hostport += ":5432"
+	var user, pass string
+	if u.User != nil {
+		user = u.User.Username()
+		pass, _ = u.User.Password()
 	}
 	return dbCfg{
-		addr: hostport,
-		user: auth[0],
-		pass: func() string {
-			if len(auth) > 1 {
-				return auth[1]
-			}
-			return ""
-		}(),
-		db: dbname,
+		addr: net.JoinHostPort(host, port),
+		user: user,
+		pass: pass,
+		db:   dbname,
 	}, nil
 }
 

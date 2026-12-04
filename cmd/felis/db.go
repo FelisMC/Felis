@@ -442,10 +442,8 @@ func exportMinecraftServers(ctx context.Context) ([]byte, error) {
 		if try == serverExportTries {
 			return nil, fmt.Errorf("%w (tried %d times)", err, try)
 		}
-		select {
-		case <-ctx.Done():
+		if waitErr := waitCtx(ctx, serverExportRetry); waitErr != nil {
 			return nil, fmt.Errorf("%w (tried %d times)", err, try)
-		case <-time.After(serverExportRetry):
 		}
 	}
 }

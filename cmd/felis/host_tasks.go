@@ -126,9 +126,9 @@ func (e nodeExecutor) hostTask(ctx context.Context, r nodecontrol.Request, stage
 		}
 		return e.felis(ctx, out, "domain", "set", "-yes", p["domain"])
 	case "storage-configure":
-		return e.configureStorage(ctx, r, stage, out)
+		return configureHostStorage(ctx, r, stage, out)
 	case "connection-configure":
-		return e.configureConnection(ctx, r, stage, out)
+		return configureHostConnection(ctx, r, stage, out)
 	case "converge":
 		args := []string{"converge", "-config", e.config}
 		if p["userRcon"] == "true" {
@@ -136,7 +136,7 @@ func (e nodeExecutor) hostTask(ctx context.Context, r nodecontrol.Request, stage
 		}
 		return e.felis(ctx, out, args...)
 	case "doctor":
-		return e.doctor(ctx, out)
+		return runHostDoctor(ctx, out)
 	case "support-bundle":
 		return e.supportBundle(ctx, p["serverLogs"] == "true", out)
 	case "host-settings":
@@ -145,8 +145,9 @@ func (e nodeExecutor) hostTask(ctx context.Context, r nodecontrol.Request, stage
 		return e.serverForwarding(ctx, p["server"], p["legacy"] == "true", out)
 	case "update":
 		return e.update(ctx, r, stage, out)
+	default:
+		return fmt.Errorf("unsupported host operation %q", r.Action)
 	}
-	return fmt.Errorf("unsupported host operation %q", r.Action)
 }
 
 // felis runs this binary with args, its output into the task log.
@@ -155,12 +156,12 @@ func (e nodeExecutor) felis(ctx context.Context, out io.Writer, args ...string) 
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.Env = append(os.Environ(), "KUBECONFIG="+e.kubeconfig)
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("felis %s failed (%v); the log above says why", args[0], err)
+		return fmt.Errorf("felis %s failed (%w); the log above says why", args[0], err)
 	}
 	return nil
 }
 
-func (e nodeExecutor) systemctl(ctx context.Context, out io.Writer, args ...string) error {
+func runSystemctl(ctx context.Context, out io.Writer, args ...string) error {
 	cmd := exec.CommandContext(ctx, "systemctl", args...)
 	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Run(); err != nil {
@@ -189,7 +190,7 @@ func (e nodeExecutor) triggerOffsiteSync(ctx context.Context, out io.Writer) err
 		return nil
 	}
 	if _, err := os.Stat(filepath.Join(systemdUnitDir, "felis-offsite.service")); err == nil {
-		return e.systemctl(ctx, out, "start", "--no-block", "felis-offsite.service")
+		return runSystemctl(ctx, out, "start", "--no-block", "felis-offsite.service")
 	}
 	return e.felis(ctx, out, "offsite", "sync", "-config", e.config)
 }
@@ -214,7 +215,7 @@ func (e nodeExecutor) reconfigure(ctx context.Context, out io.Writer, targets []
 		"FELIS_BOOTSTRAP_BINARY="+e.binary, "FELIS_NODE_CONTROL_TASK=1", "FELIS_NO_SETUP=1",
 		"KUBECONFIG="+e.kubeconfig), env...)
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("the installer could not apply the change (%v); the log above says why", err)
+		return fmt.Errorf("the installer could not apply the change (%w); the log above says why", err)
 	}
 	return nil
 }
@@ -376,7 +377,11 @@ func (e nodeExecutor) configureOffsite(ctx context.Context, r nodecontrol.Reques
 	}
 	keep := config.DefaultOffsiteDBKeep
 	if v := p["dbKeep"]; v != "" {
-		keep, _ = strconv.Atoi(v)
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return fmt.Errorf("invalid dbKeep %q: must be a non-negative integer", v)
+		}
+		keep = n
 	}
 	current, err := readEnvFile(defaultOffsiteEnvFile)
 	if err != nil {
@@ -459,16 +464,28 @@ func offsiteKey() (string, error) {
 	return vals[config.DefaultOffsiteKeyEnv], nil
 }
 
-func (e nodeExecutor) configureStorage(ctx context.Context, r nodecontrol.Request, stage func(string) error, out io.Writer) error {
+func configureHostStorage(ctx context.Context, r nodecontrol.Request, stage func(string) error, out io.Writer) error {
+	var method storageMethod
+	var in s3Inputs
+	switch r.Params["mode"] {
+	case "local":
+		method = storageLocal
+	case "s3":
+		method = storageS3
+		in = s3Inputs{
+			endpoint:  r.Params["endpoint"],
+			bucket:    r.Params["bucket"],
+			region:    r.Params["region"],
+			accessKey: r.Secrets["accessKey"],
+			secretKey: r.Secrets["secretKey"],
+		}
+	default:
+		return fmt.Errorf("unknown storage mode %q", r.Params["mode"])
+	}
 	if err := stage("configure"); err != nil {
 		return err
 	}
-	method := storageLocal
-	in := s3Inputs{}
-	if r.Params["mode"] == "s3" {
-		method = storageS3
-		in = s3Inputs{endpoint: r.Params["endpoint"], bucket: r.Params["bucket"], region: r.Params["region"],
-			accessKey: r.Secrets["accessKey"], secretKey: r.Secrets["secretKey"]}
+	if method == storageS3 {
 		fmt.Fprintf(out, "checking s3://%s at %s\n", in.bucket, in.endpoint)
 	}
 	if err := applyStorageConfig(ctx, method, in); err != nil {
@@ -479,8 +496,13 @@ func (e nodeExecutor) configureStorage(ctx context.Context, r nodecontrol.Reques
 }
 
 // Clear Cloudflare state for local/reverse-proxy modes; tunnel mode deploys cloudflared inside k3s and closes the public NodePort.
-func (e nodeExecutor) configureConnection(ctx context.Context, r nodecontrol.Request, stage func(string) error, out io.Writer) error {
+func configureHostConnection(ctx context.Context, r nodecontrol.Request, stage func(string) error, out io.Writer) error {
 	p := r.Params
+	switch p["mode"] {
+	case "cloudflare", "reverse-proxy", "local":
+	default:
+		return fmt.Errorf("unknown connection mode %q", p["mode"])
+	}
 	cfg, err := config.Load(hostSetupConfigPath)
 	if err != nil {
 		return err
@@ -496,37 +518,52 @@ func (e nodeExecutor) configureConnection(ctx context.Context, r nodecontrol.Req
 	if err := naming.ValidateConsoleHosts(defaultPanelHostname(root, panelHost), defaultAdminHostname(root, adminHost)); err != nil {
 		return err
 	}
-	if p["mode"] != "cloudflare" {
+	switch p["mode"] {
+	case "cloudflare":
+		if err := stage("deploy_tunnel"); err != nil {
+			return err
+		}
+		if err := applyCloudflareTunnel(ctx, r.Secrets["tunnelToken"], panelHost, adminHost, out); err != nil {
+			return err
+		}
+		return nodecontrol.SetResult(ctx, map[string]any{"routedHostnames": []string{defaultPanelHostname(root, panelHost), defaultAdminHostname(root, adminHost)}})
+	case "reverse-proxy":
 		if err := stage("configure"); err != nil {
 			return err
 		}
-		if p["mode"] == "reverse-proxy" {
-			return applyReverseProxy(ctx, panelHost, adminHost, out)
+		return applyReverseProxy(ctx, panelHost, adminHost, out)
+	case "local":
+		if err := stage("configure"); err != nil {
+			return err
 		}
 		return applyLocalAccess(ctx, panelHost, adminHost, out)
+	default:
+		return fmt.Errorf("unknown connection mode %q", p["mode"])
 	}
-	if err := stage("deploy_tunnel"); err != nil {
-		return err
-	}
-	if err := applyCloudflareTunnel(ctx, r.Secrets["tunnelToken"], panelHost, adminHost, out); err != nil {
-		return err
-	}
-	return nodecontrol.SetResult(ctx, map[string]any{"routedHostnames": []string{defaultPanelHostname(root, panelHost), defaultAdminHostname(root, adminHost)}})
 }
 
 // Restore the felis-api NodePort before removing any legacy host connector or edge fence.
 func takeDownCloudflareEdge(ctx context.Context, out io.Writer) error {
-	_ = kubectl(ctx, "-n", platform.DefaultControlNamespace, "delete", "deployment", platform.CloudflaredName, "--ignore-not-found")
-	_ = kubectl(ctx, "-n", platform.DefaultControlNamespace, "delete", "secret", platform.CloudflaredSecretName, "--ignore-not-found")
-	_ = kubectl(ctx, "-n", platform.DefaultControlNamespace, "delete", "networkpolicy", platform.CloudflaredName+"-egress", "--ignore-not-found")
+	for _, target := range [][2]string{
+		{"deployment", platform.CloudflaredName},
+		{"secret", platform.CloudflaredSecretName},
+		{"networkpolicy", platform.CloudflaredName + "-egress"},
+	} {
+		if err := kubectl(ctx, "-n", platform.DefaultControlNamespace, "delete", target[0], target[1], "--ignore-not-found"); err != nil {
+			return fmt.Errorf("delete %s %s: %w", target[0], target[1], err)
+		}
+	}
 	if err := restoreAPIServiceNodePort(ctx, int32(setupPanelNodePort())); err != nil {
 		return err
 	}
 	return cleanupLegacyCloudflaredHost(ctx, out)
 }
 
-func (e nodeExecutor) doctor(ctx context.Context, out io.Writer) error {
-	host, _ := os.Hostname()
+func runHostDoctor(ctx context.Context, out io.Writer) error {
+	host, err := os.Hostname()
+	if err != nil {
+		host = ""
+	}
 	env := doctorEnv{unitDir: systemdUnitDir, run: hostCommand, now: time.Now(), host: host, panel: panelSettings}
 	report := collectDoctor(ctx, env)
 	printDoctor(out, report)

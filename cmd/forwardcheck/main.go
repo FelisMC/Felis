@@ -16,6 +16,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -35,7 +36,11 @@ func main() {
 	if err == nil && *rconAddr != "" {
 		res.RCON, err = rconList(*rconAddr, *rconPassword)
 	}
-	out, _ := json.Marshal(res)
+	out, marshalErr := json.Marshal(res)
+	if marshalErr != nil {
+		fmt.Fprintln(os.Stderr, "forwardcheck: marshal result:", marshalErr)
+		os.Exit(1)
+	}
 	fmt.Println(string(out))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "forwardcheck:", err)
@@ -88,7 +93,9 @@ func check(addr, secret, name, id string, timeout time.Duration) (Result, error)
 		return res, err
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(deadline)
+	if err := conn.SetDeadline(deadline); err != nil {
+		return res, err
+	}
 	c := &mcConn{rw: conn, threshold: -1}
 
 	if err := c.send(0x00, encodeLoginHandshake(proto, addr)); err != nil {
@@ -239,7 +246,9 @@ func statusProtocol(addr string, deadline time.Time) (int, string, error) {
 		return 0, "", err
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(deadline)
+	if err := conn.SetDeadline(deadline); err != nil {
+		return 0, "", err
+	}
 	c := &mcConn{rw: conn, threshold: -1}
 	host, port, _ := net.SplitHostPort(addr)
 	var hs bytes.Buffer
@@ -289,8 +298,12 @@ func (c *mcConn) send(id int, payload []byte) error {
 		if len(body) >= c.threshold {
 			var z bytes.Buffer
 			zw := zlib.NewWriter(&z)
-			_, _ = zw.Write(body)
-			_ = zw.Close()
+			if _, err := zw.Write(body); err != nil {
+				return err
+			}
+			if err := zw.Close(); err != nil {
+				return err
+			}
 			writeVarInt(&inner, len(body))
 			inner.Write(z.Bytes())
 		} else {
@@ -329,9 +342,13 @@ func (c *mcConn) recv() (int, []byte, error) {
 			if err != nil {
 				return 0, nil, err
 			}
-			plain, err := io.ReadAll(io.LimitReader(zr, 1<<23))
-			if err != nil {
-				return 0, nil, err
+			plain, readErr := io.ReadAll(io.LimitReader(zr, 1<<23))
+			closeErr := zr.Close()
+			if readErr != nil {
+				return 0, nil, readErr
+			}
+			if closeErr != nil {
+				return 0, nil, closeErr
 			}
 			r = bytes.NewReader(plain)
 		}
@@ -340,7 +357,10 @@ func (c *mcConn) recv() (int, []byte, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	rest, _ := io.ReadAll(r)
+	rest, err := io.ReadAll(r)
+	if err != nil {
+		return 0, nil, err
+	}
 	return id, rest, nil
 }
 
@@ -413,12 +433,9 @@ func formatUUID(u [16]byte) string {
 }
 
 func atoiPort(p string) int {
-	n := 0
-	for _, r := range p {
-		if r < '0' || r > '9' {
-			return 25565
-		}
-		n = n*10 + int(r-'0')
+	n, err := strconv.Atoi(p)
+	if err != nil || n < 0 || n > 65535 {
+		return 25565
 	}
 	return n
 }

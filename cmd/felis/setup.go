@@ -10,7 +10,9 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"felis.lolicon.best/internal/api"
@@ -57,7 +59,8 @@ func cmdSetup(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	ctx := context.Background()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	effectiveCfgPath := *cfgPath
 	if !inClusterPod {
 		if !configFlagSet && !hostBootstrapReady(hostBootstrapDonePath, hostSetupConfigPath, hostBootstrapBinPath, hostBootstrapKubeconfigPath) {
@@ -196,8 +199,7 @@ func reportSetupResult(stdout io.Writer, res breakGlassResult, bootstrapped, adm
 		// A re-run lands on the status screen, which changes nothing by design —
 		// reporting that as "cancelled" reads as a failure the operator did not cause.
 		msg := "felis setup: cancelled — no changes made."
-		switch {
-		case res.alreadySetUp:
+		if res.alreadySetUp {
 			msg = "felis setup: already set up — nothing to change."
 		}
 		fmt.Fprintln(stdout, msg)

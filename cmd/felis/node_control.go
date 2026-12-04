@@ -95,7 +95,7 @@ func cmdNodeControl(args []string, stdout, stderr io.Writer) int {
 		out:               stdout,
 	})
 	execute := nodeExecutor{cs: cs, binary: exe, kubeconfig: *kubeconfig, config: *config, namespace: *ns, controlNamespace: *controlNS, stateDir: *dir, scheduler: sched}
-	listener, err := listenNodeControlSocket(*socket)
+	listener, err := listenNodeControlSocket(ctx, *socket)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -122,7 +122,7 @@ func cmdNodeControl(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func listenNodeControlSocket(socketPath string) (net.Listener, error) {
+func listenNodeControlSocket(ctx context.Context, socketPath string) (net.Listener, error) {
 	socketDir := filepath.Dir(socketPath)
 	if err := os.MkdirAll(socketDir, 0750); err != nil {
 		return nil, err
@@ -159,7 +159,7 @@ func listenNodeControlSocket(socketPath string) (net.Listener, error) {
 	}
 	// /run is recreated at boot; label both the directory and the new socket inode.
 	if os.Getenv("FELIS_NODE_CONTROL_SELINUX") == "1" {
-		if err := exec.Command("chcon", "-R", "-t", "felis_node_control_socket_t", socketDir).Run(); err != nil {
+		if err := exec.CommandContext(ctx, "chcon", "-R", "-t", "felis_node_control_socket_t", socketDir).Run(); err != nil {
 			listener.Close()
 			return nil, fmt.Errorf("node-control socket labeling failed: %w", err)
 		}
@@ -273,13 +273,12 @@ func (e nodeExecutor) run(ctx context.Context, r nodecontrol.Request, stage func
 	if err := e.runWorkerPreflight(ctx, r, stage, out); err != nil {
 		return err
 	}
-	if r.Action == "upgrade" {
+	switch r.Action {
+	case "upgrade":
 		return e.upgrade(ctx, r, nodes.Items, controller, peers, stage, out)
-	}
-	if r.Action == "join-controller" {
+	case "join-controller":
 		return e.joinController(ctx, r, nodes.Items, controller, peers, stage, out)
-	}
-	if r.Action == "join" {
+	case "join":
 		for _, n := range nodes.Items {
 			if n.Name == r.Name {
 				return errors.New("node already exists; use approval instead of reinstalling it")
@@ -288,8 +287,12 @@ func (e nodeExecutor) run(ctx context.Context, r nodecontrol.Request, stage func
 		if err = e.join(ctx, r, controller, peers, stage, out); err != nil {
 			return err
 		}
+		return e.runNodeApproval(ctx, r, image, stage, out, &admitting)
+	case "approve":
+		return e.runNodeApproval(ctx, r, image, stage, out, &admitting)
+	default:
+		return fmt.Errorf("unsupported node operation %q", r.Action)
 	}
-	return e.runNodeApproval(ctx, r, image, stage, out, &admitting)
 }
 
 func (e nodeExecutor) prepareApproveCordon(ctx context.Context, name string, out io.Writer) (bool, error) {
@@ -362,10 +365,8 @@ func (e nodeExecutor) runEnableDistributed(ctx context.Context, r nodecontrol.Re
 		if len(pods.Items) == 0 {
 			break
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(time.Second):
+		if err := waitCtx(ctx, time.Second); err != nil {
+			return err
 		}
 	}
 	if err = e.requireStopped(ctx, r); err != nil {
@@ -383,7 +384,7 @@ func (e nodeExecutor) runWorkerPreflight(ctx context.Context, r nodecontrol.Requ
 		return errors.New("unsupported host architecture")
 	}
 	check := workerPreflightScript(r.Action, arch, r.ExternalIP)
-	if err := e.ssh(ctx, r.SSHTarget, "if [ \"$(id -u)\" = 0 ]; then bash -s; else sudo -n bash -s; fi", strings.NewReader(check), out); err != nil {
+	if err := runSSH(ctx, r.SSHTarget, "if [ \"$(id -u)\" = 0 ]; then bash -s; else sudo -n bash -s; fi", strings.NewReader(check), out); err != nil {
 		return fmt.Errorf("worker preflight or SSH connection failed: %w", err)
 	}
 	return nil
@@ -527,7 +528,7 @@ func controllerIP(n *corev1.Node) string {
 	}
 	return ""
 }
-func (e nodeExecutor) ssh(ctx context.Context, target, command string, in io.Reader, out io.Writer) error {
+func runSSH(ctx context.Context, target, command string, in io.Reader, out io.Writer) error {
 	cmd := exec.CommandContext(ctx, "ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=10", "--", target, command)
 	cmd.Stdin = in
 	cmd.Stdout = out
@@ -575,11 +576,11 @@ func (e nodeExecutor) join(ctx context.Context, r nodecontrol.Request, controlle
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		e.ssh(cleanup, r.SSHTarget, rootCommand, strings.NewReader("rm -rf -- "+shellQuote(remoteDir)), io.Discard)
+		_ = runSSH(cleanup, r.SSHTarget, rootCommand, strings.NewReader("rm -rf -- "+shellQuote(remoteDir)), io.Discard)
 	}()
 	// stdin carries the token; it is never in command arguments, task records or logs.
 	transferScript := "set -eu; umask 077; mkdir " + shellQuote(remoteDir) + "; cat > " + shellQuote(remoteDir+"/bootstrap")
-	if err = e.ssh(ctx, r.SSHTarget, "if [ \"$(id -u)\" = 0 ]; then "+transferScript+"; else sudo -n sh -c "+shellQuote(transferScript)+"; fi", strings.NewReader(token), out); err != nil {
+	if err = runSSH(ctx, r.SSHTarget, "if [ \"$(id -u)\" = 0 ]; then "+transferScript+"; else sudo -n sh -c "+shellQuote(transferScript)+"; fi", strings.NewReader(token), out); err != nil {
 		return err
 	}
 	if err = e.pushBinary(ctx, r.SSHTarget, remoteDir, out); err != nil {
@@ -589,7 +590,7 @@ func (e nodeExecutor) join(ctx context.Context, r nodecontrol.Request, controlle
 		return err
 	}
 	joinCmd := workerJoinScript(remoteDir, controller.Status.NodeInfo.KubeletVersion, r.Name, controllerIP(controller), r.ExternalIP, registry.Spec.ClusterIP, peers)
-	if err = e.ssh(ctx, r.SSHTarget, rootCommand, strings.NewReader(joinCmd), out); err != nil {
+	if err = runSSH(ctx, r.SSHTarget, rootCommand, strings.NewReader(joinCmd), out); err != nil {
 		return fmt.Errorf("worker installation failed: %w", err)
 	}
 	if err = stage("wait_ready"); err != nil {
@@ -637,12 +638,15 @@ func (e nodeExecutor) pushBinary(ctx context.Context, target, remoteDir string, 
 	}
 	defer binary.Close()
 	script := "set -eu; cat > " + shellQuote(remoteDir+"/felis") + "; chmod 0700 " + shellQuote(remoteDir+"/felis")
-	return e.ssh(ctx, target, "if [ \"$(id -u)\" = 0 ]; then "+script+"; else sudo -n sh -c "+shellQuote(script)+"; fi", binary, out)
+	return runSSH(ctx, target, "if [ \"$(id -u)\" = 0 ]; then "+script+"; else sudo -n sh -c "+shellQuote(script)+"; fi", binary, out)
 }
 
 func (e nodeExecutor) recordFelisVersion(ctx context.Context, name string) error {
-	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": map[string]string{placement.AnnotationFelisVersion: version}}})
-	_, err := e.cs.CoreV1().Nodes().Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
+	patch, err := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": map[string]string{placement.AnnotationFelisVersion: version}}})
+	if err != nil {
+		return err
+	}
+	_, err = e.cs.CoreV1().Nodes().Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
 	return err
 }
 
@@ -667,9 +671,9 @@ func (e nodeExecutor) upgrade(ctx context.Context, r nodecontrol.Request, nodes 
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		e.ssh(cleanup, r.SSHTarget, rootCommand, strings.NewReader("rm -rf -- "+shellQuote(remoteDir)), io.Discard)
+		_ = runSSH(cleanup, r.SSHTarget, rootCommand, strings.NewReader("rm -rf -- "+shellQuote(remoteDir)), io.Discard)
 	}()
-	if err := e.ssh(ctx, r.SSHTarget, rootCommand, strings.NewReader("set -eu; umask 077; rm -rf -- "+shellQuote(remoteDir)+"; mkdir "+shellQuote(remoteDir)), out); err != nil {
+	if err := runSSH(ctx, r.SSHTarget, rootCommand, strings.NewReader("set -eu; umask 077; rm -rf -- "+shellQuote(remoteDir)+"; mkdir "+shellQuote(remoteDir)), out); err != nil {
 		return err
 	}
 	if err := e.pushBinary(ctx, r.SSHTarget, remoteDir, out); err != nil {
@@ -679,7 +683,7 @@ func (e nodeExecutor) upgrade(ctx context.Context, r nodecontrol.Request, nodes 
 		return err
 	}
 	script := "set -eu\nexport FELIS_K3S_VERSION=" + shellQuote(controller.Status.NodeInfo.KubeletVersion) + "\n" + shellQuote(remoteDir+"/felis") + " node upgrade --name " + shellQuote(r.Name) + " --server " + shellQuote("https://"+net.JoinHostPort(controllerIP(controller), "6443")) + " --peers " + shellQuote(strings.Join(peers, ",")) + "\n"
-	if err := e.ssh(ctx, r.SSHTarget, rootCommand, strings.NewReader(script), out); err != nil {
+	if err := runSSH(ctx, r.SSHTarget, rootCommand, strings.NewReader(script), out); err != nil {
 		return fmt.Errorf("worker update failed: %w", err)
 	}
 	if err := stage("wait_ready"); err != nil {

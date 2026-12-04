@@ -2,7 +2,12 @@ package main
 
 import (
 	"io"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+
+	"felis.lolicon.best/internal/hibernate"
 )
 
 func TestHibernateTakesTheActionBeforeItsFlags(t *testing.T) {
@@ -14,5 +19,16 @@ func TestHibernateTakesTheActionBeforeItsFlags(t *testing.T) {
 		if _, ok := parseHibernate(args, io.Discard); ok {
 			t.Fatalf("%q parsed", args)
 		}
+	}
+}
+
+func TestRunHibernateRejectsUnknownAction(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "c0ffee"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, err := runHibernate(hibernate.Host{CgroupRoot: root}, hibernateAction("bogus"), "c0ffee", 0)
+	if err == nil || !strings.Contains(err.Error(), "unknown hibernate action") {
+		t.Fatalf("runHibernate bogus = %v, want unknown hibernate action error", err)
 	}
 }

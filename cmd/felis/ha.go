@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
@@ -221,7 +223,10 @@ func (m *haMigration) saveState(st *haState) error {
 	if err := os.MkdirAll(m.stateDir, 0o700); err != nil {
 		return err
 	}
-	raw, _ := json.MarshalIndent(st, "", "  ")
+	raw, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return err
+	}
 	tmp := filepath.Join(m.stateDir, "state.json.tmp")
 	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
 		return err
@@ -400,10 +405,8 @@ func (m *haMigration) waitGone(ctx context.Context, ns string, labels map[string
 		if time.Now().After(deadline) {
 			return fmt.Errorf("%d pod(s) still running after %s", left, m.timeout)
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(m.poll):
+		if err := waitCtx(ctx, m.poll); err != nil {
+			return err
 		}
 	}
 }
@@ -431,7 +434,9 @@ func (m *haMigration) copyVolume(ctx context.Context, v haVolume) error {
 		return err
 	}
 	job := haCopyJob(v, m.node, m.image)
-	_ = m.cl.Delete(ctx, &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: job.Name, Namespace: job.Namespace}}, client.PropagationPolicy(metav1.DeletePropagationForeground))
+	if err := m.cl.Delete(ctx, &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: job.Name, Namespace: job.Namespace}}, client.PropagationPolicy(metav1.DeletePropagationForeground)); err != nil && !apierrors.IsNotFound(err) {
+		return err
+	}
 	if err := m.waitJobGone(ctx, job); err != nil {
 		return err
 	}
@@ -458,10 +463,8 @@ func (m *haMigration) copyVolume(ctx context.Context, v haVolume) error {
 		if time.Now().After(deadline) {
 			return fmt.Errorf("the copy of %s did not finish within %s", v.To, m.timeout)
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(m.poll):
+		if err := waitCtx(ctx, m.poll); err != nil {
+			return err
 		}
 	}
 }
@@ -479,10 +482,8 @@ func (m *haMigration) waitJobGone(ctx context.Context, job *batchv1.Job) error {
 		if time.Now().After(deadline) {
 			return fmt.Errorf("the previous copy Job %s is still there", job.Name)
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(m.poll):
+		if err := waitCtx(ctx, m.poll); err != nil {
+			return err
 		}
 	}
 }
@@ -641,7 +642,9 @@ func cmdHAMigrateStorage(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	m.cl = cl
-	if err := m.run(context.Background()); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := m.run(ctx); err != nil {
 		fmt.Fprintf(stderr, "felis ha migrate-storage: %v\n", err)
 		return 1
 	}

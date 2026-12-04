@@ -212,3 +212,25 @@ func (n *captureNotifier) SendNotice(_ context.Context, email, subject, body str
 	n.email, n.subject, n.body = email, subject, body
 	return nil
 }
+
+func TestParseByteSize(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want int64
+	}{
+		{"", 0},
+		{"200Gi", 200 << 30},
+		{"10M", 10_000_000},
+		{"4096", 4096},
+	} {
+		got, err := parseByteSize(tc.in)
+		if err != nil || got != tc.want {
+			t.Errorf("parseByteSize(%q) = (%d, %v), want (%d, nil)", tc.in, got, err, tc.want)
+		}
+	}
+	for _, bad := range []string{"-1", "-1Gi", "NaNGi", "InfGi", "+InfG", "-InfKi", "abc"} {
+		if got, err := parseByteSize(bad); err == nil {
+			t.Errorf("parseByteSize(%q) = %d, nil; want error", bad, got)
+		}
+	}
+}

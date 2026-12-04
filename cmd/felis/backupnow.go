@@ -235,7 +235,7 @@ func newBackupNowRunner(cl client.Client, cfg *config.Config, osUser string, std
 		},
 		jobs:  jobs.LatestJobs,
 		now:   time.Now,
-		sleep: func(ctx context.Context, d time.Duration) { sleepCtx(ctx, d) },
+		sleep: sleepCtx,
 	}
 	cleanup := func() {
 		if drv != nil {
@@ -247,11 +247,21 @@ func newBackupNowRunner(cl client.Client, cfg *config.Config, osUser string, std
 
 // sleepCtx waits d or until ctx ends.
 func sleepCtx(ctx context.Context, d time.Duration) {
+	_ = waitCtx(ctx, d)
+}
+
+// waitCtx waits d and returns nil, or returns ctx.Err() if canceled first.
+func waitCtx(ctx context.Context, d time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	t := time.NewTimer(d)
 	defer t.Stop()
 	select {
 	case <-ctx.Done():
+		return ctx.Err()
 	case <-t.C:
+		return nil
 	}
 }
 

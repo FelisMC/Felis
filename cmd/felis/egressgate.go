@@ -1,11 +1,14 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"io"
 	"net"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 )
 
@@ -38,21 +41,35 @@ func cmdEgressGate(args []string, stdout, stderr io.Writer) int {
 		*probe = net.JoinHostPort(host, port)
 	}
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	start := time.Now()
 	for {
 		if *positive != "" {
-			allowed, err := net.DialTimeout("tcp", *positive, egressDialTimeout)
+			allowed, err := dialWithTimeout(ctx, *positive, egressDialTimeout)
 			if err != nil {
+				if ctx.Err() != nil {
+					fmt.Fprintf(stderr, "felis egress-gate: canceled: %v\n", ctx.Err())
+					return 1
+				}
 				if time.Since(start) >= *wait {
 					fmt.Fprintln(stderr, "felis egress-gate: positive probe unavailable; refusing to start", err)
 					return 1
 				}
-				time.Sleep(egressPollInterval)
+				if waitErr := waitCtx(ctx, egressPollInterval); waitErr != nil {
+					fmt.Fprintf(stderr, "felis egress-gate: canceled: %v\n", waitErr)
+					return 1
+				}
 				continue
 			}
-			allowed.Close()
+			_ = allowed.Close()
 		}
-		conn, err := net.DialTimeout("tcp", *probe, egressDialTimeout)
+		conn, err := dialWithTimeout(ctx, *probe, egressDialTimeout)
+		if ctx.Err() != nil {
+			fmt.Fprintf(stderr, "felis egress-gate: canceled: %v\n", ctx.Err())
+			return 1
+		}
 		if err != nil {
 			fmt.Fprintf(stdout, "felis egress-gate: %s is unreachable after %s (%v); the egress lock is in effect\n",
 				*probe, time.Since(start).Round(time.Millisecond), err)
@@ -71,6 +88,16 @@ func cmdEgressGate(args []string, stdout, stderr io.Writer) int {
 				*probe, *wait)
 			return 1
 		}
-		time.Sleep(egressPollInterval)
+		if waitErr := waitCtx(ctx, egressPollInterval); waitErr != nil {
+			fmt.Fprintf(stderr, "felis egress-gate: canceled: %v\n", waitErr)
+			return 1
+		}
 	}
+}
+
+func dialWithTimeout(ctx context.Context, addr string, timeout time.Duration) (net.Conn, error) {
+	dctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	var d net.Dialer
+	return d.DialContext(dctx, "tcp", addr)
 }

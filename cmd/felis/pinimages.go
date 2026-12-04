@@ -49,7 +49,7 @@ func cmdPinImages(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "felis pin-images: %v\n", err)
 		return 1
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := signalTimeout(5 * time.Minute)
 	defer cancel()
 	if *system != "" {
 		return reportSystemPin(ctx, cl, *namespace, *system, imagepin.Resolver{Registry: *registry, Endpoint: *endpoint}, stdout, stderr)

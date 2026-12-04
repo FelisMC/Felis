@@ -106,7 +106,7 @@ func (m *preflightModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.panelOK = true
 		}
 		m.state = pfDone
-		return m, m.finish()
+		return m, preflightDoneCmd()
 
 	case spinner.TickMsg:
 		var cmd tea.Cmd
@@ -223,7 +223,7 @@ func (m *preflightModel) checkPanel() tea.Cmd {
 	}
 }
 
-func (m *preflightModel) finish() tea.Cmd {
+func preflightDoneCmd() tea.Cmd {
 	return func() tea.Msg { return preflightDoneMsg{} }
 }
 

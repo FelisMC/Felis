@@ -43,12 +43,13 @@ func cmdWatchdog(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	now := time.Now()
+	hbClient := &http.Client{Timeout: heartbeatTimeout}
 	if w.unitFailed {
 		return watchdogUnitFailed(unitFailedRun{
 			cfgPath: w.cfgPath, statePath: w.statePath, fallbackPath: w.fallbackState, quietPath: w.quietPath,
 			offsiteStatus: w.offsiteStatus, heartbeatFile: w.heartbeatFile,
 			result: os.Getenv("MONITOR_SERVICE_RESULT"), exitStatus: os.Getenv("MONITOR_EXIT_STATUS"),
-			send: watchdogSender, client: http.DefaultClient, now: now,
+			send: watchdogSender, client: hbClient, now: now,
 		}, stdout, stderr)
 	}
 	cfg, err := config.Load(w.cfgPath)
@@ -62,7 +63,7 @@ func cmdWatchdog(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "felis watchdog: %v\n", err)
 		return 1
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := signalTimeout(90 * time.Second)
 	defer cancel()
 
 	var report watchdog.Report
@@ -120,7 +121,7 @@ func cmdWatchdog(args []string, stdout, stderr io.Writer) int {
 	}
 	beat.report = failureReport(unheard, mailFailed, saveErr, state.Open(), report)
 	beat.fail = beat.report != ""
-	beat.send(http.DefaultClient, stdout, stderr)
+	beat.send(hbClient, stdout, stderr)
 	if mailFailed || saveErr != nil {
 		return 1
 	}
@@ -377,7 +378,7 @@ func watchdogUnitFailed(r unitFailedRun, stdout, stderr io.Writer) int {
 	if cfgErr == nil && !state.RelayFromPanel {
 		m = configMailer(cfg.SMTP, state.SMTPPassword, r.send)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := signalTimeout(time.Minute)
 	defer cancel()
 	unheard, mailFailed := m.deliver(ctx, state, plan, subject, body, mailHold(r.quietPath, offsiteOn, r.offsiteStatus, r.now), r.now, stdout, stderr)
 	code := 0

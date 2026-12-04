@@ -227,7 +227,8 @@ func cmdNanoSetup(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "felis nano setup: no operator console host; set [server] root_domain or [auth] admin_hostname")
 		return 1
 	}
-	ctx := context.Background()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	drv, err := openStore(ctx, cfg.Database.URL, false)
 	if err != nil {
 		fmt.Fprintln(stderr, "felis nano setup:", err)

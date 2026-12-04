@@ -4,6 +4,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 func main() {
@@ -17,10 +18,8 @@ const hostBinDir = "/usr/local/bin"
 // Append the host binary directory to handle sudo secure_path while preserving PATH precedence.
 func ensureHostBinDirOnPath() {
 	path := os.Getenv("PATH")
-	for _, dir := range filepath.SplitList(path) {
-		if dir == hostBinDir {
-			return
-		}
+	if slices.Contains(filepath.SplitList(path), hostBinDir) {
+		return
 	}
 	if path == "" {
 		os.Setenv("PATH", hostBinDir)

@@ -184,9 +184,6 @@ func (c *inClusterNodeControl) saveClusterConfig(ctx context.Context, sec *corev
 func (c *inClusterNodeControl) restartDeployment(ctx context.Context, name string) error {
 	var dep appsv1.Deployment
 	if err := c.cl.Get(ctx, client.ObjectKey{Namespace: c.controlNS, Name: name}, &dep); err != nil {
-		if apierrors.IsNotFound(err) {
-			return nil
-		}
 		return err
 	}
 	if dep.Spec.Template.Annotations == nil {
@@ -213,6 +210,17 @@ func (c *inClusterNodeControl) configureConnection(ctx context.Context, req node
 	mode := strings.TrimSpace(req.Params["mode"])
 	panelHost := strings.TrimSpace(req.Params["panelHost"])
 	adminHost := strings.TrimSpace(req.Params["adminHost"])
+	var tok string
+	switch mode {
+	case "cloudflare":
+		tok = strings.TrimSpace(req.Secrets["tunnelToken"])
+		if err := nodecontrol.ValidateCloudflareTunnelToken(tok); err != nil {
+			return err
+		}
+	case "reverse-proxy", "local":
+	default:
+		return fmt.Errorf("unknown connection mode %q", mode)
+	}
 
 	cfg, sec, err := c.loadClusterConfig(ctx)
 	if err != nil {
@@ -227,10 +235,6 @@ func (c *inClusterNodeControl) configureConnection(ctx context.Context, req node
 
 	switch mode {
 	case "cloudflare":
-		tok := strings.TrimSpace(req.Secrets["tunnelToken"])
-		if err := nodecontrol.ValidateCloudflareTunnelToken(tok); err != nil {
-			return err
-		}
 		stage("deploy_tunnel")
 		cfSec := &corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{Name: platform.CloudflaredSecretName, Namespace: c.controlNS},
@@ -267,7 +271,7 @@ func (c *inClusterNodeControl) configureConnection(ctx context.Context, req node
 			return err
 		}
 		fmt.Fprintln(out, "Reverse-proxy mode applied in cluster")
-	default:
+	case "local":
 		stage("update_config")
 		if err := c.removeCloudflared(ctx); err != nil {
 			return fmt.Errorf("remove cloudflared deployment: %w", err)
@@ -278,6 +282,8 @@ func (c *inClusterNodeControl) configureConnection(ctx context.Context, req node
 			return err
 		}
 		fmt.Fprintln(out, "Local NodePort mode applied in cluster")
+	default:
+		return fmt.Errorf("unknown connection mode %q", mode)
 	}
 
 	stage("restart_api")
@@ -322,17 +328,29 @@ func (c *inClusterNodeControl) setAPIServiceType(ctx context.Context, svcType co
 
 func (c *inClusterNodeControl) configureStorage(ctx context.Context, req nodecontrol.Request, stage func(string), out io.Writer) error {
 	mode := strings.TrimSpace(req.Params["mode"])
+	var ak, sk, bucket string
+	switch mode {
+	case "s3":
+		ak = strings.TrimSpace(req.Secrets["accessKey"])
+		sk = strings.TrimSpace(req.Secrets["secretKey"])
+		if ak == "" || sk == "" {
+			return errors.New("S3 accessKey and secretKey are required")
+		}
+		bucket = strings.TrimSpace(req.Params["bucket"])
+		if bucket == "" {
+			return errors.New("S3 bucket is required")
+		}
+	case "local":
+	default:
+		return fmt.Errorf("unknown storage mode %q", mode)
+	}
 	cfg, sec, err := c.loadClusterConfig(ctx)
 	if err != nil {
 		return err
 	}
 	stage("update_storage")
-	if mode == "s3" {
-		ak := strings.TrimSpace(req.Secrets["accessKey"])
-		sk := strings.TrimSpace(req.Secrets["secretKey"])
-		if ak == "" || sk == "" {
-			return errors.New("S3 accessKey and secretKey are required")
-		}
+	switch mode {
+	case "s3":
 		s3Sec := &corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{Name: platform.UploadsS3SecretName, Namespace: c.controlNS},
 			Type:       corev1.SecretTypeOpaque,
@@ -344,10 +362,6 @@ func (c *inClusterNodeControl) configureStorage(ctx context.Context, req nodecon
 		if err := c.upsertObject(ctx, s3Sec); err != nil {
 			return fmt.Errorf("apply uploads S3 secret: %w", err)
 		}
-		bucket := strings.TrimSpace(req.Params["bucket"])
-		if bucket == "" {
-			return errors.New("S3 bucket is required")
-		}
 		cfg.Registry.UserUploadsContext = "s3://" + bucket
 		cfg.Registry.S3 = config.RegistryS3Config{
 			Endpoint:     strings.TrimSpace(req.Params["endpoint"]),
@@ -356,7 +370,7 @@ func (c *inClusterNodeControl) configureStorage(ctx context.Context, req nodecon
 			SecretKeyRef: platform.UploadsS3SecretKeyEnv,
 		}
 		fmt.Fprintf(out, "Uploads storage switched to s3://%s\n", bucket)
-	} else {
+	case "local":
 		cfg.Registry.UserUploadsContext = platform.UploadsLocalPath
 		cfg.Registry.S3 = config.RegistryS3Config{}
 		fmt.Fprintln(out, "Uploads storage switched to local volume")
@@ -369,9 +383,9 @@ func (c *inClusterNodeControl) configureStorage(ctx context.Context, req nodecon
 }
 
 func (c *inClusterNodeControl) setDomain(ctx context.Context, req nodecontrol.Request, stage func(string), out io.Writer) error {
-	domain := strings.TrimSpace(strings.ToLower(req.Params["domain"]))
-	if domain == "" {
-		return errors.New("domain is required")
+	domain, err := normalizeRootDomain(req.Params["domain"])
+	if err != nil {
+		return err
 	}
 	cfg, sec, err := c.loadClusterConfig(ctx)
 	if err != nil {
@@ -460,38 +474,17 @@ func (c *inClusterNodeControl) Host(ctx context.Context) (json.RawMessage, error
 	if cfg == nil {
 		cfg = &config.Config{}
 	}
-	connMode := "local"
-	if cfg.Auth.AccessJWTAud != "" {
-		connMode = "cloudflare"
-	} else if cfg.Auth.ClientIPHeader != "" {
-		connMode = "reverse-proxy"
-	}
-	storageMode := "local"
-	s3Bucket := ""
-	if strings.HasPrefix(cfg.Registry.UserUploadsContext, "s3://") {
-		storageMode = "s3"
-		s3Bucket = strings.TrimPrefix(cfg.Registry.UserUploadsContext, "s3://")
-	}
 	ov := hostOverview{
-		Host:       "kubernetes",
-		At:         time.Now().UTC(),
-		Version:    resolvedVersion(),
-		Disks:      []hostDisk{},
-		Units:      []hostUnit{},
-		Alerts:     []hostAlert{},
-		Ignored:    []string{},
-		RootDomain: cfg.Server.RootDomain,
-		Connection: hostConnection{
-			Mode:      connMode,
-			PanelHost: cfg.Auth.PanelHostname,
-			AdminHost: cfg.Auth.AdminHostname,
-		},
-		Storage: hostStorage{
-			Mode:     storageMode,
-			Endpoint: cfg.Registry.S3.Endpoint,
-			Bucket:   s3Bucket,
-			Region:   cfg.Registry.S3.Region,
-		},
+		Host:            "kubernetes",
+		At:              time.Now().UTC(),
+		Version:         resolvedVersion(),
+		Disks:           []hostDisk{},
+		Units:           []hostUnit{},
+		Alerts:          []hostAlert{},
+		Ignored:         []string{},
+		RootDomain:      cfg.Server.RootDomain,
+		Connection:      connectionOf(cfg),
+		Storage:         storageOf(cfg),
 		DatabaseBackups: []hostBundle{},
 	}
 	raw, err := json.Marshal(ov)

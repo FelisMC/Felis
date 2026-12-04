@@ -76,7 +76,11 @@ func (c mainCheck) render(stamp string) string {
 	case c.err != nil:
 		return fmt.Sprintf("%-13s newest main commit undiscoverable: %v\n", "felis-api", c.err)
 	case c.moved():
-		return fmt.Sprintf("%-13s %s -> main %s  newer commits on main (development build)\n", "felis-api", stamp, c.head[:12])
+		head := c.head
+		if len(head) > 12 {
+			head = head[:12]
+		}
+		return fmt.Sprintf("%-13s %s -> main %s  newer commits on main (development build)\n", "felis-api", stamp, head)
 	default:
 		return fmt.Sprintf("%-13s %s  up to date with main (development build)\n", "felis-api", stamp)
 	}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -94,7 +95,7 @@ func writePaperGlobal(dataDir, secret string) error {
 		if root == nil { // an empty or "null" document unmarshals to a nil map
 			root = map[string]any{}
 		}
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("read %s: %w", path, err)
 	}
 
@@ -129,7 +130,7 @@ func forceServerPropertyOffline(dataDir string) error {
 	var content []byte
 	if b, err := os.ReadFile(path); err == nil {
 		content = b
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("read %s: %w", path, err)
 	}
 	return writeFileMode(path, upsertProperty(content, "online-mode", "false"))
@@ -187,8 +188,11 @@ func writeSoftwareForwarding(dataDir string, s software.Spec, secret string) (st
 		return "wrote Velocity modern-forwarding config to config/proxy-compatible-forge.toml", writePCFConfig(dataDir, secret)
 	case software.Fabric, software.Quilt:
 		return "FabricProxy-Lite reads the forwarding secret from the environment", nil
+	case software.Vanilla, software.Custom:
+		return "this server takes no forwarding", nil
+	default:
+		return "", fmt.Errorf("unsupported software type %q for Velocity forwarding", s.Type)
 	}
-	return "this server takes no forwarding", nil
 }
 
 // writeLegacyPaperYML merges settings.velocity-support into paper.yml, where
@@ -203,7 +207,7 @@ func writeLegacyPaperYML(dataDir, secret string) error {
 		if root == nil {
 			root = map[string]any{}
 		}
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("read %s: %w", path, err)
 	}
 	vs := childMap(childMap(root, "settings"), "velocity-support")
@@ -231,7 +235,7 @@ func writePCFConfig(dataDir, secret string) error {
 		if _, err := toml.Decode(string(existing), &root); err != nil {
 			return fmt.Errorf("parse existing %s: %w", path, err)
 		}
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("read %s: %w", path, err)
 	}
 	fwd := childMap(root, "forwarding")

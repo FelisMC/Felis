@@ -72,6 +72,11 @@ func cmdBackup(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "felis backup: %v\n", err)
 		return 1
 	}
+	id, err := newBackupID()
+	if err != nil {
+		fmt.Fprintf(stderr, "felis backup: %v\n", err)
+		return 1
+	}
 
 	a, err := archiver.Archive(ctx, *server, naming.WorldPVCName(*server))
 	if err != nil {
@@ -97,7 +102,7 @@ func cmdBackup(args []string, stdout, stderr io.Writer) int {
 	keep, retention, _ := backupPolicy(*reason, rcfg)
 
 	rec := reaper.BackupRecord{
-		ID:          newBackupID(),
+		ID:          id,
 		ServerName:  *server,
 		FormerOwner: *formerOwner,
 		BackupRef:   string(ref),
@@ -143,8 +148,9 @@ func backupPolicy(reason string, rcfg reaper.Config) (keep int, retention time.D
 		return rcfg.ScheduledKeep, rcfg.ScheduledRetention, true
 	case backupjob.ReasonReplica:
 		return replicaKeep, replicaRetention, true
+	default:
+		return 0, 0, false
 	}
-	return 0, 0, false
 }
 
 // pruneBackups removes the oldest backups of this reason beyond keep for one owner and server; protect is never removed.
@@ -170,10 +176,10 @@ func pruneBackups(ctx context.Context, st *reaper.PGStore, archiver interface {
 	}
 }
 
-func newBackupID() string {
+func newBackupID() (string, error) {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
-		panic("felis backup: crypto/rand: " + err.Error())
+		return "", fmt.Errorf("crypto/rand: %w", err)
 	}
-	return "bk-" + hex.EncodeToString(b[:])
+	return "bk-" + hex.EncodeToString(b[:]), nil
 }

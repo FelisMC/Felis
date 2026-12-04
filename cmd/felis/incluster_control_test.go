@@ -13,6 +13,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -114,5 +115,47 @@ func TestInClusterNodeControlOperations(t *testing.T) {
 	}
 	if node.Labels[placement.LabelRole] != placement.RoleWorker || len(node.Spec.Taints) != 0 {
 		t.Fatalf("worker-1 not properly approved: labels=%v taints=%v", node.Labels, node.Spec.Taints)
+	}
+}
+
+func TestInClusterNodeControlValidation(t *testing.T) {
+	nc, cl := newInClusterTestRig(t)
+	ctx := context.Background()
+
+	run := func(req nodecontrol.Request) nodecontrol.Task {
+		t.Helper()
+		task, err := nc.Start(ctx, req, "u-owner")
+		if err != nil {
+			t.Fatalf("Start %s: %v", req.Action, err)
+		}
+		return waitTaskDone(t, nc, task.ID)
+	}
+
+	if done := run(nodecontrol.Request{Action: "connection-configure", Params: map[string]string{"mode": "magic"}}); done.State != "failed" {
+		t.Fatalf("unknown connection mode state = %q, want failed", done.State)
+	}
+	if done := run(nodecontrol.Request{Action: "storage-configure", Params: map[string]string{"mode": "gcs"}}); done.State != "failed" {
+		t.Fatalf("unknown storage mode state = %q, want failed", done.State)
+	}
+	done := run(nodecontrol.Request{
+		Action:  "storage-configure",
+		Params:  map[string]string{"mode": "s3", "bucket": ""},
+		Secrets: map[string]string{"accessKey": "AK", "secretKey": "SK"},
+	})
+	if done.State != "failed" {
+		t.Fatalf("missing S3 bucket state = %q, want failed", done.State)
+	}
+	var s3Sec corev1.Secret
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: platform.DefaultControlNamespace, Name: platform.UploadsS3SecretName}, &s3Sec); !apierrors.IsNotFound(err) {
+		t.Fatalf("expected S3 secret not to be created on invalid request, got err=%v", err)
+	}
+	if done := run(nodecontrol.Request{Action: "domain-set", Params: map[string]string{"domain": "https://bad/path"}}); done.State != "failed" {
+		t.Fatalf("invalid domain state = %q, want failed", done.State)
+	}
+	if err := cl.Delete(ctx, &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: platform.SAAPI, Namespace: platform.DefaultControlNamespace}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := nc.restartDeployment(ctx, platform.SAAPI); !apierrors.IsNotFound(err) {
+		t.Fatalf("restartDeployment missing = %v, want NotFound error", err)
 	}
 }

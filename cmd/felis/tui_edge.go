@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,7 +8,9 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
+	"time"
 
 	"felis.lolicon.best/internal/cfsetup"
 
@@ -434,7 +435,7 @@ func (m *edgeModel) handleIntroKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "i", "I":
 		if m.cloudflaredPath == "" {
 			m.installing = true
-			return m, m.installCloudflared()
+			return m, installCloudflaredCmd()
 		}
 	case "l", "L":
 		if m.cloudflaredPath != "" && !m.certExists {
@@ -534,16 +535,27 @@ func (m *edgeModel) startLogin() (tea.Model, tea.Cmd) {
 	})
 }
 
-func (m *edgeModel) installCloudflared() tea.Cmd {
+const (
+	cloudflaredInstallPath = "/usr/local/bin/cloudflared"
+	cloudflaredMaxBytes    = 128 << 20
+)
+
+func installCloudflaredCmd() tea.Cmd {
 	return func() tea.Msg {
-		arch := "amd64"
-		if out, err := exec.Command("uname", "-m").Output(); err == nil {
-			if strings.TrimSpace(string(out)) == "aarch64" {
-				arch = "arm64"
-			}
+		arch := map[string]string{"amd64": "amd64", "arm64": "arm64"}[runtime.GOARCH]
+		if arch == "" {
+			return egInstallDoneMsg{err: fmt.Errorf("unsupported host architecture %q", runtime.GOARCH)}
 		}
-		url := "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-" + arch
-		resp, err := http.Get(url)
+		targetURL := "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-" + arch
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+		if err != nil {
+			return egInstallDoneMsg{err: fmt.Errorf("download: %w", err)}
+		}
+		client := &http.Client{Timeout: 5 * time.Minute}
+		defer client.CloseIdleConnections()
+		resp, err := client.Do(req)
 		if err != nil {
 			return egInstallDoneMsg{err: fmt.Errorf("download: %w", err)}
 		}
@@ -551,11 +563,27 @@ func (m *edgeModel) installCloudflared() tea.Cmd {
 		if resp.StatusCode != http.StatusOK {
 			return egInstallDoneMsg{err: fmt.Errorf("download returned status %d", resp.StatusCode)}
 		}
-		var buf bytes.Buffer
-		if _, err := io.Copy(&buf, resp.Body); err != nil {
-			return egInstallDoneMsg{err: fmt.Errorf("read: %w", err)}
+		tmp := cloudflaredInstallPath + ".tmp"
+		out, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o755)
+		if err != nil {
+			return egInstallDoneMsg{err: fmt.Errorf("install: %w", err)}
 		}
-		if err := os.WriteFile("/usr/local/bin/cloudflared", buf.Bytes(), 0o755); err != nil {
+		n, copyErr := io.Copy(out, io.LimitReader(resp.Body, cloudflaredMaxBytes+1))
+		closeErr := out.Close()
+		if copyErr != nil {
+			_ = os.Remove(tmp)
+			return egInstallDoneMsg{err: fmt.Errorf("install: %w", copyErr)}
+		}
+		if closeErr != nil {
+			_ = os.Remove(tmp)
+			return egInstallDoneMsg{err: fmt.Errorf("install: %w", closeErr)}
+		}
+		if n > cloudflaredMaxBytes {
+			_ = os.Remove(tmp)
+			return egInstallDoneMsg{err: fmt.Errorf("download exceeds %d MiB limit", cloudflaredMaxBytes>>20)}
+		}
+		if err := os.Rename(tmp, cloudflaredInstallPath); err != nil {
+			_ = os.Remove(tmp)
 			return egInstallDoneMsg{err: fmt.Errorf("install: %w", err)}
 		}
 		return egInstallDoneMsg{}

@@ -306,8 +306,8 @@ func smtpInputsFrom(path string) smtpInputs {
 // Complete a real SMTP message before persisting credentials, configuration, and Secrets or restarting consumers.
 func applySMTPConfig(ctx context.Context, in smtpInputs) error {
 	port, err := strconv.Atoi(in.port)
-	if err != nil {
-		return fmt.Errorf("port %q is not a number", in.port)
+	if err != nil || port < 1 || port > 65535 {
+		return fmt.Errorf("port %q must be between 1 and 65535", in.port)
 	}
 	var prev config.SMTPConfig
 	if cur, err := config.Load(hostSetupConfigPath); err == nil {

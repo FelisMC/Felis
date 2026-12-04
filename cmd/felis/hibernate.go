@@ -14,18 +14,32 @@ import (
 // hibernateResultPath is the container's termination message, which the operator reads back from the Job's pod.
 const hibernateResultPath = "/dev/termination-log"
 
+type hibernateAction string
+
+const (
+	hibernateFreeze hibernateAction = "freeze"
+	hibernateThaw   hibernateAction = "thaw"
+	hibernateKill   hibernateAction = "kill"
+)
+
 type hibernateArgs struct {
-	action, root, container string
-	expect                  int64
+	action          hibernateAction
+	root, container string
+	expect          int64
 }
 
 // parseHibernate reads the action first, as the operator's node Job passes it, then its flags.
 func parseHibernate(args []string, stderr io.Writer) (hibernateArgs, bool) {
 	var a hibernateArgs
-	if len(args) == 0 || (args[0] != "freeze" && args[0] != "thaw" && args[0] != "kill") {
+	if len(args) == 0 {
 		return a, false
 	}
-	a.action = args[0]
+	switch hibernateAction(args[0]) {
+	case hibernateFreeze, hibernateThaw, hibernateKill:
+		a.action = hibernateAction(args[0])
+	default:
+		return a, false
+	}
 	fs := flag.NewFlagSet("hibernate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.StringVar(&a.root, "cgroup-root", "/host/cgroup", "the host's cgroup v2 hierarchy")
@@ -54,7 +68,11 @@ func cmdHibernate(args []string, stdout, stderr io.Writer) int {
 		}
 		result = hibernate.Result{Code: code, Message: err.Error()}
 	}
-	out, _ := json.Marshal(result)
+	out, err := json.Marshal(result)
+	if err != nil {
+		fmt.Fprintf(stderr, "felis hibernate: marshal result: %v\n", err)
+		return 1
+	}
 	_ = os.WriteFile(hibernateResultPath, out, 0o644)
 	fmt.Fprintln(stdout, string(out))
 	if !result.OK {
@@ -63,16 +81,19 @@ func cmdHibernate(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func runHibernate(host hibernate.Host, action, container string, expect int64) (hibernate.Result, error) {
+func runHibernate(host hibernate.Host, action hibernateAction, container string, expect int64) (hibernate.Result, error) {
 	cg, err := host.Find(container)
 	if err != nil {
 		return hibernate.Result{}, err
 	}
 	switch action {
-	case "freeze":
+	case hibernateFreeze:
 		return host.Freeze(cg)
-	case "kill":
+	case hibernateThaw:
+		return host.Thaw(cg, expect)
+	case hibernateKill:
 		return host.Kill(cg)
+	default:
+		return hibernate.Result{}, fmt.Errorf("unknown hibernate action %q", action)
 	}
-	return host.Thaw(cg, expect)
 }

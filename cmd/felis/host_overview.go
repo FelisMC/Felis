@@ -237,7 +237,7 @@ func collectHostOffsite(o config.OffsiteConfig, statusPath string) hostOffsite {
 // active and, for a timer, when it fires next and last fired.
 func hostUnits(ctx context.Context, env statusEnv) []hostUnit {
 	var units []hostUnit
-	for _, name := range append(append([]string{}, hostServices...), "felis-node-control.service", "cloudflared-felis.service") {
+	for _, name := range append(append([]string{}, hostServices...), "cloudflared-felis.service") {
 		if _, err := os.Stat(filepath.Join(env.unitDir, name)); err != nil {
 			continue
 		}

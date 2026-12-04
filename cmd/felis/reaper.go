@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -58,7 +59,12 @@ func cmdReaper(args []string, stdout, stderr io.Writer) int {
 		scheme := runtime.NewScheme()
 		utilruntime.Must(clientgoscheme.AddToScheme(scheme))
 		utilruntime.Must(v1alpha1.AddToScheme(scheme))
-		cl, err = client.New(ctrl.GetConfigOrDie(), client.Options{Scheme: scheme})
+		restCfg, err := ctrl.GetConfig()
+		if err != nil {
+			fmt.Fprintf(stderr, "felis reaper: load k8s config: %v\n", err)
+			return 1
+		}
+		cl, err = client.New(restCfg, client.Options{Scheme: scheme})
 		if err != nil {
 			fmt.Fprintf(stderr, "felis reaper: build k8s client: %v\n", err)
 			return 1
@@ -330,13 +336,21 @@ func parseByteSize(s string) (int64, error) {
 	for _, u := range units {
 		if strings.HasSuffix(s, u.suffix) {
 			n, err := strconv.ParseFloat(strings.TrimSuffix(s, u.suffix), 64)
-			if err != nil {
-				return 0, err
+			if err != nil || math.IsNaN(n) || math.IsInf(n, 0) || n < 0 {
+				return 0, fmt.Errorf("invalid byte size %q", s)
 			}
-			return int64(n * float64(u.mul)), nil
+			scaled := n * float64(u.mul)
+			if math.IsInf(scaled, 0) || scaled > float64(math.MaxInt64) {
+				return 0, fmt.Errorf("byte size %q overflows int64", s)
+			}
+			return int64(scaled), nil
 		}
 	}
-	return strconv.ParseInt(s, 10, 64)
+	v, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || v < 0 {
+		return 0, fmt.Errorf("invalid byte size %q", s)
+	}
+	return v, nil
 }
 
 // Prefer the panel relay, then TOML; return nil when neither is configured.

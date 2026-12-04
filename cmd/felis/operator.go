@@ -46,7 +46,12 @@ func cmdOperator(args []string, _, stderr io.Writer) int {
 	// Route controller-runtime logs through slog.
 	ctrl.SetLogger(logr.FromSlogHandler(slog.Default().Handler()))
 
-	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
+	restCfg, err := ctrl.GetConfig()
+	if err != nil {
+		fmt.Fprintf(stderr, "felis operator: load k8s config: %v\n", err)
+		return 1
+	}
+	mgr, err := ctrl.NewManager(restCfg, ctrl.Options{
 		Scheme:                 scheme,
 		Metrics:                metricsserver.Options{BindAddress: *metricsAddr},
 		HealthProbeBindAddress: *healthAddr,

@@ -213,7 +213,7 @@ type digestReader struct {
 func (d *digestReader) Read(p []byte) (int, error) {
 	n, err := d.r.Read(p)
 	d.sum.Write(p[:n])
-	if err == io.EOF && !strings.EqualFold(hex.EncodeToString(d.sum.Sum(nil)), d.want) {
+	if errors.Is(err, io.EOF) && !strings.EqualFold(hex.EncodeToString(d.sum.Sum(nil)), d.want) {
 		return n, errBackupDigest
 	}
 	return n, err
@@ -260,6 +260,7 @@ func putExport(ctx context.Context, target, token, contentType string, body io.R
 		Transport:     &http.Transport{ResponseHeaderTimeout: 10 * time.Minute},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
+	defer client.CloseIdleConnections()
 	resp, err := client.Do(req)
 	if err != nil {
 		return err

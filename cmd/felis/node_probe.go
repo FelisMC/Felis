@@ -1,10 +1,14 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"io"
 	"net"
+	"os"
+	"os/signal"
+	"syscall"
 	"time"
 )
 
@@ -19,32 +23,52 @@ func cmdNodeProbe(args []string, stdout, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	if *listen != "" {
 		l, err := net.Listen("tcp", *listen)
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
-		defer l.Close()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			<-ctx.Done()
+			_ = l.Close()
+		}()
 		for {
 			c, err := l.Accept()
 			if err != nil {
+				stop()
+				<-done
+				if ctx.Err() != nil {
+					return 0
+				}
+				fmt.Fprintln(stderr, err)
 				return 1
 			}
 			fmt.Fprintln(stdout, "felis-probe-source", c.RemoteAddr().String())
-			c.Write([]byte("felis-probe\n"))
-			c.Close()
+			_, _ = c.Write([]byte("felis-probe\n"))
+			_ = c.Close()
 		}
 	}
-	time.Sleep(3 * time.Second)
+	if err := waitCtx(ctx, 3*time.Second); err != nil {
+		fmt.Fprintln(stderr, "node-probe:", err)
+		return 1
+	}
 	for _, check := range []struct {
 		addresses []string
 		wantOpen  bool
 	}{{open, true}, {closed, false}} {
 		for _, addr := range check.addresses {
-			c, err := net.DialTimeout("tcp", addr, 2*time.Second)
+			c, err := dialWithTimeout(ctx, addr, 2*time.Second)
 			if c != nil {
-				c.Close()
+				_ = c.Close()
+			}
+			if ctx.Err() != nil {
+				fmt.Fprintln(stderr, "node-probe:", ctx.Err())
+				return 1
 			}
 			if (err == nil) != check.wantOpen {
 				fmt.Fprintf(stderr, "node-probe: %s open=%t, expected %t\n", addr, err == nil, check.wantOpen)

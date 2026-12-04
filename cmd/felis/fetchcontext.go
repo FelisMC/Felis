@@ -59,6 +59,7 @@ func cmdFetchContext(args []string, _, stderr io.Writer) int {
 		Transport:     &http.Transport{ResponseHeaderTimeout: time.Minute},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
+	defer client.CloseIdleConnections()
 	resp, err := fetchContextWithRetry(ctx, client, *url, token, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "felis fetch-context: %v\n", err)
@@ -123,10 +124,8 @@ func fetchContextWithRetry(ctx context.Context, client *http.Client, url, token 
 			return nil, fmt.Errorf("GET failed (retried for %s): %w", fetchRetryWindow, err)
 		}
 		fmt.Fprintf(stderr, "felis fetch-context: %v; retrying (the internal face may be restarting)\n", err)
-		select {
-		case <-ctx.Done():
+		if waitErr := waitCtx(ctx, fetchRetryInterval); waitErr != nil {
 			return nil, fmt.Errorf("GET failed: %w", err)
-		case <-time.After(fetchRetryInterval):
 		}
 	}
 }

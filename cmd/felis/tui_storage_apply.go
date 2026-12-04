@@ -18,7 +18,8 @@ import (
 func applyStorageConfig(ctx context.Context, method storageMethod, in s3Inputs) error {
 	var uploadsCtx string
 	var s3cfg config.RegistryS3Config
-	if method == storageS3 {
+	switch method {
+	case storageS3:
 		// Validate bucket access before changing config, Secrets, or deployments.
 		if err := submit.CheckS3Access(ctx, submit.S3StoreConfig{
 			Base:      "s3://" + in.bucket,
@@ -36,8 +37,10 @@ func applyStorageConfig(ctx context.Context, method storageMethod, in s3Inputs) 
 			AccessKeyRef: platform.UploadsS3AccessKeyEnv,
 			SecretKeyRef: platform.UploadsS3SecretKeyEnv,
 		}
-	} else {
+	case storageLocal:
 		uploadsCtx = platform.UploadsLocalPath
+	default:
+		return fmt.Errorf("unknown storage method %d", method)
 	}
 
 	if err := writeStorageConfig(uploadsCtx, s3cfg); err != nil {

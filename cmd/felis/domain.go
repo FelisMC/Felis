@@ -20,12 +20,15 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
@@ -257,10 +260,7 @@ func felisIssuedCert(c *x509.Certificate) bool {
 	if !bytes.Equal(c.RawIssuer, c.RawSubject) || c.CheckSignature(c.SignatureAlgorithm, c.RawTBSCertificate, c.Signature) != nil {
 		return false
 	}
-	hasLocalhost := false
-	for _, n := range c.DNSNames {
-		hasLocalhost = hasLocalhost || n == "localhost"
-	}
+	hasLocalhost := slices.Contains(c.DNSNames, "localhost")
 	hasLoopback := false
 	for _, ip := range c.IPAddresses {
 		hasLoopback = hasLoopback || ip.Equal(net.IPv4(127, 0, 0, 1))
@@ -305,7 +305,7 @@ func issuePanelCert(n domainNames, ips []net.IP, now time.Time) (certPEM, keyPEM
 	}
 	var dns []string
 	for _, h := range []string{n.admin, n.panel, "localhost"} {
-		if !containsString(dns, h) {
+		if !slices.Contains(dns, h) {
 			dns = append(dns, h)
 		}
 	}
@@ -340,15 +340,6 @@ func issuePanelCert(n domainNames, ips []net.IP, now time.Time) (certPEM, keyPEM
 	}
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
 		pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8}), nil
-}
-
-func containsString(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
 }
 
 // certAction is what `set` does with the panel certificate.
@@ -434,7 +425,8 @@ func cmdDomain(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	h := newDomainHost(cl, stdout)
-	ctx := context.Background()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	if sub == "check" {
 		return h.check(ctx)
 	}
@@ -529,6 +521,7 @@ func fetchLiveAPI(ctx context.Context, url, serverName string) (liveAPIView, err
 	c := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: true, ServerName: serverName}, // #nosec G402 -- inspected, not trusted
 	}}
+	defer c.CloseIdleConnections()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return liveAPIView{}, err
@@ -975,7 +968,7 @@ func readKeyValues(path string, keys ...string) (map[string]string, error) {
 	out := map[string]string{}
 	for _, ln := range strings.Split(string(raw), "\n") {
 		k, v, ok := strings.Cut(ln, "=")
-		if k = strings.TrimSpace(k); ok && containsString(keys, k) {
+		if k = strings.TrimSpace(k); ok && slices.Contains(keys, k) {
 			out[k] = strings.TrimSpace(v)
 		}
 	}
@@ -1083,10 +1076,8 @@ func (h domainHost) awaitLogin(ctx context.Context, ns string, n domainNames) {
 			fmt.Fprintf(h.out, "  - login gate: not running on the new names after %s (the check below says where it stands)\n", h.loginWait)
 			return
 		}
-		select {
-		case <-ctx.Done():
+		if waitCtx(ctx, h.pollEvery) != nil {
 			return
-		case <-time.After(h.pollEvery):
 		}
 	}
 }
@@ -1198,12 +1189,16 @@ func (h domainHost) checkCertAndAPI(ctx context.Context, want domainNames, add f
 		add("ok", "panel certificate", "covers both names, valid until %s", c.NotAfter.UTC().Format("2006-01-02"))
 	}
 	var tlsSec corev1.Secret
-	certPEM, _ := os.ReadFile(h.paths.cert)
-	keyPEM, _ := os.ReadFile(h.paths.key)
+	certPEM, certErr := os.ReadFile(h.paths.cert)
+	keyPEM, keyErr := os.ReadFile(h.paths.key)
 	tlsSurface := "Secret " + h.controlNS + "/" + platform.APITLSSecretName
 	switch err := h.cl.Get(ctx, client.ObjectKey{Namespace: h.controlNS, Name: platform.APITLSSecretName}, &tlsSec); {
 	case err != nil:
 		add("FAIL", tlsSurface, "%v", err)
+	case certErr != nil:
+		add("FAIL", tlsSurface, "read %s: %v", h.paths.cert, certErr)
+	case keyErr != nil:
+		add("FAIL", tlsSurface, "read %s: %v", h.paths.key, keyErr)
 	case !bytes.Equal(tlsSec.Data[corev1.TLSCertKey], certPEM) || !bytes.Equal(tlsSec.Data[corev1.TLSPrivateKeyKey], keyPEM):
 		add("FAIL", tlsSurface, "differs from %s / %s", h.paths.cert, h.paths.key)
 	default:
@@ -1324,7 +1319,7 @@ func (h domainHost) checkTunnel(want domainNames, add func(status, surface, form
 		}
 	}
 	for _, host := range []string{want.panel, want.admin} {
-		if !containsString(routed, host) {
+		if !slices.Contains(routed, host) {
 			add("FAIL", "Cloudflare tunnel", "routes %s, not %s: update the tunnel route in the Web panel (Platform settings → Access & security)", strings.Join(routed, ", "), host)
 			return
 		}
@@ -1352,7 +1347,7 @@ func (h domainHost) checkDNS(ctx context.Context, want domainNames, add func(sta
 		}
 		// The admin name is the one a wildcard-only zone misses; say why only then.
 		note := ""
-		if containsString(missing, want.admin) && !containsString(missing, "*."+want.root) {
+		if slices.Contains(missing, want.admin) && !slices.Contains(missing, "*."+want.root) {
 			note = fmt.Sprintf(": the *.%s wildcard does not cover %s, which needs its own record", want.root, want.admin)
 		}
 		add("warn", "DNS", "%s %s from this host%s", strings.Join(missing, ", "), verb, note)

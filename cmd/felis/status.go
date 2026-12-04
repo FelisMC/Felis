@@ -51,7 +51,7 @@ func cmdStatus(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "felis status: %v\n", err)
 		return 1
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := signalTimeout(time.Minute)
 	defer cancel()
 	printStatus(ctx, env, stdout)
 	return 0
@@ -373,13 +373,19 @@ func readMeminfo(path string) (total, avail uint64, ok bool) {
 		if len(fields) < 2 {
 			continue
 		}
-		v, _ := strconv.ParseUint(fields[1], 10, 64) // the kernel writes numbers
+		v, err := strconv.ParseUint(fields[1], 10, 64)
+		if err != nil {
+			continue
+		}
 		switch fields[0] {
 		case "MemTotal:":
 			total = v * 1024
 		case "MemAvailable:":
 			avail = v * 1024
 		}
+	}
+	if err := sc.Err(); err != nil {
+		return 0, 0, false
 	}
 	return total, avail, total > 0
 }

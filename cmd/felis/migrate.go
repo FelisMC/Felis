@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
+	"os/signal"
 	"syscall"
 	"time"
 
@@ -39,7 +41,8 @@ func cmdMigrate(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	ctx := context.Background()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	drv, err := openDatabaseWithWait(ctx, cfg.Database.URL, *waitTimeout, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "felis migrate: open database: %v\n", err)
@@ -215,10 +218,8 @@ func openDatabaseWithWait(ctx context.Context, dbURL string, maxWait time.Durati
 			fmt.Fprintln(log, "felis migrate: waiting for database to become ready...")
 			announced = true
 		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(migrateRetryDelay):
+		if waitErr := waitCtx(ctx, migrateRetryDelay); waitErr != nil {
+			return nil, waitErr
 		}
 	}
 }

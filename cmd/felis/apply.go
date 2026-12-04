@@ -262,7 +262,7 @@ func parseApplyAutostartPolicy(s string) (v1alpha1.AutostartPolicy, error) {
 func parseApplyPositiveQuantity(s, field string) (resource.Quantity, error) {
 	q, err := resource.ParseQuantity(s)
 	if err != nil {
-		return resource.Quantity{}, fmt.Errorf("invalid %s quantity %q: %v", field, s, err)
+		return resource.Quantity{}, fmt.Errorf("invalid %s quantity %q: %w", field, s, err)
 	}
 	if q.Sign() <= 0 {
 		return resource.Quantity{}, fmt.Errorf("%s must be a positive quantity", field)

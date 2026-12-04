@@ -16,8 +16,10 @@ import (
 	neturl "net/url"
 	"os"
 	"os/exec"
+	"os/signal"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -211,7 +213,9 @@ func cmdRotateToken(args []string, stdout, stderr io.Writer) int {
 		pollEvery:  3 * time.Second,
 		out:        stdout,
 	}
-	if err := r.rotate(context.Background(), kind, *yes); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := r.rotate(ctx, kind, *yes); err != nil {
 		fmt.Fprintf(stderr, "felis rotate-token: %v\n", err)
 		return 1
 	}
@@ -242,12 +246,7 @@ func rotationKinds() []string {
 }
 
 func knownRotation(kind string) bool {
-	for _, k := range rotationKinds() {
-		if k == kind {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(rotationKinds(), kind)
 }
 
 // randomToken is 32 random bytes in hex, the shape the installer generates.
@@ -455,10 +454,8 @@ func (r tokenRotator) proxyReloaded(ctx context.Context, since time.Time, finger
 		if !r.now().Before(deadline) {
 			return false
 		}
-		select {
-		case <-ctx.Done():
+		if waitCtx(ctx, r.pollEvery) != nil {
 			return false
-		case <-time.After(r.pollEvery):
 		}
 	}
 }
@@ -664,7 +661,7 @@ func (r tokenRotator) rotateDB(ctx context.Context, apply bool) error {
 		return fmt.Errorf("set the role's password: %w", err)
 	}
 	if err := r.verifyDB(ctx, hostURL); err != nil {
-		return fmt.Errorf("the database does not accept the new password (%v); the config copies still hold the old one: run the installer again (sudo bash deploy/bootstrap.sh), which sets the password in %s everywhere", err, r.secretsEnv)
+		return fmt.Errorf("the database does not accept the new password (%w); the config copies still hold the old one: run the installer again (sudo bash deploy/bootstrap.sh), which sets the password in %s everywhere", err, r.secretsEnv)
 	}
 	fmt.Fprintf(r.out, "  - role %s: password changed, and the database accepts it\n", role)
 	for i, t := range targets {

@@ -400,10 +400,12 @@ func (s *hostScheduler) reportWatchdogFailure(ctx context.Context, runErr error)
 		"-state", s.cfg.watchdogState,
 		"-quiet-file", s.cfg.watchdogQuietFile,
 	}
-	_ = s.cfg.runEnv(ctx, jobWatchdog+"-failed", args, []string{
+	if err := s.cfg.runEnv(ctx, jobWatchdog+"-failed", args, []string{
 		"MONITOR_SERVICE_RESULT=exit-code",
 		"MONITOR_EXIT_STATUS=" + exitStatus,
-	})
+	}); err != nil && s.cfg.out != nil {
+		fmt.Fprintf(s.cfg.out, "report watchdog failure: %v\n", err)
+	}
 }
 
 func (s *hostScheduler) checkHALeader(ctx context.Context, unreachableOK bool) bool {

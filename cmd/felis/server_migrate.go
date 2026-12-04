@@ -65,7 +65,10 @@ func cmdServerMigrate(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return code
 	}
-	json.NewEncoder(stdout).Encode(op)
+	if err := json.NewEncoder(stdout).Encode(op); err != nil {
+		fmt.Fprintf(stderr, "felis server-migrate: encode output: %v\n", err)
+		return 1
+	}
 	return 0
 }
 

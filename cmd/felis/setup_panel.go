@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -97,34 +98,41 @@ func checkPanelAccess(rootDomain, adminHostname string) panelAccessResult {
 		Timeout:   8 * time.Second,
 		Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}, //nolint:gosec
 	}
+	defer client.CloseIdleConnections()
 	for _, target := range []string{probeBase + "/healthz", probeBase + "/", probeBase + "/config.json"} {
-		req, err := http.NewRequest(http.MethodGet, target, nil)
-		if err != nil {
+		if err := probePanelEndpoint(client, target, hostURL.Hostname()); err != nil {
 			return panelAccessResult{url: base, err: err}
-		}
-		req.Host = hostURL.Hostname()
-		resp, err := client.Do(req)
-		if err != nil {
-			return panelAccessResult{url: base, err: err}
-		}
-		if resp.Body != nil {
-			defer resp.Body.Close()
-		}
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return panelAccessResult{url: base, err: fmt.Errorf("%s returned HTTP %d", target, resp.StatusCode)}
-		}
-		if strings.HasSuffix(target, "/config.json") {
-			var cfg struct {
-				APIBase    string `json:"apiBase"`
-				RootDomain string `json:"rootDomain"`
-			}
-			if err := json.NewDecoder(resp.Body).Decode(&cfg); err != nil {
-				return panelAccessResult{url: base, err: fmt.Errorf("decode config.json: %w", err)}
-			}
-			if cfg.APIBase != "/api/v1" || cfg.RootDomain == "" {
-				return panelAccessResult{url: base, err: fmt.Errorf("config.json is incomplete")}
-			}
 		}
 	}
 	return panelAccessResult{url: base}
+}
+
+func probePanelEndpoint(client *http.Client, target, hostHeader string) error {
+	req, err := http.NewRequest(http.MethodGet, target, nil)
+	if err != nil {
+		return err
+	}
+	req.Host = hostHeader
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("%s returned HTTP %d", target, resp.StatusCode)
+	}
+	if !strings.HasSuffix(target, "/config.json") {
+		return nil
+	}
+	var cfg struct {
+		APIBase    string `json:"apiBase"`
+		RootDomain string `json:"rootDomain"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&cfg); err != nil {
+		return fmt.Errorf("decode config.json: %w", err)
+	}
+	if cfg.APIBase != "/api/v1" || cfg.RootDomain == "" {
+		return fmt.Errorf("config.json is incomplete")
+	}
+	return nil
 }

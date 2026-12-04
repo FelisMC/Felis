@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -18,6 +19,7 @@ import (
 	felis "felis.lolicon.best"
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/distributed"
+	"felis.lolicon.best/internal/placement"
 	"felis.lolicon.best/internal/platform"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -63,7 +65,7 @@ func cmdNode(args []string, stdout, stderr io.Writer) int {
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	ctx, cancel := signalTimeout(15 * time.Minute)
 	defer cancel()
 	switch args[0] {
 	case "token":
@@ -168,7 +170,10 @@ func runNodeClusterOp(ctx context.Context, op, kubeconfig, ns, controlNS, name, 
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
-		json.NewEncoder(stdout).Encode(nodes)
+		if err := json.NewEncoder(stdout).Encode(nodes); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
 		return 0
 	}
 	if name == "" || image == "" || remote == "" || strings.HasPrefix(remote, "-") {
@@ -323,7 +328,7 @@ func runNodeJoinCode(ctx context.Context, kubeconfig, controlNS, name, serverOve
 				peerCIDRs = append(peerCIDRs, cidr)
 			}
 		}
-		if !foundCtrl && n.Labels["felis.node-restriction.kubernetes.io/role"] == "controller" {
+		if !foundCtrl && n.Labels[placement.LabelRole] == placement.RoleController {
 			ctrl = n
 			foundCtrl = true
 		}
@@ -342,9 +347,9 @@ func runNodeJoinCode(ctx context.Context, kubeconfig, controlNS, name, serverOve
 	}
 	registryIP := strings.TrimSpace(registryOverride)
 	if registryIP == "" {
-		svc, err := cs.CoreV1().Services(controlNS).Get(ctx, "felis-registry", metav1.GetOptions{})
+		svc, err := cs.CoreV1().Services(controlNS).Get(ctx, "registry", metav1.GetOptions{})
 		if err != nil || strings.TrimSpace(svc.Spec.ClusterIP) == "" || svc.Spec.ClusterIP == "None" {
-			fmt.Fprintln(stderr, "node join-code: could not read felis-registry ClusterIP; pass --registry-ip")
+			fmt.Fprintln(stderr, "node join-code: could not read registry ClusterIP; pass --registry-ip")
 			return 1
 		}
 		registryIP = strings.TrimSpace(svc.Spec.ClusterIP)
@@ -424,7 +429,11 @@ func runNativeWorkerJoin(ctx context.Context, name, server, token, tokenFile str
 	reader := bufio.NewReader(os.Stdin)
 	if strings.TrimSpace(server) == "" {
 		fmt.Fprint(stderr, "Controller address (IP or https://host:6443): ")
-		line, _ := reader.ReadString('\n')
+		line, err := reader.ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			fmt.Fprintln(stderr, "node join: read server address:", err)
+			return 1
+		}
 		server = strings.TrimSpace(line)
 	}
 	serverURL, err := normalizeControllerURL(server)
@@ -443,7 +452,11 @@ func runNativeWorkerJoin(ctx context.Context, name, server, token, tokenFile str
 	}
 	if tok == "" {
 		fmt.Fprint(stderr, "Controller join token: ")
-		line, _ := reader.ReadString('\n')
+		line, err := reader.ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			fmt.Fprintln(stderr, "node join: read token:", err)
+			return 1
+		}
 		tok = strings.TrimSpace(line)
 	}
 	if tok == "" {

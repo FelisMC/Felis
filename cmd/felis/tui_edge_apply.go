@@ -57,7 +57,9 @@ func applyCloudflareTunnel(ctx context.Context, tunnelToken, panelHost, adminHos
 	if err := setAPIServiceClusterIP(ctx); err != nil {
 		return fmt.Errorf("close felis-api NodePort: %w", err)
 	}
-	_ = cleanupLegacyCloudflaredHost(ctx, out)
+	if err := cleanupLegacyCloudflaredHost(ctx, out); err != nil {
+		fmt.Fprintf(out, "warning: cleanup legacy host cloudflared: %v\n", err)
+	}
 	fmt.Fprintln(out, "Cloudflare Tunnel is active in k3s; felis-api switched to ClusterIP (origin NodePort closed)")
 	return nil
 }
@@ -102,8 +104,12 @@ func cleanupLegacyCloudflaredHost(ctx context.Context, out io.Writer) error {
 		if err := systemctl(ctx, "disable", "--now", "cloudflared-felis.service"); err != nil {
 			return err
 		}
-		_ = os.Remove(cloudflaredFelisUnit)
-		_ = systemctl(ctx, "daemon-reload")
+		if err := os.Remove(cloudflaredFelisUnit); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if err := systemctl(ctx, "daemon-reload"); err != nil {
+			return err
+		}
 		fmt.Fprintln(out, "legacy cloudflared-felis.service stopped and removed")
 	}
 	if err := removeEdgeFence(ctx, edgeFenceRulesPath, edgeFenceUnitPath, systemctl); err != nil {
@@ -547,10 +553,8 @@ func verifyConnectorServing(ctx context.Context, cloudflaredBin, tunnelID string
 	var lastErr error
 	for attempt := range 10 {
 		if attempt > 0 {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(3 * time.Second):
+			if err := waitCtx(ctx, 3*time.Second); err != nil {
+				return err
 			}
 		}
 		cmd := exec.CommandContext(ctx, cloudflaredBin, "tunnel", "info", "--output", "json", tunnelID)

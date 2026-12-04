@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/config"
@@ -211,11 +212,15 @@ func buildSystemServerClient() (client.Client, error) {
 
 func hostRESTConfig() (*rest.Config, error) {
 	cfg, err := ctrl.GetConfig()
+	if err == nil {
+		return cfg, nil
+	}
+	if os.Getenv("KUBECONFIG") != "" {
+		return nil, fmt.Errorf("load KUBECONFIG: %w", err)
+	}
+	cfg, err = clientcmd.BuildConfigFromFlags("", hostBootstrapKubeconfigPath)
 	if err != nil {
-		cfg, err = clientcmd.BuildConfigFromFlags("", hostBootstrapKubeconfigPath)
-		if err != nil {
-			return nil, fmt.Errorf("no reachable kubeconfig (tried in-cluster/$KUBECONFIG/~/.kube and %s): %w", hostBootstrapKubeconfigPath, err)
-		}
+		return nil, fmt.Errorf("no reachable kubeconfig (tried in-cluster/~/.kube and %s): %w", hostBootstrapKubeconfigPath, err)
 	}
 	return cfg, nil
 }

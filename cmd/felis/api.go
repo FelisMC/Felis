@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -219,7 +220,7 @@ func cmdAPI(args []string, stdout, stderr io.Writer) int {
 		shutdownServers(servers, apiShutdownGrace, stderr)
 		return 0
 	case err := <-errc:
-		if err != nil && err != http.ErrServerClosed {
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			fmt.Fprintf(stderr, "felis api: listener exited: %v\n", err)
 			return 1
 		}
@@ -242,7 +243,10 @@ func newAPIK8sClients() (*rest.Config, *runtime.Scheme, client.Client, *kubernet
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
 	utilruntime.Must(v1alpha1.AddToScheme(scheme))
 	// The typed clientset is needed for pods/log streaming, which client.Client lacks.
-	restCfg := ctrl.GetConfigOrDie()
+	restCfg, err := ctrl.GetConfig()
+	if err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("load k8s config: %w", err)
+	}
 	cl, err := client.New(restCfg, client.Options{Scheme: scheme})
 	if err != nil {
 		return nil, nil, nil, nil, fmt.Errorf("build k8s client: %w", err)

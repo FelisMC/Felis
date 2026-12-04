@@ -57,7 +57,7 @@ func cmdStart(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "felis start: %v\n", err)
 		return 1
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
+	ctx, cancel := signalTimeout(*timeout)
 	defer cancel()
 	env := startEnv{unitDir: *unitDir, run: hostCommand, cluster: buildSystemServerClient, controlNS: w.controlNS, poll: 2 * time.Second}
 	return runStart(ctx, env, stdout)
@@ -167,10 +167,8 @@ func waitForNode(ctx context.Context, env startEnv, out io.Writer) (client.Clien
 			}
 		}
 		last = err
-		select {
-		case <-ctx.Done():
+		if waitCtx(ctx, env.poll) != nil {
 			return nil, last
-		case <-time.After(env.poll):
 		}
 	}
 }
@@ -191,8 +189,7 @@ func waitForControlPlane(ctx context.Context, env startEnv, cl client.Client, ou
 		if err == nil && len(deps.Items) > 0 && len(unready(deps.Items)) == 0 {
 			break
 		}
-		select {
-		case <-ctx.Done():
+		if waitCtx(ctx, env.poll) != nil {
 			if err != nil {
 				fmt.Fprintf(out, "  cannot list it: %v\n", err)
 				return []string{"kube-api"}
@@ -207,7 +204,6 @@ func waitForControlPlane(ctx context.Context, env startEnv, cl client.Client, ou
 				failed = append(failed, "deployment/"+d)
 			}
 			return failed
-		case <-time.After(env.poll):
 		}
 	}
 	printDeployments(out, deps.Items)

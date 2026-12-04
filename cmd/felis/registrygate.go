@@ -71,9 +71,12 @@ func cmdRegistryGate(args []string, _, stderr io.Writer) int {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	var maint *http.Server
+	var maintDone chan struct{}
 	if *maintListen != "" {
 		maint = &http.Server{Addr: *maintListen, Handler: gate.MaintHandler(), ReadHeaderTimeout: 10 * time.Second}
+		maintDone = make(chan struct{})
 		go func() {
+			defer close(maintDone)
 			if err := maint.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				log.Error("maintenance listener stopped; garbage collection cannot get a read-only window", "err", err)
 			}
@@ -81,7 +84,9 @@ func cmdRegistryGate(args []string, _, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -91,7 +96,13 @@ func cmdRegistryGate(args []string, _, stderr io.Writer) int {
 		}
 	}()
 	log.Info("registry gate listening", "addr", *listen, "upstream", target.String(), "principals", len(tokens))
-	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	err = srv.ListenAndServe()
+	stop()
+	<-done
+	if maintDone != nil {
+		<-maintDone
+	}
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		fmt.Fprintf(stderr, "felis registry-gate: %v\n", err)
 		return 1
 	}

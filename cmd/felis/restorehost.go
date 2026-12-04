@@ -24,6 +24,7 @@ import (
 	"felis.lolicon.best/internal/platform"
 	"felis.lolicon.best/internal/store"
 	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -428,7 +429,7 @@ func cmdRestoreHost(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "felis restore-host: %v\n", err)
 		return 1
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Hour)
+	ctx, cancel := signalTimeout(12 * time.Hour)
 	defer cancel()
 	r := &hostRestoreRunner{exe: exe, cfg: cfg, stdout: stdout, stderr: stderr}
 	runErr := runRestoreHost(ctx, r, restoreOptions{dir: *dir, bundle: *bundle, takeOver: *takeOver, force: *force}, st, stdout)
@@ -526,12 +527,14 @@ func (h *hostRestoreRunner) restoreWorld(ctx context.Context, server string) (st
 			Message string `json:"message"`
 		} `json:"error"`
 	}
-	_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body)
+	decErr := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body)
 	switch {
-	case resp.StatusCode == http.StatusNotFound && body.Error.Code == "no_backup":
+	case resp.StatusCode == http.StatusNotFound && decErr == nil && body.Error.Code == "no_backup":
 		return "", nil
 	case resp.StatusCode != http.StatusAccepted:
 		return "", fmt.Errorf("the API refused the restore (%d %s: %s)", resp.StatusCode, body.Error.Code, body.Error.Message)
+	case decErr != nil:
+		return "", fmt.Errorf("decode restore response: %w", decErr)
 	}
 	return body.BackupID, waitRestoreJob(ctx, cl, h.cfg.K8s.Namespace, server)
 }
@@ -552,7 +555,7 @@ func waitRestoreJob(ctx context.Context, cl client.Client, namespace, server str
 				continue
 			}
 			for _, c := range j.Status.Conditions {
-				if c.Type == batchv1.JobFailed && c.Status == "True" {
+				if c.Type == batchv1.JobFailed && c.Status == corev1.ConditionTrue {
 					return fmt.Errorf("the restore Job %s failed: %s", j.Name, strings.TrimSpace(c.Message))
 				}
 			}
@@ -563,10 +566,8 @@ func waitRestoreJob(ctx context.Context, cl client.Client, namespace, server str
 		if time.Now().After(deadline) {
 			return errors.New("the restore did not finish within two hours")
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(5 * time.Second):
+		if err := waitCtx(ctx, 5*time.Second); err != nil {
+			return err
 		}
 	}
 }

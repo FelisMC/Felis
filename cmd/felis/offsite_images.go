@@ -117,7 +117,7 @@ func imagePins(db *sql.DB, host string) func(ctx context.Context) (map[string][]
 func registryGone(err error) error {
 	var se *imagepush.StatusError
 	if errors.As(err, &se) && se.Code == http.StatusNotFound {
-		return fmt.Errorf("%w: %v", offsite.ErrImageGone, err)
+		return fmt.Errorf("%w: %w", offsite.ErrImageGone, err)
 	}
 	return err
 }
@@ -178,7 +178,7 @@ func offsiteFetchImages(fs *flag.FlagSet, args []string, stdout, stderr io.Write
 		fmt.Fprintf(stderr, "felis offsite fetch-images: %v\n", err)
 		return 2
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Hour)
+	ctx, cancel := signalTimeout(6 * time.Hour)
 	defer cancel()
 	stamp, idx, err := offsite.ChooseImageIndex(ctx, env.bucket, env.key, *at)
 	if err != nil {

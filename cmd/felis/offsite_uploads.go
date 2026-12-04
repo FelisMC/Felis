@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -28,7 +27,7 @@ func offsiteFetchUploads(fs *flag.FlagSet, args []string, stdout, stderr io.Writ
 		fmt.Fprintf(stderr, "felis offsite fetch-uploads: %v\n", err)
 		return 1
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Hour)
+	ctx, cancel := signalTimeout(6 * time.Hour)
 	defer cancel()
 	stamp, idx, err := offsite.ChooseUploadIndex(ctx, env.bucket, env.key, *at)
 	if errors.Is(err, offsite.ErrNoUploadIndex) && *at == "" {

@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"felis.lolicon.best/internal/archivepolicy"
@@ -305,7 +307,7 @@ type offsiteSources struct {
 const offsiteRunLimit = 23 * time.Hour
 
 func runOffsiteSync(cfg *config.Config, env *offsiteEnv, src offsiteSources, lease *offsite.Lease, log io.Writer) (offsite.Result, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), offsiteRunLimit)
+	ctx, cancel := signalTimeout(offsiteRunLimit)
 	defer cancel()
 	checkCtx, checkCancel := context.WithTimeout(ctx, 30*time.Second)
 	err := env.bucket.Check(checkCtx)
@@ -486,7 +488,9 @@ func bindVolume(ctx context.Context, cl client.Client, ns, pvcName string, kind 
 	}
 	fmt.Fprintf(log, "felis offsite: binding the %s %s/%s (pod %s)\n", kind.what, ns, pvcName, pod.Name)
 	defer func() {
-		_ = cl.Delete(context.Background(), pod, client.PropagationPolicy(metav1.DeletePropagationBackground))
+		delCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = cl.Delete(delCtx, pod, client.PropagationPolicy(metav1.DeletePropagationBackground))
 	}()
 	deadline := time.Now().Add(3 * time.Minute)
 	for time.Now().Before(deadline) {
@@ -494,10 +498,8 @@ func bindVolume(ctx context.Context, cl client.Client, ns, pvcName string, kind 
 		if err := cl.Get(ctx, types.NamespacedName{Namespace: ns, Name: pvcName}, &pvc); err == nil && pvc.Spec.VolumeName != "" && pvc.Status.Phase == corev1.ClaimBound {
 			return nil
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(2 * time.Second):
+		if err := waitCtx(ctx, 2*time.Second); err != nil {
+			return err
 		}
 	}
 	return fmt.Errorf("the %s %s/%s did not bind within 3 minutes; see kubectl -n %s describe pod %s", kind.what, ns, pvcName, ns, pod.Name)
@@ -628,7 +630,7 @@ func offsiteList(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) int 
 }
 
 func printOffsiteList(env *offsiteEnv, stdout, stderr io.Writer) int {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := signalTimeout(2 * time.Minute)
 	defer cancel()
 	bundles, err := offsite.ListDB(ctx, env.bucket)
 	if err != nil {
@@ -706,7 +708,7 @@ func offsiteCheckKey(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) 
 		fmt.Fprintf(stderr, "felis offsite check-key: %v\n", err)
 		return 1
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := signalTimeout(2 * time.Minute)
 	defer cancel()
 	if err := env.bucket.Check(ctx); err != nil {
 		fmt.Fprintf(stderr, "felis offsite check-key: %v\n", err)
@@ -734,6 +736,9 @@ func checkKey(ctx context.Context, b offsite.Bucket, key []byte, stdout, stderr 
 		fmt.Fprintf(stdout, "felis offsite check-key: the bucket's newest objects open with this key (key id %s); the next sync records it\n", id)
 	case offsite.KeyUnused:
 		fmt.Fprintf(stdout, "felis offsite check-key: the bucket holds no sealed object yet; the first sync records key id %s\n", id)
+	default:
+		fmt.Fprintf(stderr, "felis offsite check-key: unexpected key state %v\n", fit)
+		return 1
 	}
 	return 0
 }
@@ -751,7 +756,7 @@ func offsiteTakeOver(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) 
 		fmt.Fprintf(stderr, "felis offsite take-over: %v\n", err)
 		return 1
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := signalTimeout(2 * time.Minute)
 	defer cancel()
 	if err := env.bucket.Check(ctx); err != nil {
 		fmt.Fprintf(stderr, "felis offsite take-over: %v\n", err)
@@ -783,6 +788,10 @@ func takeOver(ctx context.Context, b offsite.Bucket, key []byte, lease offsite.L
 	case offsite.RoleClaims:
 		fmt.Fprintln(stdout, "felis offsite take-over: the bucket names no host writing it; this host's next sync records itself")
 		return 0
+	case offsite.RoleStandby, offsite.RoleDisplaced:
+	default:
+		fmt.Fprintf(stderr, "felis offsite take-over: unexpected lease role %v\n", role)
+		return 1
 	}
 	who := "another host"
 	if w != nil {
@@ -870,7 +879,7 @@ func offsiteFetchDB(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) i
 		fmt.Fprintf(stderr, "felis offsite fetch-db: %v\n", err)
 		return 1
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	ctx, cancel := signalTimeout(30 * time.Minute)
 	defer cancel()
 	return fetchDB(ctx, env.bucket, env.key, arg, *dir, time.Now(), stdout, stderr)
 }
@@ -935,7 +944,7 @@ func offsiteFetchWorlds(fs *flag.FlagSet, args []string, stdout, stderr io.Write
 		fmt.Fprintf(stderr, "felis offsite fetch-worlds: %v\n", err)
 		return 1
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Hour)
+	ctx, cancel := signalTimeout(6 * time.Hour)
 	defer cancel()
 	dir := *archiveDir
 	if dir == "" {
@@ -961,4 +970,14 @@ func offsiteFetchWorlds(fs *flag.FlagSet, args []string, stdout, stderr io.Write
 		return 1
 	}
 	return 0
+}
+
+// signalTimeout returns a timeout context canceled on SIGINT or SIGTERM.
+func signalTimeout(d time.Duration) (context.Context, context.CancelFunc) {
+	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, cancel := context.WithTimeout(sigCtx, d)
+	return ctx, func() {
+		cancel()
+		stop()
+	}
 }
