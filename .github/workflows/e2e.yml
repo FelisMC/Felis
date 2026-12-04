@@ -35,7 +35,8 @@ concurrency:
 
 jobs:
   helm-e2e:
-    runs-on: ubuntu-latest
+    # Pin to ubuntu-24.04 until k3s ships containerd v2.3.8+ (containerd/containerd#14485 breaks postgres signals on Ubuntu 26.04).
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -131,6 +132,7 @@ jobs:
           k3s kubectl -n felis logs deploy/felis-postgres --tail=100 || true
           echo "=== felis-api logs ==="
           k3s kubectl -n felis logs deploy/felis-api --all-containers --tail=100 || true
+          k3s kubectl -n felis logs deploy/felis-api -c migrate --previous --tail=50 || true
           echo "=== felis-operator logs ==="
           k3s kubectl -n felis logs deploy/felis-operator --tail=50 || true
           echo "=== registry logs ==="
