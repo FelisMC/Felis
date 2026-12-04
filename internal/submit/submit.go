@@ -35,7 +35,9 @@ var (
 	ErrUploadsUnavailable = errors.New("submit: context upload transport not configured")
 	// ErrContextChanged refuses approval after a re-upload changed the reviewed digest.
 	ErrContextChanged = errors.New("submit: the build context changed since it was reviewed")
-	ErrBlobNotFound   = errors.New("submit: context blob not found")
+	// ErrContextNotReviewed refuses approval until the reviewer downloads the current context digest.
+	ErrContextNotReviewed = errors.New("submit: reviewer has not downloaded this build context")
+	ErrBlobNotFound       = errors.New("submit: context blob not found")
 	// ErrStoreUnavailable means budget checks failed before writing; the upload can retry.
 	ErrStoreUnavailable = errors.New("submit: the uploads store did not answer")
 )
@@ -86,7 +88,8 @@ type Submission struct {
 	ReviewedAt   *time.Time `json:"reviewed_at,omitempty"`
 
 	// ContextSHA256 is empty before upload; approval and fetching must bind to its recorded digest.
-	ContextSHA256 string `json:"context_sha256,omitempty"`
+	ContextSHA256     string     `json:"context_sha256,omitempty"`
+	ContextUploadedAt *time.Time `json:"context_uploaded_at,omitempty"`
 }
 
 // ListOpts.SubmittedBy empty selects all users; Status is exact and Query is case-insensitive across ID, submitter and label.
@@ -120,7 +123,9 @@ type Store interface {
 	// ApproveSubmission compare-and-sets pending status and context digest; only the winner may start a build.
 	ApproveSubmission(ctx context.Context, id, reviewedBy, imageRef, digest string, at time.Time) (won bool, err error)
 	// SetContextDigest returns false if the row stopped being pending.
-	SetContextDigest(ctx context.Context, id, digest string) (bool, error)
+	SetContextDigest(ctx context.Context, id, digest string, at time.Time) (bool, error)
+	RecordReviewDownload(ctx context.Context, id, reviewer, digest string, at time.Time) error
+	HasReviewDownload(ctx context.Context, id, reviewer, digest string) (bool, error)
 	// RejectSubmission atomically records the verdict and reports whether this call won.
 	RejectSubmission(ctx context.Context, id, reviewedBy, reason string, at time.Time) (won bool, err error)
 	// LinkBuild runs after Submit; a missing build ID can still mean a build is running if linkage failed.
@@ -345,7 +350,8 @@ func (m *Manager) UploadContext(ctx context.Context, id, submittedBy string, r i
 	}
 	m.noteSize(id, n)
 	digest := hex.EncodeToString(h.Sum(nil))
-	won, err := m.Store.SetContextDigest(ctx, id, digest)
+	uploadedAt := m.now()
+	won, err := m.Store.SetContextDigest(ctx, id, digest, uploadedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -360,6 +366,7 @@ func (m *Manager) UploadContext(ctx context.Context, id, submittedBy string, r i
 		return nil, ErrAlreadyReviewed
 	}
 	sub.ContextSHA256 = digest
+	sub.ContextUploadedAt = &uploadedAt
 	return sub, nil
 }
 
@@ -611,6 +618,18 @@ func (c *cappedReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// RecordReviewDownload persists that reviewer downloaded the verified context digest.
+func (m *Manager) RecordReviewDownload(ctx context.Context, id, reviewer, digest string) error {
+	if strings.TrimSpace(reviewer) == "" {
+		return invalidf("reviewer identity is required")
+	}
+	digest = strings.ToLower(strings.TrimSpace(digest))
+	if !build.IsSHA256Hex(digest) {
+		return invalidf("digest must be a 64-character sha256")
+	}
+	return m.Store.RecordReviewDownload(ctx, id, reviewer, digest, m.now())
+}
+
 // Approve validates before CAS and starts a build only for the winner; approval never bypasses the scan gate.
 func (m *Manager) Approve(ctx context.Context, id, reviewedBy, expectedDigest string) (*Submission, error) {
 	if strings.TrimSpace(reviewedBy) == "" {
@@ -643,6 +662,13 @@ func (m *Manager) Approve(ctx context.Context, id, reviewedBy, expectedDigest st
 		}
 		if sub.ContextSHA256 != expectedDigest {
 			return nil, ErrContextChanged
+		}
+		downloaded, err := m.Store.HasReviewDownload(ctx, id, reviewedBy, expectedDigest)
+		if err != nil {
+			return nil, err
+		}
+		if !downloaded {
+			return nil, ErrContextNotReviewed
 		}
 	}
 

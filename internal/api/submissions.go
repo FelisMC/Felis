@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"felis.lolicon.best/internal/submit"
@@ -35,6 +36,18 @@ type SubmissionService interface {
 	Delete(ctx context.Context, id string) (*submit.Submission, error)
 	// OpenContext returns the blob and recorded SHA-256, or an empty digest for older uploads; the caller closes the stream.
 	OpenContext(ctx context.Context, id string) (io.ReadCloser, string, error)
+	// RecordReviewDownload records that reviewer downloaded the verified context digest.
+	RecordReviewDownload(ctx context.Context, id, reviewer, digest string) error
+}
+
+func reviewerIdentity(p *Principal) string {
+	if p == nil {
+		return ""
+	}
+	if email := strings.TrimSpace(p.Email); email != "" {
+		return email
+	}
+	return p.UserID
 }
 
 type createSubmissionRequest struct {
@@ -326,7 +339,7 @@ func (a *API) handleApproveSubmission(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	sub, err := a.Submissions.Approve(r.Context(), id, p.Email, body.ExpectedDigest)
+	sub, err := a.Submissions.Approve(r.Context(), id, reviewerIdentity(p), body.ExpectedDigest)
 	if err != nil {
 		writeSubmitError(w, r, err)
 		return
@@ -347,7 +360,7 @@ func (a *API) handleRejectSubmission(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	sub, err := a.Submissions.Reject(r.Context(), id, p.Email, body.Reason)
+	sub, err := a.Submissions.Reject(r.Context(), id, reviewerIdentity(p), body.Reason)
 	if err != nil {
 		writeSubmitError(w, r, err)
 		return
@@ -406,6 +419,9 @@ func writeSubmitError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, submit.ErrContextChanged):
 		writeError(w, r, newError(http.StatusConflict, "context_changed",
 			"the build context was uploaded again after it was reviewed; review the new upload before approving"))
+	case errors.Is(err, submit.ErrContextNotReviewed):
+		writeError(w, r, newError(http.StatusConflict, "context_not_reviewed",
+			"download and inspect this version of the build context before approving it"))
 	case errors.Is(err, submit.ErrQuotaExceeded):
 		writeError(w, r, newError(http.StatusForbidden, "submission_quota_exceeded",
 			"submission quota reached"))
@@ -444,7 +460,7 @@ func (a *API) handleInternalSubmissionContext(w http.ResponseWriter, r *http.Req
 	if !ok {
 		return
 	}
-	streamSubmissionContext(w, r, rc, digest)
+	_ = streamSubmissionContext(w, r, rc, digest)
 }
 
 // handleAdminSubmissionContext uses attachment disposition to prevent rendering the untrusted archive.
@@ -455,8 +471,16 @@ func (a *API) handleAdminSubmissionContext(w http.ResponseWriter, r *http.Reques
 	}
 	w.Header().Set("Content-Disposition", `attachment; filename="context.tar.gz"`)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	a.audit(r, "submission.context.download", r.PathValue("id"))
-	streamSubmissionContext(w, r, rc, digest)
+	id := r.PathValue("id")
+	a.audit(r, "submission.context.download", id)
+	if !streamSubmissionContext(w, r, rc, digest) || digest == "" {
+		return
+	}
+	if reviewer := reviewerIdentity(principalFromContext(r.Context())); reviewer != "" {
+		if err := a.Submissions.RecordReviewDownload(r.Context(), id, reviewer, digest); err != nil {
+			log.Printf("api: record review download for %s (request_id=%s): %v", id, requestIDFromContext(r.Context()), err)
+		}
+	}
 }
 
 // openSubmissionContext writes the error response when opening the blob fails.
@@ -474,13 +498,13 @@ func (a *API) openSubmissionContext(w http.ResponseWriter, r *http.Request) (io.
 }
 
 // streamSubmissionContext holds the final chunk until the recorded digest matches; failure aborts the response.
-func streamSubmissionContext(w http.ResponseWriter, r *http.Request, rc io.ReadCloser, digest string) {
+func streamSubmissionContext(w http.ResponseWriter, r *http.Request, rc io.ReadCloser, digest string) bool {
 	defer rc.Close()
 	w.Header().Set("Content-Type", "application/gzip")
 	if digest == "" {
 		// Older contexts have no recorded digest to verify.
-		_, _ = io.Copy(w, rc)
-		return
+		_, err := io.Copy(w, rc)
+		return err == nil
 	}
 	w.Header().Set(contextDigestHeader, digest)
 	h := sha256.New()
@@ -491,7 +515,7 @@ func streamSubmissionContext(w http.ResponseWriter, r *http.Request, rc io.ReadC
 		if n > 0 {
 			if len(held) > 0 {
 				if _, werr := w.Write(held); werr != nil {
-					return
+					return false
 				}
 			}
 			held = append(held[:0], buf[:n]...)
@@ -509,7 +533,8 @@ func streamSubmissionContext(w http.ResponseWriter, r *http.Request, rc io.ReadC
 		log.Printf("api: submission %s context hashes to %s, the row records %s; response aborted", r.PathValue("id"), got, digest)
 		panic(http.ErrAbortHandler)
 	}
-	_, _ = w.Write(held)
+	_, werr := w.Write(held)
+	return werr == nil
 }
 
 var _ SubmissionService = (*submit.Manager)(nil)

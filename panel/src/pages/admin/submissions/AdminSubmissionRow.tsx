@@ -31,7 +31,7 @@ interface AdminSubmissionRowProps {
   confirmingDelete: boolean;
   reviewedDigest?: string;
   onToggleExpand: () => void;
-  onApprove: () => void;
+  onOpenApprove: () => void;
   onOpenReject: () => void;
   onRequestDelete: () => void;
   onConfirmDelete: () => void;
@@ -53,7 +53,7 @@ export function AdminSubmissionRow({
   confirmingDelete,
   reviewedDigest,
   onToggleExpand,
-  onApprove,
+  onOpenApprove,
   onOpenReject,
   onRequestDelete,
   onConfirmDelete,
@@ -61,7 +61,14 @@ export function AdminSubmissionRow({
   onDownloadContext,
 }: AdminSubmissionRowProps) {
   const { t } = useTranslation("admin");
-  const approveDigest = reviewedDigest ?? sub.context_sha256;
+  const isStale = Boolean(reviewedDigest && sub.context_sha256 && reviewedDigest !== sub.context_sha256);
+  const approveDisabled = anyBusy || !sub.context_sha256 || isStale;
+  let approveTitle = t("approve_btn");
+  if (!sub.context_sha256) {
+    approveTitle = t("approve_needs_context");
+  } else if (isStale) {
+    approveTitle = t("context_sha256_stale", { digest: (reviewedDigest ?? "").slice(0, 12) });
+  }
 
   return (
     <div className="flex flex-col">
@@ -108,10 +115,10 @@ export function AdminSubmissionRow({
                     "h-7 w-7 text-emerald-500 hover:text-emerald-600",
                     "border-emerald-500/20 hover:bg-emerald-500/10 focus-visible:ring-emerald-500",
                   )}
-                  onClick={onApprove}
-                  disabled={anyBusy || !approveDigest}
+                  onClick={onOpenApprove}
+                  disabled={approveDisabled}
                   aria-label={t("approve_btn")}
-                  title={approveDigest ? t("approve_btn") : t("approve_needs_context")}
+                  title={approveTitle}
                 >
                   {isBusyApprove ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
                 </Button>
@@ -209,6 +216,11 @@ export function AdminSubmissionRow({
               )}
               {sub.status === "pending_review" && sub.context_sha256 && !reviewedDigest && (
                 <p className="mt-1 text-muted-foreground/80">{t("context_sha256_hint")}</p>
+              )}
+              {sub.context_uploaded_at && (
+                <p className="mt-1 text-muted-foreground/80">
+                  {t("approve_dialog_uploaded_at")}: {formatAbsolute(sub.context_uploaded_at, locale)}
+                </p>
               )}
             </div>
             {sub.image_ref && (

@@ -1549,11 +1549,24 @@ func TestSubmitStoreContract(t *testing.T) {
 	}
 
 	reviewed, swapped := strings.Repeat("a", 64), strings.Repeat("b", 64)
-	if ok, err := s.SetContextDigest(ctx, id, reviewed); err != nil || !ok {
+	uploadedAt := now.Add(time.Minute).Truncate(time.Microsecond)
+	if ok, err := s.SetContextDigest(ctx, id, reviewed, uploadedAt); err != nil || !ok {
 		t.Fatalf("SetContextDigest = (%v, %v), want (true, nil)", ok, err)
 	}
-	if got, _ := s.GetSubmission(ctx, id); got.ContextSHA256 != reviewed {
-		t.Fatalf("context_sha256 = %q, want %q", got.ContextSHA256, reviewed)
+	if got, _ := s.GetSubmission(ctx, id); got.ContextSHA256 != reviewed || got.ContextUploadedAt == nil || !got.ContextUploadedAt.Truncate(time.Microsecond).Equal(uploadedAt) {
+		t.Fatalf("context_sha256/uploaded_at = (%q, %v), want (%q, %v)", got.ContextSHA256, got.ContextUploadedAt, reviewed, uploadedAt)
+	}
+	if ok, err := s.ApproveSubmission(ctx, id, "reviewer@example.net", "registry/x:1", reviewed, now); err != nil || ok {
+		t.Fatalf("approve before reviewer downloaded digest = (%v, %v), want (false, nil)", ok, err)
+	}
+	if err := s.RecordReviewDownload(ctx, id, "reviewer@example.net", reviewed, now); err != nil {
+		t.Fatalf("RecordReviewDownload: %v", err)
+	}
+	if has, err := s.HasReviewDownload(ctx, id, "reviewer@example.net", reviewed); err != nil || !has {
+		t.Fatalf("HasReviewDownload = (%v, %v), want (true, nil)", has, err)
+	}
+	if ok, err := s.ApproveSubmission(ctx, id, "other-reviewer@example.net", "registry/x:1", reviewed, now); err != nil || ok {
+		t.Fatalf("approve by another reviewer without download = (%v, %v), want (false, nil)", ok, err)
 	}
 	if ok, err := s.ApproveSubmission(ctx, id, "reviewer@example.net", "registry/x:1", swapped, now); err != nil || ok {
 		t.Fatalf("approve naming another digest = (%v, %v), want (false, nil)", ok, err)
@@ -1566,7 +1579,7 @@ func TestSubmitStoreContract(t *testing.T) {
 	if ok, err := s.ApproveSubmission(ctx, id, "reviewer@example.net", "registry/x:1", reviewed, now); err != nil || ok {
 		t.Fatalf("second approve = (%v, %v), want (false, nil)", ok, err)
 	}
-	if ok, err := s.SetContextDigest(ctx, id, swapped); err != nil || ok {
+	if ok, err := s.SetContextDigest(ctx, id, swapped, now); err != nil || ok {
 		t.Fatalf("SetContextDigest after approve = (%v, %v), want (false, nil)", ok, err)
 	}
 	if ok, err := s.RejectSubmission(ctx, id, "reviewer@example.net", "no", now); err != nil || ok {

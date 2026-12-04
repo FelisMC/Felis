@@ -53,6 +53,11 @@ type fakeSubmissions struct {
 	approvedDigest string
 	openDigest     string
 
+	downloadID       string
+	downloadReviewer string
+	downloadDigest   string
+	downloadErr      error
+
 	// The chunked upload: what the handler forwarded, and canned outcomes.
 	chunkID     string
 	chunkBy     string
@@ -161,6 +166,11 @@ func (f *fakeSubmissions) OpenContext(_ context.Context, id string) (io.ReadClos
 		return nil, "", f.openErr
 	}
 	return io.NopCloser(strings.NewReader(f.openBody)), f.openDigest, nil
+}
+
+func (f *fakeSubmissions) RecordReviewDownload(_ context.Context, id, reviewer, digest string) error {
+	f.downloadID, f.downloadReviewer, f.downloadDigest = id, reviewer, digest
+	return f.downloadErr
 }
 
 func appSubAPI(s SubmissionService) *API {
@@ -603,6 +613,13 @@ func TestApproveSubmissionForwardsTheReviewedDigest(t *testing.T) {
 		t.Fatalf("code = %d body %s, want 409 context_changed", w.Code, w.Body.String())
 	}
 
+	fs = &fakeSubmissions{approveErr: submit.ErrContextNotReviewed}
+	w = do(adminSubAPI(fs).ExternalHandler(), "POST", "/api/v1/submissions/sub-9/approve",
+		`{"expected_digest":"`+digest+`"}`, nil)
+	if w.Code != http.StatusConflict || decodeErr(t, w) != "context_not_reviewed" {
+		t.Fatalf("code = %d body %s, want 409 context_not_reviewed", w.Code, w.Body.String())
+	}
+
 	w = do(adminSubAPI(&fakeSubmissions{}).ExternalHandler(), "POST", "/api/v1/submissions/sub-9/approve",
 		`{"digest":"x"}`, nil)
 	if w.Code != http.StatusBadRequest {
@@ -752,7 +769,7 @@ func TestAdminSubmissionContextRoute(t *testing.T) {
 		}
 	})
 
-	t.Run("names the recorded digest", func(t *testing.T) {
+	t.Run("names the recorded digest and records reviewer download", func(t *testing.T) {
 		body := "\x1f\x8b\x08\x00blob"
 		sum := sha256.Sum256([]byte(body))
 		fs := &fakeSubmissions{openBody: body, openDigest: hex.EncodeToString(sum[:])}
@@ -763,9 +780,12 @@ func TestAdminSubmissionContextRoute(t *testing.T) {
 		if got := w.Header().Get("X-Felis-Context-Sha256"); got != fs.openDigest {
 			t.Fatalf("digest header = %q, want %q", got, fs.openDigest)
 		}
+		if fs.downloadID != "sub-7" || fs.downloadReviewer != "admin@example.net" || fs.downloadDigest != fs.openDigest {
+			t.Fatalf("review download not recorded accurately: (%q, %q, %q)", fs.downloadID, fs.downloadReviewer, fs.downloadDigest)
+		}
 	})
 
-	t.Run("aborts a blob that does not match", func(t *testing.T) {
+	t.Run("aborts a blob that does not match without recording download", func(t *testing.T) {
 		big := "\x1f\x8b" + strings.Repeat("x", 100<<10)
 		fs := &fakeSubmissions{openBody: big, openDigest: strings.Repeat("0", 64)}
 		srv := httptest.NewServer(adminSubAPI(fs).ExternalHandler())
@@ -781,6 +801,9 @@ func TestAdminSubmissionContextRoute(t *testing.T) {
 		}
 		if len(got) >= len(big) {
 			t.Fatalf("received all %d bytes before the abort", len(got))
+		}
+		if fs.downloadID != "" {
+			t.Fatalf("aborted stream unexpectedly recorded review download: %q", fs.downloadID)
 		}
 	})
 

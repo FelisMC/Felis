@@ -15,7 +15,7 @@ func NewPGStore(db *sql.DB) *PGStore { return &PGStore{db: db} }
 var _ Store = (*PGStore)(nil)
 
 const submissionColumns = `id, submitted_by, display_name, context_ref, status,
-	image_ref, build_id, reviewed_by, reject_reason, created_at, reviewed_at, context_sha256`
+	image_ref, build_id, reviewed_by, reject_reason, created_at, reviewed_at, context_sha256, context_uploaded_at`
 
 // CreateSubmission uses a per-user advisory lock so concurrent replicas cannot exceed the pending-row cap.
 func (s *PGStore) CreateSubmission(ctx context.Context, sub *Submission, maxPending int) (int, error) {
@@ -110,14 +110,37 @@ func (s *PGStore) cas(ctx context.Context, q string, args ...any) (bool, error) 
 func (s *PGStore) ApproveSubmission(ctx context.Context, id, reviewedBy, imageRef, digest string, at time.Time) (bool, error) {
 	const q = `UPDATE image_submissions
 		SET status = 'approved', image_ref = $2, reviewed_by = $3, reviewed_at = $4
-		WHERE id = $1 AND status = 'pending_review' AND COALESCE(context_sha256, '') = $5`
+		WHERE id = $1 AND status = 'pending_review' AND COALESCE(context_sha256, '') = $5
+		  AND ($5 = '' OR EXISTS (
+			SELECT 1 FROM submission_context_downloads d
+			WHERE d.submission_id = $1 AND d.reviewer_id = $3 AND d.context_sha256 = $5
+		  ))`
 	return s.cas(ctx, q, id, imageRef, reviewedBy, at, digest)
 }
 
-func (s *PGStore) SetContextDigest(ctx context.Context, id, digest string) (bool, error) {
-	const q = `UPDATE image_submissions SET context_sha256 = $2
+func (s *PGStore) SetContextDigest(ctx context.Context, id, digest string, at time.Time) (bool, error) {
+	const q = `UPDATE image_submissions SET context_sha256 = $2, context_uploaded_at = $3
 		WHERE id = $1 AND status = 'pending_review'`
-	return s.cas(ctx, q, id, digest)
+	return s.cas(ctx, q, id, digest, at)
+}
+
+func (s *PGStore) RecordReviewDownload(ctx context.Context, id, reviewer, digest string, at time.Time) error {
+	const q = `INSERT INTO submission_context_downloads (submission_id, reviewer_id, context_sha256, downloaded_at)
+		VALUES ($1, $2, $3, $4)
+		ON CONFLICT (submission_id, reviewer_id, context_sha256)
+		DO UPDATE SET downloaded_at = EXCLUDED.downloaded_at`
+	_, err := s.db.ExecContext(ctx, q, id, reviewer, digest, at)
+	return err
+}
+
+func (s *PGStore) HasReviewDownload(ctx context.Context, id, reviewer, digest string) (bool, error) {
+	const q = `SELECT EXISTS(
+		SELECT 1 FROM submission_context_downloads
+		WHERE submission_id = $1 AND reviewer_id = $2 AND context_sha256 = $3
+	)`
+	var exists bool
+	err := s.db.QueryRowContext(ctx, q, id, reviewer, digest).Scan(&exists)
+	return exists, err
 }
 
 func (s *PGStore) RejectSubmission(ctx context.Context, id, reviewedBy, reason string, at time.Time) (bool, error) {
@@ -188,12 +211,12 @@ func scanSubmissionRows(row rowScanner) (*Submission, error) {
 		sub                                         Submission
 		status                                      string
 		imageRef, buildID, reviewedBy, rejectReason sql.NullString
-		reviewedAt                                  sql.NullTime
+		reviewedAt, uploadedAt                      sql.NullTime
 		digest                                      sql.NullString
 	)
 	if err := row.Scan(
 		&sub.ID, &sub.SubmittedBy, &sub.DisplayName, &sub.ContextRef, &status,
-		&imageRef, &buildID, &reviewedBy, &rejectReason, &sub.CreatedAt, &reviewedAt, &digest,
+		&imageRef, &buildID, &reviewedBy, &rejectReason, &sub.CreatedAt, &reviewedAt, &digest, &uploadedAt,
 	); err != nil {
 		return nil, err
 	}
@@ -206,6 +229,10 @@ func scanSubmissionRows(row rowScanner) (*Submission, error) {
 	if reviewedAt.Valid {
 		t := reviewedAt.Time
 		sub.ReviewedAt = &t
+	}
+	if uploadedAt.Valid {
+		t := uploadedAt.Time
+		sub.ContextUploadedAt = &t
 	}
 	return &sub, nil
 }

@@ -14,6 +14,7 @@ import { api, humanizeError } from "@/lib/api";
 import { useAsync } from "@/lib/hooks";
 import type { ApiError, Submission, SubmissionStatus } from "@/lib/types";
 import { AdminSubmissionRow } from "./submissions/AdminSubmissionRow";
+import { ApproveSubmissionDialog } from "./submissions/ApproveSubmissionDialog";
 import { RejectSubmissionDialog } from "./submissions/RejectSubmissionDialog";
 
 const PAGE_SIZE = 10;
@@ -24,6 +25,9 @@ export function SubmissionsPage({ embedded = false }: { embedded?: boolean } = {
   const locale = i18n.language;
   const now = Date.now();
 
+  const [approvingId, setApprovingId] = useState<string | null>(null);
+  const [approvingFallback, setApprovingFallback] = useState<Submission | null>(null);
+  const [manualDigest, setManualDigest] = useState("");
   const [rejectDialogOpen, setRejectDialogOpen] = useState(false);
   const [rejectingId, setRejectingId] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState("");
@@ -32,7 +36,7 @@ export function SubmissionsPage({ embedded = false }: { embedded?: boolean } = {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [busyType, setBusyType] = useState<"approve" | "reject" | "delete" | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
-  // Approve the downloaded context digest; use the listed digest for reviews completed elsewhere.
+  // Session-only map of digests explicitly downloaded by the reviewer in this view.
   const [reviewedDigests, setReviewedDigests] = useState<Record<string, string>>({});
   // Delete arms the row before firing because deletion also reclaims uploaded build context.
   const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
@@ -66,6 +70,10 @@ export function SubmissionsPage({ embedded = false }: { embedded?: boolean } = {
   );
   const { data, error, loading, reload } = useAsync(listSubmissions, [listSubmissions], { keepPrevious: true });
   const submissions = useMemo<Submission[]>(() => data?.submissions ?? [], [data]);
+  const approvingSub = useMemo(() => {
+    if (!approvingId) return null;
+    return submissions.find((s) => s.id === approvingId) ?? approvingFallback;
+  }, [approvingId, approvingFallback, submissions]);
   const matching = data?.total ?? 0;
 
   // Stat cards and filter counts always reflect the full queue regardless of active filter.
@@ -85,20 +93,29 @@ export function SubmissionsPage({ embedded = false }: { embedded?: boolean } = {
     if (data && data.submissions.length === 0 && page > 1) setPage(Math.max(1, Math.ceil(data.total / PAGE_SIZE)));
   }, [data, page]);
 
-  async function handleApprove(sub: Submission) {
-    const digest = reviewedDigests[sub.id] ?? sub.context_sha256;
-    if (busyId || !digest) return;
-    setBusyId(sub.id);
+  function openApproveDialog(sub: Submission) {
+    setApprovingId(sub.id);
+    setApprovingFallback(sub);
+    setManualDigest("");
+    setActionError(null);
+  }
+
+  async function handleApproveConfirm(expectedDigest: string) {
+    if (!approvingSub || busyId || !expectedDigest) return;
+    setBusyId(approvingSub.id);
     setBusyType("approve");
     setActionError(null);
     try {
-      await api.approveSubmission(sub.id, digest);
+      await api.approveSubmission(approvingSub.id, expectedDigest);
+      setApprovingId(null);
+      setApprovingFallback(null);
+      setManualDigest("");
       reload();
     } catch (err) {
       setActionError(humanizeError(err));
       // Discard stale local download digest when a newer upload replaced the context.
       if ((err as Partial<ApiError>).code === "context_changed") {
-        setReviewedDigests(({ [sub.id]: _stale, ...rest }) => rest);
+        setReviewedDigests(({ [approvingSub.id]: _stale, ...rest }) => rest);
         reload();
       }
     } finally {
@@ -255,7 +272,7 @@ export function SubmissionsPage({ embedded = false }: { embedded?: boolean } = {
                       confirmingDelete={confirmingDelete === sub.id}
                       reviewedDigest={reviewedDigests[sub.id]}
                       onToggleExpand={() => setExpandedId(expandedId === sub.id ? null : sub.id)}
-                      onApprove={() => handleApprove(sub)}
+                      onOpenApprove={() => openApproveDialog(sub)}
                       onOpenReject={() => openRejectDialog(sub.id)}
                       onRequestDelete={() => setConfirmingDelete(sub.id)}
                       onConfirmDelete={() => handleDelete(sub.id)}
@@ -275,6 +292,32 @@ export function SubmissionsPage({ embedded = false }: { embedded?: boolean } = {
           })()}
         </CardContent>
       </Card>
+
+      <ApproveSubmissionDialog
+        submission={approvingSub}
+        reviewedDigest={approvingSub ? reviewedDigests[approvingSub.id] : undefined}
+        manualDigest={manualDigest}
+        locale={locale}
+        now={now}
+        busy={!!busyId}
+        approving={!!busyId && busyType === "approve"}
+        downloading={approvingSub ? downloadingId === approvingSub.id : false}
+        anyDownloading={!!downloadingId}
+        error={approvingSub ? actionError : null}
+        onOpenChange={(o) => {
+          if (!o) {
+            setApprovingId(null);
+            setApprovingFallback(null);
+            setManualDigest("");
+            setActionError(null);
+          }
+        }}
+        onManualDigestChange={setManualDigest}
+        onDownloadContext={() => {
+          if (approvingSub) void handleDownloadContext(approvingSub);
+        }}
+        onConfirm={(digest) => void handleApproveConfirm(digest)}
+      />
 
       <RejectSubmissionDialog
         open={rejectDialogOpen}

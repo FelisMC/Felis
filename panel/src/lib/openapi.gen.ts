@@ -5726,6 +5726,11 @@ export interface components {
             build_error?: string;
             reviewed_by?: string;
             reject_reason?: string;
+            /**
+             * Format: date-time
+             * @description Omitted until the build context archive has been uploaded.
+             */
+            context_uploaded_at?: string;
             /** Format: date-time */
             created_at: string;
             /**
@@ -16860,7 +16865,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description The submission has already been reviewed (already_reviewed), or its context was uploaded again after the reviewed digest (context_changed). */
+            /** @description The submission has already been reviewed (already_reviewed), its context was not yet downloaded by the reviewing admin (context_not_reviewed), or its context was uploaded again after the reviewed digest (context_changed). */
             409: {
                 headers: {
                     [name: string]: unknown;

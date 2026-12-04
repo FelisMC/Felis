@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import i18next from "i18next";
@@ -9,6 +9,8 @@ import type { Submission, SubmissionPage } from "@/lib/types";
 
 const calls = vi.hoisted(() => ({
   listSubmissions: vi.fn(),
+  approveSubmission: vi.fn(),
+  downloadSubmissionContext: vi.fn(),
 }));
 vi.mock("@/lib/config", () => ({ loadConfig: () => Promise.resolve({}) }));
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -24,6 +26,7 @@ const SUB: Submission = {
   status: "pending_review",
   created_at: new Date().toISOString(),
   context_sha256: "c".repeat(64),
+  context_uploaded_at: "2026-12-04T10:00:00.000Z",
 };
 
 // One row of a 23-row queue: the rest live on the server's other pages.
@@ -36,6 +39,10 @@ const PAGE: SubmissionPage = {
 beforeEach(() => {
   calls.listSubmissions.mockReset();
   calls.listSubmissions.mockResolvedValue(PAGE);
+  calls.approveSubmission.mockReset();
+  calls.approveSubmission.mockResolvedValue({ ...SUB, status: "approved" });
+  calls.downloadSubmissionContext.mockReset();
+  calls.downloadSubmissionContext.mockResolvedValue(SUB.context_sha256);
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -121,5 +128,58 @@ describe("SubmissionsPage", () => {
     await userEvent.click(screen.getByRole("radio", { name: "Rejected (1)" }));
     expect(await screen.findByText("No matches")).toBeTruthy();
     expect(screen.queryByText(/^Page \d+ of/)).toBeNull();
+  });
+
+  it("opens confirmation without falling back to the listed digest and requires download or manual sha256", async () => {
+    renderPage();
+    await screen.findByText("Sky Block Pack");
+
+    await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect(calls.approveSubmission).not.toHaveBeenCalled();
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Approve Submission")).toBeTruthy();
+    expect(within(dialog).getByText(SUB.context_sha256!)).toBeTruthy();
+    expect(within(dialog).getByText(/Last upload:/)).toBeTruthy();
+
+    const confirmBtn = within(dialog).getByRole("button", { name: "Confirm Approve" }) as HTMLButtonElement;
+    expect(confirmBtn.disabled).toBe(true);
+
+    // Downloading inside the dialog verifies the digest and unlocks confirmation.
+    await userEvent.click(within(dialog).getByRole("button", { name: "Download context" }));
+    expect(calls.downloadSubmissionContext).toHaveBeenCalledWith("sub-7");
+    await vi.waitFor(() => expect(confirmBtn.disabled).toBe(false));
+    expect(within(dialog).getByText(/Matches the archive downloaded/)).toBeTruthy();
+
+    await userEvent.click(confirmBtn);
+    await vi.waitFor(() => expect(calls.approveSubmission).toHaveBeenCalledWith("sub-7", "c".repeat(64)));
+  });
+
+  it("accepts manual sha256 when reviewed elsewhere, and blocks approval if a downloaded digest became stale", async () => {
+    const manualDigest = "a".repeat(64);
+    const replacementDigest = "d".repeat(64);
+    calls.downloadSubmissionContext.mockResolvedValue("b".repeat(64));
+
+    renderPage();
+    await screen.findByText("Sky Block Pack");
+
+    // Manual 64-hex digest entry unlocks confirmation without falling back to sub.context_sha256.
+    await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+    const dialog = await screen.findByRole("dialog");
+    const confirmBtn = within(dialog).getByRole("button", { name: "Confirm Approve" }) as HTMLButtonElement;
+    const input = within(dialog).getByLabelText("Verified SHA-256 Digest");
+    await userEvent.type(input, manualDigest);
+    expect(confirmBtn.disabled).toBe(false);
+    await userEvent.click(confirmBtn);
+    await vi.waitFor(() => expect(calls.approveSubmission).toHaveBeenCalledWith("sub-7", manualDigest));
+
+    // Downloading an older digest that no longer matches the listed context disables confirmation.
+    calls.listSubmissions.mockResolvedValue({ ...PAGE, submissions: [{ ...SUB, context_sha256: replacementDigest }] });
+    await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+    const staleDialog = await screen.findByRole("dialog");
+    await userEvent.click(within(staleDialog).getByRole("button", { name: "Download context" }));
+    await vi.waitFor(() => expect(within(staleDialog).getByText(/was replaced by a new upload/)).toBeTruthy());
+    const staleConfirm = within(staleDialog).getByRole("button", { name: "Confirm Approve" }) as HTMLButtonElement;
+    expect(staleConfirm.disabled).toBe(true);
   });
 });

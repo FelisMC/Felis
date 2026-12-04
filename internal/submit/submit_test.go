@@ -93,7 +93,8 @@ const (
 
 // fakeStore is an in-memory Store with CAS semantics and error injection.
 type fakeStore struct {
-	subs map[string]*Submission
+	subs      map[string]*Submission
+	downloads map[string]time.Time
 
 	createErr  error
 	countErr   error
@@ -110,7 +111,16 @@ type fakeStore struct {
 	beforeApprove func()
 }
 
-func newFakeStore() *fakeStore { return &fakeStore{subs: map[string]*Submission{}} }
+func newFakeStore() *fakeStore {
+	return &fakeStore{
+		subs:      map[string]*Submission{},
+		downloads: map[string]time.Time{},
+	}
+}
+
+func downloadKey(id, reviewer, digest string) string {
+	return id + "\x00" + reviewer + "\x00" + digest
+}
 
 func (f *fakeStore) CreateSubmission(_ context.Context, s *Submission, maxPending int) (int, error) {
 	if f.countErr != nil {
@@ -184,13 +194,28 @@ func (f *fakeStore) ApproveSubmission(_ context.Context, id, reviewedBy, imageRe
 	return true, nil
 }
 
-func (f *fakeStore) SetContextDigest(_ context.Context, id, digest string) (bool, error) {
+func (f *fakeStore) SetContextDigest(_ context.Context, id, digest string, at time.Time) (bool, error) {
 	s, ok := f.subs[id]
 	if !ok || s.Status != StatusPendingReview {
 		return false, nil
 	}
 	s.ContextSHA256 = digest
+	t := at
+	s.ContextUploadedAt = &t
 	return true, nil
+}
+
+func (f *fakeStore) RecordReviewDownload(_ context.Context, id, reviewer, digest string, at time.Time) error {
+	if f.downloads == nil {
+		f.downloads = map[string]time.Time{}
+	}
+	f.downloads[downloadKey(id, reviewer, digest)] = at
+	return nil
+}
+
+func (f *fakeStore) HasReviewDownload(_ context.Context, id, reviewer, digest string) (bool, error) {
+	_, ok := f.downloads[downloadKey(id, reviewer, digest)]
+	return ok, nil
 }
 
 func (f *fakeStore) RejectSubmission(_ context.Context, id, reviewedBy, reason string, at time.Time) (bool, error) {
@@ -885,6 +910,9 @@ func TestApprovedContextsLeaveTheUploadersBudget(t *testing.T) {
 	if _, err := upload(b); !errors.Is(err, ErrQuotaExceeded) {
 		t.Fatalf("upload B beside a pending A = %v, want ErrQuotaExceeded", err)
 	}
+	if err := m.RecordReviewDownload(ctx, a.ID, "admin@example.test", a.ContextSHA256); err != nil {
+		t.Fatalf("record review download A: %v", err)
+	}
 	if _, err := m.Approve(ctx, a.ID, "admin@example.test", a.ContextSHA256); err != nil {
 		t.Fatalf("approve A: %v", err)
 	}
@@ -1092,8 +1120,11 @@ func TestApproveProceedsWithUploadedContext(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UploadContext: %v", err)
 	}
-	if up.ContextSHA256 != sha256Hex(gzBody("mods")) {
-		t.Fatalf("upload digest = %q, want the stored bytes' sha256", up.ContextSHA256)
+	if up.ContextSHA256 != sha256Hex(gzBody("mods")) || up.ContextUploadedAt == nil {
+		t.Fatalf("upload digest/time = (%q, %v), want stored sha256 and timestamp", up.ContextSHA256, up.ContextUploadedAt)
+	}
+	if err := m.RecordReviewDownload(context.Background(), seed.ID, "admin@x", up.ContextSHA256); err != nil {
+		t.Fatalf("RecordReviewDownload: %v", err)
 	}
 
 	sub, err := m.Approve(context.Background(), seed.ID, "admin@x", up.ContextSHA256)
@@ -1121,18 +1152,33 @@ func TestApproveBindsTheReviewedDigest(t *testing.T) {
 		t.Fatal(err)
 	}
 	reviewed := sha256Hex(benign)
+	if err := m.RecordReviewDownload(ctx, seed.ID, "admin@x", reviewed); err != nil {
+		t.Fatal(err)
+	}
+
+	// Approving without downloading first (even with the matching digest) must be refused.
+	if err := m.RecordReviewDownload(ctx, seed.ID, "admin@other", reviewed); err != nil {
+		t.Fatal(err)
+	}
 
 	// The swap lands after the review.
 	if _, err := m.UploadContext(ctx, seed.ID, "user-1", strings.NewReader(evil)); err != nil {
 		t.Fatal(err)
 	}
+	evilDigest := sha256Hex(evil)
 	if _, err := m.Approve(ctx, seed.ID, "admin@x", reviewed); !errors.Is(err, ErrContextChanged) {
 		t.Fatalf("approve after a swap = %v, want ErrContextChanged", err)
+	}
+	if _, err := m.Approve(ctx, seed.ID, "admin@x", evilDigest); !errors.Is(err, ErrContextNotReviewed) {
+		t.Fatalf("approve new upload without downloading it = %v, want ErrContextNotReviewed", err)
 	}
 
 	// The swap lands between the Manager's read and its CAS.
 	if _, err := m.UploadContext(ctx, seed.ID, "user-1", strings.NewReader(benign)); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := m.Approve(ctx, seed.ID, "unreviewed-admin@x", reviewed); !errors.Is(err, ErrContextNotReviewed) {
+		t.Fatalf("approve by reviewer who never downloaded = %v, want ErrContextNotReviewed", err)
 	}
 	st.beforeApprove = func() { st.subs[seed.ID].ContextSHA256 = sha256Hex(evil) }
 	if _, err := m.Approve(ctx, seed.ID, "admin@x", reviewed); !errors.Is(err, ErrContextChanged) {

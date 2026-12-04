@@ -93,6 +93,7 @@
   "scan_document_not_kept": "The scan document was not retained for this build. The file may have exceeded the size limit or its generation step may have failed.",
   "already_reviewed": "This submission has already been reviewed.",
   "context_changed": "The build context was uploaded again during review. Download and review the latest content before approval.",
+  "context_not_reviewed": "Download and inspect the current build context before approving this submission.",
   "submission_quota_exceeded": "The submission quota has been reached for pending reviews or uploaded storage. Withdraw a pending submission if required. Rejected uploads release storage seven days after review; approved submissions do not count toward the quota.",
   "submission_cooldown": "Too many submission requests — try again shortly.",
   "submissions_unavailable": "Submission processing is currently unavailable.",

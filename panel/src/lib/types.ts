@@ -945,6 +945,8 @@ export interface Submission {
   reviewed_at?: string;
   /** sha256 of the uploaded context; approval must name it (migration 0025). */
   context_sha256?: string;
+  /** Timestamp when the current context digest was uploaded (migration 0045). */
+  context_uploaded_at?: string;
 }
 
 // received is the next offset; part_max_bytes and max_context_bytes bound uploads.

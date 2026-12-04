@@ -93,6 +93,7 @@
   "scan_document_not_kept": "构建未留存此扫描文件，可能由于文件过大或生成步骤失败。",
   "already_reviewed": "该提交已经审核过了。",
   "context_changed": "构建上下文在审核期间已被重新上传。请重新下载并审核最新内容后再批准。",
+  "context_not_reviewed": "请先下载并审阅当前版本的构建上下文后再批准提交。",
   "submission_quota_exceeded": "提交配额已满，待审核数量或上传存储已达上限。可撤回待审核提交；被拒绝的上传在审核 7 天后释放空间，已批准的提交不计入配额。",
   "submission_cooldown": "操作太频繁——请稍后再试。",
   "submissions_unavailable": "提交流程当前不可用。",

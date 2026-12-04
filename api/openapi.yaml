@@ -2110,6 +2110,10 @@ components:
         context_sha256:
           type: string
           description: Lowercase hex sha256 of the uploaded context tarball; omitted until one is uploaded. Approval must name it.
+        context_uploaded_at:
+          type: string
+          format: date-time
+          description: Timestamp when the current context_sha256 was uploaded; omitted until an upload occurs.
         status:
           type: string
           enum: [pending_review, approved, rejected]
@@ -12779,8 +12783,9 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           description: >-
-            The submission has already been reviewed (already_reviewed), or its context was
-            uploaded again after the reviewed digest (context_changed).
+            The submission has already been reviewed (already_reviewed), its context was
+            uploaded again after the reviewed digest (context_changed), or the approving
+            reviewer has not downloaded this version (context_not_reviewed).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
