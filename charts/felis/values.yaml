@@ -77,3 +77,8 @@ networkPolicies:
   registryNodeCIDRs: []
   # External package mirror CIDRs allowed from build pods (empty = no internet egress from builds).
   packageSourceCIDRs: []
+
+controlPlane:
+  # Pin control-plane workloads to control-plane nodes (protected by Kubernetes NodeRestriction).
+  requireControlPlaneNode: true
+  nodeSelector: {}

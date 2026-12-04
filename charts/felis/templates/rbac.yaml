@@ -3,52 +3,453 @@ kind: ServiceAccount
 metadata:
   name: felis-api
   namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
 ---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: felis-operator
   namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+{{- if .Values.cronjobs.watchdog.enabled }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: felis-watchdog
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+{{- end }}
+{{- if .Values.cronjobs.dbBackup.enabled }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: felis-db-backup
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+{{- end }}
+{{- if .Values.cronjobs.reaper.enabled }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: felis-reaper
+  namespace: {{ .Values.namespaces.minecraft }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+{{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
+kind: Role
 metadata:
-  name: felis-control-plane-{{ .Release.Namespace }}
+  name: felis-api
+  namespace: {{ .Values.namespaces.minecraft }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
 rules:
-  - apiGroups: [""]
-    resources: ["nodes"]
-    verbs: ["get", "list", "watch", "patch", "update"]
-  - apiGroups: [""]
-    resources: ["pods", "pods/log", "pods/exec", "services", "secrets", "configmaps", "persistentvolumeclaims", "events"]
-    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-  - apiGroups: ["apps"]
-    resources: ["deployments", "statefulsets"]
-    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-  - apiGroups: ["batch"]
-    resources: ["jobs", "cronjobs"]
-    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-  - apiGroups: ["networking.k8s.io"]
-    resources: ["networkpolicies"]
-    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-  - apiGroups: ["coordination.k8s.io"]
-    resources: ["leases"]
-    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   - apiGroups: ["felis.lolicon.best"]
-    resources: ["minecraftservers", "minecraftservers/status", "minecraftservers/finalizers"]
-    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+    resources: ["minecraftservers"]
+    verbs: ["get", "list", "watch", "create", "patch"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "create", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["get", "list", "create"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create", "get", "delete", "list", "patch"]
+  - apiGroups: ["apps"]
+    resources: ["statefulsets"]
+    verbs: ["get", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["statefulsets/scale"]
+    verbs: ["update"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["pods/attach"]
+    verbs: ["create"]
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["pods"]
+    verbs: ["list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
+kind: RoleBinding
 metadata:
-  name: felis-control-plane-{{ .Release.Namespace }}
+  name: felis-api
+  namespace: {{ .Values.namespaces.minecraft }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: felis-control-plane-{{ .Release.Namespace }}
+  kind: Role
+  name: felis-api
 subjects:
   - kind: ServiceAccount
     name: felis-api
     namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: felis-operator
+  namespace: {{ .Values.namespaces.minecraft }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["felis.lolicon.best"]
+    resources: ["minecraftservers"]
+    verbs: ["get", "list", "watch", "patch"]
+  - apiGroups: ["felis.lolicon.best"]
+    resources: ["minecraftservers/status"]
+    verbs: ["update"]
+  - apiGroups: ["apps"]
+    resources: ["statefulsets"]
+    verbs: ["get", "list", "watch", "create", "update"]
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["get", "list", "watch", "create", "update", "delete"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["get", "list", "watch", "create", "update", "delete"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "create"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "delete"]
+  - apiGroups: [""]
+    resources: ["pods/resize"]
+    verbs: ["patch"]
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: felis-operator
+  namespace: {{ .Values.namespaces.minecraft }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: felis-operator
+subjects:
   - kind: ServiceAccount
     name: felis-operator
     namespace: {{ .Release.Namespace }}
+{{- if .Values.cronjobs.watchdog.enabled }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: felis-watchdog
+  namespace: {{ .Values.namespaces.minecraft }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["felis.lolicon.best"]
+    resources: ["minecraftservers"]
+    verbs: ["list"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["list"]
+  - apiGroups: ["batch"]
+    resources: ["cronjobs"]
+    resourceNames: ["felis-reaper"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: felis-watchdog
+  namespace: {{ .Values.namespaces.minecraft }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: felis-watchdog
+subjects:
+  - kind: ServiceAccount
+    name: felis-watchdog
+    namespace: {{ .Release.Namespace }}
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: felis-api-builds
+  namespace: {{ .Values.namespaces.build }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create", "get", "delete"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: felis-api-builds
+  namespace: {{ .Values.namespaces.build }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: felis-api-builds
+subjects:
+  - kind: ServiceAccount
+    name: felis-api
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: felis-api-control
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["create"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    resourceNames: ["felis-api-loops"]
+    verbs: ["get", "update"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["felis-config", "felis-cloudflared", "felis-uploads-s3"]
+    verbs: ["get", "update"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["create"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["felis-api", "felis-cloudflared"]
+    verbs: ["get", "update"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["felis-cloudflared"]
+    verbs: ["delete"]
+  - apiGroups: [""]
+    resources: ["services"]
+    resourceNames: ["felis-api"]
+    verbs: ["get", "update"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["create"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    resourceNames: ["felis-cloudflared-egress", "felis-api-cloudflared-ingress"]
+    verbs: ["get", "update", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: felis-api-control
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: felis-api-control
+subjects:
+  - kind: ServiceAccount
+    name: felis-api
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: felis-operator-leases
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["create"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    resourceNames: ["felis-operator"]
+    verbs: ["get", "update"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: felis-operator-leases
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: felis-operator-leases
+subjects:
+  - kind: ServiceAccount
+    name: felis-operator
+    namespace: {{ .Release.Namespace }}
+{{- if .Values.cronjobs.watchdog.enabled }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: felis-watchdog-control
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["felis-postgres", "felis-api", "felis-operator", "registry"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["services"]
+    resourceNames: ["felis-api"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["felis-smtp"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: felis-watchdog-control
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: felis-watchdog-control
+subjects:
+  - kind: ServiceAccount
+    name: felis-watchdog
+    namespace: {{ .Release.Namespace }}
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: felis-api-nodes-{{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "patch"]
+  - apiGroups: [""]
+    resources: ["persistentvolumes"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: felis-api-nodes-{{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: felis-api-nodes-{{ .Release.Namespace }}
+subjects:
+  - kind: ServiceAccount
+    name: felis-api
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: felis-operator-nodes-{{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: felis-operator-nodes-{{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: felis-operator-nodes-{{ .Release.Namespace }}
+subjects:
+  - kind: ServiceAccount
+    name: felis-operator
+    namespace: {{ .Release.Namespace }}
+{{- if .Values.cronjobs.watchdog.enabled }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: felis-watchdog-nodes-{{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: felis-watchdog-nodes-{{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: felis-watchdog-nodes-{{ .Release.Namespace }}
+subjects:
+  - kind: ServiceAccount
+    name: felis-watchdog
+    namespace: {{ .Release.Namespace }}
+{{- end }}

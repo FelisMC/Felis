@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	"felis.lolicon.best/internal/placement"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -98,6 +99,8 @@ func (k *K8sJobs) ProbeUserNamespaces(ctx context.Context, image string) (bool, 
 			sel[key] = val
 		}
 		job.Spec.Template.Spec.NodeSelector = sel
+	} else {
+		job.Spec.Template.Spec.Affinity = placement.ControlPlaneNodeAffinity()
 	}
 	if len(k.cfg.Tolerations) > 0 {
 		job.Spec.Template.Spec.Tolerations = append([]corev1.Toleration(nil), k.cfg.Tolerations...)

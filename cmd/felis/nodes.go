@@ -53,8 +53,8 @@ func cmdNode(args []string, stdout, stderr io.Writer) int {
 	out := fs.String("out", "", "token output file; never printed to stdout")
 	ttl := fs.Duration("ttl", 10*time.Minute, "bootstrap token lifetime (maximum 1h)")
 	server := fs.String("server", "", "controller endpoint (IP or https://address:6443) for join")
-	token := fs.String("token", "", "cluster join token (or use --token-file / interactive prompt)")
-	tokenFile := fs.String("token-file", "", "token file for join")
+	token := fs.String("token", "", "deprecated/disabled (use --token-file or stdin)")
+	tokenFile := fs.String("token-file", "", "token file for join (pass '-' to read from stdin)")
 	registry := fs.String("registry-ip", "", "registry ClusterIP for join")
 	peers := fs.String("peers", "", "comma-separated exact peer CIDRs for host firewall")
 	external := fs.String("external-ip", "", "this worker's fixed external IP")
@@ -100,9 +100,16 @@ func cmdNode(args []string, stdout, stderr io.Writer) int {
 	}
 }
 
+func validateNodeTokenTTL(ttl time.Duration) error {
+	if ttl <= 0 || ttl > time.Hour {
+		return errors.New("bootstrap token lifetime must be > 0 and <= 1h")
+	}
+	return nil
+}
+
 func runNodeToken(ctx context.Context, name, out string, ttl time.Duration, stdout, stderr io.Writer) int {
-	if name == "" || out == "" || ttl <= 0 || ttl > time.Hour {
-		fmt.Fprintln(stderr, "node token: name, output file and lifetime <=1h required")
+	if name == "" || out == "" || validateNodeTokenTTL(ttl) != nil {
+		fmt.Fprintln(stderr, "node token: name, output file and lifetime >0 and <=1h required")
 		return 2
 	}
 	cmd := exec.CommandContext(ctx, "k3s", "token", "create", "--ttl", ttl.String(), "--description", "Felis worker "+name)
@@ -294,8 +301,8 @@ func nodePrimaryIP(n corev1.Node) string {
 }
 
 func runNodeJoinCode(ctx context.Context, kubeconfig, controlNS, name, serverOverride, registryOverride, peersOverride string, ttl time.Duration, stdout, stderr io.Writer) int {
-	if strings.TrimSpace(name) == "" || ttl <= 0 || ttl > time.Hour {
-		fmt.Fprintln(stderr, "node join-code: --name and lifetime <=1h are required")
+	if strings.TrimSpace(name) == "" || validateNodeTokenTTL(ttl) != nil {
+		fmt.Fprintln(stderr, "node join-code: --name and lifetime >0 and <=1h are required")
 		return 2
 	}
 	cfg, err := clientcmd.BuildConfigFromFlags("", kubeconfig)
@@ -425,42 +432,90 @@ func writeWorkerAgentConfig(configDir, tokenPath, nodeName, serverURL, token str
 	return os.WriteFile(filepath.Join(configDir, "10-felis-worker.yaml"), []byte(sb.String()), 0o600)
 }
 
+func isInteractiveInput(f *os.File) bool {
+	if f == nil {
+		return false
+	}
+	stat, err := f.Stat()
+	return err == nil && (stat.Mode()&os.ModeCharDevice) != 0
+}
+
+func readTrimmedLine(r io.Reader) (string, error) {
+	if r == nil {
+		return "", nil
+	}
+	br, ok := r.(*bufio.Reader)
+	if !ok {
+		br = bufio.NewReader(r)
+	}
+	line, err := br.ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", err
+	}
+	return strings.TrimSpace(line), nil
+}
+
+// readJoinToken enforces file/stdin secret delivery and rejects argv --token.
+func readJoinToken(tokenArg, tokenFile string, stdin io.Reader, stderr io.Writer, interactive bool) (string, error) {
+	if strings.TrimSpace(tokenArg) != "" {
+		return "", errors.New("--token is disabled because command arguments expose secrets in process lists; use --token-file or stdin")
+	}
+	var tok string
+	switch tf := strings.TrimSpace(tokenFile); {
+	case tf == "-":
+		line, err := readTrimmedLine(stdin)
+		if err != nil {
+			return "", fmt.Errorf("read token from stdin: %w", err)
+		}
+		tok = line
+	case tf != "":
+		raw, err := os.ReadFile(tf)
+		if err != nil {
+			return "", fmt.Errorf("read token-file: %w", err)
+		}
+		tok = strings.TrimSpace(string(raw))
+	default:
+		if interactive && stderr != nil {
+			fmt.Fprint(stderr, "Controller join token: ")
+		}
+		line, err := readTrimmedLine(stdin)
+		if err != nil {
+			return "", fmt.Errorf("read token: %w", err)
+		}
+		tok = line
+	}
+	if tok == "" {
+		return "", errors.New("token is required (pass --token-file <path>, --token-file -, or provide via stdin)")
+	}
+	return tok, nil
+}
+
 func runNativeWorkerJoin(ctx context.Context, name, server, token, tokenFile string, stdout, stderr io.Writer) int {
+	if strings.TrimSpace(token) != "" {
+		fmt.Fprintln(stderr, "node join: --token is disabled because command arguments expose secrets in process lists; use --token-file or stdin")
+		return 2
+	}
 	reader := bufio.NewReader(os.Stdin)
+	interactive := isInteractiveInput(os.Stdin)
 	if strings.TrimSpace(server) == "" {
-		fmt.Fprint(stderr, "Controller address (IP or https://host:6443): ")
-		line, err := reader.ReadString('\n')
-		if err != nil && !errors.Is(err, io.EOF) {
+		if interactive {
+			fmt.Fprint(stderr, "Controller address (IP or https://host:6443): ")
+		}
+		line, err := readTrimmedLine(reader)
+		if err != nil {
 			fmt.Fprintln(stderr, "node join: read server address:", err)
 			return 1
 		}
-		server = strings.TrimSpace(line)
+		server = line
 	}
 	serverURL, err := normalizeControllerURL(server)
 	if err != nil {
 		fmt.Fprintln(stderr, "node join:", err)
 		return 2
 	}
-	tok := strings.TrimSpace(token)
-	if tok == "" && strings.TrimSpace(tokenFile) != "" {
-		raw, err := os.ReadFile(tokenFile)
-		if err != nil {
-			fmt.Fprintln(stderr, "node join: read token-file:", err)
-			return 1
-		}
-		tok = strings.TrimSpace(string(raw))
-	}
-	if tok == "" {
-		fmt.Fprint(stderr, "Controller join token: ")
-		line, err := reader.ReadString('\n')
-		if err != nil && !errors.Is(err, io.EOF) {
-			fmt.Fprintln(stderr, "node join: read token:", err)
-			return 1
-		}
-		tok = strings.TrimSpace(line)
-	}
-	if tok == "" {
-		fmt.Fprintln(stderr, "node join: token is required (pass --token, --token-file, or enter interactively)")
+	tok, err := readJoinToken(token, tokenFile, reader, stderr, interactive)
+	if err != nil {
+		fmt.Fprintln(stderr, "node join:", err)
 		return 2
 	}
 	if err := writeWorkerAgentConfig("/etc/rancher/k3s/config.yaml.d", "/etc/rancher/k3s/felis-worker-token", strings.TrimSpace(name), serverURL, tok); err != nil {

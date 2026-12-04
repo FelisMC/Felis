@@ -5,7 +5,9 @@ import (
 	"testing"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
+	"felis.lolicon.best/internal/placement"
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 )
 
@@ -29,6 +31,16 @@ func TestCloudflaredObjects_SecurityBoundaries(t *testing.T) {
 	}
 
 	pod := dep.Spec.Template.Spec
+	if pod.Affinity == nil || pod.Affinity.NodeAffinity == nil ||
+		pod.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution == nil ||
+		len(pod.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms) != 2 {
+		t.Fatalf("cloudflared must require control-plane node affinity when unpinned, got %+v", pod.Affinity)
+	}
+	terms := pod.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms
+	if terms[0].MatchExpressions[0].Key != placement.LabelK8sControlPlane ||
+		terms[0].MatchExpressions[0].Operator != corev1.NodeSelectorOpExists {
+		t.Fatalf("unexpected cloudflared control-plane affinity term: %+v", terms)
+	}
 	if pod.AutomountServiceAccountToken == nil || *pod.AutomountServiceAccountToken {
 		t.Fatal("cloudflared must disable service account token automount")
 	}

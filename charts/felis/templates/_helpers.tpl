@@ -46,3 +46,15 @@ X-Forwarded-For
 {{- randAlphaNum $len -}}
 {{- end -}}
 {{- end -}}
+
+{{- define "felis.controlPlanePlacement" -}}
+{{- $parts := list -}}
+{{- with .Values.controlPlane.nodeSelector -}}
+{{- $parts = append $parts (printf "nodeSelector:%s" (toYaml . | nindent 2)) -}}
+{{- end -}}
+{{- if .Values.controlPlane.requireControlPlaneNode -}}
+{{- $aff := "affinity:\n  nodeAffinity:\n    requiredDuringSchedulingIgnoredDuringExecution:\n      nodeSelectorTerms:\n        - matchExpressions:\n            - key: node-role.kubernetes.io/control-plane\n              operator: Exists\n        - matchExpressions:\n            - key: felis.node-restriction.kubernetes.io/role\n              operator: In\n              values:\n                - controller" -}}
+{{- $parts = append $parts $aff -}}
+{{- end -}}
+{{- join "\n" $parts -}}
+{{- end -}}

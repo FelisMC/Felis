@@ -360,9 +360,9 @@ func defaultReverseProxyCIDRs(nodes []corev1.Node, hostIP string) []string {
 	}
 	addNodeIPs := func(onlyControllers bool) int {
 		added := 0
-		for _, n := range nodes {
-			isCtrl := n.Labels[placement.LabelRole] == placement.RoleController || n.Labels["node-role.kubernetes.io/control-plane"] == "true"
-			if onlyControllers && !isCtrl {
+		for i := range nodes {
+			n := &nodes[i]
+			if onlyControllers && !placement.IsControlPlaneNode(n) {
 				continue
 			}
 			for _, a := range n.Status.Addresses {
@@ -509,8 +509,43 @@ func (c *inClusterNodeControl) setDomain(ctx context.Context, req nodecontrol.Re
 	return c.restartDeployment(ctx, platform.SAAPI)
 }
 
+func findOnlineController(nodes []corev1.Node) *corev1.Node {
+	for i := range nodes {
+		if placement.IsControlPlaneNode(&nodes[i]) && placement.Online(&nodes[i]) {
+			return &nodes[i]
+		}
+	}
+	return nil
+}
+
+func validateWorkerApprovalCandidate(candidate *corev1.Node, clusterNodes []corev1.Node) error {
+	if candidate == nil {
+		return errors.New("candidate node is required")
+	}
+	if !placement.Online(candidate) {
+		return fmt.Errorf("candidate node %q must be Ready", candidate.Name)
+	}
+	if placement.IsControlPlaneNode(candidate) {
+		return fmt.Errorf("cannot approve control-plane node %q as worker", candidate.Name)
+	}
+	ctrl := findOnlineController(clusterNodes)
+	if ctrl == nil {
+		return nil
+	}
+	cArch, kArch := candidate.Status.NodeInfo.Architecture, ctrl.Status.NodeInfo.Architecture
+	if cArch != "" && kArch != "" && cArch != kArch {
+		return fmt.Errorf("candidate node %q architecture %q does not match controller %q", candidate.Name, cArch, kArch)
+	}
+	cVer, kVer := candidate.Status.NodeInfo.KubeletVersion, ctrl.Status.NodeInfo.KubeletVersion
+	if cVer != "" && kVer != "" && cVer != kVer {
+		return fmt.Errorf("candidate node %q kubelet version %q does not match controller %q", candidate.Name, cVer, kVer)
+	}
+	return nil
+}
+
 func (c *inClusterNodeControl) approveWorkerNode(ctx context.Context, nodeName string, stage func(string), out io.Writer) error {
-	if strings.TrimSpace(nodeName) == "" {
+	nodeName = strings.TrimSpace(nodeName)
+	if nodeName == "" {
 		return errors.New("node name is required")
 	}
 	stage("approve_node")
@@ -518,11 +553,20 @@ func (c *inClusterNodeControl) approveWorkerNode(ctx context.Context, nodeName s
 	if err := c.cl.Get(ctx, client.ObjectKey{Name: nodeName}, &node); err != nil {
 		return fmt.Errorf("get node %q: %w", nodeName, err)
 	}
+	var nodes corev1.NodeList
+	if err := c.cl.List(ctx, &nodes); err != nil {
+		return fmt.Errorf("list cluster nodes: %w", err)
+	}
+	if err := validateWorkerApprovalCandidate(&node, nodes.Items); err != nil {
+		return err
+	}
+	before := node.DeepCopy()
 	if node.Labels == nil {
 		node.Labels = map[string]string{}
 	}
 	node.Labels[placement.LabelRole] = placement.RoleWorker
 	node.Labels[placement.LabelIdentity] = nodeName
+	node.Labels[placement.LabelApproved] = "true"
 	filtered := make([]corev1.Taint, 0, len(node.Spec.Taints))
 	for _, t := range node.Spec.Taints {
 		if t.Key == unapprovedNodeTaintKey {
@@ -531,7 +575,7 @@ func (c *inClusterNodeControl) approveWorkerNode(ctx context.Context, nodeName s
 		filtered = append(filtered, t)
 	}
 	node.Spec.Taints = filtered
-	if err := c.cl.Update(ctx, &node); err != nil {
+	if err := c.cl.Patch(ctx, &node, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
 		return fmt.Errorf("approve node %q: %w", nodeName, err)
 	}
 	fmt.Fprintf(out, "Worker node %s approved for scheduling\n", nodeName)
@@ -539,13 +583,21 @@ func (c *inClusterNodeControl) approveWorkerNode(ctx context.Context, nodeName s
 }
 
 func (c *inClusterNodeControl) fenceWorkerNode(ctx context.Context, nodeName string, stage func(string), out io.Writer) error {
-	if strings.TrimSpace(nodeName) == "" {
+	nodeName = strings.TrimSpace(nodeName)
+	if nodeName == "" {
 		return errors.New("node name is required")
 	}
 	stage("fence_node")
 	var node corev1.Node
 	if err := c.cl.Get(ctx, client.ObjectKey{Name: nodeName}, &node); err != nil {
 		return fmt.Errorf("get node %q: %w", nodeName, err)
+	}
+	if placement.IsControlPlaneNode(&node) {
+		return fmt.Errorf("cannot fence control-plane node %q", nodeName)
+	}
+	before := node.DeepCopy()
+	if node.Labels != nil {
+		delete(node.Labels, placement.LabelApproved)
 	}
 	hasTaint := false
 	for _, t := range node.Spec.Taints {
@@ -561,7 +613,7 @@ func (c *inClusterNodeControl) fenceWorkerNode(ctx context.Context, nodeName str
 			Effect: corev1.TaintEffectNoSchedule,
 		})
 	}
-	if err := c.cl.Update(ctx, &node); err != nil {
+	if err := c.cl.Patch(ctx, &node, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
 		return fmt.Errorf("fence node %q: %w", nodeName, err)
 	}
 	fmt.Fprintf(out, "Node %s fenced with NoSchedule taint\n", nodeName)

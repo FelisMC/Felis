@@ -2,6 +2,7 @@ package restore
 
 import (
 	"felis.lolicon.best/internal/archivetransfer"
+	"felis.lolicon.best/internal/placement"
 	"fmt"
 	"strconv"
 	"time"
@@ -143,6 +144,7 @@ func RestoreJob(p JobParams) (*batchv1.Job, error) {
 	}
 	podSpec := corev1.PodSpec{
 		RestartPolicy:                corev1.RestartPolicyNever,
+		Affinity:                     placement.ApprovedExecutionNodeAffinity(),
 		ServiceAccountName:           p.ServiceAccount,
 		AutomountServiceAccountToken: boolPtr(false),
 		SecurityContext:              restorePodSecurityContext(p),

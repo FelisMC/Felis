@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"felis.lolicon.best/internal/naming"
+	"felis.lolicon.best/internal/placement"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -364,6 +365,8 @@ func BuildJob(p JobParams) (*batchv1.Job, error) {
 			sel[k] = v
 		}
 		podSpec.NodeSelector = sel
+	} else {
+		podSpec.Affinity = placement.ControlPlaneNodeAffinity()
 	}
 	if len(p.Tolerations) > 0 {
 		podSpec.Tolerations = append([]corev1.Toleration(nil), p.Tolerations...)

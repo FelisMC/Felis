@@ -41,13 +41,27 @@ func newInClusterTestRig(t *testing.T) (*inClusterNodeControl, client.Client) {
 	apiDep := &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: platform.SAAPI, Namespace: platform.DefaultControlNamespace},
 	}
+	ctrlNode := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:   "controller-1",
+			Labels: map[string]string{placement.LabelK8sControlPlane: "true"},
+		},
+		Status: corev1.NodeStatus{
+			Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}},
+			NodeInfo:   corev1.NodeSystemInfo{Architecture: "amd64", KubeletVersion: "v1.31.4+k3s1"},
+		},
+	}
 	workerNode := &corev1.Node{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker-1"},
 		Spec: corev1.NodeSpec{
 			Taints: []corev1.Taint{{Key: unapprovedNodeTaintKey, Value: "true", Effect: corev1.TaintEffectNoSchedule}},
 		},
+		Status: corev1.NodeStatus{
+			Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}},
+			NodeInfo:   corev1.NodeSystemInfo{Architecture: "amd64", KubeletVersion: "v1.31.4+k3s1"},
+		},
 	}
-	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cfgSecret, apiSvc, apiDep, workerNode).Build()
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cfgSecret, apiSvc, apiDep, ctrlNode, workerNode).Build()
 	nc := newInClusterNodeControl(cl, platform.DefaultControlNamespace, &config.Config{})
 	return nc, cl
 }
@@ -117,7 +131,10 @@ func TestInClusterNodeControlOperations(t *testing.T) {
 	if err := cl.Get(ctx, client.ObjectKey{Name: "worker-1"}, &node); err != nil {
 		t.Fatalf("get worker-1: %v", err)
 	}
-	if node.Labels[placement.LabelRole] != placement.RoleWorker || len(node.Spec.Taints) != 0 {
+	if node.Labels[placement.LabelRole] != placement.RoleWorker ||
+		node.Labels[placement.LabelIdentity] != "worker-1" ||
+		node.Labels[placement.LabelApproved] != "true" ||
+		len(node.Spec.Taints) != 0 {
 		t.Fatalf("worker-1 not properly approved: labels=%v taints=%v", node.Labels, node.Spec.Taints)
 	}
 }
@@ -247,5 +264,138 @@ func TestInClusterConnectionModeProxyTrustAndPolicies(t *testing.T) {
 	localCfg := readCfg()
 	if localCfg.Auth.ClientIPHeader != "" || localCfg.Auth.AccessJWTAud != "" {
 		t.Fatalf("local mode kept edge fields: %+v", localCfg.Auth)
+	}
+}
+
+func TestInClusterNodeApproveAndFenceHardening(t *testing.T) {
+	nc, cl := newInClusterTestRig(t)
+	ctx := context.Background()
+
+	seedNodes := []*corev1.Node{
+		{
+			ObjectMeta: metav1.ObjectMeta{Name: "offline-worker"},
+			Spec: corev1.NodeSpec{
+				Taints: []corev1.Taint{{Key: unapprovedNodeTaintKey, Value: "true", Effect: corev1.TaintEffectNoSchedule}},
+			},
+			Status: corev1.NodeStatus{
+				Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionFalse}},
+				NodeInfo:   corev1.NodeSystemInfo{Architecture: "amd64", KubeletVersion: "v1.31.4+k3s1"},
+			},
+		},
+		{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:   "cp-label-node",
+				Labels: map[string]string{placement.LabelK8sControlPlane: "true"},
+			},
+			Status: corev1.NodeStatus{
+				Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}},
+				NodeInfo:   corev1.NodeSystemInfo{Architecture: "amd64", KubeletVersion: "v1.31.4+k3s1"},
+			},
+		},
+		{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:   "cp-role-node",
+				Labels: map[string]string{placement.LabelRole: placement.RoleController},
+			},
+			Status: corev1.NodeStatus{
+				Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}},
+				NodeInfo:   corev1.NodeSystemInfo{Architecture: "amd64", KubeletVersion: "v1.31.4+k3s1"},
+			},
+		},
+		{
+			ObjectMeta: metav1.ObjectMeta{Name: "arm-worker"},
+			Status: corev1.NodeStatus{
+				Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}},
+				NodeInfo:   corev1.NodeSystemInfo{Architecture: "arm64", KubeletVersion: "v1.31.4+k3s1"},
+			},
+		},
+		{
+			ObjectMeta: metav1.ObjectMeta{Name: "skew-worker"},
+			Status: corev1.NodeStatus{
+				Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}},
+				NodeInfo:   corev1.NodeSystemInfo{Architecture: "amd64", KubeletVersion: "v1.30.0+k3s1"},
+			},
+		},
+		{
+			ObjectMeta: metav1.ObjectMeta{Name: "custom-taint-worker"},
+			Spec: corev1.NodeSpec{
+				Taints: []corev1.Taint{
+					{Key: unapprovedNodeTaintKey, Value: "true", Effect: corev1.TaintEffectNoSchedule},
+					{Key: "dedicated", Value: "worlds", Effect: corev1.TaintEffectNoSchedule},
+				},
+			},
+			Status: corev1.NodeStatus{
+				Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}},
+				NodeInfo:   corev1.NodeSystemInfo{Architecture: "amd64", KubeletVersion: "v1.31.4+k3s1"},
+			},
+		},
+	}
+	for _, n := range seedNodes {
+		if err := cl.Create(ctx, n); err != nil {
+			t.Fatalf("create %s: %v", n.Name, err)
+		}
+	}
+
+	run := func(req nodecontrol.Request) nodecontrol.Task {
+		t.Helper()
+		task, err := nc.Start(ctx, req, "u-owner")
+		if err != nil {
+			t.Fatalf("Start %s/%s: %v", req.Action, req.Name, err)
+		}
+		return waitTaskDone(t, nc, task.ID)
+	}
+
+	for _, name := range []string{"offline-worker", "cp-label-node", "cp-role-node", "arm-worker", "skew-worker"} {
+		if done := run(nodecontrol.Request{Action: "approve", Name: name}); done.State != "failed" {
+			t.Fatalf("approve(%s) state = %q, want failed", name, done.State)
+		}
+	}
+
+	var untouched corev1.Node
+	if err := cl.Get(ctx, client.ObjectKey{Name: "offline-worker"}, &untouched); err != nil {
+		t.Fatal(err)
+	}
+	if untouched.Labels[placement.LabelApproved] != "" || len(untouched.Spec.Taints) != 1 {
+		t.Fatalf("offline-worker mutated on failed approve: labels=%v taints=%v", untouched.Labels, untouched.Spec.Taints)
+	}
+	if err := cl.Get(ctx, client.ObjectKey{Name: "cp-label-node"}, &untouched); err != nil {
+		t.Fatal(err)
+	}
+	if untouched.Labels[placement.LabelRole] != "" {
+		t.Fatalf("cp-label-node mutated on failed approve: labels=%v", untouched.Labels)
+	}
+
+	if done := run(nodecontrol.Request{Action: "approve", Name: "custom-taint-worker"}); done.State != "succeeded" {
+		t.Fatalf("approve(custom-taint-worker) failed: %s", done.Error)
+	}
+	var approved corev1.Node
+	if err := cl.Get(ctx, client.ObjectKey{Name: "custom-taint-worker"}, &approved); err != nil {
+		t.Fatal(err)
+	}
+	if approved.Labels[placement.LabelApproved] != "true" ||
+		approved.Labels[placement.LabelIdentity] != "custom-taint-worker" ||
+		approved.Labels[placement.LabelRole] != placement.RoleWorker {
+		t.Fatalf("custom-taint-worker labels = %v", approved.Labels)
+	}
+	if len(approved.Spec.Taints) != 1 || approved.Spec.Taints[0].Key != "dedicated" {
+		t.Fatalf("custom-taint-worker taints = %v, want only dedicated taint kept", approved.Spec.Taints)
+	}
+
+	if done := run(nodecontrol.Request{Action: "fence", Name: "custom-taint-worker"}); done.State != "succeeded" {
+		t.Fatalf("fence(custom-taint-worker) failed: %s", done.Error)
+	}
+	var fenced corev1.Node
+	if err := cl.Get(ctx, client.ObjectKey{Name: "custom-taint-worker"}, &fenced); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := fenced.Labels[placement.LabelApproved]; ok {
+		t.Fatalf("fenced worker still has approved label: %v", fenced.Labels)
+	}
+	if !slices.ContainsFunc(fenced.Spec.Taints, func(t corev1.Taint) bool { return t.Key == unapprovedNodeTaintKey }) {
+		t.Fatalf("fenced worker missing %s taint: %v", unapprovedNodeTaintKey, fenced.Spec.Taints)
+	}
+
+	if done := run(nodecontrol.Request{Action: "fence", Name: "cp-label-node"}); done.State != "failed" {
+		t.Fatalf("fence(cp-label-node) state = %q, want failed", done.State)
 	}
 }

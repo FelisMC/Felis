@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"felis.lolicon.best/internal/placement"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 )
@@ -797,10 +798,28 @@ func TestBuildJobPinsControllerPlacementAndPushSecret(t *testing.T) {
 	if len(spec.Tolerations) != 1 || spec.Tolerations[0].Key != corev1.TaintNodeNotReady {
 		t.Errorf("Tolerations = %+v, want not-ready toleration", spec.Tolerations)
 	}
+	if spec.Affinity != nil {
+		t.Errorf("explicit NodeSelector should omit default NodeAffinity, got %+v", spec.Affinity)
+	}
 	for _, e := range spec.Containers[0].Env {
 		if e.ValueFrom == nil || e.ValueFrom.SecretKeyRef == nil || e.ValueFrom.SecretKeyRef.Name != p.PushSecretName {
 			t.Errorf("push env %s = %+v, want secret %q", e.Name, e, p.PushSecretName)
 		}
+	}
+
+	unpinned := sampleJobParams()
+	unpinnedJob, err := BuildJob(unpinned)
+	if err != nil {
+		t.Fatalf("BuildJob unpinned: %v", err)
+	}
+	aff := unpinnedJob.Spec.Template.Spec.Affinity
+	if aff == nil || aff.NodeAffinity == nil ||
+		aff.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution == nil ||
+		len(aff.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms) != 2 {
+		t.Fatalf("unpinned BuildJob Affinity = %+v, want control-plane NodeAffinity", aff)
+	}
+	if aff.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms[0].MatchExpressions[0].Key != placement.LabelK8sControlPlane {
+		t.Fatalf("unexpected control-plane affinity term: %+v", aff.NodeAffinity)
 	}
 }
 

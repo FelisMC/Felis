@@ -67,9 +67,138 @@ install_controller_cli_wrapper() {
 set -euo pipefail
 
 NS="\${FELIS_NAMESPACE:-${NAMESPACE}}"
+EOF
+  cat >> /usr/local/bin/felis <<'EOF'
 KUBECTL="/usr/local/bin/k3s kubectl"
 
-case "\${1:-}" in
+parse_ttl_seconds() {
+  local raw="$1" rest="$1" total=0 max_secs=3600
+  [ -n "$raw" ] || return 1
+  while [ -n "$rest" ]; do
+    if [[ "$rest" =~ ^([0-9]{1,5})([hms])(.*)$ ]]; then
+      local num=$((10#${BASH_REMATCH[1]}))
+      local unit="${BASH_REMATCH[2]}"
+      rest="${BASH_REMATCH[3]}"
+      local mult=1
+      case "$unit" in
+        h) mult=3600 ;;
+        m) mult=60 ;;
+        s) mult=1 ;;
+      esac
+      total=$(( total + num * mult ))
+      if [ "$total" -gt "$max_secs" ]; then
+        return 1
+      fi
+    else
+      return 1
+    fi
+  done
+  [ "$total" -gt 0 ] && [ "$total" -le "$max_secs" ] || return 1
+  printf '%s\n' "$total"
+}
+
+snapshot_node_names() {
+  local names="|" n
+  for n in $($KUBECTL get nodes -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null || true); do
+    names="${names}${n}|"
+  done
+  printf '%s\n' "$names"
+}
+
+start_token_reaper() {
+  local tok_id="$1" deadline="$2" existing="$3"
+  local jp='{range .items[*]}{.metadata.name} {.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}'
+  local script='
+    tok_id="$1"; deadline="$2"; existing="$3"; jp="$4"
+    while [ "$(date +%s)" -le "$deadline" ]; do
+      sleep 2
+      while IFS=" " read -r name ready; do
+        [ -n "$name" ] || continue
+        [ "$ready" = "True" ] || continue
+        case "$existing" in
+          *"|${name}|"*) continue ;;
+        esac
+        /usr/local/bin/k3s token delete "$tok_id" >/dev/null 2>&1 || true
+        exit 0
+      done < <(/usr/local/bin/k3s kubectl get nodes -o "jsonpath=${jp}" 2>/dev/null || true)
+    done
+    /usr/local/bin/k3s token delete "$tok_id" >/dev/null 2>&1 || true
+  '
+  if command -v systemd-run >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+    systemd-run --quiet --no-block --unit="felis-token-reap-${tok_id}" /usr/bin/env bash -c "$script" _ "$tok_id" "$deadline" "$existing" "$jp" >/dev/null 2>&1 || true
+    return 0
+  fi
+  nohup bash -c "$script" _ "$tok_id" "$deadline" "$existing" "$jp" </dev/null >/dev/null 2>&1 &
+}
+
+handle_node_token() {
+  case "${1:-}" in
+    list)
+      shift
+      exec /usr/local/bin/k3s token list "$@"
+      ;;
+    revoke)
+      shift
+      local id="${1:-}"
+      if [[ ! "$id" =~ ^[a-z0-9]{6}$ ]]; then
+        printf 'felis node token revoke: valid 6-char token ID required\n' >&2
+        exit 2
+      fi
+      exec /usr/local/bin/k3s token delete "$id"
+      ;;
+  esac
+
+  local ttl="10m" out_file=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --ttl)
+        ttl="${2:?--ttl requires a duration <= 1h}"
+        shift 2
+        ;;
+      --out)
+        out_file="${2:?--out requires a file path}"
+        shift 2
+        ;;
+      -*)
+        printf 'felis node token: unknown option: %s\n' "$1" >&2
+        exit 2
+        ;;
+      *)
+        ttl="$1"
+        shift
+        ;;
+    esac
+  done
+
+  local ttl_secs
+  if ! ttl_secs="$(parse_ttl_seconds "$ttl")"; then
+    printf 'felis node token: invalid lifetime %q (must be > 0 and <= 1h, e.g. 10m, 1h)\n' "$ttl" >&2
+    exit 2
+  fi
+
+  local existing_nodes tok tok_short tok_id deadline
+  existing_nodes="$(snapshot_node_names)"
+  tok="$(/usr/local/bin/k3s token create --ttl "${ttl_secs}s" --description "felis-worker-join")"
+  tok_short="${tok##*::}"
+  tok_id="${tok_short%%.*}"
+  deadline=$(( $(date +%s) + ttl_secs ))
+  if [[ "$tok_id" =~ ^[a-z0-9]{6}$ ]]; then
+    start_token_reaper "$tok_id" "$deadline" "$existing_nodes"
+  fi
+
+  if [ -n "$out_file" ]; then
+    ( umask 077 && set -C && printf '%s\n' "$tok" > "$out_file" )
+    printf 'Join token written to %s (ID %s, expires in %ss, single-use)\n' "$out_file" "$tok_id" "$ttl_secs" >&2
+  else
+    printf '%s\n' "$tok"
+    printf 'Join token created (ID %s, expires in %ss; revoked after first worker becomes Ready).\n' "$tok_id" "$ttl_secs" >&2
+  fi
+  printf 'On the worker, pass the token by file or stdin (avoid --token in argv):\n' >&2
+  printf '  sudo felis node join --server https://<controller-ip>:6443 --token-file /path/to/token\n' >&2
+  printf '  sudo felis node join --server https://<controller-ip>:6443 --token-file -\n' >&2
+}
+
+case "${1:-}" in
   ""|-h|--help|help)
     cat <<'USAGE'
 felis — Felis control-plane CLI
@@ -80,7 +209,10 @@ Usage:
   felis logs [api|operator|postgres]
                                  Tail control-plane logs (default: api)
   felis node list                List cluster nodes
-  felis node token [ttl]         Create a worker join token (default: 10m)
+  felis node token [ttl] [--ttl dur] [--out file]
+                                 Create a single-use worker join token (default: 10m, max: 1h)
+  felis node token list|revoke <id>
+                                 List or revoke active join tokens
   felis break-glass              Open emergency break-glass console
   felis version                  Show running Felis version
   felis <subcommand> [args...]   Run any felis subcommand inside deploy/felis-api
@@ -88,46 +220,44 @@ USAGE
     exit 0
     ;;
   status)
-    exec \$KUBECTL -n "\$NS" get pods,svc,cronjobs
+    exec $KUBECTL -n "$NS" get pods,svc,cronjobs
     ;;
   logs)
     shift
-    target="\${1:-api}"
-    case "\$target" in
+    target="${1:-api}"
+    case "$target" in
       api|operator|postgres)
         shift || true
-        exec \$KUBECTL -n "\$NS" logs -f "deploy/felis-\${target}" "\$@"
+        exec $KUBECTL -n "$NS" logs -f "deploy/felis-${target}" "$@"
         ;;
       registry)
         shift || true
-        exec \$KUBECTL -n "\$NS" logs -f deploy/registry "\$@"
+        exec $KUBECTL -n "$NS" logs -f deploy/registry "$@"
         ;;
       *)
-        exec \$KUBECTL -n "\$NS" logs -f deploy/felis-api "\$@"
+        exec $KUBECTL -n "$NS" logs -f deploy/felis-api "$@"
         ;;
     esac
     ;;
   node)
-    case "\${2:-}" in
+    case "${2:-}" in
       list)
         shift 2
-        exec \$KUBECTL get nodes -o wide "\$@"
+        exec $KUBECTL get nodes -o wide "$@"
         ;;
       token)
         shift 2
-        if [ "\$#" -eq 0 ]; then
-          exec /usr/local/bin/k3s token create --ttl 10m
-        fi
-        exec /usr/local/bin/k3s token create --ttl "\$1"
+        handle_node_token "$@"
+        exit 0
         ;;
     esac
     ;;
 esac
 
 if [ -t 0 ] && [ -t 1 ]; then
-  exec \$KUBECTL -n "\$NS" exec -it deploy/felis-api -c api -- /usr/local/bin/felis "\$@"
+  exec $KUBECTL -n "$NS" exec -it deploy/felis-api -c api -- /usr/local/bin/felis "$@"
 else
-  exec \$KUBECTL -n "\$NS" exec deploy/felis-api -c api -- /usr/local/bin/felis "\$@"
+  exec $KUBECTL -n "$NS" exec deploy/felis-api -c api -- /usr/local/bin/felis "$@"
 fi
 EOF
   chmod 0755 /usr/local/bin/felis
@@ -175,7 +305,7 @@ if [ "$MODE" = "worker" ]; then
   log "worker software installed."
   log "next step — bind this worker to your controller:"
   log "  sudo felis node join"
-  log "  (or: sudo felis node join --server https://<controller-ip>:6443 --token <node-token>)"
+  log "  (or: sudo felis node join --server https://<controller-ip>:6443 --token-file /path/to/token)"
   exit 0
 fi
 
@@ -189,6 +319,17 @@ fi
 install_shell_profile
 export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
 
+label_controller_nodes() {
+  local nodes n
+  nodes="$(/usr/local/bin/k3s kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[*].metadata.name}' 2>/dev/null || true)"
+  for n in $nodes; do
+    /usr/local/bin/k3s kubectl label node "$n" \
+      felis.node-restriction.kubernetes.io/role=controller \
+      "felis.node-restriction.kubernetes.io/identity=${n}" \
+      --overwrite >/dev/null
+  done
+}
+
 log "waiting for k3s node to become Ready..."
 for _ in $(seq 1 60); do
   if /usr/local/bin/k3s kubectl get nodes 2>/dev/null | grep " Ready " >/dev/null; then
@@ -197,6 +338,7 @@ for _ in $(seq 1 60); do
   sleep 2
 done
 /usr/local/bin/k3s kubectl get nodes | grep " Ready " >/dev/null || die "k3s node did not become Ready in time"
+label_controller_nodes
 
 if ! command -v helm >/dev/null 2>&1; then
   log "installing helm ${HELM_VERSION} (${arch})..."

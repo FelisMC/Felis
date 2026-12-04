@@ -38,6 +38,7 @@ spec:
         app.kubernetes.io/component: registry
     spec:
       automountServiceAccountToken: false
+      {{- with include "felis.controlPlanePlacement" . }}{{ . | nindent 6 }}{{- end }}
       containers:
         - name: registry
           image: {{ .Values.registry.image }}

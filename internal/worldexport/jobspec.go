@@ -193,6 +193,7 @@ func ExportJob(p JobParams) (*batchv1.Job, error) {
 	podSpec := corev1.PodSpec{
 		RestartPolicy:                corev1.RestartPolicyNever,
 		NodeSelector:                 jobNodeSelector(p.NodeName),
+		Affinity:                     placement.ApprovedExecutionNodeAffinity(),
 		ServiceAccountName:           p.ServiceAccount,
 		AutomountServiceAccountToken: boolPtr(false),
 		SecurityContext:              sc,

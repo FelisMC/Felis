@@ -4,6 +4,7 @@ import (
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/build"
 	"felis.lolicon.best/internal/naming"
+	"felis.lolicon.best/internal/placement"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -116,6 +117,12 @@ func cloudflaredDeployment(p Params) *appsv1.Deployment {
 		},
 	}
 	haPlacement(p, &podSpec)
+	if len(podSpec.NodeSelector) == 0 {
+		if podSpec.Affinity == nil {
+			podSpec.Affinity = &corev1.Affinity{}
+		}
+		podSpec.Affinity.NodeAffinity = placement.ControlPlaneNodeAffinity().NodeAffinity
+	}
 	return &appsv1.Deployment{
 		TypeMeta:   metav1.TypeMeta{APIVersion: "apps/v1", Kind: "Deployment"},
 		ObjectMeta: metav1.ObjectMeta{Name: CloudflaredName, Namespace: p.ControlNamespace, Labels: labels},

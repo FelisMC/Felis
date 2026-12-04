@@ -1,6 +1,7 @@
 package operator
 
 import (
+	"reflect"
 	"slices"
 	"testing"
 
@@ -408,5 +409,19 @@ func TestForwardingSecretOmittedForNonVelocityBackends(t *testing.T) {
 	init := containerNamed(sts.Spec.Template.Spec.InitContainers, "init-forwarding")
 	if init == nil || findEnv(init.Env, envForwardingSecret) == nil {
 		t.Errorf("velocity software init-forwarding missing %s", envForwardingSecret)
+	}
+}
+
+func TestBuildStatefulSetRequiresApprovedExecutionNode(t *testing.T) {
+	s := &v1alpha1.MinecraftServer{}
+	s.Name = "survival"
+	s.Spec.Storage.Size = "1Gi"
+	sts, err := buildStatefulSet(s, 1, "felis:demo")
+	if err != nil {
+		t.Fatalf("buildStatefulSet: %v", err)
+	}
+	want := placement.ApprovedExecutionNodeAffinity()
+	if !reflect.DeepEqual(sts.Spec.Template.Spec.Affinity, want) {
+		t.Fatalf("pod Affinity = %+v, want %+v", sts.Spec.Template.Spec.Affinity, want)
 	}
 }

@@ -273,6 +273,7 @@ func buildStatefulSetWith(server *v1alpha1.MinecraftServer, replicas int32, o po
 				ObjectMeta: metav1.ObjectMeta{Labels: podLabelsFor(server)},
 				Spec: corev1.PodSpec{
 					TerminationGracePeriodSeconds: &grace,
+					Affinity:                      placement.ApprovedExecutionNodeAffinity(),
 					InitContainers:                initContainers,
 					Containers:                    []corev1.Container{container},
 					// Disable service-account token automount because game plugins must not authenticate to Kubernetes.

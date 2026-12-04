@@ -258,6 +258,7 @@ func FilesJob(p JobParams) (*batchv1.Job, error) {
 		RestartPolicy:                corev1.RestartPolicyNever,
 		ActiveDeadlineSeconds:        int64Ptr(deadline),
 		NodeSelector:                 jobNodeSelector(p.NodeName),
+		Affinity:                     placement.ApprovedExecutionNodeAffinity(),
 		ServiceAccountName:           p.ServiceAccount,
 		AutomountServiceAccountToken: boolPtr(false),
 		SecurityContext:              filesPodSecurityContext(p),

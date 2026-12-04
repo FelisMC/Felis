@@ -101,3 +101,56 @@ func TestResolveFindsTheWorldsNode(t *testing.T) {
 		t.Error("a world on an offline node resolved")
 	}
 }
+
+func TestIsControlPlaneNode(t *testing.T) {
+	cases := []struct {
+		name string
+		node *corev1.Node
+		want bool
+	}{
+		{"nil", nil, false},
+		{"worker", node("w1", RoleWorker, true, LabelApproved, "true"), false},
+		{"controller role", node("c1", RoleController, true), true},
+		{"k3s control-plane", node("c2", "", true, LabelK8sControlPlane, "true"), true},
+		{"kubeadm control-plane", node("c3", "", true, LabelK8sControlPlane, ""), true},
+		{"legacy master", node("c4", "", true, LabelK8sMaster, ""), true},
+	}
+	for _, tc := range cases {
+		if got := IsControlPlaneNode(tc.node); got != tc.want {
+			t.Errorf("%s: IsControlPlaneNode = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestPlacementNodeAffinities(t *testing.T) {
+	cp := ControlPlaneNodeAffinity()
+	if cp == nil || cp.NodeAffinity == nil || cp.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution == nil {
+		t.Fatalf("ControlPlaneNodeAffinity missing required nodeAffinity: %+v", cp)
+	}
+	cpTerms := cp.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms
+	if len(cpTerms) != 2 ||
+		len(cpTerms[0].MatchExpressions) != 1 ||
+		cpTerms[0].MatchExpressions[0].Key != LabelK8sControlPlane ||
+		cpTerms[0].MatchExpressions[0].Operator != corev1.NodeSelectorOpExists ||
+		len(cpTerms[1].MatchExpressions) != 1 ||
+		cpTerms[1].MatchExpressions[0].Key != LabelRole ||
+		len(cpTerms[1].MatchExpressions[0].Values) != 1 ||
+		cpTerms[1].MatchExpressions[0].Values[0] != RoleController {
+		t.Fatalf("unexpected ControlPlaneNodeAffinity terms: %+v", cpTerms)
+	}
+
+	execAff := ApprovedExecutionNodeAffinity()
+	if execAff == nil || execAff.NodeAffinity == nil || execAff.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution == nil {
+		t.Fatalf("ApprovedExecutionNodeAffinity missing required nodeAffinity: %+v", execAff)
+	}
+	execTerms := execAff.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms
+	if len(execTerms) != 3 || len(execTerms[2].MatchExpressions) != 2 {
+		t.Fatalf("unexpected ApprovedExecutionNodeAffinity terms: %+v", execTerms)
+	}
+	if execTerms[2].MatchExpressions[0].Key != LabelRole ||
+		execTerms[2].MatchExpressions[0].Values[0] != RoleWorker ||
+		execTerms[2].MatchExpressions[1].Key != LabelApproved ||
+		execTerms[2].MatchExpressions[1].Values[0] != "true" {
+		t.Fatalf("unexpected worker approval term: %+v", execTerms[2].MatchExpressions)
+	}
+}

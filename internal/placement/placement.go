@@ -19,7 +19,79 @@ const (
 	RoleWorker     = "worker"
 	// AnnotationFelisVersion records the build last installed on a node.
 	AnnotationFelisVersion = "felis.lolicon.best/felis-version"
+
+	LabelK8sControlPlane = "node-role.kubernetes.io/control-plane"
+	LabelK8sMaster       = "node-role.kubernetes.io/master"
 )
+
+// IsControlPlaneNode reports whether n carries a controller or Kubernetes control-plane role label.
+func IsControlPlaneNode(n *corev1.Node) bool {
+	if n == nil || len(n.Labels) == 0 {
+		return false
+	}
+	if n.Labels[LabelRole] == RoleController {
+		return true
+	}
+	_, isCP := n.Labels[LabelK8sControlPlane]
+	_, isMaster := n.Labels[LabelK8sMaster]
+	return isCP || isMaster
+}
+
+// ControlPlaneNodeAffinity restricts Pods to control-plane or explicitly labeled controller nodes.
+func ControlPlaneNodeAffinity() *corev1.Affinity {
+	return requiredNodeAffinity(
+		[]corev1.NodeSelectorTerm{
+			{MatchExpressions: []corev1.NodeSelectorRequirement{{
+				Key:      LabelK8sControlPlane,
+				Operator: corev1.NodeSelectorOpExists,
+			}}},
+			{MatchExpressions: []corev1.NodeSelectorRequirement{{
+				Key:      LabelRole,
+				Operator: corev1.NodeSelectorOpIn,
+				Values:   []string{RoleController},
+			}}},
+		},
+	)
+}
+
+// ApprovedExecutionNodeAffinity permits Pods only on control-plane nodes, controller nodes, or approved workers.
+func ApprovedExecutionNodeAffinity() *corev1.Affinity {
+	return requiredNodeAffinity(
+		[]corev1.NodeSelectorTerm{
+			{MatchExpressions: []corev1.NodeSelectorRequirement{{
+				Key:      LabelK8sControlPlane,
+				Operator: corev1.NodeSelectorOpExists,
+			}}},
+			{MatchExpressions: []corev1.NodeSelectorRequirement{{
+				Key:      LabelRole,
+				Operator: corev1.NodeSelectorOpIn,
+				Values:   []string{RoleController},
+			}}},
+			{MatchExpressions: []corev1.NodeSelectorRequirement{
+				{
+					Key:      LabelRole,
+					Operator: corev1.NodeSelectorOpIn,
+					Values:   []string{RoleWorker},
+				},
+				{
+					Key:      LabelApproved,
+					Operator: corev1.NodeSelectorOpIn,
+					Values:   []string{"true"},
+				},
+			}},
+		},
+	)
+}
+
+func requiredNodeAffinity(terms []corev1.NodeSelectorTerm) *corev1.Affinity {
+	return &corev1.Affinity{
+		NodeAffinity: &corev1.NodeAffinity{
+			RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{
+				NodeSelectorTerms: terms,
+			},
+		},
+	}
+}
 
 type World struct{ Claim, Node string }
 type Resolver func(context.Context, string) (World, error)
