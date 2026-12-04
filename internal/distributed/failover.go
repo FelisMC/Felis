@@ -91,8 +91,10 @@ func (m *Manager) LostNode(ctx context.Context, name string) (*corev1.Node, erro
 		if m.HA && others {
 			return lost, nil
 		}
+		return nil, ErrNodeNotLost
+	default:
+		return nil, ErrNodeNotLost
 	}
-	return nil, ErrNodeNotLost
 }
 
 type PlacedServer struct {

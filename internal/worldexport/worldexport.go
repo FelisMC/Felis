@@ -139,7 +139,7 @@ func (e *Exporter) Start(ctx context.Context, r Request) (string, error) {
 		return "", fmt.Errorf("worldexport: create export job: %w", err)
 	}
 	if created.UID != "" {
-		patch, _ := json.Marshal(map[string]any{
+		patch, err := json.Marshal(map[string]any{
 			"metadata": map[string]any{
 				"ownerReferences": []metav1.OwnerReference{{
 					APIVersion:         "batch/v1",
@@ -151,6 +151,10 @@ func (e *Exporter) Start(ctx context.Context, r Request) (string, error) {
 				}},
 			},
 		})
+		if err != nil {
+			_ = e.Stop(ctx, created.Name)
+			return "", fmt.Errorf("worldexport: marshal owner patch: %w", err)
+		}
 		if _, err := e.cs.CoreV1().Secrets(c.Namespace).Patch(ctx, secretName, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
 			_ = e.Stop(ctx, created.Name)
 			return "", fmt.Errorf("worldexport: own token secret: %w", err)

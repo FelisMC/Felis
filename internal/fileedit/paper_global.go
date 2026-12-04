@@ -103,8 +103,9 @@ func (f paperGlobalField) accepts(value any) bool {
 	case paperGlobalInt, paperGlobalNumber:
 		number, ok := paperGlobalNumeric(value)
 		return ok && (f.kind != paperGlobalInt || math.Trunc(number) == number)
+	default:
+		return false
 	}
-	return false
 }
 
 func ValidatePaperGlobalPatch(values map[string]any) error {
@@ -124,11 +125,14 @@ func ValidatePaperGlobalPatch(values map[string]any) error {
 			if number != -1 && number < 0 {
 				return ErrBadPath
 			}
+		case paperGlobalBool:
 		case paperGlobalString:
 			text := value.(string)
 			if len(text) > 4096 || strings.ContainsRune(text, 0) {
 				return ErrBadPath
 			}
+		default:
+			return ErrBadPath
 		}
 	}
 	return nil
@@ -300,7 +304,7 @@ func (s *paperGlobalSource) unchanged() Result {
 func paperGlobalDocument(content []byte) (*yaml.Node, error) {
 	decoder := yaml.NewDecoder(bytes.NewReader(content))
 	var document, extra yaml.Node
-	if decoder.Decode(&document) != nil || decoder.Decode(&extra) != io.EOF || document.Kind != yaml.DocumentNode || len(document.Content) != 1 || document.Content[0].Kind != yaml.MappingNode {
+	if decoder.Decode(&document) != nil || !errors.Is(decoder.Decode(&extra), io.EOF) || document.Kind != yaml.DocumentNode || len(document.Content) != 1 || document.Content[0].Kind != yaml.MappingNode {
 		return nil, ErrBadPath
 	}
 	var check func(*yaml.Node) bool
@@ -395,9 +399,9 @@ func (f paperGlobalField) update(node *yaml.Node, value any) bool {
 		}
 		node.Value, node.Tag = value.(string), "!!str"
 	case paperGlobalInt, paperGlobalNumber:
-		before, _ := paperGlobalNumeric(old)
+		before, oldOK := paperGlobalNumeric(old)
 		after, _ := paperGlobalNumeric(value)
-		if before == after {
+		if oldOK && before == after {
 			return false
 		}
 		if f.kind == paperGlobalInt {
@@ -405,6 +409,8 @@ func (f paperGlobalField) update(node *yaml.Node, value any) bool {
 		} else {
 			node.Value, node.Tag = strconv.FormatFloat(after, 'g', -1, 64), "!!float"
 		}
+	default:
+		return false
 	}
 	return true
 }
@@ -424,7 +430,7 @@ func paperGlobal(r *os.Root, req Request) Result {
 		decoder := json.NewDecoder(bytes.NewReader(req.Content))
 		decoder.UseNumber()
 		var extra any
-		if !paperGlobalSHA(req.Expect) || decoder.Decode(&patch) != nil || patch == nil || decoder.Decode(&extra) != io.EOF || ValidatePaperGlobalPatch(patch) != nil {
+		if !paperGlobalSHA(req.Expect) || decoder.Decode(&patch) != nil || patch == nil || !errors.Is(decoder.Decode(&extra), io.EOF) || ValidatePaperGlobalPatch(patch) != nil {
 			return Result{Code: CodeBadPath, Error: "invalid protected configuration patch"}
 		}
 	}

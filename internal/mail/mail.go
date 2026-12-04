@@ -108,7 +108,10 @@ func (s *SMTP) connect(ctx context.Context) (*smtp.Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("smtp: dial %s: %w", addr, err)
 	}
-	_ = conn.SetDeadline(deadline)
+	if err := conn.SetDeadline(deadline); err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("smtp: set deadline: %w", err)
+	}
 
 	c, err := smtp.NewClient(conn, s.Host)
 	if err != nil {

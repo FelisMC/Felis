@@ -48,39 +48,44 @@ func ReadJarMetadata(src io.ReaderAt, size int64) ([]JarMetadata, error) {
 			continue
 		}
 		for _, row := range rows {
-			row.ID = jarText(row.ID, MaxJarTextBytes)
-			row.Name = jarText(row.Name, MaxJarTextBytes)
-			if row.Name == "" {
-				row.Name = row.ID
-			}
-			if row.ID == "" || row.Name == "" {
-				continue
-			}
-			row.Version = jarVersion(row.Version)
-			row.Authors = jarAuthors(row.Authors)
-			merged := false
-			for i := range metadata {
-				entry := &metadata[i]
-				if entry.ID == row.ID && entry.Name == row.Name && entry.Version == row.Version {
-					entry.Authors = jarAuthors(append(entry.Authors, row.Authors...))
-					for _, loader := range row.Loaders {
-						if !slices.Contains(entry.Loaders, loader) {
-							entry.Loaders = append(entry.Loaders, loader)
-						}
-					}
-					merged = true
-					break
-				}
-			}
-			if !merged {
-				metadata = append(metadata, row)
-			}
-			if len(metadata) > MaxJarMetadata {
-				return nil, fmt.Errorf("software: jar declares more than %d metadata entries", MaxJarMetadata)
+			var err error
+			metadata, err = mergeJarMetadata(metadata, row)
+			if err != nil {
+				return nil, err
 			}
 		}
 	}
 	return metadata, nil
+}
+
+func mergeJarMetadata(metadata []JarMetadata, row JarMetadata) ([]JarMetadata, error) {
+	row.ID = jarText(row.ID, MaxJarTextBytes)
+	row.Name = jarText(row.Name, MaxJarTextBytes)
+	if row.Name == "" {
+		row.Name = row.ID
+	}
+	if row.ID == "" || row.Name == "" {
+		return metadata, nil
+	}
+	row.Version = jarVersion(row.Version)
+	row.Authors = jarAuthors(row.Authors)
+	for i := range metadata {
+		entry := &metadata[i]
+		if entry.ID != row.ID || entry.Name != row.Name || entry.Version != row.Version {
+			continue
+		}
+		entry.Authors = jarAuthors(append(entry.Authors, row.Authors...))
+		for _, loader := range row.Loaders {
+			if !slices.Contains(entry.Loaders, loader) {
+				entry.Loaders = append(entry.Loaders, loader)
+			}
+		}
+		return metadata, nil
+	}
+	if len(metadata)+1 > MaxJarMetadata {
+		return nil, fmt.Errorf("software: jar declares more than %d metadata entries", MaxJarMetadata)
+	}
+	return append(metadata, row), nil
 }
 
 func parseBukkitPluginYAML(name, body string) ([]JarMetadata, error) {

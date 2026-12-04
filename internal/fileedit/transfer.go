@@ -2,6 +2,7 @@ package fileedit
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -211,7 +212,7 @@ func restoreFrozenMoves(r *os.Root, staged string, frozen []string) bool {
 	restored := true
 	for i := len(frozen) - 1; i >= 0; i-- {
 		name := frozen[i]
-		if _, err := r.Lstat(name); !os.IsNotExist(err) {
+		if _, err := r.Lstat(name); !errors.Is(err, os.ErrNotExist) {
 			restored = false
 			continue
 		}

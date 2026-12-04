@@ -7,6 +7,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 )
 
@@ -86,7 +87,7 @@ func DiskQuotaReason(server *MinecraftServer, pvcUID types.UID, now time.Time) s
 			return DiskHealthy
 		}
 	}
-	if c := meta.FindStatusCondition(server.Status.Conditions, ConditionDiskSpaceAvailable); c != nil && c.Reason == StopDiskFull && c.Status == "False" {
+	if c := meta.FindStatusCondition(server.Status.Conditions, ConditionDiskSpaceAvailable); c != nil && c.Reason == StopDiskFull && c.Status == metav1.ConditionFalse {
 		return StopDiskFull
 	}
 	return ""

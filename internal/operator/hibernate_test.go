@@ -15,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -306,5 +307,18 @@ func TestAServerWithoutAWatchdogIsRestartedWhenItHangs(t *testing.T) {
 	var pod corev1.Pod
 	if err := g.c.Get(context.Background(), types.NamespacedName{Namespace: "minecraft", Name: "survival-0"}, &pod); err == nil {
 		t.Fatal("the hung pod is still there, want it restarted")
+	}
+}
+
+func TestReconcileHibernationRejectsUnknownStage(t *testing.T) {
+	g := newHibernateRig(t, fakeProber{}, nil)
+	server := getServer(t, g.c, "survival")
+	server.Status.Hibernation = &v1alpha1.HibernationStatus{Stage: v1alpha1.HibernationStage("bogus"), Container: "c0ffee"}
+	if err := g.c.Status().Update(context.Background(), server); err != nil {
+		t.Fatal(err)
+	}
+	_, err := g.r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "minecraft", Name: "survival"}})
+	if err == nil || !strings.Contains(err.Error(), "unknown hibernation stage") {
+		t.Fatalf("reconcile bogus hibernation stage = %v, want unknown hibernation stage error", err)
 	}
 }

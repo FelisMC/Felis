@@ -108,7 +108,9 @@ func (k *K8sJobs) ProbeUserNamespaces(ctx context.Context, image string) (bool, 
 	defer func() {
 		bg := metav1.DeletePropagationBackground
 		del := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Namespace: k.cfg.Namespace, Name: name}}
-		_ = k.c.Delete(context.WithoutCancel(ctx), del, &client.DeleteOptions{PropagationPolicy: &bg})
+		delCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		_ = k.c.Delete(delCtx, del, &client.DeleteOptions{PropagationPolicy: &bg})
 	}()
 	deadline := time.Now().Add(usernsProbeTimeout)
 	for {
@@ -131,10 +133,12 @@ func (k *K8sJobs) ProbeUserNamespaces(ctx context.Context, image string) (bool, 
 		if time.Now().After(deadline) {
 			return false, nil
 		}
+		t := time.NewTimer(usernsProbePoll)
 		select {
 		case <-ctx.Done():
+			t.Stop()
 			return false, ctx.Err()
-		case <-time.After(usernsProbePoll):
+		case <-t.C:
 		}
 	}
 }

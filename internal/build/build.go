@@ -210,8 +210,11 @@ func (c Config) userNamespaces() bool {
 		return true
 	case UserNamespacesOff:
 		return false
+	case UserNamespacesAuto, "":
+		return c.UserNamespacesProbe != nil && c.UserNamespacesProbe.Load()
+	default:
+		return false
 	}
-	return c.UserNamespacesProbe != nil && c.UserNamespacesProbe.Load()
 }
 
 const (
@@ -353,7 +356,7 @@ func (b *Builder) running(ctx context.Context) (int, error) {
 
 // start requires the caller to hold startMu.
 func (b *Builder) start(ctx context.Context, bld *Build, cfg Config) (*Build, error) {
-	jobName, err := b.Jobs.CreateBuildJob(ctx, b.jobParams(bld, cfg))
+	jobName, err := b.Jobs.CreateBuildJob(ctx, buildJobParams(bld, cfg))
 	if err != nil {
 		_ = b.Store.FinishBuild(ctx, bld.ID, StatusFailed, "job creation failed: "+err.Error(), b.now())
 		// Counted here because this path bypasses finishAt; the FinishBuild error is ignored.
@@ -371,7 +374,7 @@ func (b *Builder) start(ctx context.Context, bld *Build, cfg Config) (*Build, er
 	return bld, nil
 }
 
-func (b *Builder) jobParams(bld *Build, cfg Config) JobParams {
+func buildJobParams(bld *Build, cfg Config) JobParams {
 	return JobParams{
 		BuildID:               bld.ID,
 		ImageRef:              bld.ImageRef,

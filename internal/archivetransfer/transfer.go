@@ -80,7 +80,10 @@ func (c Client) Issue(server, method, ref, sum string, ttl time.Duration) (Ticke
 	if err := validate(t, c.Root, limit); err != nil {
 		return Ticket{}, "", "", err
 	}
-	raw, _ := json.Marshal(t)
+	raw, err := json.Marshal(t)
+	if err != nil {
+		return Ticket{}, "", "", err
+	}
 	payload := base64.RawURLEncoding.EncodeToString(raw)
 	mac := hmac.New(sha256.New, []byte(c.Key))
 	mac.Write([]byte(payload))
@@ -172,7 +175,7 @@ func (s *Server) handleInspectArchive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(Receipt{Ref: q.Ref, SHA256: sum, Size: st.Size()})
+	_ = json.NewEncoder(w).Encode(Receipt{Ref: q.Ref, SHA256: sum, Size: st.Size()})
 }
 
 func (s *Server) handleGetReceipt(w http.ResponseWriter, r *http.Request) {
@@ -191,7 +194,7 @@ func (s *Server) handleGetReceipt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(rec)
+	_ = json.NewEncoder(w).Encode(rec)
 }
 
 func (s *Server) handleTransfer(w http.ResponseWriter, r *http.Request) {
@@ -270,7 +273,11 @@ func (s *Server) consume(t Ticket) error {
 	if err != nil {
 		return err
 	}
-	raw, _ := json.Marshal(t)
+	raw, err := json.Marshal(t)
+	if err != nil {
+		_ = f.Close()
+		return err
+	}
 	_, err = f.Write(raw)
 	if err == nil {
 		err = f.Sync()
@@ -338,7 +345,10 @@ func (s *Server) upload(r *http.Request, t Ticket) error {
 		return err
 	}
 	rec := Receipt{Ref: t.Ref, Size: n, SHA256: sum}
-	raw, _ := json.Marshal(rec)
+	raw, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
 	journal := filepath.Join(s.Root, ".transfers", t.ID+".json")
 	f, err = os.OpenFile(journal, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
@@ -443,7 +453,10 @@ func Fetch(ctx context.Context, url, token, dest, want string, limit int64) erro
 }
 
 func (c Client) Inspect(ctx context.Context, ref string) (Receipt, error) {
-	raw, _ := json.Marshal(map[string]string{"ref": ref})
+	raw, err := json.Marshal(map[string]string{"ref": ref})
+	if err != nil {
+		return Receipt{}, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(c.URL, "/")+"/inspect", strings.NewReader(string(raw)))
 	if err != nil {
 		return Receipt{}, err
@@ -464,7 +477,10 @@ func (c Client) Inspect(ctx context.Context, ref string) (Receipt, error) {
 }
 
 func (c Client) Delete(ctx context.Context, ref backup.ArchiveRef) error {
-	raw, _ := json.Marshal(map[string]string{"ref": string(ref)})
+	raw, err := json.Marshal(map[string]string{"ref": string(ref)})
+	if err != nil {
+		return err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, strings.TrimRight(c.URL, "/")+"/archives", strings.NewReader(string(raw)))
 	if err != nil {
 		return err
@@ -510,7 +526,10 @@ func (s *Server) receipt(ctx context.Context, id string) (Receipt, error) {
 		return rec, errors.New("invalid committed archive")
 	}
 	rec = Receipt{Ref: t.Ref, Size: st.Size(), SHA256: sum}
-	raw, _ = json.Marshal(rec)
+	raw, err = json.Marshal(rec)
+	if err != nil {
+		return rec, err
+	}
 	tmp := path + ".partial"
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
 	if err != nil {

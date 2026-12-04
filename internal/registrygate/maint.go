@@ -1,6 +1,7 @@
 package registrygate
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -89,7 +90,9 @@ func (m *maintenance) persist() {
 	}
 	tmp := m.stateFile + ".tmp"
 	if err := os.WriteFile(tmp, []byte(strconv.FormatInt(m.until.Unix(), 10)), 0o600); err == nil {
-		_ = os.Rename(tmp, m.stateFile)
+		if err := os.Rename(tmp, m.stateFile); err != nil {
+			_ = os.Remove(tmp)
+		}
 	}
 }
 
@@ -99,7 +102,7 @@ func (g *Gate) SetMaintenanceState(path string) error {
 	defer g.maint.mu.Unlock()
 	g.maint.stateFile = path
 	b, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {

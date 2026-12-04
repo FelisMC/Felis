@@ -61,7 +61,7 @@ type inflight struct {
 	err  error
 }
 
-func (r *Resolver) url(field, def string) string {
+func resolveBaseURL(field, def string) string {
 	if field != "" {
 		return strings.TrimRight(field, "/")
 	}

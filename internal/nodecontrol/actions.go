@@ -343,8 +343,9 @@ func checkStorage(r Request) error {
 			return errors.New("the bucket's access key and secret key are required")
 		}
 		return nil
+	default:
+		return errors.New("storage mode must be local or s3")
 	}
-	return errors.New("storage mode must be local or s3")
 }
 
 func checkConnection(r Request) error {
@@ -424,8 +425,8 @@ func checkHostSettings(r Request) error {
 		}
 	}
 	if v := p["velocityXmx"]; v != "" {
-		n, _ := strconv.Atoi(strings.TrimRight(v, "MG"))
-		if !xmxPattern.MatchString(v) || (strings.HasSuffix(v, "M") && n < 256) || (strings.HasSuffix(v, "G") && n > 64) {
+		n, err := strconv.Atoi(strings.TrimRight(v, "MG"))
+		if !xmxPattern.MatchString(v) || err != nil || (strings.HasSuffix(v, "M") && n < 256) || (strings.HasSuffix(v, "G") && n > 64) {
 			return errors.New("the proxy heap must be 256M to 64G, written like 1G or 768M")
 		}
 	}

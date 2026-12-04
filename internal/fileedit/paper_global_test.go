@@ -471,3 +471,14 @@ func TestEditorPaperGlobalValidatesWorkerResponses(t *testing.T) {
 		t.Fatalf("unsafe infrastructure error: %v", err)
 	}
 }
+
+func TestPaperGlobalCorruptScalarOverwrittenWithZero(t *testing.T) {
+	node := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "broken"}
+	f := paperGlobalField{kind: paperGlobalInt}
+	if !f.update(node, 0) {
+		t.Fatal("expected corrupt non-numeric scalar to update to 0")
+	}
+	if node.Value != "0" || node.Tag != "!!int" {
+		t.Fatalf("node = (%q, %q), want (0, !!int)", node.Value, node.Tag)
+	}
+}

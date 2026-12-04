@@ -97,7 +97,7 @@ func (p *Pusher) Push(ctx context.Context, tarPath, ref string) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	m, err := p.describe(tarPath)
+	m, err := describeTarImage(tarPath)
 	if err != nil {
 		return "", err
 	}
@@ -124,7 +124,7 @@ func (p *Pusher) Push(ctx context.Context, tarPath, ref string) (string, error) 
 	return digest, nil
 }
 
-func (p *Pusher) describe(tarPath string) (*manifest, error) {
+func describeTarImage(tarPath string) (*manifest, error) {
 	raw, err := readEntry(tarPath, "manifest.json", 1<<20)
 	if err != nil {
 		return nil, err
@@ -384,7 +384,7 @@ func openEntry(tarPath, name string) (*os.File, io.Reader, error) {
 	tr := tar.NewReader(f)
 	for {
 		h, err := tr.Next()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			f.Close()
 			return nil, nil, fmt.Errorf("imagepush: %s has no entry %q", tarPath, name)
 		}

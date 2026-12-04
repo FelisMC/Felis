@@ -63,7 +63,7 @@ func (r *Resolver) Versions(ctx context.Context, t Type) ([]Version, error) {
 		var p struct {
 			Versions map[string][]string `json:"versions"`
 		}
-		if err := r.getJSON(ctx, r.url(r.Fill, FillURL)+"/v3/projects/paper", &p); err != nil {
+		if err := r.getJSON(ctx, resolveBaseURL(r.Fill, FillURL)+"/v3/projects/paper", &p); err != nil {
 			return nil, err
 		}
 		for _, group := range p.Versions {
@@ -75,7 +75,7 @@ func (r *Resolver) Versions(ctx context.Context, t Type) ([]Version, error) {
 		var p struct {
 			Versions []string `json:"versions"`
 		}
-		if err := r.getJSON(ctx, r.url(r.Purpur, PurpurURL)+"/v2/purpur", &p); err != nil {
+		if err := r.getJSON(ctx, resolveBaseURL(r.Purpur, PurpurURL)+"/v2/purpur", &p); err != nil {
 			return nil, err
 		}
 		for _, v := range p.Versions {
@@ -86,9 +86,9 @@ func (r *Resolver) Versions(ctx context.Context, t Type) ([]Version, error) {
 			Version string `json:"version"`
 			Stable  bool   `json:"stable"`
 		}
-		base, path := r.url(r.FabricMeta, FabricMetaURL), "/v2/versions/game"
+		base, path := resolveBaseURL(r.FabricMeta, FabricMetaURL), "/v2/versions/game"
 		if t == Quilt {
-			base, path = r.url(r.QuiltMeta, QuiltMetaURL), "/v3/versions/game"
+			base, path = resolveBaseURL(r.QuiltMeta, QuiltMetaURL), "/v3/versions/game"
 		}
 		if err := r.getJSON(ctx, base+path, &games); err != nil {
 			return nil, err
@@ -167,7 +167,7 @@ func (r *Resolver) paperBuilds(ctx context.Context, mc string) ([]Build, error) 
 		ID      int    `json:"id"`
 		Channel string `json:"channel"`
 	}
-	if err := r.getJSON(ctx, fmt.Sprintf("%s/v3/projects/paper/versions/%s/builds", r.url(r.Fill, FillURL), url.PathEscape(mc)), &builds); err != nil {
+	if err := r.getJSON(ctx, fmt.Sprintf("%s/v3/projects/paper/versions/%s/builds", resolveBaseURL(r.Fill, FillURL), url.PathEscape(mc)), &builds); err != nil {
 		return nil, err
 	}
 	sort.Slice(builds, func(i, j int) bool { return builds[i].ID > builds[j].ID })
@@ -185,7 +185,7 @@ func (r *Resolver) purpurBuilds(ctx context.Context, mc string) ([]Build, error)
 			All    []string `json:"all"`
 		} `json:"builds"`
 	}
-	if err := r.getJSON(ctx, fmt.Sprintf("%s/v2/purpur/%s", r.url(r.Purpur, PurpurURL), url.PathEscape(mc)), &v); err != nil {
+	if err := r.getJSON(ctx, fmt.Sprintf("%s/v2/purpur/%s", resolveBaseURL(r.Purpur, PurpurURL), url.PathEscape(mc)), &v); err != nil {
 		return nil, err
 	}
 	out := make([]Build, 0, len(v.Builds.All))
@@ -202,7 +202,7 @@ func (r *Resolver) fabricBuilds(ctx context.Context, mc string) ([]Build, error)
 			Stable  bool   `json:"stable"`
 		} `json:"loader"`
 	}
-	if err := r.getJSON(ctx, fmt.Sprintf("%s/v2/versions/loader/%s", r.url(r.FabricMeta, FabricMetaURL), url.PathEscape(mc)), &loaders); err != nil {
+	if err := r.getJSON(ctx, fmt.Sprintf("%s/v2/versions/loader/%s", resolveBaseURL(r.FabricMeta, FabricMetaURL), url.PathEscape(mc)), &loaders); err != nil {
 		return nil, err
 	}
 	out := make([]Build, 0, len(loaders))
@@ -219,7 +219,7 @@ func (r *Resolver) quiltBuilds(ctx context.Context, mc string) ([]Build, error) 
 			Version string `json:"version"`
 		} `json:"loader"`
 	}
-	if err := r.getJSON(ctx, fmt.Sprintf("%s/v3/versions/loader/%s", r.url(r.QuiltMeta, QuiltMetaURL), url.PathEscape(mc)), &loaders); err != nil {
+	if err := r.getJSON(ctx, fmt.Sprintf("%s/v3/versions/loader/%s", resolveBaseURL(r.QuiltMeta, QuiltMetaURL), url.PathEscape(mc)), &loaders); err != nil {
 		return nil, err
 	}
 	out := make([]Build, 0, len(loaders))
@@ -377,7 +377,7 @@ func (r *Resolver) RequiredJava(ctx context.Context, t Type, mc string) (int, er
 				} `json:"java"`
 			} `json:"version"`
 		}
-		if err := r.getJSON(ctx, fmt.Sprintf("%s/v3/projects/paper/versions/%s", r.url(r.Fill, FillURL), url.PathEscape(mc)), &v); err == nil && v.Version.Java.Version.Minimum > 0 {
+		if err := r.getJSON(ctx, fmt.Sprintf("%s/v3/projects/paper/versions/%s", resolveBaseURL(r.Fill, FillURL), url.PathEscape(mc)), &v); err == nil && v.Version.Java.Version.Minimum > 0 {
 			return v.Version.Java.Version.Minimum, nil
 		}
 	}
@@ -426,7 +426,7 @@ type mojangVersionJSON struct {
 
 func (r *Resolver) mojangManifest(ctx context.Context) (*mojangManifest, error) {
 	var m mojangManifest
-	if err := r.getJSON(ctx, r.url(r.MojangManifest, MojangManifestURL), &m); err != nil {
+	if err := r.getJSON(ctx, resolveBaseURL(r.MojangManifest, MojangManifestURL), &m); err != nil {
 		return nil, err
 	}
 	return &m, nil
@@ -465,7 +465,7 @@ func (r *Resolver) mojangVersion(ctx context.Context, mc string) (*mojangVersion
 
 func (r *Resolver) forgeIndex(ctx context.Context) (map[string][]string, error) {
 	var index map[string][]string
-	err := r.getJSON(ctx, r.url(r.ForgeFiles, ForgeFilesURL)+"/net/minecraftforge/forge/maven-metadata.json", &index)
+	err := r.getJSON(ctx, resolveBaseURL(r.ForgeFiles, ForgeFilesURL)+"/net/minecraftforge/forge/maven-metadata.json", &index)
 	return index, err
 }
 
@@ -473,7 +473,7 @@ func (r *Resolver) forgePromotions(ctx context.Context) (map[string]string, erro
 	var p struct {
 		Promos map[string]string `json:"promos"`
 	}
-	err := r.getJSON(ctx, r.url(r.ForgeFiles, ForgeFilesURL)+"/net/minecraftforge/forge/promotions_slim.json", &p)
+	err := r.getJSON(ctx, resolveBaseURL(r.ForgeFiles, ForgeFilesURL)+"/net/minecraftforge/forge/promotions_slim.json", &p)
 	return p.Promos, err
 }
 
@@ -481,7 +481,7 @@ func (r *Resolver) neoForgeVersions(ctx context.Context) ([]string, error) {
 	var v struct {
 		Versions []string `json:"versions"`
 	}
-	err := r.getJSON(ctx, r.url(r.NeoForgeMaven, NeoForgeMavenURL)+"/api/maven/versions/releases/net/neoforged/neoforge", &v)
+	err := r.getJSON(ctx, resolveBaseURL(r.NeoForgeMaven, NeoForgeMavenURL)+"/api/maven/versions/releases/net/neoforged/neoforge", &v)
 	return v.Versions, err
 }
 

@@ -49,8 +49,9 @@ func validOp(op string) bool {
 	switch op {
 	case OpList, OpRead, OpWrite, OpMkdir, OpDelete, OpRename, OpUpload, OpUnzip, OpSearch, OpCopy, OpMove, OpZip, OpExtensions, OpPaperGlobalRead, OpPaperGlobalPatch, OpLogTail, OpDiskUsage:
 		return true
+	default:
+		return false
 	}
-	return false
 }
 
 // Caller mistakes return Result codes; infrastructure failures return errors and exit nonzero.
@@ -507,7 +508,7 @@ type sourceReader struct{ r io.Reader }
 
 func (s sourceReader) Read(p []byte) (int, error) {
 	n, err := s.r.Read(p)
-	if err != nil && err != io.EOF {
+	if err != nil && !errors.Is(err, io.EOF) {
 		err = &transferError{err}
 	}
 	return n, err

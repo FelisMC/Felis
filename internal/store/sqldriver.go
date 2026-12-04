@@ -82,12 +82,16 @@ func OpenRetrying(ctx context.Context, dsn string, window, interval time.Duratio
 			db.Close()
 			return nil, fmt.Errorf("ping postgres: %w", err)
 		}
-		onRetry(err)
+		if onRetry != nil {
+			onRetry(err)
+		}
+		t := time.NewTimer(interval)
 		select {
 		case <-ctx.Done():
+			t.Stop()
 			db.Close()
 			return nil, fmt.Errorf("ping postgres: %w", err)
-		case <-time.After(interval):
+		case <-t.C:
 		}
 	}
 }

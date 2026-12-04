@@ -50,51 +50,62 @@ func openArchive(f *os.File, name string, size int64) (archiveWalk, Result) {
 		}
 		return zipEntries(reader.File), Result{}
 	}
-	if !strings.HasSuffix(name, ".tar") && !strings.HasSuffix(name, ".tar.gz") && !strings.HasSuffix(name, ".tgz") {
+	gzipped := strings.HasSuffix(name, ".tar.gz") || strings.HasSuffix(name, ".tgz")
+	if !strings.HasSuffix(name, ".tar") && !gzipped {
 		return nil, Result{Code: CodeBadPath, Error: "supported archives are zip, tar, tar.gz and tgz"}
 	}
 	return func(visit func(archiveEntry) Result) Result {
-		invalid := func(err error) Result {
-			return Result{Code: CodeArchiveInvalid, Error: fmt.Sprintf("cannot read archive: %v", err)}
-		}
-		if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return walkTarArchive(f, gzipped, visit)
+	}, Result{}
+}
+
+func walkTarArchive(f *os.File, gzipped bool, visit func(archiveEntry) Result) Result {
+	invalid := func(err error) Result {
+		return Result{Code: CodeArchiveInvalid, Error: fmt.Sprintf("cannot read archive: %v", err)}
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return invalid(err)
+	}
+	var source io.Reader = f
+	var compressed *gzip.Reader
+	if gzipped {
+		var err error
+		compressed, err = gzip.NewReader(f)
+		if err != nil {
 			return invalid(err)
 		}
-		var source io.Reader = f
-		var compressed *gzip.Reader
-		if !strings.HasSuffix(name, ".tar") {
-			var err error
-			compressed, err = gzip.NewReader(f)
-			if err != nil {
-				return invalid(err)
-			}
-			defer compressed.Close()
-			source = compressed
-		}
-		reader := tar.NewReader(source)
-		for {
-			header, err := reader.Next()
-			if errors.Is(err, io.EOF) {
-				if compressed != nil {
-					if _, err := io.Copy(io.Discard, compressed); err != nil {
-						return invalid(err)
-					}
+		defer compressed.Close()
+		source = compressed
+	}
+	reader := tar.NewReader(source)
+	for {
+		header, err := reader.Next()
+		if errors.Is(err, io.EOF) {
+			if compressed != nil {
+				if _, err := io.Copy(io.Discard, compressed); err != nil {
+					return invalid(err)
 				}
-				return Result{}
 			}
-			if err != nil {
-				return invalid(err)
-			}
-			if header.Typeflag == tar.TypeSymlink || header.Typeflag == tar.TypeLink {
-				return Result{Code: CodeArchiveSymlink, Entry: header.Name, Error: "archives containing links are not extracted"}
-			}
-			if header.Typeflag != tar.TypeReg && header.Typeflag != tar.TypeDir {
-				return Result{Code: CodeArchiveUnsafe, Entry: header.Name, Error: "archive contains a special file"}
-			}
-			entry := archiveEntry{name: strings.ReplaceAll(header.Name, `\`, "/"), archive: true, mode: header.FileInfo().Mode(), size: header.Size, open: func() (io.ReadCloser, error) { return io.NopCloser(reader), nil }}
-			if res := visit(entry); res.Code != "" {
-				return res
-			}
+			return Result{}
 		}
-	}, Result{}
+		if err != nil {
+			return invalid(err)
+		}
+		if header.Typeflag == tar.TypeSymlink || header.Typeflag == tar.TypeLink {
+			return Result{Code: CodeArchiveSymlink, Entry: header.Name, Error: "archives containing links are not extracted"}
+		}
+		if header.Typeflag != tar.TypeReg && header.Typeflag != tar.TypeDir {
+			return Result{Code: CodeArchiveUnsafe, Entry: header.Name, Error: "archive contains a special file"}
+		}
+		entry := archiveEntry{
+			name:    strings.ReplaceAll(header.Name, `\`, "/"),
+			archive: true,
+			mode:    header.FileInfo().Mode(),
+			size:    header.Size,
+			open:    func() (io.ReadCloser, error) { return io.NopCloser(reader), nil },
+		}
+		if res := visit(entry); res.Code != "" {
+			return res
+		}
+	}
 }

@@ -81,7 +81,7 @@ func (s *PartStore) Size(id string) (int64, bool, error) {
 	switch {
 	case err == nil:
 		return fi.Size(), true, nil
-	case os.IsNotExist(err):
+	case errors.Is(err, os.ErrNotExist):
 		return 0, false, nil
 	default:
 		return 0, false, fmt.Errorf("submit: stat staged upload: %w", err)
@@ -107,7 +107,7 @@ func (s *PartStore) Append(id string, offset int64, r io.Reader) (int64, error) 
 		f, err = os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o640)
 	} else {
 		f, err = os.OpenFile(p, os.O_WRONLY, 0)
-		if os.IsNotExist(err) {
+		if errors.Is(err, os.ErrNotExist) {
 			return 0, &OffsetMismatchError{Received: 0}
 		}
 	}
@@ -149,7 +149,7 @@ func (s *PartStore) open(id string) (*os.File, error) {
 		return nil, err
 	}
 	f, err := os.Open(p)
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		return nil, invalidf("no upload in progress for this submission; send its parts first")
 	}
 	if err != nil {
@@ -163,7 +163,7 @@ func (s *PartStore) Delete(id string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("submit: remove staged upload: %w", err)
 	}
 	return nil
@@ -172,7 +172,7 @@ func (s *PartStore) Delete(id string) error {
 // Reap skips held uploads and continues after removal failures, returning the first error and count removed.
 func (s *PartStore) Reap(cutoff time.Time) (int, error) {
 	entries, err := os.ReadDir(s.Dir)
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		return 0, nil
 	}
 	if err != nil {

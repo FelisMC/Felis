@@ -137,7 +137,7 @@ func (k *K8sJobs) JobPhase(ctx context.Context, jobName string) (JobPhase, error
 		return JobUnknown, err
 	}
 	for _, cond := range job.Status.Conditions {
-		if cond.Status != "True" {
+		if cond.Status != corev1.ConditionTrue {
 			continue
 		}
 		switch cond.Type {

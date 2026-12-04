@@ -2,6 +2,7 @@ package fileedit
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -34,7 +35,7 @@ func packZip(r *os.Root, rootPath string, req Request) Result {
 		if !req.Overwrite {
 			return conflictResult(".", map[string]bool{target: true})
 		}
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return failure(err, target)
 	}
 	d, err := OpenSelectedDownload(rootPath, names)

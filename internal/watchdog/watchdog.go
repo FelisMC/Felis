@@ -269,7 +269,7 @@ func LoadState(path string) (*State, error) {
 	}
 	var s State
 	if err := json.Unmarshal(raw, &s); err != nil {
-		return nil, fmt.Errorf("%w: %s: %v", ErrBadState, path, err)
+		return nil, fmt.Errorf("%w: %s: %w", ErrBadState, path, err)
 	}
 	if s.Alerts == nil {
 		s.Alerts = map[string]*Alert{}
@@ -285,7 +285,7 @@ func RecoverState(path string, now time.Time) (s *State, aside string, err error
 	}
 	aside = fmt.Sprintf("%s.unreadable-%d", path, now.Unix())
 	if rerr := os.Rename(path, aside); rerr != nil {
-		return nil, "", fmt.Errorf("%w (and could not move it aside: %v)", err, rerr)
+		return nil, "", fmt.Errorf("%w (and could not move it aside: %w)", err, rerr)
 	}
 	return &State{Alerts: map[string]*Alert{}}, aside, nil
 }
@@ -346,7 +346,7 @@ func SaveStateOr(path, fallback string, s *State) error {
 		return err
 	}
 	if ferr := SaveState(fallback, s); ferr != nil {
-		return fmt.Errorf("%w; nor in %s: %v", err, fallback, ferr)
+		return fmt.Errorf("%w; nor in %s: %w", err, fallback, ferr)
 	}
 	return fmt.Errorf("%w; kept in %s until the host restarts", err, fallback)
 }
@@ -362,7 +362,7 @@ func LoadIgnored(path string) (map[string]bool, error) {
 	}
 	var keys []string
 	if err := json.Unmarshal(raw, &keys); err != nil {
-		return nil, fmt.Errorf("%s: %v", path, err)
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	set := make(map[string]bool, len(keys))
 	for _, k := range keys {

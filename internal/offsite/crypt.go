@@ -120,14 +120,14 @@ func encrypt(dst io.Writer, src io.Reader, key []byte, hdrMagic string, aad []by
 	for i := uint32(0); ; i++ {
 		n, err := io.ReadFull(in, buf)
 		switch {
-		case err == io.EOF || err == io.ErrUnexpectedEOF:
+		case errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF):
 			err = nil
 		case err != nil:
 			return err
 		}
 		last := n < segmentSize
 		if !last {
-			if _, perr := in.Peek(1); perr == io.EOF {
+			if _, perr := in.Peek(1); errors.Is(perr, io.EOF) {
 				last = true
 			} else if perr != nil {
 				return perr
@@ -179,16 +179,16 @@ func DecryptObject(dst io.Writer, src io.Reader, key []byte, objKey string) erro
 	for i := uint32(0); ; i++ {
 		n, err := io.ReadFull(in, buf)
 		switch {
-		case err == io.EOF:
+		case errors.Is(err, io.EOF):
 			return fmt.Errorf("offsite: object is cut short after %d segments", i)
-		case err == io.ErrUnexpectedEOF:
+		case errors.Is(err, io.ErrUnexpectedEOF):
 			err = nil
 		case err != nil:
 			return err
 		}
 		last := n < sealed
 		if !last {
-			if _, perr := in.Peek(1); perr == io.EOF {
+			if _, perr := in.Peek(1); errors.Is(perr, io.EOF) {
 				last = true
 			} else if perr != nil {
 				return perr

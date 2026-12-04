@@ -126,7 +126,7 @@ func (s *LocalContextStore) Exists(_ context.Context, id string) (bool, error) {
 	switch _, err := os.Stat(filepath.Join(dir, contextBlobName)); {
 	case err == nil:
 		return true, nil
-	case os.IsNotExist(err):
+	case errors.Is(err, os.ErrNotExist):
 		return false, nil
 	default:
 		return false, fmt.Errorf("submit: stat context blob: %w", err)
@@ -141,8 +141,8 @@ func (s *LocalContextStore) Open(_ context.Context, id string) (io.ReadCloser, e
 	}
 	f, err := os.Open(filepath.Join(dir, contextBlobName))
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("%w: %v", ErrBlobNotFound, err)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("%w: %w", ErrBlobNotFound, err)
 		}
 		return nil, fmt.Errorf("submit: open context blob: %w", err)
 	}
@@ -159,7 +159,7 @@ func (s *LocalContextStore) Size(_ context.Context, id string) (int64, bool, err
 	switch {
 	case err == nil:
 		return fi.Size(), true, nil
-	case os.IsNotExist(err):
+	case errors.Is(err, os.ErrNotExist):
 		return 0, false, nil
 	default:
 		return 0, false, fmt.Errorf("submit: stat context blob: %w", err)

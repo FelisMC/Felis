@@ -196,7 +196,7 @@ func (s *Stage) stage(body io.Reader, size int64, want []byte) (Staged, string, 
 func stageFailure(readErr, copyErr, closeErr error, n, size int64) error {
 	switch {
 	case readErr != nil:
-		return fmt.Errorf("%w: %v", ErrShortUpload, readErr)
+		return fmt.Errorf("%w: %w", ErrShortUpload, readErr)
 	case copyErr == nil && n < size:
 		return fmt.Errorf("%w: got %d of %d bytes", ErrShortUpload, n, size)
 	case copyErr == nil && n > size:
@@ -210,7 +210,7 @@ func stageFailure(readErr, copyErr, closeErr error, n, size int64) error {
 		return nil
 	}
 	if errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) {
-		return fmt.Errorf("%w: %v", ErrStageFull, err)
+		return fmt.Errorf("%w: %w", ErrStageFull, err)
 	}
 	return fmt.Errorf("fileedit: stage the upload: %w", err)
 }
@@ -318,7 +318,7 @@ type bodyReader struct {
 
 func (b *bodyReader) Read(p []byte) (int, error) {
 	n, err := b.r.Read(p)
-	if err != nil && err != io.EOF {
+	if err != nil && !errors.Is(err, io.EOF) {
 		b.err = err
 	}
 	return n, err

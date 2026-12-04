@@ -130,12 +130,15 @@ func (l Lease) Acquire(ctx context.Context, b Bucket, empty bool, now time.Time)
 		return err
 	}
 	switch role {
+	case RoleWrites, RoleClaims:
+		return l.record(ctx, b, now)
 	case RoleStandby:
 		return &WriterError{Kind: ErrStandby, Writer: w}
 	case RoleDisplaced:
 		return &WriterError{Kind: ErrDisplaced, Writer: w}
+	default:
+		return fmt.Errorf("offsite: unexpected lease role %v", role)
 	}
-	return l.record(ctx, b, now)
 }
 
 // TakeOver replaces the writer unconditionally; the prior host receives ErrDisplaced on its next run.

@@ -20,6 +20,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -189,7 +190,7 @@ func serverFinding(ms *v1alpha1.MinecraftServer, ns string) *Finding {
 
 func failureMessage(ms *v1alpha1.MinecraftServer) string {
 	for _, c := range ms.Status.Conditions {
-		if c.Status == "False" && c.Message != "" {
+		if c.Status == metav1.ConditionFalse && c.Message != "" {
 			return ": " + c.Message
 		}
 	}

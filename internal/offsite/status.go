@@ -2,6 +2,7 @@ package offsite
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"time"
@@ -54,7 +55,7 @@ func HostLease(statusFile string) Lease {
 // ReadStatus returns (nil,nil) before the first recorded sync.
 func ReadStatus(p string) (*Status, error) {
 	raw, err := os.ReadFile(p)
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {

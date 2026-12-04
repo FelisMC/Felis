@@ -147,7 +147,7 @@ func (r *Reconciler) reconcileHibernationFreezing(ctx context.Context, server *v
 	h.Stage, h.Job, h.SwappedBytes = v1alpha1.HibernationFrozen, "", result.SwappedBytes
 	r.markHibernated(server)
 	r.event(server, corev1.EventTypeNormal, "Hibernated", fmt.Sprintf("froze the process and moved %d MiB to swap", result.SwappedBytes>>20))
-	return ctrl.Result{RequeueAfter: r.hibernatedRequeue(desired)}, r.patchStatus(ctx, server)
+	return ctrl.Result{RequeueAfter: hibernatedRequeue(desired)}, r.patchStatus(ctx, server)
 }
 
 func (r *Reconciler) reconcileHibernationGrowing(ctx context.Context, server *v1alpha1.MinecraftServer, pod *corev1.Pod) (ctrl.Result, error) {
@@ -235,8 +235,9 @@ func (r *Reconciler) reconcileHibernation(ctx context.Context, server *v1alpha1.
 		return r.reconcileHibernationGrowing(ctx, server, pod)
 	case v1alpha1.HibernationThawing:
 		return r.reconcileHibernationThawing(ctx, server, pod)
+	default:
+		return ctrl.Result{}, fmt.Errorf("operator: unknown hibernation stage %q", h.Stage)
 	}
-	return ctrl.Result{}, nil
 }
 
 // killFrozen deletes a frozen pod and ends its process from the node, since the pod's preStop hook freezes too and would hold the deletion for its whole grace period; done reports the kill over, after which the deletion finishes on its own.
@@ -264,7 +265,7 @@ func (r *Reconciler) killFrozen(ctx context.Context, server *v1alpha1.MinecraftS
 	return true, nil
 }
 
-func (r *Reconciler) hibernatedRequeue(desired v1alpha1.DesiredState) time.Duration {
+func hibernatedRequeue(desired v1alpha1.DesiredState) time.Duration {
 	if desired == v1alpha1.DesiredRunning {
 		return time.Second
 	}

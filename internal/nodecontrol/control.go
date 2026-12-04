@@ -391,13 +391,19 @@ func (m *Manager) run(t Task, secrets map[string]string, resumed bool) {
 }
 func (m *Manager) Wait() { m.wg.Wait() }
 
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
 func (m *Manager) handleGetTask(w http.ResponseWriter, r *http.Request) {
 	t, err := m.Get(r.PathValue("id"))
 	if err != nil {
 		http.Error(w, err.Error(), 404)
 		return
 	}
-	json.NewEncoder(w).Encode(t)
+	writeJSON(w, http.StatusOK, t)
 }
 
 func (m *Manager) handleStartTask(w http.ResponseWriter, r *http.Request) {
@@ -411,7 +417,7 @@ func (m *Manager) handleStartTask(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid task request", 400)
 		return
 	}
-	if err := dec.Decode(&struct{}{}); err != io.EOF {
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		http.Error(w, "invalid trailing task data", 400)
 		return
 	}
@@ -428,8 +434,7 @@ func (m *Manager) handleStartTask(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), code)
 		return
 	}
-	w.WriteHeader(http.StatusAccepted)
-	json.NewEncoder(w).Encode(t)
+	writeJSON(w, http.StatusAccepted, t)
 }
 
 func (m *Manager) handleHostOverview(w http.ResponseWriter, r *http.Request) {
@@ -444,7 +449,7 @@ func (m *Manager) handleHostOverview(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, http.StatusOK, v)
 }
 
 func (m *Manager) handleHostFreeMemory(w http.ResponseWriter, r *http.Request) {
@@ -459,7 +464,7 @@ func (m *Manager) handleHostFreeMemory(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, http.StatusOK, v)
 }
 
 func (m *Manager) handleHostIO(w http.ResponseWriter, r *http.Request) {
@@ -474,7 +479,7 @@ func (m *Manager) handleHostIO(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	json.NewEncoder(w).Encode(v)
+	writeJSON(w, http.StatusOK, v)
 }
 
 func (m *Manager) handleHostOffsiteKey(w http.ResponseWriter, r *http.Request) {
@@ -488,7 +493,7 @@ func (m *Manager) handleHostOffsiteKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	json.NewEncoder(w).Encode(map[string]string{"key": key})
+	writeJSON(w, http.StatusOK, map[string]string{"key": key})
 }
 
 func (m *Manager) handleHostQuiet(w http.ResponseWriter, r *http.Request) {
@@ -541,7 +546,7 @@ func (m *Manager) handleHostIgnore(w http.ResponseWriter, r *http.Request) {
 // Handler is accessible only through the root-owned socket mounted into felis-api.
 func (m *Manager) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /tasks", func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(m.List()) })
+	mux.HandleFunc("GET /tasks", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, m.List()) })
 	mux.HandleFunc("GET /tasks/{id}", m.handleGetTask)
 	mux.HandleFunc("POST /tasks", m.handleStartTask)
 	mux.HandleFunc("GET /tasks/{id}/artifact", m.serveArtifact)

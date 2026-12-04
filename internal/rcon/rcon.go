@@ -145,14 +145,14 @@ func (c *Conn) ExecuteContext(ctx context.Context, cmd string) (string, error) {
 
 	id, end := c.nextID(), c.nextID()
 	if err := writePacket(c.conn, id, typeExecCommand, cmd); err != nil {
-		return "", c.ctxErr(ctx, err)
+		return "", ctxOrErr(ctx, err)
 	}
 	var reply []byte
 	sentEnd := false
 	for {
 		respID, _, body, err := readPacket(c.r)
 		if err != nil {
-			return "", c.ctxErr(ctx, err)
+			return "", ctxOrErr(ctx, err)
 		}
 		switch {
 		case respID == id:
@@ -163,7 +163,7 @@ func (c *Conn) ExecuteContext(ctx context.Context, cmd string) (string, error) {
 			// Send the marker only after the reply starts; Minecraft may drop connections receiving multiple packets together.
 			if !sentEnd {
 				if err := writePacket(c.conn, end, typeResponseValue, ""); err != nil {
-					return "", c.ctxErr(ctx, err)
+					return "", ctxOrErr(ctx, err)
 				}
 				sentEnd = true
 			}
@@ -175,7 +175,7 @@ func (c *Conn) ExecuteContext(ctx context.Context, cmd string) (string, error) {
 	}
 }
 
-func (c *Conn) ctxErr(ctx context.Context, err error) error {
+func ctxOrErr(ctx context.Context, err error) error {
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return ctxErr
 	}

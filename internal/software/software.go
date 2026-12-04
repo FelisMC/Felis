@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -37,8 +38,9 @@ func (t Type) HasBuilds() bool {
 	switch t {
 	case Paper, Purpur, Fabric, Quilt, Forge, NeoForge:
 		return true
+	default:
+		return false
 	}
-	return false
 }
 
 const (
@@ -75,12 +77,7 @@ func RuntimeFor(major int) (int, error) {
 }
 
 func ValidRuntime(java int) bool {
-	for _, r := range Runtimes {
-		if r == java {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(Runtimes, java)
 }
 
 var ErrInvalid = errors.New("invalid software")

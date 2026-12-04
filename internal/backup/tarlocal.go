@@ -141,7 +141,7 @@ func verifyArchive(ctx context.Context, p, want string, maxBytes int64) (int, st
 		if ctx.Err() != nil {
 			return 0, "", ctx.Err()
 		}
-		return 0, "", fmt.Errorf("%w: %s: %v", ErrCorrupt, p, err)
+		return 0, "", fmt.Errorf("%w: %s: %w", ErrCorrupt, p, err)
 	}
 
 	gz, err := gzip.NewReader(raw)
@@ -156,7 +156,7 @@ func verifyArchive(ctx context.Context, p, want string, maxBytes int64) (int, st
 			return 0, "", ctx.Err()
 		}
 		_, err := tr.Next()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
@@ -324,7 +324,7 @@ func pruneToManifest(root *os.Root, keep map[string]struct{}) error {
 }
 
 func (t *TarLocal) Delete(_ context.Context, ref ArchiveRef) error {
-	if err := os.Remove(string(ref)); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(string(ref)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("backup: delete archive: %w", err)
 	}
 	return nil
@@ -553,7 +553,7 @@ func readTarGz(ctx context.Context, r io.Reader, root *os.Root, maxBytes int64) 
 			return nil, nil, ctx.Err()
 		}
 		hdr, err := tr.Next()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			return keep, dirs, nil
 		}
 		if err != nil {

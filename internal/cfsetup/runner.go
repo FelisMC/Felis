@@ -84,7 +84,7 @@ func (r *ExecRunner) CreateTunnel(ctx context.Context, name string) (string, str
 	} else if id = tunnelIDRE.FindString(out); id == "" {
 		return "", "", fmt.Errorf("cfsetup: could not parse tunnel id from cloudflared output: %s", out)
 	}
-	cred := r.credentialsPath(id)
+	cred := cloudflaredCredentialsPath(id)
 	if err := r.ensureCredentials(ctx, id, cred); err != nil {
 		return "", "", err
 	}
@@ -163,7 +163,7 @@ func (r *ExecRunner) lookupTunnel(ctx context.Context, name string) (string, err
 	return "", fmt.Errorf("cfsetup: tunnel %q not found", name)
 }
 
-func (r *ExecRunner) credentialsPath(id string) string {
+func cloudflaredCredentialsPath(id string) string {
 	if home, err := os.UserHomeDir(); err == nil {
 		return filepath.Join(home, ".cloudflared", id+".json")
 	}
@@ -283,43 +283,7 @@ func (r *ExecRunner) apiWrite(ctx context.Context, method, path string, body, ou
 		return err
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		if resp.StatusCode == http.StatusUnauthorized {
-			return fmt.Errorf("cfsetup: Cloudflare API authentication failed (status 401). Please verify that:\n"+
-				"  1. The API Token is valid, active, and has not expired.\n"+
-				"  2. You did not enter a Global API Key (a Bearer API Token is required).\n"+
-				"  3. The token has the required permissions under the Account scope:\n"+
-				"     - Account > Access Apps and Policies: Edit\n"+
-				"     - Account > Cloudflare Tunnel: Edit\n"+
-				"     - Zone > DNS: Edit\n"+
-				"  Original error: %s", string(raw))
-		}
-		if resp.StatusCode == http.StatusForbidden {
-			return fmt.Errorf("cfsetup: Cloudflare API access forbidden (status 403). Please verify that:\n"+
-				"  1. The API Token has permission to access Account ID %q.\n"+
-				"  2. The token has the required permissions under the Account scope:\n"+
-				"     - Account > Access Apps and Policies: Edit\n"+
-				"     - Account > Cloudflare Tunnel: Edit\n"+
-				"     - Zone > DNS: Edit\n"+
-				"  Original error: %s", r.AccountID, string(raw))
-		}
-		return fmt.Errorf("cfsetup: Cloudflare API %s: status %d: %s", path, resp.StatusCode, string(raw))
-	}
-	// Cloudflare can return success:false with HTTP 200.
-	var envelope struct {
-		Success bool              `json:"success"`
-		Errors  []json.RawMessage `json:"errors"`
-	}
-	if err := json.Unmarshal(raw, &envelope); err == nil && !envelope.Success && len(envelope.Errors) > 0 {
-		return fmt.Errorf("cfsetup: Cloudflare API %s: %s", path, string(raw))
-	}
-	if out != nil {
-		if err := json.Unmarshal(raw, out); err != nil {
-			return fmt.Errorf("cfsetup: decode Cloudflare API %s response: %w", path, err)
-		}
-	}
-	return nil
+	return decodeCloudflareResponse(path, r.AccountID, resp, out)
 }
 
 // Authenticated JSON GET to the Cloudflare API; errors on non-2xx or success:false.
@@ -334,7 +298,19 @@ func (r *ExecRunner) apiGet(ctx context.Context, path string, out any) error {
 		return err
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(resp.Body)
+	return decodeCloudflareResponse(path, r.AccountID, resp, out)
+}
+
+const maxCloudflareResponseBytes = 4 << 20
+
+func decodeCloudflareResponse(path, accountID string, resp *http.Response, out any) error {
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxCloudflareResponseBytes+1))
+	if err != nil {
+		return fmt.Errorf("cfsetup: read Cloudflare API %s response: %w", path, err)
+	}
+	if int64(len(raw)) > maxCloudflareResponseBytes {
+		return fmt.Errorf("cfsetup: Cloudflare API %s response exceeded %d bytes", path, maxCloudflareResponseBytes)
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		if resp.StatusCode == http.StatusUnauthorized {
 			return fmt.Errorf("cfsetup: Cloudflare API authentication failed (status 401). Please verify that:\n"+
@@ -353,10 +329,11 @@ func (r *ExecRunner) apiGet(ctx context.Context, path string, out any) error {
 				"     - Account > Access Apps and Policies: Edit\n"+
 				"     - Account > Cloudflare Tunnel: Edit\n"+
 				"     - Zone > DNS: Edit\n"+
-				"  Original error: %s", r.AccountID, string(raw))
+				"  Original error: %s", accountID, string(raw))
 		}
 		return fmt.Errorf("cfsetup: Cloudflare API %s: status %d: %s", path, resp.StatusCode, string(raw))
 	}
+	// Cloudflare can return success:false with HTTP 200.
 	var envelope struct {
 		Success bool              `json:"success"`
 		Errors  []json.RawMessage `json:"errors"`

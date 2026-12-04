@@ -85,6 +85,8 @@ func (r *Resolver) Plan(ctx context.Context, s Spec) (*Plan, error) {
 		err = r.planKnot(ctx, p)
 	case Forge, NeoForge:
 		err = r.planForge(ctx, p)
+	default:
+		return nil, fmt.Errorf("software: unsupported server type %q", s.Type)
 	}
 	if err != nil {
 		return nil, err
@@ -146,7 +148,7 @@ func (r *Resolver) planPaper(ctx context.Context, p *Plan) error {
 			URL  string `json:"url"`
 		} `json:"downloads"`
 	}
-	u := fmt.Sprintf("%s/v3/projects/paper/versions/%s/builds/%s", r.url(r.Fill, FillURL),
+	u := fmt.Sprintf("%s/v3/projects/paper/versions/%s/builds/%s", resolveBaseURL(r.Fill, FillURL),
 		url.PathEscape(p.Spec.MinecraftVersion), url.PathEscape(p.Spec.Build))
 	if err := r.getJSON(ctx, u, &b); err != nil {
 		return err
@@ -175,7 +177,7 @@ func (r *Resolver) planPaper(ctx context.Context, p *Plan) error {
 }
 
 func (r *Resolver) planPurpur(ctx context.Context, p *Plan) error {
-	base := fmt.Sprintf("%s/v2/purpur/%s/%s", r.url(r.Purpur, PurpurURL),
+	base := fmt.Sprintf("%s/v2/purpur/%s/%s", resolveBaseURL(r.Purpur, PurpurURL),
 		url.PathEscape(p.Spec.MinecraftVersion), url.PathEscape(p.Spec.Build))
 	var b struct {
 		Result string `json:"result"`
@@ -218,10 +220,10 @@ func (r *Resolver) planKnot(ctx context.Context, p *Plan) error {
 	s := p.Spec
 	var u, gameJarProperty string
 	if s.Type == Fabric {
-		u = fmt.Sprintf("%s/v2/versions/loader/%s/%s/server/json", r.url(r.FabricMeta, FabricMetaURL), url.PathEscape(s.MinecraftVersion), url.PathEscape(s.Build))
+		u = fmt.Sprintf("%s/v2/versions/loader/%s/%s/server/json", resolveBaseURL(r.FabricMeta, FabricMetaURL), url.PathEscape(s.MinecraftVersion), url.PathEscape(s.Build))
 		gameJarProperty = "fabric.gameJarPath"
 	} else {
-		u = fmt.Sprintf("%s/v3/versions/loader/%s/%s/server/json", r.url(r.QuiltMeta, QuiltMetaURL), url.PathEscape(s.MinecraftVersion), url.PathEscape(s.Build))
+		u = fmt.Sprintf("%s/v3/versions/loader/%s/%s/server/json", resolveBaseURL(r.QuiltMeta, QuiltMetaURL), url.PathEscape(s.MinecraftVersion), url.PathEscape(s.Build))
 		gameJarProperty = "loader.gameJarPath"
 	}
 	var prof knotProfile
@@ -273,10 +275,10 @@ func (r *Resolver) planForge(ctx context.Context, p *Plan) error {
 	var full, artifact string
 	if s.Type == Forge {
 		full = s.MinecraftVersion + "-" + s.Build
-		artifact = fmt.Sprintf("%s/net/minecraftforge/forge/%s/forge-%s-installer.jar", r.url(r.ForgeMaven, ForgeMavenURL), full, full)
+		artifact = fmt.Sprintf("%s/net/minecraftforge/forge/%s/forge-%s-installer.jar", resolveBaseURL(r.ForgeMaven, ForgeMavenURL), full, full)
 	} else {
 		full = s.Build
-		artifact = fmt.Sprintf("%s/releases/net/neoforged/neoforge/%s/neoforge-%s-installer.jar", r.url(r.NeoForgeMaven, NeoForgeMavenURL), full, full)
+		artifact = fmt.Sprintf("%s/releases/net/neoforged/neoforge/%s/neoforge-%s-installer.jar", resolveBaseURL(r.NeoForgeMaven, NeoForgeMavenURL), full, full)
 	}
 	d, err := r.sidecarDigest(ctx, artifact)
 	if err != nil {
@@ -395,8 +397,9 @@ func forwardingModsFor(t Type) []forwardingMod {
 		return []forwardingMod{{ModrinthPCF, "forge", "pcf"}}
 	case NeoForge:
 		return []forwardingMod{{ModrinthPCF, "neoforge", "pcf"}}
+	default:
+		return nil
 	}
-	return nil
 }
 
 // ForwardingFor excludes older Forge builds that need an extra mixin loader and requires forwarding mods for the exact game version.
@@ -448,7 +451,7 @@ func (r *Resolver) modrinthLatest(ctx context.Context, project, loader, mc strin
 	q := url.Values{}
 	q.Set("loaders", `["`+loader+`"]`)
 	q.Set("game_versions", `["`+mc+`"]`)
-	u := fmt.Sprintf("%s/v2/project/%s/version?%s", r.url(r.Modrinth, ModrinthURL), project, q.Encode())
+	u := fmt.Sprintf("%s/v2/project/%s/version?%s", resolveBaseURL(r.Modrinth, ModrinthURL), project, q.Encode())
 	var versions []struct {
 		VersionType   string    `json:"version_type"`
 		DatePublished time.Time `json:"date_published"`

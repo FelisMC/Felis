@@ -268,7 +268,10 @@ func (m *Manager) save(ctx context.Context, s *v1alpha1.MinecraftServer, op Oper
 
 func (m *Manager) saveFrom(ctx context.Context, before, s *v1alpha1.MinecraftServer, op Operation, lock bool) error {
 	op.Updated = time.Now().UTC()
-	raw, _ := json.Marshal(persistedOperation{Operation: op, OwnerID: op.Owner})
+	raw, err := json.Marshal(persistedOperation{Operation: op, OwnerID: op.Owner})
+	if err != nil {
+		return err
+	}
 	if s.Annotations == nil {
 		s.Annotations = map[string]string{}
 	}
@@ -419,7 +422,10 @@ func (m *Manager) advanceBackingUp(ctx context.Context, s *v1alpha1.MinecraftSer
 		if err != nil {
 			return err
 		}
-		raw, _ := json.Marshal(t)
+		raw, err := json.Marshal(t)
+		if err != nil {
+			return err
+		}
 		job.Annotations = map[string]string{archivetransfer.Annotation: string(raw)}
 		job.Labels[MigrationAnnotation] = op.ID
 		job.Spec.Template.Labels[MigrationAnnotation] = op.ID
@@ -547,7 +553,10 @@ func (m *Manager) advanceSwitching(ctx context.Context, s *v1alpha1.MinecraftSer
 	committed.State = OpStateSucceeded
 	committed.Stage = OpStateSucceeded
 	committed.Updated = time.Now().UTC()
-	raw, _ := json.Marshal(persistedOperation{Operation: committed, OwnerID: op.Owner})
+	raw, err := json.Marshal(persistedOperation{Operation: committed, OwnerID: op.Owner})
+	if err != nil {
+		return err
+	}
 	target.Annotations[MigrationAnnotation] = string(raw)
 	delete(target.Annotations, maintenance.Annotation)
 	if err := m.Client.Patch(ctx, target, client.MergeFromWithOptions(s.DeepCopy(), client.MergeFromWithOptimisticLock{})); err != nil {

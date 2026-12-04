@@ -507,7 +507,7 @@ func (m *Manager) storedBytes(ctx context.Context, submittedBy, excludeID string
 		if m.Parts != nil {
 			staged, _, err := m.Parts.Size(s.ID)
 			if err != nil {
-				return 0, 0, fmt.Errorf("%w: size of the staged upload of %s: %v", ErrStoreUnavailable, s.ID, err)
+				return 0, 0, fmt.Errorf("%w: size of the staged upload of %s: %w", ErrStoreUnavailable, s.ID, err)
 			}
 			n += staged
 		}
@@ -531,7 +531,7 @@ func (m *Manager) blobSize(ctx context.Context, id string, fresh bool) (int64, e
 	}
 	n, _, err := m.Blobs.Size(ctx, id)
 	if err != nil {
-		return 0, fmt.Errorf("%w: size of the context of %s: %v", ErrStoreUnavailable, id, err)
+		return 0, fmt.Errorf("%w: size of the context of %s: %w", ErrStoreUnavailable, id, err)
 	}
 	m.noteSizeAt(id, n, now)
 	return n, nil

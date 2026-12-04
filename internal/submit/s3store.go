@@ -126,7 +126,7 @@ func (s *S3ContextStore) Put(ctx context.Context, id string, r io.Reader) (int64
 	}
 	var probe [1]byte
 	n, rerr := io.ReadFull(r, probe[:])
-	if n == 0 && rerr == io.EOF {
+	if n == 0 && errors.Is(rerr, io.EOF) {
 		return info.Size, nil
 	}
 	// Require EOF after minio's final supported part so an oversized stream cannot be silently stored truncated.
@@ -136,7 +136,7 @@ func (s *S3ContextStore) Put(ctx context.Context, id string, r io.Reader) (int64
 		rerr = fmt.Errorf("submit: put context blob: %w", rerr)
 	}
 	if err := s.client.RemoveObject(ctx, s.bucket, key, minio.RemoveObjectOptions{}); err != nil {
-		return 0, fmt.Errorf("%w (removing the truncated object also failed: %v)", rerr, err)
+		return 0, fmt.Errorf("%w (removing the truncated object also failed: %w)", rerr, err)
 	}
 	return 0, rerr
 }
@@ -190,7 +190,7 @@ func (s *S3ContextStore) Open(ctx context.Context, id string) (io.ReadCloser, er
 	obj, err := s.client.GetObject(ctx, s.bucket, key, minio.GetObjectOptions{})
 	if err != nil {
 		if isS3NotFound(err) {
-			return nil, fmt.Errorf("%w: %v", ErrBlobNotFound, err)
+			return nil, fmt.Errorf("%w: %w", ErrBlobNotFound, err)
 		}
 		return nil, fmt.Errorf("submit: open context blob: %w", err)
 	}
@@ -198,7 +198,7 @@ func (s *S3ContextStore) Open(ctx context.Context, id string) (io.ReadCloser, er
 	if _, err := obj.Stat(); err != nil {
 		_ = obj.Close()
 		if isS3NotFound(err) {
-			return nil, fmt.Errorf("%w: %v", ErrBlobNotFound, err)
+			return nil, fmt.Errorf("%w: %w", ErrBlobNotFound, err)
 		}
 		return nil, fmt.Errorf("submit: open context blob: %w", err)
 	}

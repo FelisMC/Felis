@@ -516,7 +516,7 @@ func (d *digestReader) Read(p []byte) (int, error) {
 	if d.n > d.size {
 		return n, fmt.Errorf("blob %s is longer than the %d bytes recorded for it", d.digest, d.size)
 	}
-	if err == io.EOF {
+	if errors.Is(err, io.EOF) {
 		if d.n != d.size {
 			return n, fmt.Errorf("blob %s ended after %d of %d bytes", d.digest, d.n, d.size)
 		}

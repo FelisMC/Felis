@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"time"
 )
 
@@ -29,7 +30,7 @@ func (s *PGStore) GetBuild(ctx context.Context, id string) (*Build, error) {
 	const q = `SELECT id, image_ref, status, dockerfile, context_ref, base_image,
 			requested_by, job_name, log_ref, error, created_at, finished_at, context_digest
 		FROM image_builds WHERE id = $1`
-	return s.scanBuild(s.db.QueryRowContext(ctx, q, id))
+	return scanBuild(s.db.QueryRowContext(ctx, q, id))
 }
 
 func (s *PGStore) GetBuilds(ctx context.Context, ids []string) ([]Build, error) {
@@ -42,7 +43,7 @@ func (s *PGStore) GetBuilds(ctx context.Context, ids []string) ([]Build, error) 
 	return scanBuilds(rows)
 }
 
-func (s *PGStore) scanBuild(row *sql.Row) (*Build, error) {
+func scanBuild(row *sql.Row) (*Build, error) {
 	var (
 		b                                   Build
 		status                              string
@@ -52,7 +53,7 @@ func (s *PGStore) scanBuild(row *sql.Row) (*Build, error) {
 	)
 	switch err := row.Scan(&b.ID, &b.ImageRef, &status, &b.Dockerfile, &ctxRef, &base,
 		&b.RequestedBy, &jobName, &logRef, &eMsg, &b.CreatedAt, &finished, &digest); {
-	case err == sql.ErrNoRows:
+	case errors.Is(err, sql.ErrNoRows):
 		return nil, ErrNotFound
 	case err != nil:
 		return nil, err

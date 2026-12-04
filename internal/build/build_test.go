@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -761,5 +762,13 @@ func TestGetManyIsOneRead(t *testing.T) {
 	}
 	if got, err := b.GetMany(context.Background(), nil); err != nil || len(got) != 0 || st.getManyCalls != 1 {
 		t.Fatalf("GetMany(nil) = %v, %v with %d reads; want an empty map and no read", got, err, st.getManyCalls)
+	}
+}
+
+func TestConfigUserNamespacesFailClosed(t *testing.T) {
+	var probe atomic.Bool
+	probe.Store(true)
+	if (Config{UserNamespaces: "bogus", UserNamespacesProbe: &probe}).userNamespaces() {
+		t.Fatal("unknown UserNamespaces mode fell open to true")
 	}
 }

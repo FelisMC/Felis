@@ -77,7 +77,10 @@ func (m *Manager) CreateBackupJob(ctx context.Context, p backupjob.JobParams) er
 		reason = backupjob.ReasonPreRestore
 	}
 	meta := pendingBackup{Ticket: t, Owner: p.FormerOwner, Reason: reason, Protect: p.RestoreBackupID}
-	raw, _ := json.Marshal(meta)
+	raw, err := json.Marshal(meta)
+	if err != nil {
+		return err
+	}
 	job.Annotations = map[string]string{archivetransfer.Annotation: string(raw)}
 	job.Labels[maintenance.LabelManagedBy] = "felis-backup"
 	job.Labels[archivetransfer.LabelPending] = "true"

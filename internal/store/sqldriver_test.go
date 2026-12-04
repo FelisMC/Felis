@@ -1,6 +1,10 @@
 package store
 
-import "testing"
+import (
+	"context"
+	"testing"
+	"time"
+)
 
 func TestConnConfigFillsSessionDefaults(t *testing.T) {
 	cfg, err := connConfig("postgres://felis:pw@127.0.0.1:5432/felis?sslmode=disable")
@@ -37,5 +41,14 @@ func TestConnConfigKeepsTheDSNsOwnLimits(t *testing.T) {
 	}
 	if v, set := cfg.RuntimeParams["statement_timeout"]; set {
 		t.Errorf("statement_timeout = %q beside options=-c, want it unset", v)
+	}
+}
+
+func TestOpenRetryingNilOnRetry(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	// Refused loopback dials exercise the retry path; nil onRetry must not panic.
+	if _, err := OpenRetrying(ctx, "postgres://felis:pw@127.0.0.1:1/felis?sslmode=disable", time.Second, 5*time.Millisecond, nil); err == nil {
+		t.Fatal("expected error dialing refused port")
 	}
 }

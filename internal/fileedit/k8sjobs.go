@@ -158,19 +158,8 @@ func (k *K8sRunner) awaitPod(ctx context.Context, p JobParams) (*corev1.Pod, err
 		if err != nil {
 			return nil, fmt.Errorf("fileedit: find file job pod: %w", err)
 		}
-		for i := range pods.Items {
-			pod := &pods.Items[i]
-			if !mutates(p.Op) {
-				for _, c := range pod.Status.ContainerStatuses {
-					if c.Name == containerName && (c.State.Running != nil || c.State.Terminated != nil) {
-						return pod, nil
-					}
-				}
-			}
-			switch pod.Status.Phase {
-			case corev1.PodSucceeded, corev1.PodFailed:
-				return pod, nil
-			}
+		if pod := findReadyOrTerminalPod(pods.Items, p.Op); pod != nil {
+			return pod, nil
 		}
 
 		select {
@@ -180,6 +169,30 @@ func (k *K8sRunner) awaitPod(ctx context.Context, p JobParams) (*corev1.Pod, err
 			return nil, fmt.Errorf("fileedit: timed out waiting for the file job to finish: %w", ctx.Err())
 		}
 	}
+}
+
+func findReadyOrTerminalPod(pods []corev1.Pod, op string) *corev1.Pod {
+	readOnly := !mutates(op)
+	for i := range pods {
+		pod := &pods[i]
+		if readOnly && fileJobContainerStarted(pod.Status.ContainerStatuses) {
+			return pod
+		}
+		switch pod.Status.Phase {
+		case corev1.PodSucceeded, corev1.PodFailed:
+			return pod
+		}
+	}
+	return nil
+}
+
+func fileJobContainerStarted(statuses []corev1.ContainerStatus) bool {
+	for _, c := range statuses {
+		if c.Name == containerName && (c.State.Running != nil || c.State.Terminated != nil) {
+			return true
+		}
+	}
+	return false
 }
 
 // extractResult selects the last marked line because pod logs merge runtime diagnostics with the result payload.
