@@ -296,6 +296,14 @@ remove_firewalld_rules() { # game-port nano-port nano-panel-port
         changed=1
       fi
     done
+    while IFS= read -r rule; do
+      case "$rule" in
+        *'port="6443"'*|*'port="8472"'*)
+          firewall-cmd --permanent --remove-rich-rule="$rule" >/dev/null
+          changed=1
+          ;;
+      esac
+    done < <(firewall-cmd --permanent --list-rich-rules 2>/dev/null)
   fi
   if [ "$changed" = 1 ]; then
     firewall-cmd --reload >/dev/null

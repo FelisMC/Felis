@@ -13,13 +13,31 @@ MODE="controller"
 CHANNEL="${FELIS_CHANNEL:-}"
 NAMESPACE="${FELIS_NAMESPACE:-felis}"
 CHART_OCI="${FELIS_CHART_OCI:-oci://ghcr.io/felismc/charts/felis}"
-HELM_VERSION="${HELM_VERSION:-v3.17.3}"
+DEFAULT_HELM_VERSION="v3.17.3"
+HELM_VERSION="${HELM_VERSION:-$DEFAULT_HELM_VERSION}"
+HELM_SHA256_AMD64="ee88b3c851ae6466a3de507f7be73fe94d54cbf2987cbaa3d1a83832ea331f2cd"
+HELM_SHA256_ARM64="7944e3defd386c76fd92d9e6fec5c2d65a323f6fadc19bfb5e704e3eee10348e"
+K3S_VERSION="${INSTALL_K3S_VERSION:-v1.36.4+k3s1}"
+DEFAULT_K3S_INSTALL_SHA256="46177d4c99440b4c0311b67233823a8e8a2fc09693f6c89af1a7161e152fbfad"
+K3S_INSTALL_SHA256="${FELIS_K3S_INSTALL_SHA256:-$DEFAULT_K3S_INSTALL_SHA256}"
 FELIS_REPO="${FELIS_REPO:-FelisMC/Felis}"
+
+is_valid_semver_tag() {
+  [[ "$1" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]
+}
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --dev) CHANNEL="dev"; shift ;;
-    --version) CHANNEL="${2:?--version requires a tag like v0.3.0}"; shift 2 ;;
+    --version)
+      val="${2:?--version requires a tag like v0.3.0}"
+      if ! is_valid_semver_tag "$val"; then
+        printf '[felis] invalid --version %q (expected vX.Y.Z or vX.Y.Z-prerelease)\n' "$val" >&2
+        exit 2
+      fi
+      CHANNEL="$val"
+      shift 2
+      ;;
     --worker) MODE="worker"; shift ;;
     -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
     *) printf '[felis] unknown option: %s\n' "$1" >&2; exit 2 ;;
@@ -28,6 +46,10 @@ done
 
 log() { printf '[felis] %s\n' "$*"; }
 die() { printf '[felis] ERROR: %s\n' "$*" >&2; exit 1; }
+
+if [ -n "$CHANNEL" ] && [ "$CHANNEL" != "dev" ] && ! is_valid_semver_tag "$CHANNEL"; then
+  die "invalid FELIS_CHANNEL ${CHANNEL}; expected empty, 'dev', or semver tag vX.Y.Z"
+fi
 
 [ "$(id -u)" -eq 0 ] || die "please run as root (e.g. via sudo)"
 [ "$(uname -s)" = "Linux" ] || die "Linux host required"
@@ -39,12 +61,38 @@ case "$arch" in
   *) die "unsupported architecture: $arch" ;;
 esac
 
+sha256_file() {
+  local file="$1"
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$file" | awk '{print tolower($1)}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$file" | awk '{print tolower($1)}'
+  else
+    die "sha256sum or shasum is required to verify downloads"
+  fi
+}
+
+verify_sha256() {
+  local file="$1" expected="$2" label="$3" actual
+  expected="${expected,,}"
+  [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || die "invalid expected SHA256 for ${label}: ${expected}"
+  actual="$(sha256_file "$file")"
+  if [ "$actual" != "$expected" ]; then
+    die "SHA256 mismatch for ${label}: expected ${expected}, got ${actual}"
+  fi
+}
+
 configure_firewalld_for_k3s() {
   if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld 2>/dev/null; then
-    log "configuring firewalld for k3s and Felis ports..."
-    firewall-cmd --permanent --add-port=6443/tcp --add-port=8472/udp --add-port=30443/tcp --add-port=25565/tcp >/dev/null
+    log "configuring firewalld for k3s overlay..."
+    if [ "$MODE" = "controller" ]; then
+      firewall-cmd --permanent --add-port=30443/tcp --add-port=25565/tcp >/dev/null
+    fi
     firewall-cmd --permanent --zone=trusted --add-source=10.42.0.0/16 --add-source=10.43.0.0/16 >/dev/null
     firewall-cmd --reload >/dev/null
+    if [ "$MODE" = "controller" ]; then
+      log "k3s API (6443/tcp) and VXLAN (8472/udp) remain closed publicly; run 'sudo felis node allow-peer <worker-ip>' before joining a remote worker."
+    fi
   fi
 }
 
@@ -198,6 +246,106 @@ handle_node_token() {
   printf '  sudo felis node join --server https://<controller-ip>:6443 --token-file -\n' >&2
 }
 
+is_ipv6_hextet_list() {
+  local side="$1"
+  local -a parts=()
+  if [ -z "$side" ]; then
+    printf '0\n'
+    return 0
+  fi
+  [[ "$side" != :* && "$side" != *: && "$side" != *::* ]] || return 1
+  IFS=: read -ra parts <<< "$side"
+  local g
+  for g in "${parts[@]}"; do
+    [[ "$g" =~ ^[0-9A-Fa-f]{1,4}$ ]] || return 1
+  done
+  printf '%s\n' "${#parts[@]}"
+}
+
+peer_cidr_family() {
+  local raw="$1" addr prefix=""
+  [ -n "$raw" ] || return 1
+  if [[ "$raw" == */* ]]; then
+    addr="${raw%%/*}"
+    prefix="${raw#*/}"
+    [[ "$prefix" =~ ^(0|[1-9][0-9]*)$ ]] || return 1
+  else
+    addr="$raw"
+  fi
+  if [[ "$addr" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+    [ "$addr" != "0.0.0.0" ] || return 1
+    local IFS=. o1 o2 o3 o4 o
+    read -r o1 o2 o3 o4 <<< "$addr"
+    for o in "$o1" "$o2" "$o3" "$o4"; do
+      [[ "$o" =~ ^(0|[1-9][0-9]*)$ ]] || return 1
+      [ "$((10#$o))" -le 255 ] || return 1
+    done
+    if [ -n "$prefix" ]; then
+      [ "$((10#$prefix))" -ge 1 ] && [ "$((10#$prefix))" -le 32 ] || return 1
+    fi
+    printf 'ipv4\n'
+    return 0
+  fi
+  if [[ "$addr" == *:* ]] && [[ "$addr" =~ ^[0-9A-Fa-f:]+$ ]]; then
+    if [[ "$addr" == *::* ]]; then
+      local rest="${addr#*::}"
+      [[ "$rest" != *::* ]] || return 1
+      local left="${addr%%::*}" right="$rest" lc rc
+      lc="$(is_ipv6_hextet_list "$left")" || return 1
+      rc="$(is_ipv6_hextet_list "$right")" || return 1
+      [ "$((lc + rc))" -ge 1 ] && [ "$((lc + rc))" -le 7 ] || return 1
+    else
+      local total
+      total="$(is_ipv6_hextet_list "$addr")" || return 1
+      [ "$total" -eq 8 ] || return 1
+    fi
+    if [ -n "$prefix" ]; then
+      [ "$((10#$prefix))" -ge 1 ] && [ "$((10#$prefix))" -le 128 ] || return 1
+    fi
+    printf 'ipv6\n'
+    return 0
+  fi
+  return 1
+}
+
+handle_node_peer() {
+  local action="$1" peer="${2:-}"
+  if [ "$#" -ne 2 ]; then
+    printf 'Usage: felis node %s <ip-or-cidr>\n' "$action" >&2
+    exit 2
+  fi
+  local family
+  if ! family="$(peer_cidr_family "$peer")"; then
+    printf 'felis node %s: invalid IPv4/IPv6 IP or CIDR %q (non-zero prefix required)\n' "$action" "$peer" >&2
+    exit 2
+  fi
+  if ! command -v firewall-cmd >/dev/null 2>&1 || ! systemctl is-active --quiet firewalld 2>/dev/null; then
+    printf 'felis node %s: firewalld is not active; configure 6443/tcp and 8472/udp for %s manually\n' "$action" "$peer" >&2
+    exit 1
+  fi
+  local spec port proto rule
+  for spec in '6443:tcp' '8472:udp'; do
+    port="${spec%%:*}"
+    proto="${spec#*:}"
+    rule="rule family=\"${family}\" source address=\"${peer}\" port port=\"${port}\" protocol=\"${proto}\" accept"
+    if [ "$action" = "allow-peer" ]; then
+      if ! firewall-cmd --permanent --query-rich-rule="$rule" >/dev/null 2>&1; then
+        firewall-cmd --permanent --add-rich-rule="$rule" >/dev/null
+      fi
+    else
+      if firewall-cmd --permanent --query-rich-rule="$rule" >/dev/null 2>&1; then
+        firewall-cmd --permanent --remove-rich-rule="$rule" >/dev/null
+      fi
+    fi
+  done
+  firewall-cmd --reload >/dev/null
+  if [ "$action" = "allow-peer" ]; then
+    printf 'Allowed k3s API (6443/tcp) and Flannel VXLAN (8472/udp) from %s\n' "$peer"
+  else
+    printf 'Revoked k3s API (6443/tcp) and Flannel VXLAN (8472/udp) access from %s\n' "$peer"
+  fi
+}
+
 case "${1:-}" in
   ""|-h|--help|help)
     cat <<'USAGE'
@@ -213,6 +361,10 @@ Usage:
                                  Create a single-use worker join token (default: 10m, max: 1h)
   felis node token list|revoke <id>
                                  List or revoke active join tokens
+  felis node allow-peer <ip-or-cidr>
+                                 Allow k3s API (6443/tcp) & VXLAN (8472/udp) from a worker IP/CIDR
+  felis node revoke-peer <ip-or-cidr>
+                                 Revoke k3s API (6443/tcp) & VXLAN (8472/udp) access from an IP/CIDR
   felis break-glass              Open emergency break-glass console
   felis version                  Show running Felis version
   felis <subcommand> [args...]   Run any felis subcommand inside deploy/felis-api
@@ -250,6 +402,12 @@ USAGE
         handle_node_token "$@"
         exit 0
         ;;
+      allow-peer|revoke-peer)
+        peer_action="$2"
+        shift 2
+        handle_node_peer "$peer_action" "$@"
+        exit 0
+        ;;
     esac
     ;;
 esac
@@ -268,35 +426,73 @@ install_felis_cli() {
     log "felis CLI already installed"
     return 0
   fi
-  local url
+  local base_url asset url sums_url tmp_dir expected_sha
+  asset="felis-linux-${arch}"
   if [[ "$CHANNEL" == v* ]]; then
-    url="https://github.com/${FELIS_REPO}/releases/download/${CHANNEL}/felis-linux-${arch}"
+    base_url="https://github.com/${FELIS_REPO}/releases/download/${CHANNEL}"
   else
-    url="https://github.com/${FELIS_REPO}/releases/latest/download/felis-linux-${arch}"
+    base_url="https://github.com/${FELIS_REPO}/releases/latest/download"
   fi
-  log "downloading felis CLI (${arch})..."
-  local tmp
-  tmp="$(mktemp)"
-  if curl -fsSL "$url" -o "$tmp"; then
-    install -m 0755 "$tmp" /usr/local/bin/felis
-    rm -f "$tmp"
-    return 0
+  url="${base_url}/${asset}"
+  sums_url="${base_url}/SHA256SUMS"
+  log "downloading felis CLI (${arch}) and verifying SHA256..."
+  tmp_dir="$(mktemp -d)"
+  if ! curl -fsSL "$sums_url" -o "${tmp_dir}/SHA256SUMS"; then
+    rm -rf "$tmp_dir"
+    die "failed to download ${sums_url}; ensure a GitHub Release with SHA256SUMS exists or place felis at /usr/local/bin/felis"
   fi
-  rm -f "$tmp"
-  die "failed to download felis CLI from ${url}; ensure a GitHub Release exists or place felis at /usr/local/bin/felis"
+  expected_sha="$(awk -v a="$asset" '$2 == a || $2 == "*"a || $2 == "./"a {print tolower($1); exit}' "${tmp_dir}/SHA256SUMS")"
+  if [[ ! "$expected_sha" =~ ^[0-9a-f]{64}$ ]]; then
+    rm -rf "$tmp_dir"
+    die "missing or invalid checksum entry for ${asset} in ${sums_url}"
+  fi
+  if ! curl -fsSL "$url" -o "${tmp_dir}/${asset}"; then
+    rm -rf "$tmp_dir"
+    die "failed to download felis CLI from ${url}; ensure a GitHub Release exists or place felis at /usr/local/bin/felis"
+  fi
+  if ! ( verify_sha256 "${tmp_dir}/${asset}" "$expected_sha" "$asset" ); then
+    rm -rf "$tmp_dir"
+    exit 1
+  fi
+  install -m 0755 "${tmp_dir}/${asset}" /usr/local/bin/felis
+  rm -rf "$tmp_dir"
+}
+
+run_verified_k3s_installer() {
+  local role="$1" k3s_tag_url install_url script
+  k3s_tag_url="${K3S_VERSION//+/%2B}"
+  install_url="https://raw.githubusercontent.com/k3s-io/k3s/${k3s_tag_url}/install.sh"
+  script="$(mktemp)"
+  if ! curl -fsSL "$install_url" -o "$script"; then
+    rm -f "$script"
+    die "failed to download k3s installer from ${install_url}"
+  fi
+  if ! ( verify_sha256 "$script" "$K3S_INSTALL_SHA256" "k3s install.sh (${K3S_VERSION})" ); then
+    rm -f "$script"
+    exit 1
+  fi
+  if [ "$role" = "worker" ]; then
+    INSTALL_K3S_VERSION="$K3S_VERSION" \
+    INSTALL_K3S_SELINUX_WARN=true \
+    INSTALL_K3S_SKIP_START=true \
+    INSTALL_K3S_SKIP_ENABLE=true \
+    INSTALL_K3S_EXEC="agent" \
+    sh "$script"
+  else
+    INSTALL_K3S_VERSION="$K3S_VERSION" \
+    INSTALL_K3S_SELINUX_WARN=true \
+    INSTALL_K3S_EXEC="server --disable traefik --disable servicelb" \
+    sh "$script"
+  fi
+  rm -f "$script"
 }
 
 configure_firewalld_for_k3s
 
 if [ "$MODE" = "worker" ]; then
   if [ ! -x /usr/local/bin/k3s ]; then
-    log "installing k3s agent binary (not started yet)..."
-    curl -sfL https://get.k3s.io | \
-      INSTALL_K3S_SELINUX_WARN=true \
-      INSTALL_K3S_SKIP_START=true \
-      INSTALL_K3S_SKIP_ENABLE=true \
-      INSTALL_K3S_EXEC="agent" \
-      sh -
+    log "installing k3s agent binary ${K3S_VERSION} (not started yet)..."
+    run_verified_k3s_installer worker
   else
     log "k3s binary already installed"
   fi
@@ -310,8 +506,8 @@ if [ "$MODE" = "worker" ]; then
 fi
 
 if [ ! -f /etc/rancher/k3s/k3s.yaml ]; then
-  log "installing k3s..."
-  curl -sfL https://get.k3s.io | INSTALL_K3S_SELINUX_WARN=true sh -
+  log "installing k3s controller ${K3S_VERSION}..."
+  run_verified_k3s_installer controller
 else
   log "k3s already installed"
 fi
@@ -340,13 +536,39 @@ done
 /usr/local/bin/k3s kubectl get nodes | grep " Ready " >/dev/null || die "k3s node did not become Ready in time"
 label_controller_nodes
 
-if ! command -v helm >/dev/null 2>&1; then
+install_helm() {
+  if command -v helm >/dev/null 2>&1; then
+    return 0
+  fi
+  local expected_sha=""
+  if [ -n "${FELIS_HELM_SHA256:-}" ]; then
+    expected_sha="$FELIS_HELM_SHA256"
+  elif [ "$HELM_VERSION" = "$DEFAULT_HELM_VERSION" ]; then
+    case "$arch" in
+      amd64) expected_sha="$HELM_SHA256_AMD64" ;;
+      arm64) expected_sha="$HELM_SHA256_ARM64" ;;
+    esac
+  else
+    die "FELIS_HELM_SHA256 must be set when overriding HELM_VERSION (${HELM_VERSION})"
+  fi
   log "installing helm ${HELM_VERSION} (${arch})..."
-  tmp="$(mktemp -d)"
-  trap 'rm -rf "$tmp"' EXIT
-  curl -fsSL "https://get.helm.sh/helm-${HELM_VERSION}-linux-${arch}.tar.gz" | tar -xz -C "$tmp"
-  install -m 0755 "${tmp}/linux-${arch}/helm" /usr/local/bin/helm
-fi
+  local tmp_dir tgz
+  tmp_dir="$(mktemp -d)"
+  tgz="${tmp_dir}/helm.tgz"
+  if ! curl -fsSL "https://get.helm.sh/helm-${HELM_VERSION}-linux-${arch}.tar.gz" -o "$tgz"; then
+    rm -rf "$tmp_dir"
+    die "failed to download helm ${HELM_VERSION}"
+  fi
+  if ! ( verify_sha256 "$tgz" "$expected_sha" "helm ${HELM_VERSION} (${arch})" ); then
+    rm -rf "$tmp_dir"
+    exit 1
+  fi
+  tar -xzf "$tgz" -C "$tmp_dir"
+  install -m 0755 "${tmp_dir}/linux-${arch}/helm" /usr/local/bin/helm
+  rm -rf "$tmp_dir"
+}
+
+install_helm
 
 recover_stuck_helm_release() {
   local status
@@ -364,7 +586,7 @@ recover_stuck_helm_release() {
 }
 
 pull_felis_image() {
-  local img="ghcr.io/felismc/felis:${1}"
+  local img="$1"
   if [ ! -t 1 ]; then
     log "pulling ${img}..."
     /usr/local/bin/k3s crictl pull "$img"
@@ -398,27 +620,23 @@ pull_felis_image() {
 }
 
 run_helm() {
-  local tag="$1"
-  shift
   recover_stuck_helm_release
-  pull_felis_image "$tag"
   helm upgrade --install felis "$CHART_OCI" \
     --namespace "$NAMESPACE" --create-namespace \
-    --set "image.tag=${tag}" \
     "$@"
 }
 
 if [ "$CHANNEL" = "dev" ]; then
   log "deploying Felis (dev) via Helm..."
-  run_helm "dev" --devel
+  pull_felis_image "ghcr.io/felismc/felis:dev"
+  run_helm --devel --set "image.tag=dev"
 elif [[ "$CHANNEL" == v* ]]; then
   log "deploying Felis (${CHANNEL}) via Helm..."
-  run_helm "$CHANNEL" --version "${CHANNEL#v}"
+  run_helm --version "${CHANNEL#v}"
 else
-  log "deploying Felis via Helm..."
-  if ! run_helm "latest"; then
-    log "no stable chart release found yet; falling back to dev channel..."
-    run_helm "dev" --devel
+  log "deploying Felis (stable) via Helm..."
+  if ! run_helm; then
+    die "stable Helm deployment failed; verify chart release and connectivity or pass --dev explicitly"
   fi
 fi
 

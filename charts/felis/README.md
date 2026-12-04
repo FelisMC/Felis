@@ -28,12 +28,14 @@ felis node list    # list cluster nodes
 
 ## 3. Manual Helm Install (Existing k3s / Kubernetes)
 
+Release charts pin `image.digest` to the built container digest (falling back to `.Chart.AppVersion` when installing from source):
+
 ```bash
 helm upgrade --install felis oci://ghcr.io/felismc/charts/felis \
-  --namespace felis --create-namespace
+  --version 0.3.0 --namespace felis --create-namespace
 ```
 
-Dev channel:
+Dev channel (explicit opt-in only):
 
 ```bash
 helm upgrade --install felis oci://ghcr.io/felismc/charts/felis \
@@ -49,9 +51,10 @@ kubectl -n felis exec deploy/felis-api -- felis setup-link
 
 ## 4. Add Worker Nodes
 
-Generate a join token on the controller:
+On the controller, allowlist the worker IP or CIDR for k3s control-plane/VXLAN firewall rules and generate a single-use join token:
 
 ```bash
+sudo felis node allow-peer <worker-ip>
 felis node token
 ```
 

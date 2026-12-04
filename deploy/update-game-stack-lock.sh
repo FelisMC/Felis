@@ -87,7 +87,9 @@ resolve_latest_game_jars() {
   log "resolving the newest Paper ${MC_VERSION} build"
   paper="$(papermc_latest_jar paper "$MC_VERSION")" \
     || die "could not resolve a Paper build for Minecraft ${MC_VERSION}"
+  # shellcheck disable=SC2034 # read back through ${!key} below
   PAPER_JAR_URL="${paper% *}"
+  # shellcheck disable=SC2034 # read back through ${!key} below
   PAPER_JAR_SHA256="${paper##* }"
 
   log "resolving the newest LuckPerms build"
@@ -95,8 +97,11 @@ resolve_latest_game_jars() {
     || die "could not resolve a LuckPerms build"
 
   log "hashing the Limbo and LuckPerms downloads (their upstreams publish no digest)"
+  # shellcheck disable=SC2034 # read back through ${!key} below
   LIMBO_JAR_SHA256="$(url_sha256 "$LIMBO_JAR_URL")" || die "could not download ${LIMBO_JAR_URL}"
+  # shellcheck disable=SC2034 # read back through ${!key} below
   LIMBO_SCHEM_SHA256="$(url_sha256 "$LIMBO_SCHEM_URL")" || die "could not download ${LIMBO_SCHEM_URL}"
+  # shellcheck disable=SC2034 # read back through ${!key} below
   LUCKPERMS_JAR_SHA256="$(url_sha256 "$LUCKPERMS_JAR_URL")" || die "could not download ${LUCKPERMS_JAR_URL}"
   VELOCITY_VERSION="$VELOCITY_LATEST_MINOR"
   VELOCITY_JAR_URL=""

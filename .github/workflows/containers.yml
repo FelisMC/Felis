@@ -12,7 +12,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
   helm-lint:
@@ -28,12 +27,34 @@ jobs:
           helm template felis charts/felis --namespace felis --set domain=example.com >/dev/null
           helm template felis charts/felis --namespace felis --set domain=example.com --set access.mode=cloudflare --set access.cloudflareTunnelToken=eyJhIjoiMSJ9 >/dev/null
 
-  publish:
-    needs: helm-lint
+  ci:
     if: github.event_name == 'push'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: [helm-lint, ci]
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+      packages: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - name: Verify tag commit is on main
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          TAG_SHA: ${{ github.sha }}
+        run: |
+          git fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main"
+          if ! git merge-base --is-ancestor "${TAG_SHA}" refs/remotes/origin/main; then
+            echo "error: tag commit ${TAG_SHA} is not an ancestor of origin/main" >&2
+            exit 1
+          fi
 
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -51,20 +72,33 @@ jobs:
           OWNER="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
           SHORT_SHA="${GITHUB_SHA::8}"
           echo "owner=${OWNER}" >> "$GITHUB_OUTPUT"
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             TAG="${GITHUB_REF_NAME}"
-            CHART_VER="${TAG#v}"
+            if [[ "${TAG}" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+              CHART_VER="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
+              TAGS="ghcr.io/${OWNER}/felis:${TAG},ghcr.io/${OWNER}/felis:latest"
+            elif [[ "${TAG}" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-([0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)$ ]]; then
+              CHART_VER="${TAG#v}"
+              TAGS="ghcr.io/${OWNER}/felis:${TAG}"
+            else
+              echo "error: release tag '${TAG}' must match strict semver vX.Y.Z or vX.Y.Z-prerelease" >&2
+              exit 1
+            fi
             echo "version=${TAG}" >> "$GITHUB_OUTPUT"
             echo "chart_version=${CHART_VER}" >> "$GITHUB_OUTPUT"
-            echo "tags=ghcr.io/${OWNER}/felis:${TAG},ghcr.io/${OWNER}/felis:latest" >> "$GITHUB_OUTPUT"
-          else
+            echo "tags=${TAGS}" >> "$GITHUB_OUTPUT"
+          elif [[ "${GITHUB_REF}" == "refs/heads/main" ]]; then
             TS="$(date -u +%Y%m%d%H%M%S)"
             echo "version=dev-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
             echo "chart_version=0.0.0-main.${TS}" >> "$GITHUB_OUTPUT"
             echo "tags=ghcr.io/${OWNER}/felis:dev,ghcr.io/${OWNER}/felis:sha-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          else
+            echo "error: unsupported ref '${GITHUB_REF}'" >&2
+            exit 1
           fi
 
       - name: Build and push multi-arch felis image
+        id: build
         uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
         with:
           context: .
@@ -83,7 +117,35 @@ jobs:
       - name: Package and push Helm Chart to GHCR OCI
         env:
           HELM_REGISTRY_CONFIG: /tmp/helm-registry.json
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_ACTOR: ${{ github.actor }}
+          CHART_VERSION: ${{ steps.meta.outputs.chart_version }}
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+          OWNER: ${{ steps.meta.outputs.owner }}
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
         run: |
-          echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
-          helm package charts/felis --version "${{ steps.meta.outputs.chart_version }}" --app-version "${{ steps.meta.outputs.version }}" -d /tmp
-          helm push "/tmp/felis-${{ steps.meta.outputs.chart_version }}.tgz" "oci://ghcr.io/${{ steps.meta.outputs.owner }}/charts"
+          if [[ ! "${IMAGE_DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "error: invalid build digest '${IMAGE_DIGEST}'" >&2
+            exit 1
+          fi
+          rm -rf /tmp/chart-stage
+          mkdir -p /tmp/chart-stage
+          cp -R charts/felis /tmp/chart-stage/felis
+          awk -v d="${IMAGE_DIGEST}" '
+            BEGIN { in_image = 0; replaced = 0 }
+            /^image:/ { in_image = 1; print; next }
+            /^[a-zA-Z_]/ { in_image = 0 }
+            in_image && /^  digest:[[:space:]]*""$/ {
+              print "  digest: \"" d "\""
+              replaced++
+              next
+            }
+            { print }
+            END { if (replaced != 1) exit 2 }
+          ' /tmp/chart-stage/felis/values.yaml > /tmp/chart-stage/felis/values.yaml.tmp
+          mv /tmp/chart-stage/felis/values.yaml.tmp /tmp/chart-stage/felis/values.yaml
+          helm lint /tmp/chart-stage/felis
+          helm template felis /tmp/chart-stage/felis --namespace felis --set domain=example.com | grep -Fq "@${IMAGE_DIGEST}"
+          printf '%s\n' "${GITHUB_TOKEN}" | helm registry login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+          helm package /tmp/chart-stage/felis --version "${CHART_VERSION}" --app-version "${APP_VERSION}" -d /tmp
+          helm push "/tmp/felis-${CHART_VERSION}.tgz" "oci://ghcr.io/${OWNER}/charts"
