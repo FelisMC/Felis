@@ -61,7 +61,7 @@ func (a *API) reauthState(r *http.Request, p *Principal) (reauthState, error) {
 		}
 	}
 	hasPassword := false
-	if p.IsOwner() {
+	if isOwnerRole(p.Role) {
 		hasPassword, err = a.userHasOwnerPassword(r.Context(), p.UserID, p.Role)
 		if err != nil {
 			return st, err

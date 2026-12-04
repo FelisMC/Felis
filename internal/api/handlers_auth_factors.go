@@ -1,7 +1,9 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -210,12 +212,36 @@ func (a *API) MigrateLegacyTOTPSecrets(ctx context.Context) (int, error) {
 	return migrated, nil
 }
 
+func parseOwnerPasswordFallbackSetting(raw []byte) bool {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return false
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		return s == ownerPasswordFallbackEnabledVal
+	}
+	var b bool
+	if err := json.Unmarshal(raw, &b); err == nil {
+		return b
+	}
+	return false
+}
+
+func encodeOwnerPasswordFallbackSetting(enabled bool) []byte {
+	val := ownerPasswordFallbackDisabledVal
+	if enabled {
+		val = ownerPasswordFallbackEnabledVal
+	}
+	raw, _ := json.Marshal(val)
+	return raw
+}
+
 func ownerPasswordFallbackEnabled(ctx context.Context, repo Repo) bool {
 	raw, err := repo.GetSetting(ctx, ownerPasswordFallbackSettingKey)
 	if err != nil {
 		return false
 	}
-	return strings.TrimSpace(string(raw)) == ownerPasswordFallbackEnabledVal
+	return parseOwnerPasswordFallbackSetting(raw)
 }
 
 func (a *API) userHasConfirmedTOTP(ctx context.Context, userID string) (bool, error) {
@@ -720,11 +746,7 @@ func (a *API) handleOwnerPasswordSet(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	if err := a.Repo.SetOwnerPasswordHash(r.Context(), p.UserID, hash); err != nil {
-		writeError(w, r, err)
-		return
-	}
-	if err := a.Repo.SetSetting(r.Context(), ownerPasswordFallbackSettingKey, []byte(ownerPasswordFallbackEnabledVal)); err != nil {
+	if err := a.Repo.SetOwnerPasswordFallback(r.Context(), p.UserID, hash, true); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -762,11 +784,7 @@ func (a *API) handleOwnerPasswordDisable(w http.ResponseWriter, r *http.Request)
 			return
 		}
 	}
-	if err := a.Repo.SetOwnerPasswordHash(r.Context(), p.UserID, ""); err != nil {
-		writeError(w, r, err)
-		return
-	}
-	if err := a.Repo.SetSetting(r.Context(), ownerPasswordFallbackSettingKey, []byte(ownerPasswordFallbackDisabledVal)); err != nil {
+	if err := a.Repo.SetOwnerPasswordFallback(r.Context(), p.UserID, "", false); err != nil {
 		writeError(w, r, err)
 		return
 	}

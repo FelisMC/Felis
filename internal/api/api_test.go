@@ -588,7 +588,19 @@ func (f *fakeRepo) DeletePasskeyCredential(_ context.Context, userID, id string)
 		}
 	}
 	if total == 1 && !verified {
-		return ErrLastPasskey
+		totp, ok := f.totps[userID]
+		hasTOTP := ok && !totp.Pending
+		role := ""
+		for _, u := range f.staff {
+			if u.ID == userID {
+				role = u.Role
+			}
+		}
+		hasPw := isOwnerRole(role) && f.ownerPasswords[userID] != "" &&
+			parseOwnerPasswordFallbackSetting(f.settings[ownerPasswordFallbackSettingKey])
+		if !hasTOTP && !hasPw {
+			return ErrLastPasskey
+		}
 	}
 	delete(f.passkeyCreds, id)
 	return nil
@@ -676,15 +688,40 @@ type fakeFactorAttempt struct {
 	attempts    int
 }
 
-func (f *fakeRepo) SetOwnerPasswordHash(_ context.Context, userID, hash string) error {
+func (f *fakeRepo) SetOwnerPasswordFallback(_ context.Context, userID, hash string, enabled bool) error {
+	if enabled && hash == "" {
+		return errors.New("owner password hash must be non-empty when enabling")
+	}
+	role := ""
+	for _, u := range f.staff {
+		if u.ID == userID {
+			role = u.Role
+			break
+		}
+	}
+	if !isOwnerRole(role) || f.deletedIDs[userID] {
+		return ErrNotFound
+	}
 	if f.ownerPasswords == nil {
 		f.ownerPasswords = make(map[string]string)
 	}
-	if hash == "" {
-		delete(f.ownerPasswords, userID)
-		return nil
+	if f.settings == nil {
+		f.settings = make(map[string][]byte)
 	}
-	f.ownerPasswords[userID] = hash
+	flagEnabled := enabled
+	if enabled {
+		f.ownerPasswords[userID] = hash
+	} else {
+		delete(f.ownerPasswords, userID)
+		flagEnabled = false
+		for _, u := range f.staff {
+			if isOwnerRole(u.Role) && !f.deletedIDs[u.ID] && f.ownerPasswords[u.ID] != "" {
+				flagEnabled = true
+				break
+			}
+		}
+	}
+	f.settings[ownerPasswordFallbackSettingKey] = encodeOwnerPasswordFallbackSetting(flagEnabled)
 	return nil
 }
 

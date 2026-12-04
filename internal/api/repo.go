@@ -371,7 +371,7 @@ type Repo interface {
 	ListAllTOTPRecords(ctx context.Context) ([]TOTPRecord, error)
 	UpdateTOTPSecretEnc(ctx context.Context, userID string, secretEnc []byte) error
 	GetOwnerPasswordHash(ctx context.Context, userID string) (string, error)
-	SetOwnerPasswordHash(ctx context.Context, userID, hash string) error
+	SetOwnerPasswordFallback(ctx context.Context, userID, hash string, enabled bool) error
 	ReserveFactorAttempt(ctx context.Context, bucketKey string, now time.Time, window time.Duration, maxAttempts int) (bool, time.Duration, error)
 	ClearFactorAttempt(ctx context.Context, bucketKey string) error
 	// AdvanceCredentialSignCount requires accepted clone policy; missing credentials are a no-op and counters cannot regress.

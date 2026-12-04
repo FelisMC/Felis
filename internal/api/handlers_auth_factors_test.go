@@ -292,3 +292,59 @@ func TestTOTPLegacyKeyMigrationAndEnrollRefusal(t *testing.T) {
 		t.Fatalf("totp login after migration and legacy key removal = %d %s, want 200", w.Code, w.Body.String())
 	}
 }
+
+func TestOwnerPasswordFallbackJSONAndPanelReauth(t *testing.T) {
+	a, repo, now, ownerTok := newFactorTestAPI(t)
+	h := a.ExternalHandler()
+
+	// Enable password fallback as Owner on op host.
+	w := doWithCookie(h, http.MethodPost, "/api/v1/account/password",
+		`{"password":"Tr0ub4dor&Horse#2026","acknowledge_risk":true}`, ownerTok)
+	if w.Code != http.StatusOK {
+		t.Fatalf("enable password = %d %s", w.Code, w.Body.String())
+	}
+	raw := repo.settings[ownerPasswordFallbackSettingKey]
+	if !json.Valid(raw) || !parseOwnerPasswordFallbackSetting(raw) {
+		t.Fatalf("owner_password_fallback setting = %q, want valid JSON enabled", string(raw))
+	}
+
+	// Simulate password-only Owner on the panel domain (ViaAdminAccess=false) with an expired reauth window.
+	a.External = staticExternal{p: &Principal{
+		UserID: "u-owner", Username: "owner", Role: "owner",
+		ViaSession: true, ViaAdminAccess: false, ReauthAt: now.Add(-time.Hour),
+	}}
+	w = doWithCookie(h, http.MethodGet, "/api/v1/account/reauth", "", ownerTok)
+	if w.Code != http.StatusOK {
+		t.Fatalf("reauth status = %d %s", w.Code, w.Body.String())
+	}
+	var st reauthState
+	if err := json.Unmarshal(w.Body.Bytes(), &st); err != nil {
+		t.Fatalf("unmarshal reauth state: %v", err)
+	}
+	if !st.Needed || len(st.Factors) != 1 || st.Factors[0] != reauthFactorPassword {
+		t.Fatalf("panel password-only owner reauth = %+v, want Needed:true Factors:[password]", st)
+	}
+
+	// Enrolling TOTP without reauth must be rejected on the panel domain.
+	w = doWithCookie(h, http.MethodPost, "/api/v1/account/totp/enroll/begin", "{}", ownerTok)
+	if w.Code != http.StatusForbidden || decodeErr(t, w) != "reauth_required" {
+		t.Fatalf("totp enroll without reauth = %d %s, want 403 reauth_required", w.Code, w.Body.String())
+	}
+
+	// Non-owner remains forbidden on /account/reauth/password.
+	a.External = staticExternal{p: &Principal{UserID: "u-alice", Username: "alice", Role: "admin", ViaSession: true, ViaAdminAccess: true}}
+	w = doWithCookie(h, http.MethodPost, "/api/v1/account/reauth/password", `{"password":"Tr0ub4dor&Horse#2026"}`, ownerTok)
+	if w.Code != http.StatusForbidden || decodeErr(t, w) != "forbidden" {
+		t.Fatalf("non-owner reauth/password = %d %s, want 403 forbidden", w.Code, w.Body.String())
+	}
+
+	// Password-only Owner CAN confirm reauth via password on the panel domain.
+	a.External = staticExternal{p: &Principal{
+		UserID: "u-owner", Username: "owner", Role: "owner",
+		ViaSession: true, ViaAdminAccess: false, ReauthAt: now.Add(-time.Hour),
+	}}
+	w = doWithCookie(h, http.MethodPost, "/api/v1/account/reauth/password", `{"password":"Tr0ub4dor&Horse#2026"}`, ownerTok)
+	if w.Code != http.StatusOK {
+		t.Fatalf("panel owner reauth/password = %d %s, want 200", w.Code, w.Body.String())
+	}
+}

@@ -486,7 +486,7 @@ func (a *API) externalAPIRoutes() []apiRoute {
 		{Method: "POST", Pattern: "/api/v1/account/reauth/email/start", SetupAllowed: true, h: a.handleReauthEmailStart},
 		{Method: "POST", Pattern: "/api/v1/account/reauth/email/verify", SetupAllowed: true, h: a.handleReauthEmailVerify},
 		{Method: "POST", Pattern: "/api/v1/account/reauth/totp", SetupAllowed: true, h: a.handleReauthTOTP},
-		{Method: "POST", Pattern: "/api/v1/account/reauth/password", Owner: true, Admin: true, SetupAllowed: true, h: a.handleReauthPassword},
+		{Method: "POST", Pattern: "/api/v1/account/reauth/password", SetupAllowed: true, h: a.handleReauthPassword},
 		{Method: "GET", Pattern: "/api/v1/account/totp", SetupAllowed: true, h: a.handleTOTPStatus},
 		{Method: "POST", Pattern: "/api/v1/account/totp/enroll/begin", SetupAllowed: true, h: a.handleTOTPEnrollBegin},
 		{Method: "POST", Pattern: "/api/v1/account/totp/enroll/finish", SetupAllowed: true, h: a.handleTOTPEnrollFinish},

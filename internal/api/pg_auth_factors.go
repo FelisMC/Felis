@@ -143,13 +143,29 @@ func (r *PGRepo) GetOwnerPasswordHash(ctx context.Context, userID string) (strin
 	return hash.String, nil
 }
 
-// SetOwnerPasswordHash restricts password storage strictly to the Owner role at the SQL layer.
-func (r *PGRepo) SetOwnerPasswordHash(ctx context.Context, userID, hash string) error {
-	res, err := r.db.ExecContext(ctx, `
+// SetOwnerPasswordFallback atomically updates the Owner's password hash and global JSONB flag in one transaction.
+func (r *PGRepo) SetOwnerPasswordFallback(ctx context.Context, userID, hash string, enabled bool) error {
+	if enabled && hash == "" {
+		return errors.New("owner password hash must be non-empty when enabling")
+	}
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx,
+		`SELECT pg_advisory_xact_lock(hashtext('owner_password_fallback'))`); err != nil {
+		return err
+	}
+	var setHash any
+	if enabled {
+		setHash = hash
+	}
+	res, err := tx.ExecContext(ctx, `
 		UPDATE users
-		   SET owner_password_hash = NULLIF($2, '')
+		   SET owner_password_hash = $2
 		 WHERE id = $1 AND role = 'owner' AND deleted_at IS NULL
-	`, userID, hash)
+	`, userID, setHash)
 	if err != nil {
 		return err
 	}
@@ -160,7 +176,25 @@ func (r *PGRepo) SetOwnerPasswordHash(ctx context.Context, userID, hash string) 
 	if n == 0 {
 		return ErrNotFound
 	}
-	return nil
+	flagEnabled := enabled
+	if !enabled {
+		if err := tx.QueryRowContext(ctx, `
+			SELECT EXISTS(
+				SELECT 1 FROM users
+				WHERE role = 'owner' AND deleted_at IS NULL
+				  AND owner_password_hash IS NOT NULL AND owner_password_hash <> ''
+			)`).Scan(&flagEnabled); err != nil {
+			return err
+		}
+	}
+	val := string(encodeOwnerPasswordFallbackSetting(flagEnabled))
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO platform_settings (key, value) VALUES ($1, $2::jsonb)
+		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
+	`, ownerPasswordFallbackSettingKey, val); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // ReserveFactorAttempt atomically consumes one attempt slot inside a fixed window so concurrent probes cannot overshoot maxAttempts.

@@ -13053,7 +13053,7 @@ paths:
       tags: [account]
       summary: Confirm recent authentication using Owner fallback password when enabled
       x-felis-face: [external]
-      x-felis-tier: owner
+      x-felis-tier: app
       x-felis-setup-allowed: true
       requestBody:
         required: true
