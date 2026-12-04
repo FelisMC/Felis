@@ -6,23 +6,34 @@ import { YAML_FIELDS } from "./yamlFields";
 import { PAPER_GLOBAL_FIELDS } from "./paperGlobalFields";
 
 describe("configuration field catalogue", () => {
-  it("keeps the protected form's IDs, literal paths, types and integer ranges aligned with the backend permission catalogue", () => {
-    const source = readFileSync(new URL("../../../../internal/fileedit/paper_global.go", import.meta.url), "utf8");
-    const declarations = [...source.matchAll(/^\s*"([^"]+)":\s*\{path: \[\]string\{([^}]+)\}, kind: (paperGlobal\w+)(?:, min: (-?\d+))?\},$/gm)];
-    const backend = declarations.map(([, id, path, kind, min]) => ({ id,
-      path: [...path.matchAll(/"([^"]+)"/g)].map((match) => match[1]),
-      type: ({ paperGlobalBool: "boolean", paperGlobalInt: "integer", paperGlobalNumber: "number", paperGlobalString: "text" } as Record<string, string>)[kind],
-      ...(kind === "paperGlobalInt" ? { min: Number(min ?? 0), max: 2147483647 } : {}),
-    })).sort((a, b) => a.id.localeCompare(b.id));
-    const panel = PAPER_GLOBAL_FIELDS.map((field) => ({ id: field.path.join("."), path: field.path, type: field.type,
+  it("keeps the protected form's IDs, literal paths, types and integer ranges aligned with OpenAPI PaperGlobal schemas", () => {
+    const spec = parse(readFileSync(new URL("../../../../api/openapi.yaml", import.meta.url), "utf8"));
+    const valuesSchema = spec.components.schemas.PaperGlobalValues as {
+      maxProperties: number;
+      properties: Record<string, { type: string }>;
+    };
+    const patchAllOf = spec.components.schemas.PaperGlobalPatchValues.allOf as Array<{
+      properties?: Record<string, { type?: string; minimum?: number; maximum?: number }>;
+    }>;
+    const patchProperties = Object.assign({}, ...patchAllOf.map((part) => part.properties ?? {}));
+    const expected = Object.entries(valuesSchema.properties)
+      .map(([id, prop]) => ({
+        id,
+        path: id.split("."),
+        type: prop.type === "string" ? "text" : prop.type,
+        ...(prop.type === "integer"
+          ? { min: patchProperties[id]?.minimum, max: patchProperties[id]?.maximum }
+          : {}),
+      }))
+      .sort((a, b) => a.id.localeCompare(b.id));
+    const panel = PAPER_GLOBAL_FIELDS.map((field) => ({
+      id: field.path.join("."),
+      path: field.path,
+      type: field.type,
       ...(field.type === "integer" ? { min: field.min, max: field.max } : {}),
     })).sort((a, b) => a.id.localeCompare(b.id));
-    expect(backend).toHaveLength(20);
-    expect(panel).toEqual(backend);
-    const spec = parse(readFileSync(new URL("../../../../api/openapi.yaml", import.meta.url), "utf8"));
-    const properties = spec.components.schemas.PaperGlobalValues.properties as Record<string, { type: string }>;
-    expect(Object.keys(properties).sort()).toEqual(panel.map((field) => field.id).sort());
-    for (const field of panel) expect(properties[field.id].type).toBe(field.type === "text" ? "string" : field.type);
+    expect(expected).toHaveLength(valuesSchema.maxProperties);
+    expect(panel).toEqual(expected);
   });
 
   it("has 16/18/18/18 ordinary fields and complete bilingual copy without inventing integer ranges", () => {

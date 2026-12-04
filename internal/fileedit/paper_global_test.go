@@ -482,3 +482,91 @@ func TestPaperGlobalCorruptScalarOverwrittenWithZero(t *testing.T) {
 		t.Fatalf("node = (%q, %q), want (0, !!int)", node.Value, node.Tag)
 	}
 }
+
+type openAPIPropertySpec struct {
+	Type    string   `yaml:"type"`
+	Minimum *float64 `yaml:"minimum"`
+	Maximum *float64 `yaml:"maximum"`
+}
+
+type openAPISchemaSpec struct {
+	MaxProperties int                            `yaml:"maxProperties"`
+	Properties    map[string]openAPIPropertySpec `yaml:"properties"`
+	AllOf         []struct {
+		Properties map[string]openAPIPropertySpec `yaml:"properties"`
+	} `yaml:"allOf"`
+}
+
+func paperGlobalExpectedOpenAPIType(kind paperGlobalKind) (string, error) {
+	switch kind {
+	case paperGlobalBool:
+		return "boolean", nil
+	case paperGlobalInt:
+		return "integer", nil
+	case paperGlobalNumber:
+		return "number", nil
+	case paperGlobalString:
+		return "string", nil
+	default:
+		return "", fmt.Errorf("unknown paperGlobalKind %d", kind)
+	}
+}
+
+func TestPaperGlobalCatalogueMatchesOpenAPI(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "api", "openapi.yaml"))
+	if err != nil {
+		t.Fatalf("read openapi.yaml: %v", err)
+	}
+	var doc struct {
+		Components struct {
+			Schemas struct {
+				PaperGlobalValues      openAPISchemaSpec `yaml:"PaperGlobalValues"`
+				PaperGlobalPatchValues openAPISchemaSpec `yaml:"PaperGlobalPatchValues"`
+			} `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("unmarshal openapi.yaml: %v", err)
+	}
+
+	values := doc.Components.Schemas.PaperGlobalValues
+	if len(paperGlobalFields) != values.MaxProperties || len(values.Properties) != len(paperGlobalFields) {
+		t.Fatalf("field counts mismatch: catalogue=%d openapi.properties=%d maxProperties=%d",
+			len(paperGlobalFields), len(values.Properties), values.MaxProperties)
+	}
+
+	patchProps := map[string]openAPIPropertySpec{}
+	for _, part := range doc.Components.Schemas.PaperGlobalPatchValues.AllOf {
+		for id, prop := range part.Properties {
+			patchProps[id] = prop
+		}
+	}
+
+	for id, field := range paperGlobalFields {
+		if strings.Join(field.path, ".") != id {
+			t.Fatalf("catalogue path %v does not match id %q", field.path, id)
+		}
+		prop, ok := values.Properties[id]
+		if !ok {
+			t.Fatalf("missing OpenAPI PaperGlobalValues property for %q", id)
+		}
+		wantType, err := paperGlobalExpectedOpenAPIType(field.kind)
+		if err != nil {
+			t.Fatalf("field %q: %v", id, err)
+		}
+		if prop.Type != wantType {
+			t.Fatalf("field %q type = %q, want %q", id, prop.Type, wantType)
+		}
+		if field.kind != paperGlobalInt {
+			continue
+		}
+		patchProp, ok := patchProps[id]
+		if !ok || patchProp.Minimum == nil || patchProp.Maximum == nil {
+			t.Fatalf("integer field %q missing OpenAPI PaperGlobalPatchValues bounds", id)
+		}
+		if *patchProp.Minimum != field.min || *patchProp.Maximum != float64(math.MaxInt32) {
+			t.Fatalf("integer field %q bounds = [%v, %v], want [%v, %d]",
+				id, *patchProp.Minimum, *patchProp.Maximum, field.min, math.MaxInt32)
+		}
+	}
+}
