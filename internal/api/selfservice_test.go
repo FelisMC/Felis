@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"felis.lolicon.best/internal/software"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 )
 
 type fakeOwned struct {
@@ -49,6 +51,9 @@ func (f *fakeRepo) SeedOwnedServer(_ context.Context, name, subdomain, userID st
 	caps, source := f.fakeCaps(userID)
 	if source == "" {
 		return time.Time{}, ErrSelfServiceDisabled
+	}
+	if caps.MaxCPUMilli != nil && res.CPUMilli <= 0 {
+		return time.Time{}, ErrCPUQuotaRequired
 	}
 	u := f.usage(userID, name)
 	if !capFits(caps.MaxServers, u.Servers, 1) || !capFits(caps.MaxCPUMilli, u.CPUMilli, res.CPUMilli) ||
@@ -342,5 +347,86 @@ func TestSelfCreateConflictPreservesSeededRow(t *testing.T) {
 	}
 	if _, ok := repo.owned["raced"]; !ok {
 		t.Fatal("cluster ErrConflict discarded seeded row")
+	}
+}
+
+func TestOwnerPatchWithoutQuotaCannotExpandOrClearCPU(t *testing.T) {
+	a, repo, cl := newSelfServiceAPI()
+	cl.byName["srv"] = &ServerInfo{
+		Name: "srv", Subdomain: "srv", StorageSize: "10Gi",
+		Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{
+			corev1.ResourceCPU:    resource.MustParse("1"),
+			corev1.ResourceMemory: resource.MustParse("4Gi"),
+		}},
+	}
+	repo.byName["srv"] = &ServerRecord{Name: "srv", Subdomain: "srv", OwnerID: "u1"}
+	repo.serverResources["srv"] = ResourceSpec{CPUMilli: 1000, MemoryMB: 4096, StorageMB: 10240}
+
+	h := a.ExternalHandler()
+	for _, tc := range []struct {
+		name, body string
+	}{
+		{"grow memory", `{"memory":"8Gi"}`},
+		{"grow storage", `{"storage":"20Gi"}`},
+		{"grow cpu", `{"cpu":"2"}`},
+		{"clear cpu", `{"cpu":""}`},
+	} {
+		if w := do(h, "PATCH", "/api/v1/me/servers/srv", tc.body, nil); w.Code != http.StatusForbidden || decodeErr(t, w) != "quota_exceeded" {
+			t.Fatalf("%s: code = %d body = %s, want 403 quota_exceeded", tc.name, w.Code, w.Body.String())
+		}
+		if _, ok := cl.patched["srv"]; ok {
+			t.Fatalf("%s: cluster was patched despite refusal", tc.name)
+		}
+	}
+
+	if w := do(h, "PATCH", "/api/v1/me/servers/srv", `{"memory":"2Gi","cpu":"500m"}`, nil); w.Code != http.StatusOK {
+		t.Fatalf("shrink without quota = %d (%s), want 200", w.Code, w.Body.String())
+	}
+
+	// Tightening an uncapped server by setting a CPU cap stays permitted without a quota.
+	cl.byName["uncapped"] = &ServerInfo{
+		Name: "uncapped", Subdomain: "uncapped", StorageSize: "10Gi",
+		Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{
+			corev1.ResourceMemory: resource.MustParse("2Gi"),
+		}},
+	}
+	repo.byName["uncapped"] = &ServerRecord{Name: "uncapped", Subdomain: "uncapped", OwnerID: "u1"}
+	repo.serverResources["uncapped"] = ResourceSpec{MemoryMB: 2048, StorageMB: 10240}
+	if w := do(h, "PATCH", "/api/v1/me/servers/uncapped", `{"cpu":"1"}`, nil); w.Code != http.StatusOK {
+		t.Fatalf("tighten cpu from uncapped = %d (%s), want 200", w.Code, w.Body.String())
+	}
+
+	// Admin growth on the same unquotaed server remains allowed.
+	a.External = staticExternal{p: &Principal{UserID: "admin-1", Email: "admin@example.net", Role: "admin", ViaAdminAccess: true}}
+	if w := do(a.ExternalHandler(), "PATCH", "/api/v1/servers/srv", `{"memory":"8Gi","resources":{"cpu":"2"}}`, nil); w.Code != http.StatusOK {
+		t.Fatalf("admin growth without quota = %d (%s), want 200", w.Code, w.Body.String())
+	}
+}
+
+func TestCPUQuotaRequiresPositiveLimitOnCreateAndPatch(t *testing.T) {
+	a, repo, cl := newSelfServiceAPI()
+	two, cpuMax, memMax := 2, 2000, 8192
+	raw, _ := json.Marshal(selfServiceQuota{Enabled: true, MaxServers: &two, MaxCPUMilli: &cpuMax, MaxMemoryMB: &memMax})
+	repo.settings[selfServiceQuotaKey] = raw
+
+	if status, code, body := selfCreate(a, "nocpu", "2Gi"); status != http.StatusBadRequest || code != "cpu_limit_required" {
+		t.Fatalf("create without cpu under cpu quota = %d %s (%s), want 400 cpu_limit_required", status, code, body)
+	}
+
+	withCPU := `{"name":"withcpu","subdomain":"withcpu","memory":"2Gi","cpu":"1","storage":"10Gi",` +
+		`"software":{"type":"paper","minecraftVersion":"1.21.4"},"acceptEula":true}`
+	if w := do(a.ExternalHandler(), "POST", "/api/v1/me/servers", withCPU, nil); w.Code != http.StatusCreated {
+		t.Fatalf("create with positive cpu = %d (%s), want 201", w.Code, w.Body.String())
+	}
+
+	cl.byName["withcpu"] = &ServerInfo{
+		Name: "withcpu", Subdomain: "withcpu", StorageSize: "10Gi",
+		Resources: corev1.ResourceRequirements{Limits: corev1.ResourceList{
+			corev1.ResourceCPU:    resource.MustParse("1"),
+			corev1.ResourceMemory: resource.MustParse("2Gi"),
+		}},
+	}
+	if w := do(a.ExternalHandler(), "PATCH", "/api/v1/me/servers/withcpu", `{"cpu":""}`, nil); w.Code != http.StatusBadRequest || decodeErr(t, w) != "cpu_limit_required" {
+		t.Fatalf("patch clearing cpu under cpu quota = %d (%s), want 400 cpu_limit_required", w.Code, w.Body.String())
 	}
 }

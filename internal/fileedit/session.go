@@ -14,11 +14,13 @@ import (
 	"time"
 )
 
-const PartBytes = 32 << 20 // parts stay below the Cloudflare body limit
-
-const SessionIdle = 6 * time.Hour
-
-const MaxSessionsPerUser = 4
+const (
+	PartBytes          = 32 << 20 // parts stay below the Cloudflare body limit
+	SessionIdle        = 6 * time.Hour
+	SessionEmptyIdle   = 15 * time.Minute
+	SessionMaxLifetime = 24 * time.Hour
+	MaxSessionsPerUser = 4
+)
 
 var (
 	ErrTooManySessions  = errors.New("fileedit: too many uploads in progress")
@@ -53,7 +55,7 @@ type session struct {
 	h                  hash.Hash
 	parts              []Part
 	busy               bool
-	touched            time.Time
+	created, touched   time.Time
 
 	// armed is cleared by Open; tokenHash remains so Landed can authenticate completion.
 	armed     bool
@@ -67,9 +69,82 @@ func (s *Stage) now() time.Time {
 	return time.Now()
 }
 
+func sessionExpired(ss *session, now time.Time) bool {
+	if ss.busy {
+		return false
+	}
+	if now.Sub(ss.created) > SessionMaxLifetime {
+		return true
+	}
+	idle := SessionIdle
+	if ss.received == 0 && ss.size > 0 {
+		idle = SessionEmptyIdle
+	}
+	return now.Sub(ss.touched) > idle
+}
+
+func (s *Stage) userUsageLocked(user string) (count int, bytes int64) {
+	for _, ss := range s.sessions {
+		if ss.user == user {
+			count++
+			bytes += ss.size
+		}
+	}
+	return count, bytes
+}
+
+func (s *Stage) expireLocked(now time.Time) []string {
+	var files []string
+	for id, ss := range s.sessions {
+		if sessionExpired(ss, now) {
+			s.dropLocked(id, ss)
+			files = append(files, ss.file)
+		}
+	}
+	return files
+}
+
+func (s *Stage) reserveBegin(id, user, server, path string, size int64, avail, total uint64) ([]string, error) {
+	maxUser := positiveLimit(s.MaxUserBytes, DefaultMaxUserBytes)
+	now := s.now()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	count, used := s.userUsageLocked(user)
+	diskRem, _, pct := stageDiskBudget(avail, total, s.MinFree, s.reserved)
+	var stale []string
+	if count >= MaxSessionsPerUser || size > maxUser-used || size > diskRem {
+		stale = s.expireLocked(now)
+		count, used = s.userUsageLocked(user)
+		diskRem, _, pct = stageDiskBudget(avail, total, s.MinFree, s.reserved)
+	}
+	if count >= MaxSessionsPerUser {
+		return stale, fmt.Errorf("%w: finish or cancel one of your %d uploads first", ErrTooManySessions, count)
+	}
+	if size > maxUser-used {
+		return stale, fmt.Errorf("%w: %d of %d bytes already staged", ErrUserStageQuota, used, maxUser)
+	}
+	if size > diskRem {
+		return stale, stageDiskFullErr(avail, total, s.reserved, size, pct)
+	}
+	if s.sessions == nil {
+		s.sessions = map[string]*session{}
+	}
+	s.reserved += size
+	s.sessions[id] = &session{
+		user: user, server: server, path: path, size: size,
+		h: sha256.New(), busy: true, created: now, touched: now,
+	}
+	return stale, nil
+}
+
 func (s *Stage) Begin(user, server, path string, size int64) (Session, error) {
 	if size < 0 {
 		return Session{}, fmt.Errorf("fileedit: an upload of %d bytes", size)
+	}
+	maxSession := positiveLimit(s.MaxSessionBytes, DefaultMaxSessionBytes)
+	if size > maxSession {
+		return Session{}, fmt.Errorf("%w: %d bytes exceeds the %d-byte limit", ErrUploadTooLarge, size, maxSession)
 	}
 	id, err := randomHex(16)
 	if err != nil {
@@ -78,36 +153,37 @@ func (s *Stage) Begin(user, server, path string, size int64) (Session, error) {
 	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
 		return Session{}, fmt.Errorf("fileedit: create the upload stage: %w", err)
 	}
-	if err := s.reserve(size); err != nil {
+	avail, total, err := statfs(s.Dir)
+	if err != nil {
+		return Session{}, fmt.Errorf("fileedit: measure the upload stage: %w", err)
+	}
+	stale, err := s.reserveBegin(id, user, server, path, size, avail, total)
+	removeFiles(stale)
+	if err != nil && len(stale) > 0 {
+		if avail, total, statErr := statfs(s.Dir); statErr == nil {
+			stale, err = s.reserveBegin(id, user, server, path, size, avail, total)
+			removeFiles(stale)
+		}
+	}
+	if err != nil {
 		return Session{}, err
 	}
+
 	f, err := os.CreateTemp(s.Dir, "session-*")
+	s.mu.Lock()
 	if err != nil {
-		s.unreserve(size)
+		if ss := s.sessions[id]; ss != nil {
+			s.dropLocked(id, ss)
+		}
+		s.mu.Unlock()
 		return Session{}, fmt.Errorf("fileedit: stage the upload: %w", err)
 	}
 	f.Close()
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	n := 0
-	for _, ss := range s.sessions {
-		if ss.user == user {
-			n++
-		}
-	}
-	if n >= MaxSessionsPerUser {
-		s.reserved -= size
-		os.Remove(f.Name())
-		return Session{}, fmt.Errorf("%w: finish or cancel one of your %d uploads first", ErrTooManySessions, n)
-	}
-	if s.sessions == nil {
-		s.sessions = map[string]*session{}
-	}
-	s.sessions[id] = &session{
-		user: user, server: server, path: path, file: f.Name(),
-		size: size, h: sha256.New(), touched: s.now(),
-	}
+	ss := s.sessions[id]
+	ss.file = f.Name()
+	ss.busy = false
+	ss.touched = s.now()
+	s.mu.Unlock()
 	return Session{ID: id, Path: path, Size: size}, nil
 }
 
@@ -136,8 +212,16 @@ func (s *Stage) Status(user, server, id string) (Session, error) {
 
 // Append requires the current offset, exact length and matching digest; failure restores the previous session state.
 func (s *Stage) Append(user, server, id string, offset int64, body io.Reader, n int64, want []byte) (Session, error) {
+	now := s.now()
 	s.mu.Lock()
 	ss, err := s.lookup(user, server, id)
+	if err == nil && sessionExpired(ss, now) {
+		file := ss.file
+		s.dropLocked(id, ss)
+		s.mu.Unlock()
+		os.Remove(file)
+		return Session{}, ErrNotStaged
+	}
 	switch {
 	case err != nil:
 	case len(want) != sha256.Size:
@@ -201,25 +285,38 @@ func appendPart(file string, offset int64, body io.Reader, n int64, h io.Writer)
 
 // Seal rotates the token and arms a complete session for one fetch.
 func (s *Stage) Seal(user, server, id string) (Staged, error) {
+	now := s.now()
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	ss, err := s.lookup(user, server, id)
 	if err != nil {
+		s.mu.Unlock()
 		return Staged{}, err
 	}
+	if sessionExpired(ss, now) {
+		file := ss.file
+		s.dropLocked(id, ss)
+		s.mu.Unlock()
+		os.Remove(file)
+		return Staged{}, ErrNotStaged
+	}
 	if ss.busy {
+		s.mu.Unlock()
 		return Staged{}, ErrUploadBusy
 	}
 	if ss.received != ss.size {
-		return Staged{}, fmt.Errorf("%w: %d of %d bytes are here", ErrUploadIncomplete, ss.received, ss.size)
+		got, want := ss.received, ss.size
+		s.mu.Unlock()
+		return Staged{}, fmt.Errorf("%w: %d of %d bytes are here", ErrUploadIncomplete, got, want)
 	}
 	st, tokenHash, err := newHandle(ss.h, ss.size)
 	if err != nil {
+		s.mu.Unlock()
 		return Staged{}, err
 	}
 	st.ID = id
 	ss.armed, ss.tokenHash = true, tokenHash
 	ss.touched = s.now()
+	s.mu.Unlock()
 	return st, nil
 }
 
@@ -282,20 +379,12 @@ func (s *Stage) dropLocked(id string, ss *session) {
 	s.reserved -= ss.size - ss.received
 }
 
-// Expire removes idle sealed or unsealed sessions; an active part write is never idle.
+// Expire removes idle or over-lifetime sealed or unsealed sessions; an active part write is never idle.
 func (s *Stage) Expire() int {
-	cutoff := s.now().Add(-SessionIdle)
-	var files []string
+	now := s.now()
 	s.mu.Lock()
-	for id, ss := range s.sessions {
-		if !ss.busy && ss.touched.Before(cutoff) {
-			s.dropLocked(id, ss)
-			files = append(files, ss.file)
-		}
-	}
+	files := s.expireLocked(now)
 	s.mu.Unlock()
-	for _, f := range files {
-		os.Remove(f)
-	}
+	removeFiles(files)
 	return len(files)
 }

@@ -424,6 +424,12 @@ func writeFileSessionError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, fileedit.ErrTooManySessions):
 		writeError(w, r, newError(http.StatusTooManyRequests, "too_many_uploads",
 			"you have %d uploads in progress; finish or cancel one first", fileedit.MaxSessionsPerUser))
+	case errors.Is(err, fileedit.ErrUserStageQuota):
+		writeError(w, r, newError(http.StatusTooManyRequests, "upload_quota_exceeded",
+			"your account's upload staging budget is full; finish or cancel an existing upload first"))
+	case errors.Is(err, fileedit.ErrUploadTooLarge):
+		writeError(w, r, newError(http.StatusRequestEntityTooLarge, "upload_too_large",
+			"the upload exceeds the maximum allowed size for a single file"))
 	case errors.Is(err, fileedit.ErrUploadBusy):
 		writeError(w, r, newError(http.StatusConflict, "upload_busy",
 			"another request is still writing this upload; read where it stands and continue from there"))

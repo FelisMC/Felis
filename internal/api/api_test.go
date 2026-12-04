@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -289,7 +290,10 @@ func (f *fakeRepo) UpdateUnownedServerResources(ctx context.Context, name string
 	return nil
 }
 
-func (f *fakeRepo) ResizeServer(_ context.Context, name string, next ResourceSpec) (ResourceSpec, error) {
+func (f *fakeRepo) ResizeServer(_ context.Context, name string, next ResourceSpec, policy ResizePolicy) (ResourceSpec, error) {
+	if err := validResizePolicy(policy); err != nil {
+		return ResourceSpec{}, err
+	}
 	if f.resizeErr != nil {
 		return ResourceSpec{}, f.resizeErr
 	}
@@ -298,13 +302,56 @@ func (f *fakeRepo) ResizeServer(_ context.Context, name string, next ResourceSpe
 		return ResourceSpec{}, nil
 	}
 	prev := f.serverResources[name]
-	if rec.OwnerID != "" && (next.CPUMilli > prev.CPUMilli || next.MemoryMB > prev.MemoryMB || next.StorageMB > prev.StorageMB) {
-		f.quotaChecked = append(f.quotaChecked, next)
-		if !f.quota[rec.OwnerID] {
+	if o, hasOwned := f.owned[name]; hasOwned && prev == (ResourceSpec{}) {
+		prev = o.res
+	}
+	if rec.OwnerID == "" {
+		if policy != ResizePolicyAdmin {
+			return ResourceSpec{}, ErrQuotaExceeded
+		}
+		f.resourceUpdates[name] = next
+		return prev, nil
+	}
+	caps, source := f.fakeCaps(rec.OwnerID)
+	switch {
+	case source != "":
+		var maxCPU sql.NullInt64
+		if caps.MaxCPUMilli != nil {
+			maxCPU = sql.NullInt64{Int64: int64(*caps.MaxCPUMilli), Valid: true}
+		}
+		needCPU, err := resizeNeedsCPU(quotaCaps{MaxCPU: maxCPU, Source: source}, prev, next, policy)
+		if err != nil {
+			return ResourceSpec{}, err
+		}
+		if needCPU {
+			return ResourceSpec{}, ErrCPUQuotaRequired
+		}
+		if resizeGrowsAny(prev, next) {
+			f.quotaChecked = append(f.quotaChecked, next)
+			u := f.usage(rec.OwnerID, name)
+			if !capFits(caps.MaxCPUMilli, u.CPUMilli, next.CPUMilli) ||
+				!capFits(caps.MaxMemoryMB, u.MemoryMB, next.MemoryMB) ||
+				(caps.MaxStorageGB != nil && u.StorageMB+next.StorageMB > *caps.MaxStorageGB*1024) {
+				return ResourceSpec{}, ErrQuotaExceeded
+			}
+		}
+	default:
+		if allow, hasLegacy := f.quota[rec.OwnerID]; hasLegacy {
+			if resizeGrowsAny(prev, next) {
+				f.quotaChecked = append(f.quotaChecked, next)
+				if !allow {
+					return ResourceSpec{}, ErrQuotaExceeded
+				}
+			}
+		} else if policy == ResizePolicyStandard && resizeExpandsWithoutQuota(prev, next) {
 			return ResourceSpec{}, ErrQuotaExceeded
 		}
 	}
 	f.resourceUpdates[name] = next
+	if o, hasOwned := f.owned[name]; hasOwned {
+		o.res = next
+		f.owned[name] = o
+	}
 	return prev, nil
 }
 

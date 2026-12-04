@@ -85,6 +85,8 @@
   "read_damaged": "File transfer verification failed. The file was not opened to prevent subsequent saves from writing corrupted data. Read the file again.",
   "upload_not_found": "The multipart upload record is unavailable. It may have been cancelled, completed, idle for over six hours, or invalidated by a service restart. Upload the file again.",
   "too_many_uploads": "The account has reached its limit of four concurrent large-file uploads. Wait for a task to complete or cancel an existing upload before retrying.",
+  "upload_too_large": "The upload exceeds the maximum allowed size for a single file.",
+  "upload_quota_exceeded": "The account’s staged upload budget is full. Finish or cancel an existing upload before retrying.",
   "op_lost": "Operation progress is unavailable. Refresh the file list to verify the write result.",
   "jobs_unavailable": "The background task service is currently unavailable.",
   "already_terminal": "The build has finished and cannot be cancelled.",
@@ -189,5 +191,6 @@
   "storage_below_usage": "Storage must be larger than the space the world already uses.",
   "feature_disabled": "This feature is unavailable in the current platform mode or component configuration.",
   "team_mode_staff_only": "The platform is running in team operations mode. Only administrators and assigned server collaborators may access the panel.",
-  "lobby_disabled": "The formal lobby server is disabled in platform settings. Enable the dedicated lobby server in Platform settings before starting it."
+  "lobby_disabled": "The formal lobby server is disabled in platform settings. Enable the dedicated lobby server in Platform settings before starting it.",
+  "cpu_limit_required": "A positive CPU limit is required while a CPU quota is in effect."
 }

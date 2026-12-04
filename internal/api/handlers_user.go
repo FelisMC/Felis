@@ -1200,11 +1200,20 @@ func (a *API) commitServerPatch(w http.ResponseWriter, r *http.Request, rec *Ser
 	if patch.StorageSize != nil {
 		storage = *patch.StorageSize
 	}
+	policy := ResizePolicyStandard
+	if p := principalFromContext(r.Context()); p != nil && p.IsAdmin() {
+		policy = ResizePolicyAdmin
+	}
 	prev, err := a.Repo.ResizeServer(r.Context(), name, ResourceSpec{
 		CPUMilli:  quantityToMilli(limits[corev1.ResourceCPU]),
 		MemoryMB:  quantityToMB(limits[corev1.ResourceMemory]),
 		StorageMB: worldStorageMB(storage),
-	})
+	}, policy)
+	if errors.Is(err, ErrCPUQuotaRequired) {
+		writeError(w, r, newError(http.StatusBadRequest, "cpu_limit_required",
+			"a positive CPU limit is required while a CPU quota is in effect"))
+		return false
+	}
 	if errors.Is(err, ErrQuotaExceeded) {
 		writeError(w, r, newError(http.StatusForbidden, "quota_exceeded",
 			"this change would exceed the server owner's resource quota"))

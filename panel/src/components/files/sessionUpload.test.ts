@@ -274,6 +274,22 @@ describe("sendInParts", () => {
     expect(offsets()).toEqual([0, 4, 8]);
   });
 
+  it("drops stale sessions and retries once when upload quota is exceeded", async () => {
+    const old = { server: "lobby", path: "old.zip", id: "old", size: 5, modified: 1, touched: NOW - STALE_SESSION_MS };
+    localStorage.setItem("felis-file-upload:lobby:old.zip", JSON.stringify(old));
+    mocks.beginServerFileUpload
+      .mockRejectedValueOnce({ status: 429, code: "upload_quota_exceeded", message: "" })
+      .mockResolvedValueOnce(session(0));
+    mocks.deleteServerFileUpload.mockResolvedValue(null);
+
+    await sendInParts("lobby", "world.zip", file(), opts());
+
+    expect(mocks.deleteServerFileUpload.mock.calls).toEqual([["lobby", "old"]]);
+    expect(localStorage.getItem("felis-file-upload:lobby:old.zip")).toBeNull();
+    expect(mocks.beginServerFileUpload).toHaveBeenCalledTimes(2);
+    expect(offsets()).toEqual([0, 4, 8]);
+  });
+
   it("reports too many uploads when none of this browser's sessions could be given back", async () => {
     const refusal = { status: 429, code: "too_many_uploads", message: "" };
     const old = { server: "lobby", path: "old.zip", id: "old", size: 5, modified: 1, touched: 0 };

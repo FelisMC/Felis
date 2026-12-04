@@ -73,8 +73,10 @@ func quotaFits(ctx context.Context, q rowQuerier, userID, excludeName string, in
 	if caps.Source == "" {
 		return true, nil
 	}
-	maxServers, maxCPU, maxMem, maxStor := caps.MaxServers, caps.MaxCPU, caps.MaxMem, caps.MaxStor
+	return ownerQuotaFits(ctx, q, userID, excludeName, caps, incoming)
+}
 
+func ownerQuotaFits(ctx context.Context, q rowQuerier, userID, excludeName string, caps quotaCaps, incoming ResourceSpec) (bool, error) {
 	var count, cpuSum, memSum, storSum int64
 	if err := q.QueryRowContext(ctx,
 		`SELECT COUNT(*), COALESCE(SUM(cached_cpu_milli), 0), COALESCE(SUM(cached_memory_mb), 0), COALESCE(SUM(cached_storage_mb), 0)
@@ -83,7 +85,7 @@ func quotaFits(ctx context.Context, q rowQuerier, userID, excludeName string, in
 		return false, err
 	}
 
-	return quotaAllows(maxServers, maxCPU, maxMem, maxStor, count, cpuSum, memSum, storSum, 1, incoming), nil
+	return quotaAllows(caps.MaxServers, caps.MaxCPU, caps.MaxMem, caps.MaxStor, count, cpuSum, memSum, storSum, 1, incoming), nil
 }
 
 func (p *PGRepo) UpdateServerResources(ctx context.Context, name string, cpuMilli, memoryMB, storageMB int) error {
@@ -100,10 +102,102 @@ func (p *PGRepo) UpdateUnownedServerResources(ctx context.Context, name string, 
 	return err
 }
 
+func cpuLimitExpanded(prev, to int) bool {
+	if prev == 0 {
+		return false
+	}
+	return to == 0 || to > prev
+}
+
+func resizeGrowsAny(prev, to ResourceSpec) bool {
+	return to.CPUMilli > prev.CPUMilli ||
+		cpuLimitExpanded(prev.CPUMilli, to.CPUMilli) ||
+		to.MemoryMB > prev.MemoryMB ||
+		to.StorageMB > prev.StorageMB
+}
+
+// resizeExpandsWithoutQuota allows tightening an uncapped server (0 -> positive) while blocking clears or growth.
+func resizeExpandsWithoutQuota(prev, to ResourceSpec) bool {
+	return cpuLimitExpanded(prev.CPUMilli, to.CPUMilli) ||
+		to.MemoryMB > prev.MemoryMB ||
+		to.StorageMB > prev.StorageMB
+}
+
+func validResizePolicy(policy ResizePolicy) error {
+	switch policy {
+	case ResizePolicyStandard, ResizePolicyAdmin:
+		return nil
+	default:
+		return fmt.Errorf("unknown resize policy %d", policy)
+	}
+}
+
+func resizeNeedsCPU(caps quotaCaps, prev, to ResourceSpec, policy ResizePolicy) (bool, error) {
+	switch policy {
+	case ResizePolicyStandard:
+		return caps.MaxCPU.Valid && to.CPUMilli <= 0, nil
+	case ResizePolicyAdmin:
+		return caps.MaxCPU.Valid && prev.CPUMilli > 0 && to.CPUMilli <= 0, nil
+	default:
+		return false, fmt.Errorf("unknown resize policy %d", policy)
+	}
+}
+
+func authorizeLockedResize(ctx context.Context, tx *sql.Tx, owner sql.NullString, name string, prev, to ResourceSpec, policy ResizePolicy) error {
+	if !owner.Valid {
+		switch policy {
+		case ResizePolicyAdmin:
+			return nil
+		case ResizePolicyStandard:
+			return ErrQuotaExceeded
+		default:
+			return fmt.Errorf("unknown resize policy %d", policy)
+		}
+	}
+	caps, err := readQuota(ctx, tx, owner.String)
+	if err != nil {
+		return err
+	}
+	if caps.Source == "" {
+		switch policy {
+		case ResizePolicyAdmin:
+			return nil
+		case ResizePolicyStandard:
+			if resizeExpandsWithoutQuota(prev, to) {
+				return ErrQuotaExceeded
+			}
+			return nil
+		default:
+			return fmt.Errorf("unknown resize policy %d", policy)
+		}
+	}
+	needCPU, err := resizeNeedsCPU(caps, prev, to, policy)
+	if err != nil {
+		return err
+	}
+	if needCPU {
+		return ErrCPUQuotaRequired
+	}
+	if !resizeGrowsAny(prev, to) {
+		return nil
+	}
+	ok, err := ownerQuotaFits(ctx, tx, owner.String, name, caps, to)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrQuotaExceeded
+	}
+	return nil
+}
+
 // ResizeServer locks the owner's lane before the server row and retries if ownership changes.
-func (p *PGRepo) ResizeServer(ctx context.Context, name string, to ResourceSpec) (ResourceSpec, error) {
+func (p *PGRepo) ResizeServer(ctx context.Context, name string, to ResourceSpec, policy ResizePolicy) (ResourceSpec, error) {
+	if err := validResizePolicy(policy); err != nil {
+		return ResourceSpec{}, err
+	}
 	for attempt := 1; ; attempt++ {
-		prev, moved, err := p.resizeServer(ctx, name, to)
+		prev, moved, err := p.resizeServer(ctx, name, to, policy)
 		if !moved {
 			return prev, err
 		}
@@ -114,7 +208,7 @@ func (p *PGRepo) ResizeServer(ctx context.Context, name string, to ResourceSpec)
 }
 
 // resizeServer reports moved when ownership changed without writing anything.
-func (p *PGRepo) resizeServer(ctx context.Context, name string, to ResourceSpec) (prev ResourceSpec, moved bool, err error) {
+func (p *PGRepo) resizeServer(ctx context.Context, name string, to ResourceSpec, policy ResizePolicy) (prev ResourceSpec, moved bool, err error) {
 	tx, err := p.db.BeginTx(ctx, nil)
 	if err != nil {
 		return ResourceSpec{}, false, err
@@ -148,14 +242,8 @@ func (p *PGRepo) resizeServer(ctx context.Context, name string, to ResourceSpec)
 		return ResourceSpec{}, true, nil
 	}
 
-	if to.CPUMilli > prev.CPUMilli || to.MemoryMB > prev.MemoryMB || to.StorageMB > prev.StorageMB {
-		ok, err := quotaFits(ctx, tx, owner.String, name, to)
-		if err != nil {
-			return ResourceSpec{}, false, err
-		}
-		if !ok {
-			return ResourceSpec{}, false, ErrQuotaExceeded
-		}
+	if err := authorizeLockedResize(ctx, tx, owner, name, prev, to, policy); err != nil {
+		return ResourceSpec{}, false, err
 	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE servers SET cached_cpu_milli = $2, cached_memory_mb = $3, cached_storage_mb = $4 WHERE name = $1`,

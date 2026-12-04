@@ -99,6 +99,9 @@ func (p *PGRepo) SeedOwnedServer(ctx context.Context, name, subdomain, userID st
 	if caps.Source == "" {
 		return time.Time{}, ErrSelfServiceDisabled
 	}
+	if caps.MaxCPU.Valid && res.CPUMilli <= 0 {
+		return time.Time{}, ErrCPUQuotaRequired
+	}
 	var count, cpuSum, memSum, storSum int64
 	if err := tx.QueryRowContext(ctx,
 		`SELECT COUNT(*), COALESCE(SUM(cached_cpu_milli), 0), COALESCE(SUM(cached_memory_mb), 0), COALESCE(SUM(cached_storage_mb), 0)

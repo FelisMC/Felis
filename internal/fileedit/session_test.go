@@ -501,6 +501,9 @@ func TestSessionExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := appendString(s, "u1", "survival", idle.ID, 0, "i"); err != nil {
+		t.Fatal(err)
+	}
 	sealed, err := s.Begin("u1", "survival", "sealed.zip", 1)
 	if err != nil {
 		t.Fatal(err)
@@ -516,7 +519,7 @@ func TestSessionExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	now = start.Add(time.Hour)
+	now = start.Add(10 * time.Minute)
 	if _, err := appendString(s, "u1", "survival", active.ID, 0, "a"); err != nil {
 		t.Fatal(err)
 	}
@@ -576,5 +579,140 @@ func TestSessionExpiry(t *testing.T) {
 		if err := s.Drop("u1", "survival", sess.ID); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestEmptySessionShortIdleAndZeroByteFile(t *testing.T) {
+	s := roomyStage(t)
+	start := time.Date(2026, 9, 28, 12, 0, 0, 0, time.UTC)
+	now := start
+	s.Now = func() time.Time { return now }
+
+	emptyNonZero, err := s.Begin("u1", "survival", "empty.zip", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zeroByte, err := s.Begin("u1", "survival", "zero.txt", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	now = start.Add(SessionEmptyIdle)
+	if n := s.Expire(); n != 0 {
+		t.Fatalf("at exactly SessionEmptyIdle Expire dropped %d", n)
+	}
+	now = start.Add(SessionEmptyIdle + time.Second)
+	if n := s.Expire(); n != 1 {
+		t.Fatalf("past SessionEmptyIdle Expire dropped %d, want 1", n)
+	}
+	if _, err := s.Status("u1", "survival", emptyNonZero.ID); !errors.Is(err, ErrNotStaged) {
+		t.Fatalf("empty non-zero session survived SessionEmptyIdle: %v", err)
+	}
+	if _, err := s.Status("u1", "survival", zeroByte.ID); err != nil {
+		t.Fatalf("zero-byte session expired early: %v", err)
+	}
+	if _, err := s.Seal("u1", "survival", zeroByte.ID); err != nil {
+		t.Fatalf("Seal zero-byte session: %v", err)
+	}
+	if err := s.Drop("u1", "survival", zeroByte.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	staleForAppend, err := s.Begin("u1", "survival", "stale.zip", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(SessionEmptyIdle + time.Second)
+	if _, err := appendString(s, "u1", "survival", staleForAppend.ID, 0, "a"); !errors.Is(err, ErrNotStaged) {
+		t.Fatalf("Append on expired empty session: err = %v, want ErrNotStaged", err)
+	}
+	if names := stagedNames(t, s); len(names) != 0 {
+		t.Fatalf("leftover staged files after expiry: %v", names)
+	}
+}
+
+func TestSessionMaxLifetimeStopsDrippedRenewal(t *testing.T) {
+	s := roomyStage(t)
+	start := time.Date(2026, 9, 28, 12, 0, 0, 0, time.UTC)
+	now := start
+	s.Now = func() time.Time { return now }
+
+	sess, err := s.Begin("u1", "survival", "drip.zip", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := appendString(s, "u1", "survival", sess.ID, 0, "x"); err != nil {
+		t.Fatal(err)
+	}
+	for i, offset := range []time.Duration{4, 8, 12, 16, 20, 23} {
+		now = start.Add(offset * time.Hour)
+		if _, err := appendString(s, "u1", "survival", sess.ID, int64(i+1), "x"); err != nil {
+			t.Fatalf("drip at %dh: %v", offset, err)
+		}
+	}
+	now = start.Add(SessionMaxLifetime)
+	if n := s.Expire(); n != 0 {
+		t.Fatalf("at exactly SessionMaxLifetime Expire dropped %d", n)
+	}
+
+	now = start.Add(SessionMaxLifetime + time.Second)
+	if _, err := appendString(s, "u1", "survival", sess.ID, 7, "x"); !errors.Is(err, ErrNotStaged) {
+		t.Fatalf("Append past SessionMaxLifetime = %v, want ErrNotStaged", err)
+	}
+	if len(stagedNames(t, s)) != 0 {
+		t.Fatal("expired session left staged file")
+	}
+
+	// Expire drops a session past SessionMaxLifetime even when recently touched.
+	sess2, err := s.Begin("u1", "survival", "drip2.zip", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created2 := now
+	if _, err := appendString(s, "u1", "survival", sess2.ID, 0, "a"); err != nil {
+		t.Fatal(err)
+	}
+	for i, h := range []time.Duration{5, 10, 15, 20} {
+		now = created2.Add(h * time.Hour)
+		if _, err := appendString(s, "u1", "survival", sess2.ID, int64(i+1), "a"); err != nil {
+			t.Fatalf("drip2 at %dh: %v", h, err)
+		}
+	}
+	// Completed session touched at 20h waits until past 24h lifetime.
+	if _, err := s.Seal("u1", "survival", sess2.ID); err != nil {
+		t.Fatal(err)
+	}
+	now = created2.Add(SessionMaxLifetime + time.Second)
+	if n := s.Expire(); n != 1 || len(stagedNames(t, s)) != 0 {
+		t.Fatalf("Expire dropped %d sessions past max lifetime, left %v", n, stagedNames(t, s))
+	}
+}
+
+func TestSessionSizeAndUserQuotaBounds(t *testing.T) {
+	s := roomyStage(t)
+	s.MaxSessionBytes = 100
+	s.MaxUserBytes = 150
+	now := time.Date(2026, 9, 28, 12, 0, 0, 0, time.UTC)
+	s.Now = func() time.Time { return now }
+
+	if _, err := s.Begin("u1", "survival", "big.zip", 101); !errors.Is(err, ErrUploadTooLarge) {
+		t.Fatalf("oversized Begin: err = %v, want ErrUploadTooLarge", err)
+	}
+	if _, err := s.Begin("u1", "survival", "a.zip", 100); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Begin("u1", "survival", "b.zip", 51); !errors.Is(err, ErrUserStageQuota) {
+		t.Fatalf("user quota exceeded: err = %v, want ErrUserStageQuota", err)
+	}
+	if _, err := s.Begin("u2", "survival", "c.zip", 100); err != nil {
+		t.Fatalf("other user blocked by u1 quota: %v", err)
+	}
+	if _, err := s.Begin("u1", "survival", "b.zip", 50); err != nil {
+		t.Fatalf("exact user quota fit: %v", err)
+	}
+
+	now = now.Add(SessionEmptyIdle + time.Minute)
+	if _, err := s.Begin("u1", "survival", "fresh.zip", 100); err != nil {
+		t.Fatalf("lazy expiry did not free u1 quota: %v", err)
 	}
 }

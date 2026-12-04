@@ -566,6 +566,28 @@ func TestFileUploadSession(t *testing.T) {
 		}
 	})
 
+	t.Run("per-file limit and per-user staging quota", func(t *testing.T) {
+		api, _, _, _ := mkFiles(t)
+		api.External = staticExternal{p: fileOwner}
+		api.FileStage.MaxSessionBytes = 10
+		api.FileStage.MaxUserBytes = 12
+
+		w := do(api.ExternalHandler(), "POST", sessionsRoute+"?path=big.jar", `{"size":11}`, jsonHeader)
+		if w.Code != http.StatusRequestEntityTooLarge || decodeErr(t, w) != "upload_too_large" {
+			t.Fatalf("oversized begin = %d (%s), want 413 upload_too_large", w.Code, w.Body.String())
+		}
+
+		s1 := beginSession(t, api, 8)
+		w = do(api.ExternalHandler(), "POST", sessionsRoute+"?path=second.jar", `{"size":5}`, jsonHeader)
+		if w.Code != http.StatusTooManyRequests || decodeErr(t, w) != "upload_quota_exceeded" {
+			t.Fatalf("user quota exceeded = %d (%s), want 429 upload_quota_exceeded", w.Code, w.Body.String())
+		}
+		if err := api.FileStage.Drop(fileOwner.UserID, "survival", s1.ID); err != nil {
+			t.Fatal(err)
+		}
+		stageEmpty(t, api)
+	})
+
 	t.Run("a commit or cancel of no session -> 404", func(t *testing.T) {
 		api, _, cl, files := mkFiles(t)
 		api.External = staticExternal{p: fileOwner}

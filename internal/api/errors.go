@@ -15,6 +15,7 @@ var (
 	ErrConflict              = errors.New("conflict")
 	ErrServerExists          = errors.New("server already exists")
 	ErrQuotaExceeded         = errors.New("server quota exhausted")
+	ErrCPUQuotaRequired      = errors.New("a positive CPU limit is required while a CPU quota is in effect")
 	ErrLinkCodeInvalid       = errors.New("link code invalid or expired")
 	ErrConsoleUnavailable    = errors.New("server console is unavailable")
 	ErrConsoleNotRunning     = errors.New("server is not accepting console input")

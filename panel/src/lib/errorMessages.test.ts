@@ -21,6 +21,9 @@ describe("humanizeError", () => {
     "host_too_small",
     "bad_extra_ports",
     "extra_ports_pending",
+    "cpu_limit_required",
+    "upload_too_large",
+    "upload_quota_exceeded",
   ])("localizes direct API code %s without echoing raw message", (code) => {
     const result = humanizeError({ status: 400, code, message: "raw-sentinel" });
     expect(result).toBe(i18next.t(`errors:${code}`));

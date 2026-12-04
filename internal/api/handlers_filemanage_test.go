@@ -254,6 +254,11 @@ func TestFileFromURLCleansUpFailedDownloads(t *testing.T) {
 			return r, nil
 		}},
 		{"staging floor", 507, func(a *API, _ *fakeFileEditor) { a.FileStage.MinFree = 1 }, func() (*http.Response, error) { return fileDownloadResponse(200, "bytes"), nil }},
+		{"unknown-length over cap", 413, func(a *API, _ *fakeFileEditor) { a.FileStage.MaxUnknownLengthBytes = 4 }, func() (*http.Response, error) {
+			r := fileDownloadResponse(200, "12345")
+			r.ContentLength = -1
+			return r, nil
+		}},
 		{"landing admission failure", 404, func(_ *API, f *fakeFileEditor) { f.err = fileedit.ErrNotFound }, func() (*http.Response, error) { return fileDownloadResponse(200, "bytes"), nil }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -270,6 +275,27 @@ func TestFileFromURLCleansUpFailedDownloads(t *testing.T) {
 			stageEmpty(t, a)
 		})
 	}
+
+	t.Run("user staging quota exceeded", func(t *testing.T) {
+		a, _, _, files := mkFiles(t)
+		a.External = staticExternal{p: fileOwner}
+		a.FileStage.MaxUserBytes = 4
+		sess, err := a.FileStage.Begin(fileOwner.UserID, "survival", "held.jar", 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.FileDownloadClient = &http.Client{Transport: fileDownloadRoundTrip(func(*http.Request) (*http.Response, error) {
+			return fileDownloadResponse(200, "12"), nil
+		})}
+		w := do(a.ExternalHandler(), "POST", "/api/v1/servers/survival/files/from-url", `{"url":"https://example.net/a","path":"a"}`, jsonHeader)
+		if w.Code != http.StatusTooManyRequests || decodeErr(t, w) != "upload_quota_exceeded" || files.calls != 0 {
+			t.Fatalf("status=%d calls=%d body=%s", w.Code, files.calls, w.Body.String())
+		}
+		if err := a.FileStage.Drop(fileOwner.UserID, "survival", sess.ID); err != nil {
+			t.Fatal(err)
+		}
+		stageEmpty(t, a)
+	})
 }
 
 func TestPublicDownloadTransportChecksDialAddressAndIgnoresProxy(t *testing.T) {

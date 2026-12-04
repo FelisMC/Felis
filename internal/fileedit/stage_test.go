@@ -452,3 +452,75 @@ func TestReceiveCountsInFlightSessionsBeforeReading(t *testing.T) {
 		drop()
 	}
 }
+
+func TestReceiveCapsUnknownLengthAndReleasesQuota(t *testing.T) {
+	s := roomyStage(t)
+	s.MaxSessionBytes = 100
+	s.MaxUnknownLengthBytes = 100
+	s.MaxUserBytes = 250
+
+	unread := &eofReader{r: strings.NewReader(strings.Repeat("x", 101))}
+	if _, _, err := s.Receive("owner", "survival", "a", unread, 101); !errors.Is(err, ErrUploadTooLarge) || unread.read {
+		t.Fatalf("known oversized Receive read=%v err=%v, want ErrUploadTooLarge without reading", unread.read, err)
+	}
+
+	if _, _, err := s.Receive("owner", "survival", "a", strings.NewReader(strings.Repeat("x", 101)), -1); !errors.Is(err, ErrUploadTooLarge) {
+		t.Fatalf("unknown-length oversized Receive err=%v, want ErrUploadTooLarge", err)
+	}
+	if len(stagedNames(t, s)) != 0 {
+		t.Fatal("failed oversized unknown-length reception retained a file")
+	}
+
+	st, drop, err := s.Receive("owner", "survival", "a", strings.NewReader(strings.Repeat("x", 100)), -1)
+	if err != nil || st.Size != 100 {
+		t.Fatalf("Receive up to cap after error: size=%d err=%v", st.Size, err)
+	}
+	drop()
+}
+
+func TestReceiveCountsTowardsUserQuotaInFlightAndWhenStaged(t *testing.T) {
+	s := roomyStage(t)
+	s.MaxUserBytes = 100
+	s.MaxUnknownLengthBytes = 100
+
+	pr, pw := io.Pipe()
+	done := make(chan struct {
+		drop func()
+		err  error
+	}, 1)
+	go func() {
+		_, drop, err := s.Receive("u1", "survival", "a.jar", pr, -1)
+		done <- struct {
+			drop func()
+			err  error
+		}{drop: drop, err: err}
+	}()
+	if _, err := pw.Write([]byte(strings.Repeat("x", 40))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Begin("u1", "survival", "b.jar", 1); !errors.Is(err, ErrUserStageQuota) {
+		t.Fatalf("Begin beside in-flight unknown Receive: err=%v, want ErrUserStageQuota", err)
+	}
+	other, err := s.Begin("u2", "survival", "other.jar", 100)
+	if err != nil {
+		t.Fatalf("other user blocked by u1 Receive: %v", err)
+	}
+	_ = s.Drop("u2", "survival", other.ID)
+
+	pw.Close()
+	res := <-done
+	if res.err != nil {
+		t.Fatal(res.err)
+	}
+	defer res.drop()
+
+	if _, err := s.Begin("u1", "survival", "b.jar", 61); !errors.Is(err, ErrUserStageQuota) {
+		t.Fatalf("Begin exceeding remaining user quota: err=%v, want ErrUserStageQuota", err)
+	}
+	if _, _, err := s.Receive("u1", "survival", "stream.jar", strings.NewReader(strings.Repeat("y", 61)), -1); !errors.Is(err, ErrUserStageQuota) {
+		t.Fatalf("unknown-length Receive exceeding remaining user quota: err=%v, want ErrUserStageQuota", err)
+	}
+	if _, err := s.Begin("u1", "survival", "b.jar", 60); err != nil {
+		t.Fatalf("Begin fitting remaining user quota: %v", err)
+	}
+}

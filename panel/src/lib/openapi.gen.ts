@@ -13207,7 +13207,16 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The account already has 4 uploads in progress (too_many_uploads). */
+            /** @description The file exceeds the per-file upload staging limit (upload_too_large). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The account already has 4 uploads in progress (too_many_uploads) or its staged upload budget is full (upload_quota_exceeded). */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -13775,7 +13784,16 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The account has reached its concurrent upload limit. */
+            /** @description The file or unknown-length stream exceeds the upload staging limit (upload_too_large). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The account has reached its concurrent upload limit (too_many_uploads) or staged upload budget (upload_quota_exceeded). */
             429: {
                 headers: {
                     [name: string]: unknown;

@@ -57,7 +57,7 @@ func TestResizeServerQuota(t *testing.T) {
 		{"storage grows to the cap", 1500, 4096, 624, false, api.ResourceSpec{CPUMilli: 1500, MemoryMB: 4096, StorageMB: 624}},
 	} {
 		prevWant := cachedSize(t, a)
-		prev, err := repo.ResizeServer(ctx, a, api.ResourceSpec{CPUMilli: c.cpu, MemoryMB: c.mem, StorageMB: c.sto})
+		prev, err := repo.ResizeServer(ctx, a, api.ResourceSpec{CPUMilli: c.cpu, MemoryMB: c.mem, StorageMB: c.sto}, api.ResizePolicyStandard)
 		switch {
 		case c.refused && !errors.Is(err, api.ErrQuotaExceeded):
 			t.Fatalf("%s: err = %v, want ErrQuotaExceeded", c.name, err)
@@ -72,10 +72,10 @@ func TestResizeServerQuota(t *testing.T) {
 	// Storage over its cap (an admin lowered it, or the other server grew): growth
 	// is refused though it fits CPU and memory, and a shrink still goes through.
 	mustExec(t, `UPDATE servers SET cached_storage_mb = 700 WHERE name = $1`, b)
-	if _, err := repo.ResizeServer(ctx, a, api.ResourceSpec{CPUMilli: 1600, MemoryMB: 4096, StorageMB: 624}); !errors.Is(err, api.ErrQuotaExceeded) {
+	if _, err := repo.ResizeServer(ctx, a, api.ResourceSpec{CPUMilli: 1600, MemoryMB: 4096, StorageMB: 624}, api.ResizePolicyStandard); !errors.Is(err, api.ErrQuotaExceeded) {
 		t.Fatalf("growth with storage over its cap: err = %v, want ErrQuotaExceeded", err)
 	}
-	if _, err := repo.ResizeServer(ctx, a, api.ResourceSpec{CPUMilli: 1000, MemoryMB: 2048, StorageMB: 400}); err != nil {
+	if _, err := repo.ResizeServer(ctx, a, api.ResourceSpec{CPUMilli: 1000, MemoryMB: 2048, StorageMB: 400}, api.ResizePolicyStandard); err != nil {
 		t.Fatalf("shrink with storage over its cap: %v", err)
 	}
 	if got, want := cachedSize(t, a), (api.ResourceSpec{CPUMilli: 1000, MemoryMB: 2048, StorageMB: 400}); got != want {
@@ -84,14 +84,14 @@ func TestResizeServerQuota(t *testing.T) {
 
 	free := "rsf-" + sfx
 	seedSized(t, free, "", api.ResourceSpec{CPUMilli: 500, MemoryMB: 1024, StorageMB: 400})
-	if prev, err := repo.ResizeServer(ctx, free, api.ResourceSpec{CPUMilli: 8000, MemoryMB: 16384, StorageMB: 400}); err != nil || prev.CPUMilli != 500 {
+	if prev, err := repo.ResizeServer(ctx, free, api.ResourceSpec{CPUMilli: 8000, MemoryMB: 16384, StorageMB: 400}, api.ResizePolicyAdmin); err != nil || prev.CPUMilli != 500 {
 		t.Fatalf("resize of an unowned server = %+v, %v; want prev cpu 500, nil", prev, err)
 	}
 	if got, want := cachedSize(t, free), (api.ResourceSpec{CPUMilli: 8000, MemoryMB: 16384, StorageMB: 400}); got != want {
 		t.Fatalf("unowned cache = %+v, want %+v", got, want)
 	}
 
-	if prev, err := repo.ResizeServer(ctx, "rsnone-"+sfx, api.ResourceSpec{CPUMilli: 1000, MemoryMB: 1024, StorageMB: 1}); err != nil || prev != (api.ResourceSpec{}) {
+	if prev, err := repo.ResizeServer(ctx, "rsnone-"+sfx, api.ResourceSpec{CPUMilli: 1000, MemoryMB: 1024, StorageMB: 1}, api.ResizePolicyStandard); err != nil || prev != (api.ResourceSpec{}) {
 		t.Fatalf("resize of no server = %+v, %v; want zeroes, nil", prev, err)
 	}
 	if rowExists(t, `SELECT 1 FROM servers WHERE name = $1`, "rsnone-"+sfx) {
@@ -115,7 +115,7 @@ func TestResizeServerWaitsForClaims(t *testing.T) {
 	defer hold.Rollback() //nolint:errcheck // no-op after commit
 	resized := make(chan error, 1)
 	go func() {
-		_, err := repo.ResizeServer(ctx, a, api.ResourceSpec{CPUMilli: 1500, MemoryMB: 1024, StorageMB: 1})
+		_, err := repo.ResizeServer(ctx, a, api.ResourceSpec{CPUMilli: 1500, MemoryMB: 1024, StorageMB: 1}, api.ResizePolicyStandard)
 		resized <- err
 	}()
 	waitForLockWait(t, "SELECT pg_advisory_xact_lock")
@@ -148,7 +148,7 @@ func TestResizeServerFollowsNewOwner(t *testing.T) {
 	defer hold.Rollback() //nolint:errcheck // no-op after commit
 	resized := make(chan error, 1)
 	go func() {
-		_, err := repo.ResizeServer(ctx, a, api.ResourceSpec{CPUMilli: 1500, MemoryMB: 1024, StorageMB: 1})
+		_, err := repo.ResizeServer(ctx, a, api.ResourceSpec{CPUMilli: 1500, MemoryMB: 1024, StorageMB: 1}, api.ResizePolicyStandard)
 		resized <- err
 	}()
 	waitForLockWait(t, "SELECT pg_advisory_xact_lock")
@@ -187,7 +187,7 @@ func TestResizeServerWaitsForAClaimOfAFreeServer(t *testing.T) {
 	}
 	resized := make(chan error, 1)
 	go func() {
-		_, err := repo.ResizeServer(ctx, free, api.ResourceSpec{CPUMilli: 1500, MemoryMB: 1024, StorageMB: 1})
+		_, err := repo.ResizeServer(ctx, free, api.ResourceSpec{CPUMilli: 1500, MemoryMB: 1024, StorageMB: 1}, api.ResizePolicyStandard)
 		resized <- err
 	}()
 	waitForLockWait(t, "SELECT owner_id, cached_cpu_milli")
@@ -199,5 +199,84 @@ func TestResizeServerWaitsForAClaimOfAFreeServer(t *testing.T) {
 	}
 	if got := cachedSize(t, free); got.CPUMilli != 1000 {
 		t.Fatalf("cache = %+v, want cpu still 1000", got)
+	}
+}
+
+func TestResizeServerWithoutQuota(t *testing.T) {
+	ctx := context.Background()
+	u := newUser(t, "user", "rsnq")
+	sfx := suffix(t)
+	srv := "rsnq-" + sfx
+	initial := api.ResourceSpec{CPUMilli: 1000, MemoryMB: 2048, StorageMB: 400}
+	seedSized(t, srv, u.ID, initial)
+
+	for _, c := range []struct {
+		name string
+		to   api.ResourceSpec
+	}{
+		{"grow memory", api.ResourceSpec{CPUMilli: 1000, MemoryMB: 4096, StorageMB: 400}},
+		{"grow storage", api.ResourceSpec{CPUMilli: 1000, MemoryMB: 2048, StorageMB: 800}},
+		{"grow cpu", api.ResourceSpec{CPUMilli: 2000, MemoryMB: 2048, StorageMB: 400}},
+		{"clear cpu", api.ResourceSpec{CPUMilli: 0, MemoryMB: 2048, StorageMB: 400}},
+	} {
+		if _, err := repo.ResizeServer(ctx, srv, c.to, api.ResizePolicyStandard); !errors.Is(err, api.ErrQuotaExceeded) {
+			t.Fatalf("%s without quota: err = %v, want ErrQuotaExceeded", c.name, err)
+		}
+		if got := cachedSize(t, srv); got != initial {
+			t.Fatalf("%s modified cache to %+v", c.name, got)
+		}
+	}
+
+	if _, err := repo.ResizeServer(ctx, srv, api.ResourceSpec{CPUMilli: 1000, MemoryMB: 2048, StorageMB: 400}, api.ResizePolicy(99)); err == nil {
+		t.Fatal("unknown resize policy succeeded, want error")
+	}
+
+	shrunk := api.ResourceSpec{CPUMilli: 500, MemoryMB: 1024, StorageMB: 400}
+	if prev, err := repo.ResizeServer(ctx, srv, shrunk, api.ResizePolicyStandard); err != nil || prev != initial {
+		t.Fatalf("shrink without quota = %+v, %v; want %+v, nil", prev, err, initial)
+	}
+
+	uncapped := "rsnqu-" + sfx
+	seedSized(t, uncapped, u.ID, api.ResourceSpec{CPUMilli: 0, MemoryMB: 2048, StorageMB: 400})
+	if _, err := repo.ResizeServer(ctx, uncapped, api.ResourceSpec{CPUMilli: 1500, MemoryMB: 2048, StorageMB: 400}, api.ResizePolicyStandard); err != nil {
+		t.Fatalf("tighten cpu without quota = %v, want nil", err)
+	}
+
+	grown := api.ResourceSpec{CPUMilli: 4000, MemoryMB: 8192, StorageMB: 1000}
+	if prev, err := repo.ResizeServer(ctx, srv, grown, api.ResizePolicyAdmin); err != nil || prev != shrunk {
+		t.Fatalf("admin growth without quota = %+v, %v; want %+v, nil", prev, err, shrunk)
+	}
+}
+
+func TestCPUQuotaRequiresPositiveCPU(t *testing.T) {
+	ctx := context.Background()
+	n := func(v int) *int { return &v }
+	u := newUser(t, "user", "rscpu")
+	if _, err := repo.SetQuotas(ctx, u.ID, api.QuotaInput{MaxServers: n(2), MaxCPUMilli: n(2000), MaxMemoryMB: n(4096)}, "pgint"); err != nil {
+		t.Fatalf("SetQuotas: %v", err)
+	}
+
+	name := "cpuq-" + suffix(t)
+	if _, err := repo.SeedOwnedServer(ctx, name, name, u.ID, api.ResourceSpec{CPUMilli: 0, MemoryMB: 1024, StorageMB: 400}); !errors.Is(err, api.ErrCPUQuotaRequired) {
+		t.Fatalf("SeedOwnedServer without cpu = %v, want ErrCPUQuotaRequired", err)
+	}
+	if _, err := repo.SeedOwnedServer(ctx, name, name, u.ID, api.ResourceSpec{CPUMilli: 1000, MemoryMB: 1024, StorageMB: 400}); err != nil {
+		t.Fatalf("SeedOwnedServer with cpu = %v", err)
+	}
+
+	clearSpec := api.ResourceSpec{CPUMilli: 0, MemoryMB: 1024, StorageMB: 400}
+	for _, tc := range []struct {
+		name   string
+		policy api.ResizePolicy
+	}{
+		{"standard", api.ResizePolicyStandard},
+		{"admin", api.ResizePolicyAdmin},
+	} {
+		if _, err := repo.ResizeServer(ctx, name, clearSpec, tc.policy); !errors.Is(err, api.ErrCPUQuotaRequired) {
+			t.Fatalf("%s clear cpu under cpu quota = %v, want ErrCPUQuotaRequired", tc.name, err)
+		}
+	}
+	if _, err := repo.ResizeServer(ctx, name, api.ResourceSpec{CPUMilli: 500, MemoryMB: 1024, StorageMB: 400}, api.ResizePolicyStandard); err != nil {
+		t.Fatalf("shrink positive cpu under cpu quota = %v", err)
 	}
 }

@@ -198,7 +198,10 @@ async function standing(
   try {
     at = await api.beginServerFileUpload(server, path, file.size);
   } catch (e) {
-    if (code(e) !== "too_many_uploads" || !(await dropStale(now()))) throw e;
+    const errCode = code(e);
+    if ((errCode !== "too_many_uploads" && errCode !== "upload_quota_exceeded") || !(await dropStale(now()))) {
+      throw e;
+    }
     at = await api.beginServerFileUpload(server, path, file.size);
   }
   remember({ server, path, id: at.id, size: file.size, modified: file.lastModified, touched: now() });

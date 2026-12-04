@@ -9167,16 +9167,16 @@ paths:
       operationId: beginServerFileUpload
       summary: Begin an upload session for a running or stopped server (owner-or-admin).
       description: >-
-        A file of any size goes up in parts: this begins a session for path and
+        A file up to the staging limit goes up in parts: this begins a session for path and
         the file's size, PUT …/uploads/{id}?offset= sends each part (at most
         part_max_bytes, 32 MiB, so each fits the edge's body limit), and POST
-        …/uploads/{id}/commit lands it. There is no size ceiling but felis-api's
-        staging disk, and room for the whole file is reserved here, so an upload
-        that begins is one the disk can finish (507 upload_staging_full
-        otherwise). A session belongs to the account and server it was begun
-        for, answers no one else, and is dropped after 6 hours untouched. Four
-        sessions per account at a time. Sessions do not survive a felis-api
-        restart.
+        …/uploads/{id}/commit lands it. Single files are bounded by the per-file
+        staging cap (413 upload_too_large), concurrent sessions and per-user
+        staged bytes are bounded (429 too_many_uploads / upload_quota_exceeded),
+        and free staging disk space is reserved up front (507 upload_staging_full).
+        A session belongs to the account and server it was begun for, answers no
+        one else, expires after 15 minutes with no bytes received, 6 hours
+        untouched, or 24 hours total. Sessions do not survive a felis-api restart.
       x-felis-face: [external]
       x-felis-tier: app
       security: [{ sessionCookie: [] }]
@@ -9221,8 +9221,13 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '413':
+          description: The file exceeds the per-file upload staging limit (upload_too_large).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '429':
-          description: The account already has 4 uploads in progress (too_many_uploads).
+          description: The account already has 4 uploads in progress (too_many_uploads) or its staged upload budget is full (upload_quota_exceeded).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -9738,8 +9743,13 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '413':
+          description: The file or unknown-length stream exceeds the upload staging limit (upload_too_large).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '429':
-          description: The account has reached its concurrent upload limit.
+          description: The account has reached its concurrent upload limit (too_many_uploads) or staged upload budget (upload_quota_exceeded).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
