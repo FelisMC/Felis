@@ -349,6 +349,38 @@ func TestOwnerPasswordFallbackJSONAndPanelReauth(t *testing.T) {
 	}
 }
 
+func TestPasswordReauthDailyCap(t *testing.T) {
+	a, _, now, ownerTok := newFactorTestAPI(t)
+	h := a.ExternalHandler()
+	if w := doWithCookie(h, http.MethodPost, "/api/v1/account/password",
+		`{"password":"Tr0ub4dor&Horse#2026","acknowledge_risk":true}`, ownerTok); w.Code != http.StatusOK {
+		t.Fatalf("enable password = %d %s", w.Code, w.Body.String())
+	}
+	a.External = staticExternal{p: &Principal{
+		UserID: "u-owner", Username: "owner", Role: "owner",
+		ViaSession: true, ViaAdminAccess: false, ReauthAt: now.Add(-time.Hour),
+	}}
+	reauth := func(password string) int {
+		return doWithCookie(h, http.MethodPost, "/api/v1/account/reauth/password", `{"password":"`+password+`"}`, ownerTok).Code
+	}
+
+	for round := 0; round < 3; round++ {
+		for i := 0; i < factorReauthMaxAttempts; i++ {
+			if code := reauth("wrong-guess"); code != http.StatusUnauthorized {
+				t.Fatalf("round %d guess %d = %d, want 401", round, i+1, code)
+			}
+		}
+		*now = now.Add(factorReauthWindow + time.Minute)
+	}
+	if code := reauth("Tr0ub4dor&Horse#2026"); code != http.StatusTooManyRequests {
+		t.Fatalf("16th reauth in a day = %d, want 429", code)
+	}
+	*now = now.Add(24 * time.Hour)
+	if code := reauth("Tr0ub4dor&Horse#2026"); code != http.StatusOK {
+		t.Fatalf("reauth the next day = %d, want 200", code)
+	}
+}
+
 func TestTrustedDeviceRevocationAndAccountWideTOTPCap(t *testing.T) {
 	a, repo, now, ownerTok := newFactorTestAPI(t)
 	mailer := &noticeMailer{}

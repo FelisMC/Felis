@@ -29,6 +29,8 @@ const (
 	factorDeviceAccountWindow      = 24 * time.Hour
 	factorReauthMaxAttempts        = 5
 	factorReauthWindow             = 10 * time.Minute
+	factorReauthDayMaxAttempts     = 15
+	factorReauthDayWindow          = 24 * time.Hour
 	factorMaxGateKeys              = 4096
 	totpEnrollTTL                  = 10 * time.Minute
 	argonMaxConcurrent             = 4
@@ -592,8 +594,7 @@ func (a *API) handleReauthTOTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusServiceUnavailable, "totp_unavailable", "TOTP reauth is unavailable on this host"))
 		return
 	}
-	failKey := "totp-reauth:" + p.UserID
-	admitted, wait, err := a.Repo.ReserveFactorAttempt(r.Context(), failKey, a.now(), factorReauthWindow, factorReauthMaxAttempts)
+	admitted, wait, err := a.reserveReauthAttempt(r.Context(), "totp-reauth", p.UserID)
 	if err != nil {
 		writeError(w, r, errAuthUnavailable)
 		return
@@ -630,8 +631,23 @@ func (a *API) handleReauthTOTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusUnauthorized, "invalid_totp_code", "invalid authenticator code"))
 		return
 	}
-	_ = a.Repo.ClearFactorAttempt(r.Context(), failKey)
+	a.completeReauthAttempt(r.Context(), "totp-reauth", p.UserID)
 	a.markReauth(w, r, p, reauthFactorTOTP)
+}
+
+// reserveReauthAttempt pairs the short reauth window with a daily per-account cap.
+func (a *API) reserveReauthAttempt(ctx context.Context, prefix, userID string) (bool, time.Duration, error) {
+	now := a.now()
+	admitted, wait, err := a.Repo.ReserveFactorAttempt(ctx, prefix+":"+userID, now, factorReauthWindow, factorReauthMaxAttempts)
+	if err != nil || !admitted {
+		return admitted, wait, err
+	}
+	return a.Repo.ReserveFactorAttempt(ctx, prefix+"-day:"+userID, now, factorReauthDayWindow, factorReauthDayMaxAttempts)
+}
+
+func (a *API) completeReauthAttempt(ctx context.Context, prefix, userID string) {
+	_ = a.Repo.ClearFactorAttempt(ctx, prefix+":"+userID)
+	_ = a.Repo.RefundFactorAttempt(ctx, prefix+"-day:"+userID)
 }
 
 type reauthPasswordRequest struct {
@@ -664,8 +680,7 @@ func (a *API) handleReauthPassword(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid password"))
 		return
 	}
-	failKey := "pw-reauth:" + p.UserID
-	admitted, wait, err := a.Repo.ReserveFactorAttempt(r.Context(), failKey, a.now(), factorReauthWindow, factorReauthMaxAttempts)
+	admitted, wait, err := a.reserveReauthAttempt(r.Context(), "pw-reauth", p.UserID)
 	if err != nil {
 		writeError(w, r, errAuthUnavailable)
 		return
@@ -692,7 +707,7 @@ func (a *API) handleReauthPassword(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid password"))
 		return
 	}
-	_ = a.Repo.ClearFactorAttempt(r.Context(), failKey)
+	a.completeReauthAttempt(r.Context(), "pw-reauth", p.UserID)
 	a.markReauth(w, r, p, reauthFactorPassword)
 }
 
