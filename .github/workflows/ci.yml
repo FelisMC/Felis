@@ -12,8 +12,9 @@ on:
 permissions:
   contents: read
 
+# A called run takes the caller's workflow name, so it never cancels the standalone run on the same ref.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
