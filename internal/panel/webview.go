@@ -1,6 +1,8 @@
 package panel
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -56,7 +58,17 @@ func guardInAppWebView(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
+// keepFragment carries the fragment, which never reaches the server, into the address shown and the continue link.
+const keepFragment = `var h=location.hash;if(h){document.getElementById("u").textContent+=h;var a=document.getElementById("a");a.setAttribute("href",a.getAttribute("href")+h)}`
+
+var webViewInterstitialCSP = func() string {
+	sum := sha256.Sum256([]byte(keepFragment))
+	return "default-src 'none'; script-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) +
+		"'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+}()
+
 func serveWebViewInterstitial(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Security-Policy", webViewInterstitialCSP)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -137,7 +149,7 @@ var webViewInterstitialTmpl = template.Must(template.New("webview").Parse(`<!DOC
     <h1>请在系统浏览器中打开</h1>
     <p>你正在微信 / QQ 的内置浏览器中打开本页面。<strong>通行密钥（Passkey）在内置浏览器中无法使用</strong>，请改用系统浏览器完成登录。</p>
     <p class="muted">复制下面的网址，粘贴到 Safari / Chrome 等系统浏览器：</p>
-    <span class="url">{{.URL}}</span>
+    <span class="url" id="u">{{.URL}}</span>
     <ol class="muted">
       <li>微信：点右上角「⋯」→「在浏览器打开」</li>
       <li>QQ：点右上角「⋯」→「用浏览器打开」</li>
@@ -145,7 +157,8 @@ var webViewInterstitialTmpl = template.Must(template.New("webview").Parse(`<!DOC
     <hr>
     <h1>Open in your system browser</h1>
     <p>You opened this page inside the WeChat / QQ in-app browser, where <strong>passkeys (WebAuthn) do not work</strong>. Copy the address above into Safari, Chrome, or another system browser to finish signing in.</p>
-    <a class="ack" href="{{.AckURL}}">仍要在此继续 / Continue here anyway</a>
+    <a class="ack" id="a" href="{{.AckURL}}">仍要在此继续 / Continue here anyway</a>
   </div>
+  <script>` + keepFragment + `</script>
 </body>
 </html>`))

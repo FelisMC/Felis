@@ -1,8 +1,11 @@
 package panel
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -67,6 +70,23 @@ func TestGuardServesInterstitialForWeChatNavigation(t *testing.T) {
 	if !strings.Contains(body, "https://example.com/onboarding") && !strings.Contains(body, "example.com/onboarding") {
 		// httptest default host is example.com
 		t.Fatalf("interstitial missing external URL, body: %q", body)
+	}
+}
+
+func TestInterstitialPolicyLetsItsFragmentScriptRun(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/setup", nil)
+	req.Header.Set("Accept", "text/html")
+	req.Header.Set("User-Agent", "MicroMessenger/8.0.30")
+	w := httptest.NewRecorder()
+	newPanelHandler(t).ServeHTTP(w, req)
+
+	m := regexp.MustCompile(`(?s)<script>(.*?)</script>`).FindStringSubmatch(w.Body.String())
+	if m == nil || !strings.Contains(m[1], "location.hash") {
+		t.Fatalf("the interstitial has no script carrying the fragment:\n%s", w.Body.String())
+	}
+	sum := sha256.Sum256([]byte(m[1]))
+	if csp := w.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "'sha256-"+base64.StdEncoding.EncodeToString(sum[:])+"'") {
+		t.Fatalf("Content-Security-Policy %q blocks the interstitial's script", csp)
 	}
 }
 
