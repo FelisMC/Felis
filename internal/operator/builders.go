@@ -2,6 +2,7 @@ package operator
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -182,6 +183,9 @@ func buildStatefulSet(server *v1alpha1.MinecraftServer, replicas int32, felisIma
 	return buildStatefulSetWith(server, replicas, o)
 }
 
+// errNoFelisImage refuses a game pod that would start without its egress gate.
+var errNoFelisImage = errors.New("the operator has no FELIS_IMAGE, so the egress gate cannot be added to the game pod")
+
 type podOptions struct {
 	FelisImage string
 	GateProbe  string
@@ -191,6 +195,9 @@ type podOptions struct {
 
 func buildStatefulSetWith(server *v1alpha1.MinecraftServer, replicas int32, o podOptions) (*appsv1.StatefulSet, error) {
 	felisImage := o.FelisImage
+	if felisImage == "" {
+		return nil, errNoFelisImage
+	}
 	storageSize := server.Spec.Storage.Size
 	if storageSize == "" {
 		storageSize = defaultStorageSize
@@ -233,17 +240,14 @@ func buildStatefulSetWith(server *v1alpha1.MinecraftServer, replicas int32, o po
 	}
 
 	// Prepare volume ownership before forwarding config, then wait for egress policy before executing the server image.
-	var initContainers []corev1.Container
-	if felisImage != "" {
-		initContainers = append(initContainers, prepareDataInitContainer(felisImage))
-		if server.Labels[v1alpha1.LabelSystemRole] != naming.SystemLoginServer {
-			initContainers = append(initContainers, forwardingInitContainer(felisImage, needsForwardingSecret(server)))
-			if server.Labels[v1alpha1.LabelSystemRole] == naming.SystemLobbyServer {
-				container.Env = append(container.Env, corev1.EnvVar{Name: "FELIS_MANAGED_FORWARDING", Value: "true"})
-			}
+	initContainers := []corev1.Container{prepareDataInitContainer(felisImage)}
+	if server.Labels[v1alpha1.LabelSystemRole] != naming.SystemLoginServer {
+		initContainers = append(initContainers, forwardingInitContainer(felisImage, needsForwardingSecret(server)))
+		if server.Labels[v1alpha1.LabelSystemRole] == naming.SystemLobbyServer {
+			container.Env = append(container.Env, corev1.EnvVar{Name: "FELIS_MANAGED_FORWARDING", Value: "true"})
 		}
-		initContainers = append(initContainers, egressGateInitContainer(felisImage, o.GateProbe))
 	}
+	initContainers = append(initContainers, egressGateInitContainer(felisImage, o.GateProbe))
 
 	grace := graceSeconds(server)
 	pvc := corev1.PersistentVolumeClaim{

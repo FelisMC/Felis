@@ -146,7 +146,7 @@ func newReconciler(t *testing.T, prober operator.Prober, objs ...client.Object) 
 		WithObjects(append(baselineNetworkPolicies("minecraft"), objs...)...).
 		WithStatusSubresource(&v1alpha1.MinecraftServer{}, &appsv1.StatefulSet{}).
 		Build()
-	return &operator.Reconciler{Client: c, Scheme: scheme, Prober: prober, Now: fixedNow}, c
+	return &operator.Reconciler{Client: c, Scheme: scheme, Prober: prober, Now: fixedNow, FelisImage: "felis:test"}, c
 }
 
 func reconcile(t *testing.T, r *operator.Reconciler, name string) ctrl.Result {

@@ -150,10 +150,8 @@ func TestBuildStatefulSetForwardingInitContainer(t *testing.T) {
 		t.Errorf("init %s secretKeyRef = %s/%s, want %s/%s", envForwardingSecret, ref.Name, ref.Key, naming.ForwardingSecretName, naming.ForwardingSecretKey)
 	}
 
-	// No felis image name → nothing to run.
-	noImg, _ := buildStatefulSet(user, 1, "")
-	if len(noImg.Spec.Template.Spec.InitContainers) != 0 {
-		t.Error("no felis image must yield no initContainer")
+	if _, err := buildStatefulSet(user, 1, ""); err == nil {
+		t.Error("a game pod without the felis image would start without its egress gate")
 	}
 
 	// The lobby shares the forwarding merge, preserving its custom Paper globals.
@@ -290,7 +288,7 @@ func TestBuildStatefulSetAddsHealthPort(t *testing.T) {
 	s := &v1alpha1.MinecraftServer{}
 	s.Spec.Storage.Size = "1Gi"
 	s.Spec.Startup.HealthHTTPPort = 8080
-	sts, err := buildStatefulSet(s, 1, "")
+	sts, err := buildStatefulSet(s, 1, "felis:demo")
 	if err != nil {
 		t.Fatalf("buildStatefulSet: %v", err)
 	}

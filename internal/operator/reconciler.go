@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -479,7 +480,7 @@ func (r *Reconciler) reconcileRunning(ctx context.Context, server *v1alpha1.Mine
 
 	desired, err := r.desiredStatefulSet(server, passwordStamp)
 	if err != nil {
-		r.markFailed(server, "InvalidSpec", err.Error())
+		r.markFailed(server, statefulSetErrorReason(err), err.Error())
 		return ctrl.Result{}, r.patchStatus(ctx, server)
 	}
 	if err := controllerutil.SetControllerReference(server, desired, r.Scheme); err != nil {
@@ -527,6 +528,13 @@ func resolveExecutionNode(server *v1alpha1.MinecraftServer, pod *corev1.Pod, con
 		return pod.Spec.NodeName
 	}
 	return controllerNode
+}
+
+func statefulSetErrorReason(err error) string {
+	if errors.Is(err, errNoFelisImage) {
+		return "EgressGateUnavailable"
+	}
+	return "InvalidSpec"
 }
 
 func requiredBaselineNetworkPolicies(server *v1alpha1.MinecraftServer) []string {
