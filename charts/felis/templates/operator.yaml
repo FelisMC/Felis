@@ -37,6 +37,8 @@ spec:
           env:
             - name: FELIS_IMAGE
               value: {{ include "felis.image" . | quote }}
+            - name: FELIS_CONTROL_NAMESPACE
+              value: {{ .Release.Namespace | quote }}
             - name: FELIS_API_BASE_URL
               value: {{ printf "http://felis-api-internal.%s.svc.cluster.local:8081" .Release.Namespace | quote }}
             - name: FELIS_EGRESS_PROBE
