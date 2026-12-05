@@ -704,7 +704,22 @@ func resolveResources(memory string, rr *resourceRequest) (string, corev1.Resour
 	return deriveJavaHeap(memLim), corev1.ResourceRequirements{Limits: limits, Requests: requests}, nil
 }
 
+// Upper bounds keep MiB and millicore values inside the int4 accounting columns.
+var (
+	maxMemoryQuantity  = resource.MustParse("4Ti")
+	maxCPUQuantity     = resource.MustParse("4096")
+	maxStorageQuantity = resource.MustParse("1Pi")
+)
+
 func checkResourceBounds(limits, requests corev1.ResourceList) error {
+	for _, list := range []corev1.ResourceList{limits, requests} {
+		if q, ok := list[corev1.ResourceMemory]; ok && q.Cmp(maxMemoryQuantity) > 0 {
+			return newError(http.StatusBadRequest, "bad_request", "memory %s exceeds the maximum %s", q.String(), maxMemoryQuantity.String())
+		}
+		if q, ok := list[corev1.ResourceCPU]; ok && q.Cmp(maxCPUQuantity) > 0 {
+			return newError(http.StatusBadRequest, "bad_request", "cpu %s exceeds the maximum %s", q.String(), maxCPUQuantity.String())
+		}
+	}
 	if memReq, hasReq := requests[corev1.ResourceMemory]; hasReq {
 		if memLim, hasLim := limits[corev1.ResourceMemory]; hasLim && memReq.Cmp(memLim) > 0 {
 			return newError(http.StatusBadRequest, "bad_request",
@@ -832,8 +847,19 @@ func deriveJavaHeap(limit resource.Quantity) string {
 	return fmt.Sprintf("%dM", heapMiB)
 }
 
-func parseStorageSize(s string) (string, error) {
+func parseStorageQuantity(s string) (resource.Quantity, error) {
 	q, err := parsePositiveQuantity(s, "storage")
+	if err != nil {
+		return resource.Quantity{}, err
+	}
+	if q.Cmp(maxStorageQuantity) > 0 {
+		return resource.Quantity{}, newError(http.StatusBadRequest, "bad_request", "storage %s exceeds the maximum %s", q.String(), maxStorageQuantity.String())
+	}
+	return q, nil
+}
+
+func parseStorageSize(s string) (string, error) {
+	q, err := parseStorageQuantity(s)
 	if err != nil {
 		return "", err
 	}
@@ -937,7 +963,7 @@ func isEmptyServerPatch(body patchServerRequest) bool {
 }
 
 func validateStoragePatch(raw string, disk *ServerDiskUsage) (string, error) {
-	q, err := parsePositiveQuantity(raw, "storage")
+	q, err := parseStorageQuantity(raw)
 	if err != nil {
 		return "", err
 	}
@@ -1121,7 +1147,7 @@ func (a *API) applySoftwarePatch(w http.ResponseWriter, r *http.Request, body pa
 
 func applyResourceAndStoragePatch(w http.ResponseWriter, r *http.Request, body patchServerRequest, current func() (*ServerInfo, error), patch *ServerSpecPatch, changed *[]string) (corev1.ResourceRequirements, bool, bool) {
 	if body.Storage != nil {
-		if _, err := parsePositiveQuantity(*body.Storage, "storage"); err != nil {
+		if _, err := parseStorageQuantity(*body.Storage); err != nil {
 			writeError(w, r, err)
 			return corev1.ResourceRequirements{}, false, false
 		}

@@ -255,6 +255,21 @@ func TestPatchServerRejections(t *testing.T) {
 			wantCode: http.StatusBadRequest, wantErr: "bad_request",
 		},
 		{
+			name:     "storage past 2^64 bytes that wraps to 8Gi",
+			body:     `{"storage":"18446744082299486208"}`,
+			wantCode: http.StatusBadRequest, wantErr: "bad_request",
+		},
+		{
+			name:     "memory past 2^64 bytes that wraps negative",
+			body:     `{"memory":"18446743936270598144"}`,
+			wantCode: http.StatusBadRequest, wantErr: "bad_request",
+		},
+		{
+			name:     "cpu whose millicores overflow",
+			body:     `{"memory":"2Gi","resources":{"cpu":"9223372036854775808"}}`,
+			wantCode: http.StatusBadRequest, wantErr: "bad_request",
+		},
+		{
 			// The seeded server has no pod block, so there is no ceiling to keep.
 			name:     "resources on a server with no memory ceiling",
 			body:     `{"resources":{"cpu":"2"}}`,
