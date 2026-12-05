@@ -192,5 +192,6 @@
   "feature_disabled": "当前平台运行模式或可选组件未开启此功能。",
   "team_mode_staff_only": "当前平台处于团队运维模式，仅管理员与已授权服务器协作者可访问面板。",
   "lobby_disabled": "正式大厅服务器已在平台设置中停用。如需启用，请先在平台设置中开启独立大厅服务器。",
-  "cpu_limit_required": "当前已启用 CPU 配额，必须设置正数的 CPU 上限。"
+  "cpu_limit_required": "当前已启用 CPU 配额，必须设置正数的 CPU 上限。",
+  "permission_command_needs_manager": "op、deop 与 LuckPerms 权限命令需要此服务器的管理组权限。"
 }

@@ -3,6 +3,8 @@ package api
 import (
 	"errors"
 	"net/http"
+	"slices"
+	"strings"
 )
 
 // maxConsoleCommandLen stays below the RCON packet limit including framing.
@@ -12,6 +14,30 @@ type commandRequest struct {
 	Command string `json:"command"`
 	// Console types the line into the server console so its output lands in the log; RCON is only the fallback.
 	Console bool `json:"console,omitempty"`
+}
+
+var permissionCommands = map[string]bool{
+	"op": true, "deop": true,
+	"lp": true, "lpb": true, "lpv": true, "luckperms": true, "luckpermsbungee": true, "luckpermsvelocity": true,
+	"perm": true, "perms": true, "permission": true, "permissions": true,
+}
+
+// grantsPermissions matches a permission command typed directly, namespaced, or anywhere inside execute.
+func grantsPermissions(command string) bool {
+	fields := strings.Fields(strings.ToLower(command))
+	if len(fields) == 0 {
+		return false
+	}
+	scan := fields[:1]
+	if bareCommand(fields[0]) == "execute" {
+		scan = fields
+	}
+	return slices.ContainsFunc(scan, func(f string) bool { return permissionCommands[bareCommand(f)] })
+}
+
+func bareCommand(token string) string {
+	token = strings.TrimPrefix(token, "/")
+	return token[strings.LastIndexByte(token, ':')+1:]
 }
 
 func (a *API) handleCommand(w http.ResponseWriter, r *http.Request) {
@@ -33,8 +59,21 @@ func (a *API) handleCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, _, ok := a.authorizeServerName(w, r, name, ActionOperate); !ok {
+	rec, _, ok := a.authorizeServerName(w, r, name, ActionOperate)
+	if !ok {
 		return
+	}
+	if grantsPermissions(command) {
+		allowed, _, err := a.checkServerAccess(r.Context(), principalFromContext(r.Context()), name, rec, ActionManage)
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		if !allowed {
+			writeError(w, r, newError(http.StatusForbidden, "permission_command_needs_manager",
+				"op, deop and LuckPerms commands need manage access to this server"))
+			return
+		}
 	}
 
 	// The transport repeats this check under its per-server lock.

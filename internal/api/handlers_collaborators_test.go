@@ -381,3 +381,37 @@ func TestStreamRevokedWhenProtectedOrCollaboratorRemoved(t *testing.T) {
 		})
 	}
 }
+
+func TestOperatorConsoleCannotGrantPermissions(t *testing.T) {
+	a, repo, _, ext := seedCollaboratorFixture(t, "Running", false)
+	_, _ = repo.UpsertServerCollaborator(context.Background(), "survival", "u-op", CollabRoleOperator, "u-srv-owner")
+	_, _ = repo.UpsertServerCollaborator(context.Background(), "survival", "u-mgr", CollabRoleManager, "u-srv-owner")
+	console := a.Console.(*fakeConsole)
+	h := a.ExternalHandler()
+	send := func(user, command string) *httptest.ResponseRecorder {
+		ext.set(&Principal{UserID: user, Role: "user"}, nil)
+		body, _ := json.Marshal(commandRequest{Command: command})
+		return do(h, "POST", "/api/v1/servers/survival/command", string(body), jsonHeader)
+	}
+
+	if w := send("u-op", "say hi"); w.Code != http.StatusOK {
+		t.Fatalf("operator say = %d %s", w.Code, w.Body.String())
+	}
+	for _, command := range []string{
+		"op opuser",
+		"/minecraft:deop srvowner",
+		"LP user opuser permission set *",
+		"execute as @a run luckperms:luckperms user opuser parent set admin",
+	} {
+		before := console.calls
+		if w := send("u-op", command); w.Code != http.StatusForbidden || decodeErr(t, w) != "permission_command_needs_manager" {
+			t.Fatalf("operator %q = %d %s, want 403 permission_command_needs_manager", command, w.Code, w.Body.String())
+		}
+		if console.calls != before {
+			t.Fatalf("operator %q reached the console", command)
+		}
+	}
+	if w := send("u-mgr", "op opuser"); w.Code != http.StatusOK || console.gotCommand != "op opuser" {
+		t.Fatalf("manager op = %d %s (sent %q)", w.Code, w.Body.String(), console.gotCommand)
+	}
+}

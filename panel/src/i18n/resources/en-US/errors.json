@@ -192,5 +192,6 @@
   "feature_disabled": "This feature is unavailable in the current platform mode or component configuration.",
   "team_mode_staff_only": "The platform is running in team operations mode. Only administrators and assigned server collaborators may access the panel.",
   "lobby_disabled": "The formal lobby server is disabled in platform settings. Enable the dedicated lobby server in Platform settings before starting it.",
-  "cpu_limit_required": "A positive CPU limit is required while a CPU quota is in effect."
+  "cpu_limit_required": "A positive CPU limit is required while a CPU quota is in effect.",
+  "permission_command_needs_manager": "The op, deop and LuckPerms permission commands require manager access to this server."
 }

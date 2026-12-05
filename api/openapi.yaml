@@ -4329,7 +4329,9 @@ paths:
         command_outcome_unknown and never automatically sends a second command.
         A stdin success confirms submission, not completion; check the console
         log for results. An older Pod without stdin needs a normal restart.
-        RCON passwords are never accepted or returned.
+        RCON passwords are never accepted or returned. op, deop and LuckPerms
+        commands, typed directly or inside execute, need manage access; an
+        operator collaborator gets 403 permission_command_needs_manager.
       x-felis-face: [external]
       x-felis-tier: app
       security: [{ sessionCookie: [] }]
