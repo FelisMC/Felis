@@ -9,9 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/netip"
 	"os"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -35,6 +35,10 @@ import (
 const (
 	unapprovedNodeTaintKey    = "felis.lolicon.best/unapproved"
 	maxRetainedInClusterTasks = 100
+
+	helmManagedByLabel             = "app.kubernetes.io/managed-by"
+	helmReleaseNameAnnotation      = "meta.helm.sh/release-name"
+	helmReleaseNamespaceAnnotation = "meta.helm.sh/release-namespace"
 )
 
 // inClusterNodeControl implements api.NodeControl directly against the Kubernetes API
@@ -280,13 +284,43 @@ func (c *inClusterNodeControl) upsertObject(ctx context.Context, obj client.Obje
 	existing := obj.DeepCopyObject().(client.Object)
 	err := c.cl.Get(ctx, client.ObjectKeyFromObject(obj), existing)
 	if apierrors.IsNotFound(err) {
+		c.markHelmOwned(ctx, obj)
 		return c.cl.Create(ctx, obj)
 	}
 	if err != nil {
 		return err
 	}
+	obj.SetLabels(mergedStrings(existing.GetLabels(), obj.GetLabels()))
+	obj.SetAnnotations(mergedStrings(existing.GetAnnotations(), obj.GetAnnotations()))
 	obj.SetResourceVersion(existing.GetResourceVersion())
 	return c.cl.Update(ctx, obj)
+}
+
+// markHelmOwned stamps the felis-api Service's Helm release on an object the panel recreates, so a later upgrade adopts it.
+func (c *inClusterNodeControl) markHelmOwned(ctx context.Context, obj client.Object) {
+	if obj.GetNamespace() != c.controlNS {
+		return
+	}
+	var svc corev1.Service
+	if err := c.cl.Get(ctx, client.ObjectKey{Namespace: c.controlNS, Name: platform.SAAPI}, &svc); err != nil {
+		return
+	}
+	release := svc.Annotations[helmReleaseNameAnnotation]
+	if release == "" {
+		return
+	}
+	obj.SetLabels(mergedStrings(obj.GetLabels(), map[string]string{helmManagedByLabel: "Helm"}))
+	obj.SetAnnotations(mergedStrings(obj.GetAnnotations(), map[string]string{
+		helmReleaseNameAnnotation:      release,
+		helmReleaseNamespaceAnnotation: svc.Annotations[helmReleaseNamespaceAnnotation],
+	}))
+}
+
+func mergedStrings(base, over map[string]string) map[string]string {
+	out := make(map[string]string, len(base)+len(over))
+	maps.Copy(out, base)
+	maps.Copy(out, over)
+	return out
 }
 
 func (c *inClusterNodeControl) configureConnection(ctx context.Context, req nodecontrol.Request, stage func(string), out io.Writer) error {
@@ -346,9 +380,8 @@ func (c *inClusterNodeControl) configureConnection(ctx context.Context, req node
 			cfg.Auth.AccessJWTAud = "cloudflare-tunnel"
 		}
 		cfg.Auth.ClientIPHeader = "CF-Connecting-IP"
-		if len(cfg.Auth.TrustedProxies) == 0 || slices.Contains(cfg.Auth.TrustedProxies, "10.42.0.0/16") {
-			cfg.Auth.TrustedProxies = []string{"127.0.0.1/32", "::1/128"}
-		}
+		// The tunnel is the only way in, and its pods are trusted by IP, so no proxy list carries over.
+		cfg.Auth.TrustedProxies = []string{"127.0.0.1/32", "::1/128"}
 		if err := c.setAPIServiceType(ctx, corev1.ServiceTypeClusterIP); err != nil {
 			return err
 		}

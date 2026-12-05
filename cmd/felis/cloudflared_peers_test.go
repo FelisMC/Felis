@@ -101,6 +101,19 @@ func TestCloudflaredPeerCache(t *testing.T) {
 	}
 }
 
+func TestTunnelModeDropsLegacyPodNetworkTrust(t *testing.T) {
+	legacy := config.AuthConfig{AccessJWTAud: "cloudflare-tunnel", ClientIPHeader: "CF-Connecting-IP", TrustedProxies: []string{"10.42.0.0/16", "127.0.0.1/32"}}
+	dropManagedProxyTrustInTunnelMode(&legacy, true)
+	if legacy.HasNonLoopbackTrustedProxy() {
+		t.Fatalf("legacy cloudflare trust %v survived; any pod could set CF-Connecting-IP", legacy.TrustedProxies)
+	}
+	custom := config.AuthConfig{AccessJWTAud: "cloudflare-tunnel", TrustedProxies: []string{"203.0.113.0/24"}}
+	dropManagedProxyTrustInTunnelMode(&custom, true)
+	if len(custom.TrustedProxies) != 1 || custom.TrustedProxies[0] != "203.0.113.0/24" {
+		t.Fatalf("operator-chosen trust = %v, want it kept", custom.TrustedProxies)
+	}
+}
+
 func TestCheckTrustedProxyConfig(t *testing.T) {
 	var buf bytes.Buffer
 	if err := checkTrustedProxyConfig(config.AuthConfig{ClientIPHeader: "X-Forwarded-For"}, false, true, &buf, "felis api"); err == nil {

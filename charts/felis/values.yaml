@@ -16,6 +16,7 @@ namespaces:
   minecraft: minecraft
   build: felis-build
 
+# domain and access seed the first install only; the panel owns felis.toml and the access mode afterwards, and upgrades keep them.
 access:
   # local | reverse-proxy | cloudflare
   mode: local

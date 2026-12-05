@@ -53,6 +53,24 @@ X-Forwarded-For
 {{- end -}}
 {{- end -}}
 
+{{/* The panel owns felis.toml after the first install, so upgrades keep the live copy. */}}
+{{- define "felis.liveConfigToml" -}}
+{{- $live := lookup "v1" "Secret" .Release.Namespace "felis-config" -}}
+{{- if and $live $live.data (hasKey $live.data "felis.toml") -}}
+{{- index $live.data "felis.toml" | b64dec -}}
+{{- end -}}
+{{- end -}}
+
+{{/* "true" when the API is reached only through the tunnel; the live Service type records a mode chosen in the panel. */}}
+{{- define "felis.tunnelMode" -}}
+{{- $svc := lookup "v1" "Service" .Release.Namespace "felis-api" -}}
+{{- if and $svc $svc.spec -}}
+{{- if eq $svc.spec.type "ClusterIP" }}true{{ end -}}
+{{- else if eq .Values.access.mode "cloudflare" -}}
+true
+{{- end -}}
+{{- end -}}
+
 {{- define "felis.controlPlanePlacement" -}}
 {{- $parts := list -}}
 {{- with .Values.controlPlane.nodeSelector -}}

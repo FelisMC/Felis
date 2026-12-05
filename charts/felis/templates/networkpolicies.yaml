@@ -256,7 +256,7 @@ spec:
       ports:
         - protocol: TCP
           port: 5000
-{{- if ne .Values.access.mode "cloudflare" }}
+{{- if not (include "felis.tunnelMode" .) }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

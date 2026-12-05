@@ -428,6 +428,7 @@ type apiBuildDeps struct {
 
 func buildAPIHandler(d apiBuildDeps, stderr io.Writer) (*api.API, error) {
 	cfg := d.cfg
+	dropManagedProxyTrustInTunnelMode(&cfg.Auth, d.cl != nil)
 	a := &api.API{
 		NoLobby:                 cfg.Velocity.LobbyImage == "",
 		LobbyImage:              cfg.Velocity.LobbyImage,

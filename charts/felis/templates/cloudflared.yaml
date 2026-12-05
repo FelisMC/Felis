@@ -1,4 +1,4 @@
-{{- if eq .Values.access.mode "cloudflare" }}
+{{- if and (eq .Values.access.mode "cloudflare") (include "felis.tunnelMode" .) }}
 {{- if .Values.access.cloudflareTunnelToken }}
 apiVersion: v1
 kind: Secret

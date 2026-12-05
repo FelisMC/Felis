@@ -6,7 +6,7 @@ Felis control plane has been deployed in namespace {{ .Release.Namespace }}.
 
 2. Check rollout status:
    felis status
-{{- if eq .Values.access.mode "cloudflare" }}
+{{- if include "felis.tunnelMode" . }}
 
 3. Cloudflare Tunnel mode is active (origin NodePort is closed).
    Recommended: add a Cloudflare Zero Trust Access policy in front of your admin hostname.

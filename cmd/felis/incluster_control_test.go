@@ -39,8 +39,12 @@ func newInClusterTestRig(t *testing.T) (*inClusterNodeControl, client.Client) {
 		Data:       map[string][]byte{"felis.toml": []byte("[server]\nroot_domain = \"example.com\"\n")},
 	}
 	apiSvc := &corev1.Service{
-		ObjectMeta: metav1.ObjectMeta{Name: platform.SAAPI, Namespace: platform.DefaultControlNamespace},
-		Spec:       corev1.ServiceSpec{Type: corev1.ServiceTypeNodePort},
+		ObjectMeta: metav1.ObjectMeta{
+			Name: platform.SAAPI, Namespace: platform.DefaultControlNamespace,
+			Labels:      map[string]string{"app.kubernetes.io/managed-by": "Helm"},
+			Annotations: map[string]string{"meta.helm.sh/release-name": "felis", "meta.helm.sh/release-namespace": platform.DefaultControlNamespace},
+		},
+		Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeNodePort},
 	}
 	apiDep := &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: platform.SAAPI, Namespace: platform.DefaultControlNamespace},
@@ -259,9 +263,28 @@ func TestInClusterConnectionModeProxyTrustAndPolicies(t *testing.T) {
 	if err := cl.Get(ctx, client.ObjectKey{Namespace: platform.DefaultControlNamespace, Name: platform.APIInternalIngressPolicyName}, &apiNP); err != nil {
 		t.Fatalf("expected internal API ingress policy restored on reverse-proxy switch: %v", err)
 	}
+	if apiNP.Labels["app.kubernetes.io/managed-by"] != "Helm" || apiNP.Annotations["meta.helm.sh/release-name"] != "felis" ||
+		apiNP.Annotations["meta.helm.sh/release-namespace"] != platform.DefaultControlNamespace {
+		t.Fatalf("restored policy metadata = %v %v; helm upgrade cannot adopt it", apiNP.Labels, apiNP.Annotations)
+	}
 	rpCfg := readCfg()
 	if !rpCfg.Auth.HasNonLoopbackTrustedProxy() || !slices.Contains(rpCfg.Auth.TrustedProxies, "10.42.0.1/32") || !slices.Contains(rpCfg.Auth.TrustedProxies, "192.168.10.5/32") {
 		t.Fatalf("reverse-proxy trusted_proxies = %v, want CNI gateway and node IP", rpCfg.Auth.TrustedProxies)
+	}
+
+	task, err = nc.Start(ctx, nodecontrol.Request{
+		Action:  "connection-configure",
+		Params:  map[string]string{"mode": "cloudflare"},
+		Secrets: map[string]string{"tunnelToken": tok},
+	}, "u-owner")
+	if err != nil {
+		t.Fatalf("Start cloudflare after reverse-proxy: %v", err)
+	}
+	if done := waitTaskDone(t, nc, task.ID); done.State != "succeeded" {
+		t.Fatalf("cloudflare after reverse-proxy failed: %s", done.Error)
+	}
+	if back := readCfg(); back.Auth.HasNonLoopbackTrustedProxy() {
+		t.Fatalf("cloudflare after reverse-proxy kept proxy trust %v; the cloudflared peer check needs loopback only", back.Auth.TrustedProxies)
 	}
 
 	// Switch to local mode clears ClientIPHeader and preserves internal API ingress policy.

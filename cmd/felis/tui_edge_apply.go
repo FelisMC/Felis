@@ -299,10 +299,8 @@ func updateAuthConfig(path, panelHost, adminHost, aud, clientIPHeader string) er
 	}
 	cfg.Auth.ClientIPHeader = clientIPHeader
 	switch {
-	case aud == "cloudflare-tunnel":
-		if len(cfg.Auth.TrustedProxies) == 0 || isManagedDefaultTrustedProxies(cfg.Auth.TrustedProxies) {
-			cfg.Auth.TrustedProxies = []string{"127.0.0.1/32", "::1/128"}
-		}
+	case clientIPHeader == "CF-Connecting-IP":
+		cfg.Auth.TrustedProxies = []string{"127.0.0.1/32", "::1/128"}
 	case aud != "" || clientIPHeader != "":
 		if len(cfg.Auth.TrustedProxies) == 0 || isManagedDefaultTrustedProxies(cfg.Auth.TrustedProxies) {
 			cfg.Auth.TrustedProxies = defaultReverseProxyCIDRs(nil, os.Getenv("FELIS_HOST_IP"))

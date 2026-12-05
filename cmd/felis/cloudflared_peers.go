@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/platform"
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -103,6 +104,13 @@ func (c *cloudflaredPeerCache) Contains(addr netip.Addr) bool {
 	ttlValid = c.peers != nil && !c.fetchedAt.IsZero() && now.Sub(c.fetchedAt) < cloudflaredPeerCacheTTL
 	_, hit = c.peers[target]
 	return ttlValid && hit
+}
+
+// dropManagedProxyTrustInTunnelMode clears pod-network defaults that older releases kept in Cloudflare mode, so the cloudflared peer check applies.
+func dropManagedProxyTrustInTunnelMode(auth *config.AuthConfig, inCluster bool) {
+	if auth.AccessJWTAud != "" && inCluster && isManagedDefaultTrustedProxies(auth.TrustedProxies) {
+		auth.TrustedProxies = []string{"127.0.0.1/32", "::1/128"}
+	}
 }
 
 func extractRunningCloudflaredIPs(pods []corev1.Pod) map[netip.Addr]struct{} {

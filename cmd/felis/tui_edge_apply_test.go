@@ -228,6 +228,17 @@ func TestUpdateAuthConfigModes(t *testing.T) {
 		t.Fatalf("reverse-proxy mode trusted_proxies = %v, want CNI gateway", cfg.Auth.TrustedProxies)
 	}
 
+	if err := updateAuthConfig(path, "console.example.com", "op.console.example.com", "access-aud-123", "CF-Connecting-IP"); err != nil {
+		t.Fatalf("cloudflare mode with an Access audience: %v", err)
+	}
+	if cfg = load(); cfg.Auth.HasNonLoopbackTrustedProxy() {
+		t.Fatalf("cloudflare after reverse-proxy kept proxy trust %v", cfg.Auth.TrustedProxies)
+	}
+
+	if err := updateAuthConfig(path, "console.example.com", "op.console.example.com", "", "X-Forwarded-For"); err != nil {
+		t.Fatalf("reverse-proxy mode again: %v", err)
+	}
+
 	if err := updateAuthConfig(path, "console.example.com", "op.console.example.com", "", ""); err != nil {
 		t.Fatalf("local mode: %v", err)
 	}

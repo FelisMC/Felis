@@ -193,7 +193,8 @@ metadata:
     {{- include "felis.labels" . | nindent 4 }}
     app.kubernetes.io/component: api
 spec:
-  {{- if eq .Values.access.mode "cloudflare" }}
+  {{- $tunnel := include "felis.tunnelMode" . }}
+  {{- if $tunnel }}
   type: ClusterIP
   {{- else }}
   type: NodePort
@@ -206,7 +207,7 @@ spec:
     - name: https
       port: 443
       targetPort: https
-      {{- if ne .Values.access.mode "cloudflare" }}
+      {{- if not $tunnel }}
       nodePort: {{ .Values.access.panelNodePort }}
       {{- end }}
 ---
