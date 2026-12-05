@@ -21,7 +21,7 @@ type Stage struct {
 	Dir string
 	// MinFree defaults to DefaultStageMinFree and bounds usage on the shared uploads filesystem.
 	MinFree float64
-	// MaxSessionBytes, MaxUserBytes and MaxUnknownLengthBytes default to Default* constants when non-positive.
+	// Non-positive MaxSessionBytes and MaxUserBytes allow half the staging volume, at least MinStageBytes; MaxUnknownLengthBytes defaults to DefaultMaxUnknownLengthBytes.
 	MaxSessionBytes       int64
 	MaxUserBytes          int64
 	MaxUnknownLengthBytes int64
@@ -37,12 +37,12 @@ type Stage struct {
 const (
 	// DefaultStageMinFree must match submit.DefaultUploadsMinFree because both share the uploads volume.
 	DefaultStageMinFree          = 0.10
-	DefaultMaxSessionBytes       = int64(2 << 30)
-	DefaultMaxUserBytes          = int64(2 << 30)
+	MinStageBytes                = int64(2 << 30)
 	DefaultMaxUnknownLengthBytes = int64(512 << 20)
 )
 
 type stagedFile struct {
+	user      string
 	path      string
 	tokenHash [sha256.Size]byte
 	size      int64
@@ -72,6 +72,11 @@ func positiveLimit(v, fallback int64) int64 {
 		return v
 	}
 	return fallback
+}
+
+func (s *Stage) limits(total uint64) (maxSession, maxUser int64) {
+	half := max(MinStageBytes, int64(min(total/2, math.MaxInt64)))
+	return positiveLimit(s.MaxSessionBytes, half), positiveLimit(s.MaxUserBytes, half)
 }
 
 func stageDiskBudget(avail, total uint64, minFree float64, reserved int64) (rem int64, floor uint64, pct float64) {
@@ -137,7 +142,7 @@ func (s *Stage) Sweep() error {
 }
 
 // Put requires exact size and SHA-256, reads to EOF, and returns a cleanup callback; mismatches stage nothing.
-func (s *Stage) Put(body io.Reader, size int64, want []byte) (Staged, func(), error) {
+func (s *Stage) Put(user string, body io.Reader, size int64, want []byte) (Staged, func(), error) {
 	if size < 0 || size == math.MaxInt64 {
 		return Staged{}, nil, fmt.Errorf("fileedit: an upload of %d bytes", size)
 	}
@@ -147,20 +152,24 @@ func (s *Stage) Put(body io.Reader, size int64, want []byte) (Staged, func(), er
 	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
 		return Staged{}, nil, fmt.Errorf("fileedit: create the upload stage: %w", err)
 	}
-	if err := s.reserve(size); err != nil {
+	hold, err := randomHex(16)
+	if err != nil {
+		return Staged{}, nil, fmt.Errorf("fileedit: generate an upload id: %w", err)
+	}
+	if err := s.reserve(hold, user, size); err != nil {
 		return Staged{}, nil, err
 	}
 	st, path, _, err := stageToFile(s.Dir, body, size, size, ErrStageFull, want)
-	s.unreserve(size)
+	s.mu.Lock()
+	s.reserved -= size
+	delete(s.items, hold)
+	if err == nil {
+		s.items[st.ID] = &stagedFile{user: user, path: path, tokenHash: sha256.Sum256([]byte(st.Token)), size: st.Size}
+	}
+	s.mu.Unlock()
 	if err != nil {
 		return Staged{}, nil, err
 	}
-	s.mu.Lock()
-	if s.items == nil {
-		s.items = map[string]*stagedFile{}
-	}
-	s.items[st.ID] = &stagedFile{path: path, tokenHash: sha256.Sum256([]byte(st.Token)), size: st.Size}
-	s.mu.Unlock()
 	return st, func() {
 		s.mu.Lock()
 		delete(s.items, st.ID)
@@ -174,10 +183,6 @@ func (s *Stage) Receive(user, server, path string, body io.Reader, size int64) (
 	if size < -1 || size == math.MaxInt64 {
 		return Staged{}, nil, fmt.Errorf("fileedit: an upload of %d bytes", size)
 	}
-	maxSession := positiveLimit(s.MaxSessionBytes, DefaultMaxSessionBytes)
-	if size >= 0 && size > maxSession {
-		return Staged{}, nil, fmt.Errorf("%w: %d bytes exceeds the %d-byte limit", ErrUploadTooLarge, size, maxSession)
-	}
 	id, err := randomHex(16)
 	if err != nil {
 		return Staged{}, nil, fmt.Errorf("fileedit: generate an upload id: %w", err)
@@ -188,6 +193,9 @@ func (s *Stage) Receive(user, server, path string, body io.Reader, size int64) (
 	avail, total, err := statfs(s.Dir)
 	if err != nil {
 		return Staged{}, nil, fmt.Errorf("fileedit: measure the upload stage: %w", err)
+	}
+	if maxSession, _ := s.limits(total); size > maxSession {
+		return Staged{}, nil, fmt.Errorf("%w: %d bytes exceeds the %d-byte limit", ErrUploadTooLarge, size, maxSession)
 	}
 	budget, exceedErr, stale, created, err := s.reserveReceive(id, user, server, path, size, avail, total)
 	removeFiles(stale)
@@ -211,14 +219,14 @@ func (s *Stage) Receive(user, server, path string, body io.Reader, size int64) (
 	}
 	st.ID = id
 	s.sessions[id] = &session{
-		user: user, server: server, path: path, file: file, size: st.Size, received: st.Size,
+		user: user, server: server, path: path, file: file, size: st.Size, received: st.Size, oneShot: true,
 		armed: true, tokenHash: sha256.Sum256([]byte(st.Token)), h: h, created: created, touched: s.now(),
 	}
 	return st, func() { _ = s.Drop(user, server, id) }, nil
 }
 
 func (s *Stage) reserveReceive(id, user, server, path string, size int64, avail, total uint64) (budget int64, exceedErr error, stale []string, created time.Time, err error) {
-	maxUser := positiveLimit(s.MaxUserBytes, DefaultMaxUserBytes)
+	_, maxUser := s.limits(total)
 	maxUnknown := positiveLimit(s.MaxUnknownLengthBytes, DefaultMaxUnknownLengthBytes)
 	created = s.now()
 
@@ -345,26 +353,28 @@ func randomHex(n int) (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-// reserve includes in-flight uploads not yet visible in statfs so concurrent uploads cannot overcommit disk space.
-func (s *Stage) reserve(size int64) error {
+// reserve holds disk and the account's staging budget under hold until Put files the upload, so concurrent uploads cannot overcommit either.
+func (s *Stage) reserve(hold, user string, size int64) error {
 	avail, total, err := statfs(s.Dir)
 	if err != nil {
 		return fmt.Errorf("fileedit: measure the upload stage: %w", err)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	_, maxUser := s.limits(total)
+	if _, used := s.userUsageLocked(user); size > maxUser-used {
+		return fmt.Errorf("%w: %d of %d bytes already staged", ErrUserStageQuota, used, maxUser)
+	}
 	diskRem, _, pct := stageDiskBudget(avail, total, s.MinFree, s.reserved)
 	if size > diskRem {
 		return stageDiskFullErr(avail, total, s.reserved, size, pct)
 	}
 	s.reserved += size
+	if s.items == nil {
+		s.items = map[string]*stagedFile{}
+	}
+	s.items[hold] = &stagedFile{user: user, size: size, used: true}
 	return nil
-}
-
-func (s *Stage) unreserve(size int64) {
-	s.mu.Lock()
-	s.reserved -= size
-	s.mu.Unlock()
 }
 
 // Open atomically spends the staged upload or sealed-session token; all mismatches return ErrNotStaged.

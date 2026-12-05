@@ -56,6 +56,8 @@ type session struct {
 	parts              []Part
 	busy               bool
 	created, touched   time.Time
+	// oneShot marks a server-side fetch that no client can commit again.
+	oneShot bool
 
 	// armed is cleared by Open; tokenHash remains so Landed can authenticate completion.
 	armed     bool
@@ -77,17 +79,23 @@ func sessionExpired(ss *session, now time.Time) bool {
 		return true
 	}
 	idle := SessionIdle
-	if ss.received == 0 && ss.size > 0 {
+	if ss.oneShot || (ss.received == 0 && ss.size > 0) {
 		idle = SessionEmptyIdle
 	}
 	return now.Sub(ss.touched) > idle
 }
 
+// userUsageLocked counts the account's sessions and the bytes they and its single-request uploads hold.
 func (s *Stage) userUsageLocked(user string) (count int, bytes int64) {
 	for _, ss := range s.sessions {
 		if ss.user == user {
 			count++
 			bytes += ss.size
+		}
+	}
+	for _, it := range s.items {
+		if it.user == user {
+			bytes += it.size
 		}
 	}
 	return count, bytes
@@ -105,7 +113,7 @@ func (s *Stage) expireLocked(now time.Time) []string {
 }
 
 func (s *Stage) reserveBegin(id, user, server, path string, size int64, avail, total uint64) ([]string, error) {
-	maxUser := positiveLimit(s.MaxUserBytes, DefaultMaxUserBytes)
+	_, maxUser := s.limits(total)
 	now := s.now()
 
 	s.mu.Lock()
@@ -142,10 +150,6 @@ func (s *Stage) Begin(user, server, path string, size int64) (Session, error) {
 	if size < 0 {
 		return Session{}, fmt.Errorf("fileedit: an upload of %d bytes", size)
 	}
-	maxSession := positiveLimit(s.MaxSessionBytes, DefaultMaxSessionBytes)
-	if size > maxSession {
-		return Session{}, fmt.Errorf("%w: %d bytes exceeds the %d-byte limit", ErrUploadTooLarge, size, maxSession)
-	}
 	id, err := randomHex(16)
 	if err != nil {
 		return Session{}, fmt.Errorf("fileedit: generate an upload id: %w", err)
@@ -156,6 +160,9 @@ func (s *Stage) Begin(user, server, path string, size int64) (Session, error) {
 	avail, total, err := statfs(s.Dir)
 	if err != nil {
 		return Session{}, fmt.Errorf("fileedit: measure the upload stage: %w", err)
+	}
+	if maxSession, _ := s.limits(total); size > maxSession {
+		return Session{}, fmt.Errorf("%w: %d bytes exceeds the %d-byte limit", ErrUploadTooLarge, size, maxSession)
 	}
 	stale, err := s.reserveBegin(id, user, server, path, size, avail, total)
 	removeFiles(stale)
@@ -262,10 +269,10 @@ func (s *Stage) Append(user, server, id string, offset int64, body io.Reader, n 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ss.busy = false
-	ss.touched = s.now()
 	if err != nil {
 		return ss.view(id), err
 	}
+	ss.touched = s.now()
 	ss.received += n
 	s.reserved -= n
 	ss.parts = append(ss.parts, Part{Size: n, SHA256: hex.EncodeToString(want)})

@@ -54,7 +54,7 @@ var hexToken = regexp.MustCompile(`^[0-9a-f]{64}$`)
 func TestStageOpensOnce(t *testing.T) {
 	s := roomyStage(t)
 	const body = "PK\x03\x04 staged"
-	st, release, err := s.Put(strings.NewReader(body), int64(len(body)), sumOf(body))
+	st, release, err := s.Put("u", strings.NewReader(body), int64(len(body)), sumOf(body))
 	if err != nil {
 		t.Fatalf("Put: %v", err)
 	}
@@ -62,7 +62,7 @@ func TestStageOpensOnce(t *testing.T) {
 		st.Size != int64(len(body)) || st.SHA256 != digest([]byte(body)) {
 		t.Fatalf("staged = %+v", st)
 	}
-	other, releaseOther, err := s.Put(strings.NewReader(body), int64(len(body)), sumOf(body))
+	other, releaseOther, err := s.Put("u", strings.NewReader(body), int64(len(body)), sumOf(body))
 	if err != nil {
 		t.Fatalf("Put: %v", err)
 	}
@@ -109,7 +109,7 @@ func TestStageOpensOnce(t *testing.T) {
 
 func TestStageIsPrivate(t *testing.T) {
 	s := roomyStage(t)
-	_, release, err := s.Put(strings.NewReader("x"), 1, sumOf("x"))
+	_, release, err := s.Put("u", strings.NewReader("x"), 1, sumOf("x"))
 	if err != nil {
 		t.Fatalf("Put: %v", err)
 	}
@@ -143,7 +143,7 @@ func (e *eofReader) Read(p []byte) (int, error) {
 func TestStagePutReadsToTheEnd(t *testing.T) {
 	s := roomyStage(t)
 	body := &eofReader{r: strings.NewReader("abc")}
-	_, release, err := s.Put(body, 3, sumOf("abc"))
+	_, release, err := s.Put("u", body, 3, sumOf("abc"))
 	if err != nil {
 		t.Fatalf("Put: %v", err)
 	}
@@ -157,14 +157,14 @@ func TestStageChecksTheDigest(t *testing.T) {
 	stubStatfs(t, 1000, 1200) // floor 600 at MinFree 0.5: room for 400
 	s := &Stage{Dir: t.TempDir(), MinFree: 0.5}
 	body := strings.Repeat("x", 400)
-	_, _, err := s.Put(strings.NewReader(body), 400, sumOf(strings.Repeat("y", 400)))
+	_, _, err := s.Put("u", strings.NewReader(body), 400, sumOf(strings.Repeat("y", 400)))
 	if !errors.Is(err, ErrDigestMismatch) {
 		t.Fatalf("a wrong digest: err = %v, want ErrDigestMismatch", err)
 	}
 	if names := stagedNames(t, s); len(names) != 0 {
 		t.Fatalf("left behind: %v", names)
 	}
-	st, release, err := s.Put(strings.NewReader(body), 400, sumOf(body))
+	st, release, err := s.Put("u", strings.NewReader(body), 400, sumOf(body))
 	if err != nil {
 		t.Fatalf("the same bytes with their digest, in the room the refused ones held: %v", err)
 	}
@@ -175,7 +175,7 @@ func TestStageChecksTheDigest(t *testing.T) {
 
 	for name, want := range map[string][]byte{"none": nil, "too short": sumOf("x")[:31]} {
 		unread := &eofReader{r: strings.NewReader("abc")}
-		if _, _, err := roomyStage(t).Put(unread, 3, want); !errors.Is(err, ErrNoDigest) || unread.read {
+		if _, _, err := roomyStage(t).Put("u", unread, 3, want); !errors.Is(err, ErrNoDigest) || unread.read {
 			t.Errorf("%s: err = %v, body read = %v; want ErrNoDigest before any read", name, err, unread.read)
 		}
 	}
@@ -195,7 +195,7 @@ func TestStageRefusesABodyOfTheWrongLength(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := roomyStage(t)
-			_, release, err := s.Put(tc.body, tc.size, sumOf(""))
+			_, release, err := s.Put("u", tc.body, tc.size, sumOf(""))
 			if err == nil {
 				release()
 				t.Fatal("Put accepted it")
@@ -208,14 +208,14 @@ func TestStageRefusesABodyOfTheWrongLength(t *testing.T) {
 			}
 		})
 	}
-	if _, _, err := roomyStage(t).Put(strings.NewReader(""), -1, sumOf("")); err == nil {
+	if _, _, err := roomyStage(t).Put("u", strings.NewReader(""), -1, sumOf("")); err == nil {
 		t.Fatal("a negative size was accepted")
 	}
 }
 
 func TestStageKeepsItsFloor(t *testing.T) {
 	put := func(s *Stage, size int64) error {
-		_, release, err := s.Put(strings.NewReader(strings.Repeat("x", int(size))), size, sumOf(strings.Repeat("x", int(size))))
+		_, release, err := s.Put("u", strings.NewReader(strings.Repeat("x", int(size))), size, sumOf(strings.Repeat("x", int(size))))
 		if err == nil {
 			release()
 		}
@@ -260,7 +260,7 @@ func TestStageKeepsItsFloor(t *testing.T) {
 		pr, pw := io.Pipe()
 		done := make(chan error, 1)
 		go func() {
-			_, release, err := s.Put(pr, 300, sumOf(strings.Repeat("x", 300)))
+			_, release, err := s.Put("u", pr, 300, sumOf(strings.Repeat("x", 300)))
 			if err == nil {
 				release()
 			}
@@ -300,7 +300,7 @@ func TestStageSweep(t *testing.T) {
 	if names := stagedNames(t, s); len(names) != 0 {
 		t.Fatalf("after Sweep: %v", names)
 	}
-	if _, release, err := s.Put(strings.NewReader("x"), 1, sumOf("x")); err != nil {
+	if _, release, err := s.Put("u", strings.NewReader("x"), 1, sumOf("x")); err != nil {
 		t.Fatalf("Put after Sweep: %v", err)
 	} else {
 		release()
@@ -384,14 +384,14 @@ func TestReceiveReservesSpaceAgainstConcurrentUploads(t *testing.T) {
 	if _, err := pw.Write([]byte("x")); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.Put(strings.NewReader("x"), 1, sumOf("x")); !errors.Is(err, ErrStageFull) {
+	if _, _, err := s.Put("u", strings.NewReader("x"), 1, sumOf("x")); !errors.Is(err, ErrStageFull) {
 		t.Fatalf("a second upload took the stream's reservation: %v", err)
 	}
 	pw.Close()
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	_, drop, err := s.Put(strings.NewReader("x"), 1, sumOf("x"))
+	_, drop, err := s.Put("u", strings.NewReader("x"), 1, sumOf("x"))
 	if err != nil {
 		t.Fatalf("reservation was not released: %v", err)
 	}

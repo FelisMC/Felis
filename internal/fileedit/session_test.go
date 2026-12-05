@@ -367,7 +367,7 @@ func TestLandedTakesTheLatestToken(t *testing.T) {
 
 func TestLandedLeavesPutAlone(t *testing.T) {
 	s := roomyStage(t)
-	st, release, err := s.Put(strings.NewReader("abc"), 3, sumOf("abc"))
+	st, release, err := s.Put("u1", strings.NewReader("abc"), 3, sumOf("abc"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -685,6 +685,86 @@ func TestSessionMaxLifetimeStopsDrippedRenewal(t *testing.T) {
 	now = created2.Add(SessionMaxLifetime + time.Second)
 	if n := s.Expire(); n != 1 || len(stagedNames(t, s)) != 0 {
 		t.Fatalf("Expire dropped %d sessions past max lifetime, left %v", n, stagedNames(t, s))
+	}
+}
+
+func TestFailedPartsDoNotKeepASessionAlive(t *testing.T) {
+	s := roomyStage(t)
+	start := time.Date(2026, 9, 28, 12, 0, 0, 0, time.UTC)
+	now := start
+	s.Now = func() time.Time { return now }
+
+	sess, err := s.Begin("u1", "survival", "drip.zip", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := appendString(s, "u1", "survival", sess.ID, 0, "x"); err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range []time.Duration{2, 4, 6} {
+		now = start.Add(h*time.Hour - time.Minute)
+		if _, err := s.Append("u1", "survival", sess.ID, 1, strings.NewReader("y"), 1, sumOf("z")); !errors.Is(err, ErrDigestMismatch) {
+			t.Fatalf("bad part at %v: %v", h, err)
+		}
+	}
+	now = start.Add(SessionIdle + time.Second)
+	if n := s.Expire(); n != 1 {
+		t.Fatalf("Expire dropped %d sessions six hours after the last good part, want 1", n)
+	}
+}
+
+func TestURLImportStagingIsReleasedSoonAfterItsFetch(t *testing.T) {
+	s := roomyStage(t)
+	start := time.Date(2026, 9, 28, 12, 0, 0, 0, time.UTC)
+	now := start
+	s.Now = func() time.Time { return now }
+
+	st, _, err := s.Receive("u1", "survival", "mod.jar", strings.NewReader("jar"), 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := readStaged(t, s, st.ID, st.Token); got != "jar" {
+		t.Fatalf("fetched %q", got)
+	}
+	now = start.Add(SessionEmptyIdle + time.Second)
+	if n := s.Expire(); n != 1 || len(stagedNames(t, s)) != 0 {
+		t.Fatalf("a fetched URL import whose Job never landed still holds staging: dropped %d, files %v", n, stagedNames(t, s))
+	}
+}
+
+func TestSingleRequestUploadsSpendTheAccountBudget(t *testing.T) {
+	s := roomyStage(t)
+	s.MaxUserBytes = 100
+
+	_, release, err := s.Put("u1", strings.NewReader(strings.Repeat("x", 60)), 60, sumOf(strings.Repeat("x", 60)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Begin("u1", "survival", "b.zip", 50); !errors.Is(err, ErrUserStageQuota) {
+		t.Fatalf("Begin beside a held single-request upload: %v, want ErrUserStageQuota", err)
+	}
+	if _, _, err := s.Put("u1", strings.NewReader(strings.Repeat("y", 50)), 50, sumOf(strings.Repeat("y", 50))); !errors.Is(err, ErrUserStageQuota) {
+		t.Fatalf("second single-request upload past the budget: %v, want ErrUserStageQuota", err)
+	}
+	if _, drop, err := s.Put("u2", strings.NewReader("z"), 1, sumOf("z")); err != nil {
+		t.Fatalf("another account blocked: %v", err)
+	} else {
+		drop()
+	}
+	release()
+	if _, err := s.Begin("u1", "survival", "b.zip", 50); err != nil {
+		t.Fatalf("budget not returned after the upload landed: %v", err)
+	}
+}
+
+func TestStagingCapsFollowTheStagingVolume(t *testing.T) {
+	s := &Stage{Dir: filepath.Join(t.TempDir(), "stage")}
+	stubStatfs(t, 18<<30, 20<<30)
+	if _, err := s.Begin("u1", "survival", "world.zip", 6<<30); err != nil {
+		t.Fatalf("a 6 GiB world on a 20 GiB staging volume: %v", err)
+	}
+	if _, err := s.Begin("u2", "survival", "huge.zip", 11<<30); !errors.Is(err, ErrUploadTooLarge) {
+		t.Fatalf("more than half the staging volume: %v, want ErrUploadTooLarge", err)
 	}
 }
 

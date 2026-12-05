@@ -369,7 +369,8 @@ func newAPIFileEditor(clientset *kubernetes.Clientset, cfg *config.Config, felis
 	if fileStage != nil {
 		fcfg.StageWrite = func(content []byte) (fileedit.UploadSource, func(), error) {
 			sum := sha256.Sum256(content)
-			st, drop, err := fileStage.Put(bytes.NewReader(content), int64(len(content)), sum[:])
+			// Editor saves are capped at fileedit.MaxWriteBytes and dropped after the write, so they share one budget.
+			st, drop, err := fileStage.Put("", bytes.NewReader(content), int64(len(content)), sum[:])
 			if err != nil {
 				return fileedit.UploadSource{}, nil, err
 			}

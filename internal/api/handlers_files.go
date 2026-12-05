@@ -293,9 +293,8 @@ func (a *API) handleUploadFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, errNameTooLong())
 		return
 	}
-	if a.FileStage == nil || a.InternalBaseURL == "" {
-		writeError(w, r, newError(http.StatusServiceUnavailable, "files_unavailable",
-			"uploads are not configured"))
+	user, ok := a.requireFileStage(w, r)
+	if !ok {
 		return
 	}
 	if r.ContentLength < 0 {
@@ -315,10 +314,13 @@ func (a *API) handleUploadFile(w http.ResponseWriter, r *http.Request) {
 	}
 	overwrite := r.URL.Query().Get("overwrite") == "true"
 
-	staged, drop, err := a.FileStage.Put(r.Body, r.ContentLength, want)
+	staged, drop, err := a.FileStage.Put(user, r.Body, r.ContentLength, want)
 	switch {
 	case errors.Is(err, fileedit.ErrDigestMismatch):
 		writeError(w, r, errDigestMismatch())
+		return
+	case errors.Is(err, fileedit.ErrUserStageQuota):
+		writeFileSessionError(w, r, err)
 		return
 	case errors.Is(err, fileedit.ErrStageFull):
 		writeError(w, r, newError(http.StatusInsufficientStorage, "upload_staging_full",

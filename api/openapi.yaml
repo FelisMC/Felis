@@ -9155,6 +9155,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '429':
+          description: The account's uploads in flight already hold its staging budget (upload_quota_exceeded); retry once they finish.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
         '504':
@@ -9180,10 +9185,12 @@ paths:
         A file up to the staging limit goes up in parts: this begins a session for path and
         the file's size, PUT …/uploads/{id}?offset= sends each part (at most
         part_max_bytes, 32 MiB, so each fits the edge's body limit), and POST
-        …/uploads/{id}/commit lands it. Single files are bounded by the per-file
-        staging cap (413 upload_too_large), concurrent sessions and per-user
-        staged bytes are bounded (429 too_many_uploads / upload_quota_exceeded),
-        and free staging disk space is reserved up front (507 upload_staging_full).
+        …/uploads/{id}/commit lands it. A single file and each account's staged
+        bytes across all its uploads are each capped at half of felis-api's
+        staging volume, at least 2 GiB (413 upload_too_large / 429
+        upload_quota_exceeded), concurrent sessions are bounded (429
+        too_many_uploads), and free staging disk space is reserved up front
+        (507 upload_staging_full).
         A session belongs to the account and server it was begun for, answers no
         one else, expires after 15 minutes with no bytes received, 6 hours
         untouched, or 24 hours total. Sessions do not survive a felis-api restart.
