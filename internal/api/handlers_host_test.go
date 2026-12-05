@@ -18,7 +18,7 @@ const hostOverviewFixture = `{"host":"ctl-a","at":"2026-10-12T00:00:00Z","versio
 	`"memory":{"total":8,"available":4},"units":[{"name":"felis-db-backup.timer","active":"active","next":"2026-10-13T03:30:00Z"}],"proxy":{"address":"127.0.0.1:25565","reachable":true},` +
 	`"alerts":[],"databaseBackups":[{"name":"felis-db-20261012T033000Z-daily.tar","label":"daily","size":1024,"created":"2026-10-12T03:30:00Z"}],` +
 	`"offsite":{"configured":false,"keyKept":false},"settings":{"dbBackupTime":"03:30","dbBackupKeep":14,"velocityXmx":"1G"},` +
-	`"connection":{"mode":"local","panelHost":"console.example.com","adminHost":"op.console.example.com"},"storage":{"mode":"local"},"rootDomain":"example.com"}`
+	`"connection":{"mode":"local","panelHost":"console.example.com","adminHost":"op.console.example.com","accessAud":"","accessTeamDomain":"","trustedProxies":[]},"storage":{"mode":"local"},"rootDomain":"example.com"}`
 
 func TestHostRoutesAreOwnerOnly(t *testing.T) {
 	for _, role := range []string{"user", "admin"} {
