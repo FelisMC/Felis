@@ -110,6 +110,7 @@ func (a *API) mailer(ctx context.Context) OTPMailer {
 	}
 	a.mailGate().setLimit(MailRateLimit(relay.MaxPerHour))
 	a.unauthMailGate().setLimit(UnauthMailRateLimit(relay.MaxPerHour))
+	a.unauthSourceMailGate().setLimit(unauthSourceMailLimit(UnauthMailRateLimit(relay.MaxPerHour)))
 	return a.MailSettings.NewMailer(*relay)
 }
 

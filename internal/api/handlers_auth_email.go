@@ -71,6 +71,10 @@ func (a *API) handleLoginEmailStart(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	expiresAt := emailAt.Add(otpTTL)
+	if err := a.takeUnauthSourceMail(r); err != nil {
+		writeError(w, r, err)
+		return
+	}
 
 	u, err := a.Repo.UserByEmail(r.Context(), email)
 	if errors.Is(err, ErrNotFound) {

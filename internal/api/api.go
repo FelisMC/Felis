@@ -171,6 +171,9 @@ type API struct {
 	brandingImageOnce    sync.Once
 	brandingImageBuckets *bucketSet
 
+	unauthSourceMailOnce    sync.Once
+	unauthSourceMailBuckets *bucketSet
+
 	failover failoverState
 
 	brandingCache brandingCache

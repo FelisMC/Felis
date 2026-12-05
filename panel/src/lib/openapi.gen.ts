@@ -9215,7 +9215,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description This client address called the sign-in doors too often (rate_limited, with Retry-After); or the install-wide mail budget is spent (mail_rate_limited, with Retry-After). */
+            /** @description This client address called the sign-in doors too often (rate_limited, with Retry-After); or this network spent its hourly share of sign-in codes, or the install-wide mail budget is spent (mail_rate_limited, with Retry-After). */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -9344,7 +9344,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description This client address called the sign-in doors too often, or asked for this address within the last minute (rate_limited, with Retry-After); or the install-wide mail budget is spent (mail_rate_limited, with Retry-After). */
+            /** @description This client address called the sign-in doors too often, or asked for this address within the last minute (rate_limited, with Retry-After); or this network spent its hourly share of sign-in codes, or the install-wide mail budget is spent (mail_rate_limited, with Retry-After). */
             429: {
                 headers: {
                     [name: string]: unknown;

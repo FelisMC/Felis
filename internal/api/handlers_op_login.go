@@ -98,6 +98,12 @@ func (a *API) handleOpLoginStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	expiresAt := emailAt.Add(otpTTL)
+	if fresh {
+		if err := a.takeUnauthSourceMail(r); err != nil {
+			writeError(w, r, err)
+			return
+		}
+	}
 
 	// Unknown addresses retain the cooldown and receive a random, unpersisted handle to prevent enumeration.
 	neutral := func() {

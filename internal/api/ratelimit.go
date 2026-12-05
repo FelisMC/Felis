@@ -171,6 +171,33 @@ func (a *API) unauthMailGate() *bucketSet {
 	return a.unauthMailBuckets
 }
 
+// unauthSourceMailLimit gives each client network a sixth of the unauthenticated mail budget.
+func unauthSourceMailLimit(unauth RateLimit) RateLimit {
+	return RateLimit{Burst: max(unauth.Burst/4, 2), PerMinute: unauth.PerMinute / 6}
+}
+
+// unauthSourceMailGate is spent alike for known and unknown addresses, so a network's own share reveals nothing about accounts.
+func (a *API) unauthSourceMailGate() *bucketSet {
+	a.unauthSourceMailOnce.Do(func() {
+		lim := a.UnauthMailLimit
+		if !lim.enabled() {
+			lim = a.MailLimit
+		}
+		a.unauthSourceMailBuckets = newBucketSet(unauthSourceMailLimit(lim), a.now)
+	})
+	return a.unauthSourceMailBuckets
+}
+
+// takeUnauthSourceMail charges the caller's network before address lookup.
+func (a *API) takeUnauthSourceMail(r *http.Request) error {
+	if ok, wait := a.unauthSourceMailGate().take(sourceKey(a.clientIP(r))); !ok {
+		metrics.MailTotal.WithLabelValues("otp", "throttled").Inc()
+		return newError(http.StatusTooManyRequests, "mail_rate_limited",
+			"too many sign-in codes were requested from this network; try again shortly").retryAfter(wait)
+	}
+	return nil
+}
+
 const (
 	mailGateKey          = "mail"
 	unauthMailGateKey    = "mail:unauth"

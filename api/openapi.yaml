@@ -5633,7 +5633,8 @@ paths:
         '429':
           description: >-
             This client address called the sign-in doors too often (rate_limited, with Retry-After);
-            or the install-wide mail budget is spent (mail_rate_limited, with Retry-After).
+            or this network spent its hourly share of sign-in codes, or the install-wide mail
+            budget is spent (mail_rate_limited, with Retry-After).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -5763,8 +5764,9 @@ paths:
         '429':
           description: >-
             This client address called the sign-in doors too often, or asked for this address
-            within the last minute (rate_limited, with Retry-After); or the install-wide mail
-            budget is spent (mail_rate_limited, with Retry-After).
+            within the last minute (rate_limited, with Retry-After); or this network spent its
+            hourly share of sign-in codes, or the install-wide mail budget is spent
+            (mail_rate_limited, with Retry-After).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }

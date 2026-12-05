@@ -282,6 +282,47 @@ func TestUnauthenticatedMailSpamDoesNotExhaustAuthenticatedDoor(t *testing.T) {
 	}
 }
 
+func TestSignInCodesAreSharedOutPerNetwork(t *testing.T) {
+	startFrom := func(eh http.Handler, path, email, remote string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", path, strings.NewReader(`{"email":"`+email+`"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.RemoteAddr = remote
+		w := httptest.NewRecorder()
+		eh.ServeHTTP(w, req)
+		return w
+	}
+	for _, door := range []struct {
+		path, known string
+		seed        func(*testing.T) (*API, *fakeRepo, *captureMailer)
+	}{
+		{"/api/v1/auth/email/start", "player@example.net", seedLoginEmailAPI},
+		{"/api/v1/auth/op-login/start", "op@example.net", seedOpLoginAPI},
+	} {
+		api, _, mailer := door.seed(t)
+		api.UnauthMailLimit = UnauthMailRateLimit(0)
+		eh := api.ExternalHandler()
+		for i := 0; i < 3; i++ {
+			if w := startFrom(eh, door.path, fmt.Sprintf("ghost%d@example.net", i), "198.51.100.7:1000"); w.Code != http.StatusAccepted {
+				t.Fatalf("%s unknown address %d = %d (%s)", door.path, i, w.Code, w.Body.String())
+			}
+		}
+		w := startFrom(eh, door.path, door.known, "198.51.100.7:1000")
+		if w.Code != http.StatusTooManyRequests {
+			t.Fatalf("%s known address after the network spent its share = %d, want 429", door.path, w.Code)
+		}
+		if c, _ := errEnvelope(t, w); c != "mail_rate_limited" {
+			t.Fatalf("%s refusal code = %s, want mail_rate_limited", door.path, c)
+		}
+		if w := startFrom(eh, door.path, door.known, "203.0.113.9:1000"); w.Code != http.StatusAccepted {
+			t.Fatalf("%s known address from another network = %d (%s)", door.path, w.Code, w.Body.String())
+		}
+		api.WaitAsyncMail()
+		if mailer.calls != 1 {
+			t.Fatalf("%s mails = %d, want 1", door.path, mailer.calls)
+		}
+	}
+}
+
 func TestSignedInDoorMailBudget(t *testing.T) {
 	repo := newFakeRepo()
 	repo.staff["player"] = &StaffUser{ID: "u1", Username: "player"}
