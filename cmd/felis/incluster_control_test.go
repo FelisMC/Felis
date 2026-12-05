@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"felis.lolicon.best/internal/config"
+	"felis.lolicon.best/internal/distributed"
 	"felis.lolicon.best/internal/nodecontrol"
 	"felis.lolicon.best/internal/placement"
 	"felis.lolicon.best/internal/platform"
@@ -452,6 +453,33 @@ func TestInClusterNodeApproveAndFenceHardening(t *testing.T) {
 		t.Fatalf("custom-taint-worker taints = %v, want only dedicated taint kept", approved.Spec.Taints)
 	}
 
+	if done := run(nodecontrol.Request{Action: "fence", Name: "custom-taint-worker"}); done.State != "failed" {
+		t.Fatalf("fence(online custom-taint-worker) state = %q, want failed", done.State)
+	}
+	if done := run(nodecontrol.Request{Action: "fence", Name: "cp-label-node"}); done.State != "failed" {
+		t.Fatalf("fence(cp-label-node) state = %q, want failed", done.State)
+	}
+
+	setReady := func(status corev1.ConditionStatus) {
+		t.Helper()
+		var n corev1.Node
+		if err := cl.Get(ctx, client.ObjectKey{Name: "custom-taint-worker"}, &n); err != nil {
+			t.Fatal(err)
+		}
+		n.Status.Conditions = []corev1.NodeCondition{{Type: corev1.NodeReady, Status: status}}
+		if err := cl.Status().Update(ctx, &n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setReady(corev1.ConditionUnknown)
+	for _, p := range []*corev1.Pod{
+		{ObjectMeta: metav1.ObjectMeta{Name: "lost-world", Namespace: platform.DefaultMinecraftNamespace}, Spec: corev1.PodSpec{NodeName: "custom-taint-worker"}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "other-world", Namespace: platform.DefaultMinecraftNamespace}, Spec: corev1.PodSpec{NodeName: "worker-1"}},
+	} {
+		if err := cl.Create(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if done := run(nodecontrol.Request{Action: "fence", Name: "custom-taint-worker"}); done.State != "succeeded" {
 		t.Fatalf("fence(custom-taint-worker) failed: %s", done.Error)
 	}
@@ -459,15 +487,27 @@ func TestInClusterNodeApproveAndFenceHardening(t *testing.T) {
 	if err := cl.Get(ctx, client.ObjectKey{Name: "custom-taint-worker"}, &fenced); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := fenced.Labels[placement.LabelApproved]; ok {
-		t.Fatalf("fenced worker still has approved label: %v", fenced.Labels)
+	if !distributed.Fenced(&fenced) {
+		t.Fatalf("failover does not see the worker as fenced: unschedulable=%v labels=%v taints=%v", fenced.Spec.Unschedulable, fenced.Labels, fenced.Spec.Taints)
 	}
-	if !slices.ContainsFunc(fenced.Spec.Taints, func(t corev1.Taint) bool { return t.Key == unapprovedNodeTaintKey }) {
-		t.Fatalf("fenced worker missing %s taint: %v", unapprovedNodeTaintKey, fenced.Spec.Taints)
+	var pods corev1.PodList
+	if err := cl.List(ctx, &pods, client.InNamespace(platform.DefaultMinecraftNamespace)); err != nil {
+		t.Fatal(err)
+	}
+	if len(pods.Items) != 1 || pods.Items[0].Name != "other-world" {
+		t.Fatalf("pods left after fence = %v, want only other-world", pods.Items)
 	}
 
-	if done := run(nodecontrol.Request{Action: "fence", Name: "cp-label-node"}); done.State != "failed" {
-		t.Fatalf("fence(cp-label-node) state = %q, want failed", done.State)
+	setReady(corev1.ConditionTrue)
+	if done := run(nodecontrol.Request{Action: "approve", Name: "custom-taint-worker"}); done.State != "succeeded" {
+		t.Fatalf("approve(fenced custom-taint-worker) failed: %s", done.Error)
+	}
+	var readmitted corev1.Node
+	if err := cl.Get(ctx, client.ObjectKey{Name: "custom-taint-worker"}, &readmitted); err != nil {
+		t.Fatal(err)
+	}
+	if readmitted.Spec.Unschedulable || slices.ContainsFunc(readmitted.Spec.Taints, func(t corev1.Taint) bool { return t.Key == distributed.TaintOutOfService }) {
+		t.Fatalf("approval left the fence in place: unschedulable=%v taints=%v", readmitted.Spec.Unschedulable, readmitted.Spec.Taints)
 	}
 }
 

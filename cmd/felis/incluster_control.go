@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"felis.lolicon.best/internal/config"
+	"felis.lolicon.best/internal/distributed"
 	"felis.lolicon.best/internal/nodecontrol"
 	"felis.lolicon.best/internal/placement"
 	"felis.lolicon.best/internal/platform"
@@ -30,6 +31,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -210,6 +212,8 @@ func (c *inClusterNodeControl) execute(ctx context.Context, req nodecontrol.Requ
 		return c.approveWorkerNode(ctx, req.Name, stage, out)
 	case "fence":
 		return c.fenceWorkerNode(ctx, req.Name, stage, out)
+	case "unfence":
+		return errors.New("a fenced worker returns through approval, which checks it again")
 	default:
 		return fmt.Errorf("action %q is managed via Helm/Kubernetes in containerized mode", req.Action)
 	}
@@ -732,14 +736,11 @@ func (c *inClusterNodeControl) approveWorkerNode(ctx context.Context, nodeName s
 	node.Labels[placement.LabelRole] = placement.RoleWorker
 	node.Labels[placement.LabelIdentity] = nodeName
 	node.Labels[placement.LabelApproved] = "true"
-	filtered := make([]corev1.Taint, 0, len(node.Spec.Taints))
-	for _, t := range node.Spec.Taints {
-		if t.Key == unapprovedNodeTaintKey {
-			continue
-		}
-		filtered = append(filtered, t)
+	node.Spec.Taints = slices.DeleteFunc(node.Spec.Taints, func(t corev1.Taint) bool { return t.Key == unapprovedNodeTaintKey })
+	if distributed.Fenced(before) {
+		distributed.LiftFence(&node)
+		node.Spec.Unschedulable = false
 	}
-	node.Spec.Taints = filtered
 	if err := c.cl.Patch(ctx, &node, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
 		return fmt.Errorf("approve node %q: %w", nodeName, err)
 	}
@@ -747,42 +748,55 @@ func (c *inClusterNodeControl) approveWorkerNode(ctx context.Context, nodeName s
 	return nil
 }
 
+// fenceWorkerNode takes a lost worker out of service and releases its server Pods so failover can restore them elsewhere.
 func (c *inClusterNodeControl) fenceWorkerNode(ctx context.Context, nodeName string, stage func(string), out io.Writer) error {
 	nodeName = strings.TrimSpace(nodeName)
 	if nodeName == "" {
 		return errors.New("node name is required")
 	}
 	stage("fence_node")
-	var node corev1.Node
-	if err := c.cl.Get(ctx, client.ObjectKey{Name: nodeName}, &node); err != nil {
-		return fmt.Errorf("get node %q: %w", nodeName, err)
-	}
-	if placement.IsControlPlaneNode(&node) {
-		return fmt.Errorf("cannot fence control-plane node %q", nodeName)
-	}
-	before := node.DeepCopy()
-	if node.Labels != nil {
-		delete(node.Labels, placement.LabelApproved)
-	}
-	hasTaint := false
-	for _, t := range node.Spec.Taints {
-		if t.Key == unapprovedNodeTaintKey {
-			hasTaint = true
-			break
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var node corev1.Node
+		if err := c.cl.Get(ctx, client.ObjectKey{Name: nodeName}, &node); err != nil {
+			return err
 		}
-	}
-	if !hasTaint {
-		node.Spec.Taints = append(node.Spec.Taints, corev1.Taint{
-			Key:    unapprovedNodeTaintKey,
-			Value:  "true",
-			Effect: corev1.TaintEffectNoSchedule,
-		})
-	}
-	if err := c.cl.Patch(ctx, &node, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {
+		if placement.IsControlPlaneNode(&node) || node.Labels[placement.LabelRole] != placement.RoleWorker {
+			return errors.New("only a worker can be fenced")
+		}
+		if placement.Online(&node) {
+			return errors.New("the node is online: stop or move its servers instead of fencing it")
+		}
+		before := node.DeepCopy()
+		distributed.Fence(&node, metav1.Now())
+		return c.cl.Patch(ctx, &node, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
+	})
+	if err != nil {
 		return fmt.Errorf("fence node %q: %w", nodeName, err)
 	}
-	fmt.Fprintf(out, "Node %s fenced with NoSchedule taint\n", nodeName)
+	fmt.Fprintf(out, "Node %s is cordoned, no longer approved, and out of service.\n", nodeName)
+	stage("release_pods")
+	var pods corev1.PodList
+	if err := c.cl.List(ctx, &pods, client.InNamespace(c.worldNamespace())); err != nil {
+		return fmt.Errorf("list server pods: %w", err)
+	}
+	for i := range pods.Items {
+		p := &pods.Items[i]
+		if p.Spec.NodeName != nodeName {
+			continue
+		}
+		if err := c.cl.Delete(ctx, p, client.GracePeriodSeconds(0)); client.IgnoreNotFound(err) != nil {
+			return fmt.Errorf("release pod %s: %w", p.Name, err)
+		}
+		fmt.Fprintf(out, "Released pod %s.\n", p.Name)
+	}
 	return nil
+}
+
+func (c *inClusterNodeControl) worldNamespace() string {
+	if c.cfg != nil && strings.TrimSpace(c.cfg.K8s.Namespace) != "" {
+		return c.cfg.K8s.Namespace
+	}
+	return platform.DefaultMinecraftNamespace
 }
 
 func (c *inClusterNodeControl) Host(ctx context.Context) (json.RawMessage, error) {

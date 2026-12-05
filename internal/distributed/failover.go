@@ -3,6 +3,7 @@ package distributed
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
 	"time"
 
@@ -31,15 +32,32 @@ const (
 var ErrNodeNotLost = errors.New("only an offline worker can be failed over")
 
 func Fenced(n *corev1.Node) bool {
-	if !n.Spec.Unschedulable || n.Labels[placement.LabelApproved] == "true" {
-		return false
+	return n.Spec.Unschedulable && n.Labels[placement.LabelApproved] != "true" && slices.ContainsFunc(n.Spec.Taints, isOutOfService)
+}
+
+// Fence cordons the node, withdraws its approval and marks it out of service so its Pods and volumes can be released.
+func Fence(n *corev1.Node, now metav1.Time) {
+	n.Spec.Unschedulable = true
+	delete(n.Labels, placement.LabelApproved)
+	if n.Annotations == nil {
+		n.Annotations = map[string]string{}
 	}
-	for _, t := range n.Spec.Taints {
-		if t.Key == TaintOutOfService && t.Effect == corev1.TaintEffectNoExecute {
-			return true
-		}
+	if n.Annotations[AnnotationFenced] == "" {
+		n.Annotations[AnnotationFenced] = now.UTC().Format(time.RFC3339)
 	}
-	return false
+	if !slices.ContainsFunc(n.Spec.Taints, isOutOfService) {
+		n.Spec.Taints = append(n.Spec.Taints, corev1.Taint{Key: TaintOutOfService, Value: "nodeshutdown", Effect: corev1.TaintEffectNoExecute, TimeAdded: &now})
+	}
+}
+
+// LiftFence takes the node back into service; it stays cordoned until approval readmits it.
+func LiftFence(n *corev1.Node) {
+	n.Spec.Taints = slices.DeleteFunc(n.Spec.Taints, isOutOfService)
+	delete(n.Annotations, AnnotationFenced)
+}
+
+func isOutOfService(t corev1.Taint) bool {
+	return t.Key == TaintOutOfService && t.Effect == corev1.TaintEffectNoExecute
 }
 
 func lostSince(n *corev1.Node) *time.Time {

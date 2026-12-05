@@ -883,18 +883,7 @@ func (e nodeExecutor) markNodeFenced(ctx context.Context, name string) error {
 	default:
 		return errors.New("only a worker or, with controller high availability, a controller can be fenced")
 	}
-	node.Spec.Unschedulable = true
-	delete(node.Labels, placement.LabelApproved)
-	if node.Annotations == nil {
-		node.Annotations = map[string]string{}
-	}
-	now := metav1.Now()
-	if node.Annotations[distributed.AnnotationFenced] == "" {
-		node.Annotations[distributed.AnnotationFenced] = now.UTC().Format(time.RFC3339)
-	}
-	if !slices.ContainsFunc(node.Spec.Taints, isOutOfService) {
-		node.Spec.Taints = append(node.Spec.Taints, corev1.Taint{Key: distributed.TaintOutOfService, Value: "nodeshutdown", Effect: corev1.TaintEffectNoExecute, TimeAdded: &now})
-	}
+	distributed.Fence(node, metav1.Now())
 	_, err = e.cs.CoreV1().Nodes().Update(ctx, node, metav1.UpdateOptions{})
 	return err
 }
@@ -950,8 +939,7 @@ func (e nodeExecutor) liftFence(ctx context.Context, name string, out io.Writer)
 		if !placement.Online(node) {
 			return errors.New("the fenced node is still offline; approve it once it is back")
 		}
-		node.Spec.Taints = slices.DeleteFunc(node.Spec.Taints, isOutOfService)
-		delete(node.Annotations, distributed.AnnotationFenced)
+		distributed.LiftFence(node)
 		if _, err := e.cs.CoreV1().Nodes().Update(ctx, node, metav1.UpdateOptions{}); err != nil {
 			return err
 		}

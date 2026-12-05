@@ -92,7 +92,7 @@ rules:
     verbs: ["update"]
   - apiGroups: [""]
     resources: ["pods"]
-    verbs: ["list"]
+    verbs: ["list", "delete"]
   - apiGroups: [""]
     resources: ["pods/log"]
     verbs: ["get"]
