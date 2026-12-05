@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	felis "felis.lolicon.best"
 	"felis.lolicon.best/internal/updater"
 	"felis.lolicon.best/internal/updates"
 )
@@ -158,6 +159,16 @@ func TestUpdateInstallerCannotUseStaleSourceOrBypassGuards(t *testing.T) {
 		}
 		if got["FELIS_REF"] != wantRef {
 			t.Fatalf("wrong source: %v", got)
+		}
+	}
+}
+
+func TestUpdateRefusesToRunTheHelmInstallerOnThisHost(t *testing.T) {
+	for _, release := range []string{"", "v9.0.0"} {
+		target := updater.InstallTarget{Release: release, Revision: updateTestSHA, Script: felis.BootstrapScript()}
+		err := applyHostUpdate(context.Background(), target, updateOptions{cfgPath: filepath.Join(t.TempDir(), "missing.toml")}, "", io.Discard, io.Discard)
+		if !errors.Is(err, felis.ErrLegacyBootstrapUnsupported) {
+			t.Fatalf("release %q: err = %v, want the legacy-bootstrap refusal", release, err)
 		}
 	}
 }

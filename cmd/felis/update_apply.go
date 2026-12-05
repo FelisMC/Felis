@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	felis "felis.lolicon.best"
 	"felis.lolicon.best/internal/updater"
 	"felis.lolicon.best/internal/updates"
 )
@@ -156,6 +157,9 @@ func canUseReleaseAssets(script string, force bool) bool {
 }
 
 func applyHostUpdate(ctx context.Context, target updater.InstallTarget, o updateOptions, repoURL string, stdout, stderr io.Writer) error {
+	if !felis.SupportsLegacyBootstrap(target.Script) {
+		return fmt.Errorf("the installer at %s: %w", target.Revision, felis.ErrLegacyBootstrapUnsupported)
+	}
 	if target.Release != "" {
 		current, err := updates.Parse(resolvedVersion())
 		want, _ := updates.Parse(target.Release)
