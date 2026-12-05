@@ -1,4 +1,7 @@
 {{- if .Values.velocity.enabled }}
+{{- if not (regexMatch "^[^@[:space:]]+@sha256:[0-9a-f]{64}$" (.Values.velocity.image | toString)) }}
+{{- fail "velocity.image must name the Velocity image by digest, such as ghcr.io/example/felis-velocity@sha256:<64 hex>" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
