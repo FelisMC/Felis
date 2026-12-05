@@ -62,14 +62,20 @@ func cmdNode(args []string, stdout, stderr io.Writer) int {
 	agentToken := fs.String("agent-token-file", "", "the cluster's agent token, for join-controller")
 	etcBundle := fs.String("etc-bundle", "", "a tar of the first controller's /etc/felis, for join-controller")
 	controllerPeers := fs.String("controller-peers", "", "comma-separated exact CIDRs of every controller, for join-controller")
+	tokenID := fs.String("token-id", "", "bootstrap token ID, for reap-token")
+	until := fs.String("until", "", "RFC 3339 time the token expires, for reap-token")
+	existing := fs.String("existing", "", "comma-separated nodes that predate the token, for reap-token")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
+	}
+	if args[0] == "reap-token" {
+		return runReapToken(*kubeconfig, *tokenID, *until, *existing, stderr)
 	}
 	ctx, cancel := signalTimeout(15 * time.Minute)
 	defer cancel()
 	switch args[0] {
 	case "token":
-		return runNodeToken(ctx, *name, *out, *ttl, stdout, stderr)
+		return runNodeToken(ctx, *kubeconfig, *name, *out, *ttl, stdout, stderr)
 	case "join-code":
 		return runNodeJoinCode(ctx, *kubeconfig, *controlNS, *name, *server, *registry, *peers, *ttl, stdout, stderr)
 	case "join":
@@ -107,16 +113,26 @@ func validateNodeTokenTTL(ttl time.Duration) error {
 	return nil
 }
 
-func runNodeToken(ctx context.Context, name, out string, ttl time.Duration, stdout, stderr io.Writer) int {
+func runNodeToken(ctx context.Context, kubeconfig, name, out string, ttl time.Duration, stdout, stderr io.Writer) int {
 	if name == "" || out == "" || validateNodeTokenTTL(ttl) != nil {
 		fmt.Fprintln(stderr, "node token: name, output file and lifetime >0 and <=1h required")
 		return 2
+	}
+	nodes, err := nodeLister(kubeconfig)(ctx)
+	if err != nil {
+		fmt.Fprintln(stderr, "node token: list nodes:", err)
+		return 1
 	}
 	cmd := exec.CommandContext(ctx, "k3s", "token", "create", "--ttl", ttl.String(), "--description", "Felis worker "+name)
 	cmd.Stderr = stderr
 	raw, err := cmd.Output()
 	if err != nil {
 		fmt.Fprintln(stderr, "node token: creation failed:", err)
+		return 1
+	}
+	if err := startTokenReaper(kubeconfig, string(raw), ttl, nodes); err != nil {
+		_ = revokeBootstrapToken(bootstrapTokenID(string(raw)))
+		fmt.Fprintln(stderr, "node token: start the revoker:", err)
 		return 1
 	}
 	f, err := os.OpenFile(out, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
@@ -133,7 +149,7 @@ func runNodeToken(ctx context.Context, name, out string, ttl time.Duration, stdo
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	fmt.Fprintln(stdout, "limited bootstrap token written to", out)
+	fmt.Fprintln(stdout, "single-use bootstrap token written to", out)
 	return 0
 }
 
@@ -382,6 +398,11 @@ func runNodeJoinCode(ctx context.Context, kubeconfig, controlNS, name, serverOve
 		fmt.Fprintln(stderr, "node join-code: k3s token create failed:", err)
 		return 1
 	}
+	if err := startTokenReaper(kubeconfig, string(rawTok), ttl, nodes.Items); err != nil {
+		_ = revokeBootstrapToken(bootstrapTokenID(string(rawTok)))
+		fmt.Fprintln(stderr, "node join-code: start the revoker:", err)
+		return 1
+	}
 	code, err := encodeWorkerJoinCode(workerJoinBundle{
 		Name:       name,
 		Server:     server,
@@ -395,7 +416,7 @@ func runNodeJoinCode(ctx context.Context, kubeconfig, controlNS, name, serverOve
 		return 1
 	}
 	fmt.Fprintln(stdout, code)
-	fmt.Fprintf(stderr, "\nOn the worker host, install worker software and bind to this controller:\n  curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --worker\n  sudo felis node join\nJoin token valid for %s. After the worker joins, approve it in the panel.\n", ttl)
+	fmt.Fprintf(stderr, "\nOn the worker host, install worker software and bind to this controller:\n  curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --worker\n  sudo felis node join\nJoin token valid for %s and revoked once the worker joins. Then approve the worker in the panel.\n", ttl)
 	return 0
 }
 
