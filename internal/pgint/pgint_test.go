@@ -1013,8 +1013,14 @@ func TestOwnerProvisioningWritesOwnerRole(t *testing.T) {
 	if role := userRole(t, id); role != "owner" {
 		t.Fatalf("UpsertOwner role = %q, want owner", role)
 	}
+	if err := repo.SetOwnerPasswordFallback(ctx, id, "stale-emergency-hash", true); err != nil {
+		t.Fatalf("SetOwnerPasswordFallback: %v", err)
+	}
 	if err := repo.UpsertOwner(ctx, "usr-other-"+suffix(t), name, "reset@example.net"); err != nil {
 		t.Fatalf("UpsertOwner (reset): %v", err)
+	}
+	if hash, err := repo.GetOwnerPasswordHash(ctx, id); err != nil || hash != "" {
+		t.Fatalf("emergency password after owner reset = %q, %v; want none", hash, err)
 	}
 	var gotID, email, role string
 	if err := db.QueryRow(`SELECT id, COALESCE(email, ''), role::text FROM users WHERE username = $1`, name).

@@ -176,25 +176,28 @@ func (r *PGRepo) SetOwnerPasswordFallback(ctx context.Context, userID, hash stri
 	if n == 0 {
 		return ErrNotFound
 	}
-	flagEnabled := enabled
-	if !enabled {
-		if err := tx.QueryRowContext(ctx, `
-			SELECT EXISTS(
-				SELECT 1 FROM users
-				WHERE role = 'owner' AND deleted_at IS NULL
-				  AND owner_password_hash IS NOT NULL AND owner_password_hash <> ''
-			)`).Scan(&flagEnabled); err != nil {
-			return err
-		}
-	}
-	val := string(encodeOwnerPasswordFallbackSetting(flagEnabled))
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO platform_settings (key, value) VALUES ($1, $2::jsonb)
-		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
-	`, ownerPasswordFallbackSettingKey, val); err != nil {
+	if err := writeOwnerPasswordFallbackFlag(ctx, tx); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// writeOwnerPasswordFallbackFlag stores whether any live Owner still holds an emergency password.
+func writeOwnerPasswordFallbackFlag(ctx context.Context, tx *sql.Tx) error {
+	var enabled bool
+	if err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM users
+			WHERE role = 'owner' AND deleted_at IS NULL
+			  AND owner_password_hash IS NOT NULL AND owner_password_hash <> ''
+		)`).Scan(&enabled); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO platform_settings (key, value) VALUES ($1, $2::jsonb)
+		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
+	`, ownerPasswordFallbackSettingKey, string(encodeOwnerPasswordFallbackSetting(enabled)))
+	return err
 }
 
 // ReserveFactorAttempt atomically consumes one attempt slot inside a fixed window so concurrent probes cannot overshoot maxAttempts.

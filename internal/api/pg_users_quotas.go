@@ -102,12 +102,26 @@ func (p *PGRepo) UserByID(ctx context.Context, id string) (*StaffUser, error) {
 	return &u, nil
 }
 
+// UpsertOwner mints or resets the passwordless Owner, so a reset also drops any emergency password.
 func (p *PGRepo) UpsertOwner(ctx context.Context, id, username, email string) error {
-	_, err := p.db.ExecContext(ctx,
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext('owner_password_fallback'))`); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO users (id, username, email, role) VALUES ($1, $2, NULLIF($3, ''), 'owner')
-		 ON CONFLICT (username) DO UPDATE SET email = EXCLUDED.email, role = 'owner'`,
-		id, username, email)
-	return err
+		 ON CONFLICT (username) DO UPDATE SET email = EXCLUDED.email, role = 'owner', owner_password_hash = NULL`,
+		id, username, email); err != nil {
+		return err
+	}
+	if err := writeOwnerPasswordFallbackFlag(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // OwnerUsername returns the single active owner or an empty string, preventing a second owner from being created.
