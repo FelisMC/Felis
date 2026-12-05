@@ -29,6 +29,51 @@ data:
     psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname felis <<'EOSQL'
     GRANT ALL ON SCHEMA public TO felis;
     EOSQL
+  # Clusters first initialized with felis as the bootstrap superuser get it renamed to postgres and a plain felis role.
+  converge-roles.sh: |
+    #!/bin/sh
+    set -eu
+    [ -s "$PGDATA/PG_VERSION" ] || exit 0
+    chmod 700 "$PGDATA"
+    pg_ctl -D "$PGDATA" -w -t 300 -o "-c listen_addresses='' -c hba_file=/etc/felis-postgres/pg_hba.conf" start
+    trap 'pg_ctl -D "$PGDATA" -m fast -w -t 50 stop' EXIT
+    run() { psql -X -q -v ON_ERROR_STOP=1 "$@"; }
+    if [ "$(run -At -U felis -d postgres -c 'SELECT rolname FROM pg_roles WHERE oid = 10')" = felis ]; then
+      run -U felis -d postgres <<'EOSQL'
+    SELECT 'CREATE ROLE felis_converge LOGIN SUPERUSER'
+    WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'felis_converge')
+    \gexec
+    EOSQL
+      run -U felis_converge -d postgres <<'EOSQL'
+    BEGIN;
+    ALTER ROLE felis RENAME TO postgres;
+    SELECT format('CREATE ROLE felis LOGIN NOINHERIT PASSWORD %L', rolpassword) FROM pg_authid WHERE oid = 10
+    \gexec
+    ALTER ROLE postgres PASSWORD NULL;
+    COMMIT;
+    EOSQL
+    fi
+    run -U postgres -d postgres <<'EOSQL'
+    DROP ROLE IF EXISTS felis_converge;
+    ALTER ROLE felis NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+    EOSQL
+    run -U postgres -d felis <<'EOSQL'
+    SELECT format('ALTER DATABASE %I OWNER TO felis', datname) FROM pg_database WHERE datname = current_database() AND datdba = 10
+    UNION ALL
+    SELECT format('ALTER %s %s OWNER TO felis', CASE c.relkind WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW' WHEN 'S' THEN 'SEQUENCE' ELSE 'TABLE' END, c.oid::regclass)
+      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE c.relowner = 10 AND n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'S')
+        AND (c.relkind <> 'S' OR NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype IN ('a', 'i')))
+    UNION ALL
+    SELECT format('ALTER TYPE %s OWNER TO felis', t.oid::regtype)
+      FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+      WHERE t.typowner = 10 AND n.nspname = 'public' AND t.typtype IN ('e', 'd')
+    UNION ALL
+    SELECT format('ALTER ROUTINE %s OWNER TO felis', p.oid::regprocedure)
+      FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE p.proowner = 10 AND n.nspname = 'public' AND p.prokind IN ('f', 'p')
+    \gexec
+    EOSQL
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -80,6 +125,38 @@ spec:
         fsGroup: 999
         seccompProfile:
           type: RuntimeDefault
+      initContainers:
+        - name: converge-roles
+          image: {{ .Values.postgres.image }}
+          command: ["/bin/sh", "/etc/felis-postgres/converge-roles.sh"]
+          env:
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          securityContext:
+            privileged: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: socket
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
+            - name: shm
+              mountPath: /dev/shm
+            - name: hba
+              mountPath: /etc/felis-postgres
+              readOnly: true
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
       containers:
         - name: postgres
           image: {{ .Values.postgres.image }}
@@ -172,6 +249,8 @@ spec:
             items:
               - key: pg_hba.conf
                 path: pg_hba.conf
+              - key: converge-roles.sh
+                path: converge-roles.sh
         - name: initdb
           configMap:
             name: felis-postgres-config
