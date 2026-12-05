@@ -121,6 +121,16 @@ jobs:
           setup_out="$(k3s kubectl -n felis exec deploy/felis-api -c api -- felis setup-link)"
           echo "$setup_out" | grep -q '/setup#token='
 
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+
+      - name: Check admission policies
+        env:
+          FELIS_TEST_KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+          FELIS_TEST_NAMESPACE: felis
+        run: go test -tags k8sint -count=1 -run '^TestAdmission' ./cmd/felis/ ./internal/operator/
+
       - name: Dump cluster state on failure
         if: failure()
         env:

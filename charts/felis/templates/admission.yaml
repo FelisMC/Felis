@@ -1,0 +1,186 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: felis-node-registration-{{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["nodes"]
+  matchConditions:
+    - name: kubelet
+      expression: "request.userInfo.username.startsWith('system:node:')"
+  validations:
+    - expression: >-
+        has(object.spec.taints) &&
+        object.spec.taints.exists(t, t.key == 'felis.lolicon.best/unapproved' && t.effect == 'NoSchedule')
+      message: "A node joins with the felis.lolicon.best/unapproved:NoSchedule taint and waits for approval in the Felis panel."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: felis-node-registration-{{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+spec:
+  policyName: felis-node-registration-{{ .Release.Namespace }}
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: felis-api-secrets-{{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ .Release.Namespace }}
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["secrets"]
+  matchConditions:
+    - name: felis-api
+      expression: "request.userInfo.username == 'system:serviceaccount:{{ .Release.Namespace }}:felis-api'"
+  validations:
+    - expression: "object.metadata.name in ['felis-config', 'felis-cloudflared', 'felis-uploads-s3'] && object.type == 'Opaque'"
+      message: "felis-api writes only its own Opaque Secrets in this namespace."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: felis-api-secrets-{{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+spec:
+  policyName: felis-api-secrets-{{ .Release.Namespace }}
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: felis-api-deployments-{{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ .Release.Namespace }}
+    resourceRules:
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments"]
+  matchConditions:
+    - name: felis-api
+      expression: "request.userInfo.username == 'system:serviceaccount:{{ .Release.Namespace }}:felis-api'"
+  variables:
+    - name: pod
+      expression: "object.spec.template.spec"
+  validations:
+    - expression: "object.metadata.name in ['felis-api', 'felis-cloudflared']"
+      message: "felis-api writes only the felis-api and felis-cloudflared Deployments."
+    - expression: >-
+        object.metadata.name != 'felis-api' ||
+        (request.operation == 'UPDATE' &&
+         object.spec.template.spec == oldObject.spec.template.spec &&
+         object.spec.template.metadata.labels == oldObject.spec.template.metadata.labels)
+      message: "felis-api may only restart its own Deployment."
+    - expression: >-
+        object.metadata.name != 'felis-cloudflared' || (
+          object.spec.template.metadata.labels == {'app.kubernetes.io/name': 'felis', 'app.kubernetes.io/component': 'cloudflared'} &&
+          !(has(variables.pod.hostNetwork) && variables.pod.hostNetwork) &&
+          !(has(variables.pod.hostPID) && variables.pod.hostPID) &&
+          !(has(variables.pod.hostIPC) && variables.pod.hostIPC) &&
+          has(variables.pod.automountServiceAccountToken) && !variables.pod.automountServiceAccountToken &&
+          has(variables.pod.securityContext) && has(variables.pod.securityContext.runAsNonRoot) && variables.pod.securityContext.runAsNonRoot &&
+          !has(variables.pod.initContainers) &&
+          (!has(variables.pod.volumes) || variables.pod.volumes.all(v, has(v.emptyDir))) &&
+          variables.pod.containers.all(c,
+            c.image.startsWith('docker.io/cloudflare/cloudflared:') &&
+            !has(c.command) && !has(c.envFrom) &&
+            (!has(c.env) || c.env.all(e, !has(e.valueFrom) || !has(e.valueFrom.secretKeyRef) || e.valueFrom.secretKeyRef.name == 'felis-cloudflared')) &&
+            (!has(c.ports) || c.ports.all(p, !has(p.hostPort) || p.hostPort == 0)) &&
+            has(c.securityContext) &&
+            has(c.securityContext.allowPrivilegeEscalation) && !c.securityContext.allowPrivilegeEscalation &&
+            !(has(c.securityContext.privileged) && c.securityContext.privileged) &&
+            !(has(c.securityContext.capabilities) && has(c.securityContext.capabilities.add)) &&
+            !(has(c.securityContext.runAsNonRoot) && !c.securityContext.runAsNonRoot)))
+      message: "felis-api runs the tunnel connector only as an unprivileged cloudflared pod."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: felis-api-deployments-{{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+spec:
+  policyName: felis-api-deployments-{{ .Release.Namespace }}
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: felis-operator-jobs-{{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ .Release.Namespace }}
+    resourceRules:
+      - apiGroups: ["batch"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["jobs"]
+  matchConditions:
+    - name: felis-operator
+      expression: "request.userInfo.username == 'system:serviceaccount:{{ .Release.Namespace }}:felis-operator'"
+  variables:
+    - name: pod
+      expression: "object.spec.template.spec"
+  validations:
+    - expression: >-
+        !(has(variables.pod.hostNetwork) && variables.pod.hostNetwork) &&
+        !(has(variables.pod.hostIPC) && variables.pod.hostIPC) &&
+        has(variables.pod.automountServiceAccountToken) && !variables.pod.automountServiceAccountToken &&
+        !has(variables.pod.initContainers) &&
+        has(variables.pod.volumes) && variables.pod.volumes.all(v, has(v.hostPath) && v.hostPath.path == '/sys/fs/cgroup') &&
+        size(variables.pod.containers) == 1 &&
+        variables.pod.containers.all(c,
+          c.image == '{{ include "felis.image" . }}' &&
+          !has(c.args) && !has(c.envFrom) && !has(c.env) &&
+          size(c.command) == 7 &&
+          c.command[0] == '/usr/local/bin/felis' && c.command[1] == 'hibernate' &&
+          c.command[2] in ['freeze', 'thaw', 'kill'] &&
+          c.command[3] == '--container' && c.command[4].matches('^[0-9a-f]{64}$') &&
+          c.command[5] == '--expect' && c.command[6].matches('^-?[0-9]{1,19}$') &&
+          has(c.securityContext) &&
+          has(c.securityContext.allowPrivilegeEscalation) && !c.securityContext.allowPrivilegeEscalation &&
+          !(has(c.securityContext.privileged) && c.securityContext.privileged) &&
+          (!has(c.securityContext.capabilities) || !has(c.securityContext.capabilities.add) ||
+           c.securityContext.capabilities.add.all(a, a in ['SYS_PTRACE', 'SYS_NICE'])))
+      message: "felis-operator runs only its hibernate Job in this namespace."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: felis-operator-jobs-{{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+spec:
+  policyName: felis-operator-jobs-{{ .Release.Namespace }}
+  validationActions: [Deny]
