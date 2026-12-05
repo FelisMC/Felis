@@ -182,4 +182,22 @@ describe("SubmissionsPage", () => {
     const staleConfirm = within(staleDialog).getByRole("button", { name: "Confirm Approve" }) as HTMLButtonElement;
     expect(staleConfirm.disabled).toBe(true);
   });
+
+  it("restores this admin's last download from the server after a reload", async () => {
+    const replaced = { ...SUB, id: "sub-8", display_name: "Replaced Pack", reviewed_sha256: "b".repeat(64) };
+    const checked = { ...SUB, reviewed_sha256: SUB.context_sha256 };
+    calls.listSubmissions.mockResolvedValue({ ...PAGE, submissions: [checked, replaced] });
+    renderPage();
+
+    await userEvent.click(await screen.findByText("Replaced Pack"));
+    expect(screen.getByText(/was replaced by a new upload/)).toBeTruthy();
+    const approveButtons = screen.getAllByRole("button", { name: "Approve" }) as HTMLButtonElement[];
+    expect(approveButtons.map((b) => b.disabled)).toEqual([false, true]);
+
+    await userEvent.click(approveButtons[0]);
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Confirm Approve" }));
+    await vi.waitFor(() => expect(calls.approveSubmission).toHaveBeenCalledWith("sub-7", SUB.context_sha256));
+    expect(calls.downloadSubmissionContext).not.toHaveBeenCalled();
+  });
 });

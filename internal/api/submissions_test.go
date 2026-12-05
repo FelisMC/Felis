@@ -35,7 +35,7 @@ type fakeSubmissions struct {
 	pageTotal   int
 	pageCounts  map[submit.Status]int
 	approvedID  string
-	approvedBy  string
+	approvedBy  submit.Reviewer
 	approveErr  error
 	rejectedID  string
 	rejectedBy  string
@@ -126,12 +126,12 @@ func (f *fakeSubmissions) List(_ context.Context, opts submit.ListOpts) (submit.
 	return submit.Page{Submissions: f.listed, Total: f.pageTotal, Counts: f.pageCounts}, f.listErr
 }
 
-func (f *fakeSubmissions) Approve(_ context.Context, id, reviewedBy, expectedDigest string) (*submit.Submission, error) {
-	f.approvedID, f.approvedBy, f.approvedDigest = id, reviewedBy, expectedDigest
+func (f *fakeSubmissions) Approve(_ context.Context, id string, reviewer submit.Reviewer, expectedDigest string) (*submit.Submission, error) {
+	f.approvedID, f.approvedBy, f.approvedDigest = id, reviewer, expectedDigest
 	if f.approveErr != nil {
 		return nil, f.approveErr
 	}
-	return &submit.Submission{ID: id, Status: submit.StatusApproved, ReviewedBy: reviewedBy, BuildID: "bld-1"}, nil
+	return &submit.Submission{ID: id, Status: submit.StatusApproved, ReviewedBy: reviewer.Name, BuildID: "bld-1"}, nil
 }
 
 func (f *fakeSubmissions) Reject(_ context.Context, id, reviewedBy, reason string) (*submit.Submission, error) {
@@ -452,7 +452,7 @@ func TestSubmissionListsForwardThePage(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("code = %d, want 200 (%s)", w.Code, w.Body.String())
 	}
-	want := submit.ListOpts{Status: "approved", Query: "pack", Limit: 5, Offset: 10}
+	want := submit.ListOpts{Status: "approved", Query: "pack", Limit: 5, Offset: 10, Reviewer: "admin-1"}
 	if fs.listOpts != want {
 		t.Fatalf("admin list forwarded %+v, want %+v", fs.listOpts, want)
 	}
@@ -592,8 +592,8 @@ func TestApproveSubmission(t *testing.T) {
 	if fs.approvedID != "sub-9" {
 		t.Errorf("approved id = %q, want sub-9", fs.approvedID)
 	}
-	if fs.approvedBy != "admin@example.net" {
-		t.Errorf("reviewer = %q, want the admin email", fs.approvedBy)
+	if want := (submit.Reviewer{ID: "admin-1", Name: "admin@example.net"}); fs.approvedBy != want {
+		t.Errorf("reviewer = %+v, want %+v", fs.approvedBy, want)
 	}
 }
 
@@ -780,8 +780,36 @@ func TestAdminSubmissionContextRoute(t *testing.T) {
 		if got := w.Header().Get("X-Felis-Context-Sha256"); got != fs.openDigest {
 			t.Fatalf("digest header = %q, want %q", got, fs.openDigest)
 		}
-		if fs.downloadID != "sub-7" || fs.downloadReviewer != "admin@example.net" || fs.downloadDigest != fs.openDigest {
+		if fs.downloadID != "sub-7" || fs.downloadReviewer != "admin-1" || fs.downloadDigest != fs.openDigest {
 			t.Fatalf("review download not recorded accurately: (%q, %q, %q)", fs.downloadID, fs.downloadReviewer, fs.downloadDigest)
+		}
+	})
+
+	t.Run("records only a download the reviewer fetched", func(t *testing.T) {
+		body := "\x1f\x8b\x08\x00blob"
+		sum := sha256.Sum256([]byte(body))
+		for _, tc := range []struct {
+			name, method, site string
+			record             bool
+		}{
+			{"panel fetch", "GET", "same-origin", true},
+			{"address bar", "GET", "none", true},
+			{"head probe", "HEAD", "", false},
+			{"cross-site link", "GET", "cross-site", false},
+			{"sibling subdomain", "GET", "same-site", false},
+		} {
+			fs := &fakeSubmissions{openBody: body, openDigest: hex.EncodeToString(sum[:])}
+			var hdr map[string]string
+			if tc.site != "" {
+				hdr = map[string]string{"Sec-Fetch-Site": tc.site}
+			}
+			w := do(adminSubAPI(fs).ExternalHandler(), tc.method, "/api/v1/submissions/sub-7/context", "", hdr)
+			if w.Code != http.StatusOK {
+				t.Fatalf("%s: code = %d", tc.name, w.Code)
+			}
+			if recorded := fs.downloadID != ""; recorded != tc.record {
+				t.Fatalf("%s: recorded = %v, want %v", tc.name, recorded, tc.record)
+			}
 		}
 	})
 

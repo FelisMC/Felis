@@ -29,15 +29,15 @@ type SubmissionService interface {
 	ListBy(ctx context.Context, submittedBy string, opts submit.ListOpts) (submit.Page, error)
 	List(ctx context.Context, opts submit.ListOpts) (submit.Page, error)
 	// Approve starts one scan-gated build via CAS and rejects a context whose digest differs from expectedDigest.
-	Approve(ctx context.Context, id, reviewedBy, expectedDigest string) (*submit.Submission, error)
+	Approve(ctx context.Context, id string, reviewer submit.Reviewer, expectedDigest string) (*submit.Submission, error)
 	Reject(ctx context.Context, id, reviewedBy, reason string) (*submit.Submission, error)
 	// Withdraw returns 404 for another user's submission and 409 after review.
 	Withdraw(ctx context.Context, id, submittedBy string) (*submit.Submission, error)
 	Delete(ctx context.Context, id string) (*submit.Submission, error)
 	// OpenContext returns the blob and recorded SHA-256, or an empty digest for older uploads; the caller closes the stream.
 	OpenContext(ctx context.Context, id string) (io.ReadCloser, string, error)
-	// RecordReviewDownload records that reviewer downloaded the verified context digest.
-	RecordReviewDownload(ctx context.Context, id, reviewer, digest string) error
+	// RecordReviewDownload records that the reviewer account downloaded the verified context digest.
+	RecordReviewDownload(ctx context.Context, id, reviewerID, digest string) error
 }
 
 func reviewerIdentity(p *Principal) string {
@@ -258,7 +258,11 @@ func (a *API) handleListSubmissions(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, errSubmissionsUnavailable)
 		return
 	}
-	page, err := a.Submissions.List(r.Context(), submissionListOpts(r))
+	opts := submissionListOpts(r)
+	if p := principalFromContext(r.Context()); p != nil {
+		opts.Reviewer = p.UserID
+	}
+	page, err := a.Submissions.List(r.Context(), opts)
 	if err != nil {
 		writeSubmitError(w, r, err)
 		return
@@ -339,7 +343,7 @@ func (a *API) handleApproveSubmission(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	sub, err := a.Submissions.Approve(r.Context(), id, reviewerIdentity(p), body.ExpectedDigest)
+	sub, err := a.Submissions.Approve(r.Context(), id, submit.Reviewer{ID: p.UserID, Name: reviewerIdentity(p)}, body.ExpectedDigest)
 	if err != nil {
 		writeSubmitError(w, r, err)
 		return
@@ -473,13 +477,23 @@ func (a *API) handleAdminSubmissionContext(w http.ResponseWriter, r *http.Reques
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	id := r.PathValue("id")
 	a.audit(r, "submission.context.download", id)
-	if !streamSubmissionContext(w, r, rc, digest) || digest == "" {
+	if !streamSubmissionContext(w, r, rc, digest) || digest == "" || !reviewerFetched(r) {
 		return
 	}
-	if reviewer := reviewerIdentity(principalFromContext(r.Context())); reviewer != "" {
-		if err := a.Submissions.RecordReviewDownload(r.Context(), id, reviewer, digest); err != nil {
+	if p := principalFromContext(r.Context()); p != nil && p.UserID != "" {
+		if err := a.Submissions.RecordReviewDownload(r.Context(), id, p.UserID, digest); err != nil {
 			log.Printf("api: record review download for %s (request_id=%s): %v", id, requestIDFromContext(r.Context()), err)
 		}
+	}
+}
+
+// reviewerFetched accepts a GET from the panel itself, the address bar or a non-browser client.
+func reviewerFetched(r *http.Request) bool {
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "", "same-origin", "none":
+		return r.Method == http.MethodGet
+	default:
+		return false
 	}
 }
 

@@ -1562,27 +1562,37 @@ func TestSubmitStoreContract(t *testing.T) {
 	if got, _ := s.GetSubmission(ctx, id); got.ContextSHA256 != reviewed || got.ContextUploadedAt == nil || !got.ContextUploadedAt.Truncate(time.Microsecond).Equal(uploadedAt) {
 		t.Fatalf("context_sha256/uploaded_at = (%q, %v), want (%q, %v)", got.ContextSHA256, got.ContextUploadedAt, reviewed, uploadedAt)
 	}
-	if ok, err := s.ApproveSubmission(ctx, id, "reviewer@example.net", "registry/x:1", reviewed, now); err != nil || ok {
+	reviewer := submit.Reviewer{ID: "reviewer-id", Name: "reviewer@example.net"}
+	if ok, err := s.ApproveSubmission(ctx, id, reviewer, "registry/x:1", reviewed, now); err != nil || ok {
 		t.Fatalf("approve before reviewer downloaded digest = (%v, %v), want (false, nil)", ok, err)
 	}
-	if err := s.RecordReviewDownload(ctx, id, "reviewer@example.net", reviewed, now); err != nil {
+	if err := s.RecordReviewDownload(ctx, id, reviewer.ID, reviewed, now); err != nil {
 		t.Fatalf("RecordReviewDownload: %v", err)
 	}
-	if has, err := s.HasReviewDownload(ctx, id, "reviewer@example.net", reviewed); err != nil || !has {
-		t.Fatalf("HasReviewDownload = (%v, %v), want (true, nil)", has, err)
+	if ok, err := s.ApproveSubmission(ctx, id, submit.Reviewer{ID: "other-id", Name: reviewer.Name}, "registry/x:1", reviewed, now); err != nil || ok {
+		t.Fatalf("approve by another account under the same name = (%v, %v), want (false, nil)", ok, err)
 	}
-	if ok, err := s.ApproveSubmission(ctx, id, "other-reviewer@example.net", "registry/x:1", reviewed, now); err != nil || ok {
-		t.Fatalf("approve by another reviewer without download = (%v, %v), want (false, nil)", ok, err)
-	}
-	if ok, err := s.ApproveSubmission(ctx, id, "reviewer@example.net", "registry/x:1", swapped, now); err != nil || ok {
+	if ok, err := s.ApproveSubmission(ctx, id, reviewer, "registry/x:1", swapped, now); err != nil || ok {
 		t.Fatalf("approve naming another digest = (%v, %v), want (false, nil)", ok, err)
 	}
+	if err := s.RecordReviewDownload(ctx, id, reviewer.ID, swapped, now.Add(time.Second)); err != nil {
+		t.Fatalf("RecordReviewDownload: %v", err)
+	}
+	if latest, err := s.LatestReviewDownloads(ctx, reviewer.ID, []string{id, "missing"}); err != nil || len(latest) != 1 || latest[id] != swapped {
+		t.Fatalf("LatestReviewDownloads = (%v, %v), want only %s", latest, err, swapped)
+	}
+	if ok, err := s.ApproveSubmission(ctx, id, reviewer, "registry/x:1", reviewed, now); err != nil || ok {
+		t.Fatalf("approve bytes downloaded before the latest download = (%v, %v), want (false, nil)", ok, err)
+	}
+	if err := s.RecordReviewDownload(ctx, id, reviewer.ID, reviewed, now.Add(2*time.Second)); err != nil {
+		t.Fatalf("RecordReviewDownload: %v", err)
+	}
 
-	ok, err := s.ApproveSubmission(ctx, id, "reviewer@example.net", "registry.felis.svc:5000/user-uploads/"+id+":latest", reviewed, now)
+	ok, err := s.ApproveSubmission(ctx, id, reviewer, "registry.felis.svc:5000/user-uploads/"+id+":latest", reviewed, now)
 	if err != nil || !ok {
 		t.Fatalf("ApproveSubmission = (%v, %v), want (true, nil)", ok, err)
 	}
-	if ok, err := s.ApproveSubmission(ctx, id, "reviewer@example.net", "registry/x:1", reviewed, now); err != nil || ok {
+	if ok, err := s.ApproveSubmission(ctx, id, reviewer, "registry/x:1", reviewed, now); err != nil || ok {
 		t.Fatalf("second approve = (%v, %v), want (false, nil)", ok, err)
 	}
 	if ok, err := s.SetContextDigest(ctx, id, swapped, now); err != nil || ok {

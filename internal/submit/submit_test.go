@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -94,7 +95,7 @@ const (
 // fakeStore is an in-memory Store with CAS semantics and error injection.
 type fakeStore struct {
 	subs      map[string]*Submission
-	downloads map[string]time.Time
+	downloads []fakeDownload
 
 	createErr  error
 	countErr   error
@@ -111,15 +112,12 @@ type fakeStore struct {
 	beforeApprove func()
 }
 
-func newFakeStore() *fakeStore {
-	return &fakeStore{
-		subs:      map[string]*Submission{},
-		downloads: map[string]time.Time{},
-	}
-}
+type fakeDownload struct{ id, reviewer, digest string }
 
-func downloadKey(id, reviewer, digest string) string {
-	return id + "\x00" + reviewer + "\x00" + digest
+var testReviewer = Reviewer{ID: "admin-x", Name: "admin@x"}
+
+func newFakeStore() *fakeStore {
+	return &fakeStore{subs: map[string]*Submission{}}
 }
 
 func (f *fakeStore) CreateSubmission(_ context.Context, s *Submission, maxPending int) (int, error) {
@@ -175,7 +173,7 @@ func (f *fakeStore) PageSubmissions(_ context.Context, opts ListOpts) (Page, err
 	return page, nil
 }
 
-func (f *fakeStore) ApproveSubmission(_ context.Context, id, reviewedBy, imageRef, digest string, at time.Time) (bool, error) {
+func (f *fakeStore) ApproveSubmission(ctx context.Context, id string, reviewer Reviewer, imageRef, digest string, at time.Time) (bool, error) {
 	if f.beforeApprove != nil {
 		f.beforeApprove()
 	}
@@ -186,9 +184,12 @@ func (f *fakeStore) ApproveSubmission(_ context.Context, id, reviewedBy, imageRe
 	if !ok || s.Status != StatusPendingReview || s.ContextSHA256 != digest {
 		return false, nil // CAS lost / nonexistent
 	}
+	if latest, _ := f.LatestReviewDownloads(ctx, reviewer.ID, []string{id}); digest != "" && latest[id] != digest {
+		return false, nil
+	}
 	s.Status = StatusApproved
 	s.ImageRef = imageRef
-	s.ReviewedBy = reviewedBy
+	s.ReviewedBy = reviewer.Name
 	t := at
 	s.ReviewedAt = &t
 	return true, nil
@@ -205,17 +206,20 @@ func (f *fakeStore) SetContextDigest(_ context.Context, id, digest string, at ti
 	return true, nil
 }
 
-func (f *fakeStore) RecordReviewDownload(_ context.Context, id, reviewer, digest string, at time.Time) error {
-	if f.downloads == nil {
-		f.downloads = map[string]time.Time{}
-	}
-	f.downloads[downloadKey(id, reviewer, digest)] = at
+// RecordReviewDownload appends, so the last matching entry is the newest download.
+func (f *fakeStore) RecordReviewDownload(_ context.Context, id, reviewerID, digest string, _ time.Time) error {
+	f.downloads = append(f.downloads, fakeDownload{id, reviewerID, digest})
 	return nil
 }
 
-func (f *fakeStore) HasReviewDownload(_ context.Context, id, reviewer, digest string) (bool, error) {
-	_, ok := f.downloads[downloadKey(id, reviewer, digest)]
-	return ok, nil
+func (f *fakeStore) LatestReviewDownloads(_ context.Context, reviewerID string, ids []string) (map[string]string, error) {
+	latest := map[string]string{}
+	for _, d := range f.downloads {
+		if d.reviewer == reviewerID && slices.Contains(ids, d.id) {
+			latest[d.id] = d.digest
+		}
+	}
+	return latest, nil
 }
 
 func (f *fakeStore) RejectSubmission(_ context.Context, id, reviewedBy, reason string, at time.Time) (bool, error) {
@@ -406,7 +410,7 @@ func TestApproveStartsExactlyOneBuildAndLinks(t *testing.T) {
 	m, st, bl := newManager()
 	seed, _ := m.Create(context.Background(), CreateRequest{DisplayName: "Pack", SubmittedBy: "user-1"})
 
-	sub, err := m.Approve(context.Background(), seed.ID, "admin@example.test", "")
+	sub, err := m.Approve(context.Background(), seed.ID, Reviewer{ID: "admin-1", Name: "admin@example.test"}, "")
 	if err != nil {
 		t.Fatalf("Approve: %v", err)
 	}
@@ -470,11 +474,11 @@ func TestApproveIsCASNoDoubleBuild(t *testing.T) {
 	m, _, bl := newManager()
 	seed, _ := m.Create(context.Background(), CreateRequest{DisplayName: "Pack", SubmittedBy: "user-1"})
 
-	if _, err := m.Approve(context.Background(), seed.ID, "admin@x", ""); err != nil {
+	if _, err := m.Approve(context.Background(), seed.ID, testReviewer, ""); err != nil {
 		t.Fatalf("first Approve: %v", err)
 	}
 	// A second approve loses the CAS and starts no build.
-	_, err := m.Approve(context.Background(), seed.ID, "admin@x", "")
+	_, err := m.Approve(context.Background(), seed.ID, testReviewer, "")
 	if !errors.Is(err, ErrAlreadyReviewed) {
 		t.Fatalf("second Approve err = %v, want ErrAlreadyReviewed", err)
 	}
@@ -489,7 +493,7 @@ func TestApproveRejectedSubmission(t *testing.T) {
 	if _, err := m.Reject(context.Background(), seed.ID, "admin@x", "nope"); err != nil {
 		t.Fatalf("Reject: %v", err)
 	}
-	_, err := m.Approve(context.Background(), seed.ID, "admin@x", "")
+	_, err := m.Approve(context.Background(), seed.ID, testReviewer, "")
 	if !errors.Is(err, ErrAlreadyReviewed) {
 		t.Fatalf("Approve after reject err = %v, want ErrAlreadyReviewed", err)
 	}
@@ -500,7 +504,7 @@ func TestApproveRejectedSubmission(t *testing.T) {
 
 func TestApproveUnknown(t *testing.T) {
 	m, _, _ := newManager()
-	_, err := m.Approve(context.Background(), "sub-nope", "admin@x", "")
+	_, err := m.Approve(context.Background(), "sub-nope", testReviewer, "")
 	if !errors.Is(err, ErrNotFound) {
 		t.Fatalf("err = %v, want ErrNotFound", err)
 	}
@@ -512,7 +516,7 @@ func TestApproveBuildFailureLeavesApprovedUnlinked(t *testing.T) {
 	bl.submitErr = errors.New("apiserver unreachable")
 	seed, _ := m.Create(context.Background(), CreateRequest{DisplayName: "Pack", SubmittedBy: "user-1"})
 
-	_, err := m.Approve(context.Background(), seed.ID, "admin@x", "")
+	_, err := m.Approve(context.Background(), seed.ID, testReviewer, "")
 	if err == nil {
 		t.Fatal("Approve should surface the build hand-off failure")
 	}
@@ -537,7 +541,7 @@ func TestApproveLinkFailureNamesRunningBuild(t *testing.T) {
 	st.linkErr = errors.New("db write timeout")
 	seed, _ := m.Create(context.Background(), CreateRequest{DisplayName: "Pack", SubmittedBy: "user-1"})
 
-	_, err := m.Approve(context.Background(), seed.ID, "admin@x", "")
+	_, err := m.Approve(context.Background(), seed.ID, testReviewer, "")
 	if err == nil {
 		t.Fatal("Approve must surface the link-write failure (a build is running)")
 	}
@@ -576,7 +580,7 @@ func TestApproveValidatesBeforeCAS(t *testing.T) {
 	m.Registry = "" // derived ref becomes "/user-uploads/...", not host-qualified
 	seed, _ := m.Create(context.Background(), CreateRequest{DisplayName: "Pack", SubmittedBy: "user-1"})
 
-	_, err := m.Approve(context.Background(), seed.ID, "admin@x", "")
+	_, err := m.Approve(context.Background(), seed.ID, testReviewer, "")
 	if !errors.Is(err, build.ErrInvalid) {
 		t.Fatalf("err = %v, want build.ErrInvalid (pre-CAS validation)", err)
 	}
@@ -910,10 +914,10 @@ func TestApprovedContextsLeaveTheUploadersBudget(t *testing.T) {
 	if _, err := upload(b); !errors.Is(err, ErrQuotaExceeded) {
 		t.Fatalf("upload B beside a pending A = %v, want ErrQuotaExceeded", err)
 	}
-	if err := m.RecordReviewDownload(ctx, a.ID, "admin@example.test", a.ContextSHA256); err != nil {
+	if err := m.RecordReviewDownload(ctx, a.ID, testReviewer.ID, a.ContextSHA256); err != nil {
 		t.Fatalf("record review download A: %v", err)
 	}
-	if _, err := m.Approve(ctx, a.ID, "admin@example.test", a.ContextSHA256); err != nil {
+	if _, err := m.Approve(ctx, a.ID, testReviewer, a.ContextSHA256); err != nil {
 		t.Fatalf("approve A: %v", err)
 	}
 	if _, err := upload(b); err != nil {
@@ -1098,7 +1102,7 @@ func TestApproveRefusesMissingContext(t *testing.T) {
 	m.Blobs = newFakeBlobs() // empty → Exists=false
 	seed, _ := m.Create(context.Background(), CreateRequest{DisplayName: "Pack", SubmittedBy: "user-1"})
 
-	_, err := m.Approve(context.Background(), seed.ID, "admin@x", sha256Hex("never uploaded"))
+	_, err := m.Approve(context.Background(), seed.ID, testReviewer, sha256Hex("never uploaded"))
 	if !errors.Is(err, ErrInvalid) {
 		t.Fatalf("err = %v, want ErrInvalid (no context uploaded)", err)
 	}
@@ -1123,11 +1127,11 @@ func TestApproveProceedsWithUploadedContext(t *testing.T) {
 	if up.ContextSHA256 != sha256Hex(gzBody("mods")) || up.ContextUploadedAt == nil {
 		t.Fatalf("upload digest/time = (%q, %v), want stored sha256 and timestamp", up.ContextSHA256, up.ContextUploadedAt)
 	}
-	if err := m.RecordReviewDownload(context.Background(), seed.ID, "admin@x", up.ContextSHA256); err != nil {
+	if err := m.RecordReviewDownload(context.Background(), seed.ID, testReviewer.ID, up.ContextSHA256); err != nil {
 		t.Fatalf("RecordReviewDownload: %v", err)
 	}
 
-	sub, err := m.Approve(context.Background(), seed.ID, "admin@x", up.ContextSHA256)
+	sub, err := m.Approve(context.Background(), seed.ID, testReviewer, up.ContextSHA256)
 	if err != nil {
 		t.Fatalf("Approve: %v", err)
 	}
@@ -1152,12 +1156,12 @@ func TestApproveBindsTheReviewedDigest(t *testing.T) {
 		t.Fatal(err)
 	}
 	reviewed := sha256Hex(benign)
-	if err := m.RecordReviewDownload(ctx, seed.ID, "admin@x", reviewed); err != nil {
+	if err := m.RecordReviewDownload(ctx, seed.ID, testReviewer.ID, reviewed); err != nil {
 		t.Fatal(err)
 	}
 
 	// Approving without downloading first (even with the matching digest) must be refused.
-	if err := m.RecordReviewDownload(ctx, seed.ID, "admin@other", reviewed); err != nil {
+	if err := m.RecordReviewDownload(ctx, seed.ID, "admin-other", reviewed); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1166,22 +1170,33 @@ func TestApproveBindsTheReviewedDigest(t *testing.T) {
 		t.Fatal(err)
 	}
 	evilDigest := sha256Hex(evil)
-	if _, err := m.Approve(ctx, seed.ID, "admin@x", reviewed); !errors.Is(err, ErrContextChanged) {
+	if _, err := m.Approve(ctx, seed.ID, testReviewer, reviewed); !errors.Is(err, ErrContextChanged) {
 		t.Fatalf("approve after a swap = %v, want ErrContextChanged", err)
 	}
-	if _, err := m.Approve(ctx, seed.ID, "admin@x", evilDigest); !errors.Is(err, ErrContextNotReviewed) {
-		t.Fatalf("approve new upload without downloading it = %v, want ErrContextNotReviewed", err)
+	if _, err := m.Approve(ctx, seed.ID, testReviewer, evilDigest); !errors.Is(err, ErrContextChanged) {
+		t.Fatalf("approve a new upload after reviewing an older one = %v, want ErrContextChanged", err)
+	}
+	if err := m.RecordReviewDownload(ctx, seed.ID, testReviewer.ID, evilDigest); err != nil {
+		t.Fatal(err)
 	}
 
-	// The swap lands between the Manager's read and its CAS.
+	// The benign bytes come back after the reviewer last looked at the evil ones.
 	if _, err := m.UploadContext(ctx, seed.ID, "user-1", strings.NewReader(benign)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Approve(ctx, seed.ID, "unreviewed-admin@x", reviewed); !errors.Is(err, ErrContextNotReviewed) {
+	if _, err := m.Approve(ctx, seed.ID, testReviewer, reviewed); !errors.Is(err, ErrContextChanged) {
+		t.Fatalf("approve bytes the reviewer saw before their latest download = %v, want ErrContextChanged", err)
+	}
+	if _, err := m.Approve(ctx, seed.ID, Reviewer{ID: "admin-unreviewed", Name: testReviewer.Name}, reviewed); !errors.Is(err, ErrContextNotReviewed) {
 		t.Fatalf("approve by reviewer who never downloaded = %v, want ErrContextNotReviewed", err)
 	}
+
+	// The swap lands between the Manager's read and its CAS.
+	if err := m.RecordReviewDownload(ctx, seed.ID, testReviewer.ID, reviewed); err != nil {
+		t.Fatal(err)
+	}
 	st.beforeApprove = func() { st.subs[seed.ID].ContextSHA256 = sha256Hex(evil) }
-	if _, err := m.Approve(ctx, seed.ID, "admin@x", reviewed); !errors.Is(err, ErrContextChanged) {
+	if _, err := m.Approve(ctx, seed.ID, testReviewer, reviewed); !errors.Is(err, ErrContextChanged) {
 		t.Fatalf("approve racing a swap = %v, want ErrContextChanged", err)
 	}
 	st.beforeApprove = nil
@@ -1190,16 +1205,49 @@ func TestApproveBindsTheReviewedDigest(t *testing.T) {
 	}
 
 	for _, bad := range []string{"", "not-a-digest"} {
-		if _, err := m.Approve(ctx, seed.ID, "admin@x", bad); !errors.Is(err, ErrInvalid) {
+		if _, err := m.Approve(ctx, seed.ID, testReviewer, bad); !errors.Is(err, ErrInvalid) {
 			t.Fatalf("approve with digest %q = %v, want ErrInvalid", bad, err)
 		}
 	}
 
 	// A context uploaded before digests were recorded must be uploaded again.
 	st.subs[seed.ID].ContextSHA256 = ""
-	if _, err := m.Approve(ctx, seed.ID, "admin@x", reviewed); !errors.Is(err, ErrInvalid) ||
+	if _, err := m.Approve(ctx, seed.ID, testReviewer, reviewed); !errors.Is(err, ErrInvalid) ||
 		!strings.Contains(err.Error(), "upload it again") {
 		t.Fatalf("approve of an undigested context = %v, want the re-upload instruction", err)
+	}
+}
+
+func TestAdminListCarriesTheReviewersLatestDownload(t *testing.T) {
+	ctx := context.Background()
+	m, _, _ := newManager()
+	seen, _ := m.Create(ctx, CreateRequest{DisplayName: "Seen", SubmittedBy: "user-1"})
+	unseen, _ := m.Create(ctx, CreateRequest{DisplayName: "Unseen", SubmittedBy: "user-2"})
+	older, newer := sha256Hex(gzBody("a")), sha256Hex(gzBody("b"))
+	for _, d := range []string{older, newer} {
+		if err := m.RecordReviewDownload(ctx, seen.ID, testReviewer.ID, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.RecordReviewDownload(ctx, unseen.ID, "admin-other", older); err != nil {
+		t.Fatal(err)
+	}
+
+	page, err := m.List(ctx, ListOpts{Reviewer: testReviewer.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, s := range page.Submissions {
+		got[s.ID] = s.ReviewedSHA256
+	}
+	if got[seen.ID] != newer || got[unseen.ID] != "" {
+		t.Fatalf("reviewed digests = %v, want %s only on %s", got, newer, seen.ID)
+	}
+
+	mine, err := m.ListBy(ctx, "user-1", ListOpts{Reviewer: testReviewer.ID})
+	if err != nil || len(mine.Submissions) != 1 || mine.Submissions[0].ReviewedSHA256 != "" {
+		t.Fatalf("submitter list = %+v, %v; want no reviewer digest", mine.Submissions, err)
 	}
 }
 

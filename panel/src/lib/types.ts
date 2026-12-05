@@ -947,6 +947,8 @@ export interface Submission {
   context_sha256?: string;
   /** Timestamp when the current context digest was uploaded (migration 0045). */
   context_uploaded_at?: string;
+  /** Digest this admin downloaded last; only the admin list carries it. */
+  reviewed_sha256?: string;
 }
 
 // received is the next offset; part_max_bytes and max_context_bytes bound uploads.

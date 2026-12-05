@@ -71,7 +71,7 @@ func TestSubmitStorePageSubmissions(t *testing.T) {
 		Status: submit.StatusPendingReview, CreatedAt: base}, 100); err != nil {
 		t.Fatalf("CreateSubmission(bob): %v", err)
 	}
-	if won, err := s.ApproveSubmission(ctx, ids[1], "admin", "registry/x", "", mustNow()); err != nil || !won {
+	if won, err := s.ApproveSubmission(ctx, ids[1], submit.Reviewer{ID: "admin", Name: "admin"}, "registry/x", "", mustNow()); err != nil || !won {
 		t.Fatalf("approve = %v, %v", won, err)
 	}
 	if won, err := s.RejectSubmission(ctx, ids[0], "admin", "no", mustNow()); err != nil || !won {

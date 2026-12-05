@@ -825,7 +825,7 @@ export interface paths {
         put?: never;
         /**
          * Submit a console command during startup or running (owner-or-admin).
-         * @description Requires desiredState Running and phase Starting or Running, but not readiness. Maintenance blocks input without creating a world volume. Commands are single-line and limited to 1024 UTF-8 bytes. RCON is tried first for its reply. Only failure before command execution starts may fall back once to the running game container's stdin. The fixed attach sends one line without a TTY and without reading stdout or stderr. Commands to one server are serialized and waiting is cancelable. Once execution starts, loss of a reply or interrupted delivery returns command_outcome_unknown and never automatically sends a second command. A stdin success confirms submission, not completion; check the console log for results. An older Pod without stdin needs a normal restart. RCON passwords are never accepted or returned.
+         * @description Requires desiredState Running and phase Starting or Running, but not readiness. Maintenance blocks input without creating a world volume. Commands are single-line and limited to 1024 UTF-8 bytes. RCON is tried first for its reply. Only failure before command execution starts may fall back once to the running game container's stdin. The fixed attach sends one line without a TTY and without reading stdout or stderr. Commands to one server are serialized and waiting is cancelable. Once execution starts, loss of a reply or interrupted delivery returns command_outcome_unknown and never automatically sends a second command. A stdin success confirms submission, not completion; check the console log for results. An older Pod without stdin needs a normal restart. RCON passwords are never accepted or returned. op, deop and LuckPerms commands, typed directly or inside execute, need manage access; an operator collaborator gets 403 permission_command_needs_manager.
          */
         post: operations["command"];
         delete?: never;
@@ -2703,7 +2703,7 @@ export interface paths {
         put?: never;
         /**
          * Begin an upload session for a running or stopped server (owner-or-admin).
-         * @description A file of any size goes up in parts: this begins a session for path and the file's size, PUT …/uploads/{id}?offset= sends each part (at most part_max_bytes, 32 MiB, so each fits the edge's body limit), and POST …/uploads/{id}/commit lands it. There is no size ceiling but felis-api's staging disk, and room for the whole file is reserved here, so an upload that begins is one the disk can finish (507 upload_staging_full otherwise). A session belongs to the account and server it was begun for, answers no one else, and is dropped after 6 hours untouched. Four sessions per account at a time. Sessions do not survive a felis-api restart.
+         * @description A file up to the staging limit goes up in parts: this begins a session for path and the file's size, PUT …/uploads/{id}?offset= sends each part (at most part_max_bytes, 32 MiB, so each fits the edge's body limit), and POST …/uploads/{id}/commit lands it. A single file and each account's staged bytes across all its uploads are each capped at half of felis-api's staging volume, at least 2 GiB (413 upload_too_large / 429 upload_quota_exceeded), concurrent sessions are bounded (429 too_many_uploads), and free staging disk space is reserved up front (507 upload_staging_full). A session belongs to the account and server it was begun for, answers no one else, expires after 15 minutes with no bytes received, 6 hours untouched, or 24 hours total. Sessions do not survive a felis-api restart.
          */
         post: operations["beginServerFileUpload"];
         delete?: never;
@@ -4030,7 +4030,7 @@ export interface paths {
         };
         /**
          * Download a submission's uploaded build context (admin; user-directed lane over §16).
-         * @description The reviewer's read path to the artifact they are about to approve: the executed Dockerfile lives inside this tarball (Kaniko runs the context's root `Dockerfile`), so without it the human gate would be blind. Streams the stored context.tar.gz verbatim with an attachment disposition — the same bytes the build Pod fetches over the internal face. 404 when the submission is unknown or has no uploaded context; 503 when the deployment's context store has no implemented transport.
+         * @description The reviewer's read path to the artifact they are about to approve: the executed Dockerfile lives inside this tarball (Kaniko runs the context's root `Dockerfile`), so without it the human gate would be blind. Streams the stored context.tar.gz verbatim with an attachment disposition — the same bytes the build Pod fetches over the internal face. A complete, digest-verified GET counts as this admin account's download for approval unless a browser marks it as started by another site (Sec-Fetch-Site cross-site or same-site); HEAD never counts. 404 when the submission is unknown or has no uploaded context; 503 when the deployment's context store has no implemented transport.
          */
         get: operations["downloadSubmissionContext"];
         put?: never;
@@ -5717,6 +5717,13 @@ export interface components {
             context_ref: string;
             /** @description Lowercase hex sha256 of the uploaded context tarball; omitted until one is uploaded. Approval must name it. */
             context_sha256?: string;
+            /**
+             * Format: date-time
+             * @description Timestamp when the current context_sha256 was uploaded; omitted until an upload occurs.
+             */
+            context_uploaded_at?: string;
+            /** @description On the admin list only, the context_sha256 the listing admin downloaded most recently; omitted when they have not downloaded this submission's context. */
+            reviewed_sha256?: string;
             /** @enum {string} */
             status: "pending_review" | "approved" | "rejected";
             /** @description Platform-derived push target, set at approval. */
@@ -5732,11 +5739,6 @@ export interface components {
             build_error?: string;
             reviewed_by?: string;
             reject_reason?: string;
-            /**
-             * Format: date-time
-             * @description Omitted until the build context archive has been uploaded.
-             */
-            context_uploaded_at?: string;
             /** Format: date-time */
             created_at: string;
             /**
@@ -9952,7 +9954,7 @@ export interface operations {
                     memory?: string;
                     /** @description The world's storage quota. Growth counts against the caller's storage quota; a size at or below the last measured use is refused with 409 storage_below_usage. */
                     storage?: string;
-                    /** @description The CPU limit; empty removes it. */
+                    /** @description The CPU limit; empty removes it. While a CPU quota is in effect, removing it or growing a server that has none is 400 cpu_limit_required. */
                     cpu?: string;
                     software?: components["schemas"]["SoftwareRequest"];
                     confirmSoftwareChange?: boolean;
@@ -13123,6 +13125,15 @@ export interface operations {
             };
             /** @description The file is over 64 MiB, the most one request carries (too_large); send it as an upload session instead. */
             413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The account's uploads in flight already hold its staging budget (upload_quota_exceeded); retry once they finish. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16870,7 +16881,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description The context_sha256 the admin reviewed: the X-Felis-Context-Sha256 header of the context they downloaded, or the listed one. A context uploaded again since answers 409 context_changed. */
+                    /** @description The context_sha256 the admin reviewed: the X-Felis-Context-Sha256 header of the context they downloaded. It must be the current context and the one this admin account downloaded most recently. */
                     expected_digest: string;
                 };
             };
@@ -16889,7 +16900,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description The submission has already been reviewed (already_reviewed), its context was not yet downloaded by the reviewing admin (context_not_reviewed), or its context was uploaded again after the reviewed digest (context_changed). */
+            /** @description The submission has already been reviewed (already_reviewed), the context was uploaded again after this admin's latest download (context_changed), or this admin has never downloaded it (context_not_reviewed). */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -93,6 +93,10 @@ export function SubmissionsPage({ embedded = false }: { embedded?: boolean } = {
     if (data && data.submissions.length === 0 && page > 1) setPage(Math.max(1, Math.ceil(data.total / PAGE_SIZE)));
   }, [data, page]);
 
+  function reviewedDigestOf(sub: Submission): string | undefined {
+    return reviewedDigests[sub.id] ?? sub.reviewed_sha256;
+  }
+
   function openApproveDialog(sub: Submission) {
     setApprovingId(sub.id);
     setApprovingFallback(sub);
@@ -270,7 +274,7 @@ export function SubmissionsPage({ embedded = false }: { embedded?: boolean } = {
                       anyDownloading={!!downloadingId}
                       isDownloading={downloadingId === sub.id}
                       confirmingDelete={confirmingDelete === sub.id}
-                      reviewedDigest={reviewedDigests[sub.id]}
+                      reviewedDigest={reviewedDigestOf(sub)}
                       onToggleExpand={() => setExpandedId(expandedId === sub.id ? null : sub.id)}
                       onOpenApprove={() => openApproveDialog(sub)}
                       onOpenReject={() => openRejectDialog(sub.id)}
@@ -295,7 +299,7 @@ export function SubmissionsPage({ embedded = false }: { embedded?: boolean } = {
 
       <ApproveSubmissionDialog
         submission={approvingSub}
-        reviewedDigest={approvingSub ? reviewedDigests[approvingSub.id] : undefined}
+        reviewedDigest={approvingSub ? reviewedDigestOf(approvingSub) : undefined}
         manualDigest={manualDigest}
         locale={locale}
         now={now}

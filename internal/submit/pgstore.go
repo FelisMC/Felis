@@ -107,15 +107,16 @@ func (s *PGStore) cas(ctx context.Context, q string, args ...any) (bool, error) 
 	return n > 0, err
 }
 
-func (s *PGStore) ApproveSubmission(ctx context.Context, id, reviewedBy, imageRef, digest string, at time.Time) (bool, error) {
+func (s *PGStore) ApproveSubmission(ctx context.Context, id string, reviewer Reviewer, imageRef, digest string, at time.Time) (bool, error) {
 	const q = `UPDATE image_submissions
 		SET status = 'approved', image_ref = $2, reviewed_by = $3, reviewed_at = $4
 		WHERE id = $1 AND status = 'pending_review' AND COALESCE(context_sha256, '') = $5
-		  AND ($5 = '' OR EXISTS (
-			SELECT 1 FROM submission_context_downloads d
-			WHERE d.submission_id = $1 AND d.reviewer_id = $3 AND d.context_sha256 = $5
-		  ))`
-	return s.cas(ctx, q, id, imageRef, reviewedBy, at, digest)
+		  AND ($5 = '' OR (
+			SELECT d.context_sha256 FROM submission_context_downloads d
+			WHERE d.submission_id = $1 AND d.reviewer_id = $6
+			ORDER BY d.downloaded_at DESC LIMIT 1
+		  ) = $5)`
+	return s.cas(ctx, q, id, imageRef, reviewer.Name, at, digest, reviewer.ID)
 }
 
 func (s *PGStore) SetContextDigest(ctx context.Context, id, digest string, at time.Time) (bool, error) {
@@ -133,14 +134,25 @@ func (s *PGStore) RecordReviewDownload(ctx context.Context, id, reviewer, digest
 	return err
 }
 
-func (s *PGStore) HasReviewDownload(ctx context.Context, id, reviewer, digest string) (bool, error) {
-	const q = `SELECT EXISTS(
-		SELECT 1 FROM submission_context_downloads
-		WHERE submission_id = $1 AND reviewer_id = $2 AND context_sha256 = $3
-	)`
-	var exists bool
-	err := s.db.QueryRowContext(ctx, q, id, reviewer, digest).Scan(&exists)
-	return exists, err
+func (s *PGStore) LatestReviewDownloads(ctx context.Context, reviewerID string, ids []string) (map[string]string, error) {
+	const q = `SELECT DISTINCT ON (submission_id) submission_id, context_sha256
+		FROM submission_context_downloads
+		WHERE reviewer_id = $1 AND submission_id = ANY($2::text[])
+		ORDER BY submission_id, downloaded_at DESC`
+	rows, err := s.db.QueryContext(ctx, q, reviewerID, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	latest := map[string]string{}
+	for rows.Next() {
+		var id, digest string
+		if err := rows.Scan(&id, &digest); err != nil {
+			return nil, err
+		}
+		latest[id] = digest
+	}
+	return latest, rows.Err()
 }
 
 func (s *PGStore) RejectSubmission(ctx context.Context, id, reviewedBy, reason string, at time.Time) (bool, error) {

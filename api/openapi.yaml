@@ -2120,6 +2120,11 @@ components:
           type: string
           format: date-time
           description: Timestamp when the current context_sha256 was uploaded; omitted until an upload occurs.
+        reviewed_sha256:
+          type: string
+          description: >-
+            On the admin list only, the context_sha256 the listing admin downloaded most recently;
+            omitted when they have not downloaded this submission's context.
         status:
           type: string
           enum: [pending_review, approved, rejected]
@@ -12801,8 +12806,8 @@ paths:
                   type: string
                   description: >-
                     The context_sha256 the admin reviewed: the X-Felis-Context-Sha256 header of
-                    the context they downloaded, or the listed one. A context uploaded again since
-                    answers 409 context_changed.
+                    the context they downloaded. It must be the current context and the one this
+                    admin account downloaded most recently.
       responses:
         '200':
           description: The approved submission, with the linked build id.
@@ -12819,9 +12824,9 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           description: >-
-            The submission has already been reviewed (already_reviewed), its context was
-            uploaded again after the reviewed digest (context_changed), or the approving
-            reviewer has not downloaded this version (context_not_reviewed).
+            The submission has already been reviewed (already_reviewed), the context was
+            uploaded again after this admin's latest download (context_changed), or this
+            admin has never downloaded it (context_not_reviewed).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -12838,7 +12843,10 @@ paths:
         executed Dockerfile lives inside this tarball (Kaniko runs the context's
         root `Dockerfile`), so without it the human gate would be blind. Streams
         the stored context.tar.gz verbatim with an attachment disposition — the
-        same bytes the build Pod fetches over the internal face. 404 when the
+        same bytes the build Pod fetches over the internal face. A complete,
+        digest-verified GET counts as this admin account's download for approval
+        unless a browser marks it as started by another site (Sec-Fetch-Site
+        cross-site or same-site); HEAD never counts. 404 when the
         submission is unknown or has no uploaded context; 503 when the
         deployment's context store has no implemented transport.
       x-felis-face: [external]

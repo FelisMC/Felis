@@ -90,6 +90,14 @@ type Submission struct {
 	// ContextSHA256 is empty before upload; approval and fetching must bind to its recorded digest.
 	ContextSHA256     string     `json:"context_sha256,omitempty"`
 	ContextUploadedAt *time.Time `json:"context_uploaded_at,omitempty"`
+	// ReviewedSHA256 is the listing reviewer's latest downloaded digest, filled only when ListOpts.Reviewer is set.
+	ReviewedSHA256 string `json:"reviewed_sha256,omitempty"`
+}
+
+// Reviewer keys context downloads by account ID and shows Name as reviewed_by.
+type Reviewer struct {
+	ID   string
+	Name string
 }
 
 // ListOpts.SubmittedBy empty selects all users; Status is exact and Query is case-insensitive across ID, submitter and label.
@@ -99,6 +107,7 @@ type ListOpts struct {
 	Query       string
 	Limit       int
 	Offset      int
+	Reviewer    string
 }
 
 // Page.Counts ignores Status and Query filters while Total reflects them; both remain scoped to SubmittedBy.
@@ -120,12 +129,13 @@ type Store interface {
 	// ListSubmissions is a full scan for budgets and retention; user-facing lists must use PageSubmissions.
 	ListSubmissions(ctx context.Context) ([]Submission, error)
 	PageSubmissions(ctx context.Context, opts ListOpts) (Page, error)
-	// ApproveSubmission compare-and-sets pending status and context digest; only the winner may start a build.
-	ApproveSubmission(ctx context.Context, id, reviewedBy, imageRef, digest string, at time.Time) (won bool, err error)
+	// ApproveSubmission compare-and-sets pending status, context digest and the reviewer's latest download; only the winner may start a build.
+	ApproveSubmission(ctx context.Context, id string, reviewer Reviewer, imageRef, digest string, at time.Time) (won bool, err error)
 	// SetContextDigest returns false if the row stopped being pending.
 	SetContextDigest(ctx context.Context, id, digest string, at time.Time) (bool, error)
-	RecordReviewDownload(ctx context.Context, id, reviewer, digest string, at time.Time) error
-	HasReviewDownload(ctx context.Context, id, reviewer, digest string) (bool, error)
+	RecordReviewDownload(ctx context.Context, id, reviewerID, digest string, at time.Time) error
+	// LatestReviewDownloads maps each listed submission the reviewer downloaded to the digest downloaded last.
+	LatestReviewDownloads(ctx context.Context, reviewerID string, ids []string) (map[string]string, error)
 	// RejectSubmission atomically records the verdict and reports whether this call won.
 	RejectSubmission(ctx context.Context, id, reviewedBy, reason string, at time.Time) (won bool, err error)
 	// LinkBuild runs after Submit; a missing build ID can still mean a build is running if linkage failed.
@@ -618,23 +628,24 @@ func (c *cappedReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// RecordReviewDownload persists that reviewer downloaded the verified context digest.
-func (m *Manager) RecordReviewDownload(ctx context.Context, id, reviewer, digest string) error {
-	if strings.TrimSpace(reviewer) == "" {
+// RecordReviewDownload persists that the reviewer account downloaded the verified context digest.
+func (m *Manager) RecordReviewDownload(ctx context.Context, id, reviewerID, digest string) error {
+	if strings.TrimSpace(reviewerID) == "" {
 		return invalidf("reviewer identity is required")
 	}
 	digest = strings.ToLower(strings.TrimSpace(digest))
 	if !build.IsSHA256Hex(digest) {
 		return invalidf("digest must be a 64-character sha256")
 	}
-	return m.Store.RecordReviewDownload(ctx, id, reviewer, digest, m.now())
+	return m.Store.RecordReviewDownload(ctx, id, reviewerID, digest, m.now())
 }
 
 // Approve validates before CAS and starts a build only for the winner; approval never bypasses the scan gate.
-func (m *Manager) Approve(ctx context.Context, id, reviewedBy, expectedDigest string) (*Submission, error) {
-	if strings.TrimSpace(reviewedBy) == "" {
+func (m *Manager) Approve(ctx context.Context, id string, reviewer Reviewer, expectedDigest string) (*Submission, error) {
+	if strings.TrimSpace(reviewer.ID) == "" || strings.TrimSpace(reviewer.Name) == "" {
 		return nil, invalidf("reviewer identity is required")
 	}
+	reviewedBy := reviewer.Name
 	expectedDigest = strings.ToLower(strings.TrimSpace(expectedDigest))
 	if m.Blobs != nil && !build.IsSHA256Hex(expectedDigest) {
 		return nil, invalidf("expected_digest must be the sha256 of the context you reviewed (64 hex characters)")
@@ -663,12 +674,16 @@ func (m *Manager) Approve(ctx context.Context, id, reviewedBy, expectedDigest st
 		if sub.ContextSHA256 != expectedDigest {
 			return nil, ErrContextChanged
 		}
-		downloaded, err := m.Store.HasReviewDownload(ctx, id, reviewedBy, expectedDigest)
+		latest, err := m.Store.LatestReviewDownloads(ctx, reviewer.ID, []string{id})
 		if err != nil {
 			return nil, err
 		}
-		if !downloaded {
+		switch latest[id] {
+		case expectedDigest:
+		case "":
 			return nil, ErrContextNotReviewed
+		default:
+			return nil, ErrContextChanged
 		}
 	}
 
@@ -690,7 +705,7 @@ func (m *Manager) Approve(ctx context.Context, id, reviewedBy, expectedDigest st
 	}
 
 	now := m.now()
-	won, err := m.Store.ApproveSubmission(ctx, id, reviewedBy, imageRef, sub.ContextSHA256, now)
+	won, err := m.Store.ApproveSubmission(ctx, id, reviewer, imageRef, sub.ContextSHA256, now)
 	if err != nil {
 		return nil, err
 	}
@@ -832,7 +847,7 @@ func (m *Manager) ListBy(ctx context.Context, submittedBy string, opts ListOpts)
 	if strings.TrimSpace(submittedBy) == "" {
 		return Page{}, invalidf("submitter identity is required")
 	}
-	opts.SubmittedBy = submittedBy
+	opts.SubmittedBy, opts.Reviewer = submittedBy, ""
 	return m.page(ctx, opts)
 }
 
@@ -848,7 +863,22 @@ func (m *Manager) page(ctx context.Context, opts ListOpts) (Page, error) {
 	}
 	opts.Limit = min(opts.Limit, MaxListLimit)
 	opts.Offset = max(opts.Offset, 0)
-	return m.Store.PageSubmissions(ctx, opts)
+	page, err := m.Store.PageSubmissions(ctx, opts)
+	if err != nil || opts.Reviewer == "" || len(page.Submissions) == 0 {
+		return page, err
+	}
+	ids := make([]string, len(page.Submissions))
+	for i, s := range page.Submissions {
+		ids[i] = s.ID
+	}
+	latest, err := m.Store.LatestReviewDownloads(ctx, opts.Reviewer, ids)
+	if err != nil {
+		return Page{}, err
+	}
+	for i := range page.Submissions {
+		page.Submissions[i].ReviewedSHA256 = latest[page.Submissions[i].ID]
+	}
+	return page, nil
 }
 
 var _ Builds = (*build.Builder)(nil)
