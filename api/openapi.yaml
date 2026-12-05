@@ -5716,9 +5716,10 @@ paths:
         mail, so this never becomes a staff-enumeration oracle. A staff account that
         spent its daily wrong-code budget gets the same neutral 202. One code is mailed
         per recipient per minute: a staff start inside that window opens a real request
-        but mails nothing, and the code already in the inbox finishes it. A start never
-        cancels the codes already mailed (the three newest live codes all work). Gated on
-        local_auth_enabled.
+        but mails nothing, and the code already in the inbox finishes it. The same client
+        asking for the same address again within that minute gets 429 rate_limited, whatever
+        the address. A start never cancels the codes already mailed (the three newest live
+        codes all work). Gated on local_auth_enabled.
       x-felis-face: [external]
       x-felis-tier: public
       security: []
@@ -5761,8 +5762,9 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         '429':
           description: >-
-            This client address called the sign-in doors too often (rate_limited, with Retry-After);
-            or the install-wide mail budget is spent (mail_rate_limited, with Retry-After).
+            This client address called the sign-in doors too often, or asked for this address
+            within the last minute (rate_limited, with Retry-After); or the install-wide mail
+            budget is spent (mail_rate_limited, with Retry-After).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }

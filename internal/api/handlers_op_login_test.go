@@ -30,6 +30,14 @@ func seedOpLoginAPI(t *testing.T) (*API, *fakeRepo, *captureMailer) {
 func startOp(eh http.Handler, email string) *httptest.ResponseRecorder {
 	return do(eh, "POST", "/api/v1/auth/op-login/start", `{"email":"`+email+`"}`, jsonHeader)
 }
+func startOpFrom(eh http.Handler, email, remoteAddr string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest("POST", "/api/v1/auth/op-login/start", strings.NewReader(`{"email":"`+email+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.RemoteAddr = remoteAddr
+	w := httptest.NewRecorder()
+	eh.ServeHTTP(w, req)
+	return w
+}
 func statusOp(eh http.Handler, id string) *httptest.ResponseRecorder {
 	return do(eh, "GET", "/api/v1/auth/op-login/status/"+id, "", nil)
 }
@@ -220,10 +228,9 @@ func TestOpLoginStartNeutral(t *testing.T) {
 			repo.audits[0].ActorUserID != wantUser {
 			t.Errorf("neutral start audits = %+v, want one auth.op_login.failed %s by %q", repo.audits, wantReason, wantUser)
 		}
-		// Re-probing inside the window: the same 202 shape, still nothing behind it.
-		w = startOp(eh, email)
-		if b := acctBody(t, w); w.Code != http.StatusAccepted || b["request_id"] == "" || b["expires_at"] != "2023-11-14T22:23:20Z" {
-			t.Fatalf("re-probe: code = %d body %s, want 202 with a request_id and the first expiry", w.Code, w.Body.String())
+		// Re-probing from the same client inside the window: the 429 every address gets, still nothing behind it.
+		if w = startOp(eh, email); w.Code != http.StatusTooManyRequests || decodeErr(t, w) != "rate_limited" {
+			t.Fatalf("re-probe: code = %d body %s, want 429 rate_limited", w.Code, w.Body.String())
 		}
 		if len(repo.opLogins) != 0 || len(repo.otps) != 0 || mailer.calls != 0 {
 			t.Errorf("re-probe must mint/mail nothing: reqs=%d otps=%d mails=%d",
@@ -256,14 +263,14 @@ func TestOpLoginStartByAStranger(t *testing.T) {
 		return id
 	}
 
-	strangers := requestID(startOp(eh, "op@example.net"))
+	strangers := requestID(startOpFrom(eh, "op@example.net", "198.51.100.7:4321"))
 	api.WaitAsyncMail()
 	inboxCode := mailer.code
 	clock = clock.Add(30 * time.Second)
 	w := startOp(eh, "op@example.net")
 	own := requestID(w)
-	if own == strangers || repo.opLogins[own] != nil || len(repo.opLogins) != 1 || repo.opLogins[strangers] == nil {
-		t.Fatalf("cooldown probe %q must be a neutral non-persisted ID preserving existing request %q (rows=%d)", own, strangers, len(repo.opLogins))
+	if own == strangers || repo.opLogins[own] == nil || repo.opLogins[strangers] == nil {
+		t.Fatalf("a start inside a stranger's cooldown must get its own request %q beside %q (rows=%d)", own, strangers, len(repo.opLogins))
 	}
 	if b := acctBody(t, w); b["expires_at"] != "2023-11-14T22:23:20Z" {
 		t.Errorf("own start expires_at = %v, want 2023-11-14T22:23:20Z (the live code's)", b["expires_at"])
@@ -271,11 +278,14 @@ func TestOpLoginStartByAStranger(t *testing.T) {
 	if mailer.calls != 1 || len(repo.otps) != 1 {
 		t.Fatalf("start inside the cooldown: mails=%d otps=%d, want 1/1", mailer.calls, len(repo.otps))
 	}
-	if w := approveOp(ih, strangers, opUUID, "op"); w.Code != http.StatusOK {
+	if w := startOp(eh, "op@example.net"); w.Code != http.StatusTooManyRequests || len(repo.opLogins) != 2 {
+		t.Fatalf("repeat from the same client: code = %d rows = %d, want 429 and no new request", w.Code, len(repo.opLogins))
+	}
+	if w := approveOp(ih, own, opUUID, "op"); w.Code != http.StatusOK {
 		t.Fatalf("approve: code = %d (%s)", w.Code, w.Body.String())
 	}
-	if w := finishOp(eh, strangers, inboxCode); w.Code != http.StatusOK {
-		t.Fatalf("finish existing request with the inbox code: code = %d, want 200 (%s)", w.Code, w.Body.String())
+	if w := finishOp(eh, own, inboxCode); w.Code != http.StatusOK {
+		t.Fatalf("finish own request with the inbox code: code = %d, want 200 (%s)", w.Code, w.Body.String())
 	}
 
 	// After the cooldown a start mails a second code; the first one still works.

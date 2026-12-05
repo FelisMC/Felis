@@ -74,17 +74,28 @@ func (a *API) handleOpLoginStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Reserve before lookup; unknown addresses retain the cooldown, scoped separately from player login.
+	// Reserve before lookup so every address answers alike: one request per address and client a minute, one mailed code per address a minute.
 	emailKey := "oplogin:email:" + strings.ToLower(email)
+	clientKey := emailKey + ":" + a.clientIP(r).String()
 	lim := a.otpLimiter()
 	emailAt, fresh := lim.reserve(emailKey, otpResendCooldown)
+	clientAt, ok := lim.reserve(clientKey, otpResendCooldown)
 	committed := false
-	if fresh {
-		defer func() {
-			if !committed {
-				lim.release(emailKey, emailAt)
-			}
-		}()
+	defer func() {
+		if committed {
+			return
+		}
+		if ok {
+			lim.release(clientKey, clientAt)
+		}
+		if fresh {
+			lim.release(emailKey, emailAt)
+		}
+	}()
+	if !ok {
+		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "an operator login was just requested from here; retry shortly").
+			retryAfter(clientAt.Add(otpResendCooldown).Sub(a.now())))
+		return
 	}
 	expiresAt := emailAt.Add(otpTTL)
 
@@ -124,19 +135,19 @@ func (a *API) handleOpLoginStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !fresh {
-		a.auditAccount(r, u, "auth.op_login.requested", "")
-		neutral()
-		return
-	}
 	id, err := a.createOpLoginRecord(r, u, expiresAt)
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
-	if err := a.issueOpLoginOTP(r, u, expiresAt, func() { lim.release(emailKey, emailAt) }); err != nil {
-		writeError(w, r, err)
-		return
+	// Inside the address cooldown the code already mailed still finishes this request.
+	if fresh {
+		if err := a.issueOpLoginOTP(r, u, expiresAt, func() { lim.release(emailKey, emailAt) }); err != nil {
+			writeError(w, r, err)
+			return
+		}
+	} else {
+		a.auditAccount(r, u, "auth.op_login.requested", "")
 	}
 	committed = true
 	writeJSON(w, http.StatusAccepted, map[string]any{"request_id": id, "expires_at": expiresAt.UTC()})

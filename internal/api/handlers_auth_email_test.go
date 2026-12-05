@@ -343,7 +343,7 @@ func TestLoginStartsInsideTheWindowMatchExactly(t *testing.T) {
 		api, _, _ := seedOpLoginAPI(t)
 		ticking(api)
 		eh := api.ExternalHandler()
-		first, again := expiry(t, startOp(eh, email)), expiry(t, startOp(eh, email))
+		first, again := expiry(t, startOp(eh, email)), expiry(t, startOpFrom(eh, email, "198.51.100.7:4321"))
 		if first != "2023-11-14T22:23:20.001Z" || again != first {
 			t.Errorf("op door %s: expires_at %q then %q, want 2023-11-14T22:23:20.001Z twice", email, first, again)
 		}
