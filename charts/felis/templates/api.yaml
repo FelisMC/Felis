@@ -76,8 +76,10 @@ spec:
               value: {{ include "felis.image" . | quote }}
             - name: FELIS_API_BASE_URL
               value: {{ printf "http://felis-api-internal.%s.svc.cluster.local:8081" .Release.Namespace | quote }}
+            {{- if .Values.backups.enabled }}
             - name: FELIS_BACKUP_PVC
               value: felis-backups
+            {{- end }}
             - name: FELIS_SERVICE_TOKEN
               valueFrom:
                 secretKeyRef:

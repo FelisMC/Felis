@@ -98,6 +98,11 @@ url = {{ printf "postgres://felis:%s@felis-postgres.%s.svc.cluster.local:5432/fe
 
 [k8s]
 namespace = {{ $root.Values.namespaces.minecraft | quote }}
+{{- if $root.Values.backups.enabled }}
+
+[archive]
+local_path = "/backups"
+{{- end }}
 
 [registry]
 url = {{ printf "registry.%s.svc:5000" $root.Release.Namespace | quote }}

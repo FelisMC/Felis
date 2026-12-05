@@ -45,6 +45,7 @@ registry:
 
 backups:
   enabled: true
+  # Requested separately by the database dump claim and the world archive claim.
   storageSize: 20Gi
 
 velocity:

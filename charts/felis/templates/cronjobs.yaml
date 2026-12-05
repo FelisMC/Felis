@@ -15,6 +15,25 @@ spec:
     requests:
       storage: {{ .Values.backups.storageSize }}
 ---
+{{- if ne .Values.namespaces.minecraft .Release.Namespace }}
+# World archives live beside the backup, restore, export and reaper Pods that mount them.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: felis-backups
+  namespace: {{ .Values.namespaces.minecraft }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- if .Values.storageClassName }}
+  storageClassName: {{ .Values.storageClassName | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.backups.storageSize }}
+---
+{{- end }}
 {{- end }}
 {{- if .Values.cronjobs.dbBackup.enabled }}
 apiVersion: batch/v1
@@ -234,9 +253,15 @@ spec:
           {{- with include "felis.controlPlanePlacement" . }}{{ . | nindent 10 }}{{- end }}
           restartPolicy: Never
           securityContext:
+            {{- if .Values.backups.enabled }}
+            # Backup Jobs create the archive directory as root, so only root may delete expired archives in it.
+            runAsUser: 0
+            runAsGroup: 0
+            {{- else }}
             runAsNonRoot: true
             runAsUser: 65532
             runAsGroup: 65532
+            {{- end }}
             seccompProfile:
               type: RuntimeDefault
           containers:
@@ -257,10 +282,19 @@ spec:
                   readOnly: true
                 - name: tmp
                   mountPath: /tmp
+                {{- if .Values.backups.enabled }}
+                - name: backups
+                  mountPath: /backups
+                {{- end }}
           volumes:
             - name: config
               secret:
                 secretName: felis-config
             - name: tmp
               emptyDir: {}
+            {{- if .Values.backups.enabled }}
+            - name: backups
+              persistentVolumeClaim:
+                claimName: felis-backups
+            {{- end }}
 {{- end }}
