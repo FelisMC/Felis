@@ -114,6 +114,7 @@ func TestClientIPTrustsOnlyTheNamedHeader(t *testing.T) {
 		{"untrusted private peer cannot spoof X-Forwarded-For when trusted_proxies is unset", "X-Forwarded-For", nil, req("10.42.0.1:5000", map[string]string{"X-Forwarded-For": "203.0.113.9"}), "10.42.0.1"},
 		{"explicit trusted proxy list rejects unlisted private peer", "X-Forwarded-For", []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}, req("10.42.0.1:5000", map[string]string{"X-Forwarded-For": "203.0.113.9"}), "10.42.0.1"},
 		{"explicit trusted proxy list admits listed peer", "X-Forwarded-For", []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}, req("127.0.0.1:5000", map[string]string{"X-Forwarded-For": "203.0.113.9"}), "203.0.113.9"},
+		{"X-Forwarded-For skips a trusted CDN hop", "X-Forwarded-For", []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32"), netip.MustParsePrefix("192.0.2.0/24")}, req("127.0.0.1:5000", map[string]string{"X-Forwarded-For": "1.1.1.1, 198.51.100.7, 192.0.2.40"}), "198.51.100.7"},
 		{"v4-mapped v6 is unmapped", "CF-Connecting-IP", nil, req("127.0.0.1:5000", map[string]string{"CF-Connecting-IP": "::ffff:203.0.113.9"}), "203.0.113.9"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

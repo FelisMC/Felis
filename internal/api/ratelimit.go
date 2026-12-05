@@ -321,16 +321,14 @@ func (a *API) clientIP(r *http.Request) netip.Addr {
 	if name == "" || !a.isTrustedProxy(peer) {
 		return peer
 	}
+	if strings.EqualFold(name, "X-Forwarded-For") {
+		return a.forwardedClientIP(r.Header.Values(name), peer)
+	}
 	vals := r.Header.Values(name)
 	for i := len(vals) - 1; i >= 0; i-- {
 		v := strings.TrimSpace(vals[i])
 		if v == "" {
 			continue
-		}
-		if strings.EqualFold(name, "X-Forwarded-For") {
-			if comma := strings.LastIndexByte(v, ','); comma >= 0 {
-				v = strings.TrimSpace(v[comma+1:])
-			}
 		}
 		if ip, err := netip.ParseAddr(v); err == nil {
 			return ip.Unmap()
@@ -338,6 +336,30 @@ func (a *API) clientIP(r *http.Request) netip.Addr {
 		break
 	}
 	return peer
+}
+
+// forwardedClientIP walks X-Forwarded-For from the right past trusted proxies and returns the first other hop.
+func (a *API) forwardedClientIP(vals []string, peer netip.Addr) netip.Addr {
+	var hops []string
+	for _, v := range vals {
+		hops = append(hops, strings.Split(v, ",")...)
+	}
+	client := peer
+	for i := len(hops) - 1; i >= 0; i-- {
+		hop := strings.TrimSpace(hops[i])
+		if hop == "" {
+			continue
+		}
+		ip, err := netip.ParseAddr(hop)
+		if err != nil {
+			return client
+		}
+		client = ip.Unmap()
+		if !a.isTrustedProxy(client) {
+			return client
+		}
+	}
+	return client
 }
 
 // sourceKey groups IPv4 by host and IPv6 by /64; malformed addresses share a key.
