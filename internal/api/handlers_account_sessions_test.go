@@ -145,8 +145,28 @@ func TestRevokingThisSessionSignsOut(t *testing.T) {
 	}
 }
 
+func (f *sessionsFixture) addKey(t *testing.T, userID, raw string) {
+	t.Helper()
+	f.repo.settings[APITokensEnabledKey] = []byte("true")
+	tok := &APIToken{ID: "id-" + raw, UserID: userID, Name: "ci", Prefix: raw[:18], CreatedAt: f.api.now()}
+	if err := f.repo.CreateAPIToken(t.Context(), tok, hashCookie(raw), 10, f.api.now()); err != nil {
+		t.Fatalf("CreateAPIToken: %v", err)
+	}
+}
+
+func (f *sessionsFixture) keyWorks(raw string) bool {
+	return do(f.eh, "GET", "/api/v1/me", "", map[string]string{"Authorization": "Bearer " + raw}).Code == http.StatusOK
+}
+
+const (
+	steveKey = "felis_pat_steve0123456789abcdef"
+	alexKey  = "felis_pat_alex00123456789abcdef"
+)
+
 func TestRevokeOtherSessionsKeepsThisOne(t *testing.T) {
 	f := newSessionsFixture(t)
+	f.addKey(t, "u1", steveKey)
+	f.addKey(t, "u2", alexKey)
 	w := do(f.eh, "POST", "/api/v1/account/sessions/revoke-others", "", asCookie(laptopTok))
 	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"revoked":1}` {
 		t.Fatalf("revoke-others = %d (%s), want 200 {\"revoked\":1}", w.Code, w.Body.String())
@@ -154,6 +174,24 @@ func TestRevokeOtherSessionsKeepsThisOne(t *testing.T) {
 	if f.revoked(laptopTok) || !f.revoked(phoneTok) || f.revoked(alexTok) {
 		t.Fatalf("after revoke-others laptop=%v phone=%v alex=%v, want only the phone ended",
 			f.revoked(laptopTok), f.revoked(phoneTok), f.revoked(alexTok))
+	}
+	if f.keyWorks(steveKey) || !f.keyWorks(alexKey) {
+		t.Fatalf("after revoke-others steve's key works=%v alex's key works=%v, want only alex's", f.keyWorks(steveKey), f.keyWorks(alexKey))
+	}
+}
+
+func TestOwnerRevokingAUsersSessionsAlsoEndsTheirKeys(t *testing.T) {
+	f := newSessionsFixture(t)
+	f.addKey(t, "u1", steveKey)
+	f.addKey(t, "u2", alexKey)
+	f.api.External = staticExternal{p: &Principal{UserID: "own", Role: "owner", ViaAdminAccess: true, ViaSession: true, EmailVerified: true}}
+	if w := do(f.api.ExternalHandler(), "DELETE", "/api/v1/users/u1/sessions", "", nil); w.Code != http.StatusOK {
+		t.Fatalf("revoke all = %d (%s)", w.Code, w.Body.String())
+	}
+	f.api.External = SessionAuth{Repo: f.repo, RootDomain: testRoot, Now: f.api.now}
+	f.eh = f.api.ExternalHandler()
+	if f.keyWorks(steveKey) || !f.keyWorks(alexKey) {
+		t.Fatalf("steve's key works=%v alex's key works=%v, want only alex's", f.keyWorks(steveKey), f.keyWorks(alexKey))
 	}
 }
 

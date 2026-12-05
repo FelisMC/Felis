@@ -10364,7 +10364,7 @@ paths:
     delete:
       tags: [users]
       operationId: revokeUserSessions
-      summary: Revoke every live session of a user (admin only).
+      summary: Revoke every live session and API key of a user (admin only).
       x-felis-face: [external]
       x-felis-tier: owner
       security: [{ sessionCookie: [] }]
@@ -10372,7 +10372,7 @@ paths:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
         '200':
-          description: All sessions revoked.
+          description: All sessions and API keys revoked.
           content:
             application/json:
               schema:
@@ -11383,7 +11383,7 @@ paths:
     post:
       tags: [account]
       operationId: revokeMyOtherSessions
-      summary: Sign out every session of the caller except the one making this request.
+      summary: Sign out every session of the caller except the one making this request, and revoke every API key of the caller.
       x-felis-face: [external]
       x-felis-tier: app
       security: [{ sessionCookie: [] }]
@@ -11446,10 +11446,9 @@ paths:
       operationId: createMyAPIToken
       summary: Create a personal API key and return it once.
       description: >
-        A key lasts at most 365 days, or without an expiry when expires_at is
-        omitted. An admin key needs staff on the operator console, a confirmation
-        of identity from the last few minutes and an expiry within 90 days.
-        Managed from a signed-in session only.
+        Every key needs an expiry within 365 days and a confirmation of identity
+        from the last few minutes. An admin key also needs staff on the operator
+        console and an expiry within 90 days. Managed from a signed-in session only.
       x-felis-face: [external]
       x-felis-tier: app
       security: [{ sessionCookie: [] }]
@@ -11459,7 +11458,7 @@ paths:
           application/json:
             schema:
               type: object
-              required: [name]
+              required: [name, expires_at]
               properties:
                 name: { type: string, minLength: 1, maxLength: 64, description: A single-line label. }
                 expires_at: { type: string, format: date-time }
@@ -11481,7 +11480,7 @@ paths:
         '403':
           description: >-
             api_tokens_disabled — API keys are turned off; session_required — the
-            request used an API key; reauth_required — an admin key needs a recent
+            request used an API key; reauth_required — creating a key needs a recent
             confirmation of identity; forbidden — only staff on the operator console
             create admin keys.
           content:

@@ -3038,7 +3038,7 @@ export interface paths {
         get: operations["listUserSessions"];
         put?: never;
         post?: never;
-        /** Revoke every live session of a user (admin only). */
+        /** Revoke every live session and API key of a user (admin only). */
         delete: operations["revokeUserSessions"];
         options?: never;
         head?: never;
@@ -3514,7 +3514,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Sign out every session of the caller except the one making this request. */
+        /** Sign out every session of the caller except the one making this request, and revoke every API key of the caller. */
         post: operations["revokeMyOtherSessions"];
         delete?: never;
         options?: never;
@@ -3537,7 +3537,7 @@ export interface paths {
         put?: never;
         /**
          * Create a personal API key and return it once.
-         * @description A key lasts at most 365 days, or without an expiry when expires_at is omitted. An admin key needs staff on the operator console, a confirmation of identity from the last few minutes and an expiry within 90 days. Managed from a signed-in session only.
+         * @description Every key needs an expiry within 365 days and a confirmation of identity from the last few minutes. An admin key also needs staff on the operator console and an expiry within 90 days. Managed from a signed-in session only.
          */
         post: operations["createMyAPIToken"];
         delete?: never;
@@ -14467,7 +14467,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description All sessions revoked. */
+            /** @description All sessions and API keys revoked. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -15633,7 +15633,7 @@ export interface operations {
                     /** @description A single-line label. */
                     name: string;
                     /** Format: date-time */
-                    expires_at?: string;
+                    expires_at: string;
                     /** @default false */
                     admin?: boolean;
                 };
@@ -15654,7 +15654,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
-            /** @description api_tokens_disabled — API keys are turned off; session_required — the request used an API key; reauth_required — an admin key needs a recent confirmation of identity; forbidden — only staff on the operator console create admin keys. */
+            /** @description api_tokens_disabled — API keys are turned off; session_required — the request used an API key; reauth_required — creating a key needs a recent confirmation of identity; forbidden — only staff on the operator console create admin keys. */
             403: {
                 headers: {
                     [name: string]: unknown;

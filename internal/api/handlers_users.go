@@ -439,6 +439,10 @@ func (a *API) handleRevokeUserSessions(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
+	if err := a.Repo.RevokeAllUserAPITokens(r.Context(), id, a.now()); err != nil {
+		writeError(w, r, err)
+		return
+	}
 
 	metrics.SessionsRevokedTotal.WithLabelValues("admin").Inc()
 	a.audit(r, "user.revoke_sessions", id)

@@ -25,9 +25,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 
-type Expiry = "7" | "30" | "90" | "365" | "never";
+type Expiry = "7" | "30" | "90" | "365";
 
-const NORMAL_EXPIRIES: readonly Expiry[] = ["30", "90", "365", "never"];
+const NORMAL_EXPIRIES: readonly Expiry[] = ["30", "90", "365"];
 const ADMIN_EXPIRIES: readonly Expiry[] = ["7", "30", "90"];
 const NAME_MAX = 64;
 const DAY_MS = 86_400_000;
@@ -35,8 +35,7 @@ const DAY_MS = 86_400_000;
 const EXPIRY_MARGIN_MS = 60_000;
 const COPIED_MS = 2000;
 
-function expiresAt(expiry: Expiry): string | undefined {
-  if (expiry === "never") return undefined;
+function expiresAt(expiry: Expiry): string {
   return new Date(Date.now() + Number(expiry) * DAY_MS - EXPIRY_MARGIN_MS).toISOString();
 }
 

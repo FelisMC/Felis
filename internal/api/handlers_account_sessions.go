@@ -74,6 +74,10 @@ func (a *API) handleRevokeMyOtherSessions(w http.ResponseWriter, r *http.Request
 		writeError(w, r, err)
 		return
 	}
+	if err := a.Repo.RevokeAllUserAPITokens(r.Context(), p.UserID, a.now()); err != nil {
+		writeError(w, r, err)
+		return
+	}
 	metrics.SessionsRevokedTotal.WithLabelValues("self").Add(float64(n))
 	a.audit(r, "account.session.revoked_others", "")
 	writeJSON(w, http.StatusOK, map[string]any{"revoked": n})

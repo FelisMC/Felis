@@ -48,6 +48,10 @@ func (f *tokenFixture) withKey(method, host, path, body, key string, extra ...st
 	return do(f.api.ExternalHandler(), method, "https://"+host+path, body, h)
 }
 
+func (f *tokenFixture) keyBody(name string) string {
+	return `{"name":"` + name + `","expires_at":"` + f.api.now().Add(30*24*time.Hour).Format(time.RFC3339) + `"}`
+}
+
 func (f *tokenFixture) create(t *testing.T, host, cookie, body string) (key string, tok APIToken) {
 	t.Helper()
 	w := f.withSession("POST", host, "/api/v1/account/api-tokens", body, cookie)
@@ -66,7 +70,7 @@ func (f *tokenFixture) create(t *testing.T, host, cookie, body string) (key stri
 
 func TestAPITokenLifecycle(t *testing.T) {
 	f := newTokenFixture(t)
-	key, tok := f.create(t, tokenPlayerHost, "player-session", `{"name":"ci"}`)
+	key, tok := f.create(t, tokenPlayerHost, "player-session", f.keyBody("ci"))
 	if !strings.HasPrefix(key, "felis_pat_") || tok.Prefix != key[:18] {
 		t.Fatalf("key %q prefix %q", key, tok.Prefix)
 	}
@@ -112,9 +116,22 @@ func TestAPITokenLifecycle(t *testing.T) {
 	}
 }
 
+func TestEveryAPITokenExpiresWithinAYear(t *testing.T) {
+	f := newTokenFixture(t)
+	until := func(d time.Duration) string {
+		return `{"name":"ci","expires_at":"` + f.api.now().Add(d).Format(time.RFC3339) + `"}`
+	}
+	for _, body := range []string{`{"name":"ci"}`, `{"name":"ci","expires_at":null}`, until(366 * 24 * time.Hour)} {
+		if w := f.withSession("POST", tokenPlayerHost, "/api/v1/account/api-tokens", body, "player-session"); w.Code != http.StatusBadRequest || decodeErr(t, w) != "bad_api_token" {
+			t.Fatalf("key %s = %d %s, want 400 bad_api_token", body, w.Code, w.Body.String())
+		}
+	}
+	f.create(t, tokenPlayerHost, "player-session", until(365*24*time.Hour-time.Minute))
+}
+
 func TestAPITokensSwitchedOff(t *testing.T) {
 	f := newTokenFixture(t)
-	key, _ := f.create(t, tokenPlayerHost, "player-session", `{"name":"ci"}`)
+	key, _ := f.create(t, tokenPlayerHost, "player-session", f.keyBody("ci"))
 
 	get := f.withSession("GET", tokenOpHost, "/api/v1/settings/api-tokens", "", "owner-session")
 	var view apiTokenSettingsView
@@ -132,7 +149,7 @@ func TestAPITokensSwitchedOff(t *testing.T) {
 	if w := f.withKey("GET", tokenPlayerHost, "/api/v1/me", "", key); w.Code != http.StatusUnauthorized {
 		t.Fatalf("key while switched off = %d", w.Code)
 	}
-	w := f.withSession("POST", tokenPlayerHost, "/api/v1/account/api-tokens", `{"name":"ci"}`, "player-session")
+	w := f.withSession("POST", tokenPlayerHost, "/api/v1/account/api-tokens", f.keyBody("ci"), "player-session")
 	if w.Code != http.StatusForbidden || decodeErr(t, w) != "api_tokens_disabled" {
 		t.Fatalf("create while switched off = %d %s", w.Code, w.Body.String())
 	}
@@ -141,9 +158,9 @@ func TestAPITokensSwitchedOff(t *testing.T) {
 func TestAPITokenLimit(t *testing.T) {
 	f := newTokenFixture(t)
 	for range maxAPITokensPerUser {
-		f.create(t, tokenPlayerHost, "player-session", `{"name":"ci"}`)
+		f.create(t, tokenPlayerHost, "player-session", f.keyBody("ci"))
 	}
-	w := f.withSession("POST", tokenPlayerHost, "/api/v1/account/api-tokens", `{"name":"ci"}`, "player-session")
+	w := f.withSession("POST", tokenPlayerHost, "/api/v1/account/api-tokens", f.keyBody("ci"), "player-session")
 	if w.Code != http.StatusConflict || decodeErr(t, w) != "api_token_limit" {
 		t.Fatalf("over the limit = %d %s", w.Code, w.Body.String())
 	}
@@ -179,7 +196,7 @@ func TestAdminAPIToken(t *testing.T) {
 		t.Fatalf("admin key on a reauth-gated change = %d %s", w.Code, w.Body.String())
 	}
 
-	plain, _ := f.create(t, tokenOpHost, "owner-session", `{"name":"read"}`)
+	plain, _ := f.create(t, tokenOpHost, "owner-session", f.keyBody("read"))
 	if w := f.withKey("GET", tokenOpHost, "/api/v1/me", "", plain); w.Code != http.StatusForbidden {
 		t.Fatalf("non-admin key on the operator console = %d", w.Code)
 	}
@@ -190,14 +207,14 @@ func TestNonAdminAPITokenRequiresReauthAndRevokesOnFactorChange(t *testing.T) {
 	f.repo.passkeyCreds["player-key"] = PasskeyCredential{ID: "player-key", UserID: "u1", CredentialID: "c-u1", UserVerified: true}
 
 	// Creating even a regular API key without fresh reauth must return 403 reauth_required.
-	w := f.withSession("POST", tokenPlayerHost, "/api/v1/account/api-tokens", `{"name":"ci"}`, "player-session")
+	w := f.withSession("POST", tokenPlayerHost, "/api/v1/account/api-tokens", f.keyBody("ci"), "player-session")
 	if w.Code != http.StatusForbidden || decodeErr(t, w) != "reauth_required" {
 		t.Fatalf("non-admin key without reauth = %d %s, want 403 reauth_required", w.Code, w.Body.String())
 	}
 
 	// Grant fresh reauth and create key.
 	f.repo.sessions[hashCookie("player-session")].reauthAt = f.api.now()
-	key, _ := f.create(t, tokenPlayerHost, "player-session", `{"name":"ci"}`)
+	key, _ := f.create(t, tokenPlayerHost, "player-session", f.keyBody("ci"))
 	if w := f.withKey("GET", tokenPlayerHost, "/api/v1/me", "", key); w.Code != http.StatusOK {
 		t.Fatalf("key before factor change = %d", w.Code)
 	}

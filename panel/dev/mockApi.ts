@@ -3115,7 +3115,7 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
       });
       return true;
     case "POST account/api-tokens": {
-      const body = await readJSON<{ name: string; expires_at?: string; admin?: boolean }>(ctx.req);
+      const body = await readJSON<{ name: string; expires_at: string; admin?: boolean }>(ctx.req);
       const secret = `felis_pat_${randomBytes(32).toString("base64url")}`;
       const token: APIToken = {
         id: `tok-${Date.now()}`,
@@ -3123,7 +3123,7 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
         prefix: secret.slice(0, 18),
         admin: body.admin === true,
         created_at: new Date().toISOString(),
-        expires_at: body.expires_at ?? null,
+        expires_at: body.expires_at,
         last_used_at: null,
       };
       ctx.state.apiTokens[ctx.account.id] = [token, ...(ctx.state.apiTokens[ctx.account.id] ?? [])];

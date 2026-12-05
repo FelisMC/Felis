@@ -178,11 +178,11 @@ func validateCreateAPIToken(rawName string, expiresAt *time.Time, admin bool, no
 		return "", newError(http.StatusBadRequest, "bad_api_token", "name must be 1 to %d characters", maxAPITokenName)
 	case strings.IndexFunc(name, func(c rune) bool { return c < 0x20 || c == 0x7f }) >= 0:
 		return "", newError(http.StatusBadRequest, "bad_api_token", "name must be a single line")
-	case admin && expiresAt == nil:
-		return "", newError(http.StatusBadRequest, "bad_api_token", "an admin key needs an expiry date")
-	case expiresAt != nil && !expiresAt.After(now):
+	case expiresAt == nil:
+		return "", newError(http.StatusBadRequest, "bad_api_token", "a key needs an expiry date")
+	case !expiresAt.After(now):
 		return "", newError(http.StatusBadRequest, "bad_api_token", "expires_at must be in the future")
-	case expiresAt != nil && expiresAt.Sub(now) > maxLife:
+	case expiresAt.Sub(now) > maxLife:
 		return "", newError(http.StatusBadRequest, "bad_api_token", "a key lasts at most %d days", int(maxLife/(24*time.Hour)))
 	default:
 		return name, nil

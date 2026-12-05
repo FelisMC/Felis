@@ -1169,7 +1169,7 @@ export const api = rejectingSync({
 
   listAPITokens: () => request<APITokenList>("GET", "/account/api-tokens"),
 
-  createAPIToken: (body: { name: string; expires_at?: string; admin?: boolean }) =>
+  createAPIToken: (body: { name: string; expires_at: string; admin?: boolean }) =>
     request<CreatedAPIToken>("POST", "/account/api-tokens", body),
 
   revokeAPIToken: (id: string) => request<void>("DELETE", urlPath`/account/api-tokens/${id}`),

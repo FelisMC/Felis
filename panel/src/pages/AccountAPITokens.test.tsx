@@ -135,7 +135,11 @@ describe("AccountAPITokensCard", () => {
 
     const dialog = await openCreateDialog(user);
     const choices = () => within(dialog).getAllByRole("radio").map((radio) => radio.textContent);
-    expect(choices()).toContain(t("account:api_token_expiry_never"));
+    expect(choices()).toEqual([
+      t("account:api_token_expiry_30"),
+      t("account:api_token_expiry_90"),
+      t("account:api_token_expiry_365"),
+    ]);
 
     await user.click(within(dialog).getByRole("checkbox", { name: t("account:api_token_admin") }));
     expect(choices()).toEqual([
