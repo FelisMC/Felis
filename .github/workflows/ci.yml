@@ -115,6 +115,17 @@ jobs:
           tar -xJf shellcheck.tar.xz
           ./shellcheck-v0.11.0/shellcheck -S warning $(git ls-files '*.sh')
 
+      - name: Installer pins match the upstream downloads
+        run: |
+          eval "$(grep -E '^(DEFAULT_HELM_VERSION|HELM_SHA256_AMD64|HELM_SHA256_ARM64|DEFAULT_K3S_INSTALL_SHA256)=' deploy/install.sh)"
+          k3s="$(sed -n 's/^K3S_VERSION="\${INSTALL_K3S_VERSION:-\(.*\)}"$/\1/p' deploy/install.sh)"
+          [ -n "$k3s" ]
+          curl -fsSL -o helm-amd64.tgz "https://get.helm.sh/helm-${DEFAULT_HELM_VERSION}-linux-amd64.tar.gz"
+          curl -fsSL -o helm-arm64.tgz "https://get.helm.sh/helm-${DEFAULT_HELM_VERSION}-linux-arm64.tar.gz"
+          curl -fsSL -o k3s-install.sh "https://raw.githubusercontent.com/k3s-io/k3s/${k3s//+/%2B}/install.sh"
+          printf '%s  %s\n' "$HELM_SHA256_AMD64" helm-amd64.tgz "$HELM_SHA256_ARM64" helm-arm64.tgz \
+            "$DEFAULT_K3S_INSTALL_SHA256" k3s-install.sh | sha256sum --strict -c
+
       # An exit status is 8 bits, so `exit "$fails"` reads 256 failures as a pass. The suites
       # exit 1 on any failure; this keeps the next one from carrying its count out.
       - name: No script exits with its failure count
