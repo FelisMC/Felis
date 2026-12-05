@@ -6,6 +6,7 @@ import { FormattedText } from "@/components/LogConsole";
 import { InlineError } from "@/components/MessageLine";
 import { api, humanizeError } from "@/lib/api";
 import { loadCommandHistory, persistCommandHistory } from "@/lib/commandHistory";
+import { useTier } from "@/lib/tier";
 import { parseFormatting, rconLines, type Formatted } from "@/lib/mcformat";
 
 const MAX_HISTORY = 50;
@@ -20,7 +21,8 @@ export function CommandInput({ name, echo }: { name: string; echo: Echo }) {
   const [note, setNote] = useState<Formatted | null>(null);
   const inFlight = useRef(false);
   const generation = useRef(0);
-  const historyRef = useRef<string[]>(loadCommandHistory(name));
+  const userID = useTier().identity?.user_id ?? "";
+  const historyRef = useRef<string[]>(loadCommandHistory(userID, name));
   const cursorRef = useRef(-1);
   const draftRef = useRef("");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -39,7 +41,7 @@ export function CommandInput({ name, echo }: { name: string; echo: Echo }) {
     if (h.length === 0 || h[h.length - 1] !== text) {
       if (h.length >= MAX_HISTORY) h.shift();
       h.push(text);
-      persistCommandHistory(name, h);
+      persistCommandHistory(userID, name, h);
     }
     cursorRef.current = h.length;
     try {
@@ -55,7 +57,7 @@ export function CommandInput({ name, echo }: { name: string; echo: Echo }) {
     } finally {
       if (ticket === generation.current) { inFlight.current = false; setSending(false); }
     }
-  }, [name, t, echo]);
+  }, [userID, name, t, echo]);
 
   useLayoutEffect(() => {
     if (!sending) inputRef.current?.focus();

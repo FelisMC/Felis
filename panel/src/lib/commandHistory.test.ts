@@ -19,13 +19,30 @@ describe("console command history", () => {
     vi.restoreAllMocks();
   });
 
+  it("keeps each account's history to itself on the same server", () => {
+    persistCommandHistory("u-alice", "survival", ["op alice"]);
+
+    expect(loadCommandHistory("u-bob", "survival")).toEqual([]);
+    expect(loadCommandHistory("u-alice", "survival")).toEqual(["op alice"]);
+  });
+
+  it("drops history an older panel left in localStorage once the panel loads", async () => {
+    localStorage.setItem("felis:cmd:history:survival", JSON.stringify(["op alice"]));
+    localStorage.setItem("unrelated:key", "keep");
+
+    vi.resetModules();
+    await import("./commandHistory");
+
+    expect(localStorage.getItem("felis:cmd:history:survival")).toBeNull();
+    expect(localStorage.getItem("unrelated:key")).toBe("keep");
+  });
+
   it("persists history in sessionStorage only and clears all servers on logout", async () => {
-    persistCommandHistory("survival", ["list", "say hi"]);
-    localStorage.setItem("felis:cmd:history:legacy", JSON.stringify(["help"]));
+    persistCommandHistory("u-alice", "survival", ["list", "say hi"]);
     sessionStorage.setItem("unrelated:key", "keep");
 
-    expect(loadCommandHistory("survival")).toEqual(["list", "say hi"]);
-    expect(localStorage.getItem("felis:cmd:history:survival")).toBeNull();
+    expect(loadCommandHistory("u-alice", "survival")).toEqual(["list", "say hi"]);
+    expect(Object.keys(localStorage)).toEqual([]);
 
     vi.stubGlobal("fetch", vi.fn(async () => ({
       ok: true,
@@ -36,8 +53,7 @@ describe("console command history", () => {
     })));
     await api.logout();
 
-    expect(sessionStorage.getItem("felis:cmd:history:survival")).toBeNull();
-    expect(localStorage.getItem("felis:cmd:history:legacy")).toBeNull();
+    expect(loadCommandHistory("u-alice", "survival")).toEqual([]);
     expect(sessionStorage.getItem("unrelated:key")).toBe("keep");
   });
 });

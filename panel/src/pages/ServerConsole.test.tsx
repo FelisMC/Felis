@@ -10,6 +10,7 @@ import { ServerSettings } from "./ServerSettings";
 import { ValidParam } from "@/components/ValidParam";
 import { STATUS_POLL_FAST_MS, STATUS_POLL_SLOW_MS } from "@/lib/hooks";
 import { humanizeError } from "@/lib/api";
+import { commandHistoryKey } from "@/lib/commandHistory";
 import i18next from "i18next";
 import type { ConsoleCommandResult } from "@/lib/types";
 
@@ -431,7 +432,7 @@ describe("ServerConsole retirement", () => {
 });
 
 describe("ServerConsole command line", () => {
-  const HISTORY = "felis:cmd:history:survival";
+  const HISTORY = commandHistoryKey("admin-1", "survival");
 
   beforeEach(() => {
     calls.status.mockResolvedValue(status({ phase: "Running", desiredState: "Running", ready: true }));
