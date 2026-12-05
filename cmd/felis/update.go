@@ -86,6 +86,9 @@ var updateTargets = []updateTarget{
 
 const nanoUnitPath = "/etc/systemd/system/felis-nano.service"
 
+// legacyInstaller is the only installer that still manages systemd-layout hosts; this build ships the Helm one.
+const legacyInstaller = "deploy/bootstrap.sh from the Felis release this host was installed with"
+
 // nanoHost reports a Felis-nano install: the nano unit without the full install's marker.
 func nanoHost(unit, bootstrapDone string) bool {
 	if _, err := os.Stat(unit); err != nil {
@@ -129,8 +132,7 @@ func cmdUpdate(args []string, stdout, stderr io.Writer) int {
 		return runUpdateWindowCheck(fs, opts.cfgPath, stderr)
 	}
 	if nanoHost(nanoUnitPath, hostBootstrapDonePath) {
-		fmt.Fprintln(stderr, "felis update: this host runs Felis-nano, which the installer updates; rerun it in nano mode:")
-		fmt.Fprintln(stderr, "  curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/bootstrap.sh | sudo FELIS_INSTALL_MODE=nano bash")
+		fmt.Fprintf(stderr, "felis update: this host runs Felis-nano, which the installer updates; rerun %s with FELIS_INSTALL_MODE=nano\n", legacyInstaller)
 		return 1
 	}
 	if err := opts.validate(*dev, *check, *record); err != nil {

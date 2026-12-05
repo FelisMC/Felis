@@ -691,7 +691,7 @@ func TestRotateDatabasePasswordStopsWhenTheDatabaseRefuses(t *testing.T) {
 		return errors.New("password authentication failed")
 	}
 	err := rig.r.rotate(context.Background(), kindDB, true)
-	if err == nil || !strings.Contains(err.Error(), "password authentication failed") || !strings.Contains(err.Error(), "run the installer again") {
+	if err == nil || !strings.Contains(err.Error(), "password authentication failed") || !strings.Contains(err.Error(), "rerun deploy/bootstrap.sh") {
 		t.Fatalf("err = %v, want the refusal and the way back", err)
 	}
 	if got := readTestFile(t, rig.r.hostTOML); got != testHostTOML {

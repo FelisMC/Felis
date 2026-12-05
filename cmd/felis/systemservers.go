@@ -548,7 +548,7 @@ func validateSecretKey(name string, secret *corev1.Secret, location, secretName,
 func missingSourceSecretOutcome(name, controlNamespace, secretName string, err error) systemServerOutcome {
 	if apierrors.IsNotFound(err) {
 		return systemServerOutcome{name: name, skipped: fmt.Sprintf(
-			"source Secret %s/%s not found — provision it (deploy/bootstrap.sh), then re-run setup",
+			"source Secret %s/%s not found — rerun the installer (deploy/install.sh), which provisions it, then re-run setup",
 			controlNamespace, secretName)}
 	}
 	return systemServerOutcome{name: name, err: err}

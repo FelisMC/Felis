@@ -12,7 +12,7 @@ if [ -z "$SECRET" ]; then
   echo "felis-limbo: FATAL — FELIS_FORWARDING_SECRET is empty." >&2
   echo "  The login gate authenticates the Owner, so it must not run without Velocity modern" >&2
   echo "  forwarding: an unverified UUID would let anyone claim any Minecraft identity." >&2
-  echo "  Provision the secret with deploy/bootstrap.sh, then re-run 'sudo felis setup'." >&2
+  echo "  Rerun the installer (deploy/install.sh), which provisions the secret, then re-run 'sudo felis setup'." >&2
   exit 1
 fi
 

@@ -173,14 +173,14 @@ func doctorWatchdogSource(unit, cfgPath string, found bool, unitErr error, repor
 		report.Findings = append(report.Findings, watchdog.Finding{
 			Key: "watchdog/unit", Severity: watchdog.Critical,
 			SummaryEN: fmt.Sprintf("cannot read the watchdog's settings: %v", unitErr),
-			Hint:      "rerun the installer (deploy/bootstrap.sh) to rewrite felis-watchdog.service",
+			Hint:      "rerun " + legacyInstaller + " to rewrite felis-watchdog.service",
 		})
 		return fmt.Sprintf("checks run with the watchdog's defaults (config %s)", cfgPath)
 	case !found:
 		report.Findings = append(report.Findings, watchdog.Finding{
 			Key: "watchdog/unit", Severity: watchdog.Critical,
 			SummaryEN: fmt.Sprintf("%s is not installed: nothing checks this host or mails anyone when it breaks", unit),
-			Hint:      "rerun the installer (deploy/bootstrap.sh), which installs felis-node-control.service",
+			Hint:      "rerun " + legacyInstaller + ", which installs felis-node-control.service",
 		})
 		return fmt.Sprintf("checks run with the watchdog's defaults (config %s)", cfgPath)
 	default:
@@ -194,7 +194,7 @@ func collectDoctorConfigChecks(ctx context.Context, env doctorEnv, w watchdogFla
 		report.Findings = append(report.Findings, watchdog.Finding{
 			Key: "config", Severity: watchdog.Critical,
 			SummaryEN: cfgErr.Error(),
-			Hint:      "the installer writes it (deploy/bootstrap.sh); felis watchdog fails on every run until it loads",
+			Hint:      legacyInstaller + " writes it; felis watchdog fails on every run until it loads",
 		})
 		// The host's units are read without it; whether alerts reach anyone
 		// is not known without its relay.

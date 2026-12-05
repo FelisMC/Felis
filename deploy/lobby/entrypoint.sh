@@ -12,7 +12,7 @@ if [ -z "$SECRET" ]; then
   echo "felis-lobby: FATAL — FELIS_FORWARDING_SECRET is empty." >&2
   echo "  Without Velocity modern forwarding Paper cannot verify who a joining player is," >&2
   echo "  and would trust an offline UUID derived from the username alone." >&2
-  echo "  Provision the secret with deploy/bootstrap.sh, then re-run 'sudo felis setup'." >&2
+  echo "  Rerun the installer (deploy/install.sh), which provisions the secret, then re-run 'sudo felis setup'." >&2
   exit 1
 fi
 

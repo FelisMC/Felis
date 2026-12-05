@@ -661,7 +661,7 @@ func (r tokenRotator) rotateDB(ctx context.Context, apply bool) error {
 		return fmt.Errorf("set the role's password: %w", err)
 	}
 	if err := r.verifyDB(ctx, hostURL); err != nil {
-		return fmt.Errorf("the database does not accept the new password (%w); the config copies still hold the old one: run the installer again (sudo bash deploy/bootstrap.sh), which sets the password in %s everywhere", err, r.secretsEnv)
+		return fmt.Errorf("the database does not accept the new password (%w); the config copies still hold the old one: rerun "+legacyInstaller+", which sets the password in %s everywhere", err, r.secretsEnv)
 	}
 	fmt.Fprintf(r.out, "  - role %s: password changed, and the database accepts it\n", role)
 	for i, t := range targets {
