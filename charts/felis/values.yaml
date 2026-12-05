@@ -73,7 +73,7 @@ networkPolicies:
   enabled: true
   # Additional CIDRs allowed to reach Minecraft game port 25565 (e.g. external host Velocity proxy).
   velocityCIDRs: []
-  # Extra CIDRs denied from game-server egress (private/RFC1918/link-local are always denied).
+  # Extra CIDRs denied from game-server egress (private/RFC1918/link-local are always denied); deploy/install.sh fills in every node address.
   serverEgressDenyCIDRs: []
   # Extra CIDRs explicitly allowed from game-server egress.
   serverEgressAllowCIDRs: []

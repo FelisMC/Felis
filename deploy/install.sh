@@ -661,6 +661,24 @@ pull_felis_image() {
   rm -f "$err_log"
 }
 
+# server_egress_deny_args prints Helm flags that keep game servers off every address of this host and of each node, public ones included.
+server_egress_deny_args() {
+  local i=0 addr
+  while read -r addr; do
+    case "$addr" in
+      *:*) addr="${addr}/128" ;;
+      *) addr="${addr}/32" ;;
+    esac
+    printf '%s\n' --set "networkPolicies.serverEgressDenyCIDRs[${i}]=${addr}"
+    i=$((i + 1))
+  done < <(
+    {
+      ip -o addr show scope global 2>/dev/null | awk '$3 == "inet" || $3 == "inet6" { split($4, a, "/"); print a[1] }'
+      /usr/local/bin/k3s kubectl get nodes -o jsonpath='{range .items[*]}{range .status.addresses[*]}{.address}{"\n"}{end}{end}' 2>/dev/null
+    } | grep -E '^([0-9]{1,3}\.){3}[0-9]{1,3}$|^[0-9A-Fa-f]*:[0-9A-Fa-f:]*$' | sort -u
+  )
+}
+
 run_helm() {
   local chart="$1"
   shift
@@ -673,6 +691,7 @@ run_helm() {
 # deploy_release_chart installs the chart published for one release, after checking it names that release and pins its image by digest.
 deploy_release_chart() {
   local tag="$1" dir chart app_version
+  shift
   dir="$(mktemp -d)"
   if ! helm pull "$CHART_OCI" --version "${tag#v}" -d "$dir"; then
     rm -rf "$dir"
@@ -684,7 +703,7 @@ deploy_release_chart() {
     rm -rf "$dir"
     die "the ${tag} chart at ${CHART_OCI} names release '${app_version}' or leaves its image unpinned; refusing to install it"
   fi
-  if ! run_helm "$chart"; then
+  if ! run_helm "$chart" "$@"; then
     rm -rf "$dir"
     die "Helm deployment of ${tag} failed; verify connectivity or pass --dev explicitly"
   fi
@@ -692,13 +711,14 @@ deploy_release_chart() {
 }
 
 WORKER_INSTALL=""
+mapfile -t EGRESS_DENY_ARGS < <(server_egress_deny_args)
 if [ "$CHANNEL" = "dev" ]; then
   log "deploying Felis (dev) via Helm..."
   pull_felis_image "ghcr.io/felismc/felis:dev"
-  run_helm "$CHART_OCI" --devel --set "image.tag=dev"
+  run_helm "$CHART_OCI" --devel --set "image.tag=dev" "${EGRESS_DENY_ARGS[@]}"
 else
   log "deploying Felis (${CHANNEL}) via Helm..."
-  deploy_release_chart "$CHANNEL"
+  deploy_release_chart "$CHANNEL" "${EGRESS_DENY_ARGS[@]}"
   worker_sha="$(curl -fsSL "https://github.com/${FELIS_REPO}/releases/download/${CHANNEL}/SHA256SUMS" | release_sum "felis-linux-${arch}" || true)"
   if [[ "$worker_sha" =~ ^[0-9a-f]{64}$ ]]; then
     WORKER_INSTALL="curl -fsSL https://raw.githubusercontent.com/${FELIS_REPO}/${CHANNEL}/deploy/install.sh | sudo bash -s -- --worker --version ${CHANNEL} --cli-sha256 ${worker_sha}"
