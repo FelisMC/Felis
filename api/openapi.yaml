@@ -6374,7 +6374,11 @@ paths:
                     The world's storage quota. Growth counts against the caller's storage
                     quota; a size at or below the last measured use is refused with 409
                     storage_below_usage.
-                cpu: { type: string, description: The CPU limit; empty removes it. }
+                cpu:
+                  type: string
+                  description: >-
+                    The CPU limit; empty removes it. While a CPU quota is in effect, removing
+                    it or growing a server that has none is 400 cpu_limit_required.
                 software: { $ref: '#/components/schemas/SoftwareRequest' }
                 confirmSoftwareChange: { type: boolean }
                 acceptEula: { type: boolean }

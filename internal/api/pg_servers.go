@@ -135,7 +135,7 @@ func validResizePolicy(policy ResizePolicy) error {
 func resizeNeedsCPU(caps quotaCaps, prev, to ResourceSpec, policy ResizePolicy) (bool, error) {
 	switch policy {
 	case ResizePolicyStandard:
-		return caps.MaxCPU.Valid && to.CPUMilli <= 0, nil
+		return caps.MaxCPU.Valid && to.CPUMilli <= 0 && resizeGrowsAny(prev, to), nil
 	case ResizePolicyAdmin:
 		return caps.MaxCPU.Valid && prev.CPUMilli > 0 && to.CPUMilli <= 0, nil
 	default:

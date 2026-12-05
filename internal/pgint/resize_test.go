@@ -279,4 +279,13 @@ func TestCPUQuotaRequiresPositiveCPU(t *testing.T) {
 	if _, err := repo.ResizeServer(ctx, name, api.ResourceSpec{CPUMilli: 500, MemoryMB: 1024, StorageMB: 400}, api.ResizePolicyStandard); err != nil {
 		t.Fatalf("shrink positive cpu under cpu quota = %v", err)
 	}
+
+	legacy := "cpuq-legacy-" + suffix(t)
+	seedSized(t, legacy, u.ID, api.ResourceSpec{CPUMilli: 0, MemoryMB: 2048, StorageMB: 400})
+	if _, err := repo.ResizeServer(ctx, legacy, api.ResourceSpec{CPUMilli: 0, MemoryMB: 1024, StorageMB: 400}, api.ResizePolicyStandard); err != nil {
+		t.Fatalf("shrink a server that never had a cpu limit = %v, want nil", err)
+	}
+	if _, err := repo.ResizeServer(ctx, legacy, api.ResourceSpec{CPUMilli: 0, MemoryMB: 2048, StorageMB: 400}, api.ResizePolicyStandard); !errors.Is(err, api.ErrCPUQuotaRequired) {
+		t.Fatalf("grow a server without a cpu limit under cpu quota = %v, want ErrCPUQuotaRequired", err)
+	}
 }
