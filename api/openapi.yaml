@@ -11392,7 +11392,11 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          description: session_required — API keys cannot revoke browser sessions.
+          description: >
+            session_required — API keys cannot revoke browser sessions; or
+            reauth_required — signing out every other device also forgets the
+            account's trusted devices, so the session must have reauthed within
+            5 minutes.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }

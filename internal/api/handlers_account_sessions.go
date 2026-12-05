@@ -55,7 +55,7 @@ func (a *API) handleRevokeMySession(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) handleRevokeMyOtherSessions(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
-	if !requireSessionForSessionControl(w, r, p) {
+	if !requireSessionForSessionControl(w, r, p) || !a.requireReauth(w, r, p) {
 		return
 	}
 	keep := callerSessionHash(r, p)

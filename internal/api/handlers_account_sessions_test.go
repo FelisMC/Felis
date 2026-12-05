@@ -157,6 +157,18 @@ func TestRevokeOtherSessionsKeepsThisOne(t *testing.T) {
 	}
 }
 
+func TestRevokeOtherSessionsNeedsRecentReauth(t *testing.T) {
+	f := newSessionsFixture(t)
+	f.api.Mailer = &noticeMailer{}
+	w := do(f.eh, "POST", "/api/v1/account/sessions/revoke-others", "", asCookie(phoneTok))
+	if w.Code != http.StatusForbidden || decodeErr(t, w) != "reauth_required" {
+		t.Fatalf("revoke-others without reauth = %d (%s), want 403 reauth_required", w.Code, w.Body.String())
+	}
+	if f.revoked(laptopTok) {
+		t.Fatal("a session without recent reauth signed the laptop out")
+	}
+}
+
 func TestAdminRevokeSessionChecksWhoseItIs(t *testing.T) {
 	f := newSessionsFixture(t)
 	f.api.External = staticExternal{p: &Principal{UserID: "own", Role: "owner", ViaAdminAccess: true}}

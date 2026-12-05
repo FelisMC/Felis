@@ -15573,7 +15573,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description session_required — API keys cannot revoke browser sessions. */
+            /** @description session_required — API keys cannot revoke browser sessions; or reauth_required — signing out every other device also forgets the account's trusted devices, so the session must have reauthed within 5 minutes. */
             403: {
                 headers: {
                     [name: string]: unknown;

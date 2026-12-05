@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Loading, ErrorState } from "@/components/States";
 import { ConfirmFooter } from "@/components/ConfirmFooter";
 import { MessageLine } from "@/components/MessageLine";
+import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { api, humanizeError } from "@/lib/api";
 import { deviceLabel, guessDevice } from "@/lib/device";
 import { formatAbsolute, formatRelative } from "@/lib/format";
@@ -42,6 +43,7 @@ export function AccountSessionsCard({ version, staff, onSignOut, signingOut }: P
   const [confirmOthers, setConfirmOthers] = useState(false);
   const [revokingOthers, setRevokingOthers] = useState(false);
   const [message, setMessage] = useState<{ kind: "error" | "success"; text: string } | null>(null);
+  const reauth = useReauth();
 
   const list = sessions.data ?? [];
   const others = list.filter((s) => !s.current);
@@ -74,12 +76,12 @@ export function AccountSessionsCard({ version, staff, onSignOut, signingOut }: P
     setRevokingOthers(true);
     setMessage(null);
     try {
-      const { revoked } = await api.revokeMyOtherSessions();
+      const { revoked } = await reauth.guard(() => api.revokeMyOtherSessions());
       setConfirmOthers(false);
       setMessage({ kind: "success", text: t("sessions_signed_out_others", { count: revoked }) });
     } catch (err) {
       setConfirmOthers(false);
-      setMessage({ kind: "error", text: humanizeError(err) });
+      if (!isReauthCancelled(err)) setMessage({ kind: "error", text: humanizeError(err) });
     } finally {
       setRevokingOthers(false);
       sessions.reload();
@@ -204,6 +206,7 @@ export function AccountSessionsCard({ version, staff, onSignOut, signingOut }: P
             />
           </DialogContent>
         </Dialog>
+        {reauth.dialog}
       </CardContent>
     </Card>
   );
