@@ -898,11 +898,17 @@ components:
             velocityXmx: { type: string }
         connection:
           type: object
-          required: [mode, panelHost, adminHost]
+          required: [mode, panelHost, adminHost, accessAud, accessTeamDomain, trustedProxies]
           properties:
             mode: { type: string, enum: [local, reverse-proxy, cloudflare] }
             panelHost: { type: string }
             adminHost: { type: string }
+            accessAud: { type: string, description: "The Cloudflare Access application audience tag the admin console verifies; empty when verification is off." }
+            accessTeamDomain: { type: string, description: "The Cloudflare Access team domain that signs those tokens." }
+            trustedProxies:
+              type: array
+              items: { type: string }
+              description: Reverse-proxy ranges trusted beyond loopback and the cluster nodes.
         storage:
           type: object
           required: [mode]

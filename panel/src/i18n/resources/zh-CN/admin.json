@@ -1065,6 +1065,17 @@
   "access_tunnel_token_hint": "令牌会存入集群 Secret felis-cloudflared 并以环境变量注入容器，不写入命令行参数；隧道就绪后会自动关闭源站 NodePort。",
   "access_cloudflare_access_title": "建议为管理域名添加 Cloudflare Access 身份策略",
   "access_cloudflare_access_hint": "Tunnel Token 流程仅建立隧道并关闭源站端口，不会自动创建 Cloudflare Access 应用。建议在 Cloudflare Zero Trust → Access → Applications 中为管理域名（如 {{host}}）添加前置身份门，以降低公网管理入口暴露面。",
-  "domain_invalid_error": "请输入完整根域名，例如 example.com（至少包含两段，顶级域不少于 2 个字母）。",
+  "access_app_aud": "Access 应用 AUD 标签",
+  "access_app_team": "Access 团队域名",
+  "access_app_off_title": "管理控制台未校验 Cloudflare Access",
+  "access_app_off_hint": "目前只有隧道位于 {{host}} 之前，能打开该地址的人都能看到管理控制台登录页。请在 Cloudflare Zero Trust → Access → Applications 中为该主机名创建 Access 应用，并在此填写其 AUD 标签与团队域名；此后面板会拒绝未携带有效 Access 令牌的管理控制台请求。",
+  "access_app_on_title": "管理控制台会校验 Cloudflare Access",
+  "access_app_on_hint": "访问 {{host}} 须携带该 Access 应用签发的有效令牌。应用前请确认该 Access 应用已覆盖此主机名，否则管理员将无法进入管理控制台。",
+  "access_app_invalid_title": "Access 应用信息不完整",
+  "access_app_invalid_hint": "请同时填写 AUD 标签（可在 Cloudflare Zero Trust 的应用概览页复制）与形如 your-team.cloudflareaccess.com 的团队域名，或两项均留空。",
+  "access_trusted_proxies": "额外信任的代理地址",
+  "access_trusted_proxies_hint": "Felis 始终信任本机与集群节点。反向代理位于其他机器或 CDN 之后时，请填写其出口地址或网段，每行一项或以逗号分隔；否则所有访客都会显示为代理的地址，登录限流将同时作用于所有人。",
+  "access_trusted_proxies_invalid": "每一项都必须是 IP 地址或 CIDR 网段，例如 203.0.113.10 或 2400:cb00::/32。",
+  "domain_invalid_error":"请输入完整根域名，例如 example.com（至少包含两段，顶级域不少于 2 个字母）。",
   "domain_same_error": "输入与当前生效的根域名相同，无需更换。"
 }

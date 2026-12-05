@@ -3,14 +3,23 @@ import { Globe2, Loader2, Save, SearchCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Callout } from "@/components/ui/callout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { HostTaskNotice, HostTaskStatus, useHostTask } from "@/components/HostTask";
 import { MessageLine } from "@/components/MessageLine";
 import { useUnsavedGuard } from "@/lib/hooks";
+import { cn } from "@/lib/utils";
 import { Choice, DNS_NAME_RE, type HostOverviewState } from "./hostConfig.shared";
+
+const ACCESS_AUD_RE = /^[A-Za-z0-9_-]{8,256}$/;
+const ACCESS_TEAM_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com$/;
+const PROXY_RE = /^[0-9A-Fa-f:.]+(\/\d{1,3})?$/;
+
+const proxyEntries = (text: string) => text.split(/[\s,]+/).filter(Boolean);
 
 export function AccessCard({ overview }: { overview: HostOverviewState }) {
   const { t } = useTranslation("admin");
@@ -20,6 +29,9 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
   const [panelHost, setPanelHost] = useState("");
   const [adminHost, setAdminHost] = useState("");
   const [tunnelToken, setTunnelToken] = useState("");
+  const [accessAud, setAccessAud] = useState("");
+  const [accessTeam, setAccessTeam] = useState("");
+  const [proxies, setProxies] = useState("");
   const [domain, setDomain] = useState("");
   const [confirm, setConfirm] = useState<"connection" | "domain" | null>(null);
 
@@ -28,12 +40,21 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
       setMode(current.mode);
       setPanelHost(current.panelHost);
       setAdminHost(current.adminHost);
+      setAccessAud(current.accessAud);
+      setAccessTeam(current.accessTeamDomain);
+      setProxies(current.trustedProxies.join("\n"));
     }
   }, [current]);
 
+  const proxyList = proxyEntries(proxies);
+  const proxiesChanged = !!current && proxyList.join(",") !== current.trustedProxies.join(",");
   const changed =
     !!current &&
-    (mode !== current.mode || panelHost !== current.panelHost || adminHost !== current.adminHost || mode === "cloudflare");
+    (mode !== current.mode ||
+      panelHost !== current.panelHost ||
+      adminHost !== current.adminHost ||
+      mode === "cloudflare" ||
+      (mode === "reverse-proxy" && proxiesChanged));
   useUnsavedGuard(tunnelToken !== "");
 
   const rootDomain = overview.data?.rootDomain ?? "";
@@ -49,13 +70,26 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
     (!panelHost || DNS_NAME_RE.test(panelHost)) &&
     (mode === "local" || DNS_NAME_RE.test(adminHost)) &&
     adminSharesPasskeys;
-  const cloudflareValid = mode !== "cloudflare" || (tunnelToken.length >= 20 && !/\s/.test(tunnelToken));
+  const accessApp =
+    accessAud === "" && accessTeam === ""
+      ? "off"
+      : ACCESS_AUD_RE.test(accessAud) && ACCESS_TEAM_RE.test(accessTeam)
+        ? "on"
+        : "invalid";
+  const cloudflareValid =
+    mode !== "cloudflare" || (tunnelToken.length >= 20 && !/\s/.test(tunnelToken) && accessApp !== "invalid");
+  const proxiesValid = proxyList.every((p) => PROXY_RE.test(p));
   const domainValid = DNS_NAME_RE.test(domain) && domain !== overview.data?.rootDomain;
 
   async function apply() {
     const params: Record<string, string> = { mode };
     if (panelHost) params.panelHost = panelHost;
     if (adminHost) params.adminHost = adminHost;
+    if (mode === "cloudflare") {
+      params.accessAud = accessAud;
+      params.accessTeamDomain = accessTeam;
+    }
+    if (mode === "reverse-proxy") params.trustedProxies = proxyList.join(",");
     const task = await host.start({
       action: "connection-configure",
       params,
@@ -131,17 +165,72 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
                 className="font-mono text-xs"
               />
               <p className="text-xs leading-relaxed text-muted-foreground">{t("access_tunnel_token_hint")}</p>
-              <div className="mt-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
-                <p className="font-medium text-foreground">{t("access_cloudflare_access_title")}</p>
-                <p className="mt-0.5">
-                  {t("access_cloudflare_access_hint", { host: adminHost || "op.console.example.com" })}
-                </p>
+            </div>
+          )}
+          {mode === "cloudflare" && (
+            <>
+              <div className="space-y-2">
+                <Label htmlFor="access-app-aud">{t("access_app_aud")}</Label>
+                <Input
+                  id="access-app-aud"
+                  value={accessAud}
+                  autoComplete="off"
+                  disabled={host.busy}
+                  onChange={(e) => setAccessAud(e.target.value.trim())}
+                  className="font-mono text-xs"
+                  aria-invalid={accessApp === "invalid" || undefined}
+                  aria-describedby="access-app-status"
+                />
               </div>
+              <div className="space-y-2">
+                <Label htmlFor="access-app-team">{t("access_app_team")}</Label>
+                <Input
+                  id="access-app-team"
+                  value={accessTeam}
+                  disabled={host.busy}
+                  onChange={(e) => setAccessTeam(e.target.value.trim().toLowerCase())}
+                  placeholder="your-team.cloudflareaccess.com"
+                  aria-invalid={accessApp === "invalid" || undefined}
+                  aria-describedby="access-app-status"
+                />
+              </div>
+              <Callout
+                id="access-app-status"
+                tone={accessApp === "on" ? "info" : accessApp === "off" ? "warning" : "destructive"}
+                className="md:col-span-2"
+              >
+                <p className="font-medium">{t(`access_app_${accessApp}_title`)}</p>
+                <p>{t(`access_app_${accessApp}_hint`, { host: effectiveAdmin || "op.console.example.com" })}</p>
+              </Callout>
+            </>
+          )}
+          {mode === "reverse-proxy" && (
+            <div className="space-y-2 md:col-span-2">
+              <Label htmlFor="access-trusted-proxies">{t("access_trusted_proxies")}</Label>
+              <Textarea
+                id="access-trusted-proxies"
+                rows={3}
+                value={proxies}
+                disabled={host.busy}
+                onChange={(e) => setProxies(e.target.value)}
+                placeholder={"203.0.113.10\n2400:cb00::/32"}
+                className="font-mono text-xs"
+                aria-invalid={!proxiesValid || undefined}
+                aria-describedby="access-trusted-proxies-hint"
+              />
+              <p
+                id="access-trusted-proxies-hint"
+                className={cn("text-xs leading-relaxed", proxiesValid ? "text-muted-foreground" : "text-destructive")}
+              >
+                {t(proxiesValid ? "access_trusted_proxies_hint" : "access_trusted_proxies_invalid")}
+              </p>
             </div>
           )}
         </div>
         <Button
-          disabled={!host.available || host.busy || !changed || !hostsValid || !cloudflareValid}
+          disabled={
+            !host.available || host.busy || !changed || !hostsValid || !cloudflareValid || (mode === "reverse-proxy" && !proxiesValid)
+          }
           onClick={() => setConfirm("connection")}
         >
           {host.starting ? <Loader2 className="animate-spin" /> : <Save />}

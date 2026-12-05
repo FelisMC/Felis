@@ -521,12 +521,17 @@ func configureHostConnection(ctx context.Context, r nodecontrol.Request, stage f
 	if err := naming.ValidateConsoleHosts(defaultPanelHostname(root, panelHost), defaultAdminHostname(root, adminHost)); err != nil {
 		return err
 	}
+	extraProxies, err := nodecontrol.ParseTrustedProxies(p["trustedProxies"])
+	if err != nil {
+		return err
+	}
 	switch p["mode"] {
 	case "cloudflare":
 		if err := stage("deploy_tunnel"); err != nil {
 			return err
 		}
-		if err := applyCloudflareTunnel(ctx, r.Secrets["tunnelToken"], panelHost, adminHost, out); err != nil {
+		setApp := func(a *config.AuthConfig) { setAccessApp(a, p) }
+		if err := applyCloudflareTunnel(ctx, r.Secrets["tunnelToken"], panelHost, adminHost, setApp, out); err != nil {
 			return err
 		}
 		return nodecontrol.SetResult(ctx, map[string]any{"routedHostnames": []string{defaultPanelHostname(root, panelHost), defaultAdminHostname(root, adminHost)}})
@@ -534,7 +539,13 @@ func configureHostConnection(ctx context.Context, r nodecontrol.Request, stage f
 		if err := stage("configure"); err != nil {
 			return err
 		}
-		return applyReverseProxy(ctx, panelHost, adminHost, out)
+		var setProxies func(*config.AuthConfig)
+		if _, named := p["trustedProxies"]; named {
+			setProxies = func(a *config.AuthConfig) {
+				a.TrustedProxies = withExtraProxies(defaultReverseProxyCIDRs(nil, os.Getenv("FELIS_HOST_IP")), extraProxies)
+			}
+		}
+		return applyReverseProxy(ctx, panelHost, adminHost, setProxies, out)
 	case "local":
 		if err := stage("configure"); err != nil {
 			return err

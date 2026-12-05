@@ -108,6 +108,11 @@ type hostConnection struct {
 	Mode      string `json:"mode"`
 	PanelHost string `json:"panelHost"`
 	AdminHost string `json:"adminHost"`
+	// AccessAud and AccessTeamDomain name the Cloudflare Access application whose tokens the admin console verifies.
+	AccessAud        string `json:"accessAud"`
+	AccessTeamDomain string `json:"accessTeamDomain"`
+	// TrustedProxies lists reverse-proxy ranges trusted beyond loopback and the cluster nodes.
+	TrustedProxies []string `json:"trustedProxies"`
 }
 
 type hostStorage struct {
@@ -148,7 +153,7 @@ func (e nodeExecutor) overview(ctx context.Context) (any, error) {
 	}
 	v.Offsite = collectHostOffsite(env.cfg.Offsite, env.w.offsiteStatus)
 	v.Settings = currentHostSettings(systemdUnitDir)
-	v.Connection = connectionOf(env.cfg)
+	v.Connection = connectionOf(env.cfg, defaultReverseProxyCIDRs(nil, os.Getenv("FELIS_HOST_IP")))
 	v.Storage = storageOf(env.cfg)
 	v.RootDomain = env.cfg.Server.RootDomain
 	return v, nil
@@ -327,13 +332,17 @@ func currentHostSettings(unitDir string) hostSettingsView {
 	return v
 }
 
-func connectionOf(cfg *config.Config) hostConnection {
-	c := hostConnection{Mode: "local", PanelHost: cfg.Auth.PanelHostname, AdminHost: cfg.Auth.AdminHostname}
+func connectionOf(cfg *config.Config, defaultProxies []string) hostConnection {
+	c := hostConnection{Mode: "local", PanelHost: cfg.Auth.PanelHostname, AdminHost: cfg.Auth.AdminHostname, TrustedProxies: []string{}}
 	switch {
 	case cfg.Auth.AccessJWTAud != "":
 		c.Mode = "cloudflare"
+		if cfg.Auth.HasExplicitAccessAUD() {
+			c.AccessAud, c.AccessTeamDomain = cfg.Auth.AccessJWTAud, cfg.Auth.AccessTeamDomain
+		}
 	case !cfg.Auth.DirectAccess():
 		c.Mode = "reverse-proxy"
+		c.TrustedProxies = extraTrustedProxies(cfg.Auth, defaultProxies)
 	}
 	return c
 }

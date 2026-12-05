@@ -34,7 +34,7 @@ const base: HostOverview = {
   databaseBackups: [{ name: "felis-db-20261012T033000Z-daily.tar", label: "daily", size: 2048, created: "2026-10-12T03:30:00Z" }],
   offsite: { configured: false, keyKept: false },
   settings: { dbBackupTime: "03:30", dbBackupKeep: 14, velocityXmx: "1G" },
-  connection: { mode: "local", panelHost: "console.example.test", adminHost: "op.console.example.test" },
+  connection: { mode: "local", panelHost: "console.example.test", adminHost: "op.console.example.test", accessAud: "", accessTeamDomain: "", trustedProxies: [] },
   storage: { mode: "local" }, rootDomain: "example.test",
 };
 function state(data: HostOverview): AsyncState<HostOverview> {

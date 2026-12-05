@@ -40,6 +40,7 @@ var (
 	printable      = regexp.MustCompile(`^[\x21\x23-\x26\x28-\x5b\x5d-\x7e]+$`)
 	releasePattern = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]{1,40})?$`)
 	commitPattern  = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	accessAudRe    = regexp.MustCompile(`^[A-Za-z0-9_-]{8,256}$`)
 	rotatableKinds = []string{"velocity", "limbo", "build", "ops", "registry", "forwarding", "db"}
 )
 
@@ -89,7 +90,8 @@ var actions = map[string]action{
 		}},
 	"storage-configure": {confirm: true, timeout: 10 * time.Minute, params: []string{"mode", "endpoint", "bucket", "region"},
 		secrets: []string{"accessKey", "secretKey"}, check: checkStorage},
-	"connection-configure": {confirm: true, timeout: 10 * time.Minute, params: []string{"mode", "panelHost", "adminHost"},
+	"connection-configure": {confirm: true, timeout: 10 * time.Minute,
+		params:  []string{"mode", "panelHost", "adminHost", "accessAud", "accessTeamDomain", "trustedProxies"},
 		secrets: []string{"tunnelToken"}, check: checkConnection},
 
 	// Legacy forwarding trusts identity from any reachable client, so enabling it requires confirmation.
@@ -366,23 +368,79 @@ func checkConnection(r Request) error {
 			return err
 		}
 	}
-	switch r.Params["mode"] {
+	mode, aud, team := r.Params["mode"], r.Params["accessAud"], r.Params["accessTeamDomain"]
+	if mode != "cloudflare" && (aud != "" || team != "") {
+		return errors.New("only a Cloudflare Tunnel connection takes a Cloudflare Access application")
+	}
+	if mode != "reverse-proxy" && r.Params["trustedProxies"] != "" {
+		return errors.New("only a reverse proxy connection takes trusted proxy addresses")
+	}
+	switch mode {
 	case "local", "reverse-proxy":
 		if len(r.Secrets) > 0 {
 			return errors.New("only a Cloudflare Tunnel connection takes a tunnel token")
 		}
-		if r.Params["mode"] == "reverse-proxy" && r.Params["adminHost"] == "" {
+		if mode == "reverse-proxy" && r.Params["adminHost"] == "" {
 			return errors.New("a reverse proxy needs the admin hostname")
 		}
-		return nil
+		_, err := ParseTrustedProxies(r.Params["trustedProxies"])
+		return err
 	case "cloudflare":
 		if r.Params["adminHost"] == "" {
 			return errors.New("the admin hostname is required behind Cloudflare Tunnel")
+		}
+		if err := checkAccessApp(aud, team); err != nil {
+			return err
 		}
 		return ValidateCloudflareTunnelToken(r.Secrets["tunnelToken"])
 	default:
 		return errors.New("connection mode must be local, reverse-proxy or cloudflare")
 	}
+}
+
+// checkAccessApp accepts no Access application, or an audience tag together with its <team>.cloudflareaccess.com domain.
+func checkAccessApp(aud, team string) error {
+	switch {
+	case aud == "" && team == "":
+		return nil
+	case aud == "" || team == "":
+		return errors.New("set both the Access application audience tag and the team domain, or neither")
+	case !accessAudRe.MatchString(aud) || aud == "cloudflare-tunnel":
+		return errors.New("the Access audience tag is the application's AUD value from Cloudflare Zero Trust")
+	case len(team) > 253 || !domainPattern.MatchString(team) || !strings.HasSuffix(team, ".cloudflareaccess.com"):
+		return errors.New("the team domain must look like your-team.cloudflareaccess.com")
+	}
+	return nil
+}
+
+// ParseTrustedProxies reads comma- or space-separated IPs and CIDR ranges, each at least /8 for IPv4 or /16 for IPv6.
+func ParseTrustedProxies(raw string) ([]netip.Prefix, error) {
+	fields := strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\r' || r == '\n' })
+	if len(fields) > 64 {
+		return nil, errors.New("list at most 64 trusted proxy addresses")
+	}
+	out := make([]netip.Prefix, 0, len(fields))
+	for _, f := range fields {
+		pfx, err := netip.ParsePrefix(f)
+		if err != nil {
+			addr, addrErr := netip.ParseAddr(f)
+			if addrErr != nil || addr.Zone() != "" {
+				return nil, fmt.Errorf("trusted proxy %q is not an IP address or CIDR range", f)
+			}
+			addr = addr.Unmap()
+			pfx = netip.PrefixFrom(addr, addr.BitLen())
+		}
+		pfx = pfx.Masked()
+		widest := 8
+		if pfx.Addr().Is6() {
+			widest = 16
+		}
+		if pfx.Bits() < widest || pfx.Addr().IsMulticast() {
+			return nil, fmt.Errorf("trusted proxy range %q is too wide or not a unicast range", f)
+		}
+		out = append(out, pfx)
+	}
+	return out, nil
 }
 
 // ValidateCloudflareTunnelToken requires base64-encoded JSON with non-empty "a", "t", and "s" fields.

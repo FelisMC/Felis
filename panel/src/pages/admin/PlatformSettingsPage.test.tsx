@@ -15,7 +15,7 @@ const limit = () => screen.getByRole("spinbutton", { name: "Running server limit
 const cooldown = () => screen.getByRole("spinbutton", { name: "Wake cooldown (0–3600 seconds)" });
 function page(tab?: string) { render(<MemoryRouter initialEntries={[tab ? `/admin/platform?tab=${tab}` : "/admin/platform"]}><PlatformSettingsPage /></MemoryRouter>); }
 const overview = { host: "ctl-a", at: "2026-10-12T00:00:00Z", version: "v1", disks: [], units: [], proxy: {}, alerts: [], databaseBackups: [], offsite: { configured: false, keyKept: false },
-  settings: { dbBackupTime: "03:30", dbBackupKeep: 14, velocityXmx: "1G" }, connection: { mode: "local", panelHost: "console.example.test", adminHost: "op.console.example.test" }, storage: { mode: "local" }, rootDomain: "example.test" };
+  settings: { dbBackupTime: "03:30", dbBackupKeep: 14, velocityXmx: "1G" }, connection: { mode: "local", panelHost: "console.example.test", adminHost: "op.console.example.test", accessAud: "", accessTeamDomain: "", trustedProxies: [] }, storage: { mode: "local" }, rootDomain: "example.test" };
 beforeAll(() => {
   Element.prototype.hasPointerCapture ??= () => false;
   Element.prototype.releasePointerCapture ??= () => {};

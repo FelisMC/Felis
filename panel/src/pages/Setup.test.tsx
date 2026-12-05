@@ -78,7 +78,7 @@ beforeEach(() => {
     version: "v0.4.0",
     settings: { dbBackupTime: "03:30", dbBackupKeep: 14, velocityXmx: "1G" },
     offsite: { configured: false, keyKept: false },
-    connection: { mode: "local", panelHost: "console.example.test", adminHost: "op.console.example.test" },
+    connection: { mode: "local", panelHost: "console.example.test", adminHost: "op.console.example.test", accessAud: "", accessTeamDomain: "", trustedProxies: [] },
     storage: { mode: "local" },
     rootDomain: "example.test",
   });

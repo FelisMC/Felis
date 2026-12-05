@@ -368,7 +368,7 @@ func (m *reverseProxyModel) handleKey(msg tea.KeyMsg) (bool, tea.Model, tea.Cmd)
 func (m *reverseProxyModel) apply() tea.Cmd {
 	panel, admin := m.panelHost, m.adminHost
 	return func() tea.Msg {
-		return rpApplyMsg{err: applyReverseProxy(context.Background(), panel, admin, io.Discard)}
+		return rpApplyMsg{err: applyReverseProxy(context.Background(), panel, admin, nil, io.Discard)}
 	}
 }
 

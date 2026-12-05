@@ -28,7 +28,7 @@ beforeEach(() => {
   calls.hostOverview.mockResolvedValue({
     host: "ctl-a", at: "2026-10-12T00:00:00Z", version: "v1", disks: [], units: [], proxy: {}, alerts: [], databaseBackups: [],
     offsite: { configured: false, keyKept: false }, settings: { dbBackupTime: "03:30", dbBackupKeep: 14, velocityXmx: "1G" },
-    connection: { mode: "local", panelHost: "console.example.test", adminHost: "op.console.example.test" }, storage: { mode: "local" }, rootDomain: "example.test",
+    connection: { mode: "local", panelHost: "console.example.test", adminHost: "op.console.example.test", accessAud: "", accessTeamDomain: "", trustedProxies: [] }, storage: { mode: "local" }, rootDomain: "example.test",
   });
 });
 afterEach(() => {

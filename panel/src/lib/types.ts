@@ -1401,7 +1401,14 @@ export interface HostOverview {
     error?: string;
   };
   settings: { dbBackupTime: string; dbBackupKeep: number; velocityXmx: string };
-  connection: { mode: "local" | "reverse-proxy" | "cloudflare"; panelHost: string; adminHost: string };
+  connection: {
+    mode: "local" | "reverse-proxy" | "cloudflare";
+    panelHost: string;
+    adminHost: string;
+    accessAud: string;
+    accessTeamDomain: string;
+    trustedProxies: string[];
+  };
   storage: { mode: "local" | "s3"; endpoint?: string; bucket?: string; region?: string };
   rootDomain: string;
 }

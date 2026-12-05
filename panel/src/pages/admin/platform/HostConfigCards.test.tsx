@@ -14,7 +14,7 @@ const overview: HostOverview = {
   host: "ctl-a", at: "2026-10-12T00:00:00Z", version: "v1", disks: [{ path: "/var", total: 100, available: 5 }], units: [], proxy: {},
   alerts: [], databaseBackups: [], offsite: { configured: false, keyKept: false },
   settings: { dbBackupTime: "03:30", dbBackupKeep: 14, velocityXmx: "1G" },
-  connection: { mode: "local", panelHost: "console.example.com", adminHost: "op.console.example.com" },
+  connection: { mode: "local", panelHost: "console.example.com", adminHost: "op.console.example.com", accessAud: "", accessTeamDomain: "", trustedProxies: [] },
   storage: { mode: "local" }, rootDomain: "example.com",
 };
 const state = (data: HostOverview): AsyncState<HostOverview> => ({ data, error: null, loading: false, updatedAt: 0, reload: vi.fn() });
@@ -53,9 +53,44 @@ describe("access and domain", () => {
     await confirmDialog("Apply access method");
     await waitFor(() => expect(calls.startNodeTask).toHaveBeenCalledWith({
       action: "connection-configure",
-      params: { mode: "cloudflare", panelHost: "console.example.com", adminHost: "op.console.example.com" },
+      params: { mode: "cloudflare", panelHost: "console.example.com", adminHost: "op.console.example.com", accessAud: "", accessTeamDomain: "" },
       secrets: { tunnelToken: token }, confirmMaintenance: true,
     }));
+  });
+
+  it("warns when the admin console skips Cloudflare Access and sends the application once both parts are set", async () => {
+    const token = "eyJhIjoiYWNjdCIsInQiOiJ0dW5uZWwiLCJzIjoic2VjcmV0In0=";
+    render(<AccessCard overview={state(overview)} />);
+    await userEvent.click(screen.getByRole("radio", { name: "Cloudflare Tunnel" }));
+    fireEvent.change(screen.getByLabelText("Cloudflare Tunnel token"), { target: { value: token } });
+    expect(screen.getByText("The admin console does not check Cloudflare Access")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Access application audience (AUD) tag"), { target: { value: "4714c1358e65fe4b408ad6d432a5f878" } });
+    expect(screen.getByText("The Access application details are incomplete")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Apply access method" })).toHaveProperty("disabled", true);
+    fireEvent.change(screen.getByLabelText("Access team domain"), { target: { value: "Acme.cloudflareaccess.com" } });
+    expect(screen.getByText("The admin console checks Cloudflare Access")).toBeTruthy();
+    await userEvent.click(await enabled("Apply access method"));
+    await confirmDialog("Apply access method");
+    await waitFor(() => expect(calls.startNodeTask).toHaveBeenCalledWith(expect.objectContaining({
+      params: expect.objectContaining({ accessAud: "4714c1358e65fe4b408ad6d432a5f878", accessTeamDomain: "acme.cloudflareaccess.com" }),
+    })));
+  });
+
+  it("lists extra reverse-proxy addresses and refuses entries that are not addresses", async () => {
+    const proxied = { ...overview, connection: { ...overview.connection, mode: "reverse-proxy" as const, trustedProxies: ["203.0.113.0/24"] } };
+    render(<AccessCard overview={state(proxied)} />);
+    const list = screen.getByLabelText("Additional trusted proxy addresses");
+    expect((list as HTMLTextAreaElement).value).toBe("203.0.113.0/24");
+    expect(screen.getByRole("button", { name: "Apply access method" })).toHaveProperty("disabled", true);
+    fireEvent.change(list, { target: { value: "203.0.113.0/24\nproxy.example.com" } });
+    expect(screen.getByText(/Each entry must be an IP address or CIDR range/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Apply access method" })).toHaveProperty("disabled", true);
+    fireEvent.change(list, { target: { value: "203.0.113.0/24\n2400:cb00::/32" } });
+    await userEvent.click(await enabled("Apply access method"));
+    await confirmDialog("Apply access method");
+    await waitFor(() => expect(calls.startNodeTask).toHaveBeenCalledWith(expect.objectContaining({
+      params: expect.objectContaining({ mode: "reverse-proxy", trustedProxies: "203.0.113.0/24,2400:cb00::/32" }),
+    })));
   });
 
   it("refuses an admin console hostname outside the panel hostname and says passkeys need it", async () => {
@@ -77,7 +112,7 @@ describe("access and domain", () => {
     await userEvent.click(screen.getByRole("radio", { name: "Own reverse proxy" }));
     await userEvent.click(await enabled("Apply access method"));
     await confirmDialog("Apply access method");
-    await waitFor(() => expect(calls.startNodeTask).toHaveBeenCalledWith({ action: "connection-configure", params: { mode: "reverse-proxy", panelHost: "console.example.com", adminHost: "op.console.example.com" }, secrets: undefined, confirmMaintenance: true }));
+    await waitFor(() => expect(calls.startNodeTask).toHaveBeenCalledWith({ action: "connection-configure", params: { mode: "reverse-proxy", panelHost: "console.example.com", adminHost: "op.console.example.com", trustedProxies: "" }, secrets: undefined, confirmMaintenance: true }));
     fireEvent.change(screen.getByLabelText("Switch to a new root domain (leave blank to keep current)"), { target: { value: "123.c" } });
     expect(screen.getByText(/full domain name/i)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Change domain" })).toHaveProperty("disabled", true);

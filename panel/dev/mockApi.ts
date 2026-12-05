@@ -860,7 +860,7 @@ function initialState(): MockState {
       tasks: [],
       settings: { dbBackupTime: "03:30", dbBackupKeep: 14, velocityXmx: "1G" },
       offsite: { configured: false, keyKept: false },
-      connection: { mode: "local", panelHost: `console.${ROOT_DOMAIN}`, adminHost: `op.console.${ROOT_DOMAIN}` },
+      connection: { mode: "local", panelHost: `console.${ROOT_DOMAIN}`, adminHost: `op.console.${ROOT_DOMAIN}`, accessAud: "", accessTeamDomain: "", trustedProxies: [] },
       storage: { mode: "local" },
     },
     authSources: {
@@ -2259,7 +2259,14 @@ function runMockHostTask(state: MockState, request: NodeControlRequest, actor: s
       h.offsite = { configured: false, keyKept: h.offsite.keyKept };
       break;
     case "connection-configure":
-      h.connection = { mode: p.mode as HostOverview["connection"]["mode"], panelHost: p.panelHost || h.connection.panelHost, adminHost: p.adminHost || h.connection.adminHost };
+      h.connection = {
+        mode: p.mode as HostOverview["connection"]["mode"],
+        panelHost: p.panelHost || h.connection.panelHost,
+        adminHost: p.adminHost || h.connection.adminHost,
+        accessAud: p.mode === "cloudflare" ? p.accessAud ?? "" : "",
+        accessTeamDomain: p.mode === "cloudflare" ? p.accessTeamDomain ?? "" : "",
+        trustedProxies: p.mode === "reverse-proxy" ? (p.trustedProxies ?? "").split(",").filter(Boolean) : [],
+      };
       break;
     case "storage-configure":
       h.storage = p.mode === "s3" ? { mode: "s3", endpoint: p.endpoint, bucket: p.bucket, region: p.region } : { mode: "local" };

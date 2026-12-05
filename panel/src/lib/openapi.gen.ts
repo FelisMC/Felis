@@ -4748,6 +4748,12 @@ export interface components {
                 mode: "local" | "reverse-proxy" | "cloudflare";
                 panelHost: string;
                 adminHost: string;
+                /** @description The Cloudflare Access application audience tag the admin console verifies; empty when verification is off. */
+                accessAud: string;
+                /** @description The Cloudflare Access team domain that signs those tokens. */
+                accessTeamDomain: string;
+                /** @description Reverse-proxy ranges trusted beyond loopback and the cluster nodes. */
+                trustedProxies: string[];
             };
             storage: {
                 /** @enum {string} */

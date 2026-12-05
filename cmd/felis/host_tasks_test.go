@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -284,17 +285,25 @@ func TestReverseProxyKeepsHandSetHeader(t *testing.T) {
 func TestConnectionAndStorageOf(t *testing.T) {
 	var cfg config.Config
 	cfg.Auth.PanelHostname, cfg.Auth.AdminHostname = "console.example.com", "op.console.example.com"
-	if c := connectionOf(&cfg); c.Mode != "local" || c.PanelHost != "console.example.com" {
+	if c := connectionOf(&cfg, nil); c.Mode != "local" || c.PanelHost != "console.example.com" {
 		t.Fatalf("%+v", c)
 	}
 	for _, header := range []string{"X-Forwarded-For", "X-Real-IP"} {
 		cfg.Auth.ClientIPHeader = header
-		if c := connectionOf(&cfg); c.Mode != "reverse-proxy" {
+		if c := connectionOf(&cfg, nil); c.Mode != "reverse-proxy" {
 			t.Fatalf("%s: %+v", header, c)
 		}
 	}
-	cfg.Auth.AccessJWTAud = "aud"
-	if c := connectionOf(&cfg); c.Mode != "cloudflare" {
+	cfg.Auth.TrustedProxies = []string{"127.0.0.1/32", "10.42.0.1/32", "203.0.113.7"}
+	if c := connectionOf(&cfg, []string{"127.0.0.1/32", "10.42.0.1/32"}); !slices.Equal(c.TrustedProxies, []string{"203.0.113.7/32"}) {
+		t.Fatalf("extra proxies: %+v", c)
+	}
+	cfg.Auth.AccessJWTAud, cfg.Auth.AccessTeamDomain = "cloudflare-tunnel", ""
+	if c := connectionOf(&cfg, nil); c.Mode != "cloudflare" || c.AccessAud != "" {
+		t.Fatalf("tunnel marker shown as an Access application: %+v", c)
+	}
+	cfg.Auth.AccessJWTAud, cfg.Auth.AccessTeamDomain = "aud-tag-123", "acme.cloudflareaccess.com"
+	if c := connectionOf(&cfg, nil); c.Mode != "cloudflare" || c.AccessAud != "aud-tag-123" || c.AccessTeamDomain != "acme.cloudflareaccess.com" {
 		t.Fatalf("%+v", c)
 	}
 	if s := storageOf(&cfg); s.Mode != "local" {

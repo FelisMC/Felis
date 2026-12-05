@@ -271,20 +271,51 @@ func TestInClusterConnectionModeProxyTrustAndPolicies(t *testing.T) {
 	if !rpCfg.Auth.HasNonLoopbackTrustedProxy() || !slices.Contains(rpCfg.Auth.TrustedProxies, "10.42.0.1/32") || !slices.Contains(rpCfg.Auth.TrustedProxies, "192.168.10.5/32") {
 		t.Fatalf("reverse-proxy trusted_proxies = %v, want CNI gateway and node IP", rpCfg.Auth.TrustedProxies)
 	}
+	connection := func() hostConnection {
+		t.Helper()
+		raw, err := nc.Host(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ov hostOverview
+		if err := json.Unmarshal(raw, &ov); err != nil {
+			t.Fatal(err)
+		}
+		return ov.Connection
+	}
+	apply := func(params map[string]string, secrets map[string]string) {
+		t.Helper()
+		task, err := nc.Start(ctx, nodecontrol.Request{Action: "connection-configure", Params: params, Secrets: secrets}, "u-owner")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if done := waitTaskDone(t, nc, task.ID); done.State != "succeeded" {
+			t.Fatalf("%v failed: %s", params, done.Error)
+		}
+	}
 
-	task, err = nc.Start(ctx, nodecontrol.Request{
-		Action:  "connection-configure",
-		Params:  map[string]string{"mode": "cloudflare"},
-		Secrets: map[string]string{"tunnelToken": tok},
-	}, "u-owner")
-	if err != nil {
-		t.Fatalf("Start cloudflare after reverse-proxy: %v", err)
+	apply(map[string]string{"mode": "reverse-proxy", "adminHost": "op.console.example.com", "trustedProxies": "203.0.113.0/24"}, nil)
+	if got := readCfg().Auth.TrustedProxies; !slices.Contains(got, "203.0.113.0/24") || !slices.Contains(got, "192.168.10.5/32") {
+		t.Fatalf("named proxy range with defaults: trusted_proxies = %v", got)
 	}
-	if done := waitTaskDone(t, nc, task.ID); done.State != "succeeded" {
-		t.Fatalf("cloudflare after reverse-proxy failed: %s", done.Error)
+	if c := connection(); !slices.Equal(c.TrustedProxies, []string{"203.0.113.0/24"}) {
+		t.Fatalf("overview extra proxies = %v, want only the named range", c.TrustedProxies)
 	}
-	if back := readCfg(); back.Auth.HasNonLoopbackTrustedProxy() {
+
+	apply(map[string]string{"mode": "cloudflare", "accessAud": "aud-tag-123456", "accessTeamDomain": "acme.cloudflareaccess.com"}, map[string]string{"tunnelToken": tok})
+	back := readCfg()
+	if back.Auth.HasNonLoopbackTrustedProxy() {
 		t.Fatalf("cloudflare after reverse-proxy kept proxy trust %v; the cloudflared peer check needs loopback only", back.Auth.TrustedProxies)
+	}
+	if back.Auth.AccessJWTAud != "aud-tag-123456" || back.Auth.AccessTeamDomain != "acme.cloudflareaccess.com" {
+		t.Fatalf("Access application not saved: %+v", back.Auth)
+	}
+	if c := connection(); c.AccessAud != "aud-tag-123456" || c.AccessTeamDomain != "acme.cloudflareaccess.com" {
+		t.Fatalf("overview Access application = %+v", c)
+	}
+	apply(map[string]string{"mode": "cloudflare", "accessAud": "", "accessTeamDomain": ""}, map[string]string{"tunnelToken": tok})
+	if off := readCfg(); off.Auth.AccessJWTAud != "cloudflare-tunnel" || off.Auth.AccessTeamDomain != "" {
+		t.Fatalf("clearing the Access application left %+v", off.Auth)
 	}
 
 	// Switch to local mode clears ClientIPHeader and preserves internal API ingress policy.

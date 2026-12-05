@@ -12,6 +12,7 @@ import (
 	"maps"
 	"net/netip"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -338,6 +339,10 @@ func (c *inClusterNodeControl) configureConnection(ctx context.Context, req node
 	default:
 		return fmt.Errorf("unknown connection mode %q", mode)
 	}
+	extraProxies, err := nodecontrol.ParseTrustedProxies(req.Params["trustedProxies"])
+	if err != nil {
+		return err
+	}
 
 	cfg, sec, err := c.loadClusterConfig(ctx)
 	if err != nil {
@@ -376,9 +381,7 @@ func (c *inClusterNodeControl) configureConnection(ctx context.Context, req node
 		}); err != nil {
 			return fmt.Errorf("remove internal API ingress policy: %w", err)
 		}
-		if !cfg.Auth.HasExplicitAccessAUD() {
-			cfg.Auth.AccessJWTAud = "cloudflare-tunnel"
-		}
+		setAccessApp(&cfg.Auth, req.Params)
 		cfg.Auth.ClientIPHeader = "CF-Connecting-IP"
 		// The tunnel is the only way in, and its pods are trusted by IP, so no proxy list carries over.
 		cfg.Auth.TrustedProxies = []string{"127.0.0.1/32", "::1/128"}
@@ -399,12 +402,12 @@ func (c *inClusterNodeControl) configureConnection(ctx context.Context, req node
 		if cfg.Auth.ClientIPHeader == "" || cfg.Auth.ClientIPHeader == "CF-Connecting-IP" {
 			cfg.Auth.ClientIPHeader = "X-Forwarded-For"
 		}
-		if len(cfg.Auth.TrustedProxies) == 0 || isManagedDefaultTrustedProxies(cfg.Auth.TrustedProxies) {
+		if _, named := req.Params["trustedProxies"]; named || len(cfg.Auth.TrustedProxies) == 0 || isManagedDefaultTrustedProxies(cfg.Auth.TrustedProxies) {
 			var nodeList corev1.NodeList
 			if err := c.cl.List(ctx, &nodeList); err != nil {
 				return fmt.Errorf("list cluster nodes for reverse proxy allowlist: %w", err)
 			}
-			cfg.Auth.TrustedProxies = defaultReverseProxyCIDRs(nodeList.Items, os.Getenv("FELIS_HOST_IP"))
+			cfg.Auth.TrustedProxies = withExtraProxies(defaultReverseProxyCIDRs(nodeList.Items, os.Getenv("FELIS_HOST_IP")), extraProxies)
 		}
 		if err := c.setAPIServiceType(ctx, corev1.ServiceTypeNodePort); err != nil {
 			return err
@@ -516,6 +519,38 @@ func defaultReverseProxyCIDRs(nodes []corev1.Node, hostIP string) []string {
 		out = append(out, cidr)
 	}
 	sort.Strings(out)
+	return out
+}
+
+// setAccessApp applies the panel's Access application when the request names one, else keeps an explicit audience or falls back to the tunnel marker.
+func setAccessApp(auth *config.AuthConfig, params map[string]string) {
+	if aud, named := params["accessAud"]; named {
+		auth.AccessJWTAud, auth.AccessTeamDomain = aud, params["accessTeamDomain"]
+	}
+	if !auth.HasExplicitAccessAUD() {
+		auth.AccessJWTAud, auth.AccessTeamDomain = "cloudflare-tunnel", ""
+	}
+}
+
+func withExtraProxies(defaults []string, extra []netip.Prefix) []string {
+	out := slices.Clone(defaults)
+	for _, p := range extra {
+		if s := p.String(); !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// extraTrustedProxies lists the configured proxy ranges beyond the ones Felis always trusts.
+func extraTrustedProxies(auth config.AuthConfig, defaults []string) []string {
+	out := []string{}
+	for _, p := range auth.MustTrustedProxies() {
+		if s := p.String(); !slices.Contains(defaults, s) {
+			out = append(out, s)
+		}
+	}
 	return out
 }
 
@@ -758,6 +793,8 @@ func (c *inClusterNodeControl) Host(ctx context.Context) (json.RawMessage, error
 	if cfg == nil {
 		cfg = &config.Config{}
 	}
+	var nodes corev1.NodeList
+	_ = c.cl.List(ctx, &nodes)
 	ov := hostOverview{
 		Host:            "kubernetes",
 		At:              time.Now().UTC(),
@@ -767,7 +804,7 @@ func (c *inClusterNodeControl) Host(ctx context.Context) (json.RawMessage, error
 		Alerts:          []hostAlert{},
 		Ignored:         []string{},
 		RootDomain:      cfg.Server.RootDomain,
-		Connection:      connectionOf(cfg),
+		Connection:      connectionOf(cfg, defaultReverseProxyCIDRs(nodes.Items, os.Getenv("FELIS_HOST_IP"))),
 		Storage:         storageOf(cfg),
 		DatabaseBackups: []hostBundle{},
 	}

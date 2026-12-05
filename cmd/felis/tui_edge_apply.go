@@ -38,7 +38,7 @@ const (
 )
 
 // Close the felis-api NodePort only after cloudflared reports ready to prevent admin lockout.
-func applyCloudflareTunnel(ctx context.Context, tunnelToken, panelHost, adminHost string, out io.Writer) error {
+func applyCloudflareTunnel(ctx context.Context, tunnelToken, panelHost, adminHost string, adjust func(*config.AuthConfig), out io.Writer) error {
 	if err := nodecontrol.ValidateCloudflareTunnelToken(tunnelToken); err != nil {
 		return err
 	}
@@ -48,7 +48,7 @@ func applyCloudflareTunnel(ctx context.Context, tunnelToken, panelHost, adminHos
 	if err := deployCloudflareTunnelWorkloads(ctx, tunnelToken, out); err != nil {
 		return err
 	}
-	if err := writeConnectionConfig(ctx, panelHost, adminHost, "cloudflare-tunnel", "CF-Connecting-IP"); err != nil {
+	if err := writeConnectionConfig(ctx, panelHost, adminHost, "cloudflare-tunnel", "CF-Connecting-IP", adjust); err != nil {
 		return err
 	}
 	if err := restartAPIWithConfig(ctx); err != nil {
@@ -173,7 +173,7 @@ func applyCloudflareEdge(ctx context.Context, result *cfsetup.Result, panelHost,
 }
 
 // Reverse-proxy mode takes down any Cloudflare edge, clears the Access audience and uses the owner's local session.
-func applyReverseProxy(ctx context.Context, panelHost, adminHost string, out io.Writer) error {
+func applyReverseProxy(ctx context.Context, panelHost, adminHost string, adjust func(*config.AuthConfig), out io.Writer) error {
 	if adminHost == "" {
 		return fmt.Errorf("admin hostname is required")
 	}
@@ -189,7 +189,7 @@ func applyReverseProxy(ctx context.Context, panelHost, adminHost string, out io.
 			return err
 		}
 	}
-	if err := writeConnectionConfig(ctx, panelHost, adminHost, "", reverseProxyHeader(current)); err != nil {
+	if err := writeConnectionConfig(ctx, panelHost, adminHost, "", reverseProxyHeader(current), adjust); err != nil {
 		return err
 	}
 	return restartAPIWithConfig(ctx)
@@ -247,9 +247,9 @@ func reverseProxyHeader(current config.AuthConfig) string {
 }
 
 // An empty audience clears the old Cloudflare configuration in both host and Pod files; the host proxy's panel links follow the new access method.
-func writeConnectionConfig(ctx context.Context, panelHost, adminHost, aud, clientIPHeader string) error {
+func writeConnectionConfig(ctx context.Context, panelHost, adminHost, aud, clientIPHeader string, adjust ...func(*config.AuthConfig)) error {
 	for _, path := range []string{hostSetupConfigPath, podSetupConfigPath} {
-		if err := updateAuthConfig(path, panelHost, adminHost, aud, clientIPHeader); err != nil {
+		if err := updateAuthConfig(path, panelHost, adminHost, aud, clientIPHeader, adjust...); err != nil {
 			return err
 		}
 	}
@@ -284,7 +284,8 @@ func syncProxyPanelPort(path string, port int) error {
 	return setKeyValueLines(path, "=", [][2]string{{linkPropsPanelPort, want}})
 }
 
-func updateAuthConfig(path, panelHost, adminHost, aud, clientIPHeader string) error {
+// updateAuthConfig applies adjust last, so the panel's Access application and proxy ranges override the mode defaults.
+func updateAuthConfig(path, panelHost, adminHost, aud, clientIPHeader string, adjust ...func(*config.AuthConfig)) error {
 	cfg, err := config.Load(path)
 	if err != nil {
 		return err
@@ -308,6 +309,11 @@ func updateAuthConfig(path, panelHost, adminHost, aud, clientIPHeader string) er
 	default:
 		if isManagedDefaultTrustedProxies(cfg.Auth.TrustedProxies) {
 			cfg.Auth.TrustedProxies = nil
+		}
+	}
+	for _, f := range adjust {
+		if f != nil {
+			f(&cfg.Auth)
 		}
 	}
 	return writeConfig(path, cfg)
