@@ -36,6 +36,9 @@ const (
 	argonMaxConcurrent             = 4
 	argonAcquireTimeout            = 2 * time.Second
 
+	// factorAttemptRetention must cover the longest factor window above; older attempt rows are pruned.
+	factorAttemptRetention = 24 * time.Hour
+
 	reauthFactorTOTP     = "totp"
 	reauthFactorPassword = "password"
 )
@@ -464,6 +467,20 @@ func (a *API) handleTOTPDelete(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"enabled": false})
 }
 
+// refuseUnmatchedLogin spends the identifier's quota before refusing, exactly as a wrong guess against a real account would.
+func (a *API) refuseUnmatchedLogin(w http.ResponseWriter, r *http.Request, prefix, ident string, refuse func()) {
+	admitted, wait, err := a.reserveAnonLoginAttempt(r.Context(), prefix, ident)
+	if err != nil {
+		writeError(w, r, errAuthUnavailable)
+		return
+	}
+	if !admitted {
+		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "too many attempts; retry shortly").retryAfter(wait))
+		return
+	}
+	refuse()
+}
+
 type totpLoginRequest struct {
 	Email string `json:"email"`
 	Code  string `json:"code"`
@@ -497,11 +514,16 @@ func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "too many attempts; retry shortly").retryAfter(wait))
 		return
 	}
+	refuse := func(reason string, u *StaffUser) {
+		a.refuseUnmatchedLogin(w, r, "totp-login", ident, func() {
+			a.authFailure(r, "totp_login", reason, u)
+			writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or authenticator code"))
+		})
+	}
 	u, err := a.userByLoginIdentifier(r.Context(), ident)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
-			a.authFailure(r, "totp_login", "bad_credentials", nil)
-			writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or authenticator code"))
+			refuse("bad_credentials", nil)
 			return
 		}
 		writeError(w, r, err)
@@ -509,15 +531,14 @@ func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	rec, err := a.Repo.GetTOTP(r.Context(), u.ID)
 	if errors.Is(err, ErrNotFound) || (err == nil && rec.Pending) {
-		a.authFailure(r, "totp_login", "no_totp", u)
-		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or authenticator code"))
+		refuse("no_totp", u)
 		return
 	}
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
-	uidBucket, knownDev, admitted, wait, err := a.reserveLoginFactorAttempt(r.Context(), r, "totp-login", u.ID)
+	uidBucket, knownDev, admitted, wait, err := a.reserveLoginFactorAttempt(r.Context(), r, "totp-login", ident, u.ID)
 	if err != nil {
 		writeError(w, r, errAuthUnavailable)
 		return
@@ -849,27 +870,27 @@ func (a *API) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	u, err := a.userByLoginIdentifier(r.Context(), ident)
-	if err != nil {
-		if errors.Is(err, ErrNotFound) {
+	refuse := func(reason string, u *StaffUser) {
+		a.refuseUnmatchedLogin(w, r, "pw-login", ident, func() {
 			if _, busy := verifyPasswordWithSlot(r.Context(), req.Password, authfactor.DummyPasswordHash); busy {
 				writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "authentication busy; retry shortly").retryAfter(2*time.Second))
 				return
 			}
-			a.authFailure(r, "password_login", "bad_credentials", nil)
+			a.authFailure(r, "password_login", reason, u)
 			writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or password"))
+		})
+	}
+	u, err := a.userByLoginIdentifier(r.Context(), ident)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			refuse("bad_credentials", nil)
 			return
 		}
 		writeError(w, r, err)
 		return
 	}
 	if !isOwnerRole(u.Role) {
-		if _, busy := verifyPasswordWithSlot(r.Context(), req.Password, authfactor.DummyPasswordHash); busy {
-			writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "authentication busy; retry shortly").retryAfter(2*time.Second))
-			return
-		}
-		a.authFailure(r, "password_login", "not_owner", u)
-		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or password"))
+		refuse("not_owner", u)
 		return
 	}
 	hash, err := a.Repo.GetOwnerPasswordHash(r.Context(), u.ID)
@@ -878,15 +899,10 @@ func (a *API) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if hash == "" {
-		if _, busy := verifyPasswordWithSlot(r.Context(), req.Password, authfactor.DummyPasswordHash); busy {
-			writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "authentication busy; retry shortly").retryAfter(2*time.Second))
-			return
-		}
-		a.authFailure(r, "password_login", "bad_password", u)
-		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or password"))
+		refuse("bad_password", u)
 		return
 	}
-	uidBucket, knownDev, admitted, wait, err := a.reserveLoginFactorAttempt(r.Context(), r, "pw-login", u.ID)
+	uidBucket, knownDev, admitted, wait, err := a.reserveLoginFactorAttempt(r.Context(), r, "pw-login", ident, u.ID)
 	if err != nil {
 		writeError(w, r, errAuthUnavailable)
 		return

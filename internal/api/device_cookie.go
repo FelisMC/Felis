@@ -133,7 +133,16 @@ func (a *API) loginIdentGateKey(r *http.Request, prefix, ident string) string {
 	return prefix + ":src:" + src + ":" + low
 }
 
-func (a *API) reserveLoginFactorAttempt(ctx context.Context, r *http.Request, prefix, userID string) (bucket string, knownDevice, admitted bool, wait time.Duration, err error) {
+// anonLoginBucket counts per sign-in identifier, matched account or not, so its exhaustion never reveals whether an account exists.
+func anonLoginBucket(prefix, ident string) string {
+	return prefix + ":anon:" + strings.ToLower(strings.TrimSpace(ident))
+}
+
+func (a *API) reserveAnonLoginAttempt(ctx context.Context, prefix, ident string) (admitted bool, wait time.Duration, err error) {
+	return a.Repo.ReserveFactorAttempt(ctx, anonLoginBucket(prefix, ident), a.now(), factorAnonWindow, factorAnonMaxAttempts)
+}
+
+func (a *API) reserveLoginFactorAttempt(ctx context.Context, r *http.Request, prefix, ident, userID string) (bucket string, knownDevice, admitted bool, wait time.Duration, err error) {
 	now := a.now()
 	if devID, ok := a.knownDeviceID(r, userID); ok {
 		devBucket := prefix + ":dev:" + userID + ":" + devID
@@ -147,9 +156,8 @@ func (a *API) reserveLoginFactorAttempt(ctx context.Context, r *http.Request, pr
 		}
 		return devBucket, true, true, 0, nil
 	}
-	anonBucket := prefix + ":anon:" + userID
-	anonAdmitted, anonWait, anonErr := a.Repo.ReserveFactorAttempt(ctx, anonBucket, now, factorAnonWindow, factorAnonMaxAttempts)
-	return anonBucket, false, anonAdmitted, anonWait, anonErr
+	anonAdmitted, anonWait, anonErr := a.reserveAnonLoginAttempt(ctx, prefix, ident)
+	return anonLoginBucket(prefix, ident), false, anonAdmitted, anonWait, anonErr
 }
 
 func (a *API) completeLoginFactorAttempt(ctx context.Context, prefix, userID, bucket string, knownDevice bool) {

@@ -145,6 +145,38 @@ func TestTrustedDevicesCapRevocationAndRefund(t *testing.T) {
 	}
 }
 
+func TestFactorAttemptsForgetBucketsPastTheLongestWindow(t *testing.T) {
+	ctx := context.Background()
+	base := mustNow().Truncate(time.Second)
+	stale := "pw-login:anon:stale-" + suffix(t)
+	fresh := "pw-login:anon:fresh-" + suffix(t)
+	if _, _, err := repo.ReserveFactorAttempt(ctx, stale, base, time.Hour, 5); err != nil {
+		t.Fatalf("ReserveFactorAttempt stale: %v", err)
+	}
+	if _, _, err := repo.ReserveFactorAttempt(ctx, fresh, base.Add(23*time.Hour), time.Hour, 5); err != nil {
+		t.Fatalf("ReserveFactorAttempt fresh: %v", err)
+	}
+	if _, _, err := repo.ReserveFactorAttempt(ctx, "pw-login:anon:later-"+suffix(t), base.Add(25*time.Hour), time.Hour, 5); err != nil {
+		t.Fatalf("ReserveFactorAttempt later: %v", err)
+	}
+	var left []string
+	rows, err := db.Query(`SELECT bucket_key FROM auth_factor_attempts WHERE bucket_key IN ($1, $2) ORDER BY bucket_key`, stale, fresh)
+	if err != nil {
+		t.Fatalf("query buckets: %v", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			t.Fatalf("scan bucket: %v", err)
+		}
+		left = append(left, k)
+	}
+	if len(left) != 1 || left[0] != fresh {
+		t.Fatalf("buckets left = %v, want only %s", left, fresh)
+	}
+}
+
 func TestUpdateUserRoleChangeRevokesSessionsKeysAndDevices(t *testing.T) {
 	ctx := context.Background()
 	u := newUser(t, "user", "role-rev")

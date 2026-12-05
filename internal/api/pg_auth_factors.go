@@ -202,6 +202,10 @@ func writeOwnerPasswordFallbackFlag(ctx context.Context, tx *sql.Tx) error {
 
 // ReserveFactorAttempt atomically consumes one attempt slot inside a fixed window so concurrent probes cannot overshoot maxAttempts.
 func (r *PGRepo) ReserveFactorAttempt(ctx context.Context, bucketKey string, now time.Time, window time.Duration, maxAttempts int) (bool, time.Duration, error) {
+	if _, err := r.db.ExecContext(ctx,
+		`DELETE FROM auth_factor_attempts WHERE window_start <= $1`, now.Add(-factorAttemptRetention)); err != nil {
+		return false, 0, err
+	}
 	cutoff := now.Add(-window)
 	var windowStart time.Time
 	var attempts int

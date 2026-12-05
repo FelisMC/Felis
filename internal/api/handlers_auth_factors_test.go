@@ -2,8 +2,10 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -235,6 +237,50 @@ func TestTOTPKnownDeviceIsolatesAnonymousLockout(t *testing.T) {
 	w = doWithCookie(h, http.MethodPost, "/api/v1/auth/totp/login", `{"email":"owner","code":"999999"}`, "")
 	if w.Code != http.StatusTooManyRequests {
 		t.Fatalf("anon attempt after known-device login = %d, want 429", w.Code)
+	}
+}
+
+func TestSignInQuotaAnswersAlikeWhetherOrNotTheAccountExists(t *testing.T) {
+	a, _, now, ownerTok := newFactorTestAPI(t)
+	h := a.ExternalHandler()
+	w := doWithCookie(h, http.MethodPost, "/api/v1/account/password", `{"password":"Tr0ub4dor&Horse#2026","acknowledge_risk":true}`, ownerTok)
+	if w.Code != http.StatusOK {
+		t.Fatalf("enable password = %d %s", w.Code, w.Body.String())
+	}
+	w = doWithCookie(h, http.MethodPost, "/api/v1/account/totp/enroll/begin", "{}", ownerTok)
+	var begin struct {
+		Secret string `json:"secret"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &begin); err != nil || begin.Secret == "" {
+		t.Fatalf("enroll/begin = %d %s", w.Code, w.Body.String())
+	}
+	code, _ := authfactor.TOTPCode(begin.Secret, *now)
+	if w = doWithCookie(h, http.MethodPost, "/api/v1/account/totp/enroll/finish", `{"code":"`+code+`"}`, ownerTok); w.Code != http.StatusOK {
+		t.Fatalf("enroll/finish = %d %s", w.Code, w.Body.String())
+	}
+
+	cases := []struct{ name, path, body string }{
+		{"owner with an authenticator", "/api/v1/auth/totp/login", `{"email":"owner","code":"999999"}`},
+		{"account without an authenticator", "/api/v1/auth/totp/login", `{"email":"alice","code":"999999"}`},
+		{"unknown account by code", "/api/v1/auth/totp/login", `{"email":"ghost","code":"999999"}`},
+		{"owner with a password", "/api/v1/auth/password/login", `{"email":"owner","password":"wrong-password-1"}`},
+		{"account that is not the owner", "/api/v1/auth/password/login", `{"email":"alice","password":"wrong-password-1"}`},
+		{"unknown account by password", "/api/v1/auth/password/login", `{"email":"ghost","password":"wrong-password-1"}`},
+	}
+	for ci, tc := range cases {
+		var got []int
+		for i := 0; i <= factorAnonMaxAttempts; i++ {
+			req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			req.RemoteAddr = fmt.Sprintf("198.51.%d.%d:4321", ci, i+1)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			got = append(got, rec.Code)
+		}
+		want := []int{401, 401, 401, 401, 401, 429}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: statuses from fresh sources = %v, want %v", tc.name, got, want)
+		}
 	}
 }
 
