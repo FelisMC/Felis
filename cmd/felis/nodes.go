@@ -548,6 +548,10 @@ func runNativeWorkerJoin(ctx context.Context, name, server, token, tokenFile str
 		fmt.Fprintln(stderr, "node join: write k3s-agent config:", err)
 		return 1
 	}
+	if err := allowControllerVXLAN(ctx, serverURL, stderr); err != nil {
+		fmt.Fprintln(stderr, "node join:", err)
+		return 1
+	}
 	cmd := exec.CommandContext(ctx, "systemctl", "enable", "--now", "k3s-agent")
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr

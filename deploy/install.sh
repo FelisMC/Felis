@@ -21,6 +21,7 @@ K3S_VERSION="${INSTALL_K3S_VERSION:-v1.36.4+k3s1}"
 DEFAULT_K3S_INSTALL_SHA256="46177d4c99440b4c0311b67233823a8e8a2fc09693f6c89af1a7161e152fbfad"
 K3S_INSTALL_SHA256="${FELIS_K3S_INSTALL_SHA256:-$DEFAULT_K3S_INSTALL_SHA256}"
 FELIS_REPO="${FELIS_REPO:-FelisMC/Felis}"
+CLI_SHA256="${FELIS_CLI_SHA256:-}"
 
 is_valid_semver_tag() {
   [[ "$1" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]
@@ -39,6 +40,7 @@ while [ "$#" -gt 0 ]; do
       shift 2
       ;;
     --worker) MODE="worker"; shift ;;
+    --cli-sha256) CLI_SHA256="${2:?--cli-sha256 requires the felis CLI checksum the controller printed}"; shift 2 ;;
     -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
     *) printf '[felis] unknown option: %s\n' "$1" >&2; exit 2 ;;
   esac
@@ -49,6 +51,12 @@ die() { printf '[felis] ERROR: %s\n' "$*" >&2; exit 1; }
 
 if [ -n "$CHANNEL" ] && [ "$CHANNEL" != "dev" ] && ! is_valid_semver_tag "$CHANNEL"; then
   die "invalid FELIS_CHANNEL ${CHANNEL}; expected empty, 'dev', or semver tag vX.Y.Z"
+fi
+[[ "$FELIS_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "invalid FELIS_REPO ${FELIS_REPO}; expected owner/name"
+if [ -n "$CLI_SHA256" ]; then
+  CLI_SHA256="${CLI_SHA256,,}"
+  [[ "$CLI_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "--cli-sha256 must be 64 hexadecimal characters"
+  [ "$MODE" = "worker" ] && [[ "$CHANNEL" == v* ]] || die "--cli-sha256 goes with --worker and the controller's --version"
 fi
 
 [ "$(id -u)" -eq 0 ] || die "please run as root (e.g. via sudo)"
@@ -82,17 +90,43 @@ verify_sha256() {
   fi
 }
 
+# release_sum prints the checksum SHA256SUMS (on stdin) lists for one asset.
+release_sum() {
+  awk -v a="$1" '$2 == a || $2 == "*"a || $2 == "./"a {print tolower($1); exit}'
+}
+
+resolve_latest_release_tag() {
+  local url tag
+  url="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/${FELIS_REPO}/releases/latest")" || return 1
+  tag="${url##*/}"
+  is_valid_semver_tag "$tag" || return 1
+  printf '%s\n' "$tag"
+}
+
+if [ -z "$CHANNEL" ]; then
+  CHANNEL="$(resolve_latest_release_tag)" || die "no stable Felis release found for ${FELIS_REPO}; pass --version vX.Y.Z or --dev"
+  log "the stable channel is ${CHANNEL}"
+fi
+
 configure_firewalld_for_k3s() {
-  if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld 2>/dev/null; then
-    log "configuring firewalld for k3s overlay..."
+  if ! command -v firewall-cmd >/dev/null 2>&1 || ! systemctl is-active --quiet firewalld 2>/dev/null; then
     if [ "$MODE" = "controller" ]; then
-      firewall-cmd --permanent --add-port=30443/tcp --add-port=25565/tcp >/dev/null
+      log "WARNING: firewalld is not active. Open 6443/tcp and 8472/udp to your workers only and keep both closed to the internet."
+    else
+      log "WARNING: firewalld is not active. Open 8472/udp to your controller only and keep it closed to the internet."
     fi
-    firewall-cmd --permanent --zone=trusted --add-source=10.42.0.0/16 --add-source=10.43.0.0/16 >/dev/null
-    firewall-cmd --reload >/dev/null
-    if [ "$MODE" = "controller" ]; then
-      log "k3s API (6443/tcp) and VXLAN (8472/udp) remain closed publicly; run 'sudo felis node allow-peer <worker-ip>' before joining a remote worker."
-    fi
+    return 0
+  fi
+  log "configuring firewalld for k3s overlay..."
+  if [ "$MODE" = "controller" ]; then
+    firewall-cmd --permanent --add-port=30443/tcp --add-port=25565/tcp >/dev/null
+  fi
+  firewall-cmd --permanent --zone=trusted --add-source=10.42.0.0/16 --add-source=10.43.0.0/16 >/dev/null
+  firewall-cmd --reload >/dev/null
+  if [ "$MODE" = "controller" ]; then
+    log "k3s API (6443/tcp) and VXLAN (8472/udp) remain closed publicly; run 'sudo felis node allow-peer <worker-ip>' before joining a remote worker."
+  else
+    log "VXLAN (8472/udp) remains closed publicly; 'felis node join' opens it to the controller."
   fi
 }
 
@@ -115,6 +149,7 @@ install_controller_cli_wrapper() {
 set -euo pipefail
 
 NS="\${FELIS_NAMESPACE:-${NAMESPACE}}"
+WORKER_INSTALL='${WORKER_INSTALL}'
 EOF
   cat >> /usr/local/bin/felis <<'EOF'
 KUBECTL="/usr/local/bin/k3s kubectl"
@@ -240,6 +275,9 @@ handle_node_token() {
   else
     printf '%s\n' "$tok"
     printf 'Join token created (ID %s, expires in %ss; revoked after first worker becomes Ready).\n' "$tok_id" "$ttl_secs" >&2
+  fi
+  if [ -n "$WORKER_INSTALL" ]; then
+    printf 'Install the worker software at this controller'"'"'s release; the CLI must match the checksum recorded here:\n  %s\n' "$WORKER_INSTALL" >&2
   fi
   printf 'On the worker, pass the token by file or stdin (avoid --token in argv):\n' >&2
   printf '  sudo felis node join --server https://<controller-ip>:6443 --token-file /path/to/token\n' >&2
@@ -422,7 +460,7 @@ EOF
 }
 
 install_felis_cli() {
-  if [ -x /usr/local/bin/felis ]; then
+  if [ -x /usr/local/bin/felis ] && { [ -z "$CLI_SHA256" ] || [ "$(sha256_file /usr/local/bin/felis)" = "$CLI_SHA256" ]; }; then
     log "felis CLI already installed"
     return 0
   fi
@@ -437,11 +475,15 @@ install_felis_cli() {
   sums_url="${base_url}/SHA256SUMS"
   log "downloading felis CLI (${arch}) and verifying SHA256..."
   tmp_dir="$(mktemp -d)"
-  if ! curl -fsSL "$sums_url" -o "${tmp_dir}/SHA256SUMS"; then
-    rm -rf "$tmp_dir"
-    die "failed to download ${sums_url}; ensure a GitHub Release with SHA256SUMS exists or place felis at /usr/local/bin/felis"
+  if [ -n "$CLI_SHA256" ]; then
+    expected_sha="$CLI_SHA256"
+  else
+    if ! curl -fsSL "$sums_url" -o "${tmp_dir}/SHA256SUMS"; then
+      rm -rf "$tmp_dir"
+      die "failed to download ${sums_url}; ensure a GitHub Release with SHA256SUMS exists or place felis at /usr/local/bin/felis"
+    fi
+    expected_sha="$(release_sum "$asset" < "${tmp_dir}/SHA256SUMS")"
   fi
-  expected_sha="$(awk -v a="$asset" '$2 == a || $2 == "*"a || $2 == "./"a {print tolower($1); exit}' "${tmp_dir}/SHA256SUMS")"
   if [[ ! "$expected_sha" =~ ^[0-9a-f]{64}$ ]]; then
     rm -rf "$tmp_dir"
     die "missing or invalid checksum entry for ${asset} in ${sums_url}"
@@ -620,23 +662,48 @@ pull_felis_image() {
 }
 
 run_helm() {
+  local chart="$1"
+  shift
   recover_stuck_helm_release
-  helm upgrade --install felis "$CHART_OCI" \
+  helm upgrade --install felis "$chart" \
     --namespace "$NAMESPACE" --create-namespace \
     "$@"
 }
 
+# deploy_release_chart installs the chart published for one release, after checking it names that release and pins its image by digest.
+deploy_release_chart() {
+  local tag="$1" dir chart app_version
+  dir="$(mktemp -d)"
+  if ! helm pull "$CHART_OCI" --version "${tag#v}" -d "$dir"; then
+    rm -rf "$dir"
+    die "could not pull the Felis ${tag} chart from ${CHART_OCI}"
+  fi
+  chart="$(find "$dir" -maxdepth 1 -name '*.tgz' -print -quit)"
+  app_version="$(helm show chart "$chart" | awk '$1 == "appVersion:" { gsub(/"/, "", $2); print $2; exit }')"
+  if [ "$app_version" != "$tag" ] || ! helm show values "$chart" | grep -Eq '^  digest: "?sha256:[0-9a-f]{64}"?$'; then
+    rm -rf "$dir"
+    die "the ${tag} chart at ${CHART_OCI} names release '${app_version}' or leaves its image unpinned; refusing to install it"
+  fi
+  if ! run_helm "$chart"; then
+    rm -rf "$dir"
+    die "Helm deployment of ${tag} failed; verify connectivity or pass --dev explicitly"
+  fi
+  rm -rf "$dir"
+}
+
+WORKER_INSTALL=""
 if [ "$CHANNEL" = "dev" ]; then
   log "deploying Felis (dev) via Helm..."
   pull_felis_image "ghcr.io/felismc/felis:dev"
-  run_helm --devel --set "image.tag=dev"
-elif [[ "$CHANNEL" == v* ]]; then
-  log "deploying Felis (${CHANNEL}) via Helm..."
-  run_helm --version "${CHANNEL#v}"
+  run_helm "$CHART_OCI" --devel --set "image.tag=dev"
 else
-  log "deploying Felis (stable) via Helm..."
-  if ! run_helm; then
-    die "stable Helm deployment failed; verify chart release and connectivity or pass --dev explicitly"
+  log "deploying Felis (${CHANNEL}) via Helm..."
+  deploy_release_chart "$CHANNEL"
+  worker_sha="$(curl -fsSL "https://github.com/${FELIS_REPO}/releases/download/${CHANNEL}/SHA256SUMS" | release_sum "felis-linux-${arch}" || true)"
+  if [[ "$worker_sha" =~ ^[0-9a-f]{64}$ ]]; then
+    WORKER_INSTALL="curl -fsSL https://raw.githubusercontent.com/${FELIS_REPO}/${CHANNEL}/deploy/install.sh | sudo bash -s -- --worker --version ${CHANNEL} --cli-sha256 ${worker_sha}"
+  else
+    log "WARNING: could not read the ${CHANNEL} worker CLI checksum; 'felis node token' will not print a pinned worker install command."
   fi
 fi
 
