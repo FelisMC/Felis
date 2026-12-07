@@ -11,9 +11,8 @@ OUT="$2"
 ARCHES="${FELIS_RELEASE_ARCHES:-amd64 arm64}"
 cd "$(dirname "$0")/.."
 
-# The Gradle image the plugin builds run in: deploy/{limbo,lobby}/Dockerfile and bootstrap's
-# Velocity build name the same one (bootstrap_asset_test.go holds them together).
-PLUGIN_BUILD_IMAGE="gradle:9.8.1-jdk25@sha256:e4f9e3d037cc0c7d8fc42cd97edb976dfd19a5b7314212b88b6de3807d13cd47"
+# Keep in step with the Gradle image in deploy/{limbo,lobby}/Dockerfile and the plugin wrappers.
+PLUGIN_BUILD_IMAGE="gradle:9.9.3-jdk25@sha256:eac075c62b05b8129307dace8bdfd5da4e7c9c87ef0fc896324ef1608bab8742"
 
 REGISTRY_URL="registry.felis.svc:5000"
 REGISTRY_IMAGE="docker.io/library/registry:2.8.3@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373"
