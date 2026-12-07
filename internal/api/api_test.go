@@ -3672,32 +3672,109 @@ func TestSessionAuthUsesConfiguredAdminHostname(t *testing.T) {
 
 func TestHostIsAdminConsole(t *testing.T) {
 	cases := []struct {
-		name, host, root, admin string
-		want                    bool
+		name, host, root, panel, admin string
+		want                           bool
 	}{
-		{"configured name", "op.console.mc.example.net", "mc.example.net", "op.console.mc.example.net", true},
-		{"configured name with port and case", "OP.Console.mc.example.net:30443", "mc.example.net", "op.console.mc.example.net", true},
-		{"fallback name", "op.console.mc.example.net", "mc.example.net", "", true},
-		{"player console", "console.mc.example.net", "mc.example.net", "", false},
-		{"nip.io embedded IP", "10.0.0.6:30443", "10.0.0.6.nip.io", "op.console.10.0.0.6.nip.io", true},
-		{"sslip.io embedded IP", "192.168.1.20", "192.168.1.20.sslip.io", "", true},
-		{"other private IP on a nip.io install", "10.0.0.7:30443", "10.0.0.6.nip.io", "", false},
-		{"loopback on a nip.io install", "127.0.0.1:30443", "10.0.0.6.nip.io", "", false},
-		{"loopback on a named domain", "127.0.0.1:30443", "mc.example.net", "", false},
-		{"private IP on a named domain", "10.0.0.5", "mc.example.net", "", false},
-		{"IPv6 ULA on a named domain", "[fd00::5]:30443", "mc.example.net", "", false},
-		{"admin_hostname set to an IP", "10.0.0.5:30443", "mc.example.net", "10.0.0.5", true},
-		{"admin_hostname IPv6", "[fd00::5]:30443", "mc.example.net", "fd00::5", true},
-		{"admin_hostname IPv6 on the default port", "[fd00::5]", "mc.example.net", "fd00::5", true},
-		{"another IP than admin_hostname's", "10.0.0.6", "mc.example.net", "10.0.0.5", false},
-		{"no domain configured", "10.0.0.5", "", "", false},
+		{"configured name", "op.console.mc.example.net", "mc.example.net", "", "op.console.mc.example.net", true},
+		{"configured name with port and case", "OP.Console.mc.example.net:30443", "mc.example.net", "", "op.console.mc.example.net", true},
+		{"fallback name", "op.console.mc.example.net", "mc.example.net", "", "", true},
+		{"player console", "console.mc.example.net", "mc.example.net", "", "", false},
+		{"nip.io embedded IP", "10.0.0.6:30443", "10.0.0.6.nip.io", "", "op.console.10.0.0.6.nip.io", true},
+		{"sslip.io embedded IP", "192.168.1.20", "192.168.1.20.sslip.io", "", "", true},
+		{"other private IP on a nip.io install", "10.0.0.7:30443", "10.0.0.6.nip.io", "", "", false},
+		{"loopback on a nip.io install", "127.0.0.1:30443", "10.0.0.6.nip.io", "", "", false},
+		{"loopback on a named domain", "127.0.0.1:30443", "mc.example.net", "", "", false},
+		{"private IP on a named domain", "10.0.0.5", "mc.example.net", "", "", false},
+		{"IPv6 ULA on a named domain", "[fd00::5]:30443", "mc.example.net", "", "", false},
+		{"admin_hostname set to an IP", "10.0.0.5:30443", "mc.example.net", "", "10.0.0.5", true},
+		{"admin_hostname IPv6", "[fd00::5]:30443", "mc.example.net", "", "fd00::5", true},
+		{"admin_hostname IPv6 on the default port", "[fd00::5]", "mc.example.net", "", "fd00::5", true},
+		{"another IP than admin_hostname's", "10.0.0.6", "mc.example.net", "", "10.0.0.5", false},
+		{"single-origin IPv4 on unconfigured domain", "10.0.0.5", "", "", "", true},
+		{"single-origin IPv4 with port", "10.0.0.5:30443", "", "", "", true},
+		{"single-origin IPv6 with port", "[fd00::5]:30443", "", "", "", true},
+		{"single-origin localhost", "localhost:30443", "", "", "", true},
+		{"single-origin rejects spoofed domain", "evil.example.com", "", "", "", false},
+		{"single-origin rejects empty host", "", "", "", "", false},
+		{"player-only host rejects IP", "10.0.0.5", "", "console.example.com", "", false},
+		{"player-only host rejects player name", "console.example.com", "", "console.example.com", "", false},
 	}
 	for _, tc := range cases {
 		r := httptest.NewRequest("GET", "/api/v1/me", nil)
 		r.Host = tc.host
-		if got := hostIsAdminConsole(r, tc.root, tc.admin); got != tc.want {
-			t.Errorf("%s: Host %q root %q admin %q = %v, want %v", tc.name, tc.host, tc.root, tc.admin, got, tc.want)
+		if got := hostIsAdminConsole(r, tc.root, tc.panel, tc.admin); got != tc.want {
+			t.Errorf("%s: Host %q root %q panel %q admin %q = %v, want %v", tc.name, tc.host, tc.root, tc.panel, tc.admin, got, tc.want)
 		}
+	}
+}
+
+func TestSingleOriginIPModeAllowsOwnerSetupAndIsolatesPlayers(t *testing.T) {
+	repo := newFakeRepo()
+	repo.settings[LocalAuthEnabledKey] = []byte("true")
+	repo.staff["owner"] = &StaffUser{ID: "o1", Username: "owner", Role: "owner"}
+	repo.staff["player"] = &StaffUser{ID: "p1", Username: "player", Role: "user"}
+	repo.sessions[hashCookie("owner-tok")] = &fakeSession{
+		userID:    "o1",
+		expiresAt: time.Now().Add(time.Hour),
+		reauthAt:  time.Now(),
+	}
+	repo.sessions[hashCookie("player-tok")] = &fakeSession{
+		userID:    "p1",
+		expiresAt: time.Now().Add(time.Hour),
+	}
+
+	a := newTestAPI(repo, newFakeCluster())
+	a.NodeControl = &fakeNodeControl{host: json.RawMessage(hostOverviewFixture)}
+	a.MailSettings = &MailSettings{Repo: repo}
+	a.External = SessionAuth{Repo: repo}
+
+	doHost := func(method, host, path, tok string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "https://"+host+path, nil)
+		r.Host = host
+		r.Header.Set("Cookie", sessionCookieName+"="+tok)
+		w := httptest.NewRecorder()
+		a.ExternalHandler().ServeHTTP(w, r)
+		return w
+	}
+
+	for _, path := range []string{"/api/v1/settings/node-control", "/api/v1/platform/host", "/api/v1/settings/smtp"} {
+		if w := doHost("GET", "10.0.0.5:30443", path, "owner-tok"); w.Code != http.StatusOK {
+			t.Fatalf("owner %s on single-origin IP = %d %s, want 200", path, w.Code, w.Body.String())
+		}
+		if w := doHost("GET", "evil.example.com", path, "owner-tok"); w.Code != http.StatusForbidden {
+			t.Fatalf("owner %s with spoofed domain Host = %d, want 403", path, w.Code)
+		}
+	}
+
+	if w := doHost("GET", "10.0.0.5:30443", "/api/v1/me", "player-tok"); w.Code != http.StatusOK {
+		t.Fatalf("player /api/v1/me on single-origin IP = %d %s, want 200", w.Code, w.Body.String())
+	} else {
+		var me map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &me); err != nil {
+			t.Fatalf("decode /api/v1/me: %v", err)
+		}
+		if me["is_admin"] != false || me["is_owner"] != false {
+			t.Fatalf("player /api/v1/me escalated privileges: %+v", me)
+		}
+	}
+	for _, tc := range []struct{ method, path string }{
+		{"GET", "/api/v1/settings/node-control"},
+		{"GET", "/api/v1/platform/host"},
+		{"POST", "/api/v1/servers"},
+	} {
+		if w := doHost(tc.method, "10.0.0.5:30443", tc.path, "player-tok"); w.Code != http.StatusForbidden {
+			t.Fatalf("player %s %s on single-origin IP = %d, want 403", tc.method, tc.path, w.Code)
+		}
+	}
+
+	// Once a domain is configured, bare IP no longer grants admin context and dedicated operator hosts reject players.
+	a.RootDomain = "example.com"
+	a.External = SessionAuth{Repo: repo, RootDomain: "example.com"}
+	if w := doHost("GET", "10.0.0.5:30443", "/api/v1/settings/node-control", "owner-tok"); w.Code != http.StatusForbidden {
+		t.Fatalf("owner on bare IP after domain configured = %d, want 403", w.Code)
+	}
+	if w := doHost("GET", "op.console.example.com", "/api/v1/me", "player-tok"); w.Code != http.StatusForbidden {
+		t.Fatalf("player on operator console host = %d, want 403", w.Code)
 	}
 }
 

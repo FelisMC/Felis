@@ -128,7 +128,7 @@ func (s SessionAuth) authenticateAPIToken(r *http.Request, key string) (*Princip
 		Username:       u.Username,
 		Email:          u.Email,
 		Role:           u.Role,
-		ViaAdminAccess: tok.Admin && staffRole(u.Role) && hostIsAdminConsole(r, s.RootDomain, s.AdminHostname) && adminEdge,
+		ViaAdminAccess: tok.Admin && staffRole(u.Role) && hostIsAdminConsole(r, s.RootDomain, s.PanelHostname, s.AdminHostname) && adminEdge,
 		EmailVerified:  u.EmailVerified,
 		APIKey:         tok.Prefix,
 	}, nil

@@ -108,16 +108,17 @@ func (a *API) buildSetupStatusView(r *http.Request, u *StaffUser) (map[string]an
 	}
 	_, totpAvailable := a.factorKey()
 	return map[string]any{
-		"user_id":        u.ID,
-		"username":       u.Username,
-		"role":           u.Role,
-		"email":          u.Email,
-		"email_verified": u.EmailVerified,
-		"has_passkey":    hasPasskey,
-		"has_totp":       hasTOTP,
-		"has_password":   hasPassword,
-		"totp_available": totpAvailable,
-		"setup_required": setupRequired(u.Role, u.EmailVerified, hasPasskey, hasTOTP, hasPassword),
-		"mail_available": a.mailer(r.Context()) != nil,
+		"user_id":           u.ID,
+		"username":          u.Username,
+		"role":              u.Role,
+		"email":             u.Email,
+		"email_verified":    u.EmailVerified,
+		"has_passkey":       hasPasskey,
+		"has_totp":          hasTOTP,
+		"has_password":      hasPassword,
+		"totp_available":    totpAvailable,
+		"passkey_available": a.Passkey != nil,
+		"setup_required":    setupRequired(u.Role, u.EmailVerified, hasPasskey, hasTOTP, hasPassword),
+		"mail_available":    a.mailer(r.Context()) != nil,
 	}, nil
 }

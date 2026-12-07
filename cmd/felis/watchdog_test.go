@@ -100,10 +100,18 @@ type watchdogHost struct {
 	url          string
 }
 
+func disableHostKubeconfigFallback(t *testing.T) {
+	t.Helper()
+	prev := hostKubeconfigFallback
+	hostKubeconfigFallback = filepath.Join(t.TempDir(), "no-k3s-kubeconfig")
+	t.Cleanup(func() { hostKubeconfigFallback = prev })
+}
+
 func newWatchdogHost(t *testing.T, cfg string, state *watchdog.State) *watchdogHost {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("KUBECONFIG", filepath.Join(dir, "no-kubeconfig"))
+	disableHostKubeconfigFallback(t)
 	pings, srv := newPingServer(t)
 	h := &watchdogHost{dir: dir, statePath: filepath.Join(dir, "state.json"), fallbackPath: filepath.Join(t.TempDir(), "watchdog-state.json"),
 		rec: &alertRecorder{}, pings: pings, url: srv.URL}

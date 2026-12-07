@@ -160,6 +160,25 @@ describe("Setup", () => {
     expect((screen.getByRole("button", { name: t("auth:setup_wizard_finish") }) as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it("defaults to TOTP and disables bare-IP passkey enrollment when passkey_available is false", async () => {
+    const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    calls.setupRedeem.mockResolvedValue({ ...fresh, passkey_available: false });
+    renderSetup();
+
+    expect(await screen.findByText(t("auth:setup_wizard_header_pending"))).toBeTruthy();
+    for (let i = 0; i < 4; i++) {
+      await userEvent.click(screen.getByRole("button", { name: t("auth:setup_wizard_next") }));
+    }
+
+    const totpTab = screen.getByRole("tab", { name: new RegExp(escapeRegex(t("auth:setup_totp_title"))) });
+    expect(totpTab.getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("button", { name: t("auth:setup_totp_begin") })).toBeTruthy();
+
+    await userEvent.click(screen.getByRole("tab", { name: new RegExp(escapeRegex(t("auth:setup_passkey_option"))) }));
+    expect(screen.getByText(t("auth:setup_passkey_unavailable_desc"))).toBeTruthy();
+    expect(calls.passkeyRegisterBegin).not.toHaveBeenCalled();
+  });
+
   it("sends a spent link back to felis setup, with nothing to retry", async () => {
     calls.setupRedeem.mockRejectedValue({ status: 400, code: "setup_token_invalid", message: "" });
     renderSetup();

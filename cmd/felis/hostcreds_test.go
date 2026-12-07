@@ -126,6 +126,7 @@ func TestHostRecoveryMailerHostCopy(t *testing.T) {
 	// No kubeconfig anywhere: reaching for the cluster fails, so a pass proves
 	// the host copy was enough.
 	t.Setenv("KUBECONFIG", filepath.Join(t.TempDir(), "no-kubeconfig"))
+	disableHostKubeconfigFallback(t)
 	dir := t.TempDir()
 	host := filepath.Join(dir, "smtp-password")
 	if err := writeHostCredential(host, "from-host"); err != nil {
@@ -152,6 +153,7 @@ func TestHostRecoveryMailerHostCopy(t *testing.T) {
 func TestWatchdogReadsHostCopyWhileClusterDown(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("KUBECONFIG", filepath.Join(dir, "no-kubeconfig"))
+	disableHostKubeconfigFallback(t)
 	cfgPath := filepath.Join(dir, "felis.toml")
 	if err := os.WriteFile(cfgPath, []byte(`[database]
 url = "postgres://felis:pw@127.0.0.1:1/felis?sslmode=disable&connect_timeout=2"

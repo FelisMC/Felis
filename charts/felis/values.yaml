@@ -43,6 +43,10 @@ registry:
   image: docker.io/library/registry:2.8.3@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
   storageSize: 20Gi
 
+uploads:
+  enabled: true
+  storageSize: 5Gi
+
 backups:
   enabled: true
   # Requested separately by the database dump claim and the world archive claim.
@@ -52,6 +56,8 @@ velocity:
   enabled: false
   # Required when enabled, named by digest: <repository>@sha256:<64 hex>.
   image: ""
+  loginImage: ""
+  lobbyImage: ""
   gamePort: 25565
   xmx: 512M
 

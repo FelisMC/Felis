@@ -209,14 +209,16 @@ func buildSystemServerClient() (client.Client, error) {
 	return client.New(cfg, client.Options{Scheme: scheme})
 }
 
+var hostKubeconfigFallback = hostBootstrapKubeconfigPath
+
 func hostRESTConfig() (*rest.Config, error) {
 	cfg, err := ctrl.GetConfig()
 	if err == nil {
 		return cfg, nil
 	}
-	cfg, err = clientcmd.BuildConfigFromFlags("", hostBootstrapKubeconfigPath)
+	cfg, err = clientcmd.BuildConfigFromFlags("", hostKubeconfigFallback)
 	if err != nil {
-		return nil, fmt.Errorf("no reachable kubeconfig (tried in-cluster/$KUBECONFIG/~/.kube and %s): %w", hostBootstrapKubeconfigPath, err)
+		return nil, fmt.Errorf("no reachable kubeconfig (tried in-cluster/$KUBECONFIG/~/.kube and %s): %w", hostKubeconfigFallback, err)
 	}
 	return cfg, nil
 }

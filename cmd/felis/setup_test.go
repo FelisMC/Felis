@@ -105,7 +105,7 @@ func TestSetupDevFlagRefusesInsteadOfSilentlyInstallingRelease(t *testing.T) {
 		t.Fatalf("want exit 2 for an unsupported channel flag, got %d (stderr: %s)", code, stderr.String())
 	}
 	msg := stderr.String()
-	if !strings.Contains(msg, "FELIS_VERSION_BOOTSTRAP=dev") {
+	if !strings.Contains(msg, "deploy/install.sh with --dev") {
 		t.Errorf("the refusal must name the mechanism that actually works:\n%s", msg)
 	}
 	if strings.Contains(msg, "must run as root") {

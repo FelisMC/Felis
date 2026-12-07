@@ -131,6 +131,7 @@ func nanoAPI(cfg *config.Config, repo api.Repo, publicPort int, auditExport func
 		External: api.SessionAuth{
 			Repo:          repo,
 			RootDomain:    cfg.Server.RootDomain,
+			PanelHostname: cfg.Auth.PanelHostname,
 			AdminHostname: cfg.Auth.AdminHostname,
 		},
 		RootDomain:                  cfg.Server.RootDomain,
@@ -153,6 +154,7 @@ func nanoAPI(cfg *config.Config, repo api.Repo, publicPort int, auditExport func
 	a.External = api.SessionAuth{
 		Repo:           repo,
 		RootDomain:     cfg.Server.RootDomain,
+		PanelHostname:  cfg.Auth.PanelHostname,
 		AdminHostname:  cfg.Auth.AdminHostname,
 		AdminEdgeCheck: a.AdminEdgeAllowed,
 	}

@@ -311,7 +311,7 @@ func (a *API) isTrustedProxy(peer netip.Addr) bool {
 
 // AdminEdgeAllowed verifies that operator-console requests arrive via a trusted edge proxy and carry a valid Access assertion when configured.
 func (a *API) AdminEdgeAllowed(r *http.Request) bool {
-	if !hostIsAdminConsole(r, a.RootDomain, a.AdminHostname) {
+	if !hostIsAdminConsole(r, a.RootDomain, a.PanelHostname, a.AdminHostname) {
 		return true
 	}
 	if a.RequireTrustedProxyForAdmin && !a.isTrustedProxy(requestPeerIP(r)) {

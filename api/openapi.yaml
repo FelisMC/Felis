@@ -5917,6 +5917,7 @@ paths:
                   has_totp: { type: boolean }
                   has_password: { type: boolean }
                   totp_available: { type: boolean }
+                  passkey_available: { type: boolean }
                   setup_required: { type: boolean }
                   mail_available: { type: boolean }
         '400':
@@ -5973,6 +5974,7 @@ paths:
                   has_totp: { type: boolean }
                   has_password: { type: boolean }
                   totp_available: { type: boolean }
+                  passkey_available: { type: boolean }
                   setup_required: { type: boolean }
                   mail_available: { type: boolean }
         '401':

@@ -107,9 +107,18 @@ local_path = "/backups"
 [registry]
 url = {{ printf "registry.%s.svc:5000" $root.Release.Namespace | quote }}
 build_namespace = {{ $root.Values.namespaces.build | quote }}
+{{- if $root.Values.uploads.enabled }}
+user_uploads_context = "/var/lib/felis/uploads"
+{{- end }}
 
 [velocity]
 game_port = {{ $root.Values.velocity.gamePort }}
+{{- if $root.Values.velocity.loginImage }}
+login_image = {{ $root.Values.velocity.loginImage | quote }}
+{{- end }}
+{{- if $root.Values.velocity.lobbyImage }}
+lobby_image = {{ $root.Values.velocity.lobbyImage | quote }}
+{{- end }}
 
 [auth]
 panel_hostname = {{ $panelHost | quote }}

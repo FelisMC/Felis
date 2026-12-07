@@ -235,7 +235,7 @@ describe("an install with no Owner", () => {
     config.value = { apiBase: "/api/v1", rootDomain: "203.0.113.7.nip.io", gamePort: 25570 };
     await renderLogin(NO_OWNER());
 
-    expect(screen.getByText("sudo felis setup")).toBeTruthy();
+    expect(screen.getByText("felis setup-link")).toBeTruthy();
     expect(screen.getByText(t("auth:no_owner_step_link"))).toBeTruthy();
     expect(screen.queryByText("203.0.113.7:25570")).toBeNull();
     expect(screen.queryByText("/link")).toBeNull();

@@ -406,6 +406,7 @@ export interface SetupState {
   has_totp?: boolean;
   has_password?: boolean;
   totp_available?: boolean;
+  passkey_available?: boolean;
   setup_required: boolean;
   mail_available: boolean;
 }

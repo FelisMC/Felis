@@ -113,13 +113,46 @@ jobs:
       - name: Verify pods and setup-link
         env:
           KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+          APP_VERSION: ${{ steps.meta.outputs.version }}
         run: |
+          trap 'rm -f /tmp/e2e-cookies.txt' EXIT
           k3s kubectl -n felis get pods,svc,pvc,cronjobs -o wide
           version_out="$(k3s kubectl -n felis exec deploy/felis-api -c api -- felis version)"
           echo "$version_out"
-          echo "$version_out" | grep -qF "${{ steps.meta.outputs.version }}"
+          echo "$version_out" | grep -qF "${APP_VERSION}"
+          k3s kubectl -n felis exec deploy/felis-api -c api -- test -w /var/lib/felis/uploads
+          curl -skf https://127.0.0.1:30443/config.json | python3 -c '
+          import json, sys
+          cfg = json.load(sys.stdin)
+          assert cfg.get("apiBase") == "/api/v1", cfg
+          assert cfg.get("rootDomain") == "", cfg
+          '
           setup_out="$(k3s kubectl -n felis exec deploy/felis-api -c api -- felis setup-link)"
           echo "$setup_out" | grep -q '/setup#token='
+          token="$(printf '%s\n' "$setup_out" | sed -n 's/.*#token=\([^[:space:]]*\).*/\1/p' | head -n1)"
+          test -n "$token"
+          redeem_body="$(TOKEN="$token" python3 -c 'import json, os; print(json.dumps({"token": os.environ["TOKEN"]}))')"
+          redeem_resp="$(curl -sk -c /tmp/e2e-cookies.txt -w '\n%{http_code}' -H 'Content-Type: application/json' -d "$redeem_body" https://127.0.0.1:30443/api/v1/auth/setup/redeem)"
+          redeem_code="$(printf '%s\n' "$redeem_resp" | tail -n1)"
+          redeem_json="$(printf '%s\n' "$redeem_resp" | sed '$d')"
+          echo "redeem status=$redeem_code"
+          test "$redeem_code" = "200"
+          printf '%s' "$redeem_json" | python3 -c '
+          import json, sys
+          st = json.load(sys.stdin)
+          assert st.get("role") == "owner", st
+          assert st.get("passkey_available") is False, st
+          assert st.get("totp_available") is True, st
+          '
+          for path in /api/v1/settings/node-control /api/v1/platform/host /api/v1/settings/smtp; do
+            code="$(curl -sk -o /dev/null -w '%{http_code}' -b /tmp/e2e-cookies.txt "https://127.0.0.1:30443${path}")"
+            echo "GET ${path} -> ${code}"
+            test "$code" = "200"
+          done
+          spoof_code="$(curl -sk -o /dev/null -w '%{http_code}' -H 'Host: evil.example.com' -b /tmp/e2e-cookies.txt https://127.0.0.1:30443/api/v1/settings/node-control)"
+          echo "GET spoofed Host -> ${spoof_code}"
+          test "$spoof_code" = "403"
+          rm -f /tmp/e2e-cookies.txt
 
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:

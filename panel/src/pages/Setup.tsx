@@ -46,7 +46,7 @@ export function Setup() {
   const { refresh } = useTier();
   const { t } = useTranslation("auth");
   const { name } = useBranding();
-  const setupCommand = useConfig()?.nano ? "felis nano setup" : "felis setup";
+  const setupCommand = useConfig()?.nano ? "felis nano setup" : "felis setup-link -new-link";
 
   const [state, setState] = useState<SetupState | null>(null);
   const [booting, setBooting] = useState(true);

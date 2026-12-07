@@ -1,3 +1,22 @@
+{{- if .Values.uploads.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: felis-uploads
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- if .Values.storageClassName }}
+  storageClassName: {{ .Values.storageClassName | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.uploads.storageSize }}
+---
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -10,7 +29,7 @@ metadata:
 spec:
   replicas: 1
   strategy:
-    type: RollingUpdate
+    type: {{ if .Values.uploads.enabled }}Recreate{{ else }}RollingUpdate{{ end }}
   selector:
     matchLabels:
       app.kubernetes.io/name: felis
@@ -18,7 +37,7 @@ spec:
   template:
     metadata:
       annotations:
-        felis.lolicon.best/config-hash: {{ printf "%s|%v|%v|%v" .Values.domain .Values.access .Values.namespaces .Values.velocity.gamePort | sha256sum | trunc 16 | quote }}
+        felis.lolicon.best/config-hash: {{ printf "%s|%v|%v|%v|%v" .Values.domain .Values.access .Values.namespaces .Values.velocity .Values.uploads.enabled | sha256sum | trunc 16 | quote }}
       labels:
         app.kubernetes.io/name: felis
         app.kubernetes.io/component: api
@@ -169,6 +188,10 @@ spec:
               readOnly: true
             - name: tmp
               mountPath: /tmp
+            {{- if .Values.uploads.enabled }}
+            - name: uploads
+              mountPath: /var/lib/felis/uploads
+            {{- end }}
           resources:
             requests:
               cpu: 50m
@@ -185,6 +208,11 @@ spec:
             secretName: felis-api-tls
         - name: tmp
           emptyDir: {}
+        {{- if .Values.uploads.enabled }}
+        - name: uploads
+          persistentVolumeClaim:
+            claimName: felis-uploads
+        {{- end }}
 ---
 apiVersion: v1
 kind: Service

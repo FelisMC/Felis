@@ -465,6 +465,7 @@ func buildAPIHandler(d apiBuildDeps, stderr io.Writer) (*api.API, error) {
 		External: api.SessionAuth{
 			Repo:          d.repo,
 			RootDomain:    cfg.Server.RootDomain,
+			PanelHostname: cfg.Auth.PanelHostname,
 			AdminHostname: cfg.Auth.AdminHostname,
 		},
 		RootDomain:     cfg.Server.RootDomain,
@@ -499,6 +500,7 @@ func buildAPIHandler(d apiBuildDeps, stderr io.Writer) (*api.API, error) {
 	a.External = api.SessionAuth{
 		Repo:           d.repo,
 		RootDomain:     cfg.Server.RootDomain,
+		PanelHostname:  cfg.Auth.PanelHostname,
 		AdminHostname:  cfg.Auth.AdminHostname,
 		AdminEdgeCheck: a.AdminEdgeAllowed,
 	}

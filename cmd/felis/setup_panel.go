@@ -131,7 +131,7 @@ func probePanelEndpoint(client *http.Client, target, hostHeader string) error {
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&cfg); err != nil {
 		return fmt.Errorf("decode config.json: %w", err)
 	}
-	if cfg.APIBase != "/api/v1" || cfg.RootDomain == "" {
+	if cfg.APIBase != "/api/v1" || (cfg.RootDomain == "" && net.ParseIP(hostHeader) == nil && !strings.EqualFold(hostHeader, "localhost")) {
 		return fmt.Errorf("config.json is incomplete")
 	}
 	return nil

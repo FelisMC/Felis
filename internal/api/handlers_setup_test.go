@@ -34,9 +34,14 @@ func TestSetupNoSMTPFlow(t *testing.T) {
 	}
 
 	// 1. Nothing done → setup required, no email, no passkey.
-	if s := status(t); s["setup_required"] != true || s["email"] != "" || s["has_passkey"] != false || s["mail_available"] != false {
-		t.Fatalf("fresh owner status = %v, want setup_required=true email=\"\" has_passkey=false mail_available=false", s)
+	if s := status(t); s["setup_required"] != true || s["email"] != "" || s["has_passkey"] != false || s["mail_available"] != false || s["passkey_available"] != false {
+		t.Fatalf("fresh owner status = %v, want setup_required=true email=\"\" has_passkey=false mail_available=false passkey_available=false", s)
 	}
+	api.Passkey = &fakePasskeyVerifier{}
+	if s := status(t); s["passkey_available"] != true {
+		t.Fatalf("passkey_available = %v, want true when Passkey verifier is configured", s["passkey_available"])
+	}
+	api.Passkey = nil
 
 	w := do(h, "POST", "/api/v1/account/email", `{"email":"owner@example.net"}`, jsonHeader)
 	if w.Code != http.StatusOK {

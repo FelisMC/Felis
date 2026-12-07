@@ -208,8 +208,8 @@ func (a *API) requireExternal(next http.Handler) http.Handler {
 			writeError(w, r, errUnauthorized)
 			return
 		}
-		// Reject non-staff on the operator host even when their player session is valid.
-		if hostIsAdminConsole(r, a.RootDomain, a.AdminHostname) && !p.IsAdmin() {
+		// Reject non-staff on the dedicated operator host even when their player session is valid.
+		if hostIsDedicatedAdminConsole(r, a.RootDomain, a.PanelHostname, a.AdminHostname) && !p.IsAdmin() {
 			writeError(w, r, errForbidden)
 			return
 		}

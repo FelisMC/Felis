@@ -43,7 +43,7 @@ func cmdSetup(args []string, stdout, stderr io.Writer) int {
 	// Setup uses the running binary; changing release channels requires rerunning the installer.
 	if *dev {
 		fmt.Fprintln(stderr, "felis setup: --dev is not supported here; setup re-images this host from the felis binary it is already running.")
-		fmt.Fprintln(stderr, "To install a different channel, re-run the bootstrap installer with FELIS_VERSION_BOOTSTRAP=dev (see https://docs.felismc.com/en/guide/deployment#channels).")
+		fmt.Fprintln(stderr, "To install a different channel, re-run deploy/install.sh with --dev (see https://docs.felismc.com/en/guide/deployment#channels).")
 		return 2
 	}
 	configFlagSet := false

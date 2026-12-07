@@ -80,7 +80,7 @@ func (a *API) streamRecheck(r *http.Request, allow func(ctx context.Context, p *
 			return nil
 		case err != nil || p == nil:
 			return errUnauthorized
-		case hostIsAdminConsole(r, a.RootDomain, a.AdminHostname) && !p.IsAdmin():
+		case hostIsDedicatedAdminConsole(r, a.RootDomain, a.PanelHostname, a.AdminHostname) && !p.IsAdmin():
 			return errForbidden
 		}
 		return allow(ctx, p)

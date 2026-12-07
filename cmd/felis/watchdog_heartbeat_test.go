@@ -523,6 +523,7 @@ func TestWatchdogRunHeartbeat(t *testing.T) {
 	} {
 		dir := t.TempDir()
 		t.Setenv("KUBECONFIG", filepath.Join(dir, "no-kubeconfig"))
+		disableHostKubeconfigFallback(t)
 		log, srv := newPingServer(t)
 		beatFile := filepath.Join(dir, "watchdog-heartbeat-url")
 		writeTestFile(t, beatFile, srv.URL+"/check-key\n", 0o600)

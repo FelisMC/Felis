@@ -29,6 +29,25 @@ function MethodPanel({ active, children }: { active: boolean; children: ReactNod
   );
 }
 
+function defaultSetupAuthMethod(passkeyAvailable: boolean, showTotp: boolean, showEmail: boolean): AuthMethodId {
+  if (passkeyAvailable) return "passkey";
+  if (showTotp) return "totp";
+  if (showEmail) return "email";
+  return "passkey";
+}
+
+function passkeyTabBadge(bound: boolean, available: boolean): { textKey: string; variant: "default" | "muted" } {
+  if (bound) return { textKey: "setup_factor_bound", variant: "default" };
+  if (!available) return { textKey: "setup_passkey_needs_domain", variant: "muted" };
+  return { textKey: "setup_factor_recommended", variant: "muted" };
+}
+
+function totpTabBadge(bound: boolean, passkeyAvailable: boolean): { textKey: string; variant: "default" | "muted" } {
+  if (bound) return { textKey: "setup_factor_bound", variant: "default" };
+  if (!passkeyAvailable) return { textKey: "setup_factor_recommended", variant: "muted" };
+  return { textKey: "setup_totp_badge", variant: "muted" };
+}
+
 export function SetupAuthCard({
   state,
   onUpdated,
@@ -37,21 +56,25 @@ export function SetupAuthCard({
   onUpdated: () => Promise<void>;
 }) {
   const { t } = useTranslation("auth");
-  const [selected, setSelected] = useState<AuthMethodId>("passkey");
-
   const hasOtherFactor = state.has_passkey || Boolean(state.has_totp) || state.email_verified;
+  const passkeyAvailable = state.passkey_available !== false;
   const showTotp = state.totp_available !== false;
   const showEmail = state.mail_available;
   const showPassword = state.role === "owner";
+  const [selected, setSelected] = useState<AuthMethodId>(() =>
+    defaultSetupAuthMethod(passkeyAvailable, showTotp, showEmail),
+  );
 
+  const passkeyBadge = passkeyTabBadge(state.has_passkey, passkeyAvailable);
+  const totpBadge = totpTabBadge(Boolean(state.has_totp), passkeyAvailable);
   const tabs: MethodTabDef[] = [
     {
       id: "passkey",
       icon: Fingerprint,
       title: t("setup_passkey_option"),
       spec: t("setup_passkey_short_spec"),
-      badgeText: state.has_passkey ? t("setup_factor_bound") : t("setup_factor_recommended"),
-      badgeVariant: state.has_passkey ? "default" : "muted",
+      badgeText: t(passkeyBadge.textKey),
+      badgeVariant: passkeyBadge.variant,
     },
   ];
   if (showTotp) {
@@ -60,8 +83,8 @@ export function SetupAuthCard({
       icon: Smartphone,
       title: t("setup_totp_title"),
       spec: t("setup_totp_short_spec"),
-      badgeText: state.has_totp ? t("setup_factor_bound") : t("setup_totp_badge"),
-      badgeVariant: state.has_totp ? "default" : "muted",
+      badgeText: t(totpBadge.textKey),
+      badgeVariant: totpBadge.variant,
     });
   }
   if (showEmail) {
@@ -135,6 +158,10 @@ export function SetupAuthCard({
             <p className="flex items-center gap-1.5 text-xs text-primary">
               <CheckCircle2 className="h-3.5 w-3.5" />
               {t("setup_passkey_bound_desc")}
+            </p>
+          ) : !passkeyAvailable ? (
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              {t("setup_passkey_unavailable_desc")}
             </p>
           ) : (
             <PasskeyStep onEnrolled={onUpdated} compact />

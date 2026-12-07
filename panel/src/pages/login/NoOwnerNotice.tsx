@@ -32,7 +32,7 @@ export function NoOwnerNotice({ onBound }: { onBound: () => void }) {
     <>
       <p>{t("no_owner_step_setup")}</p>
       <code className="mt-1.5 inline-block select-all rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
-        sudo felis setup
+        felis setup-link
       </code>
     </>,
     <p>{t("no_owner_step_link")}</p>,

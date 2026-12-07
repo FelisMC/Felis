@@ -145,8 +145,36 @@ func clearSessionCookie(w http.ResponseWriter) {
 	})
 }
 
-// hostIsAdminConsole accepts IP hosts only when explicitly configured or encoded in the wildcard-DNS root domain.
-func hostIsAdminConsole(r *http.Request, rootDomain, adminHostname string) bool {
+// singleOriginIPMode reports whether no root domain or split console hostname is configured yet.
+func singleOriginIPMode(rootDomain, panelHostname, adminHostname string) bool {
+	return strings.TrimSpace(rootDomain) == "" &&
+		strings.TrimSpace(panelHostname) == "" &&
+		strings.TrimSpace(adminHostname) == ""
+}
+
+func hostIsIPOrLocalhost(r *http.Request) bool {
+	host := strings.TrimSpace(r.Host)
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	_, err := netip.ParseAddr(host)
+	return err == nil
+}
+
+func hostIsDedicatedAdminConsole(r *http.Request, rootDomain, panelHostname, adminHostname string) bool {
+	return !singleOriginIPMode(rootDomain, panelHostname, adminHostname) &&
+		hostIsAdminConsole(r, rootDomain, panelHostname, adminHostname)
+}
+
+// hostIsAdminConsole grants admin-host context only on a matching operator host, or on IP/localhost before any domain or panel host is set.
+func hostIsAdminConsole(r *http.Request, rootDomain, panelHostname, adminHostname string) bool {
+	if singleOriginIPMode(rootDomain, panelHostname, adminHostname) {
+		return hostIsIPOrLocalhost(r)
+	}
 	want := strings.TrimSpace(adminHostname)
 	if want == "" {
 		if rootDomain == "" {
@@ -186,6 +214,7 @@ func rootDomainIP(rootDomain string) (netip.Addr, bool) {
 type SessionAuth struct {
 	Repo           Repo
 	RootDomain     string
+	PanelHostname  string
 	AdminHostname  string
 	AdminEdgeCheck func(*http.Request) bool
 	Now            func() time.Time
@@ -237,7 +266,7 @@ func (s SessionAuth) Authenticate(r *http.Request) (*Principal, error) {
 		Username:       u.Username,
 		Email:          u.Email,
 		Role:           u.Role,
-		ViaAdminAccess: staffRole(u.Role) && hostIsAdminConsole(r, s.RootDomain, s.AdminHostname) && adminEdge,
+		ViaAdminAccess: staffRole(u.Role) && hostIsAdminConsole(r, s.RootDomain, s.PanelHostname, s.AdminHostname) && adminEdge,
 		EmailVerified:  u.EmailVerified,
 		ViaSession:     true,
 		ReauthAt:       u.ReauthAt,
