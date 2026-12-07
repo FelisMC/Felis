@@ -2,6 +2,11 @@
 # Default uninstall backs up and retains data; explicit purge deletes state while packages and swap remain.
 set -Eeuo pipefail
 
+case ":$PATH:" in
+  *:/usr/local/bin:*) ;;
+  *) export PATH="/usr/local/bin:$PATH" ;;
+esac
+
 STATE_DIR="${STATE_DIR:-/etc/felis}"
 DATA_DIR="${DATA_DIR:-/var/lib/felis}"
 RETAIN_DIR="${DATA_DIR}/retained"

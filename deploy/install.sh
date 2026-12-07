@@ -9,6 +9,11 @@
 #   curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --worker
 set -euo pipefail
 
+case ":$PATH:" in
+  *:/usr/local/bin:*) ;;
+  *) export PATH="/usr/local/bin:$PATH" ;;
+esac
+
 MODE="controller"
 CHANNEL="${FELIS_CHANNEL:-}"
 NAMESPACE="${FELIS_NAMESPACE:-felis}"
@@ -607,6 +612,7 @@ install_helm() {
   fi
   tar -xzf "$tgz" -C "$tmp_dir"
   install -m 0755 "${tmp_dir}/linux-${arch}/helm" /usr/local/bin/helm
+  hash -r
   rm -rf "$tmp_dir"
 }
 
