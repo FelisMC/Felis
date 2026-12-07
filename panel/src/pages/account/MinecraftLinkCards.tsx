@@ -195,6 +195,7 @@ export function MinecraftGuide() {
   const { lobbyEnabled } = useCapabilities();
   if (!cfg || cfg.nano) return null;
   const gameVersionKey = !lobbyEnabled ? "game_version_no_lobby" : "game_version";
+  const entry = entryAddress(cfg);
   return (
     <details className="group mt-4 border-t border-border pt-4 space-y-3">
       <summary
@@ -209,7 +210,7 @@ export function MinecraftGuide() {
       <p className="text-muted-foreground">
         {cfg.gameVersion ? t(gameVersionKey, { version: cfg.gameVersion }) : t("game_version_unknown")}
       </p>
-      {!cfg.fallback && <CopyAddress address={entryAddress(cfg)} />}
+      {entry && <CopyAddress address={entry} />}
       <p className="text-muted-foreground">{t(!lobbyEnabled ? "game_lobby_no_lobby" : "game_lobby")}</p>
       <p className="text-muted-foreground">{t("game_thirdparty")}</p>
     </details>

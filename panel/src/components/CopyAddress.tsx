@@ -14,6 +14,8 @@ export function CopyAddress({ address, className }: { address: string; className
 
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
+  if (!address) return null;
+
   function selectText() {
     const node = textRef.current;
     const selection = window.getSelection();

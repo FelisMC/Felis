@@ -78,9 +78,8 @@ export async function loadConfig(): Promise<RuntimeConfig> {
     const res = await fetch("/config.json", { cache: "no-store" });
     if (!res.ok) throw new Error(`config.json ${res.status}`);
     const raw = (await res.json()) as Partial<RuntimeConfig> | null;
-    // Every address the panel shows is built on rootDomain; a file without one
-    // is as good as none.
-    if (typeof raw?.rootDomain !== "string" || raw.rootDomain === "") {
+    // Missing rootDomain means the payload is not a valid Felis config; empty string is valid before a domain is set.
+    if (typeof raw?.rootDomain !== "string") {
       throw new Error("config.json has no rootDomain");
     }
     cached = {
@@ -106,13 +105,15 @@ export async function loadConfig(): Promise<RuntimeConfig> {
 /** hostFor composes a server's public hostname from its subdomain and the runtime
  *  rootDomain — never a hardcoded domain (red line). */
 export function hostFor(subdomain: string, cfg: RuntimeConfig): string {
-  return `${subdomain}.${cfg.rootDomain}`;
+  const root = cfg.rootDomain.trim().replace(/\.$/, "");
+  return root ? `${subdomain}.${root}` : "";
 }
 
 /** joinAddress is what a player types into Minecraft to reach a server: its
  *  hostname, with the port only when the proxy listens off the default 25565. */
 export function joinAddress(subdomain: string, cfg: RuntimeConfig): string {
   const host = hostFor(subdomain, cfg);
+  if (!host) return "";
   return cfg.gamePort && cfg.gamePort !== 25565 ? `${host}:${cfg.gamePort}` : host;
 }
 

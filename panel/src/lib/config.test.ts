@@ -77,13 +77,25 @@ describe("loadConfig", () => {
     expect((await loadConfig()).build).toEqual({ version: "v1.2.0", release: "v1.2.0", commit: undefined, dev: false });
   });
 
+  it("accepts an empty rootDomain for domainless installs without marking fallback", async () => {
+    serve({ apiBase: "/api/v1", rootDomain: "", noLobby: true, build });
+    const { entryAddress, hostFor, joinAddress, loadConfig } = await freshConfig();
+    const cfg = await loadConfig();
+    expect(cfg.fallback).toBeUndefined();
+    expect(cfg.rootDomain).toBe("");
+    expect(cfg.noLobby).toBe(true);
+    expect(cfg.build).toEqual(build);
+    expect(hostFor("survival", cfg)).toBe("");
+    expect(joinAddress("survival", cfg)).toBe("");
+    expect(entryAddress(cfg)).toBe("");
+  });
+
   const failures: Array<[string, () => void]> = [
     ["an error status", () => serve({ rootDomain: "mc.example" }, 502)],
     ["a network failure", () => vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("offline"))))],
     ["a body that is not JSON", () => serve("<html>Access login</html>")],
     ["JSON null", () => serve("null")],
     ["no rootDomain", () => serve({ apiBase: "/api/v1" })],
-    ["an empty rootDomain", () => serve({ apiBase: "/api/v1", rootDomain: "" })],
   ];
   for (const [what, arrange] of failures) {
     it(`marks the defaults as a fallback after ${what}`, async () => {

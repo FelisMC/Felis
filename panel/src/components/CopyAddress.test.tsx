@@ -16,6 +16,11 @@ afterEach(() => {
 });
 
 describe("CopyAddress", () => {
+  it("renders nothing when address is empty", () => {
+    const { container } = render(<CopyAddress address="" />);
+    expect(container.firstChild).toBeNull();
+  });
+
   it("shows the address as text, never as a web link", () => {
     render(<CopyAddress address="survival.mc.example:25570" />);
     expect(screen.getByText("survival.mc.example:25570")).toBeTruthy();
