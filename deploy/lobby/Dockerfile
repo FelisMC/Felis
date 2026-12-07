@@ -1,7 +1,7 @@
 # Post-auth lobby requires signed forwarding and the same protocol as the login gate.
 
 # Use pinned Gradle/JDK 25 and dependency verification; build architecture-independent JARs without target emulation.
-FROM --platform=$BUILDPLATFORM gradle:9.9.2-jdk25@sha256:a16370cdf4fab2bdec80810ba7f7d577fc2ce86eb1332b067031fcc19d947ed5 AS plugin
+FROM --platform=$BUILDPLATFORM gradle:9.9.3-jdk25@sha256:eac075c62b05b8129307dace8bdfd5da4e7c9c87ef0fc896324ef1608bab8742 AS plugin
 WORKDIR /src
 COPY plugins/paper/ ./plugins/paper/
 COPY plugins/shared/ ./plugins/shared/
