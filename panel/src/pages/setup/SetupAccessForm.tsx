@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Globe2, Loader2, Save, SearchCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,11 +11,17 @@ import { useHostTask } from "@/components/HostTask";
 import { MessageLine } from "@/components/MessageLine";
 import { isJobFailed, isJobSucceeded } from "@/lib/domain";
 import { cn } from "@/lib/utils";
-import { hostnameIssue } from "@/pages/admin/platform/hostConfig.shared";
+import {
+  adminHostAfterDomain,
+  consoleMovePath,
+  hostnameIssue,
+  movesAdminConsole,
+} from "@/pages/admin/platform/hostConfig.shared";
 import { HOST_PATTERN, sharesPasskeyOrigin, type AccessMode, type OverviewQuery } from "./setupForms.utils";
 
 export function SetupAccessForm({ overview }: { overview: OverviewQuery }) {
   const { t } = useTranslation(["auth", "admin"]);
+  const navigate = useNavigate();
   const host = useHostTask(["connection-configure", "domain-set", "domain-check"]);
   const conn = overview.data?.connection;
   const [mode, setMode] = useState<AccessMode>("local");
@@ -44,15 +51,25 @@ export function SetupAccessForm({ overview }: { overview: OverviewQuery }) {
     }
   }, [triggeredId, host.task?.id, host.task?.state, overview]);
 
-  const fallbackPanel = overview.data?.rootDomain ? `console.${overview.data.rootDomain}` : "";
+  const rootDomain = overview.data?.rootDomain ?? "";
+  const fallbackPanel = rootDomain ? `console.${rootDomain}` : "";
   const effectivePanel = panelHost || conn?.panelHost || fallbackPanel;
+  const effectiveAdmin = adminHost || (rootDomain && `op.console.${rootDomain}`);
   const panelIssue = hostnameIssue(panelHost);
   const adminIssue =
-    hostnameIssue(adminHost, mode !== "local") ??
+    hostnameIssue(adminHost, mode !== "local" || (!rootDomain && panelHost !== "")) ??
     (sharesPasskeyOrigin(effectivePanel, adminHost) ? null : "access_admin_host_passkeys");
   const hostsValid = !panelIssue && !adminIssue;
   const cloudflareValid = mode !== "cloudflare" || tunnelToken.trim() !== "";
-  const domainValid = domain !== "" && HOST_PATTERN.test(domain) && domain !== overview.data?.rootDomain;
+  const domainValid = domain !== "" && HOST_PATTERN.test(domain) && domain !== rootDomain;
+  const domainAdmin = domainValid ? adminHostAfterDomain(rootDomain, conn?.adminHost ?? "", domain) : "";
+  const confirmAdmin = confirm === "domain" ? domainAdmin : effectiveAdmin;
+  const moveNote = movesAdminConsole(confirmAdmin) ? ` ${t("admin:console_move_note", { host: confirmAdmin })}` : "";
+
+  // A task that moves the admin console strands this wizard, so the hand-off page takes over.
+  function followMove(adminAfter: string, modeAfter: string, taskId: string) {
+    if (movesAdminConsole(adminAfter)) navigate(consoleMovePath(adminAfter, modeAfter, "setup", taskId));
+  }
 
   async function applyConnection() {
     const params: Record<string, string> = { mode };
@@ -63,6 +80,7 @@ export function SetupAccessForm({ overview }: { overview: OverviewQuery }) {
     if (created) {
       setTriggeredId(created.id);
       setTunnelToken("");
+      followMove(effectiveAdmin, mode, created.id);
     }
   }
 
@@ -236,12 +254,15 @@ export function SetupAccessForm({ overview }: { overview: OverviewQuery }) {
           if (!open) setConfirm(null);
         }}
         title={t(confirm === "domain" ? "admin:domain_confirm_title" : "admin:access_confirm_title")}
-        description={confirm === "domain" ? t("admin:domain_confirm", { domain }) : t("admin:access_confirm")}
+        description={(confirm === "domain" ? t("admin:domain_confirm", { domain }) : t("admin:access_confirm")) + moveNote}
         confirmLabel={t(confirm === "domain" ? "admin:domain_set" : "admin:access_apply")}
         onConfirm={async () => {
           if (confirm === "domain") {
             const created = await host.start({ action: "domain-set", params: { domain }, confirmMaintenance: true });
-            if (created) setTriggeredId(created.id);
+            if (created) {
+              setTriggeredId(created.id);
+              followMove(domainAdmin, conn?.mode || mode, created.id);
+            }
           } else {
             await applyConnection();
           }

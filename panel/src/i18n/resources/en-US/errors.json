@@ -193,5 +193,8 @@
   "team_mode_staff_only": "The platform is running in team operations mode. Only administrators and assigned server collaborators may access the panel.",
   "lobby_disabled": "The formal lobby server is disabled in platform settings. Enable the dedicated lobby server in Platform settings before starting it.",
   "cpu_limit_required": "A positive CPU limit is required while a CPU quota is in effect.",
-  "permission_command_needs_manager": "The op, deop and LuckPerms permission commands require manager access to this server."
+  "permission_command_needs_manager": "The op, deop and LuckPerms permission commands require manager access to this server.",
+  "console_host_missing": "This change leaves no admin console hostname. When setting a panel hostname, also set an admin console hostname, or set a cluster root domain first.",
+  "console_host_unresolved": "The new admin console hostname does not resolve. Add a DNS record pointing to this host before applying the change; otherwise the admin console becomes unreachable.",
+  "console_move_needs_sign_in": "After the admin console moves you must sign in again at the new address, and this account has no sign-in method that works there. Set up TOTP or a password first (during setup, in the Admin credentials step), then apply the change."
 }

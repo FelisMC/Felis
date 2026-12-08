@@ -15,6 +15,7 @@ import { ToastProvider } from "@/components/Toaster";
 import { ValidParam } from "@/components/ValidParam";
 import { SERVER_NAME_PARAM, USER_ID_PARAM } from "@/lib/params";
 import { Login } from "@/pages/Login";
+import { ConsoleMoved } from "@/pages/ConsoleMoved";
 import { Dashboard } from "@/pages/Dashboard";
 import { lazyWithReload } from "@/lib/chunk";
 
@@ -92,6 +93,8 @@ export default function App() {
               RequireAuth — RequireAuth redirects here — and outside AppShell, so
               it renders its own centered chrome with no nav/tier dependency. */}
           <Route path="/login" element={<Login />} />
+          {/* Loaded eagerly and outside RequireAuth: it outlives the control-plane restart and this address losing admin access. */}
+          <Route path="/console-moved" element={<ConsoleMoved />} />
           {/* Owner first-run onboarding. Like /login it sits OUTSIDE RequireAuth:
               the visitor arrives from the `felis setup` link with no session, and
               redeeming the one-time token is what mints one. */}

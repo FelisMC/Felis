@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AccessCard, ConvergeCard, CredentialsCard, ProxyCard, StorageCard } from "./HostConfigCards";
 import { ForwardingDialog } from "@/components/ForwardingDialog";
@@ -32,6 +33,14 @@ function finishInstantly() {
   calls.nodeTask.mockImplementation(async () => ({ ...started({ action: "doctor", confirmMaintenance: false }), state: "succeeded", stage: "complete" }));
 }
 
+function Location() {
+  const { pathname, search } = useLocation();
+  return <output aria-label="Location">{pathname + search}</output>;
+}
+function access(data: HostOverview) {
+  render(<MemoryRouter><AccessCard overview={state(data)} /><Location /></MemoryRouter>);
+}
+
 async function enabled(name: string) {
   await waitFor(() => expect(screen.getByRole("button", { name })).toHaveProperty("disabled", false));
   return screen.getByRole("button", { name });
@@ -44,7 +53,7 @@ async function confirmDialog(name: string) {
 describe("access and domain", () => {
   it("deploys a Cloudflare Tunnel only with a tunnel token, which goes as a secret", async () => {
     const token = "eyJhIjoiYWNjdCIsInQiOiJ0dW5uZWwiLCJzIjoic2VjcmV0In0=";
-    render(<AccessCard overview={state(overview)} />);
+    access(overview);
     await userEvent.click(screen.getByRole("radio", { name: "Cloudflare Tunnel" }));
     const apply = screen.getByRole("button", { name: "Apply access method" });
     expect(apply).toHaveProperty("disabled", true);
@@ -60,7 +69,7 @@ describe("access and domain", () => {
 
   it("warns when the admin console skips Cloudflare Access and sends the application once both parts are set", async () => {
     const token = "eyJhIjoiYWNjdCIsInQiOiJ0dW5uZWwiLCJzIjoic2VjcmV0In0=";
-    render(<AccessCard overview={state(overview)} />);
+    access(overview);
     await userEvent.click(screen.getByRole("radio", { name: "Cloudflare Tunnel" }));
     fireEvent.change(screen.getByLabelText("Cloudflare Tunnel token"), { target: { value: token } });
     expect(screen.getByText("The admin console does not check Cloudflare Access")).toBeTruthy();
@@ -78,7 +87,7 @@ describe("access and domain", () => {
 
   it("lists extra reverse-proxy addresses and refuses entries that are not addresses", async () => {
     const proxied = { ...overview, connection: { ...overview.connection, mode: "reverse-proxy" as const, trustedProxies: ["203.0.113.0/24"] } };
-    render(<AccessCard overview={state(proxied)} />);
+    access(proxied);
     const list = screen.getByLabelText("Additional trusted proxy addresses");
     expect((list as HTMLTextAreaElement).value).toBe("203.0.113.0/24");
     expect(screen.getByRole("button", { name: "Apply access method" })).toHaveProperty("disabled", true);
@@ -94,7 +103,7 @@ describe("access and domain", () => {
   });
 
   it("refuses an admin console hostname outside the panel hostname and says passkeys need it", async () => {
-    render(<AccessCard overview={state(overview)} />);
+    access(overview);
     await userEvent.click(screen.getByRole("radio", { name: "Own reverse proxy" }));
     fireEvent.change(screen.getByLabelText("Panel hostname"), { target: { value: "play.example.com" } });
     fireEvent.change(screen.getByLabelText("Admin console hostname"), { target: { value: "admin.example.com" } });
@@ -106,7 +115,7 @@ describe("access and domain", () => {
   });
 
   it("says which hostname is malformed instead of only greying out the apply button", async () => {
-    render(<AccessCard overview={state(overview)} />);
+    access(overview);
     const apply = () => screen.getByRole("button", { name: "Apply access method" });
     fireEvent.change(screen.getByLabelText("Panel hostname"), { target: { value: "ss.c" } });
     expect(screen.getByLabelText("Panel hostname").getAttribute("aria-invalid")).toBe("true");
@@ -121,9 +130,23 @@ describe("access and domain", () => {
     await enabled("Apply access method");
   });
 
+  it("asks for an admin console hostname on a domainless install and hands off to it after applying", async () => {
+    access({ ...overview, rootDomain: "", connection: { ...overview.connection, panelHost: "", adminHost: "" } });
+    fireEvent.change(screen.getByLabelText("Panel hostname"), { target: { value: "console.example.net" } });
+    expect(screen.getByText(/Enter an admin console hostname/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Apply access method" })).toHaveProperty("disabled", true);
+    fireEvent.change(screen.getByLabelText("Admin console hostname"), { target: { value: "op.console.example.net" } });
+    await userEvent.click(await enabled("Apply access method"));
+    expect(within(await screen.findByRole("dialog")).getByText(/admin console moves to op\.console\.example\.net/)).toBeTruthy();
+    await confirmDialog("Apply access method");
+    await waitFor(() => expect(screen.getByLabelText("Location").textContent).toBe(
+      "/console-moved?host=op.console.example.net&mode=local&from=platform&task=t1",
+    ));
+  });
+
   it("moves to a reverse proxy and changes the domain after confirmation", async () => {
     finishInstantly();
-    render(<AccessCard overview={state(overview)} />);
+    access(overview);
     expect(screen.getByRole("button", { name: "Apply access method" })).toHaveProperty("disabled", true);
     await userEvent.click(screen.getByRole("radio", { name: "Own reverse proxy" }));
     await userEvent.click(await enabled("Apply access method"));

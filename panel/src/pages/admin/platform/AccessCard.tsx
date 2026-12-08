@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Globe2, Loader2, Save, SearchCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { useNavigate } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
@@ -13,7 +14,15 @@ import { HostTaskNotice, HostTaskStatus, useHostTask } from "@/components/HostTa
 import { MessageLine } from "@/components/MessageLine";
 import { useUnsavedGuard } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
-import { Choice, DNS_NAME_RE, hostnameIssue, type HostOverviewState } from "./hostConfig.shared";
+import {
+  adminHostAfterDomain,
+  Choice,
+  consoleMovePath,
+  DNS_NAME_RE,
+  hostnameIssue,
+  movesAdminConsole,
+  type HostOverviewState,
+} from "./hostConfig.shared";
 
 const ACCESS_AUD_RE = /^[A-Za-z0-9_-]{8,256}$/;
 const ACCESS_TEAM_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com$/;
@@ -23,6 +32,7 @@ const proxyEntries = (text: string) => text.split(/[\s,]+/).filter(Boolean);
 
 export function AccessCard({ overview }: { overview: HostOverviewState }) {
   const { t } = useTranslation("admin");
+  const navigate = useNavigate();
   const host = useHostTask(["connection-configure", "domain-check", "domain-set"]);
   const current = overview.data?.connection;
   const [mode, setMode] = useState<"local" | "reverse-proxy" | "cloudflare">("local");
@@ -67,7 +77,8 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
     effectiveAdmin === effectivePanel ||
     effectiveAdmin.endsWith(`.${effectivePanel}`);
   const panelIssue = hostnameIssue(panelHost);
-  const adminIssue = hostnameIssue(adminHost, mode !== "local") ?? (adminSharesPasskeys ? null : "access_admin_host_passkeys");
+  const adminRequired = mode !== "local" || (!rootDomain && panelHost !== "");
+  const adminIssue = hostnameIssue(adminHost, adminRequired) ?? (adminSharesPasskeys ? null : "access_admin_host_passkeys");
   const hostsValid = !panelIssue && !adminIssue;
   const accessApp =
     accessAud === "" && accessTeam === ""
@@ -79,6 +90,14 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
     mode !== "cloudflare" || (tunnelToken.length >= 20 && !/\s/.test(tunnelToken) && accessApp !== "invalid");
   const proxiesValid = proxyList.every((p) => PROXY_RE.test(p));
   const domainValid = DNS_NAME_RE.test(domain) && domain !== overview.data?.rootDomain;
+  const domainAdmin = domainValid ? adminHostAfterDomain(rootDomain, current?.adminHost ?? "", domain) : "";
+  const confirmAdmin = confirm === "domain" ? domainAdmin : effectiveAdmin;
+  const moveNote = movesAdminConsole(confirmAdmin) ? ` ${t("console_move_note", { host: confirmAdmin })}` : "";
+
+  // A task that moves the admin console strands this page, so the hand-off page takes over.
+  function followMove(adminAfter: string, modeAfter: string, taskId: string) {
+    if (movesAdminConsole(adminAfter)) navigate(consoleMovePath(adminAfter, modeAfter, "platform", taskId));
+  }
 
   async function apply() {
     const params: Record<string, string> = { mode };
@@ -95,7 +114,10 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
       secrets: mode === "cloudflare" ? { tunnelToken } : undefined,
       confirmMaintenance: true,
     });
-    if (task) setTunnelToken("");
+    if (task) {
+      setTunnelToken("");
+      followMove(effectiveAdmin, mode, task.id);
+    }
   }
 
   return (
@@ -295,11 +317,12 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
           if (!open) setConfirm(null);
         }}
         title={t(confirm === "domain" ? "domain_confirm_title" : "access_confirm_title")}
-        description={confirm === "domain" ? t("domain_confirm", { domain }) : t("access_confirm")}
+        description={(confirm === "domain" ? t("domain_confirm", { domain }) : t("access_confirm")) + moveNote}
         confirmLabel={t(confirm === "domain" ? "domain_set" : "access_apply")}
         onConfirm={async () => {
           if (confirm === "domain") {
-            await host.start({ action: "domain-set", params: { domain }, confirmMaintenance: true });
+            const task = await host.start({ action: "domain-set", params: { domain }, confirmMaintenance: true });
+            if (task) followMove(domainAdmin, current?.mode ?? mode, task.id);
           } else {
             await apply();
           }

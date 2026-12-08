@@ -13,6 +13,22 @@ export function hostnameIssue(value: string, required = false): "access_host_inv
   return DNS_NAME_RE.test(value) ? null : "access_host_invalid";
 }
 
+/** adminHostAfterDomain mirrors naming.MovedConsoleHosts: an unset or default admin hostname follows the new root domain. */
+export function adminHostAfterDomain(root: string, adminHost: string, newRoot: string): string {
+  const current = adminHost || (root && `op.console.${root}`);
+  return !current || current === `op.console.${root}` ? `op.console.${newRoot}` : current;
+}
+
+/** movesAdminConsole reports whether adminHost is an address other than the one this page is served from. */
+export function movesAdminConsole(adminHost: string): boolean {
+  return adminHost !== "" && adminHost !== window.location.hostname.toLowerCase();
+}
+
+/** consoleMovePath is the hand-off page that follows a task moving the admin console to adminHost. */
+export function consoleMovePath(adminHost: string, mode: string, from: "setup" | "platform", taskId: string): string {
+  return `/console-moved?${new URLSearchParams({ host: adminHost, mode, from, task: taskId })}`;
+}
+
 interface ChoiceProps<T extends string> {
   value: T;
   options: readonly T[];

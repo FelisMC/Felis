@@ -193,5 +193,8 @@
   "team_mode_staff_only": "当前平台处于团队运维模式，仅管理员与已授权服务器协作者可访问面板。",
   "lobby_disabled": "正式大厅服务器已在平台设置中停用。如需启用，请先在平台设置中开启独立大厅服务器。",
   "cpu_limit_required": "当前已启用 CPU 配额，必须设置正数的 CPU 上限。",
-  "permission_command_needs_manager": "op、deop 与 LuckPerms 权限命令需要此服务器的管理组权限。"
+  "permission_command_needs_manager": "op、deop 与 LuckPerms 权限命令需要此服务器的管理组权限。",
+  "console_host_missing": "更改后将没有可用的管理控制台域名。设置面板域名时，请同时填写管理控制台域名，或先设置集群根域名。",
+  "console_host_unresolved": "新的管理控制台域名无法解析。请先添加指向本机的 DNS 记录再应用此更改，否则更改后将无法访问管理控制台。",
+  "console_move_needs_sign_in": "管理控制台迁移后需在新地址重新登录，当前账户没有可在新地址使用的登录方式。请先设置 TOTP 或密码（初始化期间位于「管理员凭据」步骤），再应用此更改。"
 }
