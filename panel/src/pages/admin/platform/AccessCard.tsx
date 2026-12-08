@@ -13,7 +13,7 @@ import { HostTaskNotice, HostTaskStatus, useHostTask } from "@/components/HostTa
 import { MessageLine } from "@/components/MessageLine";
 import { useUnsavedGuard } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
-import { Choice, DNS_NAME_RE, type HostOverviewState } from "./hostConfig.shared";
+import { Choice, DNS_NAME_RE, hostnameIssue, type HostOverviewState } from "./hostConfig.shared";
 
 const ACCESS_AUD_RE = /^[A-Za-z0-9_-]{8,256}$/;
 const ACCESS_TEAM_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com$/;
@@ -66,10 +66,9 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
     !effectiveAdmin ||
     effectiveAdmin === effectivePanel ||
     effectiveAdmin.endsWith(`.${effectivePanel}`);
-  const hostsValid =
-    (!panelHost || DNS_NAME_RE.test(panelHost)) &&
-    (mode === "local" || DNS_NAME_RE.test(adminHost)) &&
-    adminSharesPasskeys;
+  const panelIssue = hostnameIssue(panelHost);
+  const adminIssue = hostnameIssue(adminHost, mode !== "local") ?? (adminSharesPasskeys ? null : "access_admin_host_passkeys");
+  const hostsValid = !panelIssue && !adminIssue;
   const accessApp =
     accessAud === "" && accessTeam === ""
       ? "off"
@@ -132,7 +131,14 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
               disabled={host.busy}
               onChange={(e) => setPanelHost(e.target.value.trim().toLowerCase())}
               placeholder="console.example.com"
+              aria-invalid={panelIssue ? true : undefined}
+              aria-describedby={panelIssue ? "access-panel-host-issue" : undefined}
             />
+            {panelIssue && (
+              <p id="access-panel-host-issue" className="text-xs leading-relaxed text-destructive">
+                {t(panelIssue)}
+              </p>
+            )}
           </div>
           <div className="space-y-2">
             <Label htmlFor="access-admin-host">{t("access_admin_host")}</Label>
@@ -142,12 +148,12 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
               disabled={host.busy}
               onChange={(e) => setAdminHost(e.target.value.trim().toLowerCase())}
               placeholder="op.console.example.com"
-              aria-invalid={!adminSharesPasskeys || undefined}
-              aria-describedby={adminSharesPasskeys ? undefined : "access-admin-host-issue"}
+              aria-invalid={adminIssue ? true : undefined}
+              aria-describedby={adminIssue ? "access-admin-host-issue" : undefined}
             />
-            {!adminSharesPasskeys && (
+            {adminIssue && (
               <p id="access-admin-host-issue" className="text-xs leading-relaxed text-destructive">
-                {t("access_admin_host_passkeys", { panel: effectivePanel })}
+                {t(adminIssue, { panel: effectivePanel })}
               </p>
             )}
           </div>

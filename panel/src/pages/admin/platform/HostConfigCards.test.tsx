@@ -105,6 +105,22 @@ describe("access and domain", () => {
     await enabled("Apply access method");
   });
 
+  it("says which hostname is malformed instead of only greying out the apply button", async () => {
+    render(<AccessCard overview={state(overview)} />);
+    const apply = () => screen.getByRole("button", { name: "Apply access method" });
+    fireEvent.change(screen.getByLabelText("Panel hostname"), { target: { value: "ss.c" } });
+    expect(screen.getByLabelText("Panel hostname").getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByText(/Enter a full hostname/)).toBeTruthy();
+    expect(apply()).toHaveProperty("disabled", true);
+    fireEvent.change(screen.getByLabelText("Panel hostname"), { target: { value: "console.example.com" } });
+    fireEvent.change(screen.getByLabelText("Admin console hostname"), { target: { value: "op-.console.example.com" } });
+    expect(screen.getByLabelText("Admin console hostname").getAttribute("aria-invalid")).toBe("true");
+    expect(apply()).toHaveProperty("disabled", true);
+    fireEvent.change(screen.getByLabelText("Admin console hostname"), { target: { value: "ops.console.example.com" } });
+    expect(screen.queryByText(/Enter a full hostname/)).toBeNull();
+    await enabled("Apply access method");
+  });
+
   it("moves to a reverse proxy and changes the domain after confirmation", async () => {
     finishInstantly();
     render(<AccessCard overview={state(overview)} />);

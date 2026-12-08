@@ -10,6 +10,7 @@ import { useHostTask } from "@/components/HostTask";
 import { MessageLine } from "@/components/MessageLine";
 import { isJobFailed, isJobSucceeded } from "@/lib/domain";
 import { cn } from "@/lib/utils";
+import { hostnameIssue } from "@/pages/admin/platform/hostConfig.shared";
 import { HOST_PATTERN, sharesPasskeyOrigin, type AccessMode, type OverviewQuery } from "./setupForms.utils";
 
 export function SetupAccessForm({ overview }: { overview: OverviewQuery }) {
@@ -45,10 +46,11 @@ export function SetupAccessForm({ overview }: { overview: OverviewQuery }) {
 
   const fallbackPanel = overview.data?.rootDomain ? `console.${overview.data.rootDomain}` : "";
   const effectivePanel = panelHost || conn?.panelHost || fallbackPanel;
-  const adminSharesPasskeys = sharesPasskeyOrigin(effectivePanel, adminHost);
-  const adminHostRequired = mode !== "local";
-  const adminHostValid = adminHost === "" ? !adminHostRequired : HOST_PATTERN.test(adminHost);
-  const hostsValid = (panelHost === "" || HOST_PATTERN.test(panelHost)) && adminHostValid && adminSharesPasskeys;
+  const panelIssue = hostnameIssue(panelHost);
+  const adminIssue =
+    hostnameIssue(adminHost, mode !== "local") ??
+    (sharesPasskeyOrigin(effectivePanel, adminHost) ? null : "access_admin_host_passkeys");
+  const hostsValid = !panelIssue && !adminIssue;
   const cloudflareValid = mode !== "cloudflare" || tunnelToken.trim() !== "";
   const domainValid = domain !== "" && HOST_PATTERN.test(domain) && domain !== overview.data?.rootDomain;
 
@@ -109,7 +111,14 @@ export function SetupAccessForm({ overview }: { overview: OverviewQuery }) {
               disabled={host.busy}
               onChange={(e) => setPanelHost(e.target.value.trim().toLowerCase())}
               placeholder="console.example.com"
+              aria-invalid={panelIssue ? true : undefined}
+              aria-describedby={panelIssue ? "setup-access-panel-host-issue" : undefined}
             />
+            {panelIssue && (
+              <p id="setup-access-panel-host-issue" className="text-xs text-destructive">
+                {t(`admin:${panelIssue}`)}
+              </p>
+            )}
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="setup-access-admin-host">{t("admin:access_admin_host")}</Label>
@@ -119,10 +128,13 @@ export function SetupAccessForm({ overview }: { overview: OverviewQuery }) {
               disabled={host.busy}
               onChange={(e) => setAdminHost(e.target.value.trim().toLowerCase())}
               placeholder="op.console.example.com"
-              aria-invalid={!adminSharesPasskeys || undefined}
+              aria-invalid={adminIssue ? true : undefined}
+              aria-describedby={adminIssue ? "setup-access-admin-host-issue" : undefined}
             />
-            {!adminSharesPasskeys && (
-              <p className="text-xs text-destructive">{t("admin:access_admin_host_passkeys", { panel: effectivePanel })}</p>
+            {adminIssue && (
+              <p id="setup-access-admin-host-issue" className="text-xs text-destructive">
+                {t(`admin:${adminIssue}`, { panel: effectivePanel })}
+              </p>
             )}
           </div>
           {mode === "cloudflare" && (

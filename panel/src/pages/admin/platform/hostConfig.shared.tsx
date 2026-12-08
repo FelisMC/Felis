@@ -7,6 +7,12 @@ import { cn } from "@/lib/utils";
 export type HostOverviewState = AsyncState<HostOverview>;
 export const DNS_NAME_RE = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
+/** hostnameIssue names the admin copy key explaining why a hostname field blocks applying, or null when it does not. */
+export function hostnameIssue(value: string, required = false): "access_host_invalid" | "access_admin_host_required" | null {
+  if (value === "") return required ? "access_admin_host_required" : null;
+  return DNS_NAME_RE.test(value) ? null : "access_host_invalid";
+}
+
 interface ChoiceProps<T extends string> {
   value: T;
   options: readonly T[];

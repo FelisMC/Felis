@@ -893,6 +893,8 @@
   "access_panel_host": "Panel hostname",
   "access_admin_host": "Admin console hostname",
   "access_admin_host_passkeys": "Use the panel hostname or a name under it, such as op.{{panel}}. Passkeys are bound to the panel hostname and cannot be registered or used on another name.",
+  "access_host_invalid": "Enter a full hostname such as console.example.com (at least two labels, TLD 2+ letters).",
+  "access_admin_host_required": "Own reverse proxy and Cloudflare Tunnel access require an admin console hostname.",
   "access_identity": "Who may sign in",
   "access_identity_hint": "An email address, or @ followed by an email domain.",
   "access_account": "Cloudflare account ID",
