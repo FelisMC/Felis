@@ -20,6 +20,7 @@ import (
 
 	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/distributed"
+	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/nodecontrol"
 	"felis.lolicon.best/internal/placement"
 	"felis.lolicon.best/internal/platform"
@@ -663,13 +664,9 @@ func (c *inClusterNodeControl) setDomain(ctx context.Context, req nodecontrol.Re
 		return err
 	}
 	stage("update_domain")
+	cfg.Auth.PanelHostname, cfg.Auth.AdminHostname = naming.MovedConsoleHosts(
+		cfg.Server.RootDomain, cfg.Auth.PanelHostname, cfg.Auth.AdminHostname, domain)
 	cfg.Server.RootDomain = domain
-	if cfg.Auth.PanelHostname == "" || strings.HasPrefix(cfg.Auth.PanelHostname, "console.") {
-		cfg.Auth.PanelHostname = "console." + domain
-	}
-	if cfg.Auth.AdminHostname == "" || strings.HasPrefix(cfg.Auth.AdminHostname, "op.") {
-		cfg.Auth.AdminHostname = "op.console." + domain
-	}
 	if err := c.saveClusterConfig(ctx, sec, cfg); err != nil {
 		return err
 	}

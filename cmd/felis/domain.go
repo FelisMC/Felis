@@ -77,14 +77,13 @@ type domainPlan struct {
 }
 
 func planDomainChange(cur domainNames, newRoot string) domainPlan {
-	p := domainPlan{from: cur, to: domainNames{root: newRoot, panel: "console." + newRoot, admin: "op.console." + newRoot}}
-	if cur.panel != "console."+cur.root {
-		p.customPanel, p.to.panel = true, cur.panel
+	panel, admin := naming.MovedConsoleHosts(cur.root, cur.panel, cur.admin, newRoot)
+	return domainPlan{
+		from:        cur,
+		to:          domainNames{root: newRoot, panel: panel, admin: admin},
+		customPanel: cur.panel != "" && cur.panel != "console."+cur.root,
+		customAdmin: cur.admin != "" && cur.admin != "op.console."+cur.root,
 	}
-	if cur.admin != "op.console."+cur.root {
-		p.customAdmin, p.to.admin = true, cur.admin
-	}
-	return p
 }
 
 // normalizeRootDomain lowercases a root domain and refuses anything that is not

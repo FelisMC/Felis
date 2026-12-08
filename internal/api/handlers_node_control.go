@@ -109,6 +109,10 @@ func (a *API) startNodeTask(w http.ResponseWriter, r *http.Request, req nodecont
 			return
 		}
 	}
+	if err := a.checkConsoleMove(r, p, req); err != nil {
+		writeError(w, r, err)
+		return
+	}
 	task, err := a.NodeControl.Start(r.Context(), req, p.UserID)
 	if err != nil {
 		writeNodeControlError(w, r, err)

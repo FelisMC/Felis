@@ -10174,7 +10174,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            /** @description Another node task is running, this task cannot be retried, or the update commit is not the one the last update check found (update_target_unchecked). */
+            /** @description Another node task is running, this task cannot be retried, the update commit is not the one the last update check found (update_target_unchecked), or a domain or connection change would move the admin console off the requesting address to a hostname that is unset (console_host_missing), does not resolve (console_host_unresolved), or the caller has no sign-in factor for (console_move_needs_sign_in). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10254,7 +10254,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description Another node task is running or this task cannot be retried. */
+            /** @description Another node task is running, this task cannot be retried, or the retried domain or connection change fails the admin console move checks of startNodeTask. */
             409: {
                 headers: {
                     [name: string]: unknown;

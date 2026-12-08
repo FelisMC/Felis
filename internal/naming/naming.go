@@ -178,6 +178,29 @@ func ValidateConsoleHosts(panel, admin string) error {
 	return fmt.Errorf("the admin console hostname %s must be the player console hostname %s or a name under it, such as op.%s: passkeys belong to the player console hostname and cannot be registered or used on any other name", admin, panel, p)
 }
 
+// ConsoleHosts fills unset player and admin console hostnames with their defaults under rootDomain.
+func ConsoleHosts(rootDomain, panel, admin string) (string, string) {
+	if panel == "" && rootDomain != "" {
+		panel = "console." + rootDomain
+	}
+	if admin == "" && rootDomain != "" {
+		admin = "op.console." + rootDomain
+	}
+	return panel, admin
+}
+
+// MovedConsoleHosts returns the console hostnames once the root domain becomes newRoot: unset and default names follow it, hand-set names stay.
+func MovedConsoleHosts(rootDomain, panel, admin, newRoot string) (string, string) {
+	panel, admin = ConsoleHosts(rootDomain, panel, admin)
+	if panel == "" || panel == "console."+rootDomain {
+		panel = "console." + newRoot
+	}
+	if admin == "" || admin == "op.console."+rootDomain {
+		admin = "op.console." + newRoot
+	}
+	return panel, admin
+}
+
 // CallerToken ties an internal caller to its token Secret, the env var that holds the token, and the namespace the Secret must be replicated into.
 type CallerToken struct {
 	Caller string

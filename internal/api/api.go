@@ -92,6 +92,9 @@ type API struct {
 	// PanelPort goes into panel URLs when the console is not served on 443; zero leaves it out.
 	PanelPort int
 
+	// LookupHost resolves a console hostname before the admin console moves there; nil uses the system resolver.
+	LookupHost func(ctx context.Context, host string) ([]string, error)
+
 	// FreeMemory reports each schedulable node's unrequested memory for fleet usage; nil or a failure leaves it out.
 	FreeMemory func(context.Context) ([]nodecontrol.NodeMemory, error)
 

@@ -210,3 +210,20 @@ func TestCleanDisplayName(t *testing.T) {
 		}
 	}
 }
+
+func TestMovedConsoleHostsFollowsDefaultsAndKeepsHandSetNames(t *testing.T) {
+	for _, c := range []struct {
+		name, root, panel, admin, wantPanel, wantAdmin string
+	}{
+		{"bare IP install", "", "", "", "console.new.example", "op.console.new.example"},
+		{"unset under a root", "old.example", "", "", "console.new.example", "op.console.new.example"},
+		{"written-out defaults", "old.example", "console.old.example", "op.console.old.example", "console.new.example", "op.console.new.example"},
+		{"hand-set names", "old.example", "play.corp.net", "op.play.corp.net", "play.corp.net", "op.play.corp.net"},
+		{"hand-set admin under op.", "old.example", "console.old.example", "op.other.example", "console.new.example", "op.other.example"},
+	} {
+		panel, admin := naming.MovedConsoleHosts(c.root, c.panel, c.admin, "new.example")
+		if panel != c.wantPanel || admin != c.wantAdmin {
+			t.Errorf("%s: got %s, %s; want %s, %s", c.name, panel, admin, c.wantPanel, c.wantAdmin)
+		}
+	}
+}

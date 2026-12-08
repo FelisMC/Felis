@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -153,6 +155,64 @@ func TestNodeControlRequiresFreshOwnerProof(t *testing.T) {
 	w = do(a.ExternalHandler(), "POST", nodeTaskPath, nodeTaskBody, jsonHeader)
 	if w.Code != 202 || control.calls != 1 {
 		t.Fatal(w.Code, w.Body.String())
+	}
+}
+
+func TestConsoleMoveNeedsAReachableAdminConsoleTheOwnerCanSignInTo(t *testing.T) {
+	repo := newFakeRepo()
+	a := newTestAPI(repo, newFakeCluster())
+	a.External = staticExternal{p: &Principal{UserID: "owner", Role: "owner", ViaAdminAccess: true}}
+	control := &fakeNodeControl{}
+	a.NodeControl = control
+	resolvable := map[string]bool{}
+	a.LookupHost = func(_ context.Context, host string) ([]string, error) {
+		if resolvable[host] {
+			return []string{"192.0.2.10"}, nil
+		}
+		return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
+	}
+	start := func(host, body string) string {
+		t.Helper()
+		r := httptest.NewRequest("POST", nodeTaskPath, strings.NewReader(body))
+		r.Host = host
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		a.ExternalHandler().ServeHTTP(w, r)
+		if w.Code == 202 {
+			return "started"
+		}
+		if w.Code != 409 {
+			t.Fatalf("%s from %s: %d %s", body, host, w.Code, w.Body.String())
+		}
+		return decodeErr(t, w)
+	}
+	const toDomain = `{"action":"domain-set","params":{"domain":"asd.asd"},"confirmMaintenance":true}`
+	const panelOnly = `{"action":"connection-configure","params":{"mode":"local","panelHost":"ss.example"},"confirmMaintenance":true}`
+
+	a.RootDomain = "old.example"
+	if got := start("op.console.old.example", `{"action":"connection-configure","params":{"mode":"local","panelHost":"console.old.example"},"confirmMaintenance":true}`); got != "started" {
+		t.Fatalf("a change that keeps this admin console: %s", got)
+	}
+
+	a.RootDomain = ""
+	ip := "10.211.55.8:30443"
+	if got := start(ip, panelOnly); got != "console_host_missing" {
+		t.Fatalf("panel host without admin host on a bare-IP install: %s", got)
+	}
+	if got := start(ip, toDomain); got != "console_host_unresolved" {
+		t.Fatalf("unresolvable new admin console: %s", got)
+	}
+	resolvable["op.console.asd.asd"] = true
+	repo.passkeyCreds["owner-key"] = PasskeyCredential{ID: "owner-key", UserID: "owner", UserVerified: true}
+	if got := start(ip, toDomain); got != "console_move_needs_sign_in" {
+		t.Fatalf("only a passkey, which the new panel hostname cannot use: %s", got)
+	}
+	repo.totps = map[string]TOTPRecord{"owner": {UserID: "owner"}}
+	if got := start(ip, toDomain); got != "started" {
+		t.Fatalf("TOTP signs in anywhere: %s", got)
+	}
+	if control.calls != 2 {
+		t.Fatalf("refused changes reached the host: %d starts", control.calls)
 	}
 }
 
