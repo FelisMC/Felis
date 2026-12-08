@@ -158,7 +158,10 @@ jobs:
             echo "GET ${path} -> ${code}"
             test "$code" = "200"
           done
-          spoof_code="$(curl -sk -o /dev/null -w '%{http_code}' -H 'Host: evil.example.com' -b /tmp/e2e-cookies.txt "${base}/api/v1/settings/node-control")"
+          # curl matches jar cookies against a custom Host header, so the owner session is sent explicitly.
+          session="$(awk '$6 == "__Host-felis_session" {print $7}' /tmp/e2e-cookies.txt)"
+          test -n "$session"
+          spoof_code="$(curl -sk -o /dev/null -w '%{http_code}' -H 'Host: evil.example.com' -H "Cookie: __Host-felis_session=${session}" "${base}/api/v1/settings/node-control")"
           echo "GET spoofed Host -> ${spoof_code}"
           test "$spoof_code" = "403"
 
