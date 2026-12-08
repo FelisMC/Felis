@@ -120,7 +120,8 @@ jobs:
           version_out="$(k3s kubectl -n felis exec deploy/felis-api -c api -- felis version)"
           echo "$version_out"
           echo "$version_out" | grep -qF "${APP_VERSION}"
-          k3s kubectl -n felis exec deploy/felis-api -c api -- test -w /var/lib/felis/uploads
+          # felis-uploads binds only once the api pod mounts it (WaitForFirstConsumer).
+          test "$(k3s kubectl -n felis get pvc felis-uploads -o jsonpath='{.status.phase}')" = "Bound"
           curl -skf https://127.0.0.1:30443/config.json | python3 -c '
           import json, sys
           cfg = json.load(sys.stdin)
