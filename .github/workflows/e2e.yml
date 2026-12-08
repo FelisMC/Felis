@@ -115,16 +115,24 @@ jobs:
           KUBECONFIG: /etc/rancher/k3s/k3s.yaml
           APP_VERSION: ${{ steps.meta.outputs.version }}
         run: |
-          trap 'rm -f /tmp/e2e-cookies.txt' EXIT
+          trap 'rm -f /tmp/e2e-cookies.txt /tmp/e2e-config.json' EXIT
           k3s kubectl -n felis get pods,svc,pvc,cronjobs -o wide
           version_out="$(k3s kubectl -n felis exec deploy/felis-api -c api -- felis version)"
           echo "$version_out"
           echo "$version_out" | grep -qF "${APP_VERSION}"
           # felis-uploads binds only once the api pod mounts it (WaitForFirstConsumer).
           test "$(k3s kubectl -n felis get pvc felis-uploads -o jsonpath='{.status.phase}')" = "Bound"
-          curl -skf https://127.0.0.1:30443/config.json | python3 -c '
-          import json, sys
-          cfg = json.load(sys.stdin)
+          node_ip="$(k3s kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}' | tr ' ' '\n' | grep -m1 -E '^[0-9.]+$')"
+          base="https://${node_ip}:30443"
+          echo "panel base ${base}"
+          curl -sk --retry 10 --retry-all-errors --retry-delay 3 -o /tmp/e2e-config.json -w 'GET /config.json -> %{http_code}\n' "${base}/config.json"
+          python3 -c '
+          import json
+          raw = open("/tmp/e2e-config.json").read()
+          try:
+              cfg = json.loads(raw)
+          except ValueError:
+              raise SystemExit("config.json is not JSON: " + raw[:500])
           assert cfg.get("apiBase") == "/api/v1", cfg
           assert cfg.get("rootDomain") == "", cfg
           '
@@ -133,7 +141,7 @@ jobs:
           token="$(printf '%s\n' "$setup_out" | sed -n 's/.*#token=\([^[:space:]]*\).*/\1/p' | head -n1)"
           test -n "$token"
           redeem_body="$(TOKEN="$token" python3 -c 'import json, os; print(json.dumps({"token": os.environ["TOKEN"]}))')"
-          redeem_resp="$(curl -sk -c /tmp/e2e-cookies.txt -w '\n%{http_code}' -H 'Content-Type: application/json' -d "$redeem_body" https://127.0.0.1:30443/api/v1/auth/setup/redeem)"
+          redeem_resp="$(curl -sk -c /tmp/e2e-cookies.txt -w '\n%{http_code}' -H 'Content-Type: application/json' -d "$redeem_body" "${base}/api/v1/auth/setup/redeem")"
           redeem_code="$(printf '%s\n' "$redeem_resp" | tail -n1)"
           redeem_json="$(printf '%s\n' "$redeem_resp" | sed '$d')"
           echo "redeem status=$redeem_code"
@@ -146,14 +154,13 @@ jobs:
           assert st.get("totp_available") is True, st
           '
           for path in /api/v1/settings/node-control /api/v1/platform/host /api/v1/settings/smtp; do
-            code="$(curl -sk -o /dev/null -w '%{http_code}' -b /tmp/e2e-cookies.txt "https://127.0.0.1:30443${path}")"
+            code="$(curl -sk -o /dev/null -w '%{http_code}' -b /tmp/e2e-cookies.txt "${base}${path}")"
             echo "GET ${path} -> ${code}"
             test "$code" = "200"
           done
-          spoof_code="$(curl -sk -o /dev/null -w '%{http_code}' -H 'Host: evil.example.com' -b /tmp/e2e-cookies.txt https://127.0.0.1:30443/api/v1/settings/node-control)"
+          spoof_code="$(curl -sk -o /dev/null -w '%{http_code}' -H 'Host: evil.example.com' -b /tmp/e2e-cookies.txt "${base}/api/v1/settings/node-control")"
           echo "GET spoofed Host -> ${spoof_code}"
           test "$spoof_code" = "403"
-          rm -f /tmp/e2e-cookies.txt
 
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
