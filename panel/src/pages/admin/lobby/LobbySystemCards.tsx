@@ -3,6 +3,7 @@ import { AlertTriangle, Loader2, Wrench } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { HostTaskNotice, HostTaskStatus, useHostSupport, useHostTask } from "@/components/HostTask";
 import { MessageLine } from "@/components/MessageLine";
+import { FeedbackLine, rconReply, type Feedback } from "@/components/players/shared";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -14,16 +15,17 @@ export function BuilderAccess({ ready }: { ready: boolean }) {
   const { t } = useTranslation("lobby");
   const [player, setPlayer] = useState("");
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ kind: "error" | "success"; text: string } | null>(null);
+  const [fb, setFb] = useState<Feedback>(null);
 
   async function grant(value: boolean) {
+    const name = player.trim();
     setBusy(true);
-    setMessage(null);
+    setFb(null);
     try {
-      const result = await api.accessPermission("lobby", "set", player.trim(), "felis.lobby.build", value);
-      setMessage({ kind: "success", text: result.output });
+      const result = await api.accessPermission("lobby", "set", name, "felis.lobby.build", value);
+      setFb({ kind: "ok", ...rconReply(result.output, t(value ? "builder_granted" : "builder_revoked", { player: name })) });
     } catch (error) {
-      setMessage({ kind: "error", text: humanizeError(error) });
+      setFb({ kind: "err", msg: humanizeError(error) });
     } finally {
       setBusy(false);
     }
@@ -48,7 +50,7 @@ export function BuilderAccess({ ready }: { ready: boolean }) {
           </Button>
         </div>
         {!ready && <p className="text-sm text-muted-foreground">{t("builder_running")}</p>}
-        {message && <MessageLine kind={message.kind} message={message.text} />}
+        <FeedbackLine fb={fb} />
       </CardContent>
     </Card>
   );

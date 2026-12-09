@@ -89,6 +89,8 @@
   "builder_grant": "Allow building",
   "builder_revoke": "Deny building",
   "builder_running": "Start the lobby before changing builder access.",
+  "builder_granted": "{{player}} can now build in the lobby.",
+  "builder_revoked": "{{player}} can no longer build in the lobby.",
   "discard_title": "Discard unsaved settings?",
   "discard_hint": "Switching spaces discards unsaved changes. Cancel the switch and save the configuration to retain them.",
   "discard": "Discard & switch",

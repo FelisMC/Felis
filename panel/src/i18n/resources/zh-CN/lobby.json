@@ -89,6 +89,8 @@
   "builder_grant": "允许建造",
   "builder_revoke": "禁止建造",
   "builder_running": "请先启动大厅，才能修改建造权限。",
+  "builder_granted": "已允许 {{player}} 在大厅建造。",
+  "builder_revoked": "已禁止 {{player}} 在大厅建造。",
   "discard_title": "放弃未保存的设置？",
   "discard_hint": "切换空间将放弃未保存的修改。需要保留时，请取消切换并保存配置。",
   "discard": "放弃并切换",
