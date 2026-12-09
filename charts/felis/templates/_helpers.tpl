@@ -83,9 +83,9 @@ true
 {{- end -}}
 {{- end -}}
 
-{{/* "true" when the reaper archives and removes worlds itself, reading them from the local-path data directory. */}}
-{{- define "felis.reaperReadsWorlds" -}}
-{{- if and .Values.cronjobs.reaper.enabled .Values.backups.enabled .Values.cronjobs.reaper.worldsHostPath -}}
+{{/* "true" when the reaper archives and removes worlds, uploading each from its node through the archive service. */}}
+{{- define "felis.reaperArchives" -}}
+{{- if and .Values.cronjobs.reaper.enabled .Values.backups.enabled -}}
 true
 {{- end -}}
 {{- end -}}

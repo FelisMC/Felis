@@ -184,7 +184,7 @@ jobs:
           KUBECONFIG: /etc/rancher/k3s/k3s.yaml
           APP_VERSION: ${{ steps.meta.outputs.version }}
         run: |
-          trap 'rm -f /tmp/e2e-cookies.txt /tmp/e2e-config.json' EXIT
+          trap 'rm -f /tmp/e2e-config.json' EXIT
           k3s kubectl -n felis get pods,svc,pvc,cronjobs -o wide
           version_out="$(k3s kubectl -n felis exec deploy/felis-api -c api -- felis version)"
           echo "$version_out"
@@ -346,6 +346,56 @@ jobs:
           k3s kubectl -n minecraft wait --for=jsonpath='{.status.phase}'=Succeeded pod/e2e-egress-gate --timeout=2m \
             || { k3s kubectl -n minecraft logs pod/e2e-egress-gate; exit 1; }
           k3s kubectl -n minecraft delete pod e2e-egress-gate
+
+      - name: Create, start and delete a server through the API
+        env:
+          KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+          MC_VERSION: ${{ steps.lock.outputs.MC_VERSION }}
+        run: |
+          trap 'rm -f /tmp/e2e-cookies.txt /tmp/e2e-body.json' EXIT
+          node_ip="$(k3s kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}' | tr ' ' '\n' | grep -m1 -E '^[0-9.]+$')"
+          base="https://${node_ip}:30443"
+          call() {
+            local method=POST
+            case "$1" in PUT|DELETE) method="$1"; shift ;; esac
+            code="$(curl -sk -b /tmp/e2e-cookies.txt -H 'Content-Type: application/json' -X "$method" --data "${2:-}" -o /tmp/e2e-body.json -w '%{http_code}' "${base}$1")"
+            echo "${method} $1 -> $code"
+            case "$code" in 2??) ;; *) cat /tmp/e2e-body.json; exit 1 ;; esac
+          }
+          sql() {
+            k3s kubectl -n felis exec deploy/felis-postgres -c postgres -- psql -U felis -d felis -tAc "$1"
+          }
+          # Creating a server needs a staff account past setup, so the owner enrolls an authenticator first.
+          call /api/v1/account/totp/enroll/begin
+          code="$(python3 -c '
+          import base64, hashlib, hmac, json, struct, time
+          s = json.load(open("/tmp/e2e-body.json"))["secret"]
+          k = base64.b32decode(s + "=" * (-len(s) % 8))
+          h = hmac.new(k, struct.pack(">Q", int(time.time()) // 30), hashlib.sha1).digest()
+          o = h[-1] & 15
+          print("%06d" % ((struct.unpack(">I", h[o:o + 4])[0] & 0x7FFFFFFF) % 1000000))
+          ')"
+          call /api/v1/account/totp/enroll/finish "{\"code\":\"${code}\"}"
+          call /api/v1/servers "{\"name\":\"e2e\",\"subdomain\":\"e2e\",\"memory\":\"2Gi\",\"storage\":\"2Gi\",\"acceptEula\":true,\"software\":{\"type\":\"paper\",\"minecraftVersion\":\"${MC_VERSION}\"}}"
+          call /api/v1/servers/e2e/wake
+          k3s kubectl -n minecraft wait --for=jsonpath='{.status.ready}'=true minecraftserver/e2e --timeout=8m \
+            || { k3s kubectl -n minecraft describe minecraftserver/e2e; k3s kubectl -n minecraft logs -l felis.lolicon.best/server=e2e --all-containers --tail=80; exit 1; }
+          # The reaper archives a deleted server through the archive service before it removes the world.
+          call PUT /api/v1/servers/e2e/retirement '{"delete":true,"confirm":"e2e"}'
+          k3s kubectl -n minecraft wait --for=jsonpath='{.status.phase}'=Stopped minecraftserver/e2e --timeout=3m
+          for i in 1 2 3; do
+            k3s kubectl -n minecraft create job "felis-reaper-e2e-${i}" --from=cronjob/felis-reaper
+            k3s kubectl -n minecraft wait --for=jsonpath='{.status.conditions[0].status}'=True "job/felis-reaper-e2e-${i}" --timeout=10m
+            k3s kubectl -n minecraft logs "job/felis-reaper-e2e-${i}" --tail=40 || true
+            k3s kubectl -n minecraft get minecraftserver e2e >/dev/null 2>&1 || break
+            sleep 10
+          done
+          if k3s kubectl -n minecraft get minecraftserver/e2e 2>/dev/null || k3s kubectl -n minecraft get pvc/world-e2e-0 2>/dev/null; then
+            k3s kubectl -n minecraft get jobs,pods -o wide
+            k3s kubectl -n minecraft logs deploy/felis-archive --tail=40 || true
+            exit 1
+          fi
+          test "$(sql "SELECT count(*) FROM world_backups WHERE server_name = 'e2e' AND status = 'present'")" -ge 1
 
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:

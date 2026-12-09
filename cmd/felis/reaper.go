@@ -113,12 +113,15 @@ func buildReaperArchiver(ctx context.Context, cfg *config.Config, worldsRoot str
 	if err != nil {
 		return nil, fmt.Errorf("felis reaper: %w", err)
 	}
-	if os.Getenv("FELIS_DISTRIBUTED") != "true" || retentionOnly {
+	if retentionOnly {
 		return archiver, nil
 	}
-	m, err := distributionManager(cl, cfg, os.Getenv("FELIS_IMAGE"))
+	m, err := reaperTransfer(cl, cfg)
 	if err != nil {
 		return nil, err
+	}
+	if m == nil {
+		return archiver, nil
 	}
 	local, ok := archiver.(*backup.TarLocal)
 	if !ok {

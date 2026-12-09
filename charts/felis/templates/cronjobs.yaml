@@ -267,46 +267,7 @@ spec:
               emptyDir: {}
 ---
 {{- end }}
-{{- $readsWorlds := include "felis.reaperReadsWorlds" . }}
-{{- if $readsWorlds }}
-# A prebound static volume, since baseline Pod Security refuses an inline hostPath.
-apiVersion: v1
-kind: PersistentVolume
-metadata:
-  name: felis-worlds-root-{{ .Values.namespaces.minecraft }}
-  labels:
-    {{- include "felis.labels" . | nindent 4 }}
-    app.kubernetes.io/component: reaper
-spec:
-  capacity:
-    storage: 1Gi
-  accessModes: ["ReadWriteOnce"]
-  persistentVolumeReclaimPolicy: Retain
-  storageClassName: ""
-  claimRef:
-    namespace: {{ .Values.namespaces.minecraft }}
-    name: felis-worlds-root
-  hostPath:
-    path: {{ .Values.cronjobs.reaper.worldsHostPath | quote }}
-    type: Directory
----
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: felis-worlds-root
-  namespace: {{ .Values.namespaces.minecraft }}
-  labels:
-    {{- include "felis.labels" . | nindent 4 }}
-    app.kubernetes.io/component: reaper
-spec:
-  accessModes: ["ReadWriteOnce"]
-  storageClassName: ""
-  volumeName: felis-worlds-root-{{ .Values.namespaces.minecraft }}
-  resources:
-    requests:
-      storage: 1Gi
----
-{{- end }}
+{{- $archives := include "felis.reaperArchives" . }}
 {{- if .Values.cronjobs.reaper.enabled }}
 apiVersion: batch/v1
 kind: CronJob
@@ -332,7 +293,7 @@ spec:
             app.kubernetes.io/part-of: felis-control-plane
         spec:
           serviceAccountName: felis-reaper
-          automountServiceAccountToken: {{ ternary "true" "false" (eq $readsWorlds "true") }}
+          automountServiceAccountToken: {{ ternary "true" "false" (eq $archives "true") }}
           {{- with include "felis.controlPlanePlacement" . }}{{ . | nindent 10 }}{{- end }}
           restartPolicy: Never
           securityContext:
@@ -352,8 +313,18 @@ spec:
               image: {{ include "felis.image" . }}
               imagePullPolicy: {{ .Values.image.pullPolicy }}
               command: ["/usr/local/bin/felis", "reaper"]
-              {{- if $readsWorlds }}
-              args: ["--config", "/etc/felis/felis.toml", "--worlds-root", "/worlds"]
+              {{- if $archives }}
+              args: ["--config", "/etc/felis/felis.toml"]
+              env:
+                - name: FELIS_ARCHIVE_URL
+                  value: {{ printf "http://felis-archive.%s.svc:8090" .Values.namespaces.minecraft | quote }}
+                - name: FELIS_IMAGE
+                  value: {{ include "felis.image" . | quote }}
+                - name: FELIS_ARCHIVE_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: felis-archive-key
+                      key: key
               {{- else }}
               args: ["--config", "/etc/felis/felis.toml", "--retention-only"]
               {{- end }}
@@ -363,16 +334,7 @@ spec:
                 readOnlyRootFilesystem: true
                 capabilities:
                   drop: ["ALL"]
-                  {{- if $readsWorlds }}
-                  # World files belong to the game user.
-                  add: ["DAC_OVERRIDE"]
-                  {{- end }}
               volumeMounts:
-                {{- if $readsWorlds }}
-                - name: worlds
-                  mountPath: /worlds
-                  readOnly: true
-                {{- end }}
                 - name: config
                   mountPath: /etc/felis
                   readOnly: true
@@ -392,11 +354,5 @@ spec:
             - name: backups
               persistentVolumeClaim:
                 claimName: felis-backups
-            {{- end }}
-            {{- if $readsWorlds }}
-            - name: worlds
-              persistentVolumeClaim:
-                claimName: felis-worlds-root
-                readOnly: true
             {{- end }}
 {{- end }}

@@ -356,6 +356,9 @@ func TestReaperRole_ScopeExact(t *testing.T) {
 			t.Errorf("distributed reaper must NOT have secrets:%s", v)
 		}
 	}
+	if !hasRule(drp, groupFelis, "minecraftservers", "list") {
+		t.Error("distributed reaper must list minecraftservers, or expiring an archive fails while it checks for migrations")
+	}
 }
 
 func TestReaperRBAC_GatedOnRetention(t *testing.T) {

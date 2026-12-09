@@ -162,9 +162,13 @@ func (m *Manager) uploadJob(server, claim, node, name string) (*batchv1.Job, arc
 	return job, t, secretName, token, nil
 }
 
+// pin leaves an unplaced Job to the scheduler when no controller is known, so it follows its world volume.
 func (m *Manager) pin(p *corev1.PodSpec, node string) {
 	if node == "" {
 		node = m.Controller
+	}
+	if node == "" {
+		return
 	}
 	p.NodeSelector = map[string]string{placement.LabelIdentity: node}
 }

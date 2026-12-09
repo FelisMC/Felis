@@ -142,6 +142,8 @@ func ReaperRole(p Params) *rbacv1.Role {
 		rule([]string{groupBatch}, []string{"jobs"}, []string{"list"}),
 	}
 	if p.Distributed {
+		// Archive deletion lists servers so a migration keeps its safety archive.
+		rules[0] = rule([]string{groupFelis}, []string{"minecraftservers"}, []string{"get", "list", "patch", "delete"})
 		rules = append(rules,
 			rule([]string{groupBatch}, []string{"jobs"}, []string{"create", "get"}),
 			rule([]string{groupCore}, []string{"secrets"}, []string{"create", "patch", "delete"}),
