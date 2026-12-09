@@ -1,11 +1,14 @@
 import { Checkbox } from "@/components/ui/checkbox";
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { CheckCircle2, Loader2, RotateCcw, ShieldCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { ConfirmFooter } from "@/components/ConfirmFooter";
 import { InlineError } from "@/components/MessageLine";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api, humanizeError } from "@/lib/api";
 import { formatRelative, formatAbsolute } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -16,6 +19,12 @@ const POLL_MS = 2500;
 const MAX_POLLS = 48; // ~2 min: the operator holds a stop 30 s with players online, then saves twice
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+export interface RestoreTarget {
+  name: string;
+  label: string;
+}
+
+/** With `targets`, the dialog asks which server to restore into and `serverName` is only the first choice. */
 export function RestoreControls({
   serverName,
   backup,
@@ -23,6 +32,7 @@ export function RestoreControls({
   locale,
   onReloadStatus,
   buttonVariant = "destructive",
+  targets,
 }: {
   serverName: string;
   backup: BackupView;
@@ -30,8 +40,11 @@ export function RestoreControls({
   locale: string;
   onReloadStatus: () => void;
   buttonVariant?: "destructive" | "outline";
+  targets?: RestoreTarget[];
 }) {
   const { t } = useTranslation("backups");
+  const [picked, setTarget] = useState(serverName);
+  const target = targets && !targets.some((s) => s.name === picked) ? (targets[0]?.name ?? "") : picked;
   const [open, setOpen] = useState(false);
   // submitting is set before the first await so a double-click cannot launch two restore chains
   const [submitting, setSubmitting] = useState(false);
@@ -46,6 +59,11 @@ export function RestoreControls({
       <div className="flex items-center gap-1.5 text-xs text-emerald-500 font-medium">
         <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
         <span>{t(done === "snapshot" ? "restore_snapshot_started_short" : "restore_started_short")}</span>
+        {targets && (
+          <Link to={`/servers/${encodeURIComponent(target)}/backups`} className="text-primary underline-offset-2 hover:underline">
+            {t("restore_target_progress", { name: target })}
+          </Link>
+        )}
       </div>
     );
   }
@@ -54,7 +72,7 @@ export function RestoreControls({
   async function waitForStopped(): Promise<boolean> {
     for (let i = 0; i < MAX_POLLS; i++) {
       await sleep(POLL_MS);
-      const s = await api.status(serverName);
+      const s = await api.status(target);
       if (s.phase === "Stopped") return true;
     }
     return false;
@@ -65,17 +83,17 @@ export function RestoreControls({
     setSubmitting(true);
     setError(null);
     try {
-      const s0 = await api.status(serverName);
+      const s0 = await api.status(target);
       if (s0.phase !== "Stopped") {
         setStep("stopping");
-        await api.stop(serverName);
+        await api.stop(target);
         if (!(await waitForStopped())) {
           setError(t("stop_timeout"));
           return;
         }
       }
       setStep("restoring");
-      const res = await api.restoreBackup(serverName, backup.id, safety);
+      const res = await api.restoreBackup(target, backup.id, safety);
       setDone(res.safety_snapshot ? "snapshot" : "direct");
       setOpen(false);
     } catch (e) {
@@ -110,6 +128,34 @@ export function RestoreControls({
           })}
         </DialogDescription>
       </DialogHeader>
+
+      {targets && (
+        <div className="space-y-1.5">
+          <Label htmlFor={`restore-target-${backup.id}`}>{t("restore_target_label")}</Label>
+          {targets.length > 0 ? (
+            <Select value={target} onValueChange={setTarget} disabled={submitting}>
+              <SelectTrigger id={`restore-target-${backup.id}`}>
+                <SelectValue placeholder={t("restore_target_placeholder")} />
+              </SelectTrigger>
+              <SelectContent>
+                {targets.map((s) => (
+                  <SelectItem key={s.name} value={s.name}>
+                    {s.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              {t("restore_target_none")}{" "}
+              <Link to="/servers" className="text-primary underline-offset-2 hover:underline">
+                {t("restore_target_create")}
+              </Link>
+            </p>
+          )}
+          <p className="text-xs text-muted-foreground">{t("restore_target_hint")}</p>
+        </div>
+      )}
 
       <label
         className={cn(
@@ -147,6 +193,7 @@ export function RestoreControls({
       <ConfirmFooter
         onCancel={() => setOpen(false)}
         onConfirm={confirmRestore}
+        disabled={!target}
         loading={submitting}
         cancelLabel={t("cancel")}
         confirmLabel={t(safety ? "restore_confirm_yes" : "restore_confirm_yes_unsafe")}

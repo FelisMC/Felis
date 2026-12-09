@@ -825,9 +825,10 @@ export const api = rejectingSync({
     ),
 
   // Paginate present backups within the backend's administrator/former-owner scope.
-  listBackups: (params?: { server?: string; limit?: number; offset?: number }) => {
+  listBackups: (params?: { server?: string; detached?: boolean; limit?: number; offset?: number }) => {
     const sp = new URLSearchParams();
     if (params?.server) sp.set("server", params.server);
+    if (params?.detached) sp.set("detached", "true");
     if (params?.limit) sp.set("limit", String(params.limit));
     if (params?.offset) sp.set("offset", String(params.offset));
     const qs = sp.toString();

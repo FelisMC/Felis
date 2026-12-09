@@ -1,4 +1,5 @@
 import {
+  Archive,
   DoorOpen,
   LayoutDashboard,
   Server,
@@ -51,6 +52,7 @@ export const NAV_SECTIONS: NavSection[] = [
     items: [
       { to: "/", key: "dashboard", icon: LayoutDashboard, end: true },
       { to: "/servers", key: "my_servers", icon: Server },
+      { to: "/archives", key: "archives", icon: Archive },
       { to: "/submissions", key: "my_submissions", icon: Upload, requires: "submissions" },
       { to: "/account", key: "account", icon: UserRound, nano: true },
     ],

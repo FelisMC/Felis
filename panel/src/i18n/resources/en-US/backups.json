@@ -97,5 +97,16 @@
   "delete_confirm_yes": "Delete backup",
   "delete_restore_busy": "A restoration task may be reading this backup. Wait for restoration to complete before deleting it.",
   "deleted": "Backup deleted.",
-  "delete_gone": "The backup no longer exists. The list has been refreshed."
+  "delete_gone": "The backup no longer exists. The list has been refreshed.",
+  "archives_title": "Archives",
+  "archives_subtitle": "World archives of deleted or transferred servers are kept here. Until they expire, they can be restored into another server or permanently deleted.",
+  "archives_empty_title": "No archives",
+  "archives_empty_hint": "World archives created when a server is deleted appear here.",
+  "col_server": "Original server",
+  "restore_target_label": "Restore into",
+  "restore_target_placeholder": "Select a server",
+  "restore_target_hint": "The selected server's current world is overwritten by the archive. A server that has never started needs no safety snapshot.",
+  "restore_target_none": "No server is available to restore into.",
+  "restore_target_create": "Create a server",
+  "restore_target_progress": "View restoration progress on {{name}}"
 }

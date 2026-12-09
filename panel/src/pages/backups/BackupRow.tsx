@@ -11,6 +11,20 @@ import { RestoreControls } from "./RestoreControls";
 
 const CELL = "whitespace-nowrap md:px-3.5 md:py-2.5";
 
+const BACKUP_REASON_KEY: Record<string, string> = {
+  inactive_15d: "reason_inactive",
+  released: "reason_released",
+  manual: "reason_manual",
+  pre_restore: "reason_pre_restore",
+  scheduled: "reason_scheduled",
+  replica: "reason_replica",
+};
+
+export function backupReasonLabel(t: (key: string, opts?: Record<string, unknown>) => string, reason: string): string {
+  const key = BACKUP_REASON_KEY[reason];
+  return key ? t(key) : t("reason_label", { reason });
+}
+
 /** `isLatest` marks the backup a restore with no pick recovers: the newest non-corrupt one. */
 export function BackupRow({
   b,
@@ -42,17 +56,8 @@ export function BackupRow({
   onExport: (target: ExportTarget) => void;
 }) {
   const { t } = useTranslation("backups");
-const BACKUP_REASON_KEY: Record<string, string> = {
-  inactive_15d: "reason_inactive",
-  released: "reason_released",
-  manual: "reason_manual",
-  pre_restore: "reason_pre_restore",
-  scheduled: "reason_scheduled",
-};
-
   const expired = isExpired(b.expires_at, now);
-  const reasonKey = BACKUP_REASON_KEY[b.reason];
-  const reasonLabel = reasonKey ? t(reasonKey) : t("reason_label", { reason: b.reason });
+  const reasonLabel = backupReasonLabel(t, b.reason);
 
   function renderManageActions() {
     if (b.corrupt) {
@@ -192,7 +197,7 @@ function DownloadBackupButton({
 }
 
 /** Waits while a restore may be reading the archive (the API would refuse with 409). */
-function DeleteBackupButton({
+export function DeleteBackupButton({
   backup,
   now,
   locale,

@@ -44,6 +44,10 @@ func (p *PGRepo) BackupsForUser(ctx context.Context, userID string, opts BackupL
 // pageBackups pages present backups under scope, whose parameters follow $1; id breaks created_at ties.
 func (p *PGRepo) pageBackups(ctx context.Context, scope string, opts BackupListOpts, scopeArgs ...any) ([]BackupView, int, error) {
 	match := ` FROM world_backups WHERE status = 'present' AND ($1::text = '' OR server_name = $1::text)` + scope
+	if opts.Detached {
+		match += ` AND NOT EXISTS (SELECT 1 FROM servers s WHERE s.name = world_backups.server_name
+			AND s.deleted_at IS NULL AND COALESCE(s.owner_id, '') = COALESCE(world_backups.former_owner, ''))`
+	}
 	args := append([]any{opts.Server}, scopeArgs...)
 	var total int
 	if err := p.db.QueryRowContext(ctx, `SELECT count(*)`+match, args...).Scan(&total); err != nil {

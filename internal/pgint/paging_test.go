@@ -190,6 +190,26 @@ func TestBackupListPaging(t *testing.T) {
 	}
 }
 
+func TestDetachedBackupsAreThoseWhoseServerLeftTheirOwner(t *testing.T) {
+	ctx := context.Background()
+	tag := suffix(t)
+	alice, bob := newUser(t, "user", "dt"), newUser(t, "user", "dt")
+	live, gone, taken := "pg-live-"+tag, "pg-gone-"+tag, "pg-taken-"+tag
+	seedOwnedServer(t, live, alice.ID, false)
+	seedOwnedServer(t, gone, alice.ID, true)
+	seedOwnedServer(t, taken, bob.ID, false)
+	base := mustNow().Add(-time.Hour).Truncate(time.Second)
+	for i, server := range []string{live, gone, taken} {
+		mustExec(t, `INSERT INTO world_backups (id, server_name, former_owner, backup_ref, size_bytes, reason, status, created_at, expires_at)
+			VALUES ($1, $2, $3, $4, 1, 'manual', 'present', $5, $6)`,
+			"bk-"+server, server, alice.ID, "/archives/"+server, base.Add(time.Duration(i)*time.Minute), base.Add(90*24*time.Hour))
+	}
+	vs, total, err := repo.BackupsForUser(ctx, alice.ID, api.BackupListOpts{Detached: true, Limit: 10})
+	if err != nil || total != 2 || len(vs) != 2 || vs[0].ServerName != taken || vs[1].ServerName != gone {
+		t.Fatalf("alice's detached archives = %+v of %d (%v), want %s then %s", vs, total, err, taken, gone)
+	}
+}
+
 func TestListUsersTotalFollowsFilters(t *testing.T) {
 	ctx := context.Background()
 	tag := suffix(t)

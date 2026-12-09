@@ -139,8 +139,10 @@ type BackupView struct {
 // BackupListOpts.Server empty includes every server in the caller's scope.
 type BackupListOpts struct {
 	Server string
-	Limit  int
-	Offset int
+	// Detached keeps only archives whose former owner no longer holds a live server of that name.
+	Detached bool
+	Limit    int
+	Offset   int
 }
 
 const (

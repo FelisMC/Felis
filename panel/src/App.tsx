@@ -58,6 +58,7 @@ const Account = lazyWithReload(() => import("@/pages/Account").then((m) => ({ de
 const MySubmissionsPage = lazyWithReload(() =>
   import("@/pages/MySubmissionsPage").then((m) => ({ default: m.MySubmissionsPage })),
 );
+const ArchivesPage = lazyWithReload(() => import("@/pages/ArchivesPage").then((m) => ({ default: m.ArchivesPage })));
 const ImagesHubPage = lazyWithReload(() =>
   import("@/pages/admin/ImagesHubPage").then((m) => ({ default: m.ImagesHubPage })),
 );
@@ -135,6 +136,7 @@ export default function App() {
                 </Route>
               </Route>
               <Route path="submissions" element={<MySubmissionsPage />} />
+              <Route path="archives" element={<ArchivesPage />} />
               </Route>
               <Route path="account" element={<Account />} />
 

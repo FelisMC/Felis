@@ -23,7 +23,7 @@ func errNoWorldVolume() error {
 func (a *API) handleListBackups(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
 	q := r.URL.Query()
-	opts := BackupListOpts{Server: q.Get("server")}
+	opts := BackupListOpts{Server: q.Get("server"), Detached: q.Get("detached") == "true"}
 	// Reserved system-server names remain valid backup-list filters for staff.
 	if opts.Server != "" {
 		if err := naming.ValidateSystemServerName(opts.Server); err != nil {
@@ -166,8 +166,15 @@ func (a *API) resolveRestorableBackup(w http.ResponseWriter, r *http.Request, p 
 			return nil, false
 		}
 		if backup.ServerName != rec.Name {
-			writeError(w, r, errForbidden)
-			return nil, false
+			movable, err := a.archiveMovable(r.Context(), p, rec, backup)
+			if err != nil {
+				writeError(w, r, err)
+				return nil, false
+			}
+			if !movable {
+				writeError(w, r, errForbidden)
+				return nil, false
+			}
 		}
 		// Reject known-corrupt archives before acquiring the world-volume lock.
 		if backup.Corrupt {
@@ -194,44 +201,53 @@ func (a *API) resolveRestorableBackup(w http.ResponseWriter, r *http.Request, p 
 	return backup, true
 }
 
-func (a *API) checkRestorePreconditions(w http.ResponseWriter, r *http.Request, p *Principal, rec *ServerRecord, snapshot bool) bool {
+// archiveMovable lets an archive leave its server only once that server is gone from its former owner, and only into a server that owner holds.
+func (a *API) archiveMovable(ctx context.Context, p *Principal, rec *ServerRecord, backup *BackupRecord) (bool, error) {
+	src, err := a.Repo.ServerByName(ctx, backup.ServerName)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return false, err
+	}
+	if err == nil && src.OwnerID == backup.FormerOwner {
+		return false, nil
+	}
+	return p.IsAdmin() || (p.UserID != "" && backup.FormerOwner == p.UserID && rec.OwnerID == p.UserID), nil
+}
+
+// checkRestorePreconditions reports whether the world volume exists; a never-started server gets one just before restoring.
+func (a *API) checkRestorePreconditions(w http.ResponseWriter, r *http.Request, p *Principal, rec *ServerRecord, snapshot bool) (exists, ok bool) {
 	// The Job can mount beside a live server on the same node; acquireWorld makes the stopped check atomic.
 	info, err := a.Cluster.GetServer(r.Context(), rec.Name)
 	if err != nil {
 		writeLookupError(w, r, err)
-		return false
+		return false, false
 	}
 	if info.Ready || info.DesiredState != string(v1alpha1.DesiredStopped) {
 		writeError(w, r, newError(http.StatusConflict, "not_stopped", "stop the server before restoring a backup"))
-		return false
+		return false, false
 	}
-	exists, err := a.Cluster.WorldVolumeExists(r.Context(), rec.Name)
+	exists, err = a.Cluster.WorldVolumeExists(r.Context(), rec.Name)
 	if err != nil {
 		writeError(w, r, err)
-		return false
-	}
-	if !exists {
-		writeError(w, r, errNoWorldVolume())
-		return false
+		return false, false
 	}
 	if a.Restorer == nil {
 		writeError(w, r, newError(http.StatusServiceUnavailable, "restore_unavailable", "restore subsystem is not configured"))
-		return false
+		return false, false
 	}
 	if p.IsAdmin() {
-		return true
+		return exists, true
 	}
 	if err := a.backupCooldownAllowance(r.Context(), rec.Name); err != nil {
 		writeError(w, r, err)
-		return false
+		return false, false
 	}
-	if snapshot {
+	if snapshot && exists {
 		if err := a.backupStoreAllowance(r.Context(), rec.OwnerID); err != nil {
 			writeError(w, r, err)
-			return false
+			return false, false
 		}
 	}
-	return true
+	return exists, true
 }
 
 // handleRestoreBackup defaults to the latest backup and a safety snapshot; clients never supply storage references.
@@ -271,9 +287,11 @@ func (a *API) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	if body.SafetySnapshot != nil && !*body.SafetySnapshot {
 		snapshot = false
 	}
-	if !a.checkRestorePreconditions(w, r, p, rec, snapshot) {
+	exists, ok := a.checkRestorePreconditions(w, r, p, rec, snapshot)
+	if !ok {
 		return
 	}
+	snapshot = snapshot && exists
 
 	// Hold the world-volume lock until restoration finishes to prevent startup on a partially extracted world.
 	release, ok := a.acquireWorld(w, r, name, maintenance.KindRestore, "stop the server before restoring a backup")
@@ -286,6 +304,12 @@ func (a *API) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
+	if !exists {
+		if err := a.Cluster.EnsureWorldVolume(r.Context(), name); err != nil {
+			writeLookupError(w, r, err)
+			return
+		}
+	}
 
 	var err error
 	if snapshot {

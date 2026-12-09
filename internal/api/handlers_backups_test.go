@@ -105,6 +105,7 @@ func TestListBackups(t *testing.T) {
 			{"", BackupListOpts{Limit: 20}},
 			{"?limit=5000&offset=-3", BackupListOpts{Limit: 100}},
 			{"?limit=x&offset=40&server=alpha", BackupListOpts{Server: "alpha", Limit: 20, Offset: 40}},
+			{"?detached=true", BackupListOpts{Detached: true, Limit: 20}},
 		}
 		for _, c := range cases {
 			repo := newFakeRepo()
@@ -298,18 +299,16 @@ func TestRestoreBackup(t *testing.T) {
 		}
 	})
 
-	t.Run("no world volume -> 409 no_world_volume, no restore", func(t *testing.T) {
-		// Restoring into a missing world PVC would leave the Job Pending on the
-		// missing claim — a 202 "restoring" that never writes anything.
+	t.Run("never-started server gets its world volume before the restore", func(t *testing.T) {
 		api, _, cl, restorer := mk()
 		cl.noWorld["survival"] = true
 		api.External = staticExternal{p: owner}
 		w := do(api.ExternalHandler(), "POST", path, "", nil)
-		if w.Code != http.StatusConflict || decodeErr(t, w) != "no_world_volume" {
+		if w.Code != http.StatusAccepted {
 			t.Fatalf("code = %d body %s", w.Code, w.Body.String())
 		}
-		if restorer.calls != 0 {
-			t.Fatal("a world-less server must not reach the restorer")
+		if len(cl.ensured) != 1 || cl.ensured[0] != "survival" || restorer.calls != 1 {
+			t.Fatalf("volumes created %v, restores %d: want survival's volume, then one restore", cl.ensured, restorer.calls)
 		}
 	})
 
@@ -428,13 +427,34 @@ func TestRestoreBackup(t *testing.T) {
 
 	t.Run("restore by backup_id cross-server -> 403", func(t *testing.T) {
 		api, repo, _, _ := mkTwo()
-		// bk2 belongs to a different server; restoring it onto survival is forbidden.
 		repo.backups[1].view.ServerName = "creative"
+		repo.byName["creative"] = &ServerRecord{Name: "creative", OwnerID: "owner1"}
 		api.External = staticExternal{p: owner}
 		body := `{"backup_id":"bk2"}`
 		w := do(api.ExternalHandler(), "POST", path, body, jsonHeaders)
 		if w.Code != http.StatusForbidden {
-			t.Fatalf("code = %d, want 403 (cross-server guard)", w.Code)
+			t.Fatalf("code = %d, want 403: the archive still belongs to the live creative", w.Code)
+		}
+	})
+
+	t.Run("a deleted server's archive restores into its former owner's server", func(t *testing.T) {
+		api, repo, _, restorer := mkTwo()
+		repo.backups[1].view.ServerName = "creative"
+		api.External = staticExternal{p: owner}
+		w := do(api.ExternalHandler(), "POST", path, `{"backup_id":"bk2"}`, jsonHeaders)
+		if w.Code != http.StatusAccepted || restorer.gotName != "survival" || restorer.gotRef != "ref-bk2" {
+			t.Fatalf("code = %d, restored %q from %q (%s), want survival from ref-bk2", w.Code, restorer.gotName, restorer.gotRef, w.Body.String())
+		}
+	})
+
+	t.Run("another user's deleted-server archive -> 403", func(t *testing.T) {
+		api, repo, _, restorer := mkTwo()
+		repo.backups[1].view.ServerName = "creative"
+		repo.backups[1].view.FormerOwner = "olduser"
+		api.External = staticExternal{p: owner}
+		w := do(api.ExternalHandler(), "POST", path, `{"backup_id":"bk2"}`, jsonHeaders)
+		if w.Code != http.StatusForbidden || restorer.calls != 0 {
+			t.Fatalf("code = %d, restores %d: want 403 and none", w.Code, restorer.calls)
 		}
 	})
 

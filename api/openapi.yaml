@@ -7875,6 +7875,7 @@ paths:
       security: [{ sessionCookie: [] }]
       parameters:
         - { name: server, in: query, required: false, schema: { type: string }, description: 'Only this server''s backups' }
+        - { name: detached, in: query, required: false, schema: { type: boolean, default: false }, description: 'Only archives whose former owner no longer holds a server of that name, such as those of deleted servers' }
         - { name: limit, in: query, required: false, schema: { type: integer, default: 20, maximum: 100 } }
         - { name: offset, in: query, required: false, schema: { type: integer, default: 0 } }
       responses:
@@ -7963,7 +7964,11 @@ paths:
               properties:
                 backup_id:
                   type: string
-                  description: Which backup to restore; defaults to the latest for the server.
+                  description: >-
+                    Which backup to restore; defaults to the latest for the server.
+                    A detached archive (see GET /backups?detached=true) may be restored
+                    into another server its former owner holds; an administrator may
+                    restore it into any server.
                 safety_snapshot:
                   type: boolean
                   default: true
@@ -7982,7 +7987,7 @@ paths:
                   backup_id: { type: string }
                   safety_snapshot:
                     type: boolean
-                    description: Whether a safety snapshot runs first. False when the request turned it off, or when this install cannot take one.
+                    description: Whether a safety snapshot runs first. False when the request turned it off, when this install cannot take one, or when the server has never started and its world volume is created for the restore.
         '400':
           description: Malformed server name (bad_name) or request body.
           content:
