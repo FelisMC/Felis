@@ -85,7 +85,7 @@ func cmdNode(args []string, stdout, stderr io.Writer) int {
 				"FELIS_REGISTRY_CLUSTER_IP=" + *registry, "FELIS_PEER_CIDRS=" + *peers, "FELIS_NODE_EXTERNAL_IP=" + *external,
 			}, stdout, stderr)
 		}
-		return runNativeWorkerJoin(ctx, *name, *server, *token, *tokenFile, stdout, stderr)
+		return runNativeWorkerJoin(ctx, *name, *server, *token, *tokenFile, *controlNS, stdout, stderr)
 	case "join-controller":
 		return runNodeBootstrap(ctx, "controller-join", []string{
 			"FELIS_NODE_NAME=" + *name, "FELIS_SERVER_URL=" + *server, "FELIS_SERVER_TOKEN_FILE=" + *serverToken,
@@ -516,7 +516,7 @@ func readJoinToken(tokenArg, tokenFile string, stdin io.Reader, stderr io.Writer
 	return tok, nil
 }
 
-func runNativeWorkerJoin(ctx context.Context, name, server, token, tokenFile string, stdout, stderr io.Writer) int {
+func runNativeWorkerJoin(ctx context.Context, name, server, token, tokenFile, controlNS string, stdout, stderr io.Writer) int {
 	if strings.TrimSpace(token) != "" {
 		fmt.Fprintln(stderr, "node join: --token is disabled because command arguments expose secrets in process lists; use --token-file or stdin")
 		return 2
@@ -557,6 +557,10 @@ func runNativeWorkerJoin(ctx context.Context, name, server, token, tokenFile str
 	cmd.Stderr = stderr
 	if err := cmd.Run(); err != nil {
 		fmt.Fprintln(stderr, "node join: start k3s-agent:", err)
+		return 1
+	}
+	if err := mirrorClusterRegistry(ctx, controlNS, stdout, stderr); err != nil {
+		fmt.Fprintln(stderr, "node join: the worker joined, but servers cannot start on it until it pulls from the platform registry:", err)
 		return 1
 	}
 	fmt.Fprintf(stdout, "Worker bound to %s and k3s-agent started. Approve this node in the Felis Web panel (Nodes -> Approve).\n", serverURL)
