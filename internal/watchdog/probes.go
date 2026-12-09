@@ -429,18 +429,49 @@ func OffsiteFinding(statusFile string, now time.Time) *Finding {
 	return f
 }
 
+const scanDBHint = "k3s kubectl -n felis get jobs -l app.kubernetes.io/component=build-tools; refresh now with `sudo felis mirror-build-tools` (https://docs.felismc.com/en/operations/troubleshooting#build-pods-not-starting)"
+
 // ScanDBFinding warns when tool refreshes are older than maxScanDBAge.
 func ScanDBFinding(statusFile string, now time.Time) *Finding {
-	const hint = "k3s kubectl -n felis get jobs -l app.kubernetes.io/component=build-tools; refresh now with `sudo felis mirror-build-tools` (https://docs.felismc.com/en/operations/troubleshooting#build-pods-not-starting)"
 	st, err := imagepush.ReadMirrorStatus(statusFile)
 	if err != nil {
 		return &Finding{
 			Key: "scan-db", Severity: Warning, For: backupFor,
 			Summary:   fmt.Sprintf("无法读取构建工具镜像状态 %s", statusFile),
 			SummaryEN: fmt.Sprintf("cannot read the build tools status %s: %v", statusFile, err),
-			Hint:      hint,
+			Hint:      scanDBHint,
 		}
 	}
+	return scanDBFinding(st, now)
+}
+
+// BuildToolsFinding judges the vulnerability DB by the build-tools CronJob's last success when no status file is kept.
+func (c Cluster) BuildToolsFinding(ctx context.Context, now time.Time) *Finding {
+	var cj batchv1.CronJob
+	err := c.Client.Get(ctx, client.ObjectKey{Namespace: c.ControlNamespace, Name: platform.BuildToolsCronJobName}, &cj)
+	switch {
+	case apierrors.IsNotFound(err):
+		return nil
+	case err != nil:
+		return &Finding{
+			Key: "scan-db", Severity: Warning, For: backupFor,
+			Summary:   "无法读取构建工具定时任务 " + platform.BuildToolsCronJobName,
+			SummaryEN: fmt.Sprintf("cannot read the %s CronJob: %v", platform.BuildToolsCronJobName, err),
+			Hint:      scanDBHint,
+		}
+	case cj.Spec.Suspend != nil && *cj.Spec.Suspend:
+		return nil
+	}
+	st := &imagepush.MirrorStatus{}
+	if cj.Status.LastSuccessfulTime != nil {
+		st.LastSuccess = cj.Status.LastSuccessfulTime.Time
+	} else if now.Sub(cj.CreationTimestamp.Time) <= maxScanDBAge {
+		return nil
+	}
+	return scanDBFinding(st, now)
+}
+
+func scanDBFinding(st *imagepush.MirrorStatus, now time.Time) *Finding {
 	if st != nil && !st.LastSuccess.IsZero() && now.Sub(st.LastSuccess) <= maxScanDBAge {
 		return nil
 	}
@@ -448,7 +479,7 @@ func ScanDBFinding(statusFile string, now time.Time) *Finding {
 		Key: "scan-db", Severity: Warning, For: backupFor,
 		Summary:   "漏洞库从未复制进内置 registry，构建的漏洞扫描无法运行",
 		SummaryEN: "the vulnerability DB was never copied into the registry; build scans cannot run",
-		Hint:      hint,
+		Hint:      scanDBHint,
 	}
 	if st != nil && !st.LastSuccess.IsZero() {
 		age := roundHours(now.Sub(st.LastSuccess))

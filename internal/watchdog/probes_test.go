@@ -297,3 +297,36 @@ func TestScanDBFinding(t *testing.T) {
 		t.Errorf("stale DB: %+v", f)
 	}
 }
+
+func TestBuildToolsFinding(t *testing.T) {
+	now := t0
+	check := func(created time.Duration, succeeded *time.Duration) *Finding {
+		b := fake.NewClientBuilder().WithScheme(scheme(t))
+		if created > 0 {
+			cj := &batchv1.CronJob{ObjectMeta: metav1.ObjectMeta{Name: "felis-build-tools", Namespace: "felis",
+				CreationTimestamp: metav1.NewTime(now.Add(-created))}}
+			if succeeded != nil {
+				cj.Status.LastSuccessfulTime = &metav1.Time{Time: now.Add(-*succeeded)}
+			}
+			b = b.WithObjects(cj)
+		}
+		return Cluster{Client: b.Build(), ControlNamespace: "felis"}.BuildToolsFinding(context.Background(), now)
+	}
+	ago := func(d time.Duration) *time.Duration { return &d }
+
+	if f := check(0, nil); f != nil {
+		t.Errorf("builds disabled: %+v", f)
+	}
+	if f := check(time.Hour, nil); f != nil {
+		t.Errorf("first run still pending after install: %+v", f)
+	}
+	if f := check(100*time.Hour, nil); f == nil || !strings.Contains(f.SummaryEN, "never copied") {
+		t.Errorf("never succeeded: %+v", f)
+	}
+	if f := check(200*time.Hour, ago(24*time.Hour)); f != nil {
+		t.Errorf("a day-old DB: %+v", f)
+	}
+	if f := check(200*time.Hour, ago(100*time.Hour)); f == nil || !strings.Contains(f.SummaryEN, "100h") {
+		t.Errorf("stale DB: %+v", f)
+	}
+}

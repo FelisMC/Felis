@@ -155,7 +155,7 @@ func (w *watchdogFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&w.nodeIP, "node-ip", "", `the node address the install was made on, which must stay on this host ("" skips the check)`)
 	fs.StringVar(&w.controlNS, "control-namespace", platform.DefaultControlNamespace, "namespace of the control plane")
 	fs.StringVar(&w.offsiteStatus, "offsite-status", offsite.DefaultStatusFile, "the record `felis offsite sync` leaves, checked when [offsite] is configured")
-	fs.StringVar(&w.toolsStatus, "build-tools-status", defaultBuildToolsStatus, "the record `felis mirror-build-tools` leaves, checked when builds scan against the registry's DB copy")
+	fs.StringVar(&w.toolsStatus, "build-tools-status", defaultBuildToolsStatus, "the record `felis mirror-build-tools` leaves, checked when builds scan against the registry's DB copy (empty reads the felis-build-tools CronJob instead)")
 	fs.BoolVar(&w.dryRun, "dry-run", false, "print every finding and the mail that is due; send nothing and keep the state as it was")
 	fs.StringVar(&w.heartbeatFile, "heartbeat-file", defaultHeartbeatFile, "file holding the heartbeat URL each run pings, a dead man's switch at a monitoring service that alerts when the pings stop (no file pings nothing)")
 	fs.BoolVar(&w.unitFailed, "unit-failed", false, "report a failed run of felis-watchdog.service instead of checking; felis-watchdog-failed.service runs this through OnFailure=")
@@ -203,7 +203,12 @@ func watchdogProbes(ctx context.Context, w watchdogFlags, cfg *config.Config, no
 		add(watchdog.OffsiteFinding(w.offsiteStatus, now))
 	}
 	if usesMirroredScanDB(cfg, effectiveCustomImages(ctx, cfg, readCustomImages)) {
-		add(watchdog.ScanDBFinding(w.toolsStatus, now))
+		switch {
+		case w.toolsStatus != "":
+			add(watchdog.ScanDBFinding(w.toolsStatus, now))
+		case cl != nil:
+			add(watchdog.Cluster{Client: cl, ControlNamespace: w.controlNS}.BuildToolsFinding(ctx, now))
+		}
 	}
 	report.Findings = append(report.Findings, watchdog.DiskFindings(splitList(w.diskPaths))...)
 	add(watchdog.MemoryFinding("/proc/meminfo"))
