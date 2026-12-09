@@ -41,9 +41,9 @@ export function LobbyPage() {
   const [dirty, setDirty] = useState(false);
   const [nextSpace, setNextSpace] = useState<string | null>(null);
   const status = useAsync(() => api.status(name), [name]);
-  usePolling(status.reload, STATUS_POLL_FAST_MS);
   const data = status.data;
   const missing = (status.error as Partial<ApiError> | null | undefined)?.status === 404;
+  usePolling(status.reload, missing ? null : STATUS_POLL_FAST_MS);
 
   function selectSpace(space: string) {
     if (space === name) return;
