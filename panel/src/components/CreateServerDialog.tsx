@@ -29,7 +29,7 @@ import {
   createInitialForm,
   defaultPolicy,
   formatSelfQuotaSummary,
-  isCreateFormReady,
+  createFormBlocker,
   resolveDialogDescKey,
   resolveOwnerId,
   type CreateServerForm,
@@ -146,7 +146,7 @@ export function CreateServerDialog({ cfg, onCreated, self, triggerLabel }: Props
 
   const ownerId = resolveOwnerId(showOwner, owner, identity?.user_id, ownerUser?.id);
   const uploadJar = useSoftware && software.type === "custom" && !!jarFile;
-  const formReady = isCreateFormReady({
+  const blocker = createFormBlocker({
     form,
     software,
     eula,
@@ -159,9 +159,8 @@ export function CreateServerDialog({ cfg, onCreated, self, triggerLabel }: Props
     owner,
     ownerUserPresent: !!ownerUser,
     resources,
-    submitting,
   });
-  const canSubmit = created ? !submitting : formReady;
+  const canSubmit = !submitting && (!!created || (blocker === null && !resources.hostTooSmall));
 
   async function submit() {
     setSubmitting(true);
@@ -342,6 +341,7 @@ export function CreateServerDialog({ cfg, onCreated, self, triggerLabel }: Props
           <InlineError message={error} />
         </fieldset>
 
+        {!created && blocker && <p className="text-right text-xs text-muted-foreground">{t(blocker)}</p>}
         <ConfirmFooter
           onCancel={() => openChange(false)}
           onConfirm={submit}

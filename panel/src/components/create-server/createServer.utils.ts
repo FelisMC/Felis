@@ -189,7 +189,17 @@ export function formatSelfQuotaSummary(
   };
 }
 
-export function isCreateFormReady({
+export type CreateFormBlocker =
+  | "create_blocker_name"
+  | "create_blocker_software"
+  | "create_blocker_eula"
+  | "create_blocker_image"
+  | "create_blocker_node"
+  | "create_blocker_owner"
+  | "create_blocker_resources";
+
+/** createFormBlocker names the first thing the form still needs, in the order the fields appear. */
+export function createFormBlocker({
   form,
   software,
   eula,
@@ -202,7 +212,6 @@ export function isCreateFormReady({
   owner,
   ownerUserPresent,
   resources,
-  submitting,
 }: {
   form: CreateServerForm;
   software: SoftwareChoice;
@@ -216,20 +225,15 @@ export function isCreateFormReady({
   owner: OwnerChoice;
   ownerUserPresent: boolean;
   resources: ComputedResourceState;
-  submitting: boolean;
-}): boolean {
-  const softwareOrImageReady = useSoftware ? softwareReady(software) && eula : !!image;
-  return (
-    serverNameIssue(form.name) === null &&
-    serverNameIssue(form.subdomain) === null &&
-    softwareOrImageReady &&
-    (!staff || !distributed || workers.some((n) => n.name === form.nodeName)) &&
-    (!showOwner || owner !== "other" || ownerUserPresent) &&
-    resources.memoryIssue === null &&
-    resources.storageIssue === null &&
-    !resources.hostTooSmall &&
-    !submitting
-  );
+}): CreateFormBlocker | null {
+  if (serverNameIssue(form.name) !== null || serverNameIssue(form.subdomain) !== null) return "create_blocker_name";
+  if (useSoftware && !softwareReady(software)) return "create_blocker_software";
+  if (!useSoftware && !image) return "create_blocker_image";
+  if (showOwner && owner === "other" && !ownerUserPresent) return "create_blocker_owner";
+  if (staff && distributed && !workers.some((n) => n.name === form.nodeName)) return "create_blocker_node";
+  if (resources.memoryIssue !== null || resources.storageIssue !== null) return "create_blocker_resources";
+  if (useSoftware && !eula) return "create_blocker_eula";
+  return null;
 }
 
 export function buildMyServerPayload(

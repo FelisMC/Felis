@@ -202,6 +202,19 @@ describe("CreateServerDialog request body", () => {
     });
   });
 
+  it("says what is still missing while Create is unavailable", async () => {
+    const user = await openDialog();
+
+    expect(create().disabled).toBe(true);
+    expect(screen.getByText("Enter a valid server name and ID.")).toBeTruthy();
+    await user.type(titleBox(), "survival");
+    expect(create().disabled).toBe(true);
+    expect(screen.getByText("Choose a whitelisted image.")).toBeTruthy();
+    await pick(user, "Image", PAPER);
+    expect(create().disabled).toBe(false);
+    expect(screen.queryByText("Choose a whitelisted image.")).toBeNull();
+  });
+
   it("creates an unclaimed server when nobody is chosen as its owner", async () => {
     const user = await openDialog();
     await fillValid(user);
