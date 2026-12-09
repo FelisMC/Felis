@@ -40,6 +40,11 @@ describe("diagnoseStartup", () => {
     expect(diagnoseStartup({ stage: "booting", logsAvailable: true })).toBeNull();
   });
 
+  it("reports nothing while a start is progressing normally", () => {
+    expect(diagnoseStartup({ stage: "preparing", reason: "PodInitializing", logsAvailable: false })).toBeNull();
+    expect(diagnoseStartup({ stage: "booting", reason: "RconNotReachable", message: "dial tcp 10.42.0.82:25575: connect: connection refused", logsAvailable: true })).toBeNull();
+  });
+
   it("maps Unschedulable reasons to targeted actionable keys", () => {
     const mem = diagnoseStartup({ stage: "scheduling", reason: "Unschedulable", message: "0/1 nodes: Insufficient memory", logsAvailable: false });
     expect(mem).toMatchObject({ summaryKey: "startup_memory", actionKind: "settings" });

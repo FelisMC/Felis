@@ -66,9 +66,10 @@ function classifyStartupReason(reason: string, message: string): Pick<ServerDiag
 export function diagnoseStartup(startup: NonNullable<ServerStatus["startup"]>): ServerDiagnosis | null {
   const reason = startup.reason?.trim() ?? "";
   const message = startup.message?.trim() ?? "";
-  if (!reason && !message && startup.stage !== "failed") return null;
-
   const matched = classifyStartupReason(reason, message);
+  // An unrecognised reason before failure is ordinary progress such as PodInitializing or RconNotReachable.
+  if (startup.stage !== "failed" && matched.summaryKey === "diag_startup_generic") return null;
+
   const rawLine = [reason, message].filter(Boolean).join(": ") || undefined;
   const details: TechnicalDetailEntry[] = [{ labelKey: "diag_detail_stage", value: startup.stage }];
   if (reason) details.push({ labelKey: "diag_detail_reason", value: reason });
