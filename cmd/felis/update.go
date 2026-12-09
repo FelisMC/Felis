@@ -239,7 +239,7 @@ func checkUpdates(ctx context.Context, opts updateOptions, velocityJar string, r
 	defer cancel()
 	stamp := resolvedVersion()
 	commit, dev := devBuildCommit(stamp)
-	topo := channelTopology(dev)
+	topo := channelTopology(dev, os.Getenv("KUBERNETES_SERVICE_HOST") != "")
 	src := updater.NewRoutingSource(topo)
 	rn := &updater.Runner{Gatherer: updater.NewHostGatherer(stamp, velocityJar), Source: src, Topology: func() []updater.Spec { return topo }}
 	fmt.Fprintln(stdout, "Checking installed components and upstream versions (read-only)...")
@@ -258,7 +258,9 @@ func checkUpdates(ctx context.Context, opts updateOptions, velocityJar string, r
 	if dev && (len(opts.selected) == 0 || selectedCovers(opts.selected, "felis-api")) {
 		fmt.Fprint(stdout, head.render(stamp))
 	}
-	fmt.Fprint(stdout, renderUpdateReport(res, opts.selected))
+	if len(topo) > 0 {
+		fmt.Fprint(stdout, renderUpdateReport(res, opts.selected))
+	}
 	fmt.Fprint(stdout, renderNotes(src.Notes(), opts.selected))
 	if record {
 		rep := buildStatusReport(res, src.Notes(), stamp, now)

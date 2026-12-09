@@ -200,7 +200,7 @@ spec:
             matchExpressions:
               - key: app.kubernetes.io/component
                 operator: In
-                values: ["api", "db-backup", "watchdog", "build-tools"]
+                values: ["api", "db-backup", "update-check", "watchdog", "build-tools"]
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: {{ .Values.namespaces.minecraft | quote }}

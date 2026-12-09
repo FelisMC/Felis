@@ -53,57 +53,27 @@ spec:
     spec:
       backoffLimit: 1
       template:
-        metadata:
-          labels:
-            app.kubernetes.io/name: felis
-            app.kubernetes.io/component: db-backup
-            app.kubernetes.io/part-of: felis-control-plane
-        spec:
-          serviceAccountName: felis-db-backup
-          automountServiceAccountToken: false
-          {{- with include "felis.controlPlanePlacement" . }}{{ . | nindent 10 }}{{- end }}
-          restartPolicy: Never
-          securityContext:
-            runAsNonRoot: true
-            runAsUser: 65532
-            runAsGroup: 65532
-            fsGroup: 65532
-            seccompProfile:
-              type: RuntimeDefault
-          containers:
-            - name: db-backup
-              image: {{ include "felis.image" . }}
-              imagePullPolicy: {{ .Values.image.pullPolicy }}
-              command: ["/usr/local/bin/felis"]
-              args: ["db", "backup", "-config", "/etc/felis/felis.toml", "-state-dir", "", "-no-servers", "-dir", "/var/backups/felis"]
-              securityContext:
-                privileged: false
-                allowPrivilegeEscalation: false
-                readOnlyRootFilesystem: true
-                capabilities:
-                  drop: ["ALL"]
-              volumeMounts:
-                - name: config
-                  mountPath: /etc/felis
-                  readOnly: true
-                - name: backups
-                  mountPath: /var/backups/felis
-                - name: tmp
-                  mountPath: /tmp
-          volumes:
-            - name: config
-              secret:
-                secretName: felis-config
-            - name: backups
-              {{- if .Values.backups.enabled }}
-              persistentVolumeClaim:
-                claimName: felis-backups
-              {{- else }}
-              emptyDir: {}
-              {{- end }}
-            - name: tmp
-              emptyDir: {}
+        {{- include "felis.dbBackupPod" (dict "root" . "label" "daily") | nindent 8 }}
 ---
+{{- if .Values.backups.enabled }}
+# A failed snapshot fails the upgrade before the new release migrates the database.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: felis-db-backup-pre-upgrade
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+    app.kubernetes.io/component: db-backup
+  annotations:
+    helm.sh/hook: pre-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 1
+  template:
+    {{- include "felis.dbBackupPod" (dict "root" . "label" "pre-migrate") | nindent 4 }}
+---
+{{- end }}
 {{- end }}
 {{- if .Values.cronjobs.watchdog.enabled }}
 apiVersion: batch/v1
@@ -209,7 +179,7 @@ spec:
               image: {{ include "felis.image" . }}
               imagePullPolicy: {{ .Values.image.pullPolicy }}
               command: ["/usr/local/bin/felis"]
-              args: ["update", "--check"]
+              args: ["update", "--record", "--config", "/etc/felis/felis.toml"]
               securityContext:
                 privileged: false
                 allowPrivilegeEscalation: false
@@ -217,9 +187,82 @@ spec:
                 capabilities:
                   drop: ["ALL"]
               volumeMounts:
+                - name: config
+                  mountPath: /etc/felis
+                  readOnly: true
                 - name: tmp
                   mountPath: /tmp
           volumes:
+            - name: config
+              secret:
+                secretName: felis-config
+            - name: tmp
+              emptyDir: {}
+---
+{{- end }}
+{{- if .Values.cronjobs.buildTools.enabled }}
+# Servers run on the Java runtimes this copies into the platform registry.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: felis-build-tools
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+    app.kubernetes.io/component: build-tools
+spec:
+  schedule: {{ .Values.cronjobs.buildTools.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 3600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: felis
+            app.kubernetes.io/component: build-tools
+            app.kubernetes.io/part-of: felis-control-plane
+        spec:
+          automountServiceAccountToken: false
+          {{- with include "felis.controlPlanePlacement" . }}{{ . | nindent 10 }}{{- end }}
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: build-tools
+              image: {{ include "felis.image" . }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command: ["/usr/local/bin/felis"]
+              args: ["mirror-build-tools", "-config", "/etc/felis/felis.toml", "-endpoint", {{ printf "registry.%s.svc:5000" .Release.Namespace | quote }}, "-status", "", "-secrets-env", ""]
+              env:
+                - name: REGISTRY_PLATFORM_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: felis-registry-auth
+                      key: platform
+              securityContext:
+                privileged: false
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: config
+                  mountPath: /etc/felis
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: config
+              secret:
+                secretName: felis-config
             - name: tmp
               emptyDir: {}
 ---

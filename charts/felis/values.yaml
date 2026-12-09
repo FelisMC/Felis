@@ -71,6 +71,9 @@ cronjobs:
   updateCheck:
     enabled: true
     schedule: "15 4 * * *"
+  buildTools:
+    enabled: true
+    schedule: "45 3 * * *"
   reaper:
     enabled: true
     schedule: "*/15 * * * *"

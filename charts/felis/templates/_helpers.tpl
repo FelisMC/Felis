@@ -83,6 +83,84 @@ true
 {{- join "\n" $parts -}}
 {{- end -}}
 
+{{- define "felis.dbBackupPod" -}}
+{{- $root := .root -}}
+metadata:
+  labels:
+    app.kubernetes.io/name: felis
+    app.kubernetes.io/component: db-backup
+    app.kubernetes.io/part-of: felis-control-plane
+spec:
+  serviceAccountName: felis-db-backup
+  automountServiceAccountToken: false
+  {{- with include "felis.controlPlanePlacement" $root }}{{ . | nindent 2 }}{{- end }}
+  restartPolicy: Never
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    fsGroup: 65532
+    seccompProfile:
+      type: RuntimeDefault
+  initContainers:
+    - name: install-self
+      image: {{ include "felis.image" $root }}
+      imagePullPolicy: {{ $root.Values.image.pullPolicy }}
+      command: ["/usr/local/bin/felis"]
+      args: ["install-self", "--to", "/felis/bin"]
+      securityContext:
+        privileged: false
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      volumeMounts:
+        - name: felis-bin
+          mountPath: /felis/bin
+  containers:
+    # The PostgreSQL image supplies pg_dump and psql at the server's own version.
+    - name: db-backup
+      image: {{ $root.Values.postgres.image }}
+      command: ["/felis/bin/felis"]
+      args: ["db", "backup", "-config", "/etc/felis/felis.toml", "-label", {{ .label | quote }}, "-state-dir", "", "-no-servers", "-dir", "/var/backups/felis"]
+      env:
+        - name: HOME
+          value: /tmp
+      securityContext:
+        privileged: false
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      volumeMounts:
+        - name: felis-bin
+          mountPath: /felis/bin
+          readOnly: true
+        - name: config
+          mountPath: /etc/felis
+          readOnly: true
+        - name: backups
+          mountPath: /var/backups/felis
+        - name: tmp
+          mountPath: /tmp
+  volumes:
+    - name: felis-bin
+      emptyDir:
+        sizeLimit: 256Mi
+    - name: config
+      secret:
+        secretName: felis-config
+    - name: backups
+      {{- if $root.Values.backups.enabled }}
+      persistentVolumeClaim:
+        claimName: felis-backups
+      {{- else }}
+      emptyDir: {}
+      {{- end }}
+    - name: tmp
+      emptyDir: {}
+{{- end -}}
+
 {{- define "felis.configToml" -}}
 {{- $root := .root -}}
 {{- $dbPass := .dbPass -}}

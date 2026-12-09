@@ -2,8 +2,10 @@ package main
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
+	"felis.lolicon.best/internal/updater"
 	"felis.lolicon.best/internal/updates"
 )
 
@@ -21,6 +23,7 @@ func TestDevelopmentBuildsFollowMainUnlessATargetIsNamed(t *testing.T) {
 		{version: "v1.2.3+g1a2b3c4", want: "main"},
 		{version: "v1.0.0-earlyAccess-3-g1a2b3c4", want: "main"},
 		{version: "v1.2.3+g1a2b3c4-dirty", want: "main"},
+		{version: "dev-fcb44570", want: "main"},
 		{version: "v1.2.3+g1a2b3c4", release: "v0.2.0", want: ""},
 		{version: "v1.2.3+g1a2b3c4", ref: "feature/x", want: "feature/x"},
 		{version: "v1.2.3", dev: true, want: "main"},
@@ -30,6 +33,25 @@ func TestDevelopmentBuildsFollowMainUnlessATargetIsNamed(t *testing.T) {
 		if o.ref != tc.want || o.release != tc.release {
 			t.Errorf("%s (dev %v, release %q, ref %q): target ref %q, release %q; want ref %q", tc.version, tc.dev, tc.release, tc.ref, o.ref, o.release, tc.want)
 		}
+	}
+}
+
+func TestAPodChecksOnlyFelisItself(t *testing.T) {
+	names := func(specs []updater.Spec) []string {
+		var out []string
+		for _, s := range specs {
+			out = append(out, s.Name)
+		}
+		return out
+	}
+	if got := names(channelTopology(false, true)); !slices.Equal(got, []string{"felis-api"}) {
+		t.Errorf("release build in a Pod compares %v, want only felis-api", got)
+	}
+	if got := names(channelTopology(true, true)); len(got) != 0 {
+		t.Errorf("development build in a Pod compares %v through releases, want none (main covers felis-api)", got)
+	}
+	if got := names(channelTopology(false, false)); !slices.Contains(got, "k3s") || !slices.Contains(got, "felis-api") {
+		t.Errorf("host check compares %v, want every component", got)
 	}
 }
 

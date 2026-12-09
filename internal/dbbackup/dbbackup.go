@@ -492,7 +492,8 @@ func Backup(ctx context.Context, o BackupOptions) (string, error) {
 	if err := os.MkdirAll(o.Dir, 0o700); err != nil {
 		return "", err
 	}
-	if err := os.Chmod(o.Dir, 0o700); err != nil {
+	// A mounted volume belongs to its provisioner and may refuse the chmod; every bundle is written 0600 regardless.
+	if err := os.Chmod(o.Dir, 0o700); err != nil && !errors.Is(err, fs.ErrPermission) {
 		return "", err
 	}
 	unlock, err := lockDir(o.Dir)

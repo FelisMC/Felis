@@ -12,8 +12,8 @@ import (
 	"felis.lolicon.best/internal/updates"
 )
 
-// devStamp matches the commit a development build is stamped with: +g<sha> or git-describe's -<n>-g<sha>.
-var devStamp = regexp.MustCompile(`(?:\+g|-[0-9]+-g)([0-9a-f]{7,40})$`)
+// devStamp matches the commit a development build is stamped with: +g<sha>, git-describe's -<n>-g<sha>, or the main image's dev-<sha>.
+var devStamp = regexp.MustCompile(`(?:\+g|-[0-9]+-g|^dev-)([0-9a-f]{7,40})$`)
 
 // devBuildCommit returns the commit of a development build; a host running one follows main.
 func devBuildCommit(stamp string) (string, bool) {
@@ -31,13 +31,11 @@ func (o *updateOptions) followMain(dev bool, stamp string) {
 	}
 }
 
-// channelTopology leaves felis-api out of the release lookup on a development build, which checkMain covers.
-func channelTopology(dev bool) []updater.Spec {
-	topo := updater.Topology()
-	if !dev {
-		return topo
-	}
-	return slices.DeleteFunc(topo, func(s updater.Spec) bool { return s.Name == "felis-api" })
+// channelTopology leaves felis-api to checkMain on a development build; a Pod reads only felis-api, since the installer upgrades the rest with the chart.
+func channelTopology(dev, pod bool) []updater.Spec {
+	return slices.DeleteFunc(updater.Topology(), func(s updater.Spec) bool {
+		return (dev && s.Name == "felis-api") || (pod && s.Name != "felis-api")
+	})
 }
 
 // mainCheck places a development build's commit against the newest commit on main.
