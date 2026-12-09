@@ -311,44 +311,14 @@ func (c *Cache) download(ctx context.Context, source, src string, d software.Dig
 	if source != "" {
 		c.sourceSlots[source]++
 	}
-	c.mu.Unlock()
-
-	wait := c.SlotWait
-	if wait <= 0 {
-		wait = DefaultSlotWait
-	}
-	waitCtx, waitCancel := context.WithTimeout(ctx, wait)
-	select {
-	case c.slots <- struct{}{}:
-		waitCancel()
-	case <-waitCtx.Done():
-		waitCancel()
-		c.mu.Lock()
-		c.releaseSourceLocked(source)
-		c.mu.Unlock()
-		if ctx.Err() != nil {
-			return "", ctx.Err()
-		}
-		return "", errBusy
-	}
-
-	c.mu.Lock()
-	if cl, ok := c.calls[key]; ok {
-		cl.waiters++
-		c.releaseSourceLocked(source)
-		c.mu.Unlock()
-		<-c.slots
-		return c.waitCall(ctx, cl)
-	}
 	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), DefaultTimeout)
 	cl := &call{done: make(chan struct{}), waiters: 1, cancel: cancel}
 	c.calls[key] = cl
 	c.mu.Unlock()
 
 	go func() {
-		sum, err := c.fetch(dctx, src, d)
+		sum, err := c.fetchInSlot(dctx, src, d)
 		cancel()
-		<-c.slots
 		c.mu.Lock()
 		c.releaseSourceLocked(source)
 		cl.sum, cl.err = sum, err
@@ -357,6 +327,24 @@ func (c *Cache) download(ctx context.Context, source, src string, d software.Dig
 		c.mu.Unlock()
 	}()
 	return c.waitCall(ctx, cl)
+}
+
+func (c *Cache) fetchInSlot(ctx context.Context, src string, d software.Digest) (string, error) {
+	wait := c.SlotWait
+	if wait <= 0 {
+		wait = DefaultSlotWait
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case c.slots <- struct{}{}:
+	case <-timer.C:
+		return "", errBusy
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	defer func() { <-c.slots }()
+	return c.fetch(ctx, src, d)
 }
 
 func (c *Cache) client() *http.Client {

@@ -452,4 +452,57 @@ func TestCacheBusySlotsAndPerSourceLimit(t *testing.T) {
 		close(gate)
 		wg.Wait()
 	})
+
+	t.Run("same-source requests for one file share a download while slots are full", func(t *testing.T) {
+		o := newOrigin(t)
+		c, h := newCache(t, o)
+		c.SlotWait = 2 * time.Second
+
+		gate := make(chan struct{})
+		o.mu.Lock()
+		o.gate = gate
+		o.mu.Unlock()
+
+		var holders sync.WaitGroup
+		for i := 0; i < DefaultParallel; i++ {
+			body := []byte("held-" + string(rune('a'+i)))
+			src := o.put("/held-"+string(rune('a'+i)), body)
+			holders.Add(1)
+			go func(addr, src string, body []byte) {
+				defer holders.Done()
+				fetchWithCtxAndAddr(context.Background(), h, addr, src, software.SHA256, sha256Of(body))
+			}("10.0.1."+string(rune('1'+i))+":1234", src, body)
+		}
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if o.count("/held-a") == 1 && o.count("/held-b") == 1 && o.count("/held-c") == 1 && o.count("/held-d") == 1 {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+
+		body := []byte("shared-jar")
+		src := o.put("/shared", body)
+		results := make([]*httptest.ResponseRecorder, DefaultPerSource+1)
+		var wg sync.WaitGroup
+		for i := range results {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				results[i] = fetchWithCtxAndAddr(context.Background(), h, "10.0.0.20:1234", src, software.SHA256, sha256Of(body))
+			}(i)
+			time.Sleep(20 * time.Millisecond)
+		}
+		close(gate)
+		wg.Wait()
+		holders.Wait()
+		for i, w := range results {
+			if w.Code != http.StatusOK || w.Body.String() != string(body) {
+				t.Fatalf("same-file request %d = %d %s, want 200", i, w.Code, w.Body.String())
+			}
+		}
+		if n := o.count("/shared"); n != 1 {
+			t.Errorf("upstream served the shared file %d times, want once", n)
+		}
+	})
 }
