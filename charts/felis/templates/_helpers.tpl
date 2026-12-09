@@ -71,6 +71,13 @@ true
 {{- end -}}
 {{- end -}}
 
+{{/* "true" when the reaper archives and removes worlds itself, reading them from the local-path data directory. */}}
+{{- define "felis.reaperReadsWorlds" -}}
+{{- if and .Values.cronjobs.reaper.enabled .Values.backups.enabled .Values.cronjobs.reaper.worldsHostPath -}}
+true
+{{- end -}}
+{{- end -}}
+
 {{- define "felis.controlPlanePlacement" -}}
 {{- $parts := list -}}
 {{- with .Values.controlPlane.nodeSelector -}}

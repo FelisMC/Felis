@@ -77,6 +77,8 @@ cronjobs:
   reaper:
     enabled: true
     schedule: "*/15 * * * *"
+    # The local-path data directory holding world volumes; empty limits the reaper to archive retention, so deletions and idle reclaims never complete.
+    worldsHostPath: /var/lib/rancher/k3s/storage
 
 networkPolicies:
   enabled: true
