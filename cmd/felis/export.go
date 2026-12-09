@@ -22,6 +22,7 @@ import (
 
 	"felis.lolicon.best/internal/backup"
 	"felis.lolicon.best/internal/fileedit"
+	"felis.lolicon.best/internal/podnet"
 	"felis.lolicon.best/internal/worldexport"
 )
 
@@ -256,8 +257,10 @@ func putExport(ctx context.Context, target, token, contentType string, body io.R
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", contentType)
+	transport := podnet.Transport()
+	transport.ResponseHeaderTimeout = 10 * time.Minute
 	client := &http.Client{
-		Transport:     &http.Transport{ResponseHeaderTimeout: 10 * time.Minute},
+		Transport:     transport,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	defer client.CloseIdleConnections()

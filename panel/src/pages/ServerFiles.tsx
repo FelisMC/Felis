@@ -180,7 +180,7 @@ export function ServerFiles() {
       );
     }
     if (listing.listLoading && listing.entries === null) return <Loading />;
-    if (listing.listErr) return <ErrorState error={listing.listErr} onRetry={() => listing.load(listing.dir)} />;
+    if (listing.listErr) return <ErrorState error={listing.listErr} onRetry={() => { void listing.load(listing.dir); reloadWorlds(); }} />;
     return (
       <Card
         className="relative overflow-hidden"

@@ -23,6 +23,7 @@ import (
 
 	"felis.lolicon.best/internal/backup"
 	"felis.lolicon.best/internal/naming"
+	"felis.lolicon.best/internal/podnet"
 	"felis.lolicon.best/internal/worldexport"
 )
 
@@ -421,7 +422,7 @@ func Fetch(ctx context.Context, url, token, dest, want string, limit int64) erro
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	hc := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	hc := &http.Client{Transport: podnet.Transport(), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := hc.Do(req)
 	if err != nil {
 		return err

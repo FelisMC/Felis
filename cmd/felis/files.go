@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"felis.lolicon.best/internal/fileedit"
+	"felis.lolicon.best/internal/podnet"
 )
 
 // File Jobs use os.Root without database credentials; a printed caller-error Result still exits successfully.
@@ -163,8 +164,10 @@ func fetchUpload(ctx context.Context, url, token string) (io.ReadCloser, error) 
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
+	transport := podnet.Transport()
+	transport.ResponseHeaderTimeout = 30 * time.Second
 	client := &http.Client{
-		Transport:     &http.Transport{ResponseHeaderTimeout: 30 * time.Second},
+		Transport:     transport,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	resp, err := client.Do(req)

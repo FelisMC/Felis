@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"felis.lolicon.best/internal/podnet"
 )
 
 // Browse reuses Execute but independently refuses mutating commands from its peer.
@@ -20,7 +22,7 @@ func Browse(ctx context.Context, worldRoot, url, token string) error {
 	if token == "" {
 		return fmt.Errorf("fileedit: browser token is required")
 	}
-	client := &http.Client{Timeout: browserIdle + 30*time.Second,
+	client := &http.Client{Timeout: browserIdle + 30*time.Second, Transport: podnet.Transport(),
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	answer := BrowseAnswer{}
 	for {
