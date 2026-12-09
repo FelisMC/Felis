@@ -112,6 +112,9 @@ func newWatchdogHost(t *testing.T, cfg string, state *watchdog.State) *watchdogH
 	dir := t.TempDir()
 	t.Setenv("KUBECONFIG", filepath.Join(dir, "no-kubeconfig"))
 	disableHostKubeconfigFallback(t)
+	prevClock := clockStatus
+	clockStatus = func() (int32, bool) { return 0, true }
+	t.Cleanup(func() { clockStatus = prevClock })
 	pings, srv := newPingServer(t)
 	h := &watchdogHost{dir: dir, statePath: filepath.Join(dir, "state.json"), fallbackPath: filepath.Join(t.TempDir(), "watchdog-state.json"),
 		rec: &alertRecorder{}, pings: pings, url: srv.URL}

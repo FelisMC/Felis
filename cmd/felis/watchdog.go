@@ -222,9 +222,11 @@ func watchdogProbes(ctx context.Context, w watchdogFlags, cfg *config.Config, no
 		present, detail := edgeFenceCheck(ctx)
 		add(watchdog.EdgeFenceFinding(true, present, detail))
 	}
-	add(watchdog.ClockFinding(watchdog.ClockStatus()))
+	add(watchdog.ClockFinding(clockStatus()))
 	return cl, owners, ownersErr
 }
+
+var clockStatus = watchdog.ClockStatus
 
 // Skip host nftables edge-fence checks when felis-api is ClusterIP (no public NodePort exists).
 func apiServiceIsClusterIP(ctx context.Context, cl client.Client, controlNS string) bool {
