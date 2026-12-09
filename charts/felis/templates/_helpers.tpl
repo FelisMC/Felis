@@ -119,6 +119,8 @@ spec:
     runAsUser: 65532
     runAsGroup: 65532
     fsGroup: 65532
+    # Keeps earlier 0600 bundles private; a recursive fsGroup pass would make them group-writable on every mount.
+    fsGroupChangePolicy: OnRootMismatch
     seccompProfile:
       type: RuntimeDefault
   initContainers:
