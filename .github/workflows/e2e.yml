@@ -390,6 +390,11 @@ jobs:
             k3s kubectl -n minecraft get minecraftserver e2e >/dev/null 2>&1 || break
             sleep 10
           done
+          # local-path removes the volume directory before the claim disappears.
+          for i in $(seq 1 60); do
+            k3s kubectl -n minecraft get pvc/world-e2e-0 >/dev/null 2>&1 || break
+            sleep 2
+          done
           if k3s kubectl -n minecraft get minecraftserver/e2e 2>/dev/null || k3s kubectl -n minecraft get pvc/world-e2e-0 2>/dev/null; then
             k3s kubectl -n minecraft get jobs,pods -o wide
             k3s kubectl -n minecraft logs deploy/felis-archive --tail=40 || true
