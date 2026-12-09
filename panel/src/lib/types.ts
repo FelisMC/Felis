@@ -483,6 +483,7 @@ export interface BackupView {
   server_name: string;
   /** Present only when the world had an owner when it was archived. */
   former_owner?: string;
+  former_owner_name?: string;
   size_bytes: number;
   reason: string;
   status: string;

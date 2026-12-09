@@ -5331,6 +5331,8 @@ export interface components {
             server_name: string;
             /** @description Present only when the world had an owner at backup time. */
             former_owner?: string;
+            /** @description Username of former_owner, absent when no account matches it. */
+            former_owner_name?: string;
             /** Format: int64 */
             size_bytes: number;
             /** @description inactive_15d (idle reclaim), released (the world of a server its owner gave up or an admin deleted), manual (on demand), pre_restore (the safety snapshot in front of a restore) or scheduled (the daily restore point felis-api takes of a world played since its last one, once the server stops). */

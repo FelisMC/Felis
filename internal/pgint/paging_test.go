@@ -181,6 +181,13 @@ func TestBackupListPaging(t *testing.T) {
 	if err != nil || len(vs) != 0 || total != 0 {
 		t.Fatalf("other's s2 = %s of %d (%v), want nothing", idsOf(vs), total, err)
 	}
+
+	named, s3 := newUser(t, "user", "bk"), "pg-c-"+tag
+	seed(b("6"), s3, named.ID, "present", 0)
+	vs, _, err = repo.AllBackups(ctx, api.BackupListOpts{Server: s3, Limit: 1})
+	if err != nil || len(vs) != 1 || vs[0].FormerOwnerName != named.Username {
+		t.Fatalf("s3 = %+v (%v), want former owner named %s", vs, err, named.Username)
+	}
 }
 
 func TestListUsersTotalFollowsFilters(t *testing.T) {

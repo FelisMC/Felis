@@ -50,7 +50,8 @@ func (p *PGRepo) pageBackups(ctx context.Context, scope string, opts BackupListO
 		return nil, 0, err
 	}
 	n := len(args)
-	rows, err := p.db.QueryContext(ctx, fmt.Sprintf(`SELECT id, server_name, COALESCE(former_owner, ''), COALESCE(size_bytes, 0),
+	rows, err := p.db.QueryContext(ctx, fmt.Sprintf(`SELECT id, server_name, COALESCE(former_owner, ''),
+		COALESCE((SELECT u.username FROM users u WHERE u.id = world_backups.former_owner), ''), COALESCE(size_bytes, 0),
 		reason, status, created_at, expires_at, corrupt_at IS NOT NULL, verified_at, skipped_entries%s
 		ORDER BY created_at DESC, id DESC LIMIT $%d OFFSET $%d`, match, n+1, n+2), append(args, opts.Limit, opts.Offset)...)
 	if err != nil {
@@ -67,7 +68,7 @@ func scanBackupViews(rows *sql.Rows) ([]BackupView, error) {
 	for rows.Next() {
 		var v BackupView
 		var verified sql.NullTime
-		if err := rows.Scan(&v.ID, &v.ServerName, &v.FormerOwner, &v.SizeBytes,
+		if err := rows.Scan(&v.ID, &v.ServerName, &v.FormerOwner, &v.FormerOwnerName, &v.SizeBytes,
 			&v.Reason, &v.Status, &v.CreatedAt, &v.ExpiresAt, &v.Corrupt, &verified, &v.SkippedEntries); err != nil {
 			return nil, err
 		}

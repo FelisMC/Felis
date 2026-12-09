@@ -1,6 +1,6 @@
 {
   "title": "Backups & restore",
-  "subtitle": "Servers that have run and are stopped are backed up daily. A backup is also created before long-term idle reclamation. Stop the server before restoring a world.",
+  "subtitle": "Servers that have run and are stopped are backed up daily. A backup is also created before long-term idle reclamation. Stop the server before exporting or restoring a world.",
   "back_to_console": "Back to console",
   "not_yours_title": "No permission to access backups",
   "not_yours_body": "Only the owner or an admin can view, restore and delete this server's backups.",

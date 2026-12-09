@@ -124,7 +124,7 @@ const BACKUP_REASON_KEY: Record<string, string> = {
           {b.former_owner ? (
             <span className="flex items-center gap-1">
               <UserMinus className="h-3 w-3 shrink-0" />
-              {b.former_owner}
+              {b.former_owner_name || b.former_owner}
             </span>
           ) : (
             <span className="text-muted-foreground/30">—</span>

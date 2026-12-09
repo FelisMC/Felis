@@ -121,14 +121,15 @@ type AuditQuery struct {
 
 // BackupView is one row of GET /api/v1/backups; it omits backup_ref, the internal storage handle.
 type BackupView struct {
-	ID          string    `json:"id"`
-	ServerName  string    `json:"server_name"`
-	FormerOwner string    `json:"former_owner,omitempty"`
-	SizeBytes   int64     `json:"size_bytes"`
-	Reason      string    `json:"reason"`
-	Status      string    `json:"status"`
-	CreatedAt   time.Time `json:"created_at"`
-	ExpiresAt   time.Time `json:"expires_at"`
+	ID              string    `json:"id"`
+	ServerName      string    `json:"server_name"`
+	FormerOwner     string    `json:"former_owner,omitempty"`
+	FormerOwnerName string    `json:"former_owner_name,omitempty"`
+	SizeBytes       int64     `json:"size_bytes"`
+	Reason          string    `json:"reason"`
+	Status          string    `json:"status"`
+	CreatedAt       time.Time `json:"created_at"`
+	ExpiresAt       time.Time `json:"expires_at"`
 	// Corrupt blocks restore; SkippedEntries counts links, devices and sockets excluded from the archive.
 	Corrupt        bool       `json:"corrupt,omitempty"`
 	VerifiedAt     *time.Time `json:"verified_at,omitempty"`
