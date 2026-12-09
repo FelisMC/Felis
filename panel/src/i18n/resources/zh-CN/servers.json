@@ -151,6 +151,7 @@
   "access_ban_raw": "查看服务器原始返回",
   "access_cancel": "取消",
   "access_banned": "已封禁 {{player}}。",
+  "access_server_reply": "服务器回复：{{reply}}",
   "access_pardoned": "已解封 {{player}}。",
   "wake_list_title": "唤醒名单",
   "wake_list_desc": "自动启动策略为「唤醒名单」时，仅服务器所有者、管理员和具有唤醒权限的玩家可启动或唤醒服务器。玩家首次加入后自动列入名单；撤销权限后，再次加入不会恢复权限，须手动重新授予。服务器所有者变更后名单清空。",

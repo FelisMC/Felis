@@ -3,7 +3,7 @@ import { describe, it, expect } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { InlineError, MessageLine } from "./MessageLine";
 import { ErrorState } from "./States";
-import { FeedbackLine } from "./players/shared";
+import { FeedbackLine, rconReply } from "./players/shared";
 
 // A failure has to interrupt a screen reader (role=alert); a success waits for
 // a pause (role=status). Neither may be an empty region.
@@ -42,6 +42,18 @@ describe("announced messages", () => {
 
     rerender(<FeedbackLine fb={null} />);
     expect(container.innerHTML).toBe("");
+  });
+
+  it("FeedbackLine leads with the localized message and keeps the server's own reply below it", () => {
+    const { rerender } = render(
+      <FeedbackLine fb={{ kind: "ok", ...rconReply(" That player does not exist\n", "Steve was whitelisted") }} />,
+    );
+    expect(screen.getByRole("status").textContent).toBe(
+      "Steve was whitelistedServer reply: That player does not exist",
+    );
+
+    rerender(<FeedbackLine fb={{ kind: "ok", ...rconReply("  ", "Steve was whitelisted") }} />);
+    expect(screen.getByRole("status").textContent).toBe("Steve was whitelisted");
   });
 
   it("ErrorState reads out the reason, and only the reason", () => {

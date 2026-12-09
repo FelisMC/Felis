@@ -17,14 +17,16 @@ import { cn } from "@/lib/utils";
 // Mirror the backend's player-name charset for feedback; the backend still validates it.
 export const MC_NAME = /^[A-Za-z0-9_]{1,16}$/;
 
-export type Feedback = { kind: "ok" | "err"; msg: string } | null;
+export type Feedback = { kind: "ok" | "err"; msg: string; reply?: string } | null;
 
-// Prefer raw RCON replies, which may contain refusals; use localized text only for empty replies.
-export function rconReply(output: string | undefined, fallback: string): string {
-  return (output ?? "").trim() || fallback;
+/** The localized message leads; the game server's own reply follows because it may report a refusal. */
+export function rconReply(output: string | undefined, message: string): { msg: string; reply?: string } {
+  const reply = (output ?? "").trim();
+  return reply ? { msg: message, reply } : { msg: message };
 }
 
 export function FeedbackLine({ fb }: { fb: Feedback }) {
+  const { t } = useTranslation("servers");
   if (!fb) return null;
   return (
     <p
@@ -32,6 +34,9 @@ export function FeedbackLine({ fb }: { fb: Feedback }) {
       className={fb.kind === "ok" ? "text-xs text-emerald-500" : "text-xs text-destructive"}
     >
       {fb.msg}
+      {fb.reply && (
+        <span className="mt-0.5 block break-all text-muted-foreground">{t("access_server_reply", { reply: fb.reply })}</span>
+      )}
     </p>
   );
 }

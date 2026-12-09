@@ -54,7 +54,7 @@ export function WhitelistSection({ name, defaultOpen = false }: { name: string; 
       const res = await api.accessWhitelist(name, "add", player);
       setFb({
         kind: "ok",
-        msg: rconReply(res.output, t("access_whitelist_added", { player })),
+        ...rconReply(res.output, t("access_whitelist_added", { player })),
       });
       setValue("");
       setTouched(false);
@@ -74,7 +74,7 @@ export function WhitelistSection({ name, defaultOpen = false }: { name: string; 
         const res = await api.accessWhitelist(name, "remove", p);
         setFb({
           kind: "ok",
-          msg: rconReply(res.output, t("access_whitelist_removed", { player: p })),
+          ...rconReply(res.output, t("access_whitelist_removed", { player: p })),
         });
         reload();
       } catch (e) {

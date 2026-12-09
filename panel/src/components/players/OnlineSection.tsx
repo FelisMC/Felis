@@ -54,7 +54,7 @@ export function OnlineSection({ name, defaultOpen = true }: { name: string; defa
             : await api.accessBan(name, "ban", playerName);
         setFb({
           kind: "ok",
-          msg: rconReply(
+          ...rconReply(
             res.output,
             t(action === "kick" ? "access_kicked" : "access_banned", { player: playerName }),
           ),

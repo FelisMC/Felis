@@ -152,6 +152,7 @@
   "access_ban_raw": "View raw server reply",
   "access_cancel": "Cancel",
   "access_banned": "Banned {{player}}.",
+  "access_server_reply": "Server reply: {{reply}}",
   "access_pardoned": "Pardoned {{player}}.",
   "wake_list_title": "Wake list",
   "wake_list_desc": "With the Wake list autostart policy, only the server owner, administrators, and players with wake permission can start or resume the server. Players are added on first join. Rejoining does not restore revoked permission; it must be granted manually. The list is cleared when server ownership changes.",

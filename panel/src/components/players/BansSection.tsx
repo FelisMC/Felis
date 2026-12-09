@@ -59,7 +59,7 @@ export function BansSection({ name }: { name: string }) {
     setBanning(true);
     try {
       const res = await api.accessBan(name, "ban", player);
-      setFb({ kind: "ok", msg: rconReply(res.output, t("access_banned", { player })) });
+      setFb({ kind: "ok", ...rconReply(res.output, t("access_banned", { player })) });
       setValue("");
       setTouched(false);
       setArmed(false);
@@ -77,7 +77,7 @@ export function BansSection({ name }: { name: string }) {
       setPardoning(p);
       try {
         const res = await api.accessBan(name, "pardon", p);
-        setFb({ kind: "ok", msg: rconReply(res.output, t("access_pardoned", { player: p })) });
+        setFb({ kind: "ok", ...rconReply(res.output, t("access_pardoned", { player: p })) });
         reload();
       } catch (e) {
         setFb({ kind: "err", msg: humanizeError(e) });
