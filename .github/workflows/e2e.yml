@@ -172,15 +172,19 @@ jobs:
             k3s kubectl -n felis wait --for=condition=complete "job/${cj}-e2e" --timeout=5m \
               || { k3s kubectl -n felis logs "job/${cj}-e2e" --all-containers --tail=50; exit 1; }
           done
-          curl -skf -b /tmp/e2e-cookies.txt "${base}/api/v1/platform/db-backup" | python3 -c '
+          # The owner has no sign-in factor yet, so the records are read where the panel reads them.
+          setting() {
+            k3s kubectl -n felis exec deploy/felis-postgres -c postgres -- psql -U felis -d felis -tAc "SELECT value FROM platform_settings WHERE key = '$1'"
+          }
+          setting db_backup_last | python3 -c '
           import json, sys
           st = json.load(sys.stdin)
-          assert st.get("last") and st["last"].get("label") == "daily" and st.get("stale") is False, st
+          assert st.get("label") == "daily" and st.get("name"), st
           '
-          curl -skf -b /tmp/e2e-cookies.txt "${base}/api/v1/updates/report" | python3 -c '
-          import json, sys
+          setting update_report | python3 -c '
+          import json, os, sys
           st = json.load(sys.stdin)
-          assert st.get("report") and st.get("stale") is False, st
+          assert st.get("checked_at") and st.get("felis") == os.environ["APP_VERSION"], st
           '
 
       - name: Restart the controller with the installer's node settings
