@@ -90,7 +90,7 @@
   "delete_btn": "删除备份",
   "delete_title": "删除此备份？",
   "delete_confirm": "备份 {{relative}}（{{absolute}}），大小 {{size}}，将立即从列表移除并停止提供恢复。此操作不可撤销。",
-  "delete_cleanup_note": "归档文件在下一次每日清理时删除，异地副本在下一次同步时删除。",
+  "delete_cleanup_note": "归档文件在下一次回收运行时删除，异地副本在下一次同步时删除。",
   "delete_archive_warning": "此备份为世界回收或服务器放弃时生成的归档。删除后，缺少其他可用副本的世界数据将无法恢复。",
   "delete_only_warning": "此备份为服务器当前唯一的备份。",
   "delete_confirm_yes": "删除备份",

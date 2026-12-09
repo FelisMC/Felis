@@ -91,7 +91,7 @@
   "delete_btn": "Delete backup",
   "delete_title": "Delete this backup?",
   "delete_confirm": "The backup from {{relative}} ({{absolute}}), size {{size}}, will be removed from the list immediately and will no longer be available for restoration. This operation cannot be undone.",
-  "delete_cleanup_note": "Its archive is removed at the next daily cleanup, and its off-site copy at the next sync.",
+  "delete_cleanup_note": "Its archive is removed at the next reclaim run, and its off-site copy at the next sync.",
   "delete_archive_warning": "This backup is an archive created during world reclamation or server release. After deletion, world data without another recoverable copy cannot be restored.",
   "delete_only_warning": "This is the server’s only current backup.",
   "delete_confirm_yes": "Delete backup",
