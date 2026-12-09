@@ -1,13 +1,13 @@
-# The upstream builds this release installs. deploy/bootstrap.sh reads this file (the
-# default FELIS_GAME_STACK=pinned), downloads exactly these artifacts and refuses any whose
-# sha256 differs, so every host installing one release gets the same login gate, lobby,
-# plain-Paper image and proxy, and a rerun rebuilds nothing that did not change.
+# The upstream builds this release ships. The image builds (deploy/build-release-artifacts.sh
+# and the containers workflow) download exactly these artifacts and refuse any whose sha256
+# differs, so every install of one release gets the same login gate, lobby, plain-Paper image
+# and proxy.
 #
 # MC_VERSION is the protocol the whole stack speaks: Limbo speaks exactly one, and Paper
 # follows it so a client that passes the login gate can also reach the lobby.
 #
 # Refresh with deploy/update-game-stack-lock.sh, which resolves upstream's newest builds and
-# hashes them. Plain KEY=value lines only; bootstrap reads it without evaluating it.
+# hashes them. Plain KEY=value lines only; readers parse it without evaluating it.
 MC_VERSION=26.3
 LIMBO_VERSION=2026.0.3-ALPHA
 LIMBO_JAR_URL=https://ci.loohpjames.com/job/Limbo/76/artifact/target/Limbo-2026.0.3-ALPHA-26.3.jar

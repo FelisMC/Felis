@@ -21,8 +21,7 @@ POSTGRES_IMAGE="docker.io/library/postgres:18.6-trixie@sha256:5a5a84b19854a9ffaa
 FELIS_BASE_IMAGE="$(awk '$1 == "FROM" && $2 ~ /^gcr\.io\/distroless\// { print $2 }' Dockerfile)"
 [ -n "$FELIS_BASE_IMAGE" ] || die "the Dockerfile names no distroless base"
 
-# lock_value reads one KEY=value line of deploy/game-stack.lock, which bootstrap reads the
-# same way: never sourced, values limited to URL and version characters.
+# lock_value reads one KEY=value line of deploy/game-stack.lock: never sourced, values limited to URL and version characters.
 lock_value() {
   local v
   v="$(awk -F= -v k="$1" '$1 == k { print substr($0, length(k) + 2); exit }' deploy/game-stack.lock)"

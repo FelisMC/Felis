@@ -30,7 +30,7 @@ import (
 // mailed: a restart takes seconds.
 const proxyFor = 3 * time.Minute
 
-// bootstrap.sh runs it every two minutes from felis-watchdog.timer.
+// The felis-watchdog CronJob runs it, as felis-watchdog.timer does on hosts from the legacy installer.
 func cmdWatchdog(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("watchdog", flag.ContinueOnError)
 	fs.SetOutput(stderr)

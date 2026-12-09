@@ -43,7 +43,7 @@ func IsSystemServer(name string) bool {
 	return name == SystemLoginServer || name == SystemLobbyServer
 }
 
-// Names the internal API token Secret; bootstrap.sh provisions it and felis setup replicates it.
+// Names the internal API token Secret; the Helm chart provisions it and felis setup replicates it.
 const (
 	ServiceTokenSecretName = "felis-service-token"
 	ServiceTokenSecretKey  = "token"
@@ -55,7 +55,7 @@ const (
 	EnvAPIBaseURL = "FELIS_API_BASE_URL"
 )
 
-// Registry write Secrets, provisioned out of band by deploy/bootstrap.sh.
+// Registry write Secrets, provisioned by the Helm chart.
 const (
 	RegistryAuthSecretName  = "felis-registry-auth"
 	RegistryPushSecretName  = "felis-registry-push"

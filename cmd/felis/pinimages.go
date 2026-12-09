@@ -18,8 +18,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// defaultRegistryURL is the [registry] url every install uses; deploy/bootstrap.sh
-// spells the same value as REGISTRY_URL.
+// defaultRegistryURL is the [registry] url the Helm chart renders for the default namespace.
 const defaultRegistryURL = "registry.felis.svc:5000"
 
 // Pin user images before overwriting their mutable tags to prevent unintended upgrades.

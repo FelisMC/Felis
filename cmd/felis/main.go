@@ -12,7 +12,7 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-// hostBinDir is where deploy/bootstrap.sh installs felis, k3s and cloudflared.
+// hostBinDir is where deploy/install.sh puts the felis command and k3s.
 const hostBinDir = "/usr/local/bin"
 
 // Append the host binary directory to handle sudo secure_path while preserving PATH precedence.
