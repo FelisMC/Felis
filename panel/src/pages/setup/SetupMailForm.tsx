@@ -40,12 +40,11 @@ export function SetupMailForm({
   }, [query.data]);
 
   const cap = Number(draft?.maxPerHour);
-  const valid =
-    Boolean(draft) &&
-    draft!.host.trim() !== "" &&
-    /^[^\s@]+@[^\s@]+$/.test(draft!.from.trim()) &&
-    /^\d+$/.test(draft!.maxPerHour) &&
-    cap <= 100000;
+  const fromOk = /^[^\s@]+@[^\s@]+$/.test(draft?.from.trim() ?? "");
+  const capOk = /^\d+$/.test(draft?.maxPerHour ?? "") && cap <= 100000;
+  const fromBad = !!draft?.from.trim() && !fromOk;
+  const capBad = !!draft && !capOk;
+  const valid = Boolean(draft) && draft!.host.trim() !== "" && fromOk && capOk;
   const dirty = saved !== null && draft !== null && JSON.stringify(draft) !== JSON.stringify(mailDraftOf(saved));
   const disabled = !draft || busy !== null;
 
@@ -168,7 +167,12 @@ export function SetupMailForm({
                 disabled={disabled}
                 onChange={(e) => setField("from", e.target.value)}
                 placeholder="noreply@example.com"
+                aria-invalid={fromBad || undefined}
+                aria-describedby="setup-mail-from-hint"
               />
+              <p id="setup-mail-from-hint" className={cn("text-[11px] leading-relaxed", fromBad ? "text-destructive" : "text-muted-foreground")}>
+                {t(fromBad ? "admin:mail_from_invalid" : "admin:mail_from_hint")}
+              </p>
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="setup-mail-user">{t("admin:mail_username")}</Label>
@@ -200,7 +204,12 @@ export function SetupMailForm({
                 value={draft?.maxPerHour ?? "0"}
                 disabled={disabled}
                 onChange={(e) => setField("maxPerHour", e.target.value)}
+                aria-invalid={capBad || undefined}
+                aria-describedby="setup-mail-cap-hint"
               />
+              <p id="setup-mail-cap-hint" className={cn("text-[11px] leading-relaxed", capBad ? "text-destructive" : "text-muted-foreground")}>
+                {t("admin:mail_cap_hint")}
+              </p>
             </div>
           </div>
 

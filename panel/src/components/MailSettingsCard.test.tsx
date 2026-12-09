@@ -75,6 +75,15 @@ describe("mail settings", () => {
     expect(screen.getByText("Install-time settings")).toBeTruthy();
   });
 
+  it("says which field keeps the check from running", async () => {
+    const user = await ready();
+    expect(screen.getAllByRole("spinbutton")).toHaveLength(1);
+    await user.clear(screen.getByLabelText("Sender address"));
+    await user.type(screen.getByLabelText("Sender address"), "noreply");
+    expect(screen.getByText("Enter a complete email address, such as noreply@example.com.")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Send test message" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("mails a test message without saving", async () => {
     const user = await ready();
     calls.testMailSettings.mockResolvedValue({ sent_to: "owner@example.net" });

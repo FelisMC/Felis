@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { useHostTask } from "@/components/HostTask";
+import { HostTaskStatus, useHostTask } from "@/components/HostTask";
 import { MessageLine } from "@/components/MessageLine";
 import { isJobFailed, isJobSucceeded } from "@/lib/domain";
 import { cn } from "@/lib/utils";
@@ -45,11 +45,13 @@ export function SetupAccessForm({ overview }: { overview: OverviewQuery }) {
     setHydratedConn(true);
   }, [conn, hydratedConn, changed]);
 
+  const triggered = triggeredId && host.task?.id === triggeredId ? host.task : null;
+  const triggeredCheck = triggered?.request.action === "domain-check";
+  const reloadOverview = overview.reload;
+  const triggeredDone = triggered !== null && isJobSucceeded(triggered.state);
   useEffect(() => {
-    if (triggeredId && host.task?.id === triggeredId && isJobSucceeded(host.task.state)) {
-      overview.reload();
-    }
-  }, [triggeredId, host.task?.id, host.task?.state, overview]);
+    if (triggeredDone) reloadOverview();
+  }, [triggeredDone, reloadOverview]);
 
   const rootDomain = overview.data?.rootDomain ?? "";
   const fallbackPanel = rootDomain ? `console.${rootDomain}` : "";
@@ -241,11 +243,12 @@ export function SetupAccessForm({ overview }: { overview: OverviewQuery }) {
       </section>
 
       {host.error && <MessageLine kind="error" message={host.error} />}
-      {triggeredId && host.task?.id === triggeredId && isJobSucceeded(host.task.state) && (
+      {triggered && triggeredCheck && <HostTaskStatus task={triggered} />}
+      {triggered && !triggeredCheck && isJobSucceeded(triggered.state) && (
         <MessageLine kind="success" message={t("admin:node_control_stage_complete")} />
       )}
-      {triggeredId && host.task?.id === triggeredId && isJobFailed(host.task.state) && (
-        <MessageLine kind="error" message={host.task.error || t("admin:node_control_state_failed")} />
+      {triggered && !triggeredCheck && isJobFailed(triggered.state) && (
+        <MessageLine kind="error" message={triggered.error || t("admin:node_control_state_failed")} />
       )}
 
       <ConfirmDialog

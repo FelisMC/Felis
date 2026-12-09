@@ -13,6 +13,9 @@ export function LoginMainPanel({
   isOpHost,
   teamMode,
   passwordEnabled,
+  emailEnabled,
+  passkeyEnabled,
+  totpEnabled,
   email,
   onEmailChange,
   otpCode,
@@ -29,6 +32,9 @@ export function LoginMainPanel({
   isOpHost: boolean;
   teamMode: boolean;
   passwordEnabled: boolean;
+  emailEnabled: boolean;
+  passkeyEnabled: boolean;
+  totpEnabled: boolean;
   email: string;
   onEmailChange: (value: string) => void;
   otpCode: string;
@@ -59,7 +65,7 @@ export function LoginMainPanel({
 
   return (
     <div className="space-y-4">
-      {isOpHost && (
+      {isOpHost && passkeyEnabled && (
         <div className="space-y-3">
           <Button
             type="button"
@@ -84,93 +90,99 @@ export function LoginMainPanel({
         </div>
       )}
 
-      <form onSubmit={onEmailSubmit} className="space-y-4">
-        <div className="space-y-2">
-          <Label htmlFor="email">{t("email_address")}</Label>
-          <div className="flex gap-2">
-            <Input
-              id="email"
-              type="email"
-              placeholder={t("email_placeholder")}
-              value={email}
-              onChange={(e) => onEmailChange(e.target.value)}
-              autoComplete="email webauthn"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-              autoFocus
-              disabled={submitting || otpSent}
-              aria-invalid={error ? true : undefined}
-              className="flex-1"
-            />
-            <Button
-              type="button"
-              variant="outline"
-              onClick={onSendOtp}
-              disabled={submitting || !email.trim() || countdown > 0}
-              className="shrink-0 font-normal"
-            >
-              {otpButtonContent()}
-            </Button>
-          </div>
-          {otpSent && (
-            <p className="text-[11px] text-emerald-600 dark:text-emerald-400 mt-1 leading-normal">
-              {t("otp_sent")}
-            </p>
-          )}
-        </div>
-
-        {otpSent && (
+      {emailEnabled && (
+        <form onSubmit={onEmailSubmit} className="space-y-4">
           <div className="space-y-2">
-            <Label htmlFor="otpCode">{t("otp_code")}</Label>
-            <Input
-              id="otpCode"
-              placeholder={t("otp_placeholder")}
-              value={otpCode}
-              onChange={(e) => onOtpCodeChange(e.target.value)}
-              autoComplete="one-time-code"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-              autoFocus
-              disabled={submitting}
-              aria-invalid={error ? true : undefined}
-            />
-          </div>
-        )}
-
-        <InlineError message={error} />
-
-        {otpSent && (
-          <Button type="submit" className="w-full" disabled={submitting || !otpCode.trim()}>
-            {submitting ? (
-              <>
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                {t("signing_in")}
-              </>
-            ) : (
-              <>
-                <Mail className="mr-2 h-4 w-4" />
-                {t("otp_btn")}
-              </>
+            <Label htmlFor="email">{t("email_address")}</Label>
+            <div className="flex gap-2">
+              <Input
+                id="email"
+                type="email"
+                placeholder={t("email_placeholder")}
+                value={email}
+                onChange={(e) => onEmailChange(e.target.value)}
+                autoComplete="email webauthn"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                autoFocus
+                disabled={submitting || otpSent}
+                aria-invalid={error ? true : undefined}
+                className="flex-1"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                onClick={onSendOtp}
+                disabled={submitting || !email.trim() || countdown > 0}
+                className="shrink-0 font-normal"
+              >
+                {otpButtonContent()}
+              </Button>
+            </div>
+            {otpSent && (
+              <p className="text-[11px] text-emerald-600 dark:text-emerald-400 mt-1 leading-normal">
+                {t("otp_sent")}
+              </p>
             )}
-          </Button>
-        )}
-      </form>
+          </div>
 
-      <div className="relative my-2">
-        <div className="absolute inset-0 flex items-center">
-          <div className="w-full border-t border-muted" />
+          {otpSent && (
+            <div className="space-y-2">
+              <Label htmlFor="otpCode">{t("otp_code")}</Label>
+              <Input
+                id="otpCode"
+                placeholder={t("otp_placeholder")}
+                value={otpCode}
+                onChange={(e) => onOtpCodeChange(e.target.value)}
+                autoComplete="one-time-code"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                autoFocus
+                disabled={submitting}
+                aria-invalid={error ? true : undefined}
+              />
+            </div>
+          )}
+
+          <InlineError message={error} />
+
+          {otpSent && (
+            <Button type="submit" className="w-full" disabled={submitting || !otpCode.trim()}>
+              {submitting ? (
+                <>
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  {t("signing_in")}
+                </>
+              ) : (
+                <>
+                  <Mail className="mr-2 h-4 w-4" />
+                  {t("otp_btn")}
+                </>
+              )}
+            </Button>
+          )}
+        </form>
+      )}
+
+      {emailEnabled && (
+        <div className="relative my-2">
+          <div className="absolute inset-0 flex items-center">
+            <div className="w-full border-t border-muted" />
+          </div>
+          <div className="relative flex justify-center text-[10px] uppercase">
+            <span className="bg-card px-2 text-muted-foreground font-semibold tracking-wider">
+              {t("or_divider")}
+            </span>
+          </div>
         </div>
-        <div className="relative flex justify-center text-[10px] uppercase">
-          <span className="bg-card px-2 text-muted-foreground font-semibold tracking-wider">
-            {t("or_divider")}
-          </span>
-        </div>
-      </div>
+      )}
+
+      {!emailEnabled && <InlineError message={error} />}
 
       <div className="space-y-2">
-        {!isOpHost && (
+        {!isOpHost && passkeyEnabled && (
           <Button
             type="button"
             variant="outline"
@@ -182,16 +194,18 @@ export function LoginMainPanel({
             {t("passkey_btn")}
           </Button>
         )}
-        <Button
-          type="button"
-          variant="outline"
-          className="w-full justify-center gap-2 font-medium"
-          onClick={() => onSwitchTab("totp")}
-          disabled={submitting}
-        >
-          <Smartphone className="h-4 w-4 text-primary" />
-          {t("totp_login_toggle")}
-        </Button>
+        {totpEnabled && (
+          <Button
+            type="button"
+            variant="outline"
+            className="w-full justify-center gap-2 font-medium"
+            onClick={() => onSwitchTab("totp")}
+            disabled={submitting}
+          >
+            <Smartphone className="h-4 w-4 text-primary" />
+            {t("totp_login_toggle")}
+          </Button>
+        )}
         {passwordEnabled && (
           <Button
             type="button"
@@ -216,7 +230,7 @@ export function LoginMainPanel({
             {t("tab_bind_btn")}
           </Button>
         )}
-        {isOpHost && (
+        {isOpHost && emailEnabled && (
           <Button
             type="button"
             variant="outline"
@@ -229,7 +243,7 @@ export function LoginMainPanel({
           </Button>
         )}
       </div>
-      {!isOpHost && (
+      {!isOpHost && emailEnabled && (
         <div className="pt-1 text-center">
           <button
             type="button"

@@ -14,6 +14,7 @@ import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { api, humanizeError } from "@/lib/api";
 import { useAsync, useRefreshSignal, useUnsavedGuard } from "@/lib/hooks";
 import type { MailSettings, MailSettingsRequest } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 const MAIL_SOURCE_VARIANT: Record<string, "warning" | "default" | "muted"> = {
   none: "warning",
@@ -66,7 +67,11 @@ export function MailSettingsCard() {
   useRefreshSignal(query.reload, dirty);
 
   const cap = Number(draft?.maxPerHour);
-  const valid = !!draft && draft.host.trim() !== "" && /^[^\s@]+@[^\s@]+$/.test(draft.from.trim()) && /^\d+$/.test(draft.maxPerHour) && cap <= 100000;
+  const fromOk = /^[^\s@]+@[^\s@]+$/.test(draft?.from.trim() ?? "");
+  const capOk = /^\d+$/.test(draft?.maxPerHour ?? "") && cap <= 100000;
+  const fromBad = !!draft?.from.trim() && !fromOk;
+  const capBad = !!draft && !capOk;
+  const valid = !!draft && draft.host.trim() !== "" && fromOk && capOk;
 
   function request(): MailSettingsRequest {
     const d = draft!;
@@ -146,8 +151,12 @@ export function MailSettingsCard() {
               placeholder="noreply@example.com"
               autoComplete="off"
               spellCheck={false}
+              aria-invalid={fromBad || undefined}
+              aria-describedby="mail-from-hint"
             />
-            <p className="text-xs leading-relaxed text-muted-foreground">{t("mail_from_hint")}</p>
+            <p id="mail-from-hint" className={cn("text-xs leading-relaxed", fromBad ? "text-destructive" : "text-muted-foreground")}>
+              {t(fromBad ? "mail_from_invalid" : "mail_from_hint")}
+            </p>
           </div>
           <div className="space-y-2">
             <Label htmlFor="mail-user">{t("mail_username")}</Label>
@@ -164,16 +173,6 @@ export function MailSettingsCard() {
               placeholder={saved?.password_set ? t("mail_password_kept") : ""}
               autoComplete="new-password"
             />
-            <Input
-              id="mail-cap"
-              type="number"
-              min={0}
-              max={100000}
-              step={1}
-              value={draft?.maxPerHour ?? ""}
-              disabled={disabled}
-              onChange={(e) => set("maxPerHour", e.target.value)}
-            />
           </div>
           <div className="space-y-2">
             <Label htmlFor="mail-cap">{t("mail_cap")}</Label>
@@ -186,8 +185,10 @@ export function MailSettingsCard() {
               value={draft?.maxPerHour ?? ""}
               disabled={disabled}
               onChange={(e) => set("maxPerHour", e.target.value)}
+              aria-invalid={capBad || undefined}
+              aria-describedby="mail-cap-hint"
             />
-            <p className="text-xs leading-relaxed text-muted-foreground">{t("mail_cap_hint")}</p>
+            <p id="mail-cap-hint" className={cn("text-xs leading-relaxed", capBad ? "text-destructive" : "text-muted-foreground")}>{t("mail_cap_hint")}</p>
           </div>
         </div>
         <label htmlFor="mail-tls" className="flex min-h-12 cursor-pointer items-center justify-between gap-4 border-t border-border/60 pt-4 text-sm">

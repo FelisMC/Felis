@@ -1850,7 +1850,7 @@ describe("copy for the generic server codes", () => {
 
   it("words the re-authentication refusals", () => {
     expect(humanizeError({ status: 403, code: "reauth_required", message: "raw" })).toBe(
-      "This operation requires recent identity verification. Verify identity again using a Passkey or email code.",
+      "This operation requires recent identity verification. Verify your identity again and retry.",
     );
     expect(humanizeError({ status: 403, code: "staff_reauth", message: "raw" })).toBe(
       "Operator accounts confirm with a Passkey or by signing in again.",

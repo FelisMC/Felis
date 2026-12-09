@@ -257,9 +257,11 @@ export function SetupShell({
                 {t("setup_goto_settings")}
               </Button>
             )}
-            <Button size="sm" disabled={blocked || state.setup_required} onClick={onFinish}>
-              {t("setup_wizard_finish")}
-            </Button>
+            {!isLast && (
+              <Button size="sm" disabled={blocked || state.setup_required} onClick={onFinish}>
+                {t("setup_wizard_finish")}
+              </Button>
+            )}
           </div>
         </div>
         <div className="border-t border-border/60 bg-muted/15">
@@ -308,7 +310,11 @@ export function SetupShell({
           </div>
           <div className="flex items-center gap-3">
             <PoweredBy className="text-[11px]" />
-            {!isLast && (
+            {isLast ? (
+              <Button size="sm" disabled={blocked || state.setup_required} onClick={onFinish}>
+                {t("setup_wizard_finish")}
+              </Button>
+            ) : (
               <Button size="sm" disabled={blocked} onClick={onNext}>
                 {t("setup_wizard_next")}
                 <ArrowRight className="ml-1.5 h-3.5 w-3.5" />

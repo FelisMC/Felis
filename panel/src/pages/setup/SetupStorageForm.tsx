@@ -44,11 +44,12 @@ export function SetupStorageForm({ overview }: { overview: OverviewQuery }) {
     setHydratedStorage(true);
   }, [current, hydratedStorage, changed]);
 
+  const reloadOverview = overview.reload;
   useEffect(() => {
     if (triggeredId && host.task?.id === triggeredId && isJobSucceeded(host.task.state)) {
-      overview.reload();
+      reloadOverview();
     }
-  }, [triggeredId, host.task?.id, host.task?.state, overview]);
+  }, [triggeredId, host.task?.id, host.task?.state, reloadOverview]);
 
   const endpointInvalid = mode === "s3" && endpoint.trim() !== "" && !S3_URL_PATTERN.test(endpoint.trim());
   const bucketInvalid = mode === "s3" && bucket.trim() !== "" && !BUCKET_PATTERN.test(bucket.trim());

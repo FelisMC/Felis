@@ -31,7 +31,7 @@ export function Login() {
   const [activeTab, setActiveTab] = useState<"main" | "bind" | "op" | "totp" | "password">("main");
   const [totpCode, setTotpCode] = useState("");
   const [ownerPassword, setOwnerPassword] = useState("");
-  const [passwordEnabled, setPasswordEnabled] = useState(false);
+  const [methods, setMethods] = useState<string[] | null>(null);
   const [email, setEmail] = useState("");
   const [otpCode, setOtpCode] = useState("");
   const [otpSent, setOtpSent] = useState(false);
@@ -69,7 +69,7 @@ export function Login() {
   useEffect(() => {
     let alive = true;
     api.authOptions("owner@check.local").then(
-      (res) => { if (alive) setPasswordEnabled(res.methods.includes("password")); },
+      (res) => { if (alive) setMethods(res.methods); },
       () => {},
     );
     api.authOwnerStatus().then(
@@ -245,6 +245,9 @@ export function Login() {
   }
 
   const teamMode = platformMode === "team";
+  // Until the server answers, every method stays on offer.
+  const offered = (method: string) => methods?.includes(method) ?? true;
+  const passwordEnabled = methods?.includes("password") === true;
   let subtitleKey = "login_subtitle";
   if (isOpHost) {
     subtitleKey = "login_subtitle_op";
@@ -277,6 +280,9 @@ export function Login() {
               isOpHost={isOpHost}
               teamMode={teamMode}
               passwordEnabled={passwordEnabled}
+              emailEnabled={offered("email_otp")}
+              passkeyEnabled={offered("passkey")}
+              totpEnabled={offered("totp")}
               email={email}
               onEmailChange={setEmail}
               otpCode={otpCode}

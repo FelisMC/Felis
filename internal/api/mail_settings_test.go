@@ -231,6 +231,7 @@ func TestRelayTestErrorCategories(t *testing.T) {
 	for msg, want := range map[string]string{
 		"smtp: dial smtp.example.com:587: connection refused":     "smtp_unreachable",
 		"refusing to dial 169.254.169.254: not a routable":        "smtp_unreachable",
+		"smtp: handshake smtp.example.com:587: EOF":               "smtp_unreachable",
 		"smtp: starttls: tls: handshake failure":                  "smtp_tls",
 		"smtp: smtp.example.com:25 does not offer STARTTLS":       "smtp_tls",
 		"smtp: auth as a@b.c: 535 5.7.8":                          "smtp_auth",

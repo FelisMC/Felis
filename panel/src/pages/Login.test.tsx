@@ -16,6 +16,7 @@ const calls = vi.hoisted(() => ({
   opLoginStart: vi.fn(),
   opLoginStatus: vi.fn(),
   authOwnerStatus: vi.fn(),
+  authOptions: vi.fn(),
   credentialsGet: vi.fn(),
   refresh: vi.fn(),
 }));
@@ -43,6 +44,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
       opLoginStart: calls.opLoginStart,
       opLoginStatus: calls.opLoginStatus,
       authOwnerStatus: calls.authOwnerStatus,
+      authOptions: calls.authOptions,
     },
   };
 });
@@ -64,6 +66,7 @@ async function renderLogin(heading = t("common:brand_name")) {
 beforeEach(() => {
   for (const fn of Object.values(calls)) fn.mockReset();
   calls.authOwnerStatus.mockResolvedValue({ owner_bound: true });
+  calls.authOptions.mockResolvedValue({ methods: ["passkey", "totp", "email_otp"] });
   config.value = { apiBase: "/api/v1", rootDomain: "localhost" };
   // jsdom has no WebAuthn; the browser handing back nothing is what a
   // dismissed or empty authenticator looks like to the page.
@@ -77,6 +80,16 @@ describe("Login", () => {
     expect(screen.getByRole("button", { name: t("auth:passkey_btn") })).toBeTruthy();
     expect(screen.getByRole("button", { name: t("auth:tab_op_btn") })).toBeTruthy();
     expect(screen.queryByRole("button", { name: t("auth:op_start_btn") })).toBeNull();
+  });
+
+  it("offers only the sign-in methods the server can complete", async () => {
+    calls.authOptions.mockResolvedValue({ methods: ["totp"] });
+    await renderLogin();
+
+    await vi.waitFor(() => expect(screen.queryByLabelText(t("auth:email_address"))).toBeNull());
+    expect(screen.queryByRole("button", { name: t("auth:passkey_btn") })).toBeNull();
+    expect(screen.queryByRole("button", { name: t("auth:tab_op_btn") })).toBeNull();
+    expect(screen.getByRole("button", { name: t("auth:totp_login_toggle") })).toBeTruthy();
   });
 
   it("reads out why the code could not be sent", async () => {
