@@ -1,7 +1,4 @@
 {{- if .Values.velocity.enabled }}
-{{- if not (regexMatch "^[^@[:space:]]+@sha256:[0-9a-f]{64}$" (.Values.velocity.image | toString)) }}
-{{- fail "velocity.image must name the Velocity image by digest, such as ghcr.io/example/felis-velocity@sha256:<64 hex>" }}
-{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -13,6 +10,9 @@ metadata:
     app.kubernetes.io/part-of: felis-control-plane
 spec:
   replicas: 1
+  # The hostPort allows one proxy per node, so the old pod goes before the new one starts.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app.kubernetes.io/name: felis
@@ -26,9 +26,15 @@ spec:
     spec:
       automountServiceAccountToken: false
       {{- with include "felis.controlPlanePlacement" . }}{{ . | nindent 6 }}{{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: velocity
-          image: {{ .Values.velocity.image }}
+          image: {{ include "felis.gameImage" (list . "velocity" .Values.velocity.image) }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           env:
             - name: FELIS_API_BASE_URL
@@ -43,12 +49,29 @@ spec:
                 secretKeyRef:
                   name: felis-forwarding-secret
                   key: secret
+            - name: FELIS_GAME_PORT
+              value: {{ .Values.velocity.gamePort | quote }}
             - name: VELOCITY_XMX
               value: {{ .Values.velocity.xmx | quote }}
+          # felis-api keeps the console names here and restarts the proxy when they change.
+          envFrom:
+            - configMapRef:
+                name: felis-velocity-link
+                optional: true
           ports:
             - name: minecraft
               containerPort: {{ .Values.velocity.gamePort }}
               hostPort: {{ .Values.velocity.gamePort }}
+          readinessProbe:
+            tcpSocket:
+              port: minecraft
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: minecraft
+            initialDelaySeconds: 60
+            periodSeconds: 15
           resources:
             requests:
               cpu: 100m
@@ -56,6 +79,24 @@ spec:
             limits:
               cpu: "2"
               memory: 1536Mi
+          securityContext:
+            privileged: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: work
+              mountPath: /velocity
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: work
+          emptyDir:
+            sizeLimit: 512Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
 ---
 apiVersion: v1
 kind: Service

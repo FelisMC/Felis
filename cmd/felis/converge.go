@@ -72,23 +72,34 @@ func cmdConverge(args []string, stdout, stderr io.Writer) int {
 	outcomes = append(outcomes, convergeUserServerRcon(ctx, cl, cfg.K8s.Namespace, *userRcon)...)
 
 	fmt.Fprintln(stdout, "felis converge: filling fields an installed server predates (operator-set values are never overwritten):")
-	exit := 0
+	if err := writeOutcomes(stdout, outcomes); err != nil {
+		return 1
+	}
+	return 0
+}
+
+// writeOutcomes prints one line per outcome and returns an error naming how many failed.
+func writeOutcomes(out io.Writer, outcomes []systemServerOutcome) error {
+	failed := 0
 	for _, o := range outcomes {
 		switch {
 		case o.err != nil:
-			fmt.Fprintf(stdout, "  - %s: ERROR %v\n", o.name, o.err)
-			exit = 1
+			fmt.Fprintf(out, "  - %s: ERROR %v\n", o.name, o.err)
+			failed++
 		case o.created:
-			fmt.Fprintf(stdout, "  - %s: created (it was missing)\n", o.name)
+			fmt.Fprintf(out, "  - %s: created (it was missing)\n", o.name)
 		case o.updated:
-			fmt.Fprintf(stdout, "  - %s: refreshed from the control namespace\n", o.name)
+			fmt.Fprintf(out, "  - %s: refreshed from the control namespace\n", o.name)
 		case len(o.changes) > 0:
-			fmt.Fprintf(stdout, "  - %s: updated (%s)\n", o.name, strings.Join(o.changes, ", "))
+			fmt.Fprintf(out, "  - %s: updated (%s)\n", o.name, strings.Join(o.changes, ", "))
 		default:
-			fmt.Fprintf(stdout, "  - %s: %s\n", o.name, o.skipped)
+			fmt.Fprintf(out, "  - %s: %s\n", o.name, o.skipped)
 		}
 	}
-	return exit
+	if failed > 0 {
+		return fmt.Errorf("%d step(s) failed", failed)
+	}
+	return nil
 }
 
 // Apply idle defaults only to entirely unset user policies; preserve explicit disablement.

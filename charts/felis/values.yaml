@@ -52,9 +52,10 @@ backups:
   # Requested separately by the database dump claim and the world archive claim.
   storageSize: 20Gi
 
+# The player entry: the proxy on gamePort, the login space and the lobby.
+# Empty images default to <image.repository>-velocity|-login|-lobby with the Felis image's tag; published charts pin them by digest.
 velocity:
-  enabled: false
-  # Required when enabled, named by digest: <repository>@sha256:<64 hex>.
+  enabled: true
   image: ""
   loginImage: ""
   lobbyImage: ""

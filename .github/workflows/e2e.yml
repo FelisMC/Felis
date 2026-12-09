@@ -6,6 +6,11 @@ on:
     paths:
       - 'charts/**'
       - 'deploy/install.sh'
+      - 'deploy/velocity/**'
+      - 'deploy/limbo/**'
+      - 'deploy/lobby/**'
+      - 'deploy/game-stack.lock'
+      - 'plugins/**'
       - 'cmd/**'
       - 'internal/**'
       - 'panel/**'
@@ -17,6 +22,11 @@ on:
     paths:
       - 'charts/**'
       - 'deploy/install.sh'
+      - 'deploy/velocity/**'
+      - 'deploy/limbo/**'
+      - 'deploy/lobby/**'
+      - 'deploy/game-stack.lock'
+      - 'plugins/**'
       - 'cmd/**'
       - 'internal/**'
       - 'panel/**'
@@ -37,7 +47,7 @@ jobs:
   helm-e2e:
     # Pin to ubuntu-24.04 until k3s ships containerd v2.3.8+ (containerd/containerd#14485 breaks postgres signals on Ubuntu 26.04).
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -79,6 +89,63 @@ jobs:
             type=gha
           cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=e2e' || '' }}
 
+      - name: Read the game stack lock
+        id: lock
+        run: grep -E '^[A-Z0-9_]+=' deploy/game-stack.lock >> "$GITHUB_OUTPUT"
+
+      - name: Build local linux/amd64 proxy image
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: .
+          file: deploy/velocity/Dockerfile
+          platforms: linux/amd64
+          provenance: false
+          sbom: false
+          tags: ghcr.io/felismc/felis-velocity:${{ steps.meta.outputs.tag }}
+          build-args: |
+            VELOCITY_JAR_URL=${{ steps.lock.outputs.VELOCITY_JAR_URL }}
+            VELOCITY_JAR_SHA256=${{ steps.lock.outputs.VELOCITY_JAR_SHA256 }}
+          outputs: type=docker,dest=/tmp/felis-velocity-e2e.tar
+          cache-from: type=gha,scope=e2e-velocity
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=e2e-velocity' || '' }}
+
+      - name: Build local linux/amd64 login space image
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: .
+          file: deploy/limbo/Dockerfile
+          platforms: linux/amd64
+          provenance: false
+          sbom: false
+          tags: ghcr.io/felismc/felis-login:${{ steps.meta.outputs.tag }}
+          build-args: |
+            LIMBO_VERSION=${{ steps.lock.outputs.LIMBO_VERSION }}
+            LIMBO_JAR_URL=${{ steps.lock.outputs.LIMBO_JAR_URL }}
+            LIMBO_JAR_SHA256=${{ steps.lock.outputs.LIMBO_JAR_SHA256 }}
+            LIMBO_SCHEM_URL=${{ steps.lock.outputs.LIMBO_SCHEM_URL }}
+            LIMBO_SCHEM_SHA256=${{ steps.lock.outputs.LIMBO_SCHEM_SHA256 }}
+          outputs: type=docker,dest=/tmp/felis-login-e2e.tar
+          cache-from: type=gha,scope=e2e-login
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=e2e-login' || '' }}
+
+      - name: Build local linux/amd64 lobby image
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: .
+          file: deploy/lobby/Dockerfile
+          platforms: linux/amd64
+          provenance: false
+          sbom: false
+          tags: ghcr.io/felismc/felis-lobby:${{ steps.meta.outputs.tag }}
+          build-args: |
+            PAPER_JAR_URL=${{ steps.lock.outputs.PAPER_JAR_URL }}
+            PAPER_JAR_SHA256=${{ steps.lock.outputs.PAPER_JAR_SHA256 }}
+            LUCKPERMS_JAR_URL=${{ steps.lock.outputs.LUCKPERMS_JAR_URL }}
+            LUCKPERMS_JAR_SHA256=${{ steps.lock.outputs.LUCKPERMS_JAR_SHA256 }}
+          outputs: type=docker,dest=/tmp/felis-lobby-e2e.tar
+          cache-from: type=gha,scope=e2e-lobby
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=e2e-lobby' || '' }}
+
       - name: Install k3s and import built image
         run: |
           # GitHub ubuntu-latest ships with Docker enabled, which sets iptables FORWARD policy to DROP and blocks k3s pod-to-Service traffic.
@@ -92,9 +159,11 @@ jobs:
           done
           k3s kubectl get nodes | grep -q " Ready "
           k3s kubectl get nodes
-          sudo k3s ctr -n k8s.io images import /tmp/felis-e2e.tar
-          rm -f /tmp/felis-e2e.tar
-          sudo k3s crictl images | grep -F "${{ steps.meta.outputs.tag }}"
+          for tar in /tmp/felis-e2e.tar /tmp/felis-velocity-e2e.tar /tmp/felis-login-e2e.tar /tmp/felis-lobby-e2e.tar; do
+            sudo k3s ctr -n k8s.io images import "$tar"
+            rm -f "$tar"
+          done
+          test "$(sudo k3s crictl images | grep -cF "${{ steps.meta.outputs.tag }}")" = 4
 
       - name: Deploy Felis Helm chart
         env:
@@ -186,6 +255,53 @@ jobs:
           st = json.load(sys.stdin)
           assert st.get("checked_at") and st.get("felis") == os.environ["APP_VERSION"], st
           '
+
+      - name: Verify the player entry
+        env:
+          KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+        run: |
+          k3s kubectl -n felis wait --for=create configmap/felis-velocity-link --timeout=2m
+          test "$(k3s kubectl -n felis get configmap felis-velocity-link -o jsonpath='{.data.FELIS_LOBBY_SERVER}')" = lobby
+          for s in login lobby; do
+            k3s kubectl -n minecraft wait --for=create "minecraftserver/$s" --timeout=2m
+            k3s kubectl -n minecraft wait --for=jsonpath='{.status.ready}'=true "minecraftserver/$s" --timeout=6m \
+              || { k3s kubectl -n minecraft describe "minecraftserver/$s"; k3s kubectl -n minecraft logs -l "felis.lolicon.best/server=$s" --all-containers --tail=80; exit 1; }
+          done
+          k3s kubectl -n felis rollout status deploy/felis-velocity --timeout=3m
+          node_ip="$(k3s kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}' | tr ' ' '\n' | grep -m1 -E '^[0-9.]+$')"
+          for i in $(seq 1 30); do
+            python3 -c '
+          import json, socket, struct, sys
+          def varint(n):
+              out = b""
+              while True:
+                  b, n = n & 0x7F, n >> 7
+                  out += bytes([b | (0x80 if n else 0)])
+                  if not n:
+                      return out
+          host = sys.argv[1]
+          hs = varint(0) + varint(767) + varint(len(host)) + host.encode() + struct.pack(">H", 25565) + varint(1)
+          s = socket.create_connection((host, 25565), timeout=10)
+          s.sendall(varint(len(hs)) + hs + b"\x01\x00")
+          f = s.makefile("rb")
+          def read_varint():
+              n = shift = 0
+              while True:
+                  b = f.read(1)[0]
+                  n |= (b & 0x7F) << shift
+                  shift += 7
+                  if not b & 0x80:
+                      return n
+          read_varint()
+          assert read_varint() == 0
+          reply = json.loads(f.read(read_varint()))
+          assert "version" in reply and "players" in reply, reply
+          print("proxy status:", reply["version"])
+          ' "$node_ip" && exit 0
+            sleep 3
+          done
+          k3s kubectl -n felis logs deploy/felis-velocity --tail=80
+          exit 1
 
       - name: Restart the controller with the installer's node settings
         env:

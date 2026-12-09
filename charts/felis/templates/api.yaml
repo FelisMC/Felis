@@ -96,6 +96,12 @@ spec:
               value: {{ include "felis.image" . | quote }}
             - name: FELIS_API_BASE_URL
               value: {{ printf "http://felis-api-internal.%s.svc.cluster.local:8081" .Release.Namespace | quote }}
+            {{- if .Values.velocity.enabled }}
+            - name: FELIS_LOGIN_IMAGE
+              value: {{ include "felis.gameImage" (list . "login" .Values.velocity.loginImage) | quote }}
+            - name: FELIS_LOBBY_IMAGE
+              value: {{ include "felis.gameImage" (list . "lobby" .Values.velocity.lobbyImage) | quote }}
+            {{- end }}
             {{- if .Values.backups.enabled }}
             - name: FELIS_BACKUP_PVC
               value: felis-backups

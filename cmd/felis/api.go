@@ -108,6 +108,7 @@ func cmdAPI(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "felis api: %v\n", err)
 		return 1
 	}
+	applyGameImageEnv(&cfg.Velocity, os.Getenv)
 
 	auditRetention := logAuditRetention(cfg, stdout)
 	ctx := ctrl.SetupSignalHandler()
@@ -216,7 +217,7 @@ func cmdAPI(args []string, stdout, stderr io.Writer) int {
 	if exporter != nil {
 		go expireExports(ctx, a, exportSweep)
 	}
-	loops := newAPILeaderLoops(a, cfg, drv.DB(), cluster, builder, submissions, archive, repo, jobStatus, rcfg, diskFiles, backuper, distribution, stderr)
+	loops := newAPILeaderLoops(a, cfg, drv.DB(), cl, cluster, builder, submissions, archive, repo, jobStatus, rcfg, diskFiles, backuper, distribution, stderr)
 	go leadLoops(ctx, clientset, podNamespace(), loops, stderr)
 
 	select {
@@ -578,9 +579,12 @@ func startAPIListeners(internalAddr, externalAddr, httpsAddr, tlsCert, tlsKey st
 	return servers, errc
 }
 
-func newAPILeaderLoops(a *api.API, cfg *config.Config, db *sql.DB, cluster *api.K8sCluster, builder *build.Builder, submissions *submit.Manager, archive *api.ArchivePolicy, repo *api.PGRepo, jobStatus *api.K8sJobStatus, rcfg reaper.Config, diskFiles *fileedit.Editor, backuper api.Backuper, distribution *distributed.Manager, stderr io.Writer) func(context.Context) {
+func newAPILeaderLoops(a *api.API, cfg *config.Config, db *sql.DB, cl client.Client, cluster *api.K8sCluster, builder *build.Builder, submissions *submit.Manager, archive *api.ArchivePolicy, repo *api.PGRepo, jobStatus *api.K8sJobStatus, rcfg reaper.Config, diskFiles *fileedit.Editor, backuper api.Backuper, distribution *distributed.Manager, stderr io.Writer) func(context.Context) {
 	// These loops run only in the felis-api instance holding the lease (leadLoops).
 	return func(ctx context.Context) {
+		if os.Getenv("FELIS_NODE_CONTROL_SOCKET") == "" {
+			go keepPlayerEntry(ctx, cl, cfg, stderr)
+		}
 		go sampleUsage(ctx, a, stderr)
 		if diskFiles != nil {
 			go sampleDiskUsage(ctx, cluster, diskFiles, stderr)

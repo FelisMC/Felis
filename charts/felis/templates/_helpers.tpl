@@ -8,6 +8,18 @@
 {{- end -}}
 {{- end -}}
 
+{{/* felis.gameImage names a player-entry image: the value when set, else <image.repository>-<role> on the Felis image's tag. */}}
+{{- define "felis.gameImage" -}}
+{{- $root := index . 0 -}}
+{{- $role := index . 1 -}}
+{{- $set := index . 2 -}}
+{{- if $set -}}
+{{- $set -}}
+{{- else -}}
+{{- printf "%s-%s:%s" $root.Values.image.repository $role ($root.Values.image.tag | default $root.Chart.AppVersion) -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "felis.labels" -}}
 app.kubernetes.io/name: felis
 app.kubernetes.io/managed-by: {{ .Release.Service }}
@@ -198,12 +210,6 @@ user_uploads_context = "/var/lib/felis/uploads"
 
 [velocity]
 game_port = {{ $root.Values.velocity.gamePort }}
-{{- if $root.Values.velocity.loginImage }}
-login_image = {{ $root.Values.velocity.loginImage | quote }}
-{{- end }}
-{{- if $root.Values.velocity.lobbyImage }}
-lobby_image = {{ $root.Values.velocity.lobbyImage | quote }}
-{{- end }}
 
 [auth]
 panel_hostname = {{ $panelHost | quote }}

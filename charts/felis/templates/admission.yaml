@@ -89,14 +89,14 @@ spec:
     - name: pod
       expression: "object.spec.template.spec"
   validations:
-    - expression: "object.metadata.name in ['felis-api', 'felis-cloudflared']"
-      message: "felis-api writes only the felis-api and felis-cloudflared Deployments."
+    - expression: "object.metadata.name in ['felis-api', 'felis-cloudflared', 'felis-velocity']"
+      message: "felis-api writes only the felis-api, felis-cloudflared and felis-velocity Deployments."
     - expression: >-
-        object.metadata.name != 'felis-api' ||
+        !(object.metadata.name in ['felis-api', 'felis-velocity']) ||
         (request.operation == 'UPDATE' &&
          object.spec.template.spec == oldObject.spec.template.spec &&
          object.spec.template.metadata.labels == oldObject.spec.template.metadata.labels)
-      message: "felis-api may only restart its own Deployment."
+      message: "felis-api may only restart its own Deployment and the proxy."
     - expression: >-
         object.metadata.name != 'felis-cloudflared' || (
           object.spec.template.metadata.labels == {'app.kubernetes.io/name': 'felis', 'app.kubernetes.io/component': 'cloudflared'} &&

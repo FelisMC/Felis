@@ -1,0 +1,48 @@
+# The player proxy: the locked Velocity, the pinned Via plugins and felis-velocity; the entrypoint writes its config from the environment.
+
+FROM --platform=$BUILDPLATFORM gradle:9.9.3-jdk25@sha256:eac075c62b05b8129307dace8bdfd5da4e7c9c87ef0fc896324ef1608bab8742 AS plugin
+WORKDIR /src
+COPY plugins/velocity/ ./plugins/velocity/
+COPY plugins/shared/ ./plugins/shared/
+RUN cd plugins/velocity \
+    && gradle --no-daemon --console=plain --init-script ../shared/build-progress.gradle clean build \
+    && set -- build/libs/felis-velocity-*.jar \
+    && if [ "$#" -ne 1 ]; then echo "the felis-velocity build must produce exactly one plugin jar" >&2; exit 1; fi \
+    && cp "$1" /felis-velocity.jar
+
+FROM eclipse-temurin:21-jre@sha256:cff19e6215689161eb6162c11b86b0c60ddf802164f2eaf48d570f8fb79a36c5
+ARG VELOCITY_JAR_URL
+ARG VELOCITY_JAR_SHA256
+# Via versions supporting the locked game protocol; bump them together with deploy/game-stack.lock.
+ARG VIAVERSION_VERSION=5.12.0
+ARG VIAVERSION_SHA256=72c40a6a702d67f226fc9a0d8ad82aba1483fdabe2e6159bcdddb2dc070750b0
+ARG VIABACKWARDS_VERSION=5.12.0
+ARG VIABACKWARDS_SHA256=194e9250224632274d7b3c17e411e031a9223c1863c6f5138d53c721f07ab78d
+ARG VIAREWIND_VERSION=4.2.0
+ARG VIAREWIND_SHA256=d6634ba57bb82d5161c68dfb393571cdf40511a0beb1b04b8c7ed794a3532c6a
+RUN set -eu; \
+    if [ -z "${VELOCITY_JAR_URL:-}" ] || [ -z "${VELOCITY_JAR_SHA256:-}" ]; then \
+      echo "ERROR: --build-arg VELOCITY_JAR_URL and VELOCITY_JAR_SHA256 are required (deploy/game-stack.lock)" >&2; exit 1; \
+    fi; \
+    apt-get update && apt-get install -y --no-install-recommends curl ca-certificates; \
+    mkdir -p /opt/velocity/plugins; \
+    fetch() { \
+      curl -fsSL --retry 5 --retry-delay 2 "$1" -o "$2"; \
+      echo "$3  $2" | sha256sum -c; \
+    }; \
+    fetch "$VELOCITY_JAR_URL" /opt/velocity/velocity.jar "$VELOCITY_JAR_SHA256"; \
+    via="https://github.com/ViaVersion"; \
+    fetch "$via/ViaVersion/releases/download/$VIAVERSION_VERSION/ViaVersion-$VIAVERSION_VERSION.jar" /opt/velocity/plugins/ViaVersion.jar "$VIAVERSION_SHA256"; \
+    fetch "$via/ViaBackwards/releases/download/$VIABACKWARDS_VERSION/ViaBackwards-$VIABACKWARDS_VERSION.jar" /opt/velocity/plugins/ViaBackwards.jar "$VIABACKWARDS_SHA256"; \
+    fetch "$via/ViaRewind/releases/download/$VIAREWIND_VERSION/ViaRewind-$VIAREWIND_VERSION.jar" /opt/velocity/plugins/ViaRewind.jar "$VIAREWIND_SHA256"; \
+    apt-get purge -y curl && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*; \
+    mkdir -p /velocity && chown 1000:1000 /velocity
+COPY --from=plugin /felis-velocity.jar /opt/velocity/plugins/felis-velocity.jar
+COPY deploy/velocity/entrypoint.sh /usr/local/bin/felis-entrypoint.sh
+
+# /velocity is the proxy's writable working directory; the chart mounts an emptyDir there.
+WORKDIR /velocity
+USER 1000:1000
+ENV FELIS_GAME_PORT=25565
+EXPOSE 25565
+ENTRYPOINT ["/bin/sh", "/usr/local/bin/felis-entrypoint.sh"]

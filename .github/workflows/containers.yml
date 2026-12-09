@@ -76,26 +76,34 @@ jobs:
             TAG="${GITHUB_REF_NAME}"
             if [[ "${TAG}" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
               CHART_VER="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
-              TAGS="ghcr.io/${OWNER}/felis:${TAG},ghcr.io/${OWNER}/felis:latest"
+              NAMES="${TAG} latest"
             elif [[ "${TAG}" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-([0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)$ ]]; then
               CHART_VER="${TAG#v}"
-              TAGS="ghcr.io/${OWNER}/felis:${TAG}"
+              NAMES="${TAG}"
             else
               echo "error: release tag '${TAG}' must match strict semver vX.Y.Z or vX.Y.Z-prerelease" >&2
               exit 1
             fi
-            echo "version=${TAG}" >> "$GITHUB_OUTPUT"
-            echo "chart_version=${CHART_VER}" >> "$GITHUB_OUTPUT"
-            echo "tags=${TAGS}" >> "$GITHUB_OUTPUT"
+            VERSION="${TAG}"
           elif [[ "${GITHUB_REF}" == "refs/heads/main" ]]; then
-            TS="$(date -u +%Y%m%d%H%M%S)"
-            echo "version=dev-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
-            echo "chart_version=0.0.0-main.${TS}" >> "$GITHUB_OUTPUT"
-            echo "tags=ghcr.io/${OWNER}/felis:dev,ghcr.io/${OWNER}/felis:sha-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+            CHART_VER="0.0.0-main.$(date -u +%Y%m%d%H%M%S)"
+            NAMES="dev sha-${SHORT_SHA}"
+            VERSION="dev-${SHORT_SHA}"
           else
             echo "error: unsupported ref '${GITHUB_REF}'" >&2
             exit 1
           fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "chart_version=${CHART_VER}" >> "$GITHUB_OUTPUT"
+          for image in felis felis-velocity felis-login felis-lobby; do
+            refs=""
+            for name in ${NAMES}; do refs="${refs:+${refs},}ghcr.io/${OWNER}/${image}:${name}"; done
+            echo "${image//-/_}_tags=${refs}" >> "$GITHUB_OUTPUT"
+          done
+
+      - name: Read the game stack lock
+        id: lock
+        run: grep -E '^[A-Z0-9_]+=' deploy/game-stack.lock >> "$GITHUB_OUTPUT"
 
       - name: Build and push multi-arch felis image
         id: build
@@ -104,11 +112,61 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          tags: ${{ steps.meta.outputs.felis_tags }}
           build-args: |
             FELIS_VERSION=${{ steps.meta.outputs.version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Build and push multi-arch proxy image
+        id: velocity
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: .
+          file: deploy/velocity/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.felis_velocity_tags }}
+          build-args: |
+            VELOCITY_JAR_URL=${{ steps.lock.outputs.VELOCITY_JAR_URL }}
+            VELOCITY_JAR_SHA256=${{ steps.lock.outputs.VELOCITY_JAR_SHA256 }}
+          cache-from: type=gha,scope=velocity
+          cache-to: type=gha,mode=max,scope=velocity
+
+      - name: Build and push multi-arch login space image
+        id: login
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: .
+          file: deploy/limbo/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.felis_login_tags }}
+          build-args: |
+            LIMBO_VERSION=${{ steps.lock.outputs.LIMBO_VERSION }}
+            LIMBO_JAR_URL=${{ steps.lock.outputs.LIMBO_JAR_URL }}
+            LIMBO_JAR_SHA256=${{ steps.lock.outputs.LIMBO_JAR_SHA256 }}
+            LIMBO_SCHEM_URL=${{ steps.lock.outputs.LIMBO_SCHEM_URL }}
+            LIMBO_SCHEM_SHA256=${{ steps.lock.outputs.LIMBO_SCHEM_SHA256 }}
+          cache-from: type=gha,scope=login
+          cache-to: type=gha,mode=max,scope=login
+
+      - name: Build and push multi-arch lobby image
+        id: lobby
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: .
+          file: deploy/lobby/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.felis_lobby_tags }}
+          build-args: |
+            PAPER_JAR_URL=${{ steps.lock.outputs.PAPER_JAR_URL }}
+            PAPER_JAR_SHA256=${{ steps.lock.outputs.PAPER_JAR_SHA256 }}
+            LUCKPERMS_JAR_URL=${{ steps.lock.outputs.LUCKPERMS_JAR_URL }}
+            LUCKPERMS_JAR_SHA256=${{ steps.lock.outputs.LUCKPERMS_JAR_SHA256 }}
+          cache-from: type=gha,scope=lobby
+          cache-to: type=gha,mode=max,scope=lobby
 
       - uses: azure/setup-helm@b9e51907a09c216f16ebe8536097933489208112 # v4.3.0
         with:
@@ -123,11 +181,16 @@ jobs:
           APP_VERSION: ${{ steps.meta.outputs.version }}
           OWNER: ${{ steps.meta.outputs.owner }}
           IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          VELOCITY_DIGEST: ${{ steps.velocity.outputs.digest }}
+          LOGIN_DIGEST: ${{ steps.login.outputs.digest }}
+          LOBBY_DIGEST: ${{ steps.lobby.outputs.digest }}
         run: |
-          if [[ ! "${IMAGE_DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-            echo "error: invalid build digest '${IMAGE_DIGEST}'" >&2
-            exit 1
-          fi
+          for d in "${IMAGE_DIGEST}" "${VELOCITY_DIGEST}" "${LOGIN_DIGEST}" "${LOBBY_DIGEST}"; do
+            if [[ ! "${d}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "error: invalid build digest '${d}'" >&2
+              exit 1
+            fi
+          done
           rm -rf /tmp/chart-stage
           mkdir -p /tmp/chart-stage
           cp -R charts/felis /tmp/chart-stage/felis
@@ -144,8 +207,22 @@ jobs:
             END { if (replaced != 1) exit 2 }
           ' /tmp/chart-stage/felis/values.yaml > /tmp/chart-stage/felis/values.yaml.tmp
           mv /tmp/chart-stage/felis/values.yaml.tmp /tmp/chart-stage/felis/values.yaml
+          awk -v base="ghcr.io/${OWNER}" -v v="${VELOCITY_DIGEST}" -v l="${LOGIN_DIGEST}" -v b="${LOBBY_DIGEST}" '
+            BEGIN { in_velocity = 0; replaced = 0 }
+            /^velocity:/ { in_velocity = 1; print; next }
+            /^[a-zA-Z_]/ { in_velocity = 0 }
+            in_velocity && /^  image:[[:space:]]*""$/ { print "  image: \"" base "/felis-velocity@" v "\""; replaced++; next }
+            in_velocity && /^  loginImage:[[:space:]]*""$/ { print "  loginImage: \"" base "/felis-login@" l "\""; replaced++; next }
+            in_velocity && /^  lobbyImage:[[:space:]]*""$/ { print "  lobbyImage: \"" base "/felis-lobby@" b "\""; replaced++; next }
+            { print }
+            END { if (replaced != 3) exit 2 }
+          ' /tmp/chart-stage/felis/values.yaml > /tmp/chart-stage/felis/values.yaml.tmp
+          mv /tmp/chart-stage/felis/values.yaml.tmp /tmp/chart-stage/felis/values.yaml
           helm lint /tmp/chart-stage/felis
-          helm template felis /tmp/chart-stage/felis --namespace felis --set domain=example.com | grep -Fq "@${IMAGE_DIGEST}"
+          rendered="$(helm template felis /tmp/chart-stage/felis --namespace felis --set domain=example.com)"
+          for d in "${IMAGE_DIGEST}" "${VELOCITY_DIGEST}" "${LOGIN_DIGEST}" "${LOBBY_DIGEST}"; do
+            grep -Fq "@${d}" <<<"${rendered}"
+          done
           printf '%s\n' "${GITHUB_TOKEN}" | helm registry login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
           helm package /tmp/chart-stage/felis --version "${CHART_VERSION}" --app-version "${APP_VERSION}" -d /tmp
           helm push "/tmp/felis-${CHART_VERSION}.tgz" "oci://ghcr.io/${OWNER}/charts"

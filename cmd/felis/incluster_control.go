@@ -306,7 +306,11 @@ func (c *inClusterNodeControl) loadKeptTasksLocked(ctx context.Context) {
 
 // Actions lists every action execute runs; the API refuses the rest before a task starts.
 func (c *inClusterNodeControl) Actions() []string {
-	return []string{"connection-configure", "storage-configure", "domain-set", "domain-check", "approve", "fence"}
+	actions := []string{"connection-configure", "storage-configure", "domain-set", "domain-check", "approve", "fence"}
+	if c.cfg != nil && c.cfg.Velocity.LoginImage != "" {
+		actions = append(actions, "converge")
+	}
+	return actions
 }
 
 func (c *inClusterNodeControl) execute(ctx context.Context, req nodecontrol.Request, stage func(string), out io.Writer) error {
@@ -323,8 +327,8 @@ func (c *inClusterNodeControl) execute(ctx context.Context, req nodecontrol.Requ
 		return c.approveWorkerNode(ctx, req.Name, stage, out)
 	case "fence":
 		return c.fenceWorkerNode(ctx, req.Name, stage, out)
-	case "unfence":
-		return errors.New("a fenced worker returns through approval, which checks it again")
+	case "converge":
+		return c.convergePlayerEntry(ctx, req, stage, out)
 	default:
 		return fmt.Errorf("action %q is managed via Helm/Kubernetes in containerized mode", req.Action)
 	}
@@ -385,15 +389,20 @@ func (c *inClusterNodeControl) syncConfigSecretToNamespace(ctx context.Context, 
 }
 
 func (c *inClusterNodeControl) restartDeployment(ctx context.Context, name string) error {
-	var dep appsv1.Deployment
-	if err := c.cl.Get(ctx, client.ObjectKey{Namespace: c.controlNS, Name: name}, &dep); err != nil {
-		return err
+	return restartDeployment(ctx, c.cl, c.controlNS, name)
+}
+
+// convergePlayerEntry is the cluster form of felis converge: it repairs the player entry and fills defaults older servers lack.
+func (c *inClusterNodeControl) convergePlayerEntry(ctx context.Context, req nodecontrol.Request, stage func(string), out io.Writer) error {
+	if c.cfg == nil {
+		return errors.New("felis-api runs without a configuration")
 	}
-	if dep.Spec.Template.Annotations == nil {
-		dep.Spec.Template.Annotations = map[string]string{}
-	}
-	dep.Spec.Template.Annotations["felis.lolicon.best/restartedAt"] = time.Now().UTC().Format(time.RFC3339Nano)
-	return c.cl.Update(ctx, &dep)
+	stage("converge")
+	ns := c.worldNamespace()
+	return errors.Join(
+		syncPlayerEntry(ctx, c.cl, c.cfg, c.controlNS, livePanelPort(ctx, c.cl, c.controlNS, c.cfg.Auth), out),
+		writeOutcomes(out, append(convergeUserServerIdle(ctx, c.cl, ns), convergeUserServerRcon(ctx, c.cl, ns, req.Params["userRcon"] == "true")...)),
+	)
 }
 
 func (c *inClusterNodeControl) upsertObject(ctx context.Context, obj client.Object) error {
@@ -810,6 +819,7 @@ func (c *inClusterNodeControl) checkDomain(ctx context.Context, out io.Writer) e
 		}
 	}
 	h.checkLoginGate(ctx, cfg.K8s.Namespace, want, add)
+	checkVelocityLink(ctx, c.cl, c.controlNS, want, add)
 	h.checkDNS(ctx, want, add)
 	if failed := writeDomainChecks(out, checks); failed > 0 {
 		return fmt.Errorf("%d check(s) failed; each FAIL line in the log says what is behind", failed)

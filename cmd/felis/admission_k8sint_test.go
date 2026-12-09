@@ -39,6 +39,13 @@ func TestAdmissionPassesTheInClusterExecutorWrites(t *testing.T) {
 	if err := c.restartDeployment(ctx, platform.SAAPI); err != nil {
 		t.Errorf("restart felis-api: %v", err)
 	}
+	var link corev1.ConfigMap
+	_ = c.cl.Get(ctx, client.ObjectKey{Namespace: ns, Name: velocityLinkConfigMap}, &link)
+	for _, data := range []map[string]string{{envRootDomain: "admission.example"}, link.Data} {
+		if o := syncVelocityLink(ctx, c.cl, ns, data); o.err != nil {
+			t.Errorf("hand the proxy its console names: %v", o.err)
+		}
+	}
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: platform.CloudflaredSecretName, Namespace: ns},
 		Type:       corev1.SecretTypeOpaque,
@@ -92,5 +99,14 @@ func TestAdmissionKeepsTheAPIServiceAccountFromEscalating(t *testing.T) {
 	self.Spec.Template.Spec.Containers[0].Image = "docker.io/library/busybox:1.37"
 	if err := api.Update(ctx, &self); !k8sint.DeniedBy(err, "felis-api-deployments") {
 		t.Errorf("felis-api swapping its own image: %v, want the deployments policy to refuse it", err)
+	}
+
+	var proxy appsv1.Deployment
+	if err := api.Get(ctx, client.ObjectKey{Namespace: ns, Name: platform.VelocityName}, &proxy); err != nil {
+		t.Fatal(err)
+	}
+	proxy.Spec.Template.Spec.Containers[0].Image = "docker.io/library/busybox:1.37"
+	if err := api.Update(ctx, &proxy); !k8sint.DeniedBy(err, "felis-api-deployments") {
+		t.Errorf("felis-api swapping the proxy image: %v, want the deployments policy to refuse it", err)
 	}
 }
