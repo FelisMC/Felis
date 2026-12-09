@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Loading, ErrorState } from "@/components/States";
 import { api, humanizeError } from "@/lib/api";
+import { auditActionLabel } from "@/lib/auditLabels";
 import { formatAbsolute } from "@/lib/format";
 import { useAsync, type AsyncState } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
@@ -47,8 +48,8 @@ export function RecentAudit({ className }: { className?: string }) {
           >
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 items-center gap-1.5">
-                <span className="truncate font-mono font-medium leading-4 text-foreground" title={entry.action}>
-                  {entry.action}
+                <span className="truncate font-medium leading-4 text-foreground" title={entry.action}>
+                  {auditActionLabel(t, entry.action)}
                 </span>
                 {entry.server_name && (
                   <span className="shrink-0 rounded border border-border bg-muted px-1.5 font-mono text-[10.5px] leading-4 text-muted-foreground">

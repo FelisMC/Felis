@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next";
+import { auditActionLabel } from "@/lib/auditLabels";
 import { formatAbsolute } from "@/lib/format";
 import type { AuditEntry } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -26,6 +27,7 @@ export function AuditTable({ entries, onOpen }: Props) {
       <tbody className="block md:table-row-group">
         {entries.map((entry) => {
           const time = formatAbsolute(entry.created_at, i18n.language);
+          const label = auditActionLabel(t, entry.action);
           return (
             <tr
               key={entry.id}
@@ -39,7 +41,7 @@ export function AuditTable({ entries, onOpen }: Props) {
                 {onOpen ? (
                   <button
                     type="button"
-                    aria-label={t("audit_open_detail", { action: entry.action, time })}
+                    aria-label={t("audit_open_detail", { action: label, time })}
                     className="rounded-sm text-left hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                   >
                     {time}
@@ -52,7 +54,10 @@ export function AuditTable({ entries, onOpen }: Props) {
                 <span className="text-[11px] text-muted-foreground md:hidden">{t("common:label_prefix", { label: t("audit_col_actor") })}</span>
                 {entry.actor}
               </td>
-              <td className={cn(cell, "break-all font-mono text-xs font-medium text-foreground")}>{entry.action}</td>
+              <td className={cn(cell, "break-all text-xs")}>
+                <span className="font-medium text-foreground">{label}</span>
+                {label !== entry.action && <span className="block font-mono text-[10.5px] text-muted-foreground">{entry.action}</span>}
+              </td>
               <td className={cn(cell, "break-all text-xs text-muted-foreground")}>
                 <span className="text-[11px] md:hidden">{t("common:label_prefix", { label: t("audit_col_server") })}</span>
                 {entry.server_name ?? "—"}

@@ -106,7 +106,7 @@ describe("AuditPage", () => {
     });
     render(<AuditPage />);
 
-    fireEvent.click(await screen.findByRole("button", { name: /server\.patch/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Change server settings/ }));
 
     const dialog = within(screen.getByRole("dialog"));
     expect(dialog.getByText(t("audit_detail_change", { name: "image", from: "registry/paper:1.21.1", to: "registry/paper:1.21.4" }))).toBeTruthy();

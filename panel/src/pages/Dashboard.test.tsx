@@ -194,7 +194,7 @@ describe("Dashboard recent actions", () => {
     calls.listAudit.mockResolvedValue({ entries: [recent], next_cursor: "" });
     renderDashboard();
 
-    expect(await screen.findByText(recent.action)).toBeTruthy();
+    expect(await screen.findByText("Change server settings")).toBeTruthy();
     expect(screen.getByText(t("audit_title"))).toBeTruthy();
     expect(screen.getByText(recent.actor)).toBeTruthy();
     expect(calls.listAudit).toHaveBeenCalledWith({ limit: 10 });

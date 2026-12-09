@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api, humanizeError } from "@/lib/api";
+import { auditActionLabel } from "@/lib/auditLabels";
 import { formatAbsolute } from "@/lib/format";
 import { useAsync } from "@/lib/hooks";
 import type { AuditEntry, AuditListParams, AuditPage as AuditPageData } from "@/lib/types";
@@ -225,7 +226,7 @@ function AuditDetail({ entry }: { entry: AuditEntry }) {
     <>
       <DialogHeader>
         <DialogTitle>{t("audit_detail_title")}</DialogTitle>
-        <DialogDescription>{entry.action}</DialogDescription>
+        <DialogDescription>{auditActionLabel(t, entry.action)}</DialogDescription>
       </DialogHeader>
 
       {(changes.length > 0 || fields.length > 0) && (
