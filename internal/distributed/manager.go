@@ -331,6 +331,8 @@ func (a *RemoteArchiver) Archive(ctx context.Context, server, pvc string) (backu
 			if err != nil {
 				return backup.Archived{}, err
 			}
+			// Its finished pod keeps the world volume from being deleted; the Job's TTL removes it if this fails.
+			_ = m.Client.Delete(ctx, &job, client.PropagationPolicy(metav1.DeletePropagationBackground))
 			return backup.Archived{Ref: backup.ArchiveRef(rec.Ref), Size: rec.Size, SHA256: rec.SHA256}, nil
 		}
 		select {

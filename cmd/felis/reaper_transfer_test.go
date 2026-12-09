@@ -2,12 +2,16 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
+	"felis.lolicon.best/internal/archivetransfer"
 	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/naming"
 	batchv1 "k8s.io/api/batch/v1"
@@ -16,10 +20,11 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 // workerWorld is a stopped server whose local volume lives on worker-1.
-func workerWorld(t *testing.T, ready corev1.ConditionStatus) client.Client {
+func workerWorld(t *testing.T, ready corev1.ConditionStatus) client.WithWatch {
 	t.Helper()
 	scheme := runtime.NewScheme()
 	for _, add := range []func(*runtime.Scheme) error{corev1.AddToScheme, batchv1.AddToScheme, v1alpha1.AddToScheme} {
@@ -47,10 +52,10 @@ func workerWorld(t *testing.T, ready corev1.ConditionStatus) client.Client {
 	return fake.NewClientBuilder().WithScheme(scheme).WithObjects(s, pvc, pv, node).Build()
 }
 
-func reapAlice(t *testing.T, cl client.Client) error {
+func reapAlice(t *testing.T, cl client.Client, archiveURL string) error {
 	t.Helper()
 	t.Setenv("FELIS_DISTRIBUTED", "")
-	t.Setenv("FELIS_ARCHIVE_URL", "http://felis-archive.minecraft.svc:8090")
+	t.Setenv("FELIS_ARCHIVE_URL", archiveURL)
 	t.Setenv("FELIS_ARCHIVE_KEY", strings.Repeat("k", 64))
 	t.Setenv("FELIS_IMAGE", "ghcr.io/felismc/felis:test")
 	cfg := &config.Config{K8s: config.K8sConfig{Namespace: "minecraft"}, Archive: config.ArchiveConfig{Store: "tarLocal", LocalPath: "/backups"}}
@@ -66,7 +71,7 @@ func reapAlice(t *testing.T, cl client.Client) error {
 
 func TestReaperUploadsAWorkerWorldFromItsOwnNode(t *testing.T) {
 	cl := workerWorld(t, corev1.ConditionTrue)
-	if err := reapAlice(t, cl); !errors.Is(err, context.DeadlineExceeded) {
+	if err := reapAlice(t, cl, "http://felis-archive.minecraft.svc:8090"); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("archive = %v, want it waiting on the upload Job", err)
 	}
 	var jobs batchv1.JobList
@@ -88,11 +93,37 @@ func TestReaperUploadsAWorkerWorldFromItsOwnNode(t *testing.T) {
 
 func TestReaperSkipsAWorldWhoseNodeIsOffline(t *testing.T) {
 	cl := workerWorld(t, corev1.ConditionUnknown)
-	if err := reapAlice(t, cl); err == nil || !strings.Contains(err.Error(), "offline") {
+	if err := reapAlice(t, cl, "http://felis-archive.minecraft.svc:8090"); err == nil || !strings.Contains(err.Error(), "offline") {
 		t.Fatalf("archive = %v, want an offline-node error", err)
 	}
 	var jobs batchv1.JobList
 	if err := cl.List(context.Background(), &jobs, client.InNamespace("minecraft")); err != nil || len(jobs.Items) != 0 {
 		t.Fatalf("upload Jobs = %d (%v), want none for an offline node", len(jobs.Items), err)
+	}
+}
+
+func TestReaperReleasesTheWorldVolumeOnceArchived(t *testing.T) {
+	archive := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/receipts/") {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(archivetransfer.Receipt{Ref: "/backups/alice.tar.gz", Size: 50, SHA256: strings.Repeat("a", 64)})
+	}))
+	defer archive.Close()
+	cl := interceptor.NewClient(workerWorld(t, corev1.ConditionTrue), interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			if j, ok := obj.(*batchv1.Job); ok {
+				j.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}
+			}
+			return c.Create(ctx, obj, opts...)
+		},
+	})
+	if err := reapAlice(t, cl, archive.URL); err != nil {
+		t.Fatal(err)
+	}
+	var jobs batchv1.JobList
+	if err := cl.List(context.Background(), &jobs, client.InNamespace("minecraft")); err != nil || len(jobs.Items) != 0 {
+		t.Fatalf("upload Jobs left = %d (%v), want none: a finished pod keeps the world volume from being deleted", len(jobs.Items), err)
 	}
 }

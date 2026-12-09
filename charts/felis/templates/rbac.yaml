@@ -70,7 +70,7 @@ rules:
     verbs: ["list"]
   - apiGroups: ["batch"]
     resources: ["jobs"]
-    verbs: ["create", "get"]
+    verbs: ["create", "get", "delete"]
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["create", "patch", "delete"]
