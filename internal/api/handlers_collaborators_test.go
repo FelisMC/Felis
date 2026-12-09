@@ -402,6 +402,8 @@ func TestOperatorConsoleCannotGrantPermissions(t *testing.T) {
 		"/minecraft:deop srvowner",
 		"LP user opuser permission set *",
 		"execute as @a run luckperms:luckperms user opuser parent set admin",
+		"return run op opuser",
+		"minecraft:return run lp user opuser permission set *",
 	} {
 		before := console.calls
 		if w := send("u-op", command); w.Code != http.StatusForbidden || decodeErr(t, w) != "permission_command_needs_manager" {

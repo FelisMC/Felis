@@ -22,14 +22,14 @@ var permissionCommands = map[string]bool{
 	"perm": true, "perms": true, "permission": true, "permissions": true,
 }
 
-// grantsPermissions matches a permission command typed directly, namespaced, or anywhere inside execute.
+// grantsPermissions matches a permission command typed directly, namespaced, or anywhere inside execute or return run.
 func grantsPermissions(command string) bool {
 	fields := strings.Fields(strings.ToLower(command))
 	if len(fields) == 0 {
 		return false
 	}
 	scan := fields[:1]
-	if bareCommand(fields[0]) == "execute" {
+	if first := bareCommand(fields[0]); first == "execute" || first == "return" {
 		scan = fields
 	}
 	return slices.ContainsFunc(scan, func(f string) bool { return permissionCommands[bareCommand(f)] })
