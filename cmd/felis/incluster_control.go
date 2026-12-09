@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/netip"
 	"os"
 	"slices"
@@ -24,6 +25,7 @@ import (
 	"felis.lolicon.best/internal/nodecontrol"
 	"felis.lolicon.best/internal/placement"
 	"felis.lolicon.best/internal/platform"
+	"felis.lolicon.best/internal/submit"
 
 	"github.com/BurntSushi/toml"
 	appsv1 "k8s.io/api/apps/v1"
@@ -39,6 +41,9 @@ import (
 const (
 	unapprovedNodeTaintKey    = "felis.lolicon.best/unapproved"
 	maxRetainedInClusterTasks = 100
+	maxKeptInClusterTasks     = 20
+	keptTasksConfigMap        = "felis-node-tasks"
+	keptTasksKey              = "tasks.json"
 
 	helmManagedByLabel             = "app.kubernetes.io/managed-by"
 	helmReleaseNameAnnotation      = "meta.helm.sh/release-name"
@@ -52,10 +57,15 @@ type inClusterNodeControl struct {
 	controlNS  string
 	cfg        *config.Config
 	randReader io.Reader
+	lookupHost func(ctx context.Context, host string) ([]string, error)
+	checkS3    func(ctx context.Context, cfg submit.S3StoreConfig) error
 
-	mu      sync.Mutex
-	running bool
-	tasks   map[string]nodecontrol.Task
+	mu         sync.Mutex
+	running    bool
+	keptLoaded bool
+	tasks      map[string]nodecontrol.Task
+	// keepMu orders writes of the kept-task ConfigMap.
+	keepMu sync.Mutex
 }
 
 func newInClusterNodeControl(cl client.Client, controlNS string, cfg *config.Config) *inClusterNodeControl {
@@ -63,16 +73,19 @@ func newInClusterNodeControl(cl client.Client, controlNS string, cfg *config.Con
 		controlNS = platform.DefaultControlNamespace
 	}
 	return &inClusterNodeControl{
-		cl:        cl,
-		controlNS: controlNS,
-		cfg:       cfg,
-		tasks:     make(map[string]nodecontrol.Task),
+		cl:         cl,
+		controlNS:  controlNS,
+		cfg:        cfg,
+		lookupHost: net.DefaultResolver.LookupHost,
+		checkS3:    submit.CheckS3Access,
+		tasks:      make(map[string]nodecontrol.Task),
 	}
 }
 
-func (c *inClusterNodeControl) List(_ context.Context) ([]nodecontrol.Task, error) {
+func (c *inClusterNodeControl) List(ctx context.Context) ([]nodecontrol.Task, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.loadKeptTasksLocked(ctx)
 	out := make([]nodecontrol.Task, 0, len(c.tasks))
 	for _, t := range c.tasks {
 		out = append(out, t)
@@ -81,9 +94,10 @@ func (c *inClusterNodeControl) List(_ context.Context) ([]nodecontrol.Task, erro
 	return out, nil
 }
 
-func (c *inClusterNodeControl) Get(_ context.Context, id string) (nodecontrol.Task, error) {
+func (c *inClusterNodeControl) Get(ctx context.Context, id string) (nodecontrol.Task, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.loadKeptTasksLocked(ctx)
 	t, ok := c.tasks[id]
 	if !ok {
 		return nodecontrol.Task{}, nodecontrol.ErrNotFound
@@ -179,23 +193,120 @@ func (c *inClusterNodeControl) runTask(id string, req nodecontrol.Request) {
 	}
 
 	err := c.execute(ctx, req, stage, &logBuf)
+	if err != nil || !restartsAPI[req.Action] {
+		c.finish(ctx, id, err, logBuf.String(), true)
+		return
+	}
+	// The restart replaces this pod, so the result is kept before it and the task slot held through it.
+	c.finish(ctx, id, nil, logBuf.String(), false)
+	if err := c.restartDeployment(ctx, platform.SAAPI); err != nil {
+		c.finish(ctx, id, fmt.Errorf("restart felis-api: %w", err), logBuf.String(), true)
+		return
+	}
+	c.mu.Lock()
+	c.running = false
+	c.mu.Unlock()
+}
+
+var restartsAPI = map[string]bool{"connection-configure": true, "storage-configure": true, "domain-set": true}
+
+func (c *inClusterNodeControl) finish(ctx context.Context, id string, err error, logText string, release bool) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	c.keepMu.Lock()
+	defer c.keepMu.Unlock()
 	now := time.Now().UTC()
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.running = false
-	if t, ok := c.tasks[id]; ok {
-		t.FinishedAt = &now
-		t.Log = logBuf.String()
-		if err != nil {
-			t.State = "failed"
-			t.Error = err.Error()
-		} else {
-			t.State = "succeeded"
-			t.Stage = "complete"
-		}
-		c.tasks[id] = t
-		pruneCompletedTasks(c.tasks, maxRetainedInClusterTasks)
+	if release {
+		c.running = false
 	}
+	t, ok := c.tasks[id]
+	if !ok {
+		c.mu.Unlock()
+		return
+	}
+	t.FinishedAt = &now
+	t.Log = logText
+	if err != nil {
+		t.State = "failed"
+		t.Error = err.Error()
+	} else {
+		t.State = "succeeded"
+		t.Stage = "complete"
+	}
+	c.tasks[id] = t
+	c.loadKeptTasksLocked(ctx)
+	pruneCompletedTasks(c.tasks, maxRetainedInClusterTasks)
+	kept := c.finishedTasksLocked(maxKeptInClusterTasks)
+	c.mu.Unlock()
+	if err := c.keepTasks(ctx, kept); err != nil {
+		fmt.Fprintf(os.Stderr, "felis api: keep node task %s across restarts: %v\n", id, err)
+	}
+}
+
+func (c *inClusterNodeControl) finishedTasksLocked(limit int) []nodecontrol.Task {
+	var out []nodecontrol.Task
+	for _, t := range c.tasks {
+		if t.State != "running" {
+			out = append(out, t)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].StartedAt.After(out[j].StartedAt) })
+	return out[:min(len(out), limit)]
+}
+
+// keepTasks stores finished tasks in a ConfigMap so they outlive the API restart that some tasks end with.
+func (c *inClusterNodeControl) keepTasks(ctx context.Context, tasks []nodecontrol.Task) error {
+	raw, err := json.Marshal(tasks)
+	if err != nil {
+		return err
+	}
+	data := map[string]string{keptTasksKey: string(raw)}
+	var cm corev1.ConfigMap
+	switch err := c.cl.Get(ctx, client.ObjectKey{Namespace: c.controlNS, Name: keptTasksConfigMap}, &cm); {
+	case apierrors.IsNotFound(err):
+		return c.cl.Create(ctx, &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Namespace: c.controlNS, Name: keptTasksConfigMap},
+			Data:       data,
+		})
+	case err != nil:
+		return err
+	}
+	cm.Data = data
+	return c.cl.Update(ctx, &cm)
+}
+
+func (c *inClusterNodeControl) loadKeptTasksLocked(ctx context.Context) {
+	if c.keptLoaded {
+		return
+	}
+	c.keptLoaded = true
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	var cm corev1.ConfigMap
+	err := c.cl.Get(ctx, client.ObjectKey{Namespace: c.controlNS, Name: keptTasksConfigMap}, &cm)
+	if apierrors.IsNotFound(err) {
+		return
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "felis api: read kept node tasks: %v\n", err)
+		return
+	}
+	var kept []nodecontrol.Task
+	if err := json.Unmarshal([]byte(cm.Data[keptTasksKey]), &kept); err != nil {
+		fmt.Fprintf(os.Stderr, "felis api: read kept node tasks: %v\n", err)
+		return
+	}
+	for _, t := range kept {
+		if _, ok := c.tasks[t.ID]; !ok {
+			c.tasks[t.ID] = t
+		}
+	}
+}
+
+// Actions lists every action execute runs; the API refuses the rest before a task starts.
+func (c *inClusterNodeControl) Actions() []string {
+	return []string{"connection-configure", "storage-configure", "domain-set", "domain-check", "approve", "fence"}
 }
 
 func (c *inClusterNodeControl) execute(ctx context.Context, req nodecontrol.Request, stage func(string), out io.Writer) error {
@@ -207,8 +318,7 @@ func (c *inClusterNodeControl) execute(ctx context.Context, req nodecontrol.Requ
 	case "domain-set":
 		return c.setDomain(ctx, req, stage, out)
 	case "domain-check":
-		fmt.Fprintln(out, "in-cluster mode: configuration is stored in Secret felis-config")
-		return nil
+		return c.checkDomain(ctx, out)
 	case "approve":
 		return c.approveWorkerNode(ctx, req.Name, stage, out)
 	case "fence":
@@ -440,11 +550,7 @@ func (c *inClusterNodeControl) configureConnection(ctx context.Context, req node
 		return fmt.Errorf("unknown connection mode %q", mode)
 	}
 
-	stage("restart_api")
-	if err := c.saveClusterConfig(ctx, sec, cfg); err != nil {
-		return err
-	}
-	return c.restartDeployment(ctx, platform.SAAPI)
+	return c.saveClusterConfig(ctx, sec, cfg)
 }
 
 func (c *inClusterNodeControl) deleteIfExists(ctx context.Context, obj client.Object) error {
@@ -612,6 +718,13 @@ func (c *inClusterNodeControl) configureStorage(ctx context.Context, req nodecon
 		if bucket == "" {
 			return errors.New("S3 bucket is required")
 		}
+		endpoint := strings.TrimSpace(req.Params["endpoint"])
+		fmt.Fprintf(out, "Checking s3://%s at %s\n", bucket, endpoint)
+		if err := c.checkS3(ctx, submit.S3StoreConfig{
+			Base: "s3://" + bucket, Endpoint: endpoint, Region: strings.TrimSpace(req.Params["region"]), AccessKey: ak, SecretKey: sk,
+		}); err != nil {
+			return err
+		}
 	case "local":
 	default:
 		return fmt.Errorf("unknown storage mode %q", mode)
@@ -647,11 +760,7 @@ func (c *inClusterNodeControl) configureStorage(ctx context.Context, req nodecon
 		cfg.Registry.S3 = config.RegistryS3Config{}
 		fmt.Fprintln(out, "Uploads storage switched to local volume")
 	}
-	if err := c.saveClusterConfig(ctx, sec, cfg); err != nil {
-		return err
-	}
-	stage("restart_api")
-	return c.restartDeployment(ctx, platform.SAAPI)
+	return c.saveClusterConfig(ctx, sec, cfg)
 }
 
 func (c *inClusterNodeControl) setDomain(ctx context.Context, req nodecontrol.Request, stage func(string), out io.Writer) error {
@@ -671,8 +780,42 @@ func (c *inClusterNodeControl) setDomain(ctx context.Context, req nodecontrol.Re
 		return err
 	}
 	fmt.Fprintf(out, "Root domain updated to %s in felis-config\n", domain)
-	stage("restart_api")
-	return c.restartDeployment(ctx, platform.SAAPI)
+	return nil
+}
+
+// checkDomain verifies what a cluster install owns for its names: the config Secrets, the running API, the login gate and DNS.
+func (c *inClusterNodeControl) checkDomain(ctx context.Context, out io.Writer) error {
+	cfg, _, err := c.loadClusterConfig(ctx)
+	if err != nil {
+		return err
+	}
+	want := effectiveDomainNames(cfg.Server.RootDomain, cfg.Auth.PanelHostname, cfg.Auth.AdminHostname)
+	if want == (domainNames{}) {
+		fmt.Fprintln(out, noDomainToCheck)
+		return nil
+	}
+	fmt.Fprintf(out, "Checking against %s\n", namesDetail(want))
+	var checks []domainCheck
+	add := func(status, surface, format string, a ...any) {
+		checks = append(checks, domainCheck{status, surface, fmt.Sprintf(format, a...)})
+	}
+	h := domainHost{cl: c.cl, controlNS: c.controlNS, lookupHost: c.lookupHost}
+	h.checkConfigSecrets(ctx, cfg.K8s.Namespace, want, add)
+	if c.cfg != nil {
+		live := effectiveDomainNames(c.cfg.Server.RootDomain, c.cfg.Auth.PanelHostname, c.cfg.Auth.AdminHostname)
+		if live == want {
+			add("ok", "felis-api", "runs on the names")
+		} else {
+			add("FAIL", "felis-api", "runs on %s: it restarts after a domain change, so check again once it is back", namesDetail(live))
+		}
+	}
+	h.checkLoginGate(ctx, cfg.K8s.Namespace, want, add)
+	h.checkDNS(ctx, want, add)
+	if failed := writeDomainChecks(out, checks); failed > 0 {
+		return fmt.Errorf("%d check(s) failed; each FAIL line in the log says what is behind", failed)
+	}
+	fmt.Fprintln(out, "Every check passed.")
+	return nil
 }
 
 func findOnlineController(nodes []corev1.Node) *corev1.Node {

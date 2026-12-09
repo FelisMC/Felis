@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"time"
 
 	"felis.lolicon.best/internal/nodecontrol"
@@ -23,6 +24,11 @@ type NodeControl interface {
 	OffsiteKey(context.Context) (string, error)
 }
 
+// limitedNodeControl is a NodeControl that runs only the listed actions.
+type limitedNodeControl interface {
+	Actions() []string
+}
+
 func (a *API) handleNodeTasks(w http.ResponseWriter, r *http.Request) {
 	if a.NodeControl == nil {
 		writeJSON(w, 200, map[string]any{"available": false, "tasks": []nodecontrol.Task{}})
@@ -33,7 +39,16 @@ func (a *API) handleNodeTasks(w http.ResponseWriter, r *http.Request) {
 		writeNodeControlError(w, r, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"available": true, "tasks": tasks})
+	body := map[string]any{"available": true, "tasks": tasks}
+	if limited, ok := a.NodeControl.(limitedNodeControl); ok {
+		body["actions"] = limited.Actions()
+	}
+	writeJSON(w, 200, body)
+}
+
+func (a *API) nodeActionRuns(action string) bool {
+	limited, ok := a.NodeControl.(limitedNodeControl)
+	return !ok || slices.Contains(limited.Actions(), action)
 }
 func (a *API) handleNodeTask(w http.ResponseWriter, r *http.Request) {
 	if !a.nodeControlReady(w, r) {
@@ -88,6 +103,10 @@ func setupAllowedNodeAction(action string) bool {
 func (a *API) startNodeTask(w http.ResponseWriter, r *http.Request, req nodecontrol.Request) {
 	if err := req.Validate(); err != nil {
 		writeError(w, r, newError(400, "bad_request", "%v", err))
+		return
+	}
+	if !a.nodeActionRuns(req.Action) {
+		writeError(w, r, newError(409, "host_action_unsupported", "this installation does not run %q from the panel", req.Action))
 		return
 	}
 	p := principalFromContext(r.Context())

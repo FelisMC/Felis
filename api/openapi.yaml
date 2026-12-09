@@ -6547,6 +6547,10 @@ paths:
                 required: [available, tasks]
                 properties:
                   available: { type: boolean }
+                  actions:
+                    description: Present when the node service runs only some actions, such as an in-cluster install; starting any other action is refused with host_action_unsupported.
+                    type: array
+                    items: { type: string }
                   tasks: { type: array, items: { $ref: '#/components/schemas/NodeControlTask' } }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -6577,7 +6581,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '409': { description: 'Another node task is running, this task cannot be retried, the update commit is not the one the last update check found (update_target_unchecked), or a domain or connection change would move the admin console off the requesting address to a hostname that is unset (console_host_missing), does not resolve (console_host_unresolved), or the caller has no sign-in factor for (console_move_needs_sign_in).' }
+        '409': { description: 'Another node task is running, this task cannot be retried, the update commit is not the one the last update check found (update_target_unchecked), or a domain or connection change would move the admin console off the requesting address to a hostname that is unset (console_host_missing), does not resolve (console_host_unresolved), or the caller has no sign-in factor for (console_move_needs_sign_in), or this install does not run the action (host_action_unsupported).' }
         '503': { description: Host node execution service is unavailable. }
   /api/v1/settings/node-control/tasks/{id}:
     get:

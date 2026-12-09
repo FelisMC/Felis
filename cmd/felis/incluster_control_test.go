@@ -11,11 +11,13 @@ import (
 	"testing/iotest"
 	"time"
 
+	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/distributed"
 	"felis.lolicon.best/internal/nodecontrol"
 	"felis.lolicon.best/internal/placement"
 	"felis.lolicon.best/internal/platform"
+	"felis.lolicon.best/internal/submit"
 
 	"github.com/BurntSushi/toml"
 	appsv1 "k8s.io/api/apps/v1"
@@ -26,6 +28,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 func newInClusterTestRig(t *testing.T) (*inClusterNodeControl, client.Client) {
@@ -34,6 +37,7 @@ func newInClusterTestRig(t *testing.T) (*inClusterNodeControl, client.Client) {
 	_ = corev1.AddToScheme(scheme)
 	_ = appsv1.AddToScheme(scheme)
 	_ = networkingv1.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
 
 	cfgSecret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: platform.ConfigSecretName, Namespace: platform.DefaultControlNamespace},
@@ -72,6 +76,7 @@ func newInClusterTestRig(t *testing.T) (*inClusterNodeControl, client.Client) {
 	}
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cfgSecret, apiSvc, apiDep, ctrlNode, workerNode).Build()
 	nc := newInClusterNodeControl(cl, platform.DefaultControlNamespace, &config.Config{})
+	nc.checkS3 = func(context.Context, submit.S3StoreConfig) error { return nil }
 	return nc, cl
 }
 
@@ -83,7 +88,10 @@ func waitTaskDone(t *testing.T, nc *inClusterNodeControl, id string) nodecontrol
 		if err != nil {
 			t.Fatalf("Get(%s): %v", id, err)
 		}
-		if task.State != "running" {
+		nc.mu.Lock()
+		free := !nc.running
+		nc.mu.Unlock()
+		if task.State != "running" && free {
 			return task
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -145,6 +153,115 @@ func TestInClusterNodeControlOperations(t *testing.T) {
 		node.Labels[placement.LabelApproved] != "true" ||
 		len(node.Spec.Taints) != 0 {
 		t.Fatalf("worker-1 not properly approved: labels=%v taints=%v", node.Labels, node.Spec.Taints)
+	}
+}
+
+func TestInClusterTaskOutlivesTheAPIRestartItEndsWith(t *testing.T) {
+	nc, cl := newInClusterTestRig(t)
+	ctx := context.Background()
+	seenByNextPod := make(chan []nodecontrol.Task, 1)
+	nc.cl = interceptor.NewClient(cl.(client.WithWatch), interceptor.Funcs{
+		Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+			if obj.GetName() == platform.SAAPI {
+				if _, ok := obj.(*appsv1.Deployment); ok {
+					tasks, _ := newInClusterNodeControl(c, platform.DefaultControlNamespace, nil).List(ctx)
+					seenByNextPod <- tasks
+				}
+			}
+			return c.Update(ctx, obj, opts...)
+		},
+	})
+	task, err := nc.Start(ctx, nodecontrol.Request{Action: "storage-configure", Params: map[string]string{"mode": "local"}}, "u-owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case tasks := <-seenByNextPod:
+		if !slices.ContainsFunc(tasks, func(k nodecontrol.Task) bool { return k.ID == task.ID && k.State == "succeeded" }) {
+			t.Fatalf("the replacement API pod would not know task %s: %+v", task.ID, tasks)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("felis-api was not restarted")
+	}
+}
+
+func TestInClusterStorageRefusesABucketItCannotReach(t *testing.T) {
+	nc, cl := newInClusterTestRig(t)
+	ctx := context.Background()
+	nc.checkS3 = func(context.Context, submit.S3StoreConfig) error { return errors.New("s3 credentials rejected") }
+	task, err := nc.Start(ctx, nodecontrol.Request{
+		Action:  "storage-configure",
+		Params:  map[string]string{"mode": "s3", "endpoint": "https://s3.example.com", "bucket": "felis-uploads"},
+		Secrets: map[string]string{"accessKey": "AKIA_WRONG", "secretKey": "WRONG"},
+	}, "u-owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := waitTaskDone(t, nc, task.ID)
+	if done.State != "failed" || !strings.Contains(done.Error, "credentials rejected") {
+		t.Fatalf("state=%s error=%q", done.State, done.Error)
+	}
+	var cfgSec corev1.Secret
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: platform.DefaultControlNamespace, Name: platform.ConfigSecretName}, &cfgSec); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(cfgSec.Data["felis.toml"]), "s3://") {
+		t.Fatalf("uploads moved to the unreachable bucket:\n%s", cfgSec.Data["felis.toml"])
+	}
+	var dep appsv1.Deployment
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: platform.DefaultControlNamespace, Name: platform.SAAPI}, &dep); err != nil {
+		t.Fatal(err)
+	}
+	if _, restarted := dep.Spec.Template.Annotations["felis.lolicon.best/restartedAt"]; restarted {
+		t.Fatal("felis-api restarted for a refused storage change")
+	}
+}
+
+func TestInClusterDomainCheckReportsWhatIsBehind(t *testing.T) {
+	nc, cl := newInClusterTestRig(t)
+	ctx := context.Background()
+	var looked []string
+	nc.lookupHost = func(_ context.Context, host string) ([]string, error) {
+		looked = append(looked, host)
+		return []string{"192.0.2.1"}, nil
+	}
+	check := func(toml string, live *config.Config) nodecontrol.Task {
+		t.Helper()
+		var sec corev1.Secret
+		if err := cl.Get(ctx, client.ObjectKey{Namespace: platform.DefaultControlNamespace, Name: platform.ConfigSecretName}, &sec); err != nil {
+			t.Fatal(err)
+		}
+		sec.Data["felis.toml"] = []byte(toml)
+		if err := cl.Update(ctx, &sec); err != nil {
+			t.Fatal(err)
+		}
+		nc.cfg = live
+		looked = nil
+		task, err := nc.Start(ctx, nodecontrol.Request{Action: "domain-check"}, "u-owner")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return waitTaskDone(t, nc, task.ID)
+	}
+
+	bare := check("[server]\nroot_domain = \"\"\n", &config.Config{})
+	if bare.State != "succeeded" || !strings.Contains(bare.Log, "no domain to check") || len(looked) != 0 {
+		t.Fatalf("bare-IP install: state=%s looked=%v log=%q", bare.State, looked, bare.Log)
+	}
+
+	panelOnly := check("[auth]\npanel_hostname = \"panel.example.net\"\n", &config.Config{Auth: config.AuthConfig{PanelHostname: "panel.example.net"}})
+	if panelOnly.State != "succeeded" || !slices.Equal(looked, []string{"panel.example.net"}) {
+		t.Fatalf("panel hostname without a root domain: state=%s looked=%v log=%q", panelOnly.State, looked, panelOnly.Log)
+	}
+
+	moved := "[server]\nroot_domain = \"new.example\"\n"
+	stale := check(moved, &config.Config{Server: config.ServerConfig{RootDomain: "old.example"}})
+	if stale.State != "failed" || !strings.Contains(stale.Log, "FAIL felis-api: runs on root old.example") {
+		t.Fatalf("API still on the old domain: state=%s log=%q", stale.State, stale.Log)
+	}
+	current := check(moved, &config.Config{Server: config.ServerConfig{RootDomain: "new.example"}})
+	if current.State != "succeeded" || !strings.Contains(current.Log, "ok   felis-api") || !slices.Contains(looked, "felis-dns-probe.new.example") {
+		t.Fatalf("API on the new domain: state=%s looked=%v log=%q", current.State, looked, current.Log)
 	}
 }
 

@@ -10126,6 +10126,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         available: boolean;
+                        /** @description Present when the node service runs only some actions, such as an in-cluster install; starting any other action is refused with host_action_unsupported. */
+                        actions?: string[];
                         tasks: components["schemas"]["NodeControlTask"][];
                     };
                 };
@@ -10174,7 +10176,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            /** @description Another node task is running, this task cannot be retried, the update commit is not the one the last update check found (update_target_unchecked), or a domain or connection change would move the admin console off the requesting address to a hostname that is unset (console_host_missing), does not resolve (console_host_unresolved), or the caller has no sign-in factor for (console_move_needs_sign_in). */
+            /** @description Another node task is running, this task cannot be retried, the update commit is not the one the last update check found (update_target_unchecked), or a domain or connection change would move the admin console off the requesting address to a hostname that is unset (console_host_missing), does not resolve (console_host_unresolved), or the caller has no sign-in factor for (console_move_needs_sign_in), or this install does not run the action (host_action_unsupported). */
             409: {
                 headers: {
                     [name: string]: unknown;

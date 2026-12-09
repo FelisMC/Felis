@@ -139,6 +139,30 @@ func TestNodeControlErrorsAndStartGuard(t *testing.T) {
 	}
 }
 
+type limitedFakeNodeControl struct{ fakeNodeControl }
+
+func (*limitedFakeNodeControl) Actions() []string { return []string{"approve"} }
+
+func TestLimitedNodeControlRefusesActionsItCannotRun(t *testing.T) {
+	a := newTestAPI(newFakeRepo(), newFakeCluster())
+	a.External = staticExternal{p: &Principal{UserID: "owner", Role: "owner", ViaAdminAccess: true}}
+	control := &limitedFakeNodeControl{fakeNodeControl{tasks: []nodecontrol.Task{}}}
+	a.NodeControl = control
+	w := do(a.ExternalHandler(), "GET", "/api/v1/settings/node-control", "", nil)
+	var list struct{ Actions []string }
+	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || strings.Join(list.Actions, ",") != "approve" {
+		t.Fatalf("panel cannot tell which actions run: %s", w.Body.String())
+	}
+	w = do(a.ExternalHandler(), "POST", nodeTaskPath, `{"action":"doctor"}`, jsonHeader)
+	if w.Code != 409 || decodeErr(t, w) != "host_action_unsupported" || control.calls != 0 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	w = do(a.ExternalHandler(), "POST", nodeTaskPath, nodeTaskBody, jsonHeader)
+	if w.Code != 202 || control.calls != 1 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+}
+
 func TestNodeControlRequiresFreshOwnerProof(t *testing.T) {
 	repo := newFakeRepo()
 	a := newTestAPI(repo, newFakeCluster())

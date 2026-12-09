@@ -701,7 +701,7 @@ export const api = rejectingSync({
     URL.revokeObjectURL(url);
   },
 
-  nodeTasks: () => request<{ available: boolean; tasks: NodeControlTask[] }>("GET", "/settings/node-control"),
+  nodeTasks: () => request<{ available: boolean; actions?: string[]; tasks: NodeControlTask[] }>("GET", "/settings/node-control"),
   nodeTask: (id: string) => request<NodeControlTask>("GET", `/settings/node-control/tasks/${encodeURIComponent(id)}`),
   startNodeTask: (body: NodeControlRequest) => request<NodeControlTask>("POST", "/settings/node-control/tasks", body),
   retryNodeTask: (id: string) => request<NodeControlTask>("POST", `/settings/node-control/tasks/${encodeURIComponent(id)}/retry`),

@@ -54,7 +54,8 @@ const (
 	// record the game subdomains need exists: no real server is named this.
 	dnsProbeLabel = "felis-dns-probe"
 	// panelCertDays matches the installer's `openssl req -days 825`.
-	panelCertDays = 825
+	panelCertDays   = 825
+	noDomainToCheck = "No root domain or console hostname is set: the panel is reached at the host address and port, so there is no domain to check."
 )
 
 var domainLabelRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -1095,21 +1096,27 @@ func (h domainHost) check(ctx context.Context) int {
 		return 1
 	}
 	want := effectiveDomainNames(cfg.Server.RootDomain, cfg.Auth.PanelHostname, cfg.Auth.AdminHostname)
-	fmt.Fprintf(h.out, "felis domain check: every surface against %s (panel %s, admin console %s)\n", want.root, want.panel, want.admin)
-	checks := h.checks(ctx, cfg, want)
-	failed := 0
-	for _, c := range checks {
-		fmt.Fprintf(h.out, "  %-4s %s: %s\n", c.status, c.surface, c.detail)
-		if c.status == "FAIL" {
-			failed++
-		}
+	if want == (domainNames{}) {
+		fmt.Fprintln(h.out, noDomainToCheck)
+		return 0
 	}
-	if failed > 0 {
+	fmt.Fprintf(h.out, "felis domain check: every surface against %s (panel %s, admin console %s)\n", want.root, want.panel, want.admin)
+	if failed := writeDomainChecks(h.out, h.checks(ctx, cfg, want)); failed > 0 {
 		fmt.Fprintf(h.out, "%d surface(s) are behind; sudo felis domain set %s converges what it owns, and each line above says what else to do.\n", failed, want.root)
 		return 1
 	}
 	fmt.Fprintf(h.out, "Every surface is on %s.\n", want.root)
 	return 0
+}
+
+func writeDomainChecks(out io.Writer, checks []domainCheck) (failed int) {
+	for _, c := range checks {
+		fmt.Fprintf(out, "  %-4s %s: %s\n", c.status, c.surface, c.detail)
+		if c.status == "FAIL" {
+			failed++
+		}
+	}
+	return failed
 }
 
 func namesDetail(n domainNames) string {
@@ -1327,8 +1334,12 @@ func (h domainHost) checkTunnel(want domainNames, add func(status, surface, form
 }
 
 func (h domainHost) checkDNS(ctx context.Context, want domainNames, add func(status, surface, format string, a ...any)) {
+	hosts := []string{want.root, want.panel, want.admin, dnsProbeLabel + "." + want.root}
+	if want.root == "" {
+		hosts = slices.DeleteFunc([]string{want.panel, want.admin}, func(h string) bool { return h == "" })
+	}
 	var missing []string
-	for _, host := range []string{want.root, want.panel, want.admin, dnsProbeLabel + "." + want.root} {
+	for _, host := range hosts {
 		lctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		_, err := h.lookupHost(lctx, host)
 		cancel()
@@ -1350,6 +1361,10 @@ func (h domainHost) checkDNS(ctx context.Context, want domainNames, add func(sta
 			note = fmt.Sprintf(": the *.%s wildcard does not cover %s, which needs its own record", want.root, want.admin)
 		}
 		add("warn", "DNS", "%s %s from this host%s", strings.Join(missing, ", "), verb, note)
+		return
+	}
+	if want.root == "" {
+		add("ok", "DNS", "each name resolves: %s", strings.Join(hosts, ", "))
 		return
 	}
 	add("ok", "DNS", "the root, both hostnames and *.%s resolve", want.root)
