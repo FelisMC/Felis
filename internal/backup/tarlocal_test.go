@@ -322,6 +322,39 @@ func TestTarLocalKeepsModesAndTimes(t *testing.T) {
 	}
 }
 
+func TestTarLocalRestoreHandsEveryEntryToOwn(t *testing.T) {
+	src, dst := t.TempDir(), t.TempDir()
+	writeTree(t, src, map[string]string{"level.dat": "seed", "region/r.0.0.mca": "chunk", "plugins/a/config.yml": "x"})
+	writeTree(t, dst, map[string]string{"region/r.0.0.mca": "older chunk"})
+	owned := map[string]bool{}
+	archiver := &backup.TarLocal{
+		BackupRoot: t.TempDir(),
+		Resolve:    backup.StaticResolver(map[string]string{"src": src, "dst": dst}),
+		Own: func(_ *os.Root, name string) error {
+			owned[filepath.ToSlash(name)] = true
+			return nil
+		},
+	}
+	ctx := context.Background()
+	a, err := archiver.Archive(ctx, "survival", "src")
+	if err != nil {
+		t.Fatalf("Archive: %v", err)
+	}
+	if err := archiver.Restore(ctx, a.Ref, "dst"); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	err = filepath.WalkDir(dst, func(p string, _ os.DirEntry, err error) error {
+		rel, _ := filepath.Rel(dst, p)
+		if err == nil && rel != "." && !owned[filepath.ToSlash(rel)] {
+			t.Errorf("%s was restored without going to Own", rel)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 // damage rewrites the archive at ref with f applied to its bytes.
 func damage(t *testing.T, ref backup.ArchiveRef, f func([]byte) []byte) {
 	t.Helper()

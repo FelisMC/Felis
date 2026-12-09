@@ -78,6 +78,7 @@ func buildRestoreContainer(p JobParams, limits corev1.ResourceList) corev1.Conta
 			"--archive-store", p.ArchiveStore,
 			"--backup-root", p.BackupRoot,
 			"--worlds-root", p.WorldsRoot,
+			"--game-owner",
 		},
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: worldVolume, MountPath: p.WorldsRoot},
@@ -89,9 +90,10 @@ func buildRestoreContainer(p JobParams, limits corev1.ResourceList) corev1.Conta
 			Privileged:               boolPtr(false),
 			AllowPrivilegeEscalation: boolPtr(false),
 			ReadOnlyRootFilesystem:   boolPtr(true),
+			// Restored entries keep their recorded modes and times and go back to the game user, who owns the world.
 			Capabilities: &corev1.Capabilities{
 				Drop: []corev1.Capability{"ALL"},
-				Add:  []corev1.Capability{"DAC_OVERRIDE"},
+				Add:  []corev1.Capability{"CHOWN", "DAC_OVERRIDE", "FOWNER"},
 			},
 		},
 		TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,

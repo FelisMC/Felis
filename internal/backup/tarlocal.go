@@ -38,6 +38,8 @@ type TarLocal struct {
 	Resolve         PVCResolver
 	Now             func() time.Time
 	MaxRestoreBytes int64
+	// Own, when set, receives every file and directory a restore writes, by its path inside the target root.
+	Own func(root *os.Root, name string) error
 }
 
 func (t *TarLocal) maxRestoreBytes() int64 {
@@ -285,14 +287,18 @@ func (t *TarLocal) RestoreVerified(ctx context.Context, ref ArchiveRef, targetPV
 	}
 	defer f.Close()
 
-	keep, dirs, err := readTarGz(ctx, f, root, maxBytes)
+	own := t.Own
+	if own == nil {
+		own = func(*os.Root, string) error { return nil }
+	}
+	keep, dirs, err := readTarGz(ctx, f, root, maxBytes, own)
 	if err != nil {
 		return err
 	}
 	if err := pruneToManifest(root, keep); err != nil {
 		return err
 	}
-	return restoreDirMeta(root, dirs)
+	return restoreDirMeta(root, dirs, own)
 }
 
 // pruneToManifest preserves the mount root, top-level lost+found and ancestors of every kept archive entry.
@@ -458,7 +464,7 @@ func cleanTarRel(name string) (string, error) {
 }
 
 // ensureRootDir creates rel and its parents inside root, replacing any pre-existing symlinks or non-directories along the path.
-func ensureRootDir(root *os.Root, rel string) error {
+func ensureRootDir(root *os.Root, rel string, own func(*os.Root, string) error) error {
 	if rel == "" || rel == "." {
 		return nil
 	}
@@ -484,12 +490,15 @@ func ensureRootDir(root *os.Root, rel string) error {
 		if err := root.Mkdir(native, 0o750); err != nil {
 			return err
 		}
+		if err := own(root, native); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
-func extractTarReg(root *os.Root, rel string, hdr *tar.Header, tr *tar.Reader, remaining *int64, maxBytes int64) error {
-	if err := ensureRootDir(root, path.Dir(rel)); err != nil {
+func extractTarReg(root *os.Root, rel string, hdr *tar.Header, tr *tar.Reader, remaining *int64, maxBytes int64, own func(*os.Root, string) error) error {
+	if err := ensureRootDir(root, path.Dir(rel), own); err != nil {
 		return err
 	}
 	native := filepath.FromSlash(rel)
@@ -524,6 +533,9 @@ func extractTarReg(root *os.Root, rel string, hdr *tar.Header, tr *tar.Reader, r
 	if err := out.Close(); err != nil {
 		return err
 	}
+	if err := own(root, native); err != nil {
+		return err
+	}
 	if recordedTime(hdr.ModTime) {
 		if err := root.Chtimes(native, hdr.ModTime, hdr.ModTime); err != nil {
 			return err
@@ -533,7 +545,7 @@ func extractTarReg(root *os.Root, rel string, hdr *tar.Header, tr *tar.Reader, r
 }
 
 // readTarGz returns an incomplete keep-set on failure; never prune from it, and apply directory metadata only after extraction.
-func readTarGz(ctx context.Context, r io.Reader, root *os.Root, maxBytes int64) (map[string]struct{}, []dirMeta, error) {
+func readTarGz(ctx context.Context, r io.Reader, root *os.Root, maxBytes int64, own func(*os.Root, string) error) (map[string]struct{}, []dirMeta, error) {
 	if maxBytes <= 0 {
 		maxBytes = defaultMaxRestoreBytes
 	}
@@ -575,7 +587,7 @@ func readTarGz(ctx context.Context, r io.Reader, root *os.Root, maxBytes int64) 
 			if rel == "." {
 				continue
 			}
-			if err := ensureRootDir(root, rel); err != nil {
+			if err := ensureRootDir(root, rel, own); err != nil {
 				return nil, nil, err
 			}
 			rememberKept(keep, rel)
@@ -584,7 +596,7 @@ func readTarGz(ctx context.Context, r io.Reader, root *os.Root, maxBytes int64) 
 			if rel == "." {
 				return nil, nil, fmt.Errorf("backup: archive regular entry targets root: %q", hdr.Name)
 			}
-			if err := extractTarReg(root, rel, hdr, tr, &remaining, maxBytes); err != nil {
+			if err := extractTarReg(root, rel, hdr, tr, &remaining, maxBytes, own); err != nil {
 				return nil, nil, err
 			}
 			rememberKept(keep, rel)
@@ -594,9 +606,12 @@ func readTarGz(ctx context.Context, r io.Reader, root *os.Root, maxBytes int64) 
 }
 
 // restoreDirMeta visits deepest directories first so parent timestamps survive child updates.
-func restoreDirMeta(root *os.Root, dirs []dirMeta) error {
+func restoreDirMeta(root *os.Root, dirs []dirMeta, own func(*os.Root, string) error) error {
 	sort.SliceStable(dirs, func(i, j int) bool { return len(dirs[i].rel) > len(dirs[j].rel) })
 	for _, d := range dirs {
+		if err := own(root, d.rel); err != nil {
+			return fmt.Errorf("backup: restore owner of %s: %w", d.rel, err)
+		}
 		if err := root.Chmod(d.rel, d.mode); err != nil {
 			return fmt.Errorf("backup: restore mode of %s: %w", d.rel, err)
 		}

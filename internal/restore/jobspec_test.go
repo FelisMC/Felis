@@ -1,6 +1,8 @@
 package restore
 
 import (
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -180,8 +182,8 @@ func TestRestoreJobContainerIsHardened(t *testing.T) {
 	if sc.Capabilities == nil || len(sc.Capabilities.Drop) == 0 || string(sc.Capabilities.Drop[0]) != "ALL" {
 		t.Errorf("container must drop ALL capabilities, got %v", sc.Capabilities)
 	}
-	if len(sc.Capabilities.Add) != 1 || sc.Capabilities.Add[0] != "DAC_OVERRIDE" {
-		t.Errorf("container must add exactly DAC_OVERRIDE, got %v", sc.Capabilities.Add)
+	if fmt.Sprint(sc.Capabilities.Add) != "[CHOWN DAC_OVERRIDE FOWNER]" {
+		t.Errorf("container must add exactly CHOWN, DAC_OVERRIDE and FOWNER, got %v", sc.Capabilities.Add)
 	}
 	if c.Resources.Limits.Cpu().IsZero() || c.Resources.Limits.Memory().IsZero() {
 		t.Error("container must carry CPU+memory limits")
@@ -215,6 +217,9 @@ func TestRestoreJobInvokesFelisRestoreWithParams(t *testing.T) {
 	}
 	if !argPairPresent(c.Args, "--worlds-root", p.WorldsRoot) {
 		t.Errorf("args must carry --worlds-root %q, got %v", p.WorldsRoot, c.Args)
+	}
+	if !slices.Contains(c.Args, "--game-owner") {
+		t.Errorf("args must carry --game-owner so the game user can write the restored world, got %v", c.Args)
 	}
 	if job.Name != "restore-survival" {
 		t.Errorf("job name = %q, want restore-survival (deterministic for idempotency)", job.Name)

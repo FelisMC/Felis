@@ -13,6 +13,7 @@ import (
 
 	"felis.lolicon.best/internal/archivetransfer"
 	"felis.lolicon.best/internal/backup"
+	"felis.lolicon.best/internal/naming"
 )
 
 // Restore Jobs receive no database or Kubernetes credentials; admission belongs to felis-api.
@@ -27,6 +28,7 @@ func cmdRestore(args []string, stdout, stderr io.Writer) int {
 	store := fs.String("archive-store", "tarLocal", "archive backend (only tarLocal is implemented)")
 	backupRoot := fs.String("backup-root", "/backups", "mount path of the backup PVC (archive refs must resolve under it)")
 	worldsRoot := fs.String("worlds-root", "/world", "mount path of the world PVC the archive extracts into")
+	gameOwner := fs.Bool("game-owner", false, "give every restored file and directory to the game user")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -67,6 +69,11 @@ func cmdRestore(args []string, stdout, stderr io.Writer) int {
 		Resolve: func(string) (string, error) {
 			return *worldsRoot, nil
 		},
+	}
+	if *gameOwner {
+		archiver.Own = func(root *os.Root, name string) error {
+			return root.Lchown(name, int(naming.GameUID), int(naming.GameGID))
+		}
 	}
 
 	if err := archiver.RestoreVerified(ctx, backup.ArchiveRef(*ref), *server, *sum); err != nil {
