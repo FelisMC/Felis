@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, Loader2, Wrench } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { HostTaskNotice, HostTaskStatus, useHostTask } from "@/components/HostTask";
+import { HostTaskNotice, HostTaskStatus, useHostSupport, useHostTask } from "@/components/HostTask";
 import { MessageLine } from "@/components/MessageLine";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -66,7 +66,7 @@ export function MissingSpace({ name, onCreated }: { name: "login" | "lobby"; onC
           <div className="space-y-1">
             <h2 className="text-sm font-semibold">{t(`${name}_missing_title`)}</h2>
             <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground">
-              {t(isOwner ? "missing_hint_owner" : "missing_hint_admin")}
+              {isOwner ? <OwnerMissingHint /> : t("missing_hint_admin")}
             </p>
           </div>
         </div>
@@ -74,6 +74,12 @@ export function MissingSpace({ name, onCreated }: { name: "login" | "lobby"; onC
       </CardContent>
     </Card>
   );
+}
+
+function OwnerMissingHint() {
+  const { t } = useTranslation("lobby");
+  const supports = useHostSupport();
+  return t(supports("converge") ? "missing_hint_owner" : "missing_hint_cluster");
 }
 
 export function CreateSystemServers({ onCreated }: { onCreated: () => void }) {
@@ -84,6 +90,7 @@ export function CreateSystemServers({ onCreated }: { onCreated: () => void }) {
     if (done) onCreated();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Reload once per succeeded task id; onCreated identity may change.
   }, [done]);
+  if (host.unsupported) return null;
 
   return (
     <div className="space-y-3 pl-8">

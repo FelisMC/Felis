@@ -104,5 +104,6 @@
   "lobby_missing_title": "The lobby does not exist",
   "missing_hint_owner": "The setup wizard creates the login space and the lobby. Select Create again to create the missing ones from the images configured at installation; the same pass fills in settings that existing servers lack. You can also run sudo felis converge on the host.",
   "missing_hint_admin": "The setup wizard creates the login space and the lobby. Ask an Owner to create them again on this page, or run sudo felis converge on the host.",
+  "missing_hint_cluster": "This installation has no login space or lobby image configured, so the panel cannot create these spaces.",
   "missing_create": "Create again"
 }

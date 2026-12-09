@@ -9,7 +9,7 @@ import { api, humanizeError } from "@/lib/api";
 import { isJobFailed, isJobSucceeded, JobStatus } from "@/lib/domain";
 import { saveBlob } from "@/lib/download";
 import { useAsync, usePolling, useRefreshSignal } from "@/lib/hooks";
-import type { HostTaskAction, NodeControlRequest, NodeControlTask } from "@/lib/types";
+import type { ApiError, HostTaskAction, NodeControlRequest, NodeControlTask } from "@/lib/types";
 
 function taskBadgeVariant(state: NodeControlTask["state"]): "destructive" | "default" | "muted" {
   if (isJobFailed(state)) return "destructive";
@@ -24,10 +24,13 @@ export function useHostTask(actions: HostTaskAction[]) {
   const [chosen, setChosen] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const offered = list.data?.actions;
+  const unsupported = !!offered && actions.some((a) => !offered.includes(a));
   const latest = list.data?.tasks.find((t) => (actions as string[]).includes(t.request.action));
   const id = chosen ?? latest?.id ?? null;
   const detail = useAsync(() => (id ? api.nodeTask(id) : Promise.resolve(null)), [id], { coalesce: true });
-  const task = detail.data;
+  const gone = (detail.error as Partial<ApiError> | null)?.status === 404;
+  const task = gone ? null : detail.data;
   const running = task?.state === JobStatus.Running;
   const otherRunning = !!list.data?.tasks.some((t) => t.state === JobStatus.Running && t.id !== id);
   let pollIntervalMs = 30000;
@@ -38,7 +41,7 @@ export function useHostTask(actions: HostTaskAction[]) {
   }
   usePolling(() => {
     list.reload();
-    if (id) detail.reload();
+    if (id && !gone) detail.reload();
   }, pollIntervalMs);
   useRefreshSignal(list.reload);
   useRefreshSignal(detail.reload);
@@ -58,7 +61,8 @@ export function useHostTask(actions: HostTaskAction[]) {
     }
   }
   return {
-    available: list.data?.available === true,
+    available: list.data?.available === true && !unsupported,
+    unsupported,
     loading: list.loading && !list.data,
     listError: list.error,
     detailError: detail.error,
@@ -129,7 +133,7 @@ export function HostTaskStatus({ task, onRetry, retryDisabled }: { task: NodeCon
         </div>
       )}
       {downloadError && <MessageLine kind="error" message={downloadError} />}
-      <details open={task.state !== "succeeded"} className="group">
+      <details open={task.state !== "succeeded" || task.request.action === "domain-check"} className="group">
         <summary className="cursor-pointer text-xs font-medium text-muted-foreground">{t("node_control_log")}</summary>
         <pre aria-label={t("node_control_log")} className="mt-2 max-h-72 overflow-auto rounded-md bg-muted p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all">
           {task.log || t("node_control_log_pending")}
@@ -141,6 +145,13 @@ export function HostTaskStatus({ task, onRetry, retryDisabled }: { task: NodeCon
       {reauth.dialog}
     </section>
   );
+}
+
+/** useHostSupport answers whether this install runs a host action, counting it as runnable until the list arrives. */
+export function useHostSupport() {
+  const list = useAsync(api.nodeTasks, [], { coalesce: true });
+  const offered = list.data?.actions;
+  return (action: HostTaskAction) => !offered || offered.includes(action);
 }
 
 /** HostTaskNotice is the line a card shows while the host runs another task. */

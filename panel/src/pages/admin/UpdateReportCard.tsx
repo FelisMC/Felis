@@ -20,11 +20,17 @@ const STATE_STYLE: Record<UpdateComponentState, string> = {
   pinned: "bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/25",
 };
 
+const COMPONENT_NAMES: Record<string, string> = { "felis-api": "Felis", velocity: "Velocity", jre: "Java", postgresql: "PostgreSQL" };
+
 const FIX_COMMANDS = ["sudo felis update --record", "journalctl -u felis-update-check -n 50 --no-pager"];
+const CLUSTER_FIX_COMMANDS = [
+  "sudo kubectl -n felis create job felis-update-check-$(date +%s) --from=cronjob/felis-update-check",
+  "sudo kubectl -n felis logs -l app.kubernetes.io/component=update-check --tail=50",
+];
 
 const GRID = "sm:grid sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)_minmax(0,1fr)_7.5rem] sm:items-center sm:gap-3";
 
-export function UpdateReportCard() {
+export function UpdateReportCard({ cluster = false }: { cluster?: boolean }) {
   const { t, i18n } = useTranslation("admin");
   const locale = i18n.language;
   const { data, error, reload } = useAsync(() => api.getUpdateReport(), []);
@@ -132,8 +138,8 @@ export function UpdateReportCard() {
 
         {state === "ok" && available.length > 0 && (
           <div className="space-y-2 rounded-lg border border-amber-500/25 bg-amber-500/5 p-4">
-            <p className="text-xs leading-relaxed text-foreground">{t("versions_apply_hint")}</p>
-            <CopyCommand command={`sudo felis update ${selectors.map((s) => `--${s}`).join(" ")}`.trimEnd()} />
+            <p className="text-xs leading-relaxed text-foreground">{t(cluster ? "versions_apply_hint_cluster" : "versions_apply_hint")}</p>
+            {!cluster && <CopyCommand command={`sudo felis update ${selectors.map((s) => `--${s}`).join(" ")}`.trimEnd()} />}
           </div>
         )}
 
@@ -145,11 +151,11 @@ export function UpdateReportCard() {
                 <p className="font-semibold">
                   {state === "never" ? t("versions_never_title") : t("versions_stale_title", { hours: maxAgeHours })}
                 </p>
-                <p className="text-xs leading-relaxed text-destructive/90">{t("versions_fix_hint")}</p>
+                <p className="text-xs leading-relaxed text-destructive/90">{t(cluster ? "versions_fix_hint_cluster" : "versions_fix_hint")}</p>
               </div>
             </div>
             <div className="space-y-2">
-              {FIX_COMMANDS.map((cmd) => (
+              {(cluster ? CLUSTER_FIX_COMMANDS : FIX_COMMANDS).map((cmd) => (
                 <CopyCommand key={cmd} command={cmd} />
               ))}
             </div>
@@ -165,7 +171,7 @@ function ComponentRow({ c }: { c: UpdateComponent }) {
   return (
     <li className="px-3 py-2.5 text-xs">
       <div className={cn("flex flex-wrap items-center gap-x-3 gap-y-1", GRID)}>
-        <div className="w-full font-semibold text-foreground sm:w-auto">{c.name}</div>
+        <div className="w-full font-semibold text-foreground sm:w-auto">{COMPONENT_NAMES[c.name] ?? c.name}</div>
         <div className="min-w-0 truncate font-mono text-muted-foreground" title={c.current}>
           <span className="sm:hidden">{t("versions_col_installed")}: </span>
           {c.current ?? "—"}

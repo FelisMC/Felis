@@ -212,6 +212,16 @@ describe("LobbyPage", () => {
     expect(screen.queryByRole("heading", { name: "The login space does not exist" })).toBeNull();
   });
 
+  it("tells the Owner when this install cannot create a missing login space", async () => {
+    calls.status.mockRejectedValue({ status: 404, code: "not_found", message: "not found" });
+    calls.nodeTasks.mockResolvedValue({ available: true, actions: ["domain-set"], tasks: [] });
+    page("login");
+    expect(await screen.findByRole("heading", { name: "The login space does not exist" })).toBeTruthy();
+    expect(await screen.findByText(/no login space or lobby image configured/)).toBeTruthy();
+    expect(screen.queryByText(/sudo felis converge/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Create again" })).toBeNull();
+  });
+
   it("tells an Admin who can create a missing lobby", async () => {
     tier.isOwner = false;
     calls.status.mockRejectedValue({ status: 404, code: "not_found", message: "not found" });

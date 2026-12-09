@@ -1,6 +1,7 @@
 import { ArrowRight } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
+import { useHostSupport } from "@/components/HostTask";
 import { api } from "@/lib/api";
 import { formatBytes, formatRelative } from "@/lib/format";
 import { useAsync, usePolling } from "@/lib/hooks";
@@ -16,11 +17,16 @@ function resolveOffsiteStateKey(configured: boolean, healthy: boolean): string {
 export function PlatformHealthBanner({ inline = false }: { inline?: boolean }) {
   const { t, i18n } = useTranslation("admin");
   const overview = useAsync(api.hostOverview, []);
-  usePolling(overview.reload, 60_000);
+  const backup = useAsync(api.getDBBackup, []);
+  const supports = useHostSupport();
+  usePolling(() => {
+    overview.reload();
+    backup.reload();
+  }, 60_000);
   const data = overview.data;
   if (!data) return null;
   const now = Date.now();
-  const newest = data.databaseBackups[0];
+  const newest = backup.data?.last;
   const disk = [...data.disks].sort((a, b) => a.available / a.total - b.available / b.total)[0];
   const diskFree = disk ? disk.available / disk.total : 1;
   const status = data.offsite.status as OffsiteStatus | undefined;
@@ -35,20 +41,28 @@ export function PlatformHealthBanner({ inline = false }: { inline?: boolean }) {
       text: open ? t("host_alerts_open", { count: open }) : t("host_alerts_none"),
       tab: "status",
     },
-    {
-      key: "db",
-      dot: !newest,
-      bad: !newest,
-      text: newest ? t("health_db_newest", { time: formatRelative(newest.created, now, i18n.language) }) : t("db_bundles_none"),
-      tab: "backups",
-    },
-    {
-      key: "offsite",
-      dot: !offsiteOk,
-      bad: !offsiteOk,
-      text: t("health_offsite", { state: t(offsiteStateKey) }),
-      tab: "offsite",
-    },
+    ...(backup.data
+      ? [
+          {
+            key: "db",
+            dot: backup.data.stale,
+            bad: backup.data.stale,
+            text: newest ? t("health_db_newest", { time: formatRelative(newest.at, now, i18n.language) }) : t("dbbackup_never_title"),
+            tab: "backups",
+          },
+        ]
+      : []),
+    ...(supports("offsite-sync")
+      ? [
+          {
+            key: "offsite",
+            dot: !offsiteOk,
+            bad: !offsiteOk,
+            text: t("health_offsite", { state: t(offsiteStateKey) }),
+            tab: "offsite",
+          },
+        ]
+      : []),
     ...(disk
       ? [
           {

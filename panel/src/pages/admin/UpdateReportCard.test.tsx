@@ -50,11 +50,11 @@ describe("UpdateReportCard", () => {
     render(<UpdateReportCard />);
     expect(await screen.findByText("2 updates available")).toBeTruthy();
     expect(screen.getByText("Checked 7 hours ago by felis v0.4.0")).toBeTruthy();
-    expect(rowText("felis-api")).toBe("felis-apiInstalled: v0.4.0Newer release: v0.5.1Update available");
+    expect(rowText("Felis")).toBe("FelisInstalled: v0.4.0Newer release: v0.5.1Update available");
     expect(rowText("k3s")).toBe("k3sInstalled: v1.36.2+k3s1Newer release: —Up to date");
-    expect(rowText("jre")).toBe("jreInstalled: 21.0.8+9Newer release: —Feed unreachableadoptium: context deadline exceeded");
-    expect(rowText("postgresql")).toBe(
-      "postgresqlInstalled: —Newer release: —Version read failedpsql: not foundPostgreSQL 13 is past its end of life",
+    expect(rowText("Java")).toBe("JavaInstalled: 21.0.8+9Newer release: —Feed unreachableadoptium: context deadline exceeded");
+    expect(rowText("PostgreSQL")).toBe(
+      "PostgreSQLInstalled: —Newer release: —Version read failedpsql: not foundPostgreSQL 13 is past its end of life",
     );
     expect(screen.getByTitle("sudo felis update --panel --cloudflared").textContent).toBe("sudo felis update --panel --cloudflared");
     expect(screen.queryByText("sudo felis update --record")).toBeNull();
@@ -86,7 +86,7 @@ describe("UpdateReportCard", () => {
     render(<UpdateReportCard />);
     expect(await screen.findByText("Check overdue")).toBeTruthy();
     expect(screen.getByText("The newest version check is more than 26 hours old")).toBeTruthy();
-    expect(rowText("felis-api")).toContain("v0.5.1");
+    expect(rowText("Felis")).toContain("v0.5.1");
     // A stale list is not a basis to apply from: the apply hint waits for a fresh check.
     expect(screen.queryByTitle("sudo felis update --panel --cloudflared")).toBeNull();
     expect(screen.getByTitle("sudo felis update --record")).toBeTruthy();

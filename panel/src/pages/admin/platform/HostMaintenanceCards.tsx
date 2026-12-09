@@ -19,6 +19,7 @@ export function CredentialsCard() {
   const { t } = useTranslation("admin");
   const host = useHostTask(["rotate-token"]);
   const [kind, setKind] = useState<(typeof CREDENTIALS)[number] | null>(null);
+  if (host.unsupported) return null;
 
   return (
     <Card>
@@ -83,6 +84,7 @@ export function ProxyCard({ overview }: { overview: HostOverviewState }) {
     !(xmx.endsWith("M") && n < 256) &&
     !(xmx.endsWith("G") && n > 64) &&
     xmx !== current;
+  if (host.unsupported) return null;
 
   return (
     <Card>
@@ -142,6 +144,7 @@ export function ConvergeCard() {
   const [rcon, setRcon] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const start = () => host.start({ action: "converge", params: { userRcon: String(rcon) }, confirmMaintenance: rcon });
+  if (host.unsupported) return null;
 
   return (
     <Card>

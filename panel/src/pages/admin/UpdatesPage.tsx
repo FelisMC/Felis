@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { Activity, Archive, Calendar, Clock, CloudUpload, Globe, Loader2, PackageCheck, RefreshCw, Stethoscope } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
-import { useHostTask } from "@/components/HostTask";
+import { useHostSupport, useHostTask } from "@/components/HostTask";
 import { MessageLine } from "@/components/MessageLine";
 import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { StatCard } from "@/components/StatCard";
@@ -335,10 +335,13 @@ export function UpdatesPage() {
   const { t } = useTranslation("admin");
   const [params, setParams] = useSearchParams();
   const requested = params.get("tab");
-  const tab: Tab = tabs.some((x) => x.key === requested) ? (requested as Tab) : "status";
   const cards = usePageRefresh();
   const overview = useAsync(api.hostOverview, []);
   const db = useHostTask(["db-backup", "db-verify", "db-delete", "db-restore"]);
+  const supports = useHostSupport();
+  const cluster = overview.data?.host === "kubernetes";
+  const shown = tabs.filter(({ key }) => (key !== "offsite" || supports("offsite-sync")) && (key !== "diagnostics" || supports("doctor")));
+  const tab: Tab = shown.some((x) => x.key === requested) ? (requested as Tab) : "status";
   return (
     <RefreshContext.Provider value={cards.scope}>
       <div className="space-y-6">
@@ -360,28 +363,32 @@ export function UpdatesPage() {
               {t("platform_reload")}
             </Button>
           }
-          tabs={<PageTabs label={t("maintenance_tabs")} idPrefix="maintenance" value={tab} tabs={tabs.map(({ key, icon }) => ({ key, icon, label: t(`maintenance_tab_${key}`) }))}
+          tabs={<PageTabs label={t("maintenance_tabs")} idPrefix="maintenance" value={tab} tabs={shown.map(({ key, icon }) => ({ key, icon, label: t(`maintenance_tab_${key}`) }))}
             onChange={(key) => setParams((p) => { p.set("tab", key); return p; }, { replace: true })} />} />
         <div role="tabpanel" id="maintenance-panel-status" aria-labelledby="maintenance-tab-status" hidden={tab !== "status"} className="space-y-6">
           <HostStatusCard overview={overview} />
         </div>
         <div role="tabpanel" id="maintenance-panel-backups" aria-labelledby="maintenance-tab-backups" hidden={tab !== "backups"} className="space-y-6">
-          <DBBackupCard offsite={overview.data?.offsite.configured} backupBusy={db.busy}
+          <DBBackupCard offsite={overview.data?.offsite.configured} backupBusy={db.busy} cluster={cluster}
             onBackup={db.available ? () => void db.start({ action: "db-backup", confirmMaintenance: false }).then((task) => task && overview.reload()) : undefined} />
-          <DatabaseBundlesCard overview={overview} db={db} />
-          <WorldBackupCard />
+          {!db.unsupported && <DatabaseBundlesCard overview={overview} db={db} />}
+          {supports("backup-now") && <WorldBackupCard />}
           <AuditExportCard />
         </div>
-        <div role="tabpanel" id="maintenance-panel-offsite" aria-labelledby="maintenance-tab-offsite" hidden={tab !== "offsite"} className="space-y-6">
-          <OffsiteCard overview={overview} />
-          <RestoreHostCard overview={overview} />
-        </div>
-        <div role="tabpanel" id="maintenance-panel-diagnostics" aria-labelledby="maintenance-tab-diagnostics" hidden={tab !== "diagnostics"} className="space-y-6">
-          <DoctorCard />
-          <SupportBundleCard />
-        </div>
+        {shown.some((x) => x.key === "offsite") && (
+          <div role="tabpanel" id="maintenance-panel-offsite" aria-labelledby="maintenance-tab-offsite" hidden={tab !== "offsite"} className="space-y-6">
+            <OffsiteCard overview={overview} />
+            <RestoreHostCard overview={overview} />
+          </div>
+        )}
+        {shown.some((x) => x.key === "diagnostics") && (
+          <div role="tabpanel" id="maintenance-panel-diagnostics" aria-labelledby="maintenance-tab-diagnostics" hidden={tab !== "diagnostics"} className="space-y-6">
+            <DoctorCard />
+            <SupportBundleCard />
+          </div>
+        )}
         <div role="tabpanel" id="maintenance-panel-updates" aria-labelledby="maintenance-tab-updates" hidden={tab !== "updates"} className="space-y-6">
-          <UpdatesSection />
+          {cluster ? <UpdateReportCard cluster /> : <UpdatesSection />}
         </div>
       </div>
     </RefreshContext.Provider>

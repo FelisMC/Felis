@@ -18,6 +18,7 @@ export function ForwardingDialog({ serverName, legacy, onUpdated, trigger }: { s
   useEffect(() => { if (!open) setWanted(legacy); }, [open, legacy]);
   const task = host.task?.request.params?.server === serverName ? host.task : undefined;
   useEffect(() => { if (task?.state === "succeeded") onUpdated(); }, [task?.state, onUpdated]);
+  if (host.unsupported) return null;
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>

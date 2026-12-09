@@ -16,6 +16,12 @@ vi.mock("@/lib/api", async (importOriginal) => {
   return { ...actual, api: { ...actual.api, ...calls } };
 });
 
+const hostView = {
+  host: "ctl-a", at: "2026-10-12T00:00:00Z", version: "v1", disks: [], units: [], proxy: {}, alerts: [], databaseBackups: [],
+  offsite: { configured: false, keyKept: false }, settings: { dbBackupTime: "03:30", dbBackupKeep: 14, velocityXmx: "1G" },
+  connection: { mode: "local", panelHost: "console.example.test", adminHost: "op.console.example.test", accessAud: "", accessTeamDomain: "", trustedProxies: [] }, storage: { mode: "local" }, rootDomain: "example.test",
+};
+
 beforeEach(() => {
   vi.clearAllMocks();
   calls.nodeTask.mockReset();
@@ -25,11 +31,7 @@ beforeEach(() => {
   calls.getDBBackup.mockResolvedValue({ last: null, stale: true, max_age_seconds: 93600 });
   calls.nodeTasks.mockResolvedValue({ available: true, tasks: [] });
   calls.fleet.mockResolvedValue([]);
-  calls.hostOverview.mockResolvedValue({
-    host: "ctl-a", at: "2026-10-12T00:00:00Z", version: "v1", disks: [], units: [], proxy: {}, alerts: [], databaseBackups: [],
-    offsite: { configured: false, keyKept: false }, settings: { dbBackupTime: "03:30", dbBackupKeep: 14, velocityXmx: "1G" },
-    connection: { mode: "local", panelHost: "console.example.test", adminHost: "op.console.example.test", accessAud: "", accessTeamDomain: "", trustedProxies: [] }, storage: { mode: "local" }, rootDomain: "example.test",
-  });
+  calls.hostOverview.mockResolvedValue(hostView);
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -60,6 +62,20 @@ describe("UpdatesPage", () => {
     await userEvent.click(screen.getByRole("tab", { name: "Off-site copy" }));
     expect(screen.getByRole("heading", { name: "Off-site copy" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Host status" })).toBeNull();
+  });
+
+  it("on an in-cluster install offers only what the cluster runs, with cluster commands", async () => {
+    calls.hostOverview.mockResolvedValue({ ...hostView, host: "kubernetes" });
+    calls.nodeTasks.mockResolvedValue({ available: true, actions: ["connection-configure", "domain-set"], tasks: [] });
+    page("/admin/updates?tab=offsite");
+    await waitFor(() => expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Status", "Backups", "Updates"]));
+    expect(screen.getByRole("tab", { name: "Status" }).getAttribute("aria-selected")).toBe("true");
+    await userEvent.click(screen.getByRole("tab", { name: "Backups" }));
+    expect(await screen.findByText(/create job felis-db-backup-/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Back up now" })).toBeNull();
+    await userEvent.click(screen.getByRole("tab", { name: "Updates" }));
+    expect(screen.queryByText("Maintenance window (optional)")).toBeNull();
+    expect(screen.getByText(/create job felis-update-check-/)).toBeTruthy();
   });
 
   it("rereads the host and every card from the header", async () => {

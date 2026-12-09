@@ -63,8 +63,13 @@ function Field({ label, children, title }: { label: string; children: React.Reac
   );
 }
 
-/** onBackup starts a backup on the host; offsite says whether the off-site copy runs. */
-export function DBBackupCard({ onBackup, backupBusy = false, offsite }: { onBackup?: () => void; backupBusy?: boolean; offsite?: boolean }) {
+const CLUSTER_FIX_COMMANDS = [
+  "sudo kubectl -n felis create job felis-db-backup-$(date +%s) --from=cronjob/felis-db-backup",
+  "sudo kubectl -n felis logs -l app.kubernetes.io/component=db-backup --tail=50",
+];
+
+/** onBackup starts a backup on the host; offsite says whether the off-site copy runs; cluster marks an in-cluster install, which backs up through a CronJob. */
+export function DBBackupCard({ onBackup, backupBusy = false, offsite, cluster = false }: { onBackup?: () => void; backupBusy?: boolean; offsite?: boolean; cluster?: boolean }) {
   const { t, i18n } = useTranslation("admin");
   const locale = i18n.language;
   const { data, error, reload } = useAsync(() => api.getDBBackup(), []);
@@ -103,6 +108,8 @@ export function DBBackupCard({ onBackup, backupBusy = false, offsite }: { onBack
     return t("dbbackup_daily_never_title");
   }
   const staleTitle = resolveStaleTitle();
+  let fixHintKey = dailyAlarm ? "dbbackup_daily_fix_hint" : "dbbackup_fix_hint";
+  if (cluster) fixHintKey = "dbbackup_fix_hint_cluster";
 
   const badge = (() => {
     switch (state) {
@@ -192,7 +199,7 @@ export function DBBackupCard({ onBackup, backupBusy = false, offsite }: { onBack
               <span className="font-mono">{last.schema_version ? `#${last.schema_version}` : "—"}</span>
             </Field>
             <div className="col-span-2 min-w-0 space-y-1 lg:col-span-4">
-              <dt className="text-[11px] font-medium text-muted-foreground">{t("dbbackup_field_file")}</dt>
+              <dt className="text-[11px] font-medium text-muted-foreground">{t(cluster ? "dbbackup_field_file_cluster" : "dbbackup_field_file")}</dt>
               <dd className="break-all font-mono text-xs text-foreground">
                 {last.dir.replace(/\/+$/, "")}/{last.name}
               </dd>
@@ -207,10 +214,15 @@ export function DBBackupCard({ onBackup, backupBusy = false, offsite }: { onBack
               <div className="space-y-1">
                 <p className="font-semibold">{staleTitle}</p>
                 <p className="text-xs leading-relaxed text-destructive/90">
-                  {dailyAlarm ? t("dbbackup_daily_fix_hint") : t("dbbackup_fix_hint")}
+                  {t(fixHintKey)}
                 </p>
               </div>
             </div>
+            {cluster && (
+              <div className="space-y-2">
+                {CLUSTER_FIX_COMMANDS.map((cmd) => <CopyCommand key={cmd} command={cmd} />)}
+              </div>
+            )}
           </div>
         )}
 
@@ -227,7 +239,7 @@ export function DBBackupCard({ onBackup, backupBusy = false, offsite }: { onBack
           </div>
         )}
 
-        {data && (
+        {data && !cluster && (
           <p className="rounded-md border border-border/40 bg-muted/15 p-3 text-[11px] leading-relaxed text-muted-foreground">
             {t(offsite ? "dbbackup_offsite_on" : "dbbackup_offsite_note")}
           </p>
