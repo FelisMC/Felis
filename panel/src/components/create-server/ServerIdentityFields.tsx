@@ -39,7 +39,11 @@ export function ServerIdentityFields({
     issue === "reserved" ? t("create_server_name_reserved", { name: value }) : t("create_server_name_invalid");
   const hintClass = (value: string, issue: ServerNameIssue | null) =>
     value && issue ? "text-xs text-destructive" : "text-xs text-muted-foreground";
-  const previewHost = hostFor(subdomain || "name", cfg) || "—";
+  const previewSub = subdomain || "name";
+  const previewHost = hostFor(previewSub, cfg);
+  const subdomainHint = previewHost
+    ? t("create_server_subdomain_hint", { host: previewHost })
+    : t("create_server_subdomain_hint_no_domain", { sub: previewSub });
 
   return (
     <>
@@ -55,10 +59,9 @@ export function ServerIdentityFields({
         />
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
           <span className="truncate font-mono">
-            {t("create_server_address_preview", {
-              name: name || "name",
-              host: previewHost,
-            })}
+            {previewHost
+              ? t("create_server_address_preview", { name: name || "name", host: previewHost })
+              : t("create_server_id_preview", { name: name || "name" })}
           </span>
           <button
             type="button"
@@ -99,9 +102,7 @@ export function ServerIdentityFields({
               aria-describedby="cs-sub-hint"
             />
             <p id="cs-sub-hint" className={hintClass(subdomain, subdomainIssue)}>
-              {subdomain && subdomainIssue
-                ? issueText(subdomainIssue, subdomain)
-                : t("create_server_subdomain_hint", { host: previewHost })}
+              {subdomain && subdomainIssue ? issueText(subdomainIssue, subdomain) : subdomainHint}
             </p>
           </div>
         </div>

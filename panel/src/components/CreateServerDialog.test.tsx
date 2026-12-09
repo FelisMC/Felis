@@ -42,9 +42,9 @@ beforeEach(() => {
   calls.fleetUsage.mockResolvedValue(usageWithout);
 });
 
-async function openDialog(features?: PlatformFeaturesSettings) {
+async function openDialog(features?: PlatformFeaturesSettings, dialogCfg = cfg) {
   const user = userEvent.setup();
-  const node = <CreateServerDialog cfg={cfg} onCreated={onCreated} />;
+  const node = <CreateServerDialog cfg={dialogCfg} onCreated={onCreated} />;
   render(
     features ? (
       <FeaturesContext.Provider value={{ features, loaded: true, apply: vi.fn(), reload: vi.fn() }}>
@@ -346,6 +346,15 @@ describe("CreateServerDialog names", () => {
 
     expect(screen.getByText(/Will be reachable at smp\.example\.test/)).toBeTruthy();
     expect(subdomainBox().getAttribute("aria-invalid")).toBe("false");
+  });
+
+  it("without a root domain shows the ID alone and says where the subdomain will apply", async () => {
+    const user = await openDialog(undefined, { ...cfg, rootDomain: "" });
+    await user.type(titleBox(), "smp");
+
+    expect(screen.getByText("ID smp")).toBeTruthy();
+    await openIdentity(user);
+    expect(screen.getByText("Once a cluster root domain is set, the address will be smp.<root domain>.")).toBeTruthy();
   });
 });
 
