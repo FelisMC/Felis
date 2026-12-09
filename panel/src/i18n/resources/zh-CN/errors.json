@@ -19,7 +19,7 @@
   "subdomain_taken": "该子域名已被占用。",
   "already_exists": "同名服务器已存在。",
   "world_volume_exists": "同名服务器的世界卷仍存在。请使用其他名称，或由运维确认并处理旧世界卷。",
-  "server_retiring": "服务器已进入放弃或删除流程，将在下一次每日回收时处理。撤销请求前无法启动或认领。",
+  "server_retiring": "服务器已进入放弃或删除流程，将在下一次回收任务运行时处理。撤销请求前无法启动或认领。",
   "confirm_mismatch": "请输入节点名称以确认故障切换。",
   "system_server": "系统服务器由平台管理，不允许放弃、删除或分配。",
   "world_volume_orphaned": "服务器的 MinecraftServer 资源已被手动删除，但世界卷仍存在。请由运维归档并删除残留世界卷，再删除服务器记录。",

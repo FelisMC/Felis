@@ -19,7 +19,7 @@
   "subdomain_taken": "That subdomain is already in use.",
   "already_exists": "A server with that name already exists.",
   "world_volume_exists": "A world volume from a server of the same name still exists. Use a different name or request an operator to verify and process the existing volume.",
-  "server_retiring": "The server is pending release or deletion at the next daily reclaim run. Startup and claiming are unavailable until the request is cancelled.",
+  "server_retiring": "The server is pending release or deletion at the next reclaim run. Startup and claiming are unavailable until the request is cancelled.",
   "confirm_mismatch": "Type the node name to confirm the failover.",
   "system_server": "System servers are managed by the platform and cannot be released, deleted or assigned.",
   "world_volume_orphaned": "The server’s MinecraftServer resource was manually deleted, but its world volume remains. An operator must archive and remove the remaining volume before deleting the server record.",
