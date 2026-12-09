@@ -596,6 +596,28 @@ func TestDeleteBackup(t *testing.T) {
 		}
 	})
 
+	t.Run("former owner deletes the archive of a name someone else now holds -> 200", func(t *testing.T) {
+		api, repo := mk(owner)
+		repo.byName["survival"] = &ServerRecord{Name: "survival", OwnerID: "owner2"}
+		if w := del(api, "bk1"); w.Code != http.StatusOK {
+			t.Fatalf("code = %d, want 200 (%s)", w.Code, w.Body.String())
+		}
+		if status(repo, "bk1") != "expired" {
+			t.Fatalf("bk1 = %s, want expired", status(repo, "bk1"))
+		}
+	})
+
+	t.Run("the name's new owner cannot delete the former owner's archive -> 404", func(t *testing.T) {
+		api, repo := mk(&Principal{UserID: "owner2", Email: "owner2@example.net", Role: "user"})
+		repo.byName["survival"] = &ServerRecord{Name: "survival", OwnerID: "owner2"}
+		if w := del(api, "bk1"); w.Code != http.StatusNotFound || decodeErr(t, w) != "no_backup" {
+			t.Fatalf("code = %d body %s, want 404 no_backup", w.Code, w.Body.String())
+		}
+		if status(repo, "bk1") != "present" {
+			t.Fatalf("bk1 = %s, want present", status(repo, "bk1"))
+		}
+	})
+
 	t.Run("admin deletes another's backup -> 200", func(t *testing.T) {
 		api, repo := mk(admin)
 		if w := del(api, "bk2"); w.Code != http.StatusOK {

@@ -89,7 +89,9 @@ func (a *API) handleDeleteBackup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, recErr)
 		return
 	}
-	if recErr == nil {
+	// The former owner keeps their archive even after someone else takes the server name.
+	formerOwner := p.UserID != "" && backup.FormerOwner == p.UserID
+	if recErr == nil && !(formerOwner && rec.OwnerID != backup.FormerOwner) {
 		allowed, collabRole, cerr := a.checkServerAccess(r.Context(), p, backup.ServerName, rec, ActionManage)
 		if cerr != nil {
 			writeError(w, r, cerr)
@@ -107,7 +109,7 @@ func (a *API) handleDeleteBackup(w http.ResponseWriter, r *http.Request) {
 			writeError(w, r, newError(http.StatusNotFound, "no_backup", "no matching backup exists"))
 			return
 		}
-	} else if !p.IsAdmin() && (p.UserID == "" || backup.FormerOwner != p.UserID) {
+	} else if recErr != nil && !p.IsAdmin() && !formerOwner {
 		writeError(w, r, newError(http.StatusNotFound, "no_backup", "no matching backup exists"))
 		return
 	}
