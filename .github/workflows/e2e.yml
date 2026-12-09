@@ -164,6 +164,68 @@ jobs:
           spoof_code="$(curl -sk -o /dev/null -w '%{http_code}' -H 'Host: evil.example.com' -H "Cookie: __Host-felis_session=${session}" "${base}/api/v1/settings/node-control")"
           echo "GET spoofed Host -> ${spoof_code}"
           test "$spoof_code" = "403"
+          # The nightly CronJobs must finish and leave the records the panel reads.
+          for cj in felis-db-backup felis-update-check; do
+            k3s kubectl -n felis create job "${cj}-e2e" --from="cronjob/${cj}"
+          done
+          for cj in felis-db-backup felis-update-check; do
+            k3s kubectl -n felis wait --for=condition=complete "job/${cj}-e2e" --timeout=5m \
+              || { k3s kubectl -n felis logs "job/${cj}-e2e" --all-containers --tail=50; exit 1; }
+          done
+          curl -skf -b /tmp/e2e-cookies.txt "${base}/api/v1/platform/db-backup" | python3 -c '
+          import json, sys
+          st = json.load(sys.stdin)
+          assert st.get("last") and st["last"].get("label") == "daily" and st.get("stale") is False, st
+          '
+          curl -skf -b /tmp/e2e-cookies.txt "${base}/api/v1/updates/report" | python3 -c '
+          import json, sys
+          st = json.load(sys.stdin)
+          assert st.get("report") and st.get("stale") is False, st
+          '
+
+      - name: Restart the controller with the installer's node settings
+        env:
+          KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+          IMAGE: ghcr.io/felismc/felis:${{ steps.meta.outputs.tag }}
+        run: |
+          k3s kubectl -n felis create job felis-build-tools-e2e --from=cronjob/felis-build-tools
+          k3s kubectl -n felis wait --for=condition=complete job/felis-build-tools-e2e --timeout=15m \
+            || { k3s kubectl -n felis logs job/felis-build-tools-e2e --tail=50; exit 1; }
+          # configure_registry_mirror restarts k3s, which a quarantined re-registration must survive.
+          sudo NAMESPACE=felis bash -c '
+            set -euo pipefail
+            log() { echo "$*"; }
+            die() { echo "$*" >&2; exit 1; }
+            for f in quarantine_controller_registration configure_registry_mirror; do
+              eval "$(sed -n "/^${f}() {/,/^}/p" deploy/install.sh)"
+            done
+            quarantine_controller_registration
+            configure_registry_mirror
+          '
+          k3s kubectl -n felis rollout status deploy/felis-api --timeout=3m
+          sudo k3s crictl pull registry.felis.svc:5000/mirror/eclipse-temurin:21-jre
+          test -z "$(k3s kubectl get nodes -o jsonpath='{.items[*].spec.taints}')"
+          k3s kubectl apply -f - <<EOF
+          apiVersion: v1
+          kind: Pod
+          metadata:
+            name: e2e-egress-gate
+            namespace: minecraft
+            labels:
+              felis.lolicon.best/component: server
+              felis.lolicon.best/managed-by: felis-operator
+          spec:
+            restartPolicy: Never
+            automountServiceAccountToken: false
+            containers:
+              - name: gate
+                image: ${IMAGE}
+                imagePullPolicy: Never
+                command: ["/usr/local/bin/felis", "egress-gate", "--wait", "60s", "--probe", "felis-api.felis.svc.cluster.local:443"]
+          EOF
+          k3s kubectl -n minecraft wait --for=jsonpath='{.status.phase}'=Succeeded pod/e2e-egress-gate --timeout=2m \
+            || { k3s kubectl -n minecraft logs pod/e2e-egress-gate; exit 1; }
+          k3s kubectl -n minecraft delete pod e2e-egress-gate
 
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
