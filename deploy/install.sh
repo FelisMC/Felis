@@ -399,6 +399,7 @@ Usage:
   felis status                   Show control-plane pods, services and cronjobs
   felis logs [api|operator|postgres]
                                  Tail control-plane logs (default: api)
+  felis mirror-build-tools       Copy the servers' Java runtimes into the platform registry now
   felis node list                List cluster nodes
   felis node token [ttl] [--ttl dur] [--out file]
                                  Create a single-use worker join token (default: 10m, max: 1h)
@@ -416,6 +417,9 @@ USAGE
     ;;
   status)
     exec $KUBECTL -n "$NS" get pods,svc,cronjobs
+    ;;
+  mirror-build-tools)
+    exec $KUBECTL -n "$NS" create job "felis-build-tools-$(date +%s)" --from=cronjob/felis-build-tools
     ;;
   logs)
     shift
@@ -583,6 +587,22 @@ done
 /usr/local/bin/k3s kubectl get nodes | grep " Ready " >/dev/null || die "k3s node did not become Ready in time"
 label_controller_nodes
 
+# Felis admits only kubelets that register quarantined, and a restarted controller registers again; its existing Node keeps its own taints.
+quarantine_controller_registration() {
+  local file=/etc/rancher/k3s/config.yaml.d/10-felis-controller.yaml tmp
+  tmp="$(mktemp)"
+  printf 'node-taint+:\n  - "felis.lolicon.best/unapproved=true:NoSchedule"\n' > "$tmp"
+  if [ -f "$file" ] && cmp -s "$tmp" "$file"; then
+    rm -f "$tmp"
+    return 0
+  fi
+  mkdir -p "$(dirname "$file")"
+  install -m 0600 "$tmp" "$file"
+  rm -f "$tmp"
+}
+
+quarantine_controller_registration
+
 install_helm() {
   if command -v helm >/dev/null 2>&1; then
     return 0
@@ -735,6 +755,37 @@ fi
 
 install_controller_cli_wrapper
 
+# configure_registry_mirror lets containerd pull server images from the in-cluster registry through its Service address.
+configure_registry_mirror() {
+  local file=/etc/rancher/k3s/registries.yaml ip tmp
+  ip="$(/usr/local/bin/k3s kubectl -n "$NAMESPACE" get service registry -o jsonpath='{.spec.clusterIP}' 2>/dev/null || true)"
+  if [ -z "$ip" ]; then
+    log "WARNING: could not read the registry Service address; servers cannot start until ${file} mirrors registry.${NAMESPACE}.svc:5000."
+    return 0
+  fi
+  if [ -f "$file" ] && ! grep -q "registry\.${NAMESPACE}\.svc" "$file"; then
+    log "WARNING: ${file} has other mirrors; add registry.${NAMESPACE}.svc:5000 -> http://${ip}:5000 to it and restart k3s so servers can start."
+    return 0
+  fi
+  tmp="$(mktemp)"
+  printf 'mirrors:\n  "registry.%s.svc:5000":\n    endpoint:\n      - "http://%s:5000"\n' "$NAMESPACE" "$ip" > "$tmp"
+  if [ -f "$file" ] && cmp -s "$tmp" "$file"; then
+    rm -f "$tmp"
+    return 0
+  fi
+  install -m 0600 "$tmp" "$file"
+  rm -f "$tmp"
+  log "restarting k3s to load the registry mirror (registry.${NAMESPACE}.svc:5000 -> http://${ip}:5000)..."
+  systemctl restart k3s
+  for _ in $(seq 1 60); do
+    /usr/local/bin/k3s kubectl get nodes 2>/dev/null | grep " Ready " >/dev/null && return 0
+    sleep 2
+  done
+  die "k3s did not come back after loading the registry mirror"
+}
+
+configure_registry_mirror
+
 wait_for_api_ready() {
   log "waiting for felis-api to become Ready..."
   local last_state=""
@@ -765,6 +816,13 @@ wait_for_api_ready() {
 }
 
 wait_for_api_ready
+
+# Run the nightly jobs once now: servers need the Java runtimes, and the panel starts with a backup and a version record.
+for job in felis-build-tools felis-db-backup felis-update-check; do
+  /usr/local/bin/k3s kubectl -n "$NAMESPACE" get cronjob "$job" >/dev/null 2>&1 || continue
+  /usr/local/bin/k3s kubectl -n "$NAMESPACE" create job "${job}-install-$(date +%s)" --from="cronjob/${job}" >/dev/null \
+    || log "WARNING: could not start ${job} now; it runs on its schedule."
+done
 
 log "generating one-time Web /setup link..."
 /usr/local/bin/felis setup-link

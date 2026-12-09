@@ -458,7 +458,7 @@ remove_host_files() {
   rm -rf "$OPT_DIR"
   rm -f "$HOST_BIN" "${HOST_BIN}.new" "${HOST_BIN}.prev"
   if felis_bin_link; then rm -f "$HOST_BIN_LINK"; fi
-  rm -f /etc/profile.d/felis.sh /etc/rancher/k3s/config.yaml.d/10-felis-worker.yaml /etc/rancher/k3s/felis-worker-token
+  rm -f /etc/profile.d/felis.sh /etc/rancher/k3s/config.yaml.d/10-felis-worker.yaml /etc/rancher/k3s/config.yaml.d/10-felis-controller.yaml /etc/rancher/k3s/felis-worker-token
   # The release assets an install that stopped part way left for its rerun: downloads, not
   # data, so keep-data mode drops them too.
   rm -rf "${DATA_DIR}/artifacts"
