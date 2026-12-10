@@ -45,9 +45,11 @@ COPY --from=plugin /felis-paper.jar /paper/plugins/felis-paper.jar
 COPY deploy/lobby/entrypoint.sh /usr/local/bin/felis-entrypoint.sh
 LABEL org.opencontainers.image.source="https://github.com/FelisMC/Felis" \
       org.opencontainers.image.licenses="AGPL-3.0-only AND GPL-3.0-only AND MIT"
-COPY --chmod=0644 LICENSE deploy/licenses/GPL-3.0.txt deploy/licenses/Paper-LICENSE.txt deploy/licenses/MIT-LuckPerms.txt /usr/share/licenses/felis/
+COPY LICENSE deploy/licenses/GPL-3.0.txt deploy/licenses/Paper-LICENSE.txt deploy/licenses/MIT-LuckPerms.txt /usr/share/licenses/felis/
 COPY deploy/game-stack.lock deploy/render-third-party-notices.sh /tmp/felis-notices/
 RUN /bin/sh /tmp/felis-notices/render-third-party-notices.sh lobby /usr/share/licenses/felis/THIRD_PARTY_NOTICES /tmp/felis-notices/game-stack.lock \
+    && chmod 0755 /usr/share/licenses /usr/share/licenses/felis \
+    && chmod 0644 /usr/share/licenses/felis/* \
     && rm -rf /tmp/felis-notices
 
 # The operator mounts the world PVC at /data. Runtime state lives there; /paper

@@ -47,9 +47,11 @@ COPY --from=plugin /felis-velocity.jar /opt/velocity/plugins/felis-velocity.jar
 COPY deploy/velocity/entrypoint.sh /usr/local/bin/felis-entrypoint.sh
 LABEL org.opencontainers.image.source="https://github.com/FelisMC/Felis" \
       org.opencontainers.image.licenses="AGPL-3.0-only AND GPL-3.0-only"
-COPY --chmod=0644 LICENSE deploy/licenses/GPL-3.0.txt /usr/share/licenses/felis/
+COPY LICENSE deploy/licenses/GPL-3.0.txt /usr/share/licenses/felis/
 COPY deploy/game-stack.lock deploy/render-third-party-notices.sh /tmp/felis-notices/
 RUN /bin/sh /tmp/felis-notices/render-third-party-notices.sh velocity /usr/share/licenses/felis/THIRD_PARTY_NOTICES /tmp/felis-notices/game-stack.lock \
+    && chmod 0755 /usr/share/licenses /usr/share/licenses/felis \
+    && chmod 0644 /usr/share/licenses/felis/* \
     && rm -rf /tmp/felis-notices
 
 # /velocity is the proxy's writable working directory; the chart mounts an emptyDir there.

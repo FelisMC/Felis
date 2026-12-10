@@ -21,9 +21,11 @@ RUN set -eu; \
 COPY deploy/paper/entrypoint.sh /usr/local/bin/felis-entrypoint.sh
 LABEL org.opencontainers.image.source="https://github.com/FelisMC/Felis" \
       org.opencontainers.image.licenses="AGPL-3.0-only AND GPL-3.0-only"
-COPY --chmod=0644 LICENSE deploy/licenses/GPL-3.0.txt deploy/licenses/Paper-LICENSE.txt /usr/share/licenses/felis/
+COPY LICENSE deploy/licenses/GPL-3.0.txt deploy/licenses/Paper-LICENSE.txt /usr/share/licenses/felis/
 COPY deploy/game-stack.lock deploy/render-third-party-notices.sh /tmp/felis-notices/
 RUN /bin/sh /tmp/felis-notices/render-third-party-notices.sh paper /usr/share/licenses/felis/THIRD_PARTY_NOTICES /tmp/felis-notices/game-stack.lock \
+    && chmod 0755 /usr/share/licenses /usr/share/licenses/felis \
+    && chmod 0644 /usr/share/licenses/felis/* \
     && rm -rf /tmp/felis-notices
 
 # Keep runtime data on /data and the immutable image JAR under /paper, outside file-editor access.
