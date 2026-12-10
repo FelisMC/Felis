@@ -47,7 +47,7 @@ import java.util.regex.Pattern;
 @Plugin(
         id = "felis-link",
         name = "Felis Velocity",
-        version = "0.2.0",
+        version = "0.1.0",
         description = "In-game /link plus domain-autostart routing: recognizes server subdomains, "
                 + "registers backends, wakes sleeping servers and holds players until ready.",
         authors = {"Felis"}

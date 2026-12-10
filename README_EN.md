@@ -14,7 +14,6 @@
 </div>
 
 > [!CAUTION]
-> **当前仅提供开发快照，已撤下公开 Release。仅供开发者在隔离的测试环境中验证，不建议普通用户部署。**
 > **此项目仍处于早期开发阶段，您不该在任何生产环境使用该项目。若产生任何问题，贵用户的使用行为与 FelisMC 团队无任何民事刑事法律关系。**<br>
 > **THIS PROJECT IS STILL WIP, YOU SHOULD DO NOT USE THIS PROJECT IN ANY PRODUCTION USAGE. WE ARE NOT RESPOND FOR ANY LEGAL OR HUMANLY PROBLEM.**
 
@@ -65,10 +64,10 @@ See [Requirements](https://docs.felismc.com/en/guide/requirements) for the full 
 
 **Install**
 
-On the controller host (pass `--dev` for the development channel):
+On the controller host (pass `--dev` for the development channel, or `--accept-eula` to accept the [Minecraft EULA](https://aka.ms/MinecraftEULA) and start the lobby during install):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --dev
+curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash
 ```
 
 The installer sets up k3s, Helm, and the `felis` CLI, then prints a one-time Web `/setup` link where you configure domain, access mode, SMTP, and storage in the browser. To add a worker node, install the worker runtime and bind it to the controller:

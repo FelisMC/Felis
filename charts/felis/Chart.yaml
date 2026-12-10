@@ -2,8 +2,8 @@ apiVersion: v2
 name: felis
 description: Kubernetes-native Minecraft server orchestration platform (100% containerized)
 type: application
-version: 0.3.0
-appVersion: "v0.3.0"
+version: 0.1.0
+appVersion: "v0.1.0"
 kubeVersion: ">=1.30.0-0"
 home: https://github.com/FelisMC/Felis
 sources:

@@ -14,7 +14,6 @@
 </div>
 
 > [!CAUTION]
-> **当前仅提供开发快照，已撤下公开 Release。仅供开发者在隔离的测试环境中验证，不建议普通用户部署。**
 > **此项目仍处于早期开发阶段，您不该在任何生产环境使用该项目。若产生任何问题，贵用户的使用行为与 FelisMC 团队无任何民事刑事法律关系。**<br>
 > **THIS PROJECT IS STILL WIP, YOU SHOULD DO NOT USE THIS PROJECT IN ANY PRODUCTION USAGE. WE ARE NOT RESPOND FOR ANY LEGAL OR HUMANLY PROBLEM.**
 
@@ -65,10 +64,10 @@ Felis 是一个自托管的 Minecraft 服务器托管平台。一条安装命令
 
 **安装**
 
-在主控主机执行（开发通道加 `--dev`）：
+在主控主机执行（开发通道加 `--dev`，若同时接受 [Minecraft EULA](https://aka.ms/MinecraftEULA) 并启用大厅服务器则加 `--accept-eula`）：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --dev
+curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash
 ```
 
 安装完成后会自动注册 `felis` 命令并打印一次性 Web `/setup` 链接，在浏览器中完成域名、访问方式（直连 / Cloudflare Tunnel / 反向代理）、邮件与存储配置。需要接入工作节点时，在节点主机安装运行环境后绑定主控：

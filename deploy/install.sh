@@ -37,7 +37,7 @@ while [ "$#" -gt 0 ]; do
   case "$1" in
     --dev) CHANNEL="dev"; shift ;;
     --version)
-      val="${2:?--version requires a tag like v0.3.0}"
+      val="${2:?--version requires a tag like v0.1.0}"
       if ! is_valid_semver_tag "$val"; then
         printf '[felis] invalid --version %q (expected vX.Y.Z or vX.Y.Z-prerelease)\n' "$val" >&2
         exit 2

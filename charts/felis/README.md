@@ -32,7 +32,7 @@ Release charts pin `image.digest` to the built container digest (falling back to
 
 ```bash
 helm upgrade --install felis oci://ghcr.io/felismc/charts/felis \
-  --version 0.3.0 --namespace felis --create-namespace
+  --version 0.1.0 --namespace felis --create-namespace
 ```
 
 Dev channel (explicit opt-in only; add `--set velocity.lobbyEula=true` to accept the Minecraft EULA and start the lobby during install):
