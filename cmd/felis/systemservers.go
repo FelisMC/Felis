@@ -179,6 +179,10 @@ func lobbySystemServer(image, namespace string) (*v1alpha1.MinecraftServer, erro
 }
 
 func lobbySystemServerWithState(image, namespace string, state v1alpha1.DesiredState) (*v1alpha1.MinecraftServer, error) {
+	var env []v1alpha1.EnvVar
+	if state == v1alpha1.DesiredRunning {
+		env = []v1alpha1.EnvVar{{Name: "EULA", Value: "TRUE"}}
+	}
 	return buildSystemServer(systemServerSpec{
 		name:           naming.SystemLobbyServer,
 		subdomain:      naming.SystemLobbyServer,
@@ -189,6 +193,7 @@ func lobbySystemServerWithState(image, namespace string, state v1alpha1.DesiredS
 		storage:        "2Gi",
 		fallbackServer: naming.SystemLoginServer,
 		rcon:           true,
+		env:            env,
 	}, namespace)
 }
 

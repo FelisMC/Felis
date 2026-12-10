@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { MessageLine } from "@/components/MessageLine";
 import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
+import { EulaCheckbox } from "@/components/SoftwarePicker";
 import { api, humanizeError } from "@/lib/api";
 import { normalizeFeaturesDraft } from "@/lib/capabilities";
 import { useFeatures } from "@/lib/features";
@@ -20,6 +21,7 @@ export function SetupModeForm() {
   const reauth = useReauth();
   const [saved, setSaved] = useState<PlatformFeaturesSettings | null>(null);
   const [draft, setDraft] = useState<PlatformFeaturesSettings>(INITIAL_FEATURES);
+  const [lobbyEula, setLobbyEula] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
 
@@ -27,6 +29,7 @@ export function SetupModeForm() {
     if (!query.data) return;
     setSaved(query.data);
     setDraft(query.data);
+    setLobbyEula(false);
   }, [query.data]);
 
   const dirty =
@@ -35,15 +38,18 @@ export function SetupModeForm() {
       draft.useLobby !== saved.useLobby ||
       draft.customImages !== saved.customImages ||
       draft.allowSubmissions !== saved.allowSubmissions);
+  const lobbyEulaAccepted = saved?.lobbyEulaAccepted ?? saved?.useLobby ?? false;
+  const needsLobbyEula = Boolean(saved?.lobbyAvailable && draft.useLobby && !lobbyEulaAccepted);
   const busy = query.loading || saving || !saved;
 
   function patch(update: Partial<PlatformFeaturesSettings>) {
     setDraft((prev) => normalizeFeaturesDraft({ ...prev, ...update }));
+    if (update.useLobby === false) setLobbyEula(false);
     setMessage(null);
   }
 
   async function save() {
-    if (!saved || !dirty || busy) return;
+    if (!saved || !dirty || busy || (needsLobbyEula && !lobbyEula)) return;
     const normalized = normalizeFeaturesDraft(draft);
     setSaving(true);
     setMessage(null);
@@ -52,6 +58,7 @@ export function SetupModeForm() {
         api.setFeatures({
           mode: normalized.mode,
           useLobby: saved.lobbyAvailable ? normalized.useLobby : false,
+          ...(needsLobbyEula ? { acceptLobbyEula: lobbyEula } : {}),
           customImages: normalized.customImages,
           allowSubmissions: normalized.mode === "community" && normalized.customImages ? normalized.allowSubmissions : false,
           syncRequireAccountLink: normalized.mode !== saved.mode,
@@ -60,6 +67,7 @@ export function SetupModeForm() {
       );
       setSaved(next);
       setDraft(next);
+      setLobbyEula(false);
       apply(next);
       setMessage({ kind: "success", text: t("admin:features_saved") });
     } catch (err) {
@@ -146,11 +154,17 @@ export function SetupModeForm() {
         </div>
       </section>
 
+      {needsLobbyEula && (
+        <div className="rounded-lg border border-border p-3.5">
+          <EulaCheckbox checked={lobbyEula} onChange={setLobbyEula} disabled={busy} />
+        </div>
+      )}
+
       {message && <MessageLine kind={message.kind} message={message.text} />}
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 pt-4">
         <p className="text-xs text-muted-foreground">{t("auth:setup_mode_policy_note")}</p>
-        <Button size="sm" disabled={busy || !dirty} onClick={() => void save()}>
+        <Button size="sm" disabled={busy || !dirty || (needsLobbyEula && !lobbyEula)} onClick={() => void save()}>
           {saving ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Save className="mr-1.5 h-3.5 w-3.5" />}
           {t("admin:features_save")}
         </Button>

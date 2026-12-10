@@ -17,7 +17,7 @@ var bootstrapAssets embed.FS
 
 // Embed explicit source directories and verification metadata; exclude generated output and Gradle wrappers.
 //
-//go:embed deploy/game-stack.lock
+//go:embed LICENSE deploy/game-stack.lock deploy/render-third-party-notices.sh deploy/licenses/*.txt
 //go:embed deploy/limbo/Dockerfile deploy/limbo/entrypoint.sh
 //go:embed deploy/lobby/Dockerfile deploy/lobby/entrypoint.sh
 //go:embed deploy/paper/Dockerfile deploy/paper/entrypoint.sh

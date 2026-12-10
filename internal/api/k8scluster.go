@@ -270,8 +270,24 @@ func systemLobbyServerObject(namespace, image string) *v1alpha1.MinecraftServer 
 				Limits:   corev1.ResourceList{corev1.ResourceMemory: memQ},
 				Requests: corev1.ResourceList{corev1.ResourceMemory: memQ},
 			},
+			Env: []v1alpha1.EnvVar{{Name: "EULA", Value: "TRUE"}},
 		},
 	}
+}
+
+func ensureLobbyEULAEnv(env []v1alpha1.EnvVar) ([]v1alpha1.EnvVar, bool) {
+	for i := range env {
+		if env[i].Name != "EULA" {
+			continue
+		}
+		if env[i].Value == "TRUE" {
+			return env, false
+		}
+		out := append([]v1alpha1.EnvVar(nil), env...)
+		out[i].Value = "TRUE"
+		return out, true
+	}
+	return append(append([]v1alpha1.EnvVar(nil), env...), v1alpha1.EnvVar{Name: "EULA", Value: "TRUE"}), true
 }
 
 func (k *K8sCluster) EnsureSystemLobby(ctx context.Context, image string) error {
@@ -300,6 +316,24 @@ func (k *K8sCluster) EnsureSystemLobby(ctx context.Context, image string) error 
 	}
 	if ms.Labels[v1alpha1.LabelSystemRole] != naming.SystemLobbyServer {
 		return newError(http.StatusConflict, "conflict", "existing lobby server is not marked as the system lobby")
+	}
+	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var cur v1alpha1.MinecraftServer
+		if err := k.getServer(ctx, naming.SystemLobbyServer, &cur); err != nil {
+			return err
+		}
+		if cur.Labels[v1alpha1.LabelSystemRole] != naming.SystemLobbyServer {
+			return newError(http.StatusConflict, "conflict", "existing lobby server is not marked as the system lobby")
+		}
+		env, changed := ensureLobbyEULAEnv(cur.Spec.Env)
+		if !changed {
+			return nil
+		}
+		patch := client.MergeFromWithOptions(cur.DeepCopy(), client.MergeFromWithOptimisticLock{})
+		cur.Spec.Env = env
+		return k.c.Patch(ctx, &cur, patch)
+	}); err != nil {
+		return err
 	}
 	if ms.Status.Phase == v1alpha1.PhaseFailed && ms.Spec.DesiredState == v1alpha1.DesiredRunning {
 		return k.RetryStart(ctx, naming.SystemLobbyServer)

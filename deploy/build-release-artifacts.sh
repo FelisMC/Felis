@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: build-release-artifacts.sh <version> <out-dir>; buildx/binfmt support cross-architecture images.
+# Usage: build-release-artifacts.sh <version> <out-dir>; builds release binaries, plugin jar, and GPL source bundle.
 set -Eeuo pipefail
 
 log() { printf '\033[1;36m[release]\033[0m %s\n' "$*"; }
@@ -14,14 +14,7 @@ cd "$(dirname "$0")/.."
 # Keep in step with the Gradle image in deploy/{limbo,lobby}/Dockerfile and the plugin wrappers.
 PLUGIN_BUILD_IMAGE="gradle:9.9.3-jdk25@sha256:eac075c62b05b8129307dace8bdfd5da4e7c9c87ef0fc896324ef1608bab8742"
 
-REGISTRY_URL="registry.felis.svc:5000"
-REGISTRY_IMAGE="docker.io/library/registry:2.8.3@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373"
-POSTGRES_IMAGE="docker.io/library/postgres:18.6-trixie@sha256:5a5a84b19854a9ffaa54082c166ff4ec27473a361e496e5ea167f298f2da9722"
-# The final stage of the repo Dockerfile, the base every felis image runs on.
-FELIS_BASE_IMAGE="$(awk '$1 == "FROM" && $2 ~ /^gcr\.io\/distroless\// { print $2 }' Dockerfile)"
-[ -n "$FELIS_BASE_IMAGE" ] || die "the Dockerfile names no distroless base"
-
-# lock_value reads one KEY=value line of deploy/game-stack.lock: never sourced, values limited to URL and version characters.
+# lock_value reads one KEY=value line of deploy/game-stack.lock: never sourced, values limited to hex/version chars.
 lock_value() {
   local v
   v="$(awk -F= -v k="$1" '$1 == k { print substr($0, length(k) + 2); exit }' deploy/game-stack.lock)"
@@ -31,14 +24,11 @@ lock_value() {
   printf '%s' "$v"
 }
 
-# image_tag_for_version is bootstrap's: the tag bootstrap names this release's image with.
-image_tag_for_version() {
+commit_value() {
   local v
-  v="$(printf '%s' "$1" | tr -c 'A-Za-z0-9_.-' '-')"
-  case "$v" in
-    ""|dev|[!A-Za-z0-9_]*) printf 'demo' ;;
-    *) printf '%s' "${v:0:128}" ;;
-  esac
+  v="$(lock_value "$1")"
+  [[ "${#v}" -eq 40 ]] && [[ "$v" =~ ^[0-9a-f]+$ ]] || die "deploy/game-stack.lock: $1 must be a 40-char commit SHA"
+  printf '%s' "$v"
 }
 
 host_arch() {
@@ -83,7 +73,6 @@ HOST_FELIS="${OUT}/felis-linux-$(host_arch)"
 got="$("$HOST_FELIS" version | sed -n 1p)"
 [ "$got" = "felis ${VERSION}" ] || die "felis reports '${got}', want 'felis ${VERSION}': the version stamp did not reach the binary"
 
-# The command bootstrap's source path runs, on a copy of the tree so the checkout stays clean.
 log "building felis-velocity.jar in ${PLUGIN_BUILD_IMAGE%%@*}"
 mkdir -p "${WORK}/velocity"
 tar -C . --exclude=build --exclude=.gradle -cf - plugins/velocity plugins/shared | tar -C "${WORK}/velocity" -xf -
@@ -94,65 +83,30 @@ jars=( "${WORK}"/velocity/plugins/velocity/build/libs/felis-velocity-*.jar )
 [ "${#jars[@]}" -eq 1 ] && [ -f "${jars[0]}" ] || die "the felis-velocity build must produce exactly one plugin jar"
 install -m 0644 "${jars[0]}" "${OUT}/felis-velocity.jar"
 
-FELIS_IMAGE="${REGISTRY_URL}/felis/felis:$(image_tag_for_version "$VERSION")"
-game_build_args=(
-  --build-arg "LIMBO_JAR_URL=$(lock_value LIMBO_JAR_URL)"
-  --build-arg "LIMBO_JAR_SHA256=$(lock_value LIMBO_JAR_SHA256)"
-  --build-arg "LIMBO_SCHEM_URL=$(lock_value LIMBO_SCHEM_URL)"
-  --build-arg "LIMBO_SCHEM_SHA256=$(lock_value LIMBO_SCHEM_SHA256)"
-  --build-arg "LIMBO_VERSION=$(lock_value LIMBO_VERSION)"
-  --build-arg "PAPER_JAR_URL=$(lock_value PAPER_JAR_URL)"
-  --build-arg "PAPER_JAR_SHA256=$(lock_value PAPER_JAR_SHA256)"
-  --build-arg "LUCKPERMS_JAR_URL=$(lock_value LUCKPERMS_JAR_URL)"
-  --build-arg "LUCKPERMS_JAR_SHA256=$(lock_value LUCKPERMS_JAR_SHA256)"
-)
+log "rendering THIRD_PARTY_NOTICES.md and bundling GPL Corresponding Sources"
+deploy/render-third-party-notices.sh all "${OUT}/THIRD_PARTY_NOTICES.md"
+mkdir -p "${WORK}/gpl-sources/licenses"
+install -m 0644 "${OUT}/THIRD_PARTY_NOTICES.md" "${WORK}/gpl-sources/THIRD_PARTY_NOTICES.md"
+install -m 0644 deploy/licenses/*.txt "${WORK}/gpl-sources/licenses/"
 
-# oci_image <arch> <dest> <docker build args...> builds one image for one platform into an
-# OCI layout tar. No attestations: the bundle carries images only.
-oci_image() {
-  local arch="$1" dest="$2"
-  shift 2
-  docker buildx build --platform "linux/${arch}" --provenance=false --sbom=false \
-    --output "type=oci,dest=${dest}" "$@"
+fetch_gpl_source() {
+  local name="$1" repo="$2" key="$3" commit dest
+  commit="$(commit_value "$key")"
+  dest="${WORK}/gpl-sources/${name}-${commit}.tar.gz"
+  log "fetching ${repo}@${commit}"
+  curl -fsSL --retry 5 --retry-delay 2 \
+    "https://github.com/${repo}/archive/${commit}.tar.gz" -o "$dest" \
+    || die "failed to download Corresponding Source for ${repo}@${commit}"
+  gzip -t "$dest" || die "corrupt source archive downloaded for ${repo}@${commit}"
 }
 
-# bundle <arch> <group> <image-bundle flags...> writes one image tar and appends its lines
-# to the architecture's listing.
-bundle() {
-  local arch="$1" group="$2" name
-  shift 2
-  name="felis-image-${group}-linux-${arch}.tar"
-  "$HOST_FELIS" image-bundle --platform "linux/${arch}" \
-    --out "${OUT}/${name}" --list "${WORK}/${name}.txt" "$@"
-  awk -v b="$name" '{ print b, $0 }' "${WORK}/${name}.txt" >> "${OUT}/felis-images-linux-${arch}.txt"
-}
+fetch_gpl_source velocity PaperMC/Velocity VELOCITY_SOURCE_COMMIT
+fetch_gpl_source paper PaperMC/Paper PAPER_SOURCE_COMMIT
+fetch_gpl_source viaversion ViaVersion/ViaVersion VIAVERSION_SOURCE_COMMIT
+fetch_gpl_source viabackwards ViaVersion/ViaBackwards VIABACKWARDS_SOURCE_COMMIT
+fetch_gpl_source viarewind ViaVersion/ViaRewind VIAREWIND_SOURCE_COMMIT
 
-for arch in $ARCHES; do
-  # The control-plane image wraps the released binary itself, byte for byte, the way
-  # bootstrap wraps a downloaded binary.
-  log "building the linux/${arch} images"
-  mkdir -p "${WORK}/felis-${arch}"
-  cp "${OUT}/felis-linux-${arch}" "${WORK}/felis-${arch}/felis"
-  cat > "${WORK}/felis-${arch}/Dockerfile" <<EOF
-FROM ${FELIS_BASE_IMAGE}
-ENV PATH=/usr/local/bin:/usr/bin:/bin
-COPY --chmod=0755 felis /usr/local/bin/felis
-USER 65532:65532
-ENTRYPOINT ["/usr/local/bin/felis"]
-EOF
-  oci_image "$arch" "${WORK}/felis-${arch}.tar" "${WORK}/felis-${arch}"
-  for role in limbo lobby paper; do
-    oci_image "$arch" "${WORK}/${role}-${arch}.tar" -f "deploy/${role}/Dockerfile" "${game_build_args[@]}" .
-  done
-
-  bundle "$arch" felis --layout "felis=${FELIS_IMAGE}=${WORK}/felis-${arch}.tar"
-  bundle "$arch" game \
-    --layout "limbo=${REGISTRY_URL}/felis/limbo:demo=${WORK}/limbo-${arch}.tar" \
-    --layout "lobby=${REGISTRY_URL}/felis/lobby:demo=${WORK}/lobby-${arch}.tar" \
-    --layout "paper=${REGISTRY_URL}/felis/paper:demo=${WORK}/paper-${arch}.tar"
-  bundle "$arch" base --pull "registry=${REGISTRY_IMAGE}" --pull "postgres=${POSTGRES_IMAGE}"
-  rm -f "${WORK}"/*-"${arch}".tar
-done
+tar -czf "${OUT}/felis-gpl-sources.tar.gz" -C "${WORK}/gpl-sources" .
 
 log "writing SHA256SUMS"
 (cd "$OUT" && sha256sum -- *) > "${WORK}/SHA256SUMS"

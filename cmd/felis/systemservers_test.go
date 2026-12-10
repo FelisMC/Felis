@@ -65,6 +65,9 @@ func TestSystemServerFallbackPolicy(t *testing.T) {
 	if lobby.Spec.FallbackServer != naming.SystemLoginServer {
 		t.Errorf("lobby FallbackServer = %q, want %q", lobby.Spec.FallbackServer, naming.SystemLoginServer)
 	}
+	if len(lobby.Spec.Env) != 1 || lobby.Spec.Env[0].Name != "EULA" || lobby.Spec.Env[0].Value != "TRUE" {
+		t.Errorf("lobby Env = %+v, want [EULA=TRUE] when DesiredRunning", lobby.Spec.Env)
+	}
 }
 
 func TestBuildSystemServerRejectsLobbyFallback(t *testing.T) {
@@ -630,6 +633,9 @@ func TestEnsureSystemServersCreatesLobbyStoppedWhenDisabled(t *testing.T) {
 	}
 	if lobby.Spec.DesiredState != v1alpha1.DesiredStopped {
 		t.Fatalf("lobby DesiredState = %q, want Stopped", lobby.Spec.DesiredState)
+	}
+	if len(lobby.Spec.Env) != 0 {
+		t.Fatalf("disabled lobby Env = %+v, want empty until EULA is accepted", lobby.Spec.Env)
 	}
 	if err := cl.Get(ctx, client.ObjectKey{Namespace: "minecraft", Name: naming.SystemLoginServer}, &login); err != nil {
 		t.Fatalf("get login: %v", err)

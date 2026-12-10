@@ -19,6 +19,12 @@ RUN set -eu; \
     echo "$PAPER_JAR_SHA256  /paper/paper.jar" | sha256sum -c; \
     apt-get purge -y curl && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*
 COPY deploy/paper/entrypoint.sh /usr/local/bin/felis-entrypoint.sh
+LABEL org.opencontainers.image.source="https://github.com/FelisMC/Felis" \
+      org.opencontainers.image.licenses="AGPL-3.0-only AND GPL-3.0-only"
+COPY --chmod=0644 LICENSE deploy/licenses/GPL-3.0.txt deploy/licenses/Paper-LICENSE.txt /usr/share/licenses/felis/
+COPY deploy/game-stack.lock deploy/render-third-party-notices.sh /tmp/felis-notices/
+RUN /bin/sh /tmp/felis-notices/render-third-party-notices.sh paper /usr/share/licenses/felis/THIRD_PARTY_NOTICES /tmp/felis-notices/game-stack.lock \
+    && rm -rf /tmp/felis-notices
 
 # Keep runtime data on /data and the immutable image JAR under /paper, outside file-editor access.
 WORKDIR /data
@@ -30,7 +36,7 @@ USER 1000:1000
 # Keep FELIS_GAME_PORT aligned with the operator's GamePort.
 ENV FELIS_GAME_PORT=25565
 EXPOSE 25565
-# felis-entrypoint.sh writes eula.txt + server.properties, then execs `java -jar
-# /paper/paper.jar --nogui` from /data. Invoked via `sh` so no +x bit is needed from the
-# (Windows) build host.
+# felis-entrypoint.sh writes server.properties (and eula.txt when EULA=TRUE), then execs
+# `java -jar /paper/paper.jar --nogui` from /data. Invoked via `sh` so no +x bit is
+# needed from the (Windows) build host.
 ENTRYPOINT ["/bin/sh", "/usr/local/bin/felis-entrypoint.sh"]

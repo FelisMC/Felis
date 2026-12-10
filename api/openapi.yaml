@@ -346,6 +346,7 @@ components:
       required: [useLobby, mode, defaultServer, requireAccountLink, offlineAction, waitingSpace, fallbackServer, revision]
       properties:
         useLobby: { type: boolean, description: Enable the formal lobby server for post-login navigation and waiting; disabled without a lobby image. }
+        acceptLobbyEula: { type: boolean, description: Accepts the Minecraft EULA when enabling the Paper lobby server for the first time. }
         mode: { type: string, enum: [lobby, direct, domain], description: An install without the formal lobby refuses lobby and reads a stored lobby policy as domain. }
         defaultServer: { type: string, description: Required for direct mode; optional fallback destination for unmatched hostnames. }
         requireAccountLink: { type: boolean, description: Require Limbo web sign-in and panel association in addition to proxy game identity authentication. }
@@ -356,11 +357,12 @@ components:
 
     PlatformFeaturesSettings:
       type: object
-      required: [mode, lobbyAvailable, useLobby, requireAccountLink, customImages, allowSubmissions, revision]
+      required: [mode, lobbyAvailable, useLobby, lobbyEulaAccepted, requireAccountLink, customImages, allowSubmissions, revision]
       properties:
         mode: { type: string, enum: [team, community] }
         lobbyAvailable: { type: boolean }
         useLobby: { type: boolean }
+        lobbyEulaAccepted: { type: boolean }
         requireAccountLink: { type: boolean }
         customImages: { type: boolean }
         allowSubmissions: { type: boolean }
@@ -372,6 +374,7 @@ components:
       properties:
         mode: { type: string, enum: [team, community] }
         useLobby: { type: boolean }
+        acceptLobbyEula: { type: boolean }
         customImages: { type: boolean }
         allowSubmissions: { type: boolean }
         syncRequireAccountLink: { type: boolean }

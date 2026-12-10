@@ -7,11 +7,11 @@ Zero host config files, zero Docker on target servers, zero systemd timers.
 On any Linux host (Ubuntu, Debian, Rocky Linux, amd64 or arm64):
 
 ```bash
-# Stable
+# Stable (pass --accept-eula to accept https://aka.ms/MinecraftEULA and start the Paper lobby during install)
 curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash
 
 # Dev channel
-curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --dev
+curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --dev --accept-eula
 ```
 
 The installer sets up k3s, Helm, `/etc/profile.d/felis.sh` (`KUBECONFIG`), and `/usr/local/bin/felis`, then prints your one-time Web `/setup` URL to configure domain, Cloudflare Tunnel / reverse proxy, SMTP, and S3 in the browser.
@@ -35,7 +35,7 @@ helm upgrade --install felis oci://ghcr.io/felismc/charts/felis \
   --version 0.3.0 --namespace felis --create-namespace
 ```
 
-Dev channel (explicit opt-in only):
+Dev channel (explicit opt-in only; add `--set velocity.lobbyEula=true` to accept the Minecraft EULA and start the lobby during install):
 
 ```bash
 helm upgrade --install felis oci://ghcr.io/felismc/charts/felis \

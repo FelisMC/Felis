@@ -86,6 +86,11 @@ func TestEntryPolicyToggleSyncsLobbyServer(t *testing.T) {
 	view.UseLobby = true
 	view.WaitingSpace = "lobby"
 	body, _ := json.Marshal(view)
+	if w := do(a.ExternalHandler(), "PUT", path, string(body), jsonHeader); w.Code != 400 || decodeErr(t, w) != "eula_required" {
+		t.Fatalf("enable lobby without EULA: %d %s, want 400 eula_required", w.Code, w.Body.String())
+	}
+	view.AcceptLobbyEULA = true
+	body, _ = json.Marshal(view)
 	if w := do(a.ExternalHandler(), "PUT", path, string(body), jsonHeader); w.Code != 200 {
 		t.Fatalf("enable lobby: %d %s", w.Code, w.Body.String())
 	}

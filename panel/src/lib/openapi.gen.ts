@@ -4249,6 +4249,8 @@ export interface components {
         EntryPolicySettings: {
             /** @description Enable the formal lobby server for post-login navigation and waiting; disabled without a lobby image. */
             useLobby: boolean;
+            /** @description Accepts the Minecraft EULA when enabling the Paper lobby server for the first time. */
+            acceptLobbyEula?: boolean;
             /**
              * @description An install without the formal lobby refuses lobby and reads a stored lobby policy as domain.
              * @enum {string}
@@ -4275,6 +4277,7 @@ export interface components {
             mode: "team" | "community";
             lobbyAvailable: boolean;
             useLobby: boolean;
+            lobbyEulaAccepted: boolean;
             requireAccountLink: boolean;
             customImages: boolean;
             allowSubmissions: boolean;
@@ -4284,6 +4287,7 @@ export interface components {
             /** @enum {string} */
             mode: "team" | "community";
             useLobby?: boolean;
+            acceptLobbyEula?: boolean;
             customImages: boolean;
             allowSubmissions: boolean;
             syncRequireAccountLink?: boolean;
@@ -11754,6 +11758,8 @@ export interface operations {
             query?: {
                 /** @description Only this server's backups */
                 server?: string;
+                /** @description Only archives whose former owner no longer holds a server of that name, such as those of deleted servers */
+                detached?: boolean;
                 limit?: number;
                 offset?: number;
             };
@@ -11836,7 +11842,7 @@ export interface operations {
         requestBody?: {
             content: {
                 "application/json": {
-                    /** @description Which backup to restore; defaults to the latest for the server. */
+                    /** @description Which backup to restore; defaults to the latest for the server. A detached archive (see GET /backups?detached=true) may be restored into another server its former owner holds; an administrator may restore it into any server. */
                     backup_id?: string;
                     /**
                      * @description Back up the current world before overwriting it.
@@ -11858,7 +11864,7 @@ export interface operations {
                         /** @constant */
                         status: "restoring";
                         backup_id: string;
-                        /** @description Whether a safety snapshot runs first. False when the request turned it off, or when this install cannot take one. */
+                        /** @description Whether a safety snapshot runs first. False when the request turned it off, when this install cannot take one, or when the server has never started and its world volume is created for the restore. */
                         safety_snapshot: boolean;
                     };
                 };

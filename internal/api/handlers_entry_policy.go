@@ -26,7 +26,8 @@ type entryPolicy struct {
 
 type entryPolicyView struct {
 	entryPolicy
-	Revision string `json:"revision"`
+	Revision        string `json:"revision"`
+	AcceptLobbyEULA bool   `json:"acceptLobbyEula,omitempty"`
 }
 
 func defaultEntryPolicy(noLobby, lobbyDisabled, teamMode bool) entryPolicy {
@@ -184,6 +185,12 @@ func (a *API) handleSetEntryPolicy(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(409, "conflict", "player entry policy changed; reload before saving"))
 		return
 	}
+	enablingLobby := !a.NoLobby && body.UseLobby && !current.UseLobby
+	persistLobbyEULA, err := a.checkLobbyEULAOnEnable(r.Context(), enablingLobby, current.UseLobby, body.AcceptLobbyEULA)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
 	if !a.NoLobby {
 		if err := a.syncLobbyServer(r.Context(), body.UseLobby); err != nil {
 			writeError(w, r, err)
@@ -194,6 +201,12 @@ func (a *API) handleSetEntryPolicy(w http.ResponseWriter, r *http.Request) {
 	if err = a.Repo.CompareAndSetSetting(r.Context(), entryPolicyKey, expected, raw); err != nil {
 		writeError(w, r, err)
 		return
+	}
+	if persistLobbyEULA {
+		if err := a.Repo.SetSetting(r.Context(), lobbyEULAAcceptedKey, []byte("true")); err != nil {
+			writeError(w, r, err)
+			return
+		}
 	}
 	a.audit(r, "platform.entry_policy", "platform")
 	view, _, err := a.readEntryPolicy(r.Context())

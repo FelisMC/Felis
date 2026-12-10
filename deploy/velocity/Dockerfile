@@ -13,17 +13,23 @@ RUN cd plugins/velocity \
 FROM eclipse-temurin:21-jre@sha256:cff19e6215689161eb6162c11b86b0c60ddf802164f2eaf48d570f8fb79a36c5
 ARG VELOCITY_JAR_URL
 ARG VELOCITY_JAR_SHA256
-# Via versions supporting the locked game protocol; bump them together with deploy/game-stack.lock.
-ARG VIAVERSION_VERSION=5.12.0
-ARG VIAVERSION_SHA256=72c40a6a702d67f226fc9a0d8ad82aba1483fdabe2e6159bcdddb2dc070750b0
-ARG VIABACKWARDS_VERSION=5.12.0
-ARG VIABACKWARDS_SHA256=194e9250224632274d7b3c17e411e031a9223c1863c6f5138d53c721f07ab78d
-ARG VIAREWIND_VERSION=4.2.0
-ARG VIAREWIND_SHA256=d6634ba57bb82d5161c68dfb393571cdf40511a0beb1b04b8c7ed794a3532c6a
+# Via versions supporting the locked game protocol; passed from deploy/game-stack.lock.
+ARG VIAVERSION_VERSION
+ARG VIAVERSION_SHA256
+ARG VIABACKWARDS_VERSION
+ARG VIABACKWARDS_SHA256
+ARG VIAREWIND_VERSION
+ARG VIAREWIND_SHA256
 RUN set -eu; \
-    if [ -z "${VELOCITY_JAR_URL:-}" ] || [ -z "${VELOCITY_JAR_SHA256:-}" ]; then \
-      echo "ERROR: --build-arg VELOCITY_JAR_URL and VELOCITY_JAR_SHA256 are required (deploy/game-stack.lock)" >&2; exit 1; \
-    fi; \
+    for v in \
+      "${VELOCITY_JAR_URL:-}" "${VELOCITY_JAR_SHA256:-}" \
+      "${VIAVERSION_VERSION:-}" "${VIAVERSION_SHA256:-}" \
+      "${VIABACKWARDS_VERSION:-}" "${VIABACKWARDS_SHA256:-}" \
+      "${VIAREWIND_VERSION:-}" "${VIAREWIND_SHA256:-}"; do \
+      if [ -z "$v" ]; then \
+        echo "ERROR: VELOCITY_JAR_* and VIA* build-args are required (deploy/game-stack.lock)" >&2; exit 1; \
+      fi; \
+    done; \
     apt-get update && apt-get install -y --no-install-recommends curl ca-certificates; \
     mkdir -p /opt/velocity/plugins; \
     fetch() { \
@@ -39,6 +45,12 @@ RUN set -eu; \
     mkdir -p /velocity && chown 1000:1000 /velocity
 COPY --from=plugin /felis-velocity.jar /opt/velocity/plugins/felis-velocity.jar
 COPY deploy/velocity/entrypoint.sh /usr/local/bin/felis-entrypoint.sh
+LABEL org.opencontainers.image.source="https://github.com/FelisMC/Felis" \
+      org.opencontainers.image.licenses="AGPL-3.0-only AND GPL-3.0-only"
+COPY --chmod=0644 LICENSE deploy/licenses/GPL-3.0.txt /usr/share/licenses/felis/
+COPY deploy/game-stack.lock deploy/render-third-party-notices.sh /tmp/felis-notices/
+RUN /bin/sh /tmp/felis-notices/render-third-party-notices.sh velocity /usr/share/licenses/felis/THIRD_PARTY_NOTICES /tmp/felis-notices/game-stack.lock \
+    && rm -rf /tmp/felis-notices
 
 # /velocity is the proxy's writable working directory; the chart mounts an emptyDir there.
 WORKDIR /velocity

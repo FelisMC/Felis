@@ -114,7 +114,7 @@ npm run build
 2. **网络服务同样须提供源码**（AGPL 第 13 条）：通过网络向他人提供经修改的 Felis 服务时，即使未分发任何二进制文件，也须向这些用户提供修改后的完整源码。Felis 是通过网络访问的托管平台，几乎所有部署场景都适用此条款。
 3. **免责声明**：本项目按“原样”提供，作者不承担因使用本项目而产生的任何法律责任。
 
-详见[开源协议](https://docs.felismc.com/reference/license)。
+详见[开源协议](https://docs.felismc.com/reference/license)；镜像与发布产物所包含第三方组件的许可证声明及对应源码索引见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 ## 致谢
 

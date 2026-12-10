@@ -23,7 +23,20 @@ cp -f "$RUNTIME_DIR/paper.jar" "$DATA_DIR/paper.jar"
 cp -f "$RUNTIME_DIR/plugins/felis-paper.jar" "$DATA_DIR/plugins/felis-paper.jar"
 # Refresh the LuckPerms JAR only; preserve its PVC-backed database and configuration.
 cp -f "$RUNTIME_DIR/plugins/LuckPerms.jar" "$DATA_DIR/plugins/LuckPerms.jar"
-printf 'eula=true\n' > "$DATA_DIR/eula.txt"
+case "${EULA:-}" in
+  [Tt][Rr][Uu][Ee])
+    printf 'eula=true\n' > "$DATA_DIR/eula.txt"
+    ;;
+  *)
+    if [ -f "$DATA_DIR/eula.txt" ] && grep -Eq '^[[:space:]]*eula[[:space:]]*=[[:space:]]*[Tt][Rr][Uu][Ee][[:space:]]*$' "$DATA_DIR/eula.txt"; then
+      :
+    else
+      echo "felis-lobby: FATAL — Minecraft EULA has not been accepted." >&2
+      echo "  Read https://aka.ms/MinecraftEULA and set EULA=TRUE to accept it before starting this server." >&2
+      exit 1
+    fi
+    ;;
+esac
 cd "$DATA_DIR"
 
 # set_prop KEY VALUE — replace the key's line in server.properties, or append it if absent.

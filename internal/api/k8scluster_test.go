@@ -495,6 +495,9 @@ func TestEnsureSystemLobby(t *testing.T) {
 		if lobby.Spec.DesiredState != v1alpha1.DesiredRunning || !lobby.Spec.ReaperExempt || !lobby.Spec.Rcon.Enabled || lobby.Labels[v1alpha1.LabelSystemRole] != naming.SystemLobbyServer {
 			t.Fatalf("unexpected lobby spec/labels: %+v %+v", lobby.Labels, lobby.Spec)
 		}
+		if len(lobby.Spec.Env) != 1 || lobby.Spec.Env[0].Name != "EULA" || lobby.Spec.Env[0].Value != "TRUE" {
+			t.Fatalf("lobby Env = %+v, want [EULA=TRUE]", lobby.Spec.Env)
+		}
 	})
 
 	t.Run("starts stopped lobby and retries failed lobby", func(t *testing.T) {
@@ -515,6 +518,9 @@ func TestEnsureSystemLobby(t *testing.T) {
 		var got v1alpha1.MinecraftServer
 		if err := c.Get(ctx, types.NamespacedName{Namespace: "minecraft", Name: naming.SystemLobbyServer}, &got); err != nil || got.Spec.DesiredState != v1alpha1.DesiredRunning {
 			t.Fatalf("got = %+v, err = %v", got.Spec, err)
+		}
+		if len(got.Spec.Env) != 1 || got.Spec.Env[0].Name != "EULA" || got.Spec.Env[0].Value != "TRUE" {
+			t.Fatalf("started lobby Env = %+v, want [EULA=TRUE]", got.Spec.Env)
 		}
 
 		got.Status.Phase = v1alpha1.PhaseFailed

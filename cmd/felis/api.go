@@ -435,6 +435,7 @@ func buildAPIHandler(d apiBuildDeps, stderr io.Writer) (*api.API, error) {
 		NoLobby:                 cfg.Velocity.LobbyImage == "",
 		LobbyImage:              cfg.Velocity.LobbyImage,
 		LobbyDisabledByDefault:  !cfg.Velocity.DefaultUseLobby(),
+		LobbyEULAAccepted:       cfg.Velocity.DefaultUseLobby() || os.Getenv("FELIS_LOBBY_EULA") == "true",
 		DefaultMode:             cfg.Features.EffectiveMode(),
 		CustomImagesByDefault:   cfg.Features.DefaultCustomImages(),
 		AllowSubmissionsDefault: cfg.Features.DefaultAllowSubmissions(),

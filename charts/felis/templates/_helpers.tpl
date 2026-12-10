@@ -212,6 +212,7 @@ user_uploads_context = "/var/lib/felis/uploads"
 
 [velocity]
 game_port = {{ $root.Values.velocity.gamePort }}
+lobby_enabled = {{ if $root.Values.velocity.lobbyEula }}true{{ else }}false{{ end }}
 
 [auth]
 panel_hostname = {{ $panelHost | quote }}

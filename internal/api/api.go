@@ -29,6 +29,7 @@ type API struct {
 	NoLobby                 bool
 	LobbyImage              string
 	LobbyDisabledByDefault  bool
+	LobbyEULAAccepted       bool
 	DefaultMode             string
 	CustomImagesByDefault   bool
 	AllowSubmissionsDefault bool

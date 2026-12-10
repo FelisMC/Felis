@@ -16,6 +16,7 @@ import { Switch } from "@/components/ui/switch";
 import { ConfirmFooter } from "@/components/ConfirmFooter";
 import { MessageLine } from "@/components/MessageLine";
 import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
+import { EulaCheckbox } from "@/components/SoftwarePicker";
 import { api, humanizeError } from "@/lib/api";
 import { normalizeFeaturesDraft } from "@/lib/capabilities";
 import { useFeatures } from "@/lib/features";
@@ -56,12 +57,15 @@ export function PlatformModeCard({ onApplied }: { onApplied?: () => void }) {
   const [draft, setDraft] = useState<PlatformFeaturesSettings>(INITIAL);
   const [saving, setSaving] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [lobbyEula, setLobbyEula] = useState(false);
   const [syncLink, setSyncLink] = useState(true);
   const [syncSubmissions, setSyncSubmissions] = useState(true);
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
 
   const dirty = saved !== null && !draftEquals(draft, saved);
   const modeChanged = saved !== null && draft.mode !== saved.mode;
+  const lobbyEulaAccepted = saved?.lobbyEulaAccepted ?? saved?.useLobby ?? false;
+  const needsLobbyEula = Boolean(saved?.lobbyAvailable && draft.useLobby && !lobbyEulaAccepted);
   const busy = query.loading || saving || !saved;
 
   useUnsavedGuard(dirty);
@@ -71,15 +75,17 @@ export function PlatformModeCard({ onApplied }: { onApplied?: () => void }) {
     if (!query.data) return;
     setSaved(query.data);
     setDraft(query.data);
+    setLobbyEula(false);
   }, [query.data]);
 
   function change(update: Partial<PlatformFeaturesSettings>) {
     setDraft((prev) => normalizeFeaturesDraft({ ...prev, ...update }));
+    if (update.useLobby === false) setLobbyEula(false);
     setMessage(null);
   }
 
   async function commit(opts?: { syncRequireAccountLink?: boolean; allowSubmissions?: boolean }) {
-    if (!saved || !dirty || busy) return;
+    if (!saved || !dirty || busy || (needsLobbyEula && !lobbyEula)) return;
     const normalized = normalizeFeaturesDraft(draft);
     setSaving(true);
     setMessage(null);
@@ -88,6 +94,7 @@ export function PlatformModeCard({ onApplied }: { onApplied?: () => void }) {
         api.setFeatures({
           mode: normalized.mode,
           useLobby: saved.lobbyAvailable ? normalized.useLobby : false,
+          ...(needsLobbyEula ? { acceptLobbyEula: lobbyEula } : {}),
           customImages: normalized.customImages,
           allowSubmissions: opts?.allowSubmissions ?? normalized.allowSubmissions,
           syncRequireAccountLink: opts?.syncRequireAccountLink,
@@ -96,6 +103,7 @@ export function PlatformModeCard({ onApplied }: { onApplied?: () => void }) {
       );
       setSaved(next);
       setDraft(next);
+      setLobbyEula(false);
       setConfirmOpen(false);
       apply(next);
       onApplied?.();
@@ -108,7 +116,7 @@ export function PlatformModeCard({ onApplied }: { onApplied?: () => void }) {
   }
 
   function handleSaveClick() {
-    if (!dirty || busy) return;
+    if (!dirty || busy || (needsLobbyEula && !lobbyEula)) return;
     if (modeChanged) {
       setSyncLink(true);
       setSyncSubmissions(true);
@@ -211,6 +219,12 @@ export function PlatformModeCard({ onApplied }: { onApplied?: () => void }) {
           </div>
         </div>
 
+        {needsLobbyEula && (
+          <div className="rounded-lg border border-border px-3.5 py-2.5">
+            <EulaCheckbox checked={lobbyEula} onChange={setLobbyEula} disabled={busy} />
+          </div>
+        )}
+
         {query.error != null && <MessageLine kind="error" message={humanizeError(query.error)} />}
         {message && <MessageLine kind={message.kind} message={message.text} />}
       </CardContent>
@@ -225,13 +239,14 @@ export function PlatformModeCard({ onApplied }: { onApplied?: () => void }) {
               disabled={saving}
               onClick={() => {
                 if (saved) setDraft(saved);
+                setLobbyEula(false);
                 setMessage(null);
               }}
             >
               {t("platform_discard")}
             </Button>
           )}
-          <Button disabled={busy || !dirty} onClick={handleSaveClick}>
+          <Button disabled={busy || !dirty || (needsLobbyEula && !lobbyEula)} onClick={handleSaveClick}>
             {saving ? <Loader2 className="animate-spin" /> : <Save />}
             {t("features_save")}
           </Button>

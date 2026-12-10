@@ -115,12 +115,12 @@ var lobbyImage = []string{"paper.jar", "plugins/felis-paper.jar", "plugins/LuckP
 func TestLobbyEntrypointSeedsAndPreservesThePlayerCap(t *testing.T) {
 	t.Run("preserves an administrator capacity", func(t *testing.T) {
 		props := runEntrypoint(t, "deploy/lobby/entrypoint.sh", `RUNTIME_DIR="/paper"`, lobbyImage,
-			"#Minecraft server properties\nmax-players=20\nmotd=Kept as it was\n")
+			"#Minecraft server properties\nmax-players=20\nmotd=Kept as it was\n", "EULA=TRUE")
 		assertProp(t, props, "max-players", "20")
 		assertProp(t, props, "motd", "Kept as it was")
 	})
 	t.Run("on a first boot", func(t *testing.T) {
-		props := runEntrypoint(t, "deploy/lobby/entrypoint.sh", `RUNTIME_DIR="/paper"`, lobbyImage, "")
+		props := runEntrypoint(t, "deploy/lobby/entrypoint.sh", `RUNTIME_DIR="/paper"`, lobbyImage, "", "EULA=TRUE")
 		assertProp(t, props, "max-players", "200")
 		assertProp(t, props, "online-mode", "false")
 	})
@@ -129,7 +129,7 @@ func TestLobbyEntrypointSeedsAndPreservesThePlayerCap(t *testing.T) {
 func TestLobbyEntrypointWritesTheRconPasswordVerbatim(t *testing.T) {
 	const password = `a|b\c&d/e`
 	props := runEntrypoint(t, "deploy/lobby/entrypoint.sh", `RUNTIME_DIR="/paper"`, lobbyImage,
-		"enable-rcon=false\nrcon.password=stale\n", "RCON_PASSWORD="+password)
+		"enable-rcon=false\nrcon.password=stale\n", "EULA=TRUE", "RCON_PASSWORD="+password)
 	assertProp(t, props, "enable-rcon", "true")
 	assertProp(t, props, "rcon.password", password)
 }
@@ -140,13 +140,113 @@ func TestGameEntrypointsPassStdinToJava(t *testing.T) {
 	for _, tc := range []struct {
 		name, runtime string
 		files         []string
+		env           []string
 	}{
-		{"paper", `RUNTIME_DIR="/paper"`, []string{"paper.jar"}},
-		{"lobby", `RUNTIME_DIR="/paper"`, lobbyImage},
-		{"limbo", `RUNTIME_DIR="/limbo"`, limboImage},
+		{"paper", `RUNTIME_DIR="/paper"`, []string{"paper.jar"}, []string{"EULA=TRUE"}},
+		{"lobby", `RUNTIME_DIR="/paper"`, lobbyImage, []string{"EULA=TRUE"}},
+		{"limbo", `RUNTIME_DIR="/limbo"`, limboImage, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			runEntrypoint(t, "deploy/"+tc.name+"/entrypoint.sh", tc.runtime, tc.files, "")
+			runEntrypoint(t, "deploy/"+tc.name+"/entrypoint.sh", tc.runtime, tc.files, "", tc.env...)
+		})
+	}
+}
+
+func TestPaperEntrypointsRequireEULA(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		files []string
+	}{
+		{"paper", []string{"paper.jar"}},
+		{"lobby", lobbyImage},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scriptPath := "deploy/" + tc.name + "/entrypoint.sh"
+			setup := func(t *testing.T, existingEULA string) (string, string, string, string) {
+				t.Helper()
+				root := t.TempDir()
+				runtime, data, bin := filepath.Join(root, "image"), filepath.Join(root, "data"), filepath.Join(root, "bin")
+				for _, f := range tc.files {
+					p := filepath.Join(runtime, f)
+					if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(p, []byte("jar"), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				for _, d := range []string{data, bin} {
+					if err := os.MkdirAll(d, 0o755); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if existingEULA != "" {
+					if err := os.WriteFile(filepath.Join(data, "eula.txt"), []byte(existingEULA), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				marker := filepath.Join(root, "java.ran")
+				java := "#!/bin/sh\n: > \"$FELIS_TEST_JAVA_RAN\"\n"
+				if err := os.WriteFile(filepath.Join(bin, "java"), []byte(java), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				script := readGameStackFile(t, scriptPath)
+				script = strings.Replace(script, `RUNTIME_DIR="/paper"`, `RUNTIME_DIR="`+runtime+`"`, 1)
+				script = strings.Replace(script, `DATA_DIR="/data"`, `DATA_DIR="`+data+`"`, 1)
+				p := filepath.Join(root, "entrypoint.sh")
+				if err := os.WriteFile(p, []byte(script), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				return p, bin, data, marker
+			}
+
+			for _, val := range []string{"", "false"} {
+				p, bin, _, marker := setup(t, "")
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				cmd := exec.CommandContext(ctx, "sh", p)
+				env := []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "FELIS_FORWARDING_SECRET=fwd-test", "FELIS_TEST_JAVA_RAN=" + marker}
+				if val != "" {
+					env = append(env, "EULA="+val)
+				}
+				cmd.Env = env
+				out, err := cmd.CombinedOutput()
+				cancel()
+				if err == nil {
+					t.Fatalf("%s with EULA=%q unexpectedly succeeded", tc.name, val)
+				}
+				if !strings.Contains(string(out), "https://aka.ms/MinecraftEULA") {
+					t.Fatalf("%s error output missing EULA URL: %s", tc.name, out)
+				}
+				if _, statErr := os.Stat(marker); statErr == nil {
+					t.Fatalf("%s executed java without EULA acceptance", tc.name)
+				}
+			}
+
+			p, bin, data, marker := setup(t, "")
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			cmd := exec.CommandContext(ctx, "sh", p)
+			cmd.Env = []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "FELIS_FORWARDING_SECRET=fwd-test", "FELIS_TEST_JAVA_RAN=" + marker, "EULA=TRUE"}
+			out, err := cmd.CombinedOutput()
+			cancel()
+			if err != nil {
+				t.Fatalf("%s with EULA=TRUE failed: %v\n%s", tc.name, err, out)
+			}
+			if b, err := os.ReadFile(filepath.Join(data, "eula.txt")); err != nil || string(b) != "eula=true\n" {
+				t.Fatalf("%s eula.txt = %q, err=%v", tc.name, b, err)
+			}
+
+			p2, bin2, _, marker2 := setup(t, "eula=true\n")
+			ctx2, cancel2 := context.WithTimeout(context.Background(), 10*time.Second)
+			cmd2 := exec.CommandContext(ctx2, "sh", p2)
+			cmd2.Env = []string{"PATH=" + bin2 + ":" + os.Getenv("PATH"), "FELIS_FORWARDING_SECRET=fwd-test", "FELIS_TEST_JAVA_RAN=" + marker2}
+			out2, err2 := cmd2.CombinedOutput()
+			cancel2()
+			if err2 != nil {
+				t.Fatalf("%s with existing eula.txt failed: %v\n%s", tc.name, err2, out2)
+			}
+			if _, statErr := os.Stat(marker2); statErr != nil {
+				t.Fatalf("%s did not execute java with existing eula.txt", tc.name)
+			}
 		})
 	}
 }

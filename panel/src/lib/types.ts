@@ -1447,6 +1447,7 @@ export interface DoctorView {
 
 export interface EntryPolicySettings {
   useLobby: boolean;
+  acceptLobbyEula?: boolean;
   mode: "lobby" | "direct" | "domain";
   defaultServer: string;
   requireAccountLink: boolean;
@@ -1462,6 +1463,7 @@ export interface PlatformFeaturesSettings {
   mode: PlatformMode;
   useLobby: boolean;
   lobbyAvailable: boolean;
+  lobbyEulaAccepted?: boolean;
   customImages: boolean;
   allowSubmissions: boolean;
   requireAccountLink: boolean;
@@ -1471,6 +1473,7 @@ export interface PlatformFeaturesSettings {
 export interface SetPlatformFeaturesRequest {
   mode: PlatformMode;
   useLobby?: boolean;
+  acceptLobbyEula?: boolean;
   customImages: boolean;
   allowSubmissions: boolean;
   syncRequireAccountLink?: boolean;

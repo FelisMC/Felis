@@ -115,4 +115,33 @@ describe("PlatformModeCard", () => {
     await waitFor(() => expect(screen.getByText(t("features_lobby_unavailable"))).toBeTruthy());
     expect((lobbySwitch as HTMLButtonElement).disabled).toBe(true);
   });
+
+  it("requires accepting the Minecraft EULA when enabling the lobby for the first time", async () => {
+    const user = userEvent.setup();
+    calls.getFeatures.mockResolvedValue({ ...INITIAL, lobbyEulaAccepted: false });
+    renderCard();
+    const lobbySwitch = await screen.findByRole("switch", { name: t("features_lobby_label") });
+    await waitFor(() => expect((lobbySwitch as HTMLButtonElement).disabled).toBe(false));
+
+    await user.click(lobbySwitch);
+    const eulaBox = await screen.findByRole("checkbox", { name: /Minecraft/ });
+    const save = screen.getByRole("button", { name: t("features_save") }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+
+    await user.click(eulaBox);
+    expect(save.disabled).toBe(false);
+    await user.click(save);
+
+    await waitFor(() =>
+      expect(calls.setFeatures).toHaveBeenCalledWith({
+        mode: "team",
+        useLobby: true,
+        acceptLobbyEula: true,
+        customImages: false,
+        allowSubmissions: false,
+        syncRequireAccountLink: undefined,
+        revision: "rev-1",
+      }),
+    );
+  });
 });

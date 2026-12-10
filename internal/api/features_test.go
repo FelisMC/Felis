@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
+	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/software"
 )
 
@@ -52,7 +53,7 @@ func TestFeaturesFailClosedDefaults(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Mode != ModeTeam || got.UseLobby || got.RequireAccountLink || got.CustomImages || got.AllowSubmissions || !got.LobbyAvailable {
+	if got.Mode != ModeTeam || got.UseLobby || got.LobbyEULAAccepted || got.RequireAccountLink || got.CustomImages || got.AllowSubmissions || !got.LobbyAvailable {
 		t.Fatalf("unexpected default features: %+v", got)
 	}
 	if got.Revision == "" {
@@ -272,6 +273,7 @@ func TestModeHotSwitchPreservesOwnershipAndSyncsCheckboxes(t *testing.T) {
 	body, _ := json.Marshal(setFeaturesRequest{
 		Mode:                   ModeCommunity,
 		UseLobby:               &tr,
+		AcceptLobbyEULA:        true,
 		CustomImages:           true,
 		AllowSubmissions:       true,
 		SyncRequireAccountLink: &tr,
@@ -283,7 +285,7 @@ func TestModeHotSwitchPreservesOwnershipAndSyncsCheckboxes(t *testing.T) {
 	}
 	var updated platformFeaturesView
 	_ = json.Unmarshal(w.Body.Bytes(), &updated)
-	if updated.Mode != ModeCommunity || !updated.UseLobby || !updated.RequireAccountLink || !updated.CustomImages || !updated.AllowSubmissions {
+	if updated.Mode != ModeCommunity || !updated.UseLobby || !updated.LobbyEULAAccepted || !updated.RequireAccountLink || !updated.CustomImages || !updated.AllowSubmissions {
 		t.Fatalf("unexpected updated features: %+v", updated)
 	}
 	if _, ok := cl.byName["lobby"]; !ok {
@@ -361,7 +363,7 @@ func TestDisabledLobbyBlocksWakeRestartAndListExposure(t *testing.T) {
 	var cur platformFeaturesView
 	_ = json.Unmarshal(w.Body.Bytes(), &cur)
 	tr := true
-	body, _ := json.Marshal(setFeaturesRequest{Mode: ModeTeam, UseLobby: &tr, Revision: cur.Revision})
+	body, _ := json.Marshal(setFeaturesRequest{Mode: ModeTeam, UseLobby: &tr, AcceptLobbyEULA: true, Revision: cur.Revision})
 	if w := do(a.ExternalHandler(), "PUT", "/api/v1/settings/features", string(body), jsonHeader); w.Code != http.StatusOK {
 		t.Fatalf("enable lobby: status=%d body=%s", w.Code, w.Body.String())
 	}
@@ -416,5 +418,61 @@ func TestFeaturesNormalizesSubmissionsAndGuardsTeamRelease(t *testing.T) {
 	}
 	if w := do(a.ExternalHandler(), "PUT", "/api/v1/servers/srv1/retirement", `{"confirm":"srv1","delete":true}`, jsonHeader); w.Code != http.StatusAccepted {
 		t.Fatalf("delete in team mode: status=%d body=%s", w.Code, w.Body.String())
+	}
+}
+
+func TestFeaturesEnableLobbyRequiresAndRemembersEULA(t *testing.T) {
+	repo := newFakeRepo()
+	cl := newFakeCluster()
+	cl.byName[naming.SystemLobbyServer] = &ServerInfo{
+		Name:         naming.SystemLobbyServer,
+		Subdomain:    naming.SystemLobbyServer,
+		DesiredState: string(v1alpha1.DesiredStopped),
+		ReaperExempt: true,
+	}
+	a := newTeamTestAPI(repo, cl)
+	a.External = staticExternal{p: &Principal{UserID: "u-owner", Email: "owner@example.com", Role: "owner", ViaAdminAccess: true, EmailVerified: true, ReauthAt: a.now()}}
+
+	w := do(a.ExternalHandler(), "GET", "/api/v1/settings/features", "", nil)
+	var cur platformFeaturesView
+	_ = json.Unmarshal(w.Body.Bytes(), &cur)
+	if cur.LobbyEULAAccepted {
+		t.Fatalf("expected lobbyEulaAccepted=false before acceptance")
+	}
+
+	tr, fa := true, false
+	noEULA, _ := json.Marshal(setFeaturesRequest{Mode: ModeTeam, UseLobby: &tr, Revision: cur.Revision})
+	if w := do(a.ExternalHandler(), "PUT", "/api/v1/settings/features", string(noEULA), jsonHeader); w.Code != http.StatusBadRequest || decodeErr(t, w) != "eula_required" {
+		t.Fatalf("enable lobby without EULA = %d %s, want 400 eula_required", w.Code, decodeErr(t, w))
+	}
+	if cl.desired[naming.SystemLobbyServer] == v1alpha1.DesiredRunning {
+		t.Fatal("lobby was started despite missing EULA acceptance")
+	}
+
+	withEULA, _ := json.Marshal(setFeaturesRequest{Mode: ModeTeam, UseLobby: &tr, AcceptLobbyEULA: true, Revision: cur.Revision})
+	w = do(a.ExternalHandler(), "PUT", "/api/v1/settings/features", string(withEULA), jsonHeader)
+	if w.Code != http.StatusOK {
+		t.Fatalf("enable lobby with EULA: %d %s", w.Code, w.Body.String())
+	}
+	var enabled platformFeaturesView
+	_ = json.Unmarshal(w.Body.Bytes(), &enabled)
+	if !enabled.UseLobby || !enabled.LobbyEULAAccepted {
+		t.Fatalf("enabled view = %+v, want useLobby and lobbyEulaAccepted", enabled)
+	}
+
+	disable, _ := json.Marshal(setFeaturesRequest{Mode: ModeTeam, UseLobby: &fa, Revision: enabled.Revision})
+	w = do(a.ExternalHandler(), "PUT", "/api/v1/settings/features", string(disable), jsonHeader)
+	if w.Code != http.StatusOK {
+		t.Fatalf("disable lobby: %d %s", w.Code, w.Body.String())
+	}
+	var disabled platformFeaturesView
+	_ = json.Unmarshal(w.Body.Bytes(), &disabled)
+	if disabled.UseLobby || !disabled.LobbyEULAAccepted {
+		t.Fatalf("disabled view = %+v, want lobbyEulaAccepted remembered", disabled)
+	}
+
+	reenable, _ := json.Marshal(setFeaturesRequest{Mode: ModeTeam, UseLobby: &tr, Revision: disabled.Revision})
+	if w := do(a.ExternalHandler(), "PUT", "/api/v1/settings/features", string(reenable), jsonHeader); w.Code != http.StatusOK {
+		t.Fatalf("re-enable lobby without resending EULA: %d %s", w.Code, w.Body.String())
 	}
 }

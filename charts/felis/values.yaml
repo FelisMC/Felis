@@ -59,6 +59,8 @@ velocity:
   image: ""
   loginImage: ""
   lobbyImage: ""
+  # Accepts the Minecraft EULA (https://aka.ms/MinecraftEULA) to start the Paper lobby during install; otherwise enable it later in the panel.
+  lobbyEula: false
   gamePort: 25565
   xmx: 512M
 

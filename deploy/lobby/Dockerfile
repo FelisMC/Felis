@@ -37,13 +37,18 @@ RUN set -eu; \
     echo "$PAPER_JAR_SHA256  /paper/paper.jar" | sha256sum -c; \
     curl -fSL "$LUCKPERMS_JAR_URL" -o /paper/plugins/LuckPerms.jar; \
     echo "$LUCKPERMS_JAR_SHA256  /paper/plugins/LuckPerms.jar" | sha256sum -c; \
-    apt-get purge -y curl && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*; \
-    echo "eula=true" > /paper/eula.txt
+    apt-get purge -y curl && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*
 COPY --from=plugin /felis-paper.jar /paper/plugins/felis-paper.jar
 # The entrypoint writes the Velocity modern-forwarding config (and REFUSES to start
 # without the secret — an offline-mode lobby would trust forged identities) before
 # launching Paper.
 COPY deploy/lobby/entrypoint.sh /usr/local/bin/felis-entrypoint.sh
+LABEL org.opencontainers.image.source="https://github.com/FelisMC/Felis" \
+      org.opencontainers.image.licenses="AGPL-3.0-only AND GPL-3.0-only AND MIT"
+COPY --chmod=0644 LICENSE deploy/licenses/GPL-3.0.txt deploy/licenses/Paper-LICENSE.txt deploy/licenses/MIT-LuckPerms.txt /usr/share/licenses/felis/
+COPY deploy/game-stack.lock deploy/render-third-party-notices.sh /tmp/felis-notices/
+RUN /bin/sh /tmp/felis-notices/render-third-party-notices.sh lobby /usr/share/licenses/felis/THIRD_PARTY_NOTICES /tmp/felis-notices/game-stack.lock \
+    && rm -rf /tmp/felis-notices
 
 # The operator mounts the world PVC at /data. Runtime state lives there; /paper
 # remains the immutable image seed copied into the volume by the entrypoint.

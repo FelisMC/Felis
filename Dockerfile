@@ -23,7 +23,10 @@ RUN CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="${TARGETARCH:-$(go env GOARCH)}" \
     go build -trimpath -ldflags="-s -w -X main.version=${FELIS_VERSION}" -o /out/felis ./cmd/felis
 
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
+LABEL org.opencontainers.image.source="https://github.com/FelisMC/Felis" \
+      org.opencontainers.image.licenses="AGPL-3.0-only"
 ENV PATH=/usr/local/bin:/usr/bin:/bin
+COPY --chmod=0644 LICENSE /usr/share/licenses/felis/LICENSE
 COPY --chmod=0755 --from=build /out/felis /usr/local/bin/felis
 # The static binary supports both distroless UID 65532 and the operator's UID 1000 on a read-only root filesystem.
 USER 65532:65532

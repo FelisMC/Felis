@@ -101,6 +101,10 @@ spec:
               value: {{ include "felis.gameImage" (list . "login" .Values.velocity.loginImage) | quote }}
             - name: FELIS_LOBBY_IMAGE
               value: {{ include "felis.gameImage" (list . "lobby" .Values.velocity.lobbyImage) | quote }}
+            {{- if .Values.velocity.lobbyEula }}
+            - name: FELIS_LOBBY_EULA
+              value: "true"
+            {{- end }}
             {{- end }}
             {{- if .Values.backups.enabled }}
             - name: FELIS_BACKUP_PVC

@@ -9,6 +9,8 @@ on:
       - 'deploy/velocity/**'
       - 'deploy/limbo/**'
       - 'deploy/lobby/**'
+      - 'deploy/licenses/**'
+      - 'deploy/render-third-party-notices.sh'
       - 'deploy/game-stack.lock'
       - 'plugins/**'
       - 'cmd/**'
@@ -25,6 +27,8 @@ on:
       - 'deploy/velocity/**'
       - 'deploy/limbo/**'
       - 'deploy/lobby/**'
+      - 'deploy/licenses/**'
+      - 'deploy/render-third-party-notices.sh'
       - 'deploy/game-stack.lock'
       - 'plugins/**'
       - 'cmd/**'
@@ -105,6 +109,12 @@ jobs:
           build-args: |
             VELOCITY_JAR_URL=${{ steps.lock.outputs.VELOCITY_JAR_URL }}
             VELOCITY_JAR_SHA256=${{ steps.lock.outputs.VELOCITY_JAR_SHA256 }}
+            VIAVERSION_VERSION=${{ steps.lock.outputs.VIAVERSION_VERSION }}
+            VIAVERSION_SHA256=${{ steps.lock.outputs.VIAVERSION_SHA256 }}
+            VIABACKWARDS_VERSION=${{ steps.lock.outputs.VIABACKWARDS_VERSION }}
+            VIABACKWARDS_SHA256=${{ steps.lock.outputs.VIABACKWARDS_SHA256 }}
+            VIAREWIND_VERSION=${{ steps.lock.outputs.VIAREWIND_VERSION }}
+            VIAREWIND_SHA256=${{ steps.lock.outputs.VIAREWIND_SHA256 }}
           outputs: type=docker,dest=/tmp/felis-velocity-e2e.tar
           cache-from: type=gha,scope=e2e-velocity
           cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=e2e-velocity' || '' }}
@@ -173,7 +183,8 @@ jobs:
           helm upgrade --install felis ./charts/felis \
             --namespace felis --create-namespace \
             --set "image.tag=${{ steps.meta.outputs.tag }}" \
-            --set image.pullPolicy=Never
+            --set image.pullPolicy=Never \
+            --set velocity.lobbyEula=true
           k3s kubectl -n felis rollout status deploy/felis-postgres --timeout=3m
           k3s kubectl -n felis rollout status deploy/registry --timeout=3m
           k3s kubectl -n felis rollout status deploy/felis-operator --timeout=3m

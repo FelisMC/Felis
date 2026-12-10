@@ -114,7 +114,7 @@ Felis is licensed under [AGPL-3.0-only](LICENSE).
 2. **Network services must provide the source as well** (AGPL section 13): when you offer a modified Felis to others over a network, you must give those users the complete modified source, even if you distribute no binaries. Felis is a hosting platform accessed over the network, so this clause applies to nearly every deployment.
 3. **Disclaimer**: Felis is provided "as is", and the authors accept no legal liability arising from its use.
 
-See [License](https://docs.felismc.com/en/reference/license).
+See [License](https://docs.felismc.com/en/reference/license) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for third-party licenses and Corresponding Source locations in container images and release artifacts.
 
 ## Acknowledgements
 

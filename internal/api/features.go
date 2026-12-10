@@ -10,9 +10,10 @@ import (
 )
 
 const (
-	ModeTeam            = "team"
-	ModeCommunity       = "community"
-	platformFeaturesKey = "platform_features"
+	ModeTeam             = "team"
+	ModeCommunity        = "community"
+	platformFeaturesKey  = "platform_features"
+	lobbyEULAAcceptedKey = "lobby_eula_accepted"
 )
 
 type platformFeatures struct {
@@ -25,6 +26,7 @@ type platformFeaturesView struct {
 	Mode               string `json:"mode"`
 	LobbyAvailable     bool   `json:"lobbyAvailable"`
 	UseLobby           bool   `json:"useLobby"`
+	LobbyEULAAccepted  bool   `json:"lobbyEulaAccepted"`
 	RequireAccountLink bool   `json:"requireAccountLink"`
 	CustomImages       bool   `json:"customImages"`
 	AllowSubmissions   bool   `json:"allowSubmissions"`
@@ -34,6 +36,7 @@ type platformFeaturesView struct {
 type setFeaturesRequest struct {
 	Mode                   string `json:"mode"`
 	UseLobby               *bool  `json:"useLobby,omitempty"`
+	AcceptLobbyEULA        bool   `json:"acceptLobbyEula,omitempty"`
 	CustomImages           bool   `json:"customImages"`
 	AllowSubmissions       bool   `json:"allowSubmissions"`
 	SyncRequireAccountLink *bool  `json:"syncRequireAccountLink,omitempty"`
@@ -41,8 +44,9 @@ type setFeaturesRequest struct {
 }
 
 var (
-	errFeatureDisabled = newError(http.StatusForbidden, "feature_disabled", "this feature is disabled in the current platform mode")
-	errTeamModeOnly    = newError(http.StatusForbidden, "team_mode_staff_only", "the panel is restricted to staff and server collaborators in team mode")
+	errFeatureDisabled   = newError(http.StatusForbidden, "feature_disabled", "this feature is disabled in the current platform mode")
+	errTeamModeOnly      = newError(http.StatusForbidden, "team_mode_staff_only", "the panel is restricted to staff and server collaborators in team mode")
+	errLobbyEULARequired = newError(http.StatusBadRequest, "eula_required", "the dedicated lobby server runs Paper under the Minecraft EULA; accept it to continue (https://aka.ms/MinecraftEULA)")
 )
 
 func validPlatformMode(mode string) bool {
@@ -126,16 +130,49 @@ func (a *API) readFeaturesView(ctx context.Context) (platformFeaturesView, platf
 		return platformFeaturesView{}, f, nil, ep, nil, err
 	}
 	caps := resolvePlatformCapabilities(a.NoLobby, a.Nano, f, ep.entryPolicy)
+	eulaAccepted, err := a.isLobbyEULAAccepted(ctx, caps.LobbyEnabled())
+	if err != nil {
+		return platformFeaturesView{}, f, nil, ep, nil, err
+	}
 	view := platformFeaturesView{
 		Mode:               caps.Mode,
 		LobbyAvailable:     caps.LobbyInstalled(),
 		UseLobby:           caps.LobbyEnabled(),
+		LobbyEULAAccepted:  eulaAccepted,
 		RequireAccountLink: caps.RequireAccountLink,
 		CustomImages:       caps.CustomImages,
 		AllowSubmissions:   caps.AllowSubmissions,
 		Revision:           featuresRevision(f, caps.LobbyEnabled(), caps.RequireAccountLink),
 	}
 	return view, f, rawFeatures, ep, rawEntry, nil
+}
+
+func (a *API) isLobbyEULAAccepted(ctx context.Context, currentUseLobby bool) (bool, error) {
+	if a.LobbyEULAAccepted || !a.LobbyDisabledByDefault || currentUseLobby {
+		return true, nil
+	}
+	raw, err := a.Repo.GetSetting(ctx, lobbyEULAAcceptedKey)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return string(raw) == "true", nil
+}
+
+func (a *API) checkLobbyEULAOnEnable(ctx context.Context, enabling, currentUseLobby, accept bool) (bool, error) {
+	if !enabling {
+		return false, nil
+	}
+	accepted, err := a.isLobbyEULAAccepted(ctx, currentUseLobby)
+	if err != nil || accepted {
+		return false, err
+	}
+	if !accept {
+		return false, errLobbyEULARequired
+	}
+	return true, nil
 }
 
 func (a *API) effectiveMode(ctx context.Context) (string, error) {
@@ -252,6 +289,12 @@ func (a *API) handleSetFeatures(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "resulting entry policy is invalid"))
 		return
 	}
+	enablingLobby := body.UseLobby != nil && !a.NoLobby && *body.UseLobby && !currentEntry.UseLobby
+	persistLobbyEULA, err := a.checkLobbyEULAOnEnable(ctx, enablingLobby, currentEntry.UseLobby, body.AcceptLobbyEULA)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
 	if body.UseLobby != nil && !a.NoLobby && *body.UseLobby != currentEntry.UseLobby {
 		if err := a.syncLobbyServer(ctx, *body.UseLobby); err != nil {
 			writeError(w, r, err)
@@ -272,6 +315,12 @@ func (a *API) handleSetFeatures(w http.ResponseWriter, r *http.Request) {
 	if entryChanged {
 		rawEntry, _ := json.Marshal(nextEntry)
 		if err := a.Repo.CompareAndSetSetting(ctx, entryPolicyKey, expectedEntry, rawEntry); err != nil {
+			writeError(w, r, err)
+			return
+		}
+	}
+	if persistLobbyEULA {
+		if err := a.Repo.SetSetting(ctx, lobbyEULAAcceptedKey, []byte("true")); err != nil {
 			writeError(w, r, err)
 			return
 		}

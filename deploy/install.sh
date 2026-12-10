@@ -3,7 +3,7 @@
 #
 # Controller:
 #   curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash
-#   curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --dev
+#   curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --dev [--accept-eula]
 #
 # Worker (installs k3s-agent binary + felis CLI only; bind later with `sudo felis node join`):
 #   curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --worker
@@ -27,6 +27,7 @@ DEFAULT_K3S_INSTALL_SHA256="46177d4c99440b4c0311b67233823a8e8a2fc09693f6c89af1a7
 K3S_INSTALL_SHA256="${FELIS_K3S_INSTALL_SHA256:-$DEFAULT_K3S_INSTALL_SHA256}"
 FELIS_REPO="${FELIS_REPO:-FelisMC/Felis}"
 CLI_SHA256="${FELIS_CLI_SHA256:-}"
+ACCEPT_EULA="${FELIS_ACCEPT_EULA:-false}"
 
 is_valid_semver_tag() {
   [[ "$1" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]
@@ -45,6 +46,7 @@ while [ "$#" -gt 0 ]; do
       shift 2
       ;;
     --worker) MODE="worker"; shift ;;
+    --accept-eula) ACCEPT_EULA="true"; shift ;;
     --cli-sha256) CLI_SHA256="${2:?--cli-sha256 requires the felis CLI checksum the controller printed}"; shift 2 ;;
     -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
     *) printf '[felis] unknown option: %s\n' "$1" >&2; exit 2 ;;
@@ -57,6 +59,10 @@ die() { printf '[felis] ERROR: %s\n' "$*" >&2; exit 1; }
 if [ -n "$CHANNEL" ] && [ "$CHANNEL" != "dev" ] && ! is_valid_semver_tag "$CHANNEL"; then
   die "invalid FELIS_CHANNEL ${CHANNEL}; expected empty, 'dev', or semver tag vX.Y.Z"
 fi
+case "$ACCEPT_EULA" in
+  true|false) ;;
+  *) die "invalid FELIS_ACCEPT_EULA ${ACCEPT_EULA}; expected true or false" ;;
+esac
 [[ "$FELIS_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "invalid FELIS_REPO ${FELIS_REPO}; expected owner/name"
 if [ -n "$CLI_SHA256" ]; then
   CLI_SHA256="${CLI_SHA256,,}"
@@ -738,13 +744,17 @@ deploy_release_chart() {
 
 WORKER_INSTALL=""
 mapfile -t EGRESS_DENY_ARGS < <(server_egress_deny_args)
+HELM_EULA_ARGS=()
+if [ "$ACCEPT_EULA" = "true" ]; then
+  HELM_EULA_ARGS=(--set "velocity.lobbyEula=true")
+fi
 if [ "$CHANNEL" = "dev" ]; then
   log "deploying Felis (dev) via Helm..."
   pull_felis_image "ghcr.io/felismc/felis:dev"
-  run_helm "$CHART_OCI" --devel --set "image.tag=dev" "${EGRESS_DENY_ARGS[@]}"
+  run_helm "$CHART_OCI" --devel --set "image.tag=dev" "${EGRESS_DENY_ARGS[@]}" "${HELM_EULA_ARGS[@]+"${HELM_EULA_ARGS[@]}"}"
 else
   log "deploying Felis (${CHANNEL}) via Helm..."
-  deploy_release_chart "$CHANNEL" "${EGRESS_DENY_ARGS[@]}"
+  deploy_release_chart "$CHANNEL" "${EGRESS_DENY_ARGS[@]}" "${HELM_EULA_ARGS[@]+"${HELM_EULA_ARGS[@]}"}"
   worker_sha="$(curl -fsSL "https://github.com/${FELIS_REPO}/releases/download/${CHANNEL}/SHA256SUMS" | release_sum "felis-linux-${arch}" || true)"
   if [[ "$worker_sha" =~ ^[0-9a-f]{64}$ ]]; then
     WORKER_INSTALL="curl -fsSL https://raw.githubusercontent.com/${FELIS_REPO}/${CHANNEL}/deploy/install.sh | sudo bash -s -- --worker --version ${CHANNEL} --cli-sha256 ${worker_sha}"
