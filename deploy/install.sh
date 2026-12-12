@@ -8,6 +8,12 @@
 # Worker (installs k3s-agent binary + felis CLI only; bind later with `sudo felis node join`):
 #   curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --worker
 # Rerunning the controller command after a worker joins turns on multi-node mode.
+#
+# Controller high availability (fresh installs; three or more controllers):
+#   first controller:   ... | sudo bash -s -- --ha
+#   another controller: ... | sudo bash -s -- --join-controller --server https://<controller-ip>:6443 --token-file <file> [--peer <controller-ip>]...
+#   The token file holds /var/lib/rancher/k3s/server/token from a controller; --peer names each other controller when firewalld runs,
+#   and on a worker (with --worker) each controller.
 set -euo pipefail
 
 case ":$PATH:" in
@@ -29,6 +35,14 @@ K3S_INSTALL_SHA256="${FELIS_K3S_INSTALL_SHA256:-$DEFAULT_K3S_INSTALL_SHA256}"
 FELIS_REPO="${FELIS_REPO:-FelisMC/Felis}"
 CLI_SHA256="${FELIS_CLI_SHA256:-}"
 ACCEPT_EULA="${FELIS_ACCEPT_EULA:-false}"
+# HA_MODE is "init" for the first controller of a highly available cluster and "join" for each further one.
+HA_MODE=""
+JOIN_SERVER=""
+JOIN_TOKEN_FILE=""
+HA_PEERS=()
+K3S_ETCD_DIR=/var/lib/rancher/k3s/server/db/etcd
+LONGHORN_VERSION="1.12.2"
+LONGHORN_CHART_SHA256="3514c3a802ec910b3e97698f0b816c038d66547e1bf3d1a4ebad44a9f5b8ac8a"
 
 is_valid_semver_tag() {
   [[ "$1" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]
@@ -49,7 +63,12 @@ while [ "$#" -gt 0 ]; do
     --worker) MODE="worker"; shift ;;
     --accept-eula) ACCEPT_EULA="true"; shift ;;
     --cli-sha256) CLI_SHA256="${2:?--cli-sha256 requires the felis CLI checksum the controller printed}"; shift 2 ;;
-    -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
+    --ha) HA_MODE="init"; shift ;;
+    --join-controller) HA_MODE="join"; shift ;;
+    --server) JOIN_SERVER="${2:?--server requires https://<controller-ip>:6443}"; shift 2 ;;
+    --token-file) JOIN_TOKEN_FILE="${2:?--token-file requires the file holding the server token of a controller}"; shift 2 ;;
+    --peer) HA_PEERS+=("${2:?--peer requires a controller address}"); shift 2 ;;
+    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
     *) printf '[felis] unknown option: %s\n' "$1" >&2; exit 2 ;;
   esac
 done
@@ -70,6 +89,19 @@ if [ -n "$CLI_SHA256" ]; then
   [[ "$CLI_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "--cli-sha256 must be 64 hexadecimal characters"
   [ "$MODE" = "worker" ] && [[ "$CHANNEL" == v* ]] || die "--cli-sha256 goes with --worker and the controller's --version"
 fi
+[ -z "$HA_MODE" ] || [ "$MODE" = "controller" ] || die "--ha and --join-controller install a controller; leave out --worker"
+if [ "$HA_MODE" = "join" ]; then
+  [[ "$JOIN_SERVER" =~ ^https://[^/[:space:]]+:6443$ ]] || die "--join-controller needs --server https://<controller-ip>:6443"
+  [ -f "$JOIN_TOKEN_FILE" ] && [ -r "$JOIN_TOKEN_FILE" ] || die "--join-controller needs --token-file with the server token from /var/lib/rancher/k3s/server/token on a controller"
+  [[ "$(head -n1 "$JOIN_TOKEN_FILE")" =~ ^K10[0-9a-f]{64}::server:[^[:space:]]+$ ]] \
+    || die "${JOIN_TOKEN_FILE} holds no server token; copy /var/lib/rancher/k3s/server/token from a controller (a 'felis node token' joins workers only)"
+elif [ -n "$JOIN_SERVER$JOIN_TOKEN_FILE" ]; then
+  die "--server and --token-file go with --join-controller"
+fi
+for peer in "${HA_PEERS[@]+"${HA_PEERS[@]}"}"; do
+  [ "$HA_MODE" = "join" ] || [ "$MODE" = "worker" ] || die "--peer goes with --join-controller or --worker"
+  [[ "$peer" =~ ^[0-9A-Fa-f.:]+(/[0-9]{1,3})?$ ]] || die "--peer ${peer} is not an IP address or CIDR"
+done
 
 [ "$(id -u)" -eq 0 ] || die "please run as root (e.g. via sudo)"
 [ "$(uname -s)" = "Linux" ] || die "Linux host required"
@@ -120,12 +152,28 @@ if [ -z "$CHANNEL" ]; then
   log "the stable channel is ${CHANNEL}"
 fi
 
+# Controllers of a highly available cluster reach each other on the k3s API, etcd, the kubelet and Flannel VXLAN.
+CONTROLLER_PEER_PORTS=(6443/tcp 2379-2380/tcp 10250/tcp 8472/udp)
+
+# allow_from opens each port/protocol pair after the first argument to that address or CIDR.
+allow_from() {
+  local addr="$1" family=ipv4 spec rule
+  shift
+  [[ "$addr" != *:* ]] || family=ipv6
+  for spec in "$@"; do
+    rule="rule family=\"${family}\" source address=\"${addr}\" port port=\"${spec%/*}\" protocol=\"${spec#*/}\" accept"
+    firewall-cmd --permanent --query-rich-rule="$rule" >/dev/null 2>&1 || firewall-cmd --permanent --add-rich-rule="$rule" >/dev/null
+  done
+}
+
 configure_firewalld_for_k3s() {
+  local peer
   if ! command -v firewall-cmd >/dev/null 2>&1 || ! systemctl is-active --quiet firewalld 2>/dev/null; then
     if [ "$MODE" = "controller" ]; then
       log "WARNING: firewalld is not active. Open 6443/tcp and 8472/udp to your workers only and keep both closed to the internet."
+      [ -z "$HA_MODE" ] || log "WARNING: open 6443/tcp, 2379-2380/tcp, 10250/tcp and 8472/udp between the controllers only."
     else
-      log "WARNING: firewalld is not active. Open 8472/udp to your controller only and keep it closed to the internet."
+      log "WARNING: firewalld is not active. Open 8472/udp to your controllers only and keep it closed to the internet."
     fi
     return 0
   fi
@@ -134,6 +182,13 @@ configure_firewalld_for_k3s() {
     firewall-cmd --permanent --add-port=30443/tcp --add-port=25565/tcp >/dev/null
   fi
   firewall-cmd --permanent --zone=trusted --add-source=10.42.0.0/16 --add-source=10.43.0.0/16 >/dev/null
+  for peer in "${HA_PEERS[@]+"${HA_PEERS[@]}"}"; do
+    if [ "$MODE" = "controller" ]; then
+      allow_from "$peer" "${CONTROLLER_PEER_PORTS[@]}"
+    else
+      allow_from "$peer" 8472/udp
+    fi
+  done
   firewall-cmd --reload >/dev/null
   if [ "$MODE" = "controller" ]; then
     log "k3s API (6443/tcp) and VXLAN (8472/udp) remain closed publicly; run 'sudo felis node allow-peer <worker-ip>' before joining a remote worker."
@@ -369,16 +424,23 @@ handle_node_peer() {
     printf 'felis node %s: invalid IPv4/IPv6 IP or CIDR %q (non-zero prefix required)\n' "$action" "$peer" >&2
     exit 2
   fi
+  local specs=('6443:tcp' '8472:udp') ports='k3s API (6443/tcp) and Flannel VXLAN (8472/udp)'
+  case "$action" in
+    allow-controller|revoke-controller)
+      specs+=('2379-2380:tcp' '10250:tcp')
+      ports='k3s API (6443/tcp), etcd (2379-2380/tcp), kubelet (10250/tcp) and Flannel VXLAN (8472/udp)'
+      ;;
+  esac
   if ! command -v firewall-cmd >/dev/null 2>&1 || ! systemctl is-active --quiet firewalld 2>/dev/null; then
-    printf 'felis node %s: firewalld is not active; configure 6443/tcp and 8472/udp for %s manually\n' "$action" "$peer" >&2
+    printf 'felis node %s: firewalld is not active; configure %s for %s manually\n' "$action" "$ports" "$peer" >&2
     exit 1
   fi
   local spec port proto rule
-  for spec in '6443:tcp' '8472:udp'; do
+  for spec in "${specs[@]}"; do
     port="${spec%%:*}"
     proto="${spec#*:}"
     rule="rule family=\"${family}\" source address=\"${peer}\" port port=\"${port}\" protocol=\"${proto}\" accept"
-    if [ "$action" = "allow-peer" ]; then
+    if [[ "$action" == allow-* ]]; then
       if ! firewall-cmd --permanent --query-rich-rule="$rule" >/dev/null 2>&1; then
         firewall-cmd --permanent --add-rich-rule="$rule" >/dev/null
       fi
@@ -389,10 +451,10 @@ handle_node_peer() {
     fi
   done
   firewall-cmd --reload >/dev/null
-  if [ "$action" = "allow-peer" ]; then
-    printf 'Allowed k3s API (6443/tcp) and Flannel VXLAN (8472/udp) from %s\n' "$peer"
+  if [[ "$action" == allow-* ]]; then
+    printf 'Allowed %s from %s\n' "$ports" "$peer"
   else
-    printf 'Revoked k3s API (6443/tcp) and Flannel VXLAN (8472/udp) access from %s\n' "$peer"
+    printf 'Revoked %s access from %s\n' "$ports" "$peer"
   fi
 }
 
@@ -417,6 +479,10 @@ Usage:
                                  Allow k3s API (6443/tcp) & VXLAN (8472/udp) from a worker IP/CIDR
   felis node revoke-peer <ip-or-cidr>
                                  Revoke k3s API (6443/tcp) & VXLAN (8472/udp) access from an IP/CIDR
+  felis node allow-controller <ip-or-cidr>
+                                 Allow k3s API, etcd (2379-2380/tcp), kubelet (10250/tcp) & VXLAN from another controller
+  felis node revoke-controller <ip-or-cidr>
+                                 Revoke a removed controller's access
   felis node approve -name <node>
                                  Approve a joined worker for game servers
   felis node fence [-yes] -name <node>
@@ -501,7 +567,7 @@ USAGE
         handle_node_token "$@"
         exit 0
         ;;
-      allow-peer|revoke-peer)
+      allow-peer|revoke-peer|allow-controller|revoke-controller)
         peer_action="$2"
         shift 2
         handle_node_peer "$peer_action" "$@"
@@ -667,6 +733,52 @@ follow_host_address() {
   done
 }
 
+# Felis admits only kubelets that register quarantined, and a restarted controller registers again; its existing Node keeps its own taints.
+quarantine_controller_registration() {
+  local file=/etc/rancher/k3s/config.yaml.d/10-felis-controller.yaml tmp
+  tmp="$(mktemp)"
+  printf 'node-taint+:\n  - "felis.lolicon.best/unapproved=true:NoSchedule"\n' > "$tmp"
+  if [ -f "$file" ] && cmp -s "$tmp" "$file"; then
+    rm -f "$tmp"
+    return 0
+  fi
+  mkdir -p "$(dirname "$file")"
+  install -m 0600 "$tmp" "$file"
+  rm -f "$tmp"
+}
+
+# ha_installed succeeds on a controller whose k3s keeps the cluster state in embedded etcd.
+ha_installed() {
+  [ -d "$K3S_ETCD_DIR" ]
+}
+
+# configure_ha_k3s starts embedded etcd on the first controller and makes each further one join it as a server.
+configure_ha_k3s() {
+  local dir=/etc/rancher/k3s tmp
+  mkdir -p "${dir}/config.yaml.d"
+  tmp="$(mktemp)"
+  if [ "$HA_MODE" = "init" ]; then
+    printf 'cluster-init: true\n' > "$tmp"
+  else
+    head -n1 "$JOIN_TOKEN_FILE" > "${tmp}.token"
+    install -m 0600 "${tmp}.token" "${dir}/felis-server-token"
+    rm -f "${tmp}.token"
+    printf 'server: "%s"\ntoken-file: "%s"\n' "$JOIN_SERVER" "${dir}/felis-server-token" > "$tmp"
+  fi
+  install -m 0600 "$tmp" "${dir}/config.yaml.d/20-felis-ha.yaml"
+  rm -f "$tmp"
+}
+
+if [ -n "$HA_MODE" ] && [ -f /etc/rancher/k3s/k3s.yaml ] && ! ha_installed; then
+  die "this controller already runs Felis without high availability, which starts from a fresh install: copy the backups off-site and rebuild the installation on controllers installed with --ha (https://docs.felismc.com/en/guide/distributed#controller-ha)"
+fi
+if [ -n "$HA_MODE" ]; then
+  configure_ha_k3s
+fi
+if [ "$HA_MODE" = "join" ]; then
+  quarantine_controller_registration
+fi
+
 if [ ! -f /etc/rancher/k3s/k3s.yaml ]; then
   log "installing k3s controller ${K3S_VERSION}..."
   run_verified_k3s_installer controller
@@ -685,40 +797,57 @@ fi
 install_shell_profile
 export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
 
+# label_controller_nodes marks the controllers; under high availability it also gives each one a Longhorn disk and admits a joined one.
 label_controller_nodes() {
-  local nodes n
+  local nodes n extra=()
   nodes="$(/usr/local/bin/k3s kubectl get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[*].metadata.name}' 2>/dev/null || true)"
+  ! ha_installed || extra=(node.longhorn.io/create-default-disk=true)
   for n in $nodes; do
     /usr/local/bin/k3s kubectl label node "$n" \
       felis.node-restriction.kubernetes.io/role=controller \
       "felis.node-restriction.kubernetes.io/identity=${n}" \
+      "${extra[@]+"${extra[@]}"}" \
       --overwrite >/dev/null
+    if ha_installed; then
+      /usr/local/bin/k3s kubectl taint node "$n" felis.lolicon.best/unapproved:NoSchedule- >/dev/null 2>&1 || true
+    fi
   done
 }
 
+# A joining controller waits for its own node; the others are Ready already.
+READY_NODE=()
+[ "$HA_MODE" != "join" ] || READY_NODE=("$(hostname | tr '[:upper:]' '[:lower:]')")
 log "waiting for k3s node to become Ready..."
-for _ in $(seq 1 60); do
-  if /usr/local/bin/k3s kubectl get nodes 2>/dev/null | grep " Ready " >/dev/null; then
+for _ in $(seq 1 90); do
+  if /usr/local/bin/k3s kubectl get nodes "${READY_NODE[@]+"${READY_NODE[@]}"}" 2>/dev/null | grep " Ready " >/dev/null; then
     break
   fi
   sleep 2
 done
-/usr/local/bin/k3s kubectl get nodes | grep " Ready " >/dev/null || die "k3s node did not become Ready in time"
+/usr/local/bin/k3s kubectl get nodes "${READY_NODE[@]+"${READY_NODE[@]}"}" | grep " Ready " >/dev/null || die "k3s node did not become Ready in time"
 label_controller_nodes
 
-# Felis admits only kubelets that register quarantined, and a restarted controller registers again; its existing Node keeps its own taints.
-quarantine_controller_registration() {
-  local file=/etc/rancher/k3s/config.yaml.d/10-felis-controller.yaml tmp
-  tmp="$(mktemp)"
-  printf 'node-taint+:\n  - "felis.lolicon.best/unapproved=true:NoSchedule"\n' > "$tmp"
-  if [ -f "$file" ] && cmp -s "$tmp" "$file"; then
-    rm -f "$tmp"
-    return 0
-  fi
-  mkdir -p "$(dirname "$file")"
-  install -m 0600 "$tmp" "$file"
-  rm -f "$tmp"
+# allow_cluster_peers opens this controller to every other controller and worker, which a highly available cluster reaches it from.
+allow_cluster_peers() {
+  local addr
+  command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld 2>/dev/null || return 0
+  while read -r addr; do
+    allow_from "$addr" "${CONTROLLER_PEER_PORTS[@]}"
+  done < <(node_addresses node-role.kubernetes.io/control-plane)
+  while read -r addr; do
+    allow_from "$addr" 6443/tcp 8472/udp
+  done < <(node_addresses '!node-role.kubernetes.io/control-plane')
+  firewall-cmd --reload >/dev/null
 }
+
+node_addresses() {
+  /usr/local/bin/k3s kubectl get nodes -l "$1" \
+    -o jsonpath='{range .items[*]}{range .status.addresses[?(@.type=="InternalIP")]}{.address}{"\n"}{end}{end}' 2>/dev/null || true
+}
+
+if ha_installed; then
+  allow_cluster_peers
+fi
 
 quarantine_controller_registration
 
@@ -772,6 +901,69 @@ install_helm() {
 
 install_helm
 
+# install_iscsi installs and starts the iSCSI initiator Longhorn attaches volumes with.
+install_iscsi() {
+  if ! command -v iscsiadm >/dev/null 2>&1; then
+    log "installing the iSCSI initiator Longhorn needs..."
+    if command -v apt-get >/dev/null 2>&1; then
+      apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq open-iscsi >/dev/null
+    elif command -v dnf >/dev/null 2>&1; then
+      dnf install -y -q iscsi-initiator-utils >/dev/null
+    elif command -v yum >/dev/null 2>&1; then
+      yum install -y -q iscsi-initiator-utils >/dev/null
+    elif command -v zypper >/dev/null 2>&1; then
+      zypper --non-interactive --quiet install open-iscsi >/dev/null
+    elif command -v pacman >/dev/null 2>&1; then
+      pacman -S --noconfirm --needed open-iscsi >/dev/null
+    else
+      die "Longhorn needs open-iscsi; install it with this host's package manager and rerun"
+    fi || die "could not install open-iscsi, which Longhorn needs"
+  fi
+  systemctl enable --now iscsid >/dev/null 2>&1 || systemctl enable --now iscsid.socket >/dev/null 2>&1 \
+    || die "could not start iscsid, which Longhorn needs"
+  modprobe iscsi_tcp 2>/dev/null || true
+  # multipathd would claim the iSCSI disks Longhorn attaches, so it leaves them alone.
+  if systemctl is-active --quiet multipathd 2>/dev/null && [ ! -f /etc/multipath/conf.d/felis-longhorn.conf ]; then
+    mkdir -p /etc/multipath/conf.d
+    printf 'blacklist {\n  device {\n    vendor "IET"\n    product "VIRTUAL-DISK"\n  }\n}\n' > /etc/multipath/conf.d/felis-longhorn.conf
+    systemctl reload multipathd >/dev/null 2>&1 || systemctl restart multipathd >/dev/null 2>&1 || true
+  fi
+}
+
+# install_longhorn keeps the controllers' volumes as Longhorn replicas; worker volumes stay on the default local-path class.
+install_longhorn() {
+  local dir chart controller=felis.node-restriction.kubernetes.io/role=controller
+  dir="$(mktemp -d)"
+  chart="${dir}/longhorn-${LONGHORN_VERSION}.tgz"
+  if ! curl -fsSL "https://github.com/longhorn/charts/releases/download/longhorn-${LONGHORN_VERSION}/longhorn-${LONGHORN_VERSION}.tgz" -o "$chart"; then
+    rm -rf "$dir"
+    die "failed to download the Longhorn ${LONGHORN_VERSION} chart"
+  fi
+  if ! ( verify_sha256 "$chart" "$LONGHORN_CHART_SHA256" "Longhorn chart ${LONGHORN_VERSION}" ); then
+    rm -rf "$dir"
+    exit 1
+  fi
+  log "installing Longhorn ${LONGHORN_VERSION} on the controllers..."
+  if ! helm upgrade --install longhorn "$chart" --namespace longhorn-system --create-namespace \
+    --set persistence.defaultClass=false \
+    --set defaultSettings.createDefaultDiskLabeledNodes=true \
+    --set defaultSettings.nodeDownPodDeletionPolicy=delete-both-statefulset-and-deployment-pod \
+    --set-string "defaultSettings.systemManagedComponentsNodeSelector=${controller/=/:}" \
+    --set-string "longhornManager.nodeSelector.${controller//./\\.}" \
+    --set-string "longhornDriver.nodeSelector.${controller//./\\.}" \
+    --set-string "longhornUI.nodeSelector.${controller//./\\.}" \
+    --wait --timeout 15m >/dev/null; then
+    rm -rf "$dir"
+    die "Longhorn ${LONGHORN_VERSION} did not become ready; see 'kubectl -n longhorn-system get pods'"
+  fi
+  rm -rf "$dir"
+}
+
+if ha_installed; then
+  install_iscsi
+  install_longhorn
+fi
+
 # A failed release upgrades in place; uninstalling it would delete the database, backup and world volumes.
 recover_stuck_helm_release() {
   local status
@@ -806,12 +998,13 @@ server_egress_deny_args() {
   )
 }
 
-# distributed_args prints Helm flags that turn on multi-node mode once a worker has joined and let every node pull server images.
+# distributed_args prints Helm flags that turn on multi-node mode once a worker has joined or the controllers are highly available, and let every node pull server images.
 distributed_args() {
   local i=0 addr workers
   workers="$(/usr/local/bin/k3s kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o name 2>/dev/null || true)"
-  [ -n "$workers" ] || return 0
+  [ -n "$workers" ] || ha_installed || return 0
   printf '%s\n' --set distributed.enabled=true
+  ! ha_installed || printf '%s\n' --set controllerHA.enabled=true
   # A node reaches the registry Pod from its flannel address, the network address of its Pod range, or from its own address.
   while read -r addr; do
     case "$addr" in
@@ -870,7 +1063,9 @@ deploy_chart() {
 WORKER_INSTALL=""
 mapfile -t EGRESS_DENY_ARGS < <(server_egress_deny_args)
 mapfile -t DISTRIBUTED_ARGS < <(distributed_args)
-if [ "${#DISTRIBUTED_ARGS[@]}" -gt 0 ]; then
+if ha_installed; then
+  log "the controllers are highly available; deploying in multi-node mode with replicated volumes."
+elif [ "${#DISTRIBUTED_ARGS[@]}" -gt 0 ]; then
   log "a worker node has joined; deploying in multi-node mode."
 fi
 HELM_EULA_ARGS=()
