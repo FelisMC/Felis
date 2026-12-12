@@ -1,6 +1,7 @@
 # Felis-nano: lightweight login-control & multi-Yggdrasil hasJoined multiplexer (no k3s required).
 # Usage:
 #   export FELIS_DB_PASSWORD=... FELIS_SERVICE_TOKEN=... FELIS_FACTOR_KEY=...
+#   # ./felis.toml and ./certs/tls.{crt,key} must be readable by UID 65532.
 #   # Behind a host reverse proxy (Caddy/nginx), set [auth] trusted_proxies in felis.toml to your Docker bridge CIDR (e.g. "172.16.0.0/12").
 #   docker compose up -d
 services:
@@ -12,20 +13,30 @@ services:
       POSTGRES_DB: felis
       POSTGRES_PASSWORD: ${FELIS_DB_PASSWORD:?set FELIS_DB_PASSWORD}
     volumes:
-      - felis-nano-pg:/var/lib/postgresql/data
+      - felis-nano-pg:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U felis -d felis"]
       interval: 5s
       timeout: 5s
       retries: 10
 
+  migrate:
+    image: ghcr.io/felismc/felis:${FELIS_TAG:-latest}
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["migrate", "up", "--config", "/etc/felis/felis.toml", "--no-backup"]
+    volumes:
+      - ./felis.toml:/etc/felis/felis.toml:ro
+
   felis-nano:
     # Pin FELIS_TAG to a release tag or @sha256 digest in production.
     image: ghcr.io/felismc/felis:${FELIS_TAG:-latest}
     restart: unless-stopped
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     command:
       - "nano"
       - "--config"
@@ -34,6 +45,10 @@ services:
       - "0.0.0.0:8081"
       - "--panel-port"
       - "8443"
+      - "--tls-cert"
+      - "/etc/felis/certs/tls.crt"
+      - "--tls-key"
+      - "/etc/felis/certs/tls.key"
     environment:
       FELIS_SERVICE_TOKEN: ${FELIS_SERVICE_TOKEN:?set FELIS_SERVICE_TOKEN}
       FELIS_FACTOR_KEY: ${FELIS_FACTOR_KEY:?set FELIS_FACTOR_KEY (at least 32 chars)}
