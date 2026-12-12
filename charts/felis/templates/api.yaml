@@ -124,6 +124,10 @@ spec:
             - name: FELIS_OFFSITE_CRONJOB
               value: felis-offsite
             {{- end }}
+            {{- if include "felis.distributed" . }}
+            {{- include "felis.distributedEnv" . | nindent 12 }}
+            {{- include "felis.archiveEnv" . | nindent 12 }}
+            {{- end }}
             - name: FELIS_SERVICE_TOKEN
               valueFrom:
                 secretKeyRef:

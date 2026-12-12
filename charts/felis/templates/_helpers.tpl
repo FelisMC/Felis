@@ -95,6 +95,47 @@ true
 {{- end -}}
 {{- end -}}
 
+{{/* "true" in multi-node mode, which moves every backup and restore through the archive volume. */}}
+{{- define "felis.distributed" -}}
+{{- if .Values.distributed.enabled -}}
+{{- if not .Values.backups.enabled -}}
+{{- fail "distributed.enabled needs backups.enabled: multi-node backups and moves go through the archive volume" -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end -}}
+
+{{/* "true" when the archive service runs. */}}
+{{- define "felis.archiveService" -}}
+{{- if or (include "felis.reaperArchives" .) (include "felis.distributed" .) -}}
+true
+{{- end -}}
+{{- end -}}
+
+{{/* felis.distributedEnv tells a control-plane container it runs in multi-node mode and which node is the controller. */}}
+{{- define "felis.distributedEnv" -}}
+- name: FELIS_DISTRIBUTED
+  value: "true"
+- name: FELIS_CONTROLLER_NODE
+{{- if .Values.distributed.controllerNode }}
+  value: {{ .Values.distributed.controllerNode | quote }}
+{{- else }}
+  valueFrom:
+    fieldRef:
+      fieldPath: spec.nodeName
+{{- end }}
+{{- end -}}
+
+{{- define "felis.archiveEnv" -}}
+- name: FELIS_ARCHIVE_URL
+  value: {{ printf "http://felis-archive.%s.svc:8090" .Values.namespaces.minecraft | quote }}
+- name: FELIS_ARCHIVE_KEY
+  valueFrom:
+    secretKeyRef:
+      name: felis-archive-key
+      key: key
+{{- end -}}
+
 {{/* felis.offsiteSyncArgs are the felis-offsite CronJob's arguments as a JSON list, which the felis-api-jobs policy admits verbatim. */}}
 {{- define "felis.offsiteSyncArgs" -}}
 {{- $args := list "offsite" "sync" "-if-configured" "-config" "/etc/felis/felis.toml" "-env-file" "" "-db-dir" "/var/backups/felis" "-state-dir" "" "-status-configmap" "felis-offsite-status" -}}

@@ -47,6 +47,9 @@ spec:
             - name: FELIS_ARTIFACT_CACHE
               value: {{ printf "http://felis-artifacts.%s.svc:8090" .Release.Namespace | quote }}
             {{- end }}
+            {{- if include "felis.distributed" . }}
+            {{- include "felis.distributedEnv" . | nindent 12 }}
+            {{- end }}
           securityContext:
             privileged: false
             allowPrivilegeEscalation: false

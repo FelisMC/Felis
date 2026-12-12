@@ -106,6 +106,13 @@ networkPolicies:
   # External package mirror CIDRs allowed from build pods (empty = no internet egress from builds).
   packageSourceCIDRs: []
 
+# Multi-node mode runs servers on approved worker nodes and moves worlds through the archive service; it needs backups.enabled.
+# deploy/install.sh turns it on when it finds a worker node in the cluster.
+distributed:
+  enabled: false
+  # Name of the controller node; empty takes the node the control-plane pods run on.
+  controllerNode: ""
+
 controlPlane:
   # Pin control-plane workloads to control-plane nodes (protected by Kubernetes NodeRestriction).
   requireControlPlaneNode: true

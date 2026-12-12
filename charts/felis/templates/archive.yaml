@@ -1,4 +1,4 @@
-{{- if include "felis.reaperArchives" . }}
+{{- if include "felis.archiveService" . }}
 {{- $mc := .Values.namespaces.minecraft }}
 {{- $key := include "felis.secretValue" (list $mc "felis-archive-key" "key" 64) }}
 apiVersion: v1
@@ -15,8 +15,8 @@ type: Opaque
 stringData:
   key: {{ $key | quote }}
 ---
-{{- if and .Values.cronjobs.offsite.enabled (ne $mc .Release.Namespace) }}
-# The off-site copy reads and restores world archives through the archive service.
+{{- if and (or .Values.cronjobs.offsite.enabled (include "felis.distributed" .)) (ne $mc .Release.Namespace) }}
+# The off-site copy and, in multi-node mode, the API reach world archives through the archive service.
 apiVersion: v1
 kind: Secret
 metadata:
@@ -157,6 +157,15 @@ spec:
             matchLabels:
               app.kubernetes.io/part-of: felis-control-plane
               app.kubernetes.io/component: offsite
+        {{- end }}
+        {{- if include "felis.distributed" . }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/part-of: felis-control-plane
+              app.kubernetes.io/component: api
         {{- end }}
       ports:
         - protocol: TCP

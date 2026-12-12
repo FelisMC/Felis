@@ -537,15 +537,12 @@ spec:
               {{- if $archives }}
               args: ["--config", "/etc/felis/felis.toml"]
               env:
-                - name: FELIS_ARCHIVE_URL
-                  value: {{ printf "http://felis-archive.%s.svc:8090" .Values.namespaces.minecraft | quote }}
                 - name: FELIS_IMAGE
                   value: {{ include "felis.image" . | quote }}
-                - name: FELIS_ARCHIVE_KEY
-                  valueFrom:
-                    secretKeyRef:
-                      name: felis-archive-key
-                      key: key
+                {{- include "felis.archiveEnv" . | nindent 16 }}
+                {{- if include "felis.distributed" . }}
+                {{- include "felis.distributedEnv" . | nindent 16 }}
+                {{- end }}
               {{- else }}
               args: ["--config", "/etc/felis/felis.toml", "--retention-only"]
               {{- end }}
