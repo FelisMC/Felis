@@ -965,9 +965,12 @@ jobs:
           }
 
           # The installer labels the controller this way before it deploys the chart.
-          bash -c '
+          sudo bash -c '
             set -euo pipefail
-            eval "$(sed -n "/^label_controller_nodes() {/,/^}/p" deploy/install.sh)"
+            eval "$(grep -E "^K3S_ETCD_DIR=" deploy/install.sh)"
+            for f in ha_installed label_controller_nodes; do
+              eval "$(sed -n "/^${f}() {/,/^}/p" deploy/install.sh)"
+            done
             label_controller_nodes
           '
           helm upgrade felis ./charts/felis -n felis --reuse-values --set distributed.enabled=true
@@ -1042,6 +1045,14 @@ jobs:
           grep -q 'world archived.*server=multi' <<<"$log" || fail_with_jobs
           k3s kubectl -n minecraft get pvc/world-multi-0 >/dev/null || fail_with_jobs
 
+          # Controller high availability starts from a fresh install, so the chart refuses it over a local database volume.
+          if out="$(helm upgrade felis ./charts/felis -n felis --reuse-values --set controllerHA.enabled=true 2>&1)"; then
+            echo "the chart turned on controller high availability over a local database volume"
+            exit 1
+          fi
+          grep -qF 'starts from a fresh install' <<< "$out" || { echo "$out"; exit 1; }
+          helm status felis -n felis -o json | grep -q '"status":"deployed"'
+
       - name: Run maintenance commands inside the cluster
         env:
           KUBECONFIG: /etc/rancher/k3s/k3s.yaml
@@ -1089,4 +1100,214 @@ jobs:
           echo "=== registry logs ==="
           k3s kubectl -n felis logs deploy/registry --all-containers --tail=50 || true
           echo "=== describe pods ==="
+          k3s kubectl -n felis describe pods || true
+
+  controller-ha:
+    # One controller set up the way --ha sets it up: k3s on embedded etcd, Longhorn and the chart's replicated volumes.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Free disk space for Longhorn
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Install Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v3.17.3
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Resolve E2E image tag
+        id: meta
+        run: |
+          SHORT_SHA="${GITHUB_SHA::8}"
+          echo "tag=e2e-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "version=dev-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Build local linux/amd64 Felis image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          provenance: false
+          sbom: false
+          tags: ghcr.io/felismc/felis:${{ steps.meta.outputs.tag }}
+          build-args: |
+            FELIS_VERSION=${{ steps.meta.outputs.version }}
+          outputs: type=docker,dest=/tmp/felis-e2e.tar
+          cache-from: |
+            type=gha,scope=e2e
+            type=gha
+
+      - name: Read the game stack lock
+        id: lock
+        run: grep -E '^[A-Z0-9_]+=' deploy/game-stack.lock >> "$GITHUB_OUTPUT"
+
+      - name: Build local linux/amd64 proxy image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/velocity/Dockerfile
+          platforms: linux/amd64
+          provenance: false
+          sbom: false
+          tags: ghcr.io/felismc/felis-velocity:${{ steps.meta.outputs.tag }}
+          build-args: |
+            VELOCITY_JAR_URL=${{ steps.lock.outputs.VELOCITY_JAR_URL }}
+            VELOCITY_JAR_SHA256=${{ steps.lock.outputs.VELOCITY_JAR_SHA256 }}
+            VIAVERSION_VERSION=${{ steps.lock.outputs.VIAVERSION_VERSION }}
+            VIAVERSION_SHA256=${{ steps.lock.outputs.VIAVERSION_SHA256 }}
+            VIABACKWARDS_VERSION=${{ steps.lock.outputs.VIABACKWARDS_VERSION }}
+            VIABACKWARDS_SHA256=${{ steps.lock.outputs.VIABACKWARDS_SHA256 }}
+            VIAREWIND_VERSION=${{ steps.lock.outputs.VIAREWIND_VERSION }}
+            VIAREWIND_SHA256=${{ steps.lock.outputs.VIAREWIND_SHA256 }}
+          outputs: type=docker,dest=/tmp/felis-velocity-e2e.tar
+          cache-from: type=gha,scope=e2e-velocity
+
+      - name: Build local linux/amd64 login space image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/limbo/Dockerfile
+          platforms: linux/amd64
+          provenance: false
+          sbom: false
+          tags: ghcr.io/felismc/felis-login:${{ steps.meta.outputs.tag }}
+          build-args: |
+            LIMBO_VERSION=${{ steps.lock.outputs.LIMBO_VERSION }}
+            LIMBO_JAR_URL=${{ steps.lock.outputs.LIMBO_JAR_URL }}
+            LIMBO_JAR_SHA256=${{ steps.lock.outputs.LIMBO_JAR_SHA256 }}
+            LIMBO_SCHEM_URL=${{ steps.lock.outputs.LIMBO_SCHEM_URL }}
+            LIMBO_SCHEM_SHA256=${{ steps.lock.outputs.LIMBO_SCHEM_SHA256 }}
+          outputs: type=docker,dest=/tmp/felis-login-e2e.tar
+          cache-from: type=gha,scope=e2e-login
+
+      - name: Build local linux/amd64 lobby image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/lobby/Dockerfile
+          platforms: linux/amd64
+          provenance: false
+          sbom: false
+          tags: ghcr.io/felismc/felis-lobby:${{ steps.meta.outputs.tag }}
+          build-args: |
+            PAPER_JAR_URL=${{ steps.lock.outputs.PAPER_JAR_URL }}
+            PAPER_JAR_SHA256=${{ steps.lock.outputs.PAPER_JAR_SHA256 }}
+            LUCKPERMS_JAR_URL=${{ steps.lock.outputs.LUCKPERMS_JAR_URL }}
+            LUCKPERMS_JAR_SHA256=${{ steps.lock.outputs.LUCKPERMS_JAR_SHA256 }}
+          outputs: type=docker,dest=/tmp/felis-lobby-e2e.tar
+          cache-from: type=gha,scope=e2e-lobby
+
+      - name: Install k3s on embedded etcd
+        run: |
+          sudo iptables -P FORWARD ACCEPT || true
+          sudo ip6tables -P FORWARD ACCEPT || true
+          sudo HA_MODE=init bash -c '
+            set -euo pipefail
+            eval "$(sed -n "/^configure_ha_k3s() {/,/^}/p" deploy/install.sh)"
+            configure_ha_k3s
+          '
+          curl -sfL https://get.k3s.io | sh -s - --write-kubeconfig-mode 644 --disable=traefik
+          for _ in $(seq 1 60); do
+            if k3s kubectl get nodes 2>/dev/null | grep -q " Ready "; then break; fi
+            sleep 2
+          done
+          k3s kubectl get nodes | grep -q " Ready "
+          sudo test -d /var/lib/rancher/k3s/server/db/etcd
+          for tar in /tmp/felis-e2e.tar /tmp/felis-velocity-e2e.tar /tmp/felis-login-e2e.tar /tmp/felis-lobby-e2e.tar; do
+            sudo k3s ctr -n k8s.io images import "$tar"
+            rm -f "$tar"
+          done
+
+      - name: Install Longhorn and the chart the way the installer does
+        env:
+          KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+        run: |
+          installer() {
+            sudo env "PATH=$PATH" "KUBECONFIG=$KUBECONFIG" bash -c '
+              set -euo pipefail
+              log() { echo "$*" >&2; }
+              die() { echo "$*" >&2; exit 1; }
+              eval "$(grep -E "^(K3S_ETCD_DIR|LONGHORN_VERSION|LONGHORN_CHART_SHA256)=" deploy/install.sh)"
+              for f in sha256_file verify_sha256 ha_installed label_controller_nodes install_iscsi install_longhorn distributed_args; do
+                eval "$(sed -n "/^${f}() {/,/^}/p" deploy/install.sh)"
+              done
+              "$@"
+            ' installer "$@"
+          }
+          installer label_controller_nodes
+          test "$(k3s kubectl get nodes -o jsonpath='{.items[0].metadata.labels.node\.longhorn\.io/create-default-disk}')" = true
+          installer install_iscsi
+          installer install_longhorn
+          # Worker volumes stay on the cluster's default class.
+          k3s kubectl wait --for=create storageclass/longhorn --timeout=2m
+          test "$(k3s kubectl get storageclass longhorn -o jsonpath='{.metadata.annotations.storageclass\.kubernetes\.io/is-default-class}')" = false
+          test "$(k3s kubectl get storageclass local-path -o jsonpath='{.metadata.annotations.storageclass\.kubernetes\.io/is-default-class}')" = true
+          mapfile -t ha_args < <(installer distributed_args)
+          printf '%s\n' "${ha_args[@]}"
+          printf '%s\n' "${ha_args[@]}" | grep -qx 'controllerHA.enabled=true'
+          # The runner's disk holds one copy of each volume, so they are smaller than the defaults.
+          helm upgrade --install felis ./charts/felis \
+            --namespace felis --create-namespace \
+            --set "image.tag=${{ steps.meta.outputs.tag }}" \
+            --set image.pullPolicy=Never \
+            --set velocity.lobbyEula=true \
+            --set postgres.storageSize=2Gi \
+            --set registry.storageSize=4Gi \
+            --set uploads.storageSize=1Gi \
+            --set backups.storageSize=2Gi \
+            --set artifacts.storageGi=2 \
+            "${ha_args[@]}"
+
+      - name: Run the control plane on replicated volumes
+        env:
+          KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+        run: |
+          for d in felis-postgres registry felis-operator felis-api felis-artifacts; do
+            k3s kubectl -n felis rollout status "deploy/${d}" --timeout=6m
+          done
+          k3s kubectl -n minecraft rollout status deploy/felis-archive --timeout=3m
+          # Every controller runs the proxy, which felis-api restarts once it has handed over the console names.
+          k3s kubectl -n felis wait --for=create configmap/felis-velocity-link --timeout=3m
+          restarted() {
+            k3s kubectl -n felis get daemonset felis-velocity -o jsonpath='{.spec.template.metadata.annotations.felis\.lolicon\.best/restartedAt}'
+          }
+          for _ in $(seq 1 60); do
+            [ -n "$(restarted)" ] && break
+            sleep 2
+          done
+          test -n "$(restarted)"
+          k3s kubectl -n felis rollout status daemonset/felis-velocity --timeout=3m
+          # The login space and lobby keep their worlds on replicated volumes and may run on any controller.
+          for s in login lobby; do
+            k3s kubectl -n minecraft wait --for=create "minecraftserver/$s" --timeout=3m
+            test "$(k3s kubectl -n minecraft get minecraftserver "$s" -o jsonpath='{.spec.storage.storageClassName}')" = felis-replicated
+            test -z "$(k3s kubectl -n minecraft get minecraftserver "$s" -o jsonpath='{.spec.nodeName}')"
+            k3s kubectl -n minecraft wait --for=jsonpath='{.status.ready}'=true "minecraftserver/$s" --timeout=8m \
+              || { k3s kubectl -n minecraft describe "minecraftserver/$s"; k3s kubectl -n minecraft logs -l "felis.lolicon.best/server=$s" --all-containers --tail=80; exit 1; }
+          done
+          claims="$(k3s kubectl get pvc -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name} {.spec.storageClassName} {.status.phase}{"\n"}{end}')"
+          printf '%s\n' "$claims"
+          if grep -v ' felis-replicated Bound$' <<< "$claims"; then
+            echo "these volumes are not bound Longhorn replicas"
+            exit 1
+          fi
+          k3s kubectl -n longhorn-system get volumes.longhorn.io
+          test "$(k3s kubectl -n longhorn-system get volumes.longhorn.io -o name | wc -l)" -ge "$(wc -l <<< "$claims")"
+
+      - name: Dump cluster state on failure
+        if: failure()
+        env:
+          KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+        run: |
+          k3s kubectl get pods,pvc -A -o wide || true
+          k3s kubectl get events -A --sort-by=.lastTimestamp | tail -n 80 || true
+          k3s kubectl -n longhorn-system get volumes.longhorn.io,nodes.longhorn.io -o wide || true
+          k3s kubectl -n felis logs deploy/felis-api --all-containers --tail=100 || true
+          k3s kubectl -n felis logs deploy/felis-operator --tail=50 || true
           k3s kubectl -n felis describe pods || true
