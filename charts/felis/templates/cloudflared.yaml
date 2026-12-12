@@ -8,6 +8,8 @@ metadata:
   labels:
     {{- include "felis.labels" . | nindent 4 }}
     app.kubernetes.io/component: cloudflared
+  annotations:
+    "helm.sh/resource-policy": keep
 type: Opaque
 stringData:
   tunnel-token: {{ .Values.access.cloudflareTunnelToken | quote }}

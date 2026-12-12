@@ -6,6 +6,8 @@ kind: Secret
 metadata:
   name: felis-archive-key
   namespace: {{ $mc }}
+  annotations:
+    "helm.sh/resource-policy": keep
   labels:
     {{- include "felis.labels" . | nindent 4 }}
     app.kubernetes.io/component: archive

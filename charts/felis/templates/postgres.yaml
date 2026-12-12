@@ -88,6 +88,8 @@ kind: PersistentVolumeClaim
 metadata:
   name: felis-postgres-data
   namespace: {{ .Release.Namespace }}
+  annotations:
+    "helm.sh/resource-policy": keep
   labels:
     {{- include "felis.labels" . | nindent 4 }}
     app.kubernetes.io/component: postgres
