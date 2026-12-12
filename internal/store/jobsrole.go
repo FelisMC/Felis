@@ -10,6 +10,7 @@ import (
 
 // jobsGrants cover what the backup and reaper Jobs in the workload namespace read and write, and nothing else.
 var jobsGrants = []string{
+	"GRANT USAGE ON SCHEMA public TO %s",
 	"GRANT SELECT (version) ON schema_migrations TO %s",
 	"GRANT SELECT, INSERT, UPDATE ON world_backups TO %s",
 	"GRANT SELECT (name, owner_id, claimed_at, last_active_at, warned_3d_at, warned_1d_at, retire_requested_at, retire_delete, deleted_at)," +
