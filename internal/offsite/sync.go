@@ -3,15 +3,12 @@ package offsite
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -64,7 +61,8 @@ type Syncer struct {
 	Bucket  Bucket
 	Catalog Catalog
 	Key     []byte
-	// ArchiveDir empty means no local archive directory is available.
+	// Archives, when set, stands in for ArchiveDir; with neither, no archive volume is available.
+	Archives   Archives
 	ArchiveDir string
 	DBDir      string
 	DBKeep     int // excludes the newest snapshot bundle
@@ -199,7 +197,11 @@ func (s *Syncer) syncWorlds(ctx context.Context, remote map[string]int64, res *R
 		fail("list world archives waiting for a copy: %v", err)
 		return
 	}
-	if s.ArchiveDir == "" {
+	archives := s.Archives
+	if archives == nil && s.ArchiveDir != "" {
+		archives = DirArchives(s.ArchiveDir)
+	}
+	if archives == nil {
 		res.WorldsPending = len(pending)
 		if len(pending) > 0 {
 			fail("%d world archives wait for a copy, but there is no archive volume to read them from", len(pending))
@@ -218,32 +220,32 @@ func (s *Syncer) syncWorlds(ctx context.Context, remote map[string]int64, res *R
 			res.WorldsPending++
 			continue
 		}
-		local := filepath.Join(s.ArchiveDir, path.Base(w.Ref))
-		fi, err := os.Stat(local)
+		name := path.Base(w.Ref)
+		local, err := archives.Size(ctx, name)
 		if errors.Is(err, os.ErrNotExist) {
-			res.WorldsMissing = append(res.WorldsMissing, fmt.Sprintf("%s (%s, backup %s)", path.Base(w.Ref), w.Server, w.ID))
+			res.WorldsMissing = append(res.WorldsMissing, fmt.Sprintf("%s (%s, backup %s)", name, w.Server, w.ID))
 			continue
 		}
 		if err != nil {
-			fail("world archive %s: %v", local, err)
+			fail("world archive %s: %v", name, err)
 			res.WorldsPending++
 			continue
 		}
-		want := SealedSize(fi.Size())
+		want := SealedSize(local)
 		// If an earlier run uploaded but did not record an object, record it without resending.
 		if size, ok := remote[key]; !ok || size != want {
-			if err := s.putFile(ctx, key, local, fi.Size()); err != nil {
-				fail("upload %s (%s): %v", path.Base(w.Ref), w.Server, err)
+			if err := s.putArchive(ctx, archives, key, name, local); err != nil {
+				fail("upload %s (%s): %v", name, w.Server, err)
 				res.WorldsPending++
 				continue
 			}
 			remote[key] = want
 			res.WorldsUploaded++
-			res.BytesUploaded += fi.Size()
-			s.logf("copied world archive %s (%s, %s)", path.Base(w.Ref), w.Server, HumanBytes(fi.Size()))
+			res.BytesUploaded += local
+			s.logf("copied world archive %s (%s, %s)", name, w.Server, HumanBytes(local))
 		}
 		if err := s.Catalog.MarkOffsite(ctx, w.ID, s.now()); err != nil {
-			fail("record the copy of %s: %v", path.Base(w.Ref), err)
+			fail("record the copy of %s: %v", name, err)
 			res.WorldsPending++
 		}
 	}
@@ -445,6 +447,15 @@ func (s *Syncer) putFile(ctx context.Context, key, p string, size int64) error {
 	return s.putStream(ctx, key, io.LimitReader(f, size), size)
 }
 
+func (s *Syncer) putArchive(ctx context.Context, a Archives, key, name string, size int64) error {
+	rc, err := a.Open(ctx, name)
+	if err != nil {
+		return err
+	}
+	defer rc.Close()
+	return s.putStream(ctx, key, io.LimitReader(rc, size), size)
+}
+
 // putStream uses a known sealed length and per-object deadline, failing on source errors without buffering the whole object.
 func (s *Syncer) putStream(ctx context.Context, key string, src io.Reader, size int64) error {
 	budget := s.uploadBudget(size)
@@ -471,6 +482,10 @@ type FetchResult struct {
 }
 
 func FetchWorlds(ctx context.Context, b Bucket, cat Catalog, key []byte, archiveDir string, log io.Writer) (FetchResult, error) {
+	return FetchWorldsTo(ctx, b, cat, key, DirArchives(archiveDir), log)
+}
+
+func FetchWorldsTo(ctx context.Context, b Bucket, cat Catalog, key []byte, archives Archives, log io.Writer) (FetchResult, error) {
 	var res FetchResult
 	worlds, err := cat.PresentWorlds(ctx)
 	if err != nil {
@@ -483,20 +498,19 @@ func FetchWorlds(ctx context.Context, b Bucket, cat Catalog, key []byte, archive
 			res.Failures = append(res.Failures, fmt.Sprintf("%s: unusable path %q", w.ID, w.Ref))
 			continue
 		}
-		dst := filepath.Join(archiveDir, path.Base(w.Ref))
-		if _, err := os.Stat(dst); err == nil {
+		name := path.Base(w.Ref)
+		if _, err := archives.Size(ctx, name); err == nil {
 			continue
 		}
-		switch err := fetchObjectVerified(ctx, b, key, objKey, dst, 0o644, w.SHA256); {
+		switch err := fetchWorld(ctx, b, key, objKey, archives, name, w.SHA256); {
 		case errors.Is(err, ErrNotFound):
-			res.Missing = append(res.Missing, fmt.Sprintf("%s (%s)", path.Base(w.Ref), w.Server))
+			res.Missing = append(res.Missing, fmt.Sprintf("%s (%s)", name, w.Server))
 		case err != nil:
-			res.Failures = append(res.Failures, fmt.Sprintf("%s: %v", path.Base(w.Ref), err))
+			res.Failures = append(res.Failures, fmt.Sprintf("%s: %v", name, err))
 		default:
-			alignOwner(dst, archiveDir)
-			res.Fetched = append(res.Fetched, path.Base(w.Ref))
+			res.Fetched = append(res.Fetched, name)
 			if log != nil {
-				fmt.Fprintf(log, "felis offsite: restored %s (%s)\n", path.Base(w.Ref), w.Server)
+				fmt.Fprintf(log, "felis offsite: restored %s (%s)\n", name, w.Server)
 			}
 		}
 	}
@@ -530,43 +544,16 @@ func fetchObjectVerified(ctx context.Context, b Bucket, key []byte, objKey, dst 
 		return err
 	}
 	defer rc.Close()
-	tmp := filepath.Join(filepath.Dir(dst), "."+filepath.Base(dst)+".partial")
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	return writeVerified(dst, mode, wantSHA256, func(w io.Writer) error { return DecryptObject(w, rc, key, objKey) })
+}
+
+func fetchWorld(ctx context.Context, b Bucket, key []byte, objKey string, archives Archives, name, wantSHA256 string) error {
+	rc, err := b.Get(ctx, objKey)
 	if err != nil {
 		return err
 	}
-	if err := f.Chmod(mode); err != nil {
-		f.Close()
-		os.Remove(tmp)
-		return err
-	}
-	var out io.Writer = f
-	h := sha256.New()
-	if wantSHA256 != "" {
-		out = io.MultiWriter(f, h)
-	}
-	if err := DecryptObject(out, rc, key, objKey); err != nil {
-		f.Close()
-		os.Remove(tmp)
-		return err
-	}
-	if wantSHA256 != "" {
-		if got := hex.EncodeToString(h.Sum(nil)); got != strings.ToLower(strings.TrimSpace(wantSHA256)) {
-			f.Close()
-			os.Remove(tmp)
-			return fmt.Errorf("offsite: %s hashes to %s, catalog records %s", objKey, got, wantSHA256)
-		}
-	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		os.Remove(tmp)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	return os.Rename(tmp, dst)
+	defer rc.Close()
+	return archives.Put(ctx, name, wantSHA256, func(w io.Writer) error { return DecryptObject(w, rc, key, objKey) })
 }
 
 func CheckDBManifest(name string, m dbbackup.Manifest) error {

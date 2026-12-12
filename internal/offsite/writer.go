@@ -28,7 +28,7 @@ var (
 	ErrDisplaced = errors.New("offsite: another host took this bucket over")
 )
 
-const takeOverHint = "sudo felis offsite take-over -yes (https://docs.felismc.com/en/operations/backup#take-over)"
+const takeOverHint = "Take over on the Web panel's off-site copy card (https://docs.felismc.com/en/operations/backup#take-over)"
 
 type Writer struct {
 	HostID string    `json:"host_id"`
@@ -182,7 +182,7 @@ func (l Lease) ID() (string, error) {
 	}
 	id := strings.TrimSpace(string(raw))
 	if !keyIDPattern.MatchString(id) {
-		return "", fmt.Errorf("offsite: %s is not a host id Felis wrote; remove it and run sudo felis offsite take-over -yes", l.IDFile)
+		return "", errors.New("offsite: the recorded writer id is not a host id Felis wrote; remove the host-id key from ConfigMap felis-offsite-status, then take the bucket over on the Web panel's off-site copy card")
 	}
 	return id, nil
 }

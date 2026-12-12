@@ -45,7 +45,7 @@ func TestCheckKey(t *testing.T) {
 		{
 			what:   "another recorded id",
 			bucket: func(b *memBucket) { b.objs[keyMark] = []byte(KeyID(other) + "\n") },
-			err:    "sealed with another key", named: []string{KeyID(other), KeyID(key), "offsite.env"},
+			err:    "sealed with another key", named: []string{KeyID(other), KeyID(key), "off-site copy card"},
 		},
 		{
 			what:   "a marker Felis did not write",

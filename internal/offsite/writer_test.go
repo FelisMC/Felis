@@ -188,9 +188,9 @@ func TestWriterErrorSays(t *testing.T) {
 		kind error
 		says []string
 	}{
-		{&WriterError{Kind: ErrStandby, Writer: w}, ErrStandby, []string{"host prod-1 (id " + otherID + ")", "2026-09-24T12:00:00Z", "built from its backup", "take-over -yes"}},
-		{&WriterError{Kind: ErrStandby}, ErrStandby, []string{"names no host writing it", "take-over -yes"}},
-		{&WriterError{Kind: ErrDisplaced, Writer: w}, ErrDisplaced, []string{"host prod-1 (id " + otherID + ") writes it now", "rehearsal machine", "take-over -yes"}},
+		{&WriterError{Kind: ErrStandby, Writer: w}, ErrStandby, []string{"host prod-1 (id " + otherID + ")", "2026-09-24T12:00:00Z", "built from its backup", "off-site copy card"}},
+		{&WriterError{Kind: ErrStandby}, ErrStandby, []string{"names no host writing it", "off-site copy card"}},
+		{&WriterError{Kind: ErrDisplaced, Writer: w}, ErrDisplaced, []string{"host prod-1 (id " + otherID + ") writes it now", "rehearsal machine", "off-site copy card"}},
 	} {
 		msg := tc.err.Error()
 		if !errors.Is(tc.err, tc.kind) {

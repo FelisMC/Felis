@@ -250,6 +250,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.handleInspectArchive(w, r)
 	case strings.HasPrefix(r.URL.Path, "/receipts/") && r.Method == http.MethodGet:
 		s.handleGetReceipt(w, r)
+	case strings.HasPrefix(r.URL.Path, archivesPath):
+		s.handleArchive(w, r)
 	default:
 		s.handleTransfer(w, r)
 	}

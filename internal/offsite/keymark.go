@@ -16,7 +16,7 @@ const keyMark = "felis-key-id"
 
 var ErrKeyMismatch = errors.New("offsite: the bucket's objects are sealed with another key")
 
-const keyMismatchFix = "set FELIS_OFFSITE_KEY in /etc/felis/offsite.env to the key they were sealed with, or point [offsite] at an empty bucket or prefix (https://docs.felismc.com/en/operations/backup#offsite-key)"
+const keyMismatchFix = "enter the key they were sealed with on the Web panel's off-site copy card, or point the off-site copy at an empty bucket or prefix (https://docs.felismc.com/en/operations/backup#offsite-key)"
 
 var keyIDPattern = regexp.MustCompile(`^[0-9a-f]{16}$`)
 
