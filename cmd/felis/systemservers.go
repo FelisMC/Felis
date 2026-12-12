@@ -109,6 +109,7 @@ func buildSystemServer(in systemServerSpec, namespace string) (*v1alpha1.Minecra
 			Labels: map[string]string{
 				v1alpha1.LabelSystemRole: in.name,
 			},
+			Annotations: map[string]string{annotationShippedImage: in.image},
 		},
 		Spec: v1alpha1.MinecraftServerSpec{
 			Subdomain:       in.subdomain,

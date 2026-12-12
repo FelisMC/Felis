@@ -104,6 +104,38 @@ func TestPlayerEntryFollowsTheChartImagesAndTheConsoleNames(t *testing.T) {
 	if got := link()["FELIS_ROOT_DOMAIN"]; got != "new.example" || !takeRestart() {
 		t.Fatalf("after a domain change the proxy reads %q and restarted=false", got)
 	}
+
+	setImage := func(name, img string, keepRecord bool) {
+		t.Helper()
+		var ms v1alpha1.MinecraftServer
+		if err := cl.Get(ctx, client.ObjectKey{Namespace: "minecraft", Name: name}, &ms); err != nil {
+			t.Fatal(err)
+		}
+		ms.Spec.Image = img
+		if !keepRecord {
+			delete(ms.Annotations, annotationShippedImage)
+		}
+		if err := cl.Update(ctx, &ms); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setImage(naming.SystemLobbyServer, "registry.example/lobby:mine", true)
+	setImage(naming.SystemLoginServer, "custom.example/login:1", false)
+	cfg.Velocity.LoginImage = "registry.example/login:3"
+	cfg.Velocity.LobbyImage = "registry.example/lobby:3"
+	sync()
+	if got := image(naming.SystemLobbyServer); got != "registry.example/lobby:mine" {
+		t.Fatalf("a lobby image chosen in the panel became %q after a restart", got)
+	}
+	if got := image(naming.SystemLoginServer); got != "custom.example/login:1" {
+		t.Fatalf("an older install's custom login image became %q after a restart", got)
+	}
+
+	setImage(naming.SystemLobbyServer, "registry.example/lobby:2", false)
+	sync()
+	if got := image(naming.SystemLobbyServer); got != "registry.example/lobby:3" {
+		t.Fatalf("an older install's shipped lobby image stayed at %q", got)
+	}
 }
 
 func TestPlayerEntryStaysAwayWithoutAProxy(t *testing.T) {

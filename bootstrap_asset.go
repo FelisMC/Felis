@@ -57,6 +57,20 @@ func GameStackTar(w io.Writer) error {
 	return tw.Close()
 }
 
+// ShippedGameVersion is the Minecraft version this release's login space and lobby images speak.
+func ShippedGameVersion() string {
+	lock, err := gameStackAssets.ReadFile("deploy/game-stack.lock")
+	if err != nil {
+		return ""
+	}
+	for line := range strings.Lines(string(lock)) {
+		if v, ok := strings.CutPrefix(line, "MC_VERSION="); ok {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
 // ErrLegacyBootstrapUnsupported marks builds where deploy/install.sh replaced the legacy host bootstrapper.
 var ErrLegacyBootstrapUnsupported = errors.New("legacy host bootstrap script is not available in this Helm-based build; manage this operation via Helm or the Web panel")
 

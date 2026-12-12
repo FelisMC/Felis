@@ -2,8 +2,15 @@ package felis
 
 import (
 	"errors"
+	"regexp"
 	"testing"
 )
+
+func TestShippedGameVersionIsAMinecraftRelease(t *testing.T) {
+	if v := ShippedGameVersion(); !regexp.MustCompile(`^\d+\.\d+(\.\d+)?$`).MatchString(v) {
+		t.Fatalf("ShippedGameVersion() = %q, want a Minecraft version such as 26.3", v)
+	}
+}
 
 func TestLegacyBootstrapScriptRejectedForHelmInstaller(t *testing.T) {
 	if SupportsLegacyBootstrap(BootstrapScript()) {

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	felis "felis.lolicon.best"
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/naming"
@@ -31,6 +32,9 @@ const (
 func applyGameImageEnv(v *config.VelocityConfig, getenv func(string) string) {
 	if img := getenv(envLoginImage); img != "" {
 		v.LoginImage = img
+		if v.GameVersion == "" {
+			v.GameVersion = felis.ShippedGameVersion()
+		}
 	}
 	if img := getenv(envLobbyImage); img != "" {
 		v.LobbyImage = img
@@ -72,7 +76,26 @@ func syncPlayerEntry(ctx context.Context, cl client.Client, cfg *config.Config, 
 	return writeOutcomes(out, outcomes)
 }
 
-// followSystemImages moves existing system servers to the images this release ships.
+// annotationShippedImage records the image Felis last put a system server on, telling it apart from one chosen in the panel.
+const annotationShippedImage = v1alpha1.GroupName + "/shipped-image"
+
+// followsShippedImage is false once someone moved the server off the image Felis last put it on.
+func followsShippedImage(ms *v1alpha1.MinecraftServer, image string) bool {
+	if shipped, ok := ms.Annotations[annotationShippedImage]; ok {
+		return ms.Spec.Image == shipped
+	}
+	return imageRepository(ms.Spec.Image) == imageRepository(image)
+}
+
+func imageRepository(ref string) string {
+	ref, _, _ = strings.Cut(ref, "@")
+	if i := strings.LastIndex(ref, ":"); i > strings.LastIndex(ref, "/") {
+		ref = ref[:i]
+	}
+	return ref
+}
+
+// followSystemImages moves system servers still on a shipped image to the images this release ships.
 func followSystemImages(ctx context.Context, cl client.Client, ns string, images systemImages) []systemServerOutcome {
 	var out []systemServerOutcome
 	for _, s := range [][2]string{{naming.SystemLoginServer, images.login}, {naming.SystemLobbyServer, images.lobby}} {
@@ -90,17 +113,24 @@ func followSystemImages(ctx context.Context, cl client.Client, ns string, images
 		if ms.Labels[v1alpha1.LabelSystemRole] != name {
 			continue
 		}
-		changed, err := patchOnConflictRetry(ctx, cl, &ms, func() bool {
-			if ms.Spec.Image == image {
+		moved := false
+		_, err := patchOnConflictRetry(ctx, cl, &ms, func() bool {
+			moved = false
+			if !followsShippedImage(&ms, image) || (ms.Spec.Image == image && ms.Annotations[annotationShippedImage] == image) {
 				return false
 			}
+			moved = ms.Spec.Image != image
 			ms.Spec.Image = image
+			if ms.Annotations == nil {
+				ms.Annotations = map[string]string{}
+			}
+			ms.Annotations[annotationShippedImage] = image
 			return true
 		})
 		switch {
 		case err != nil:
 			out = append(out, systemServerOutcome{name: name, err: fmt.Errorf("update image: %w", err)})
-		case changed:
+		case moved:
 			out = append(out, systemServerOutcome{name: name, available: true, changes: []string{"spec.image " + image}})
 		}
 	}
