@@ -173,6 +173,10 @@ spec:
                 - /etc/felis-watchdog/ignored.json
                 - -quiet-file
                 - /etc/felis-watchdog/quiet-until
+                {{- if .Values.cronjobs.offsite.enabled }}
+                - -offsite-status-configmap
+                - felis-offsite-status
+                {{- end }}
               env:
                 - name: FELIS_SMTP_PASSWORD
                   valueFrom:
@@ -340,6 +344,151 @@ spec:
 ---
 {{- end }}
 {{- $archives := include "felis.reaperArchives" . }}
+{{- if .Values.cronjobs.offsite.enabled }}
+# The panel's off-site tasks and its rebuild run as Jobs of this pod with other arguments.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: felis-offsite
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+    app.kubernetes.io/component: offsite
+spec:
+  schedule: {{ .Values.cronjobs.offsite.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: felis
+            app.kubernetes.io/component: offsite
+            app.kubernetes.io/part-of: felis-control-plane
+        spec:
+          serviceAccountName: felis-offsite
+          automountServiceAccountToken: true
+          {{- with include "felis.controlPlanePlacement" . }}{{ . | nindent 10 }}{{- end }}
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: install-self
+              image: {{ include "felis.image" . }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command: ["/usr/local/bin/felis"]
+              args: ["install-self", "--to", "/felis/bin"]
+              securityContext:
+                privileged: false
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: felis-bin
+                  mountPath: /felis/bin
+          containers:
+            # The PostgreSQL image supplies pg_dump and pg_restore at the server's own version.
+            - name: offsite
+              image: {{ .Values.postgres.image }}
+              command: ["/felis/bin/felis"]
+              args: {{ include "felis.offsiteSyncArgs" . }}
+              env:
+                - name: HOME
+                  value: /tmp
+                - name: SSL_CERT_FILE
+                  value: /felis/bin/ca-certificates.crt
+                - name: FELIS_OFFSITE_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: felis-offsite
+                      key: access-key
+                      optional: true
+                - name: FELIS_OFFSITE_SECRET_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: felis-offsite
+                      key: secret-key
+                      optional: true
+                - name: FELIS_OFFSITE_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: felis-offsite
+                      key: key
+                      optional: true
+                {{- if $archives }}
+                - name: FELIS_ARCHIVE_URL
+                  value: {{ printf "http://felis-archive.%s.svc:8090" .Values.namespaces.minecraft | quote }}
+                - name: FELIS_ARCHIVE_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: felis-archive-key
+                      key: key
+                {{- end }}
+                # The rebuild pushes the copied user images and has the API restore each world.
+                - name: REGISTRY_PLATFORM_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: felis-registry-auth
+                      key: platform
+                - name: FELIS_OPS_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: felis-ops-token
+                      key: token
+              securityContext:
+                privileged: false
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: felis-bin
+                  mountPath: /felis/bin
+                  readOnly: true
+                - name: config
+                  mountPath: /etc/felis
+                  readOnly: true
+                - name: backups
+                  mountPath: /var/backups/felis
+                {{- if .Values.uploads.enabled }}
+                - name: uploads
+                  mountPath: /var/lib/felis/uploads
+                {{- end }}
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: felis-bin
+              emptyDir:
+                sizeLimit: 256Mi
+            - name: config
+              secret:
+                secretName: felis-config
+            - name: backups
+              {{- if .Values.backups.enabled }}
+              persistentVolumeClaim:
+                claimName: felis-backups
+              {{- else }}
+              emptyDir: {}
+              {{- end }}
+            {{- if .Values.uploads.enabled }}
+            - name: uploads
+              persistentVolumeClaim:
+                claimName: felis-uploads
+            {{- end }}
+            - name: tmp
+              emptyDir: {}
+---
+{{- end }}
 {{- if .Values.cronjobs.reaper.enabled }}
 apiVersion: batch/v1
 kind: CronJob

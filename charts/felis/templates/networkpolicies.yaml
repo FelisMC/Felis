@@ -200,7 +200,7 @@ spec:
             matchExpressions:
               - key: app.kubernetes.io/component
                 operator: In
-                values: ["api", "db-backup", "update-check", "watchdog", "build-tools"]
+                values: ["api", "db-backup", "update-check", "watchdog", "build-tools", "offsite"]
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: {{ .Values.namespaces.minecraft | quote }}
@@ -248,7 +248,7 @@ spec:
             matchExpressions:
               - key: app.kubernetes.io/component
                 operator: In
-                values: ["api", "build-tools"]
+                values: ["api", "build-tools", "offsite"]
         {{- range .Values.networkPolicies.registryNodeCIDRs }}
         - ipBlock:
             cidr: {{ . | quote }}

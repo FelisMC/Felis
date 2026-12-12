@@ -95,6 +95,22 @@ true
 {{- end -}}
 {{- end -}}
 
+{{/* felis.offsiteSyncArgs are the felis-offsite CronJob's arguments as a JSON list, which the felis-api-jobs policy admits verbatim. */}}
+{{- define "felis.offsiteSyncArgs" -}}
+{{- $args := list "offsite" "sync" "-if-configured" "-config" "/etc/felis/felis.toml" "-env-file" "" "-db-dir" "/var/backups/felis" "-state-dir" "" "-status-configmap" "felis-offsite-status" -}}
+{{- if include "felis.reaperArchives" . -}}
+{{- $args = concat $args (list "-archive-url" (printf "http://felis-archive.%s.svc:8090" .Values.namespaces.minecraft)) -}}
+{{- else -}}
+{{- $args = concat $args (list "-backup-pvc" "") -}}
+{{- end -}}
+{{- if .Values.uploads.enabled -}}
+{{- $args = concat $args (list "-uploads-dir" "/var/lib/felis/uploads") -}}
+{{- else -}}
+{{- $args = concat $args (list "-uploads-pvc" "") -}}
+{{- end -}}
+{{- toJson $args -}}
+{{- end -}}
+
 {{/* The built-in critical class keeps control-plane pods off the kubelet's node-pressure eviction list. */}}
 {{- define "felis.controlPlanePlacement" -}}
 {{- $parts := list "priorityClassName: system-cluster-critical" -}}

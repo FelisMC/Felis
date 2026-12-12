@@ -80,6 +80,166 @@ subjects:
     name: felis-db-restore
     namespace: {{ .Release.Namespace }}
 {{- end }}
+{{- if .Values.cronjobs.offsite.enabled }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: felis-offsite
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+---
+# The panel's rebuild stops and starts felis-api and felis-operator around the database restore, then recreates the servers.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: felis-offsite-restore
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+# Each sync keeps its record and this install's writer id in felis-offsite-status.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: felis-offsite
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["felis-offsite-status"]
+    verbs: ["get", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: felis-offsite
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: felis-offsite
+subjects:
+  - kind: ServiceAccount
+    name: felis-offsite
+    namespace: {{ .Release.Namespace }}
+  - kind: ServiceAccount
+    name: felis-offsite-restore
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: felis-offsite-restore
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments/scale"]
+    resourceNames: ["felis-api", "felis-operator"]
+    verbs: ["patch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["felis-api"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["felis-node-tasks"]
+    verbs: ["get", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: felis-offsite-restore
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: felis-offsite-restore
+subjects:
+  - kind: ServiceAccount
+    name: felis-offsite-restore
+    namespace: {{ .Release.Namespace }}
+---
+# A sync's database bundle lists the servers, and the image copy keeps the images they run.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: felis-offsite-servers
+  namespace: {{ .Values.namespaces.minecraft }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["felis.lolicon.best"]
+    resources: ["minecraftservers"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: felis-offsite-servers
+  namespace: {{ .Values.namespaces.minecraft }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: felis-offsite-servers
+subjects:
+  - kind: ServiceAccount
+    name: felis-offsite
+    namespace: {{ .Release.Namespace }}
+  - kind: ServiceAccount
+    name: felis-offsite-restore
+    namespace: {{ .Release.Namespace }}
+---
+# The rebuild recreates the servers the bundle lists and waits for each world's restore Job.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: felis-offsite-restore-servers
+  namespace: {{ .Values.namespaces.minecraft }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["felis.lolicon.best"]
+    resources: ["minecraftservers"]
+    verbs: ["get", "create", "patch"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: felis-offsite-restore-servers
+  namespace: {{ .Values.namespaces.minecraft }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: felis-offsite-restore-servers
+subjects:
+  - kind: ServiceAccount
+    name: felis-offsite-restore
+    namespace: {{ .Release.Namespace }}
+{{- end }}
 {{- if .Values.cronjobs.reaper.enabled }}
 ---
 apiVersion: v1
@@ -441,7 +601,7 @@ rules:
     verbs: ["create"]
   - apiGroups: [""]
     resources: ["secrets"]
-    resourceNames: ["felis-config", "felis-cloudflared", "felis-uploads-s3"]
+    resourceNames: ["felis-config", "felis-cloudflared", "felis-uploads-s3", "felis-offsite"]
     verbs: ["get", "update"]
   - apiGroups: [""]
     resources: ["secrets"]
@@ -464,7 +624,11 @@ rules:
     resources: ["configmaps"]
     resourceNames: ["felis-node-tasks", "felis-velocity-link", "felis-watchdog", "felis-host-settings"]
     verbs: ["get", "update"]
-  # Database tasks run as Jobs of the felis-db-backup CronJob's pod; the felis-api-jobs policy admits only those.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["felis-offsite-status"]
+    verbs: ["get"]
+  # Database and off-site tasks run as Jobs of the felis-db-backup and felis-offsite CronJobs' pods; the felis-api-jobs policy admits only those.
   - apiGroups: ["batch"]
     resources: ["jobs"]
     verbs: ["create", "get"]
@@ -502,7 +666,7 @@ rules:
     verbs: ["get"]
   - apiGroups: ["batch"]
     resources: ["cronjobs"]
-    resourceNames: ["felis-watchdog", "felis-build-tools", "felis-db-backup"]
+    resourceNames: ["felis-watchdog", "felis-build-tools", "felis-db-backup", "felis-offsite"]
     verbs: ["get"]
   # The panel sets the daily backup's time; the felis-api-cronjobs policy keeps its pod as the chart made it.
   - apiGroups: ["batch"]
@@ -636,6 +800,10 @@ rules:
     resources: ["configmaps"]
     resourceNames: ["felis-watchdog"]
     verbs: ["get", "update"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["felis-offsite-status"]
+    verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

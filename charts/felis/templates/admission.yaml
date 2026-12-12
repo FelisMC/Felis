@@ -54,7 +54,7 @@ spec:
   validations:
     - expression: >-
         (object.type == 'Opaque' && (
-          object.metadata.name in ['felis-config', 'felis-cloudflared', 'felis-uploads-s3'] ||
+          object.metadata.name in ['felis-config', 'felis-cloudflared', 'felis-uploads-s3', 'felis-offsite'] ||
           (object.metadata.name in ['felis-ops-token', 'felis-service-token', 'felis-limbo-token', 'felis-build-token', 'felis-forwarding-secret', 'felis-registry-auth', 'felis-db-password'] &&
            request.operation == 'UPDATE' && has(object.data) && has(oldObject.data) &&
            object.data.all(k, k in oldObject.data) && oldObject.data.all(k, k in object.data)))) ||
@@ -205,20 +205,61 @@ spec:
       expression: "'^felis-db-[0-9]{8}T[0-9]{6}Z-[a-z][a-z-]*[.]tar$'"
     - name: containers
       expression: "(has(variables.pod.initContainers) ? variables.pod.initContainers : []) + variables.pod.containers"
+    - name: task
+      expression: "'^k8s-[0-9a-f]{16}$'"
+    - name: dbArgs
+      expression: >-
+        variables.args == ['db', 'backup', '-config', '/etc/felis/felis.toml', '-label', 'manual', '-state-dir', '', '-no-servers', '-dir', '/var/backups/felis'] ||
+        (size(variables.args) == 5 &&
+         variables.args[0] == 'db' && variables.args[1] == 'verify' &&
+         variables.args[2] == '-dir' && variables.args[3] == '/var/backups/felis' &&
+         variables.args[4].matches(variables.bundle)) ||
+        (size(variables.args) == 8 &&
+         variables.args[0] == 'db' && variables.args[1] == 'delete' &&
+         variables.args[2] == '-config' && variables.args[3] == '/etc/felis/felis.toml' &&
+         variables.args[4] == '-dir' && variables.args[5] == '/var/backups/felis' &&
+         variables.args[6] == '-record' && variables.args[7].matches(variables.bundle))
     - name: restore
       expression: >-
         size(variables.args) == 9 &&
         variables.args[0] == 'db' && variables.args[1] == 'restore-cluster' &&
         variables.args[2] == '-config' && variables.args[3] == '/etc/felis/felis.toml' &&
         variables.args[4] == '-dir' && variables.args[5] == '/var/backups/felis' &&
-        variables.args[6] == '-task' && variables.args[7].matches('^k8s-[0-9a-f]{16}$') &&
+        variables.args[6] == '-task' && variables.args[7].matches(variables.task) &&
         variables.args[8].matches(variables.bundle)
+    {{- if .Values.cronjobs.offsite.enabled }}
+    - name: offsiteArgs
+      expression: >-
+        variables.args == {{ include "felis.offsiteSyncArgs" . }} ||
+        variables.args == ['offsite', 'list', '-config', '/etc/felis/felis.toml'] ||
+        variables.args == ['offsite', 'check-key', '-config', '/etc/felis/felis.toml'] ||
+        variables.args == ['offsite', 'take-over', '-config', '/etc/felis/felis.toml', '-yes', '-status-configmap', 'felis-offsite-status']
+    # The rebuild's optional flags follow its task id in this order: -bundle <bundle>, -take-over, -force.
+    - name: rebuildFlagsAt
+      expression: "size(variables.args) >= 9 && variables.args[7] == '-bundle' && variables.args[8].matches(variables.bundle) ? 9 : 7"
+    - name: rebuild
+      expression: >-
+        size(variables.args) >= 7 &&
+        variables.args[0] == 'restore-host' && variables.args[1] == '-cluster' &&
+        variables.args[2] == '-config' && variables.args[3] == '/etc/felis/felis.toml' &&
+        variables.args[4] == '-yes' && variables.args[5] == '-task' && variables.args[6].matches(variables.task) &&
+        (size(variables.args) == variables.rebuildFlagsAt ||
+         (size(variables.args) == variables.rebuildFlagsAt + 1 && variables.args[variables.rebuildFlagsAt] in ['-take-over', '-force']) ||
+         (size(variables.args) == variables.rebuildFlagsAt + 2 &&
+          variables.args[variables.rebuildFlagsAt] == '-take-over' && variables.args[variables.rebuildFlagsAt + 1] == '-force'))
+    {{- end }}
+    - name: offsite
+      expression: "variables.pod.serviceAccountName in ['felis-offsite', 'felis-offsite-restore']"
   validations:
     - expression: >-
         (variables.pod.serviceAccountName == 'felis-db-backup' &&
-         has(variables.pod.automountServiceAccountToken) && !variables.pod.automountServiceAccountToken) ||
+         has(variables.pod.automountServiceAccountToken) && !variables.pod.automountServiceAccountToken && variables.dbArgs) ||
         (variables.pod.serviceAccountName == 'felis-db-restore' && variables.restore)
-      message: "felis-api runs database Jobs as felis-db-backup, and only the restore as felis-db-restore."
+        {{- if .Values.cronjobs.offsite.enabled }} ||
+        (variables.pod.serviceAccountName == 'felis-offsite' && variables.offsiteArgs) ||
+        (variables.pod.serviceAccountName == 'felis-offsite-restore' && variables.rebuild)
+        {{- end }}
+      message: "felis-api runs database Jobs as felis-db-backup and the restore as felis-db-restore; off-site Jobs as felis-offsite and the rebuild as felis-offsite-restore."
     - expression: >-
         !(has(variables.pod.hostNetwork) && variables.pod.hostNetwork) &&
         !(has(variables.pod.hostPID) && variables.pod.hostPID) &&
@@ -227,7 +268,8 @@ spec:
         has(variables.pod.volumes) && variables.pod.volumes.all(v,
           has(v.emptyDir) ||
           (has(v.secret) && v.secret.secretName == 'felis-config') ||
-          (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'felis-backups')) &&
+          (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'felis-backups') ||
+          (variables.offsite && has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'felis-uploads')) &&
         variables.containers.all(c,
           has(c.securityContext) &&
           has(c.securityContext.allowPrivilegeEscalation) && !c.securityContext.allowPrivilegeEscalation &&
@@ -235,30 +277,21 @@ spec:
           !(has(c.securityContext.capabilities) && has(c.securityContext.capabilities.add)) &&
           !(has(c.securityContext.runAsNonRoot) && !c.securityContext.runAsNonRoot) &&
           !(has(c.securityContext.runAsUser) && c.securityContext.runAsUser == 0) &&
-          !has(c.envFrom) && (!has(c.env) || c.env.all(e, !has(e.valueFrom))))
-      message: "felis-api's database Jobs run unprivileged and mount only scratch space, felis-config and felis-backups."
+          !has(c.envFrom) && (!has(c.env) || c.env.all(e, !has(e.valueFrom) ||
+            (variables.offsite && has(e.valueFrom.secretKeyRef) &&
+             e.valueFrom.secretKeyRef.name in ['felis-offsite', 'felis-archive-key', 'felis-registry-auth', 'felis-ops-token']))))
+      message: "felis-api's database and off-site Jobs run unprivileged, mount only scratch space, felis-config, felis-backups and, off-site, felis-uploads, and read only the off-site Jobs' own Secrets."
     - expression: >-
         has(variables.pod.initContainers) && size(variables.pod.initContainers) == 1 &&
         variables.pod.initContainers.all(c,
           c.image == '{{ include "felis.image" . }}' &&
           c.command == ['/usr/local/bin/felis'] && c.args == ['install-self', '--to', '/felis/bin'])
-      message: "felis-api's database Jobs only copy felis into the pod before they start."
+      message: "felis-api's database and off-site Jobs only copy felis into the pod before they start."
     - expression: >-
         size(variables.pod.containers) == 1 &&
         variables.pod.containers.all(c,
-          c.image == '{{ .Values.postgres.image }}' && c.command == ['/felis/bin/felis']) &&
-        (variables.args == ['db', 'backup', '-config', '/etc/felis/felis.toml', '-label', 'manual', '-state-dir', '', '-no-servers', '-dir', '/var/backups/felis'] ||
-         (size(variables.args) == 5 &&
-          variables.args[0] == 'db' && variables.args[1] == 'verify' &&
-          variables.args[2] == '-dir' && variables.args[3] == '/var/backups/felis' &&
-          variables.args[4].matches(variables.bundle)) ||
-         (size(variables.args) == 8 &&
-          variables.args[0] == 'db' && variables.args[1] == 'delete' &&
-          variables.args[2] == '-config' && variables.args[3] == '/etc/felis/felis.toml' &&
-          variables.args[4] == '-dir' && variables.args[5] == '/var/backups/felis' &&
-          variables.args[6] == '-record' && variables.args[7].matches(variables.bundle)) ||
-         variables.restore)
-      message: "felis-api's database Jobs only back up, verify, delete or restore a bundle in felis-backups."
+          c.image == '{{ .Values.postgres.image }}' && c.command == ['/felis/bin/felis'])
+      message: "felis-api's database and off-site Jobs run felis on the PostgreSQL image."
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

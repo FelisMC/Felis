@@ -88,6 +88,10 @@ cronjobs:
   reaper:
     enabled: true
     schedule: "*/15 * * * *"
+  # Copies backups to the off-site bucket set in the panel; runs idle until one is set.
+  offsite:
+    enabled: true
+    schedule: "17 * * * *"
 
 networkPolicies:
   enabled: true

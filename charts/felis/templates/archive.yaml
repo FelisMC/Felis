@@ -15,6 +15,21 @@ type: Opaque
 stringData:
   key: {{ $key | quote }}
 ---
+{{- if and .Values.cronjobs.offsite.enabled (ne $mc .Release.Namespace) }}
+# The off-site copy reads and restores world archives through the archive service.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: felis-archive-key
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+    app.kubernetes.io/component: archive
+type: Opaque
+stringData:
+  key: {{ $key | quote }}
+---
+{{- end }}
 # Upload Jobs run on whichever node holds a world and stream it here, onto the archive volume.
 apiVersion: apps/v1
 kind: Deployment
@@ -134,6 +149,15 @@ spec:
         - podSelector:
             matchLabels:
               felis.lolicon.best/archive-job: "true"
+        {{- if .Values.cronjobs.offsite.enabled }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/part-of: felis-control-plane
+              app.kubernetes.io/component: offsite
+        {{- end }}
       ports:
         - protocol: TCP
           port: 8090

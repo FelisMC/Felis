@@ -120,6 +120,10 @@ spec:
             - name: FELIS_WATCHDOG_CONFIGMAP
               value: felis-watchdog
             {{- end }}
+            {{- if .Values.cronjobs.offsite.enabled }}
+            - name: FELIS_OFFSITE_CRONJOB
+              value: felis-offsite
+            {{- end }}
             - name: FELIS_SERVICE_TOKEN
               valueFrom:
                 secretKeyRef:
