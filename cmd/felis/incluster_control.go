@@ -218,7 +218,7 @@ func (c *inClusterNodeControl) runTask(id string, req nodecontrol.Request) {
 		c.tasks[id] = t
 	}
 	c.mu.Unlock()
-	if err != nil || !restartsAPI[req.Action] {
+	if err != nil || !restartsAPI(req) {
 		c.finish(ctx, id, err, logBuf.String(), true)
 		return
 	}
@@ -233,7 +233,16 @@ func (c *inClusterNodeControl) runTask(id string, req nodecontrol.Request) {
 	c.mu.Unlock()
 }
 
-var restartsAPI = map[string]bool{"connection-configure": true, "storage-configure": true, "domain-set": true}
+// restartsAPI reports whether felis-api restarts after the task to read what it changed.
+func restartsAPI(req nodecontrol.Request) bool {
+	switch req.Action {
+	case "connection-configure", "storage-configure", "domain-set":
+		return true
+	case "rotate-token":
+		return req.Params["kind"] != kindForwarding
+	}
+	return false
+}
 
 func (c *inClusterNodeControl) finish(ctx context.Context, id string, err error, logText string, release bool) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -341,7 +350,7 @@ func (c *inClusterNodeControl) loadKeptTasksLocked(ctx context.Context) {
 
 // Actions lists every action execute runs; the API refuses the rest before a task starts.
 func (c *inClusterNodeControl) Actions() []string {
-	actions := []string{"connection-configure", "storage-configure", "domain-set", "domain-check", "approve", "fence", "doctor", "support-bundle", "server-forwarding", "host-settings"}
+	actions := []string{"connection-configure", "storage-configure", "domain-set", "domain-check", "approve", "fence", "doctor", "support-bundle", "server-forwarding", "host-settings", "rotate-token"}
 	if c.cfg != nil && c.cfg.Velocity.LoginImage != "" {
 		actions = append(actions, "converge")
 	}
@@ -382,6 +391,8 @@ func (c *inClusterNodeControl) execute(ctx context.Context, req nodecontrol.Requ
 		return c.setForwarding(ctx, req.Params["server"], req.Params["legacy"] == "true", out)
 	case "host-settings":
 		return c.applyHostSettings(ctx, req.Params, stage, out)
+	case "rotate-token":
+		return c.rotateCredential(ctx, req.Params["kind"], stage, out)
 	default:
 		return fmt.Errorf("action %q is managed via Helm/Kubernetes in containerized mode", req.Action)
 	}

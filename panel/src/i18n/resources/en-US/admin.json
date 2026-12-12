@@ -942,7 +942,7 @@
   "credential_ops": "Operations token",
   "credential_ops_impact": "The panel restarts briefly.",
   "credential_velocity": "Proxy token",
-  "credential_velocity_impact": "The panel restarts briefly. The proxy loads the new token without disconnecting players, or restarts if it has not loaded it within a minute.",
+  "credential_velocity_impact": "The panel and the game proxy restart; players on the proxy are disconnected and can rejoin right away.",
   "credential_limbo": "Login space token",
   "credential_limbo_impact": "The panel and the login space restart; players in the login space are disconnected.",
   "credential_build": "Build token",

@@ -932,7 +932,7 @@
   "credential_ops": "运维令牌",
   "credential_ops_impact": "面板短暂重启。",
   "credential_velocity": "代理令牌",
-  "credential_velocity_impact": "面板短暂重启。代理自动载入新令牌，不断开玩家；若一分钟内未载入则重启代理。",
+  "credential_velocity_impact": "面板与游戏代理重启，代理上的玩家会被断开，可随即重新进入。",
   "credential_limbo": "登录空间令牌",
   "credential_limbo_impact": "面板与登录空间重启，登录空间中的玩家会被断开。",
   "credential_build": "构建令牌",
