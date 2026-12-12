@@ -9,6 +9,7 @@ import (
 	"felis.lolicon.best/internal/k8sint"
 	"felis.lolicon.best/internal/platform"
 	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -108,5 +109,57 @@ func TestAdmissionKeepsTheAPIServiceAccountFromEscalating(t *testing.T) {
 	proxy.Spec.Template.Spec.Containers[0].Image = "docker.io/library/busybox:1.37"
 	if err := api.Update(ctx, &proxy); !k8sint.DeniedBy(err, "felis-api-deployments") {
 		t.Errorf("felis-api swapping the proxy image: %v, want the deployments policy to refuse it", err)
+	}
+}
+
+func TestAdmissionLetsTheAPIRunOnlyThePanelsDatabaseJobs(t *testing.T) {
+	api := k8sint.AsServiceAccount(t, platform.SAAPI)
+	c := newInClusterNodeControl(api, k8sint.Namespace(), nil)
+	c.dbCronJob = "felis-db-backup"
+	ctx := context.Background()
+	job := func(action, bundle string) *batchv1.Job {
+		t.Helper()
+		j, err := c.dbActionJob(ctx, action, "k8s-00000000000000ab", bundle)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return j
+	}
+	const bundle = "felis-db-20261201T000000Z-daily.tar"
+
+	for _, action := range dbActions {
+		if err := api.Create(ctx, job(action, bundle)); err != nil {
+			t.Errorf("the panel's %s Job: %v", action, err)
+		}
+	}
+
+	pod := func(j *batchv1.Job) *corev1.PodSpec { return &j.Spec.Template.Spec }
+	yes := true
+	tampered := []struct {
+		name string
+		job  *batchv1.Job
+		edit func(*batchv1.Job)
+	}{
+		{"as felis-operator", job("db-backup", bundle), func(j *batchv1.Job) { pod(j).ServiceAccountName = platform.SAOperator }},
+		{"a backup as the restore account", job("db-backup", bundle), func(j *batchv1.Job) {
+			pod(j).ServiceAccountName, pod(j).AutomountServiceAccountToken = dbRestoreAccount, &yes
+		}},
+		{"with the backup account's token", job("db-verify", bundle), func(j *batchv1.Job) { pod(j).AutomountServiceAccountToken = &yes }},
+		{"a bundle outside the backups", job("db-delete", "../../felis/felis.toml"), func(*batchv1.Job) {}},
+		{"a shell", job("db-backup", bundle), func(j *batchv1.Job) {
+			pod(j).Containers[0].Command, pod(j).Containers[0].Args = []string{"/bin/sh", "-c"}, []string{"id"}
+		}},
+		{"the host's disk", job("db-backup", bundle), func(j *batchv1.Job) {
+			pod(j).Volumes = append(pod(j).Volumes, corev1.Volume{Name: "host", VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/"}}})
+		}},
+		{"with added capabilities", job("db-restore", bundle), func(j *batchv1.Job) {
+			pod(j).InitContainers[0].SecurityContext.Capabilities.Add = []corev1.Capability{"SYS_ADMIN"}
+		}},
+	}
+	for _, tc := range tampered {
+		tc.edit(tc.job)
+		if err := api.Create(ctx, tc.job); !k8sint.DeniedBy(err, "felis-api-jobs") {
+			t.Errorf("a database Job %s: %v, want the Jobs policy to refuse it", tc.name, err)
+		}
 	}
 }

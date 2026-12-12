@@ -452,7 +452,7 @@ jobs:
           KUBECONFIG: /etc/rancher/k3s/k3s.yaml
           MC_VERSION: ${{ steps.lock.outputs.MC_VERSION }}
         run: |
-          trap 'rm -f /tmp/e2e-cookies.txt /tmp/e2e-body.json' EXIT
+          trap 'rm -f /tmp/e2e-body.json' EXIT
           node_ip="$(k3s kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}' | tr ' ' '\n' | grep -m1 -E '^[0-9.]+$')"
           base="https://${node_ip}:30443"
           call() {
@@ -467,9 +467,10 @@ jobs:
           }
           # Creating a server needs a staff account past setup, so the owner enrolls an authenticator first.
           call /api/v1/account/totp/enroll/begin
+          python3 -c 'import json; print(json.load(open("/tmp/e2e-body.json"))["secret"])' > /tmp/e2e-totp.txt
           code="$(python3 -c '
           import base64, hashlib, hmac, json, struct, time
-          s = json.load(open("/tmp/e2e-body.json"))["secret"]
+          s = open("/tmp/e2e-totp.txt").read().strip()
           k = base64.b32decode(s + "=" * (-len(s) % 8))
           h = hmac.new(k, struct.pack(">Q", int(time.time()) // 30), hashlib.sha1).digest()
           o = h[-1] & 15
@@ -501,6 +502,129 @@ jobs:
             exit 1
           fi
           test "$(sql "SELECT count(*) FROM world_backups WHERE server_name = 'e2e' AND status = 'present'")" -ge 1
+
+      - name: Back up, check and restore the database from the panel
+        env:
+          KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+        run: |
+          trap 'rm -rf /tmp/e2e-cookies.txt /tmp/e2e-body.json /tmp/e2e-totp.txt /tmp/e2e-support.tar.gz /tmp/e2e-support' EXIT
+          node_ip="$(k3s kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}' | tr ' ' '\n' | grep -m1 -E '^[0-9.]+$')"
+          base="https://${node_ip}:30443"
+          call() {
+            code="$(curl -sk -b /tmp/e2e-cookies.txt -H 'Content-Type: application/json' --data "$2" -o /tmp/e2e-body.json -w '%{http_code}' "${base}$1")"
+            echo "POST $1 -> $code"
+            case "$code" in 2??) ;; *) cat /tmp/e2e-body.json; exit 1 ;; esac
+          }
+          get() {
+            code="$(curl -sk -b /tmp/e2e-cookies.txt -o "${2:-/tmp/e2e-body.json}" -w '%{http_code}' "${base}$1")"
+            echo "GET $1 -> $code"
+            case "$code" in 2??) ;; *) cat "${2:-/tmp/e2e-body.json}"; exit 1 ;; esac
+          }
+          sql() {
+            k3s kubectl -n felis exec deploy/felis-postgres -c postgres -- psql -U felis -d felis -tAc "$1"
+          }
+          # Host tasks need a sign-in confirmed in the last five minutes, and each authenticator code works once.
+          step=0
+          confirmed=-1000
+          reauth() {
+            [ "$(( SECONDS - confirmed ))" -lt 240 ] && return
+            while [ "$(( $(date +%s) / 30 ))" -le "$step" ]; do sleep 2; done
+            step="$(( $(date +%s) / 30 ))"
+            otp="$(python3 -c '
+          import base64, hashlib, hmac, struct, sys
+          s = open("/tmp/e2e-totp.txt").read().strip()
+          k = base64.b32decode(s + "=" * (-len(s) % 8))
+          h = hmac.new(k, struct.pack(">Q", int(sys.argv[1])), hashlib.sha1).digest()
+          o = h[-1] & 15
+          print("%06d" % ((struct.unpack(">I", h[o:o + 4])[0] & 0x7FFFFFFF) % 1000000))
+          ' "$step")"
+            call /api/v1/account/reauth/totp "{\"code\":\"${otp}\"}"
+            confirmed=$SECONDS
+          }
+          run_task() {
+            reauth
+            call /api/v1/settings/node-control/tasks "$1"
+            task="$(python3 -c 'import json; print(json.load(open("/tmp/e2e-body.json"))["id"])')"
+            for i in $(seq 1 300); do
+              # felis-api is away while a restore runs.
+              curl -sk --max-time 10 -b /tmp/e2e-cookies.txt -o /tmp/e2e-body.json "${base}/api/v1/settings/node-control/tasks/${task}" || true
+              state="$(python3 -c 'import json; print(json.load(open("/tmp/e2e-body.json")).get("state", ""))' 2>/dev/null || true)"
+              case "$state" in
+                succeeded) echo "task ${task} succeeded"; return ;;
+                failed) cat /tmp/e2e-body.json; exit 1 ;;
+              esac
+              sleep 3
+            done
+            echo "task ${task} did not finish"
+            exit 1
+          }
+
+          run_task '{"action":"db-backup"}'
+          get /api/v1/platform/host
+          bundle="$(python3 -c '
+          import json
+          host = json.load(open("/tmp/e2e-body.json"))
+          assert not host.get("databaseBackupsError"), host["databaseBackupsError"]
+          print(next(b["name"] for b in host["databaseBackups"] if b["label"] == "manual"))
+          ')"
+          echo "database bundle ${bundle}"
+          run_task "{\"action\":\"db-verify\",\"params\":{\"bundle\":\"${bundle}\"}}"
+          run_task '{"action":"doctor"}'
+          python3 -c 'import json; t = json.load(open("/tmp/e2e-body.json")); assert t.get("result"), t'
+          run_task '{"action":"support-bundle","params":{"serverLogs":"false"}}'
+          reauth
+          get "/api/v1/settings/node-control/tasks/${task}/artifact" /tmp/e2e-support.tar.gz
+          mkdir /tmp/e2e-support
+          tar -xzf /tmp/e2e-support.tar.gz -C /tmp/e2e-support
+          test -n "$(find /tmp/e2e-support -name MANIFEST.txt)"
+          for s in felis-db-password/password felis-service-token/token felis-factor-key/key; do
+            value="$(k3s kubectl -n felis get secret "${s%/*}" -o jsonpath="{.data.${s#*/}}" | base64 -d)"
+            test -n "$value"
+            if grep -rqF "$value" /tmp/e2e-support; then
+              echo "the support bundle holds the ${s%/*} secret"
+              exit 1
+            fi
+          done
+
+          # The watchdog CronJob reads the owner's choices from the ConfigMap the panel writes, and leaves its alerts there.
+          reauth
+          call /api/v1/platform/host/quiet "{\"until\":\"$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ)\"}"
+          call /api/v1/platform/host/ignore '{"key":"e2e/check","ignored":true}'
+          k3s kubectl -n felis create job felis-watchdog-e2e --from=cronjob/felis-watchdog
+          k3s kubectl -n felis wait --for=condition=complete job/felis-watchdog-e2e --timeout=5m \
+            || { k3s kubectl -n felis logs job/felis-watchdog-e2e --tail=50; exit 1; }
+          k3s kubectl -n felis get configmap felis-watchdog -o jsonpath='{.data.alerts\.json}' | python3 -c 'import json, sys; json.load(sys.stdin)'
+          get /api/v1/platform/host
+          python3 -c '
+          import json
+          host = json.load(open("/tmp/e2e-body.json"))
+          assert host.get("quietUntil") and not host.get("alertsError"), host
+          assert host["ignored"] == ["e2e/check"], host["ignored"]
+          '
+          reauth
+          call /api/v1/platform/host/quiet '{"until":null}'
+          call /api/v1/platform/host/ignore '{"key":"e2e/check","ignored":false}'
+          get /api/v1/platform/host
+          python3 -c 'import json; h = json.load(open("/tmp/e2e-body.json")); assert not h.get("quietUntil") and h["ignored"] == [], h'
+
+          # The bundle predates the verify task, so the restore takes its audit entry away.
+          test "$(sql "SELECT count(*) FROM audit_logs WHERE action = 'platform.host.db-verify'")" -ge 1
+          run_task "{\"action\":\"db-restore\",\"confirmMaintenance\":true,\"params\":{\"bundle\":\"${bundle}\"}}"
+          for d in felis-api felis-operator; do
+            k3s kubectl -n felis rollout status "deploy/${d}" --timeout=3m
+            test "$(k3s kubectl -n felis get deploy "$d" -o jsonpath='{.spec.replicas}')" = 1
+          done
+          test "$(sql "SELECT count(*) FROM audit_logs WHERE action = 'platform.host.db-verify'")" = 0
+
+          # The restored sessions table holds the confirmation from before the backup.
+          confirmed=-1000
+          run_task "{\"action\":\"db-delete\",\"params\":{\"bundle\":\"${bundle}\"}}"
+          get /api/v1/platform/host
+          python3 -c '
+          import json, sys
+          names = [b["name"] for b in json.load(open("/tmp/e2e-body.json"))["databaseBackups"]]
+          assert names and sys.argv[1] not in names, names
+          ' "$bundle"
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
