@@ -286,7 +286,16 @@ func requestPeerIP(r *http.Request) netip.Addr {
 		host = strings.Trim(r.RemoteAddr, "[]")
 	}
 	peer, _ := netip.ParseAddr(host)
-	return peer.Unmap()
+	return peer.Unmap().WithZone("")
+}
+
+// parseForwardedAddr rejects zoned addresses, which audit rows cannot store as inet.
+func parseForwardedAddr(s string) (netip.Addr, bool) {
+	ip, err := netip.ParseAddr(s)
+	if err != nil || ip.Zone() != "" {
+		return netip.Addr{}, false
+	}
+	return ip.Unmap(), true
 }
 
 func (a *API) isTrustedProxy(peer netip.Addr) bool {
@@ -357,8 +366,8 @@ func (a *API) clientIP(r *http.Request) netip.Addr {
 		if v == "" {
 			continue
 		}
-		if ip, err := netip.ParseAddr(v); err == nil {
-			return ip.Unmap()
+		if ip, ok := parseForwardedAddr(v); ok {
+			return ip
 		}
 		break
 	}
@@ -377,11 +386,11 @@ func (a *API) forwardedClientIP(vals []string, peer netip.Addr) netip.Addr {
 		if hop == "" {
 			continue
 		}
-		ip, err := netip.ParseAddr(hop)
-		if err != nil {
+		ip, ok := parseForwardedAddr(hop)
+		if !ok {
 			return client
 		}
-		client = ip.Unmap()
+		client = ip
 		if !a.isTrustedProxy(client) {
 			return client
 		}
