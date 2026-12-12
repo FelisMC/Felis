@@ -644,11 +644,12 @@ install_helm() {
 
 install_helm
 
+# A failed release upgrades in place; uninstalling it would delete the database, backup and world volumes.
 recover_stuck_helm_release() {
   local status
   status="$(helm status felis -n "$NAMESPACE" -o json 2>/dev/null | sed -n 's/.*"status":"\([^"]*\)".*/\1/p' || true)"
   case "$status" in
-    pending-install|failed)
+    pending-install)
       log "previous install was interrupted (${status}); cleaning up stuck Helm release..."
       helm uninstall felis -n "$NAMESPACE" --no-hooks
       ;;

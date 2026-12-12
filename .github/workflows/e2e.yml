@@ -511,6 +511,31 @@ jobs:
           FELIS_TEST_NAMESPACE: felis
         run: go test -tags k8sint -count=1 -run '^TestAdmission' ./cmd/felis/ ./internal/operator/
 
+      - name: Rerun the installer after a failed upgrade
+        env:
+          KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+        run: |
+          uids() {
+            echo "$(k3s kubectl get namespace minecraft -o jsonpath='{.metadata.uid}') $(k3s kubectl -n felis get pvc felis-postgres-data -o jsonpath='{.metadata.uid}')"
+          }
+          before="$(uids)"
+          # Shrinking a bound claim is rejected, which leaves the release failed.
+          if helm upgrade felis ./charts/felis -n felis --reuse-values --set postgres.storageSize=1Gi; then
+            echo "the upgrade was expected to fail"
+            exit 1
+          fi
+          helm status felis -n felis -o json | grep -q '"status":"failed"'
+          NAMESPACE=felis bash -c '
+            set -euo pipefail
+            log() { echo "$*"; }
+            for f in recover_stuck_helm_release run_helm; do
+              eval "$(sed -n "/^${f}() {/,/^}/p" deploy/install.sh)"
+            done
+            run_helm ./charts/felis --reuse-values
+          '
+          helm status felis -n felis -o json | grep -q '"status":"deployed"'
+          test "$(uids)" = "$before"
+
       - name: Dump cluster state on failure
         if: failure()
         env:
