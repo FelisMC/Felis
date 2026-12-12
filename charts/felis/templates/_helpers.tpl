@@ -90,8 +90,9 @@ true
 {{- end -}}
 {{- end -}}
 
+{{/* The built-in critical class keeps control-plane pods off the kubelet's node-pressure eviction list. */}}
 {{- define "felis.controlPlanePlacement" -}}
-{{- $parts := list -}}
+{{- $parts := list "priorityClassName: system-cluster-critical" -}}
 {{- with .Values.controlPlane.nodeSelector -}}
 {{- $parts = append $parts (printf "nodeSelector:%s" (toYaml . | nindent 2)) -}}
 {{- end -}}
