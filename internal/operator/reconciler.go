@@ -162,6 +162,9 @@ func (r *Reconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	if err := r.adoptWorldNode(ctx, &server); err != nil {
+		return ctrl.Result{}, err
+	}
 
 	desired := server.Spec.DesiredState
 	if desired == "" {
