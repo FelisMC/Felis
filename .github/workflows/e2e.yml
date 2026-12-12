@@ -586,7 +586,7 @@ jobs:
         env:
           KUBECONFIG: /etc/rancher/k3s/k3s.yaml
         run: |
-          trap 'rm -rf /tmp/e2e-cookies.txt /tmp/e2e-body.json /tmp/e2e-totp.txt /tmp/e2e-support.tar.gz /tmp/e2e-support' EXIT
+          trap 'rm -rf /tmp/e2e-cookies.txt /tmp/e2e-body.json /tmp/e2e-support.tar.gz /tmp/e2e-support' EXIT
           node_ip="$(k3s kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}' | tr ' ' '\n' | grep -m1 -E '^[0-9.]+$')"
           base="https://${node_ip}:30443"
           call() {
@@ -932,6 +932,124 @@ jobs:
             exit 1
           done
 
+      - name: Run servers in multi-node mode
+        env:
+          KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+          MC_VERSION: ${{ steps.lock.outputs.MC_VERSION }}
+        run: |
+          trap 'rm -f /tmp/e2e-cookies.txt /tmp/e2e-body.json /tmp/e2e-totp.txt' EXIT
+          felis() { k3s kubectl -n felis exec deploy/felis-api -c api -- /usr/local/bin/felis "$@"; }
+          if out="$(felis server-migrate status -name lobby 2>&1)"; then
+            echo "server-migrate ran without the distributed deployment: ${out}"
+            exit 1
+          fi
+          grep -qF 'distributed deployment' <<< "$out"
+          node="$(k3s kubectl get nodes -o jsonpath='{.items[0].metadata.name}')"
+          node_ip="$(k3s kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}' | tr ' ' '\n' | grep -m1 -E '^[0-9.]+$')"
+          base="https://${node_ip}:30443"
+          call() {
+            local method=POST
+            case "$1" in PUT) method="$1"; shift ;; esac
+            code="$(curl -sk -b /tmp/e2e-cookies.txt -H 'Content-Type: application/json' -X "$method" --data "${2:-}" -o /tmp/e2e-body.json -w '%{http_code}' "${base}$1")"
+            echo "${method} $1 -> $code"
+            case "$code" in 2??) ;; *) cat /tmp/e2e-body.json; exit 1 ;; esac
+          }
+          sql() {
+            k3s kubectl -n felis exec deploy/felis-postgres -c postgres -- psql -U felis -d felis -tAc "$1"
+          }
+          fail_with_jobs() {
+            k3s kubectl -n minecraft get jobs,pods -o wide
+            k3s kubectl -n minecraft logs deploy/felis-archive --tail=40 || true
+            k3s kubectl -n felis logs deploy/felis-api -c api --tail=60 || true
+            exit 1
+          }
+
+          # The installer labels the controller this way before it deploys the chart.
+          bash -c '
+            set -euo pipefail
+            eval "$(sed -n "/^label_controller_nodes() {/,/^}/p" deploy/install.sh)"
+            label_controller_nodes
+          '
+          helm upgrade felis ./charts/felis -n felis --reuse-values --set distributed.enabled=true
+          for d in felis-api felis-operator; do
+            k3s kubectl -n felis rollout status "deploy/${d}" --timeout=3m
+          done
+          k3s kubectl -n minecraft rollout status deploy/felis-archive --timeout=3m
+          for i in $(seq 1 30); do
+            curl -sk --max-time 5 -o /tmp/e2e-body.json "${base}/config.json" && break
+            sleep 2
+          done
+          python3 -c 'import json; c = json.load(open("/tmp/e2e-body.json")); assert c.get("distributed") is True, c'
+          out="$(felis server-migrate status -name lobby 2>&1 || true)"
+          grep -qF 'migration not found' <<< "$out" || { echo "$out"; exit 1; }
+          # Servers from before multi-node mode stay on the node that holds their world.
+          for s in login lobby; do
+            for i in $(seq 1 60); do
+              [ "$(k3s kubectl -n minecraft get minecraftserver "$s" -o jsonpath='{.spec.nodeName}')" = "$node" ] && break
+              sleep 2
+            done
+            test "$(k3s kubectl -n minecraft get minecraftserver "$s" -o jsonpath='{.spec.nodeName}')" = "$node"
+            k3s kubectl -n minecraft wait --for=jsonpath='{.status.ready}'=true "minecraftserver/$s" --timeout=6m
+          done
+
+          # Each authenticator code works once, including the earlier steps'.
+          step="$(( $(date +%s) / 30 ))"
+          while [ "$(( $(date +%s) / 30 ))" -le "$step" ]; do sleep 2; done
+          otp="$(python3 -c '
+          import base64, hashlib, hmac, struct, time
+          s = open("/tmp/e2e-totp.txt").read().strip()
+          k = base64.b32decode(s + "=" * (-len(s) % 8))
+          h = hmac.new(k, struct.pack(">Q", int(time.time()) // 30), hashlib.sha1).digest()
+          o = h[-1] & 15
+          print("%06d" % ((struct.unpack(">I", h[o:o + 4])[0] & 0x7FFFFFFF) % 1000000))
+          ')"
+          owner="$(sql "SELECT username FROM users WHERE role = 'owner' AND deleted_at IS NULL")"
+          code="$(curl -sk -c /tmp/e2e-cookies.txt -H 'Content-Type: application/json' --data "{\"email\":\"${owner}\",\"code\":\"${otp}\"}" -o /tmp/e2e-body.json -w '%{http_code}' "${base}/api/v1/auth/totp/login")"
+          echo "POST /api/v1/auth/totp/login -> $code"
+          case "$code" in 2??) ;; *) cat /tmp/e2e-body.json; exit 1 ;; esac
+
+          call /api/v1/servers "{\"name\":\"multi\",\"subdomain\":\"multi\",\"memory\":\"2Gi\",\"storage\":\"2Gi\",\"acceptEula\":true,\"nodeName\":\"${node}\",\"software\":{\"type\":\"paper\",\"minecraftVersion\":\"${MC_VERSION}\"}}"
+          call /api/v1/servers/multi/wake
+          k3s kubectl -n minecraft wait --for=jsonpath='{.status.ready}'=true minecraftserver/multi --timeout=8m \
+            || { k3s kubectl -n minecraft describe minecraftserver/multi; k3s kubectl -n minecraft logs -l felis.lolicon.best/server=multi --all-containers --tail=80; exit 1; }
+          # An upload Job streams the world to the archive service, and the API records the backup once the archive holds it.
+          call /api/v1/servers/multi/backup
+          for i in $(seq 1 100); do
+            [ "$(sql "SELECT count(*) FROM world_backups WHERE server_name = 'multi' AND reason = 'manual' AND status = 'present'")" -ge 1 ] && break
+            sleep 3
+          done
+          test "$(sql "SELECT count(*) FROM world_backups WHERE server_name = 'multi' AND reason = 'manual' AND status = 'present'")" -ge 1 || fail_with_jobs
+          test -n "$(k3s kubectl -n minecraft get jobs -l felis.lolicon.best/archive-job=true,app.kubernetes.io/managed-by=felis-backup -o name)"
+
+          # The restore takes a safety backup first, then downloads the chosen one onto the server's node.
+          call /api/v1/servers/multi/stop
+          k3s kubectl -n minecraft wait --for=jsonpath='{.status.phase}'=Stopped minecraftserver/multi --timeout=3m
+          call /api/v1/servers/multi/restore-backup '{}'
+          for i in $(seq 1 100); do
+            restored="$(k3s kubectl -n minecraft get jobs -l felis.lolicon.best/archive-job=true,app.kubernetes.io/managed-by=felis-restore -o jsonpath='{.items[*].status.succeeded}')"
+            [ "$restored" = 1 ] && break
+            sleep 3
+          done
+          test "$restored" = 1 || fail_with_jobs
+          test "$(sql "SELECT count(*) FROM world_backups WHERE server_name = 'multi' AND reason = 'pre_restore' AND status = 'present'")" -ge 1
+
+          # The reaper archives a deleted server from its node before it removes the world.
+          call PUT /api/v1/servers/multi/retirement '{"delete":true,"confirm":"multi"}'
+          for i in 1 2 3; do
+            k3s kubectl -n minecraft create job "felis-reaper-multi-${i}" --from=cronjob/felis-reaper
+            k3s kubectl -n minecraft wait --for=jsonpath='{.status.conditions[0].status}'=True "job/felis-reaper-multi-${i}" --timeout=10m
+            k3s kubectl -n minecraft logs "job/felis-reaper-multi-${i}" --tail=40 || true
+            k3s kubectl -n minecraft get minecraftserver multi >/dev/null 2>&1 || break
+            sleep 10
+          done
+          for i in $(seq 1 60); do
+            k3s kubectl -n minecraft get pvc/world-multi-0 >/dev/null 2>&1 || break
+            sleep 2
+          done
+          if k3s kubectl -n minecraft get minecraftserver/multi 2>/dev/null || k3s kubectl -n minecraft get pvc/world-multi-0 2>/dev/null; then
+            fail_with_jobs
+          fi
+
       - name: Run maintenance commands inside the cluster
         env:
           KUBECONFIG: /etc/rancher/k3s/k3s.yaml
@@ -940,11 +1058,6 @@ jobs:
           root_domain() { k3s kubectl -n felis get secret felis-config -o jsonpath='{.data.felis\.toml}' | base64 -d | grep -c 'e2e\.example' || true; }
           felis converge
           felis domain check
-          if out="$(felis server-migrate status -name lobby 2>&1)"; then
-            echo "server-migrate ran without the distributed deployment: ${out}"
-            exit 1
-          fi
-          grep -qF 'distributed deployment' <<< "$out"
           felis domain set e2e.example | grep -qF 'Nothing was changed'
           test "$(root_domain)" = 0
           gen="$(k3s kubectl -n felis get deploy felis-api -o jsonpath='{.metadata.generation}')"
