@@ -64,7 +64,7 @@ func TestReconcilerRecordsThePhaseTimeline(t *testing.T) {
 	for range 3 {
 		reconcile(t, r, "survival")
 	}
-	expectEvents(t, rec, "degraded", "Warning RconNotReachable Running → Starting: i/o timeout")
+	expectEvents(t, rec, "degraded", "Warning RconNotReachable Running → Starting: RCON probe failed; the operator log has the error")
 }
 
 func TestTimeoutAndAutoRestartAreWarnings(t *testing.T) {

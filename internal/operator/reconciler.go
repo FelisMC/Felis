@@ -352,7 +352,11 @@ func (r *Reconciler) probeRunningServer(ctx context.Context, server *v1alpha1.Mi
 		if server.Status.Phase == v1alpha1.PhaseRunning && r.noteProbeFailure(client.ObjectKeyFromObject(server)) < runningProbeMissesBeforeDegrade {
 			return PlayerCount{}, ctrl.Result{RequeueAfter: requeueProbeRetry}, true, nil
 		}
-		r.markStarting(server, "RconNotReachable", err.Error())
+		msg, named := probeFailureMessage(err)
+		if !named {
+			log.FromContext(ctx).Info("RCON probe failed", "error", err.Error())
+		}
+		r.markStarting(server, "RconNotReachable", msg)
 		if r.readinessTimedOut(server) {
 			r.markFailed(server, v1alpha1.ReasonReadinessTimeout, "RCON probe did not succeed within readiness timeout")
 			if err := r.recoverFailedStart(ctx, server, readinessTimeout(server)); err != nil {

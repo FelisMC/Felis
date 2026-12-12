@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf16"
 
@@ -104,6 +105,21 @@ func (p RconProber) Probe(ctx context.Context, addr, password string) (PlayerCou
 		return PlayerCount{Stalled: pc.Stalled}, nil
 	}
 	return pc, nil
+}
+
+// probeFailureMessage names the kind of failure in a stable sentence, so changing error text never rewrites status.
+func probeFailureMessage(err error) (string, bool) {
+	var netErr net.Error
+	switch {
+	case errors.Is(err, rcon.ErrAuthFailed):
+		return "RCON authentication failed", true
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "RCON connection refused", true
+	case errors.As(err, &netErr) && netErr.Timeout():
+		return "RCON connection timed out", true
+	default:
+		return "RCON probe failed; the operator log has the error", false
+	}
 }
 
 // Save accepts any reply because loader-specific wording differs; a response marks completion on the server thread.

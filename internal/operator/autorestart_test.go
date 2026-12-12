@@ -3,17 +3,23 @@ package operator_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net"
+	"os"
+	"syscall"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/operator"
+	"felis.lolicon.best/internal/rcon"
 )
 
 func gamePod() *corev1.Pod {
@@ -167,6 +173,51 @@ func TestRunningServerDegradesOnlyAfterThreeMisses(t *testing.T) {
 	reconcile(t, r, "survival") // third in a row
 	if s := getServer(t, c, "survival"); s.Status.Phase != v1alpha1.PhaseStarting || s.Status.Ready {
 		t.Fatalf("third miss: phase=%s ready=%v, want Starting not-ready", s.Status.Phase, s.Status.Ready)
+	}
+}
+
+type failingProber struct {
+	fakeProber
+	err func() error
+}
+
+func (p failingProber) Probe(context.Context, string, string) (operator.PlayerCount, error) {
+	return operator.PlayerCount{}, p.err()
+}
+
+func TestRconFailureStatusStaysPutWhileTheErrorTextChanges(t *testing.T) {
+	dialFailed := func(err error) error { return fmt.Errorf("%w: %w", rcon.ErrDial, err) }
+	podAddr := func(n int) net.Addr { return &net.TCPAddr{IP: net.IPv4(10, 42, 0, byte(n)), Port: 25575} }
+	cases := []struct {
+		name string
+		err  func(n int) error
+		want string
+	}{
+		{"wrong password", func(int) error { return dialFailed(rcon.ErrAuthFailed) }, "RCON authentication failed"},
+		{"closed port", func(n int) error {
+			return dialFailed(&net.OpError{Op: "dial", Net: "tcp", Addr: podAddr(n), Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)})
+		}, "RCON connection refused"},
+		{"no answer", func(n int) error {
+			return dialFailed(&net.OpError{Op: "dial", Net: "tcp", Addr: podAddr(n), Err: os.ErrDeadlineExceeded})
+		}, "RCON connection timed out"},
+		{"anything else", func(n int) error { return dialFailed(fmt.Errorf("rcon: auth id mismatch: got %d want %d", n, n+1)) },
+			"RCON probe failed; the operator log has the error"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			p := failingProber{err: func() error { calls++; return tc.err(calls) }}
+			r, c := newReconciler(t, p, runningServer(), rconSecret())
+			reconcile(t, r, "survival")
+			markPodReady(t, c, "survival")
+			for pass := range 2 {
+				reconcile(t, r, "survival")
+				ready := meta.FindStatusCondition(getServer(t, c, "survival").Status.Conditions, v1alpha1.ConditionReady)
+				if ready == nil || ready.Reason != "RconNotReachable" || ready.Message != tc.want {
+					t.Fatalf("pass %d: Ready = %+v, want RconNotReachable %q", pass, ready, tc.want)
+				}
+			}
+		})
 	}
 }
 
