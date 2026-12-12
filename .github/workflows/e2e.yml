@@ -857,7 +857,12 @@ jobs:
           done
           k3s kubectl -n felis rollout status deploy/felis-api --timeout=3m
           node_ip="$(k3s kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}' | tr ' ' '\n' | grep -m1 -E '^[0-9.]+$')"
-          sans="$(openssl s_client -connect "${node_ip}:30443" -servername console.e2e.example </dev/null 2>/dev/null | openssl x509 -noout -ext subjectAltName)"
+          # The node port forwards to the new pod a moment after it reports ready.
+          for i in $(seq 1 30); do
+            sans="$(openssl s_client -connect "${node_ip}:30443" -servername console.e2e.example </dev/null 2>/dev/null | openssl x509 -noout -ext subjectAltName 2>/dev/null || true)"
+            [ -n "$sans" ] && break
+            sleep 2
+          done
           echo "$sans"
           grep -qF 'DNS:console.e2e.example' <<< "$sans"
           grep -qF 'DNS:op.console.e2e.example' <<< "$sans"
