@@ -12,8 +12,10 @@ import com.velocitypowered.api.proxy.ServerConnection;
 import com.velocitypowered.api.proxy.messages.ChannelIdentifier;
 import com.velocitypowered.api.proxy.messages.MinecraftChannelIdentifier;
 import com.velocitypowered.api.proxy.server.RegisteredServer;
+import com.velocitypowered.api.proxy.server.ServerInfo;
 
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -104,11 +106,11 @@ public final class ControlChannelTest {
         assertEq("user backend: logged once", 1, log.count("WARN", "refused felis:control frame from backend beta"));
         assertEq("user backend: not woken", 0, api.count("POST " + SERVERS + "alpha/wake"));
         // A user backend is refused on its source alone, so even a nesting bomb is logged as a refusal.
-        RegisteredServer gamma = net.proxy.getServer("gamma").orElseThrow();
-        PluginMessageEvent bomb = message(p.on(gamma), ControlChannel.CHANNEL,
+        RegisteredServer delta = Fakes.server(new ServerInfo("delta", InetSocketAddress.createUnresolved("10.43.0.6", 25565)));
+        PluginMessageEvent bomb = message(p.on(delta), ControlChannel.CHANNEL,
                 "[".repeat(30_000).getBytes(StandardCharsets.UTF_8));
         assertEq("user backend bomb: consumed", false, bomb.getResult().isAllowed());
-        assertEq("user backend bomb: refused", 1, log.count("WARN", "refused felis:control frame from backend gamma"));
+        assertEq("user backend bomb: refused", 1, log.count("WARN", "refused felis:control frame from backend delta"));
 
         // The login gate's frames are small: an oversized one is dropped unread.
         Fakes.FakePlayer big = player(true);
