@@ -38,24 +38,39 @@ func cmdServerMigrate(args []string, stdout, stderr io.Writer) int {
 	id := fs.String("id", "", "operation id (required for retry and abort)")
 	kube := fs.String("kubeconfig", "/etc/rancher/k3s/k3s.yaml", "A's local kubeconfig")
 	ns := fs.String("namespace", platform.DefaultMinecraftNamespace, "world namespace")
-	cfgPath := fs.String("config", hostSetupConfigPath, "host config used to record the current owner on the safety backup")
+	inPod := inClusterPod()
+	cfgDefault := hostSetupConfigPath
+	if inPod {
+		cfgDefault = defaultSetupConfigPath
+	}
+	cfgPath := fs.String("config", cfgDefault, "config used to record the current owner on the safety backup")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
 	}
-	if os.Geteuid() != 0 {
+	if !inPod && os.Geteuid() != 0 {
 		fmt.Fprintln(stderr, "server-migrate requires root/sudo")
 		return 1
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	m, err := buildMigrationManager(ctx, *kube, *ns)
+	var m *distributed.Manager
+	var err error
+	if inPod {
+		m, err = podMigrationManager(*cfgPath)
+	} else {
+		m, err = buildMigrationManager(ctx, *kube, *ns)
+	}
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
 	// The API refuses migration changes while a host node operation runs; so does this.
 	if args[0] != "status" {
-		if err := nodeMaintenanceBusy(ctx, nodecontrol.Socket); err != nil {
+		busy := func() error { return nodeMaintenanceBusy(ctx, nodecontrol.Socket) }
+		if inPod {
+			busy = func() error { return hostTaskRunning(ctx) }
+		}
+		if err := busy(); err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
@@ -98,6 +113,23 @@ func buildMigrationManager(ctx context.Context, kube, ns string) (*distributed.M
 		Controller: ctrlNode,
 		Resolve:    placement.Resolve(cl, ns, ctrlNode),
 	}, nil
+}
+
+// podMigrationManager builds the manager felis-api runs, from the configuration and environment of its container.
+func podMigrationManager(cfgPath string) (*distributed.Manager, error) {
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		return nil, err
+	}
+	cl, err := buildSystemServerClient()
+	if err != nil {
+		return nil, err
+	}
+	m, err := distributionManager(cl, cfg, os.Getenv("FELIS_IMAGE"))
+	if err == nil && m == nil {
+		err = errors.New("server migration needs the distributed deployment, which this installation does not run")
+	}
+	return m, err
 }
 
 func runMigrationAction(ctx context.Context, m *distributed.Manager, action, name, target, id, cfgPath string, stderr io.Writer) (distributed.Operation, int, error) {

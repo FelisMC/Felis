@@ -35,6 +35,9 @@ func cmdNode(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "felis node: list | token | join-code | join | join-controller | approve | upgrade | firewall")
 		return 2
 	}
+	if inClusterPod() {
+		return nodeInPod(args, stdout, stderr)
+	}
 	if os.Geteuid() != 0 {
 		fmt.Fprintln(stderr, "felis node requires root/sudo")
 		return 1

@@ -34,6 +34,7 @@ import (
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/naming"
+	"felis.lolicon.best/internal/nodecontrol"
 	"felis.lolicon.best/internal/platform"
 	"felis.lolicon.best/internal/store"
 
@@ -388,6 +389,19 @@ type domainHost struct {
 	pollEvery time.Duration
 }
 
+func domainInPod(sub, root string, yes bool, stdout, stderr io.Writer) int {
+	switch {
+	case sub == "check":
+		return runInPod("felis domain check", nodecontrol.Request{Action: "domain-check"}, stdout, stderr)
+	case !yes:
+		fmt.Fprintf(stdout, "Moving the installation to %s restarts felis-api and then the game proxy, which disconnects every player. Every user signs in again, and passkeys registered for the old panel hostname stop working.\nNothing was changed. To apply: sudo felis domain set -yes %s\n", root, root)
+		return 0
+	}
+	fmt.Fprintln(stdout, "felis domain set: felis-api restarts once the change is saved, which can end this command early; run sudo felis domain check when it is back.")
+	return runInPod("felis domain set", nodecontrol.Request{Action: "domain-set", ConfirmMaintenance: true,
+		Params: map[string]string{"domain": root}}, stdout, stderr)
+}
+
 func cmdDomain(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || (args[0] != "set" && args[0] != "check") {
 		fmt.Fprintln(stderr, domainUsage)
@@ -414,6 +428,9 @@ func cmdDomain(args []string, stdout, stderr io.Writer) int {
 	if (sub == "set" && fs.NArg() != 1) || (sub == "check" && fs.NArg() != 0) {
 		fs.Usage()
 		return 2
+	}
+	if inClusterPod() {
+		return domainInPod(sub, fs.Arg(0), yes, stdout, stderr)
 	}
 	if os.Geteuid() != 0 {
 		fmt.Fprintf(stderr, "felis domain: refused — it reads the cluster, the panel key and the proxy's config, so it must run as root (try: sudo felis domain %s)\n", strings.Join(args, " "))

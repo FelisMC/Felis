@@ -416,6 +416,16 @@ Usage:
                                  Allow k3s API (6443/tcp) & VXLAN (8472/udp) from a worker IP/CIDR
   felis node revoke-peer <ip-or-cidr>
                                  Revoke k3s API (6443/tcp) & VXLAN (8472/udp) access from an IP/CIDR
+  felis node approve -name <node>
+                                 Approve a joined worker for game servers
+  felis node fence [-yes] -name <node>
+                                 Take an offline worker out of service and release its servers
+  felis converge [-user-rcon]    Repair the player entry and fill defaults older servers lack
+  felis domain check             Check every surface that carries the domain
+  felis domain set [-yes] <root-domain>
+                                 Move the installation to a new root domain
+  felis server-migrate start|status|retry|abort -name <server> ...
+                                 Move a stopped server to another worker
   felis break-glass              Open emergency break-glass console
   felis version                  Show running Felis version
   felis <subcommand> [args...]   Run any felis subcommand inside deploy/felis-api

@@ -8,12 +8,14 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/naming"
+	"felis.lolicon.best/internal/nodecontrol"
 	"felis.lolicon.best/internal/platform"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -29,6 +31,10 @@ func cmdConverge(args []string, stdout, stderr io.Writer) int {
 			return 0
 		}
 		return 2
+	}
+	if inClusterPod() {
+		return runInPod("felis converge", nodecontrol.Request{Action: "converge", ConfirmMaintenance: true,
+			Params: map[string]string{"userRcon": strconv.FormatBool(*userRcon)}}, stdout, stderr)
 	}
 	if os.Geteuid() != 0 {
 		fmt.Fprintln(stderr, "felis converge: refused — converging needs the cluster credentials, so it must run as root (try: sudo felis converge)")
