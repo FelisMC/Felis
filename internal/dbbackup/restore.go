@@ -248,6 +248,15 @@ func Restore(ctx context.Context, o RestoreOptions) (Manifest, string, error) {
 	return m, safety, nil
 }
 
+// RecordNewest refreshes the panel's record after the bundle directory changed outside a backup.
+func RecordNewest(ctx context.Context, databaseURL string, t Tools, dir string) error {
+	c, err := parseConn(databaseURL)
+	if err != nil {
+		return err
+	}
+	return recordNewest(ctx, c, t, dir)
+}
+
 func recordNewest(ctx context.Context, c conn, t Tools, dir string) error {
 	all, err := List(dir)
 	if err != nil || len(all) == 0 {

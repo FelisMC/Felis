@@ -360,15 +360,37 @@ func LoadIgnored(path string) (map[string]bool, error) {
 	if err != nil {
 		return nil, err
 	}
-	var keys []string
-	if err := json.Unmarshal(raw, &keys); err != nil {
+	set, err := ParseIgnored(raw)
+	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return set, nil
+}
+
+// ParseIgnored reads a JSON list of ignored alert keys; empty input ignores nothing.
+func ParseIgnored(raw []byte) (map[string]bool, error) {
+	var keys []string
+	if len(strings.TrimSpace(string(raw))) > 0 {
+		if err := json.Unmarshal(raw, &keys); err != nil {
+			return nil, err
+		}
 	}
 	set := make(map[string]bool, len(keys))
 	for _, k := range keys {
 		set[k] = true
 	}
 	return set, nil
+}
+
+// IgnoredList writes set as the sorted JSON list ParseIgnored reads.
+func IgnoredList(set map[string]bool) []byte {
+	keys := make([]string, 0, len(set))
+	for k := range set {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	raw, _ := json.MarshalIndent(keys, "", "  ")
+	return append(raw, '\n')
 }
 
 // SetIgnored adds or removes one key in the ignore file, replacing it in one rename.
@@ -382,15 +404,6 @@ func SetIgnored(path, key string, ignored bool) error {
 	} else {
 		delete(set, key)
 	}
-	keys := make([]string, 0, len(set))
-	for k := range set {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	raw, err := json.MarshalIndent(keys, "", "  ")
-	if err != nil {
-		return err
-	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
@@ -399,7 +412,7 @@ func SetIgnored(path, key string, ignored bool) error {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(append(raw, '\n')); err != nil {
+	if _, err := tmp.Write(IgnoredList(set)); err != nil {
 		tmp.Close()
 		return err
 	}
@@ -415,8 +428,13 @@ func QuietUntil(path string) time.Time {
 	if err != nil {
 		return time.Time{}
 	}
+	return ParseQuiet(string(raw))
+}
+
+// ParseQuiet reads a quiet marker's Unix timestamp; an unreadable one is the zero time.
+func ParseQuiet(raw string) time.Time {
 	var sec int64
-	if _, err := fmt.Sscan(strings.TrimSpace(string(raw)), &sec); err != nil {
+	if _, err := fmt.Sscan(strings.TrimSpace(raw), &sec); err != nil {
 		return time.Time{}
 	}
 	return time.Unix(sec, 0)

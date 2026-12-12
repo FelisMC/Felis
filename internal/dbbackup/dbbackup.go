@@ -108,6 +108,15 @@ type Status struct {
 	Dir           string    `json:"dir"`
 	ServersError  string    `json:"servers_error,omitempty"`
 	DailyAt       time.Time `json:"daily_at,omitzero"` // newest daily bundle in Dir; zero when none
+	// Bundles lists Dir newest first, for a reader that cannot open Dir.
+	Bundles []Listed `json:"bundles,omitempty"`
+}
+
+type Listed struct {
+	Name    string    `json:"name"`
+	Label   string    `json:"label"`
+	Size    int64     `json:"size"`
+	Created time.Time `json:"created"`
 }
 
 // Daily is when the newest daily bundle was taken, so a newer manual or pre-migration bundle cannot hide a stopped daily schedule.
@@ -457,6 +466,11 @@ func collectBackupMembers(ctx context.Context, o BackupOptions, dump string, m *
 }
 
 func recordBackupOutcome(ctx context.Context, c conn, o BackupOptions, final, name string, created time.Time, m Manifest, logw io.Writer) {
+	if removed, err := Prune(o.Dir, o.Label, o.Keep); err != nil {
+		fmt.Fprintf(logw, "felis db backup: prune old %s bundles: %v\n", o.Label, err)
+	} else if len(removed) > 0 {
+		fmt.Fprintf(logw, "felis db backup: pruned %d old %s bundle(s)\n", len(removed), o.Label)
+	}
 	if info, err := os.Stat(final); err == nil {
 		st := Status{
 			At: created, Name: name, Label: o.Label, SizeBytes: info.Size(),
@@ -472,11 +486,6 @@ func recordBackupOutcome(ctx context.Context, c conn, o BackupOptions, final, na
 				fmt.Fprintf(logw, "felis db backup: write %s: %v\n", o.MetricsFile, err)
 			}
 		}
-	}
-	if removed, err := Prune(o.Dir, o.Label, o.Keep); err != nil {
-		fmt.Fprintf(logw, "felis db backup: prune old %s bundles: %v\n", o.Label, err)
-	} else if len(removed) > 0 {
-		fmt.Fprintf(logw, "felis db backup: pruned %d old %s bundle(s)\n", len(removed), o.Label)
 	}
 }
 
@@ -585,11 +594,15 @@ func listArchive(ctx context.Context, c conn, t Tools, path string) error {
 	return err
 }
 
-// record upserts st into platform_settings, setting DailyAt from st.Dir; the JSON goes in as a psql variable over stdin because -c does not interpolate.
+// record upserts st into platform_settings, setting DailyAt and Bundles from st.Dir; the JSON goes in as a psql variable over stdin because -c does not interpolate.
 func record(ctx context.Context, c conn, t Tools, st Status) error {
 	if all, err := List(st.Dir); err == nil {
 		if d, ok := Newest(all, LabelDaily); ok {
 			st.DailyAt = d.Created
+		}
+		st.Bundles = make([]Listed, 0, len(all))
+		for _, b := range all {
+			st.Bundles = append(st.Bundles, Listed{Name: b.Name, Label: b.Label, Size: b.Size, Created: b.Created})
 		}
 	}
 	v, err := json.Marshal(st)

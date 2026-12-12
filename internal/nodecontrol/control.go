@@ -121,6 +121,16 @@ func SetResult(ctx context.Context, v any) error {
 	return nil
 }
 
+// WithOutcome lets an executor outside Manager collect what SetResult and SetArtifact record.
+func WithOutcome(ctx context.Context) (context.Context, func() (json.RawMessage, string)) {
+	o := &outcome{}
+	return context.WithValue(ctx, outcomeKey{}, o), func() (json.RawMessage, string) {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		return o.result, o.artifact
+	}
+}
+
 func SetArtifact(ctx context.Context, path string) error {
 	o, ok := ctx.Value(outcomeKey{}).(*outcome)
 	if !ok {
@@ -310,7 +320,7 @@ func (m *Manager) Start(r Request, actor string) (Task, error) {
 }
 func (m *Manager) run(t Task, secrets map[string]string, resumed bool) {
 	defer m.wg.Done()
-	limit := timeoutFor(t.Request.Action)
+	limit := Timeout(t.Request.Action)
 	o := &outcome{}
 	logPath := filepath.Join(m.dir, t.ID+".log")
 	ctx := context.WithValue(m.ctx, outcomeKey{}, o)

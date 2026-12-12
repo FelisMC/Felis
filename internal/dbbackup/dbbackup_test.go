@@ -290,6 +290,19 @@ func TestBackupRecordsFreshness(t *testing.T) {
 	if st := pg.recorded(t); st.Label != LabelManual || !st.At.Equal(t0.Add(time.Hour)) || !st.DailyAt.Equal(t0) {
 		t.Fatalf("recorded after a manual backup %+v, want daily_at %s", st, t0)
 	}
+	newDaily, err := Backup(context.Background(), BackupOptions{
+		DatabaseURL: testURL, Dir: dir, Label: LabelDaily, Keep: 1, Tools: pg.tools, Now: at(t0.Add(2 * time.Hour)), Record: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, b := range pg.recorded(t).Bundles {
+		names = append(names, b.Name)
+	}
+	if want := []string{filepath.Base(newDaily), "felis-db-" + t0.Add(time.Hour).Format("20060102T150405Z") + "-manual.tar"}; !slices.Equal(names, want) {
+		t.Fatalf("recorded bundles %v, want %v: the panel lists what the directory holds once the old daily is pruned", names, want)
+	}
 
 	prom, err := os.ReadFile(metrics)
 	if err != nil {

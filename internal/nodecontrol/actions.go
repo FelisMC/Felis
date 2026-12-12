@@ -136,7 +136,7 @@ func Blocking(name string) bool {
 	return !ok || a.blocking
 }
 
-func timeoutFor(name string) time.Duration {
+func Timeout(name string) time.Duration {
 	if a, ok := actions[name]; ok && a.timeout > 0 {
 		return a.timeout
 	}
