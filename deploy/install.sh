@@ -7,6 +7,7 @@
 #
 # Worker (installs k3s-agent binary + felis CLI only; bind later with `sudo felis node join`):
 #   curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --worker
+# Rerunning the controller command after a worker joins turns on multi-node mode.
 set -euo pipefail
 
 case ":$PATH:" in
@@ -805,6 +806,26 @@ server_egress_deny_args() {
   )
 }
 
+# distributed_args prints Helm flags that turn on multi-node mode once a worker has joined and let every node pull server images.
+distributed_args() {
+  local i=0 addr workers
+  workers="$(/usr/local/bin/k3s kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o name 2>/dev/null || true)"
+  [ -n "$workers" ] || return 0
+  printf '%s\n' --set distributed.enabled=true
+  # A node reaches the registry Pod from its flannel address, the network address of its Pod range, or from its own address.
+  while read -r addr; do
+    case "$addr" in
+      *:*) addr="${addr}/128" ;;
+      *) addr="${addr}/32" ;;
+    esac
+    printf '%s\n' --set "networkPolicies.registryNodeCIDRs[${i}]=${addr}"
+    i=$((i + 1))
+  done < <(
+    /usr/local/bin/k3s kubectl get nodes -o jsonpath='{range .items[*]}{.spec.podCIDR}{"\n"}{range .status.addresses[?(@.type=="InternalIP")]}{.address}{"\n"}{end}{end}' 2>/dev/null \
+      | sed 's|/.*||' | grep -E '^([0-9]{1,3}\.){3}[0-9]{1,3}$|^[0-9A-Fa-f]*:[0-9A-Fa-f:]*$' | sort -u
+  )
+}
+
 # Helm applies a chart's crds/ only on the first install, so every run applies them before upgrading.
 apply_chart_crds() {
   local chart="$1"
@@ -848,17 +869,22 @@ deploy_chart() {
 
 WORKER_INSTALL=""
 mapfile -t EGRESS_DENY_ARGS < <(server_egress_deny_args)
+mapfile -t DISTRIBUTED_ARGS < <(distributed_args)
+if [ "${#DISTRIBUTED_ARGS[@]}" -gt 0 ]; then
+  log "a worker node has joined; deploying in multi-node mode."
+fi
 HELM_EULA_ARGS=()
 if [ "$ACCEPT_EULA" = "true" ]; then
   HELM_EULA_ARGS=(--set "velocity.lobbyEula=true")
 fi
+HELM_ARGS=("${EGRESS_DENY_ARGS[@]}" "${DISTRIBUTED_ARGS[@]+"${DISTRIBUTED_ARGS[@]}"}" "${HELM_EULA_ARGS[@]+"${HELM_EULA_ARGS[@]}"}")
 if [ "$CHANNEL" = "dev" ]; then
   log "deploying Felis (dev) via Helm..."
   # Builds of main publish charts 0.0.0-main.<UTC timestamp> that pin their images by digest; the range excludes release charts.
-  deploy_chart '>=0.0.0-main.0 <0.0.0-n' "" "${EGRESS_DENY_ARGS[@]}" "${HELM_EULA_ARGS[@]+"${HELM_EULA_ARGS[@]}"}"
+  deploy_chart '>=0.0.0-main.0 <0.0.0-n' "" "${HELM_ARGS[@]}"
 else
   log "deploying Felis (${CHANNEL}) via Helm..."
-  deploy_chart "${CHANNEL#v}" "$CHANNEL" "${EGRESS_DENY_ARGS[@]}" "${HELM_EULA_ARGS[@]+"${HELM_EULA_ARGS[@]}"}"
+  deploy_chart "${CHANNEL#v}" "$CHANNEL" "${HELM_ARGS[@]}"
   worker_sha="$(curl -fsSL "https://github.com/${FELIS_REPO}/releases/download/${CHANNEL}/SHA256SUMS" | release_sum "felis-linux-${arch}" || true)"
   if [[ "$worker_sha" =~ ^[0-9a-f]{64}$ ]]; then
     WORKER_INSTALL="curl -fsSL https://raw.githubusercontent.com/${FELIS_REPO}/${CHANNEL}/deploy/install.sh | sudo bash -s -- --worker --version ${CHANNEL} --cli-sha256 ${worker_sha}"
