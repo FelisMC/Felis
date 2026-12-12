@@ -128,11 +128,12 @@ func (r *Reconciler) syncRestartStatefulSet(ctx context.Context, server *v1alpha
 			return appsv1.StatefulSet{}, err
 		}
 		if pod != nil && pod.UID == target.PodUID && pod.DeletionTimestamp == nil {
-			r.saveBeforeStop(ctx, server, &current)
+			// Recording the attempt first keeps a write conflict from repeating the save; SIGTERM saves again anyway.
 			target.StopAttempted = true
 			if err := r.persistRestartTarget(ctx, server, annotation, *target); err != nil {
 				return appsv1.StatefulSet{}, err
 			}
+			r.saveBeforeStop(ctx, server, &current)
 		}
 	}
 	current.Labels = workload.Labels

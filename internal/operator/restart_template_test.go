@@ -214,6 +214,49 @@ func TestRestartRetriesStopPreparationAfterPinnedReadFailure(t *testing.T) {
 	}
 }
 
+func TestRestartSavesOnceWhenRecordingTheStopAttemptConflicts(t *testing.T) {
+	r, c := pendingStartupRestart(t)
+	server := getServer(t, c, "survival")
+	server.Spec.Lifecycle.StopCommands = []string{"say restarting"}
+	if err := c.Update(context.Background(), server); err != nil {
+		t.Fatal(err)
+	}
+	var steps []string
+	r.Prober = fakeProber{steps: &steps}
+	conflicted := false
+	r.Client = interceptor.NewClient(c.(client.WithWatch), interceptor.Funcs{
+		Patch: func(ctx context.Context, cl client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+			if s, ok := obj.(*v1alpha1.MinecraftServer); ok && !conflicted &&
+				strings.Contains(s.Annotations[v1alpha1.AnnotationRestart], `"stop_attempted":true`) {
+				conflicted = true
+				return apierrors.NewConflict(schema.GroupResource{Resource: "minecraftservers"}, s.Name, errors.New("object was modified"))
+			}
+			return cl.Patch(ctx, obj, patch, opts...)
+		},
+		Update: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+			if _, ok := obj.(*appsv1.StatefulSet); ok {
+				steps = append(steps, "template")
+			}
+			return cl.Update(ctx, obj, opts...)
+		},
+		Delete: func(ctx context.Context, cl client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+			if _, ok := obj.(*corev1.Pod); ok {
+				steps = append(steps, "delete")
+			}
+			return cl.Delete(ctx, obj, opts...)
+		},
+	})
+	if err := restartPass(r); !apierrors.IsConflict(err) || !conflicted {
+		t.Fatalf("first pass error = %v, want the injected conflict", err)
+	}
+	if err := restartPass(r); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(steps, []string{"save", "commands", "template", "delete"}) {
+		t.Fatalf("restart steps across the conflict = %v, want one save and one command run", steps)
+	}
+}
+
 func TestRestartKeepsReplacementAfterStatusOrCleanupFailure(t *testing.T) {
 	for _, failure := range []string{"status", "cleanup", "missing initial Pod"} {
 		t.Run(failure, func(t *testing.T) {
