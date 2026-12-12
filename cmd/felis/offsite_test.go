@@ -351,7 +351,7 @@ func TestOffsiteCheckKey(t *testing.T) {
 		{"the recorded key", marked(key), 0, []string{"records key id " + offsite.KeyID(key)}},
 		{"an unmarked bucket the key opens", unmarked(key), 0, []string{"open with this key", "the next sync records it"}},
 		{"an empty bucket", mapBucket{}, 0, []string{"no sealed object yet", "records key id " + offsite.KeyID(key)}},
-		{"another recorded key", marked(other), 3, []string{offsite.KeyID(other), offsite.KeyID(key), "FELIS_OFFSITE_KEY"}},
+		{"another recorded key", marked(other), 3, []string{offsite.KeyID(other), offsite.KeyID(key), "off-site copy card"}},
 		{"an unmarked bucket under another key", unmarked(other), 3, []string{"opens none of db/felis-db-"}},
 		{"a marker Felis did not write", mapBucket{"felis-key-id": []byte("hello")}, 1, []string{"not a key id"}},
 	} {

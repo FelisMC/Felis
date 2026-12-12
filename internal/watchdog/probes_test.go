@@ -293,7 +293,7 @@ func TestOffsiteFinding(t *testing.T) {
 	}
 	// A key mismatch stops every later run too: reported without waiting out StaleAfter.
 	write(offsite.Status{LastAttempt: t0.Add(-time.Hour), LastSuccess: t0.Add(-2 * time.Hour), LastError: "sealed with another key", KeyMismatch: true})
-	if f := OffsiteFinding(path, t0); f == nil || !strings.Contains(f.SummaryEN, "has stopped") || !strings.Contains(f.SummaryEN, "(sealed with another key)") || !strings.Contains(f.Hint, "check-key") {
+	if f := OffsiteFinding(path, t0); f == nil || !strings.Contains(f.SummaryEN, "has stopped") || !strings.Contains(f.SummaryEN, "(sealed with another key)") || !strings.Contains(f.Hint, "off-site copy card") {
 		t.Fatalf("key mismatch: %+v", f)
 	}
 	// Another host writing the bucket stops every later run too: reported at
