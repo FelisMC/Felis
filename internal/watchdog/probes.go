@@ -15,10 +15,12 @@ import (
 	"felis.lolicon.best/internal/imagepush"
 	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/offsite"
+	"felis.lolicon.best/internal/operator"
 	"felis.lolicon.best/internal/platform"
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -121,7 +123,37 @@ func (c Cluster) Check(ctx context.Context, now time.Time) ([]Finding, error) {
 	for i := range nodes.Items {
 		out = append(out, nodeFindings(&nodes.Items[i])...)
 	}
+
+	var egress networkingv1.NetworkPolicy
+	switch err := c.Client.Get(ctx, client.ObjectKey{Namespace: c.MinecraftNamespace, Name: operator.ServerEgressPolicy}, &egress); {
+	case apierrors.IsNotFound(err):
+		// The operator holds every server back without it and says so on each one.
+	case err != nil:
+		return nil, fmt.Errorf("get server egress policy: %w", err)
+	default:
+		for i := range nodes.Items {
+			if f := nodeAddressFinding(&nodes.Items[i], &egress); f != nil {
+				out = append(out, *f)
+			}
+		}
+	}
 	return out, nil
+}
+
+func nodeAddressFinding(n *corev1.Node, egress *networkingv1.NetworkPolicy) *Finding {
+	addrs := operator.AdmittedNodeAddresses(egress, n)
+	if len(addrs) == 0 {
+		return nil
+	}
+	list := strings.Join(addrs, ", ")
+	return &Finding{
+		Key: "node/" + n.Name + "/address", Severity: Critical, For: addressFor,
+		Summary: fmt.Sprintf("网络策略 %s 没有拒绝节点 %s 自身的地址 %s，新的服务器暂不启动：节点地址已变化，或节点在安装命令最后一次运行之后才加入",
+			operator.ServerEgressPolicy, n.Name, list),
+		SummaryEN: fmt.Sprintf("the network policy %s does not deny node %s its own address %s, so servers are held back from starting: the node's address changed, or the node joined after the install command last ran",
+			operator.ServerEgressPolicy, n.Name, list),
+		Hint: "run the install command again on the controller; https://docs.felismc.com/en/operations/troubleshooting#host-address-changed",
+	}
 }
 
 func (c Cluster) deployment(ctx context.Context, name, impact, impactEN string) (*Finding, error) {

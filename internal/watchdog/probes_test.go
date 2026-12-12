@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"felis.lolicon.best/internal/dbbackup"
 	"felis.lolicon.best/internal/imagepush"
 	"felis.lolicon.best/internal/offsite"
+	"felis.lolicon.best/internal/platform"
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -128,6 +130,38 @@ func TestClusterCheck(t *testing.T) {
 				t.Errorf("job finding = %+v", f)
 			}
 		}
+	}
+}
+
+func TestClusterCheckNodeAddressOpenToServers(t *testing.T) {
+	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n1"}, Status: corev1.NodeStatus{Addresses: []corev1.NodeAddress{
+		{Type: corev1.NodeInternalIP, Address: "10.0.0.7"},
+		{Type: corev1.NodeExternalIP, Address: "203.0.113.7"},
+	}}}
+	for _, tc := range []struct {
+		name string
+		deny []string
+		want bool
+	}{
+		{"the host moved to a public address the policy does not deny", []string{"203.0.113.9/32"}, true},
+		{"every node address denied", []string{"203.0.113.7/32"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			egress := platform.ServerEgressPolicies(platform.Params{
+				ControlNamespace: "felis", MinecraftNamespace: "minecraft", ServerEgressDenyCIDRs: tc.deny,
+			})[0]
+			cl := fake.NewClientBuilder().WithScheme(scheme(t)).WithObjects(node, egress).Build()
+			got, err := Cluster{Client: cl, ControlNamespace: "felis", MinecraftNamespace: "minecraft"}.Check(context.Background(), t0)
+			if err != nil {
+				t.Fatalf("Check: %v", err)
+			}
+			alerted := slices.ContainsFunc(got, func(f Finding) bool {
+				return f.Key == "node/n1/address" && f.Severity == Critical && strings.Contains(f.SummaryEN, "203.0.113.7") && !strings.Contains(f.SummaryEN, "10.0.0.7")
+			})
+			if alerted != tc.want {
+				t.Fatalf("findings = %+v, want an alert naming 203.0.113.7: %v", got, tc.want)
+			}
+		})
 	}
 }
 

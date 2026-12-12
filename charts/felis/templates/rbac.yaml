@@ -232,6 +232,10 @@ rules:
     resources: ["cronjobs"]
     resourceNames: ["felis-reaper"]
     verbs: ["get"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    resourceNames: ["felis-server-egress"]
+    verbs: ["get"]
   # The panel's support bundle lists the workloads here.
   - apiGroups: ["apps"]
     resources: ["deployments", "statefulsets"]
@@ -338,6 +342,10 @@ rules:
   - apiGroups: ["batch"]
     resources: ["cronjobs"]
     resourceNames: ["felis-reaper"]
+    verbs: ["get"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    resourceNames: ["felis-server-egress"]
     verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

@@ -21,7 +21,7 @@ func (r *Reconciler) nodeReachableFromServers(ctx context.Context, server *v1alp
 		return "", err
 	}
 	var np networkingv1.NetworkPolicy
-	if err := r.Get(ctx, types.NamespacedName{Namespace: server.Namespace, Name: "felis-server-egress"}, &np); err != nil {
+	if err := r.Get(ctx, types.NamespacedName{Namespace: server.Namespace, Name: ServerEgressPolicy}, &np); err != nil {
 		return "", err
 	}
 	var nodes corev1.NodeList
@@ -31,15 +31,27 @@ func (r *Reconciler) nodeReachableFromServers(ctx context.Context, server *v1alp
 	} else if err != nil {
 		return "", err
 	}
-	for _, n := range nodes.Items {
-		for _, a := range n.Status.Addresses {
-			ip := net.ParseIP(a.Address)
-			if (a.Type == corev1.NodeInternalIP || a.Type == corev1.NodeExternalIP) && ip != nil && egressAdmits(&np, ip) {
-				return a.Address, nil
-			}
+	for i := range nodes.Items {
+		if addrs := AdmittedNodeAddresses(&np, &nodes.Items[i]); len(addrs) > 0 {
+			return addrs[0], nil
 		}
 	}
 	return "", nil
+}
+
+// ServerEgressPolicy is the NetworkPolicy that keeps game servers off the nodes' own addresses.
+const ServerEgressPolicy = "felis-server-egress"
+
+// AdmittedNodeAddresses lists the node's own addresses that np lets game servers reach.
+func AdmittedNodeAddresses(np *networkingv1.NetworkPolicy, n *corev1.Node) []string {
+	var out []string
+	for _, a := range n.Status.Addresses {
+		ip := net.ParseIP(a.Address)
+		if (a.Type == corev1.NodeInternalIP || a.Type == corev1.NodeExternalIP) && ip != nil && egressAdmits(np, ip) {
+			out = append(out, a.Address)
+		}
+	}
+	return out
 }
 
 // egressAdmits reports whether an egress rule's IP blocks let ip through; a rule without destinations admits every address.
