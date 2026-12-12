@@ -206,6 +206,7 @@ func (p *PGRepo) RedeemMigration(ctx context.Context, targetUserID, codeHash str
 	for _, stmt := range []string{
 		`UPDATE sessions SET revoked_at = $2 WHERE user_id = $1 AND revoked_at IS NULL`,
 		`UPDATE api_tokens SET revoked_at = $2 WHERE user_id = $1 AND revoked_at IS NULL`,
+		`UPDATE trusted_devices SET revoked_at = $2 WHERE user_id = $1 AND revoked_at IS NULL`,
 	} {
 		if _, err := tx.ExecContext(ctx, stmt, sourceUserID, now); err != nil {
 			return "", nil, err

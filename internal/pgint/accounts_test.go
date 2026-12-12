@@ -74,6 +74,8 @@ func TestMigrationStateMachine(t *testing.T) {
 	t0 := mustNow().Truncate(time.Second)
 	srcSession := newSession(t, src.ID, "mig-src", t0.Add(time.Hour))
 	dstSession := newSession(t, dst.ID, "mig-dst", t0.Add(time.Hour))
+	srcDevice := "mig-src-device-" + sfx
+	mustExec(t, `INSERT INTO trusted_devices (id, user_id, expires_at) VALUES ($1, $2, $3)`, srcDevice, src.ID, t0.Add(time.Hour))
 
 	if _, err := repo.MigrationForSource(ctx, src.ID); !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("status before start = %v, want ErrNotFound", err)
@@ -169,13 +171,16 @@ func TestMigrationStateMachine(t *testing.T) {
 	if !disabled || !deleted {
 		t.Fatalf("source after redeem: disabled=%v deleted=%v, want both", disabled, deleted)
 	}
-	// The session is revoked outright, beyond failing through the dead account.
-	var srcRevoked bool
+	// The session and trusted device are revoked outright, beyond failing through the dead account.
+	var srcRevoked, deviceRevoked bool
 	if err := db.QueryRow(`SELECT revoked_at IS NOT NULL FROM sessions WHERE token_hash = $1`, srcSession).Scan(&srcRevoked); err != nil {
 		t.Fatalf("read source session: %v", err)
 	}
-	if !srcRevoked {
-		t.Fatalf("source session after redeem is not revoked")
+	if err := db.QueryRow(`SELECT revoked_at IS NOT NULL FROM trusted_devices WHERE id = $1`, srcDevice).Scan(&deviceRevoked); err != nil {
+		t.Fatalf("read source trusted device: %v", err)
+	}
+	if !srcRevoked || !deviceRevoked {
+		t.Fatalf("source after redeem: session revoked=%v, trusted device revoked=%v; want both", srcRevoked, deviceRevoked)
 	}
 	if _, err := repo.SessionUser(ctx, dstSession, t0); err != nil {
 		t.Fatalf("target session after redeem: %v", err)
