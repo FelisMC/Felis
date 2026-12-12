@@ -150,11 +150,6 @@ func systemImagesFrom(v config.VelocityConfig) systemImages {
 
 const defaultLoginMemory = "512Mi"
 
-// The login gate has no fallback, so its failure cannot bypass authentication.
-func loginSystemServer(image, namespace, apiBaseURL, rootDomain, panelHostname string) (*v1alpha1.MinecraftServer, error) {
-	return loginSpace(image, namespace, apiBaseURL, rootDomain, panelHostname, defaultLoginMemory, naming.SystemLobbyServer)
-}
-
 // loginSpace builds the login gate; an empty lobby tells it the install has none.
 func loginSpace(image, namespace, apiBaseURL, rootDomain, panelHostname, memory, lobby string) (*v1alpha1.MinecraftServer, error) {
 	return buildSystemServer(systemServerSpec{
@@ -173,11 +168,6 @@ func loginSpace(image, namespace, apiBaseURL, rootDomain, panelHostname, memory,
 			{Name: envLobbyServer, Value: lobby},
 		},
 	}, namespace)
-}
-
-// lobbySystemServer is the post-auth /menu hub; it falls back to the login gate.
-func lobbySystemServer(image, namespace string) (*v1alpha1.MinecraftServer, error) {
-	return lobbySystemServerWithState(image, namespace, v1alpha1.DesiredRunning)
 }
 
 func lobbySystemServerWithState(image, namespace string, state v1alpha1.DesiredState) (*v1alpha1.MinecraftServer, error) {

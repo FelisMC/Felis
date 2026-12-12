@@ -181,68 +181,6 @@ func firstNonLoopbackIPv4() string {
 	return ""
 }
 
-// reportSetupResult preserves the browser handoff after the TUI closes.
-func reportSetupResult(stdout io.Writer, res breakGlassResult, bootstrapped, adminExisted bool, panelURL string) {
-	if !adminExisted && !res.provisioned {
-		defer fmt.Fprintln(stdout, "\nOwner login is unfinished. Run sudo felis setup again to get a panel setup link; Minecraft is not required.")
-	}
-
-	if !res.provisioned && !res.connectConfigured {
-		if bootstrapped {
-			fmt.Fprintln(stdout, "felis setup: host bootstrap completed; panel/connection setup unfinished.")
-			if panelURL != "" {
-				fmt.Fprintf(stdout, "Panel: %s\n", panelURL)
-				fmt.Fprintln(stdout, "The local HTTPS certificate is self-signed; your browser may ask for confirmation on first visit.")
-			}
-			return
-		}
-		// A re-run lands on the status screen, which changes nothing by design —
-		// reporting that as "cancelled" reads as a failure the operator did not cause.
-		msg := "felis setup: cancelled — no changes made."
-		if res.alreadySetUp {
-			msg = "felis setup: already set up — nothing to change."
-		}
-		fmt.Fprintln(stdout, msg)
-		if panelURL != "" {
-			fmt.Fprintf(stdout, "Panel: %s\n", panelURL)
-		}
-		return
-	}
-
-	if res.provisioned {
-		fmt.Fprintf(stdout, "\nfelis setup: Owner account %q provisioned (passwordless).\n", res.username)
-		fmt.Fprintf(stdout, "Recorded as %q (mode: %s, os user: %s).\n", res.accountable, res.mode, res.osUser)
-		if res.setupTokenURL != "" {
-			fmt.Fprintf(stdout, "Open this URL to finish the Owner sign-in: verify your email with a code, or create a passkey (Minecraft is optional):\n\n    %s\n\n", res.setupTokenURL)
-		}
-		if res.auditWarning != "" {
-			fmt.Fprintf(stdout, "WARNING: the accountability audit row was NOT written: %s\n", res.auditWarning)
-		}
-		if panelURL != "" {
-			fmt.Fprintf(stdout, "Admin console: %s\n", panelURL)
-			fmt.Fprintln(stdout, "The local HTTPS certificate is self-signed; your browser may ask for confirmation on first visit.")
-		}
-	}
-
-	if res.connectConfigured {
-		switch res.connectMethod {
-		case connectCloudflare:
-			fmt.Fprintf(stdout, "\nfelis setup: Cloudflare Tunnel + Access configured.\n")
-			if len(res.edgeRoutedHosts) > 0 {
-				fmt.Fprintf(stdout, "Routed web hostnames: %s\n", strings.Join(res.edgeRoutedHosts, ", "))
-			}
-			if res.edgeConfigPath != "" {
-				fmt.Fprintf(stdout, "Wrote tunnel config: %s\n", res.edgeConfigPath)
-			}
-			fmt.Fprintln(stdout, "Felis config, Kubernetes Secret, API rollout and cloudflared service were updated.")
-		case connectReverseProxy:
-			fmt.Fprintf(stdout, "\nfelis setup: reverse-proxy front configured. Point your proxy at the origin:\n\n")
-			fmt.Fprintln(stdout, res.reverseProxyGuide)
-			fmt.Fprintln(stdout, "Felis config, Kubernetes Secret and API rollout were updated.")
-		}
-	}
-}
-
 func provisionSystemServers(ctx context.Context, cfg *config.Config, out io.Writer) error {
 	fail := func(format string, args ...any) error {
 		fmt.Fprintf(out, "\nfelis setup: "+format+"\n", args...)

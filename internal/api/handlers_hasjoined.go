@@ -280,16 +280,6 @@ func lookupPremiumName(ctx context.Context, username string) (bool, error) {
 	}
 }
 
-// resolveHasJoined returns the first valid profile in priority order and distinguishes rejection from upstream failure.
-func (a *API) resolveHasJoined(ctx context.Context, username, serverID, ip string) (prof *sessionProfile, src AuthSource, failed bool) {
-	sources, err := a.currentAuthSources(ctx)
-	if err != nil {
-		log.Printf("hasJoined: read authentication sources: %v", err)
-		return nil, AuthSource{}, true
-	}
-	return resolveHasJoinedFromSources(ctx, sources, username, serverID, ip)
-}
-
 func queryHasJoinedSource(ctx context.Context, src AuthSource, username, serverID, ip string) (prof *sessionProfile, failed bool) {
 	u := src.URL + "?username=" + url.QueryEscape(username) + "&serverId=" + url.QueryEscape(serverID)
 	if ip != "" {

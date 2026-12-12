@@ -65,21 +65,6 @@ func rootDomainEmbeddedIP(rootDomain string) string {
 	return ""
 }
 
-// Use literal IPs for nip.io/sslip.io and omit the default game port.
-func setupGameAddress(rootDomain string, gamePort int) string {
-	host := rootDomainEmbeddedIP(rootDomain)
-	if host == "" {
-		host = strings.TrimSpace(strings.TrimSuffix(rootDomain, "."))
-	}
-	if host == "" {
-		return ""
-	}
-	if gamePort == 0 || gamePort == 25565 {
-		return host
-	}
-	return net.JoinHostPort(host, strconv.Itoa(gamePort))
-}
-
 func localPanelOrigin() string {
 	return fmt.Sprintf("https://127.0.0.1:%d", setupPanelNodePort())
 }
