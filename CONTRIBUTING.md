@@ -11,13 +11,17 @@ Run the relevant checks for every change:
 - **Go (`cmd/`, `internal/`)**:
   - `gofmt -l cmd/ internal/` (must be empty)
   - `go vet ./...`
+  - `staticcheck ./...`
   - `go test -race -count=1 ./...`
+  - `go test -race -tags pgint -count=1 ./internal/pgint/` (against PostgreSQL 13 and 18)
 - **Web Panel (`panel/`)**:
   - `npm run typecheck`
   - `npm run lint` (`--max-warnings 0`)
   - `npm test`
-- **Deploy Scripts (`deploy/`)**:
-  - `deploy/*_test.sh`
+- **Shell Scripts**:
+  - `shellcheck -S warning` on every `*.sh`
+- **Plugins (`plugins/`)**:
+  - `bash plugins/test.sh`
 
 ---
 
@@ -75,5 +79,17 @@ Run the relevant checks for every change:
 
 ## 4. Testing Rules
 
+Felis keeps a test only when it guards one of the following:
+
+1. Paths that delete or overwrite user data: reaping, backups, restores, archives and file editing.
+2. Upgrades of a released version that must keep existing data, such as schema migrations.
+3. Permission and access checks: a request that must be refused, a credential that must be revoked.
+4. Behavior that only a real dependency shows: PostgreSQL (`internal/pgint`), Kubernetes admission (`-tags k8sint`), Velocity (`plugins/test.sh`), and the Helm and Compose deployments (`.github/workflows/e2e.yml`).
+5. Concurrency faults that only appear at run time.
+
+Other changes are verified by the static checks in section 1 and by the deployment tests.
+
+- **Prove the test can fail**: Before committing a test, break the logic it guards and confirm the test fails. A test that still passes is not committed.
+- **Take expectations from outside the code under test**: Expected values come from the requirement, the reported failure, or an independent source such as a protocol or schema, never from the output of the implementation.
 - **Test behavior, not source text**: Never write tests that `grep`/`sed` Go or TypeScript source files for internal identifiers or formatting. Assert runtime behavior, API contracts, rendered output, or CLI stdout/stderr/exit codes.
 - **Keep tests intact during pure refactors**: Do not modify existing tests during structural refactors unless removing a brittle source-grep test or adapting an explicitly changed internal signature.
