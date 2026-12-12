@@ -72,6 +72,17 @@ func TestUpdateRejectsConflictingOrUnsafeFlagsBeforeDiscovery(t *testing.T) {
 	}
 }
 
+func TestUpdateApplyInAPodPointsAtTheInstallCommand(t *testing.T) {
+	t.Setenv("KUBERNETES_SERVICE_HOST", "10.43.0.1")
+	var out, errb strings.Builder
+	if got := cmdUpdate([]string{"--apply"}, &out, &errb); got != 2 || out.Len() != 0 {
+		t.Fatalf("code %d, out %q, err %q", got, out.String(), errb.String())
+	}
+	if msg := errb.String(); !strings.Contains(msg, "run the install command again on the controller host") || strings.Contains(msg, "sudo") {
+		t.Fatalf("a pod has no sudo; it needs the cluster upgrade path: %q", msg)
+	}
+}
+
 func TestUpdateApplySafetyAndOrdering(t *testing.T) {
 	now := time.Now()
 	open := updates.Window{Start: now.Add(-time.Hour), End: now.Add(time.Hour)}

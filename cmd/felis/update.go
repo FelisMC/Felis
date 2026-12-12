@@ -98,6 +98,8 @@ func nanoHost(unit, bootstrapDone string) bool {
 	return errors.Is(err, os.ErrNotExist)
 }
 
+const clusterUpgradeHint = "This is a cluster installation: to upgrade, run the install command again on the controller host (https://docs.felismc.com/en/operations/upgrade#update)."
+
 // cmdUpdate checks by default; only --apply changes the host. --record remains
 // read-only so the daily timer cannot start an unattended upgrade.
 func cmdUpdate(args []string, stdout, stderr io.Writer) int {
@@ -144,6 +146,11 @@ func cmdUpdate(args []string, stdout, stderr io.Writer) int {
 	if len(opts.selected) == 1 && opts.selected["mc"] {
 		return handleMinecraftOnlyUpdate(opts.apply, stdout, stderr)
 	}
+	inPod := os.Getenv("KUBERNETES_SERVICE_HOST") != ""
+	if opts.apply && inPod {
+		fmt.Fprintln(stderr, "felis update: --apply updates a host installation. "+clusterUpgradeHint)
+		return 2
+	}
 	if opts.apply && os.Geteuid() != 0 {
 		fmt.Fprintln(stderr, "felis update: --apply must run as root (use sudo)")
 		return 1
@@ -155,6 +162,10 @@ func cmdUpdate(args []string, stdout, stderr io.Writer) int {
 			return code
 		}
 		if *record {
+			return 0
+		}
+		if inPod {
+			fmt.Fprintln(stdout, clusterUpgradeHint)
 			return 0
 		}
 	}
@@ -239,7 +250,8 @@ func checkUpdates(ctx context.Context, opts updateOptions, velocityJar string, r
 	defer cancel()
 	stamp := resolvedVersion()
 	commit, dev := devBuildCommit(stamp)
-	topo := channelTopology(dev, os.Getenv("KUBERNETES_SERVICE_HOST") != "")
+	pod := os.Getenv("KUBERNETES_SERVICE_HOST") != ""
+	topo := channelTopology(dev, pod)
 	src := updater.NewRoutingSource(topo)
 	rn := &updater.Runner{Gatherer: updater.NewHostGatherer(stamp, velocityJar), Source: src, Topology: func() []updater.Spec { return topo }}
 	fmt.Fprintln(stdout, "Checking installed components and upstream versions (read-only)...")
@@ -253,8 +265,10 @@ func checkUpdates(ctx context.Context, opts updateOptions, velocityJar string, r
 		head = checkMain(lookup, commit)
 	}
 	now := time.Now()
-	win, winErr := readUpdateWindow(ctx, opts.cfgPath)
-	fmt.Fprint(stdout, renderWindowLine(win, winErr, now))
+	if !pod {
+		win, winErr := readUpdateWindow(ctx, opts.cfgPath)
+		fmt.Fprint(stdout, renderWindowLine(win, winErr, now))
+	}
 	if dev && (len(opts.selected) == 0 || selectedCovers(opts.selected, "felis-api")) {
 		fmt.Fprint(stdout, head.render(stamp))
 	}
