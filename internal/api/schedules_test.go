@@ -113,7 +113,7 @@ func (f *fakeSchedules) UpdateSchedule(_ context.Context, s *Schedule) error {
 		r.RunCount = 0
 	}
 	c := cloneSchedule(s)
-	r.OwnerID, r.Label, r.Steps = c.OwnerID, c.Label, c.Steps
+	r.OwnerID, r.AuthorID, r.Label, r.Steps = c.OwnerID, c.AuthorID, c.Label, c.Steps
 	r.EveryMinutes, r.MinuteOfDay, r.Weekdays, r.Timezone = c.EveryMinutes, c.MinuteOfDay, c.Weekdays, c.Timezone
 	r.RunOnceAt, r.MaxRuns, r.WarnMinutes = c.RunOnceAt, c.MaxRuns, c.WarnMinutes
 	r.Enabled, r.NextRunAt, r.WarnedFor = c.Enabled, c.NextRunAt, nil
@@ -601,8 +601,8 @@ func TestScheduleCRUD(t *testing.T) {
 		if got.NextRunAt != nil || got.Enabled || got.CreatedBy != "adm@example.net" {
 			t.Fatalf("created %+v", got)
 		}
-		if row := r.st.row(t, got.ID); row.OwnerID != "owner1" {
-			t.Fatalf("stored owner %q, want owner1", row.OwnerID)
+		if row := r.st.row(t, got.ID); row.OwnerID != "owner1" || row.AuthorID != "adm" {
+			t.Fatalf("stored owner %q author %q, want owner1 and adm", row.OwnerID, row.AuthorID)
 		}
 	})
 
@@ -637,7 +637,7 @@ func TestScheduleCRUD(t *testing.T) {
 	t.Run("update: new settings, current owner, fresh next run and warning marker", func(t *testing.T) {
 		r := newSchedRig(t)
 		id := r.schedule([]string{StepRestart}, schedT0.Add(time.Hour), func(s *Schedule) {
-			s.OwnerID, s.WarnedFor = "previous", ptrTime(schedT0.Add(time.Hour))
+			s.OwnerID, s.AuthorID, s.WarnedFor = "previous", "previous", ptrTime(schedT0.Add(time.Hour))
 		})
 		res := r.do(schedOwner, "PUT", fmt.Sprintf("%s/%d", schedBase, id),
 			`{"steps":[{"type":"command","command":"/save-all"}],"every_minutes":30,"weekdays":127,"timezone":"UTC"}`)
@@ -648,7 +648,7 @@ func TestScheduleCRUD(t *testing.T) {
 		row := r.st.row(t, id)
 		saved := []ScheduleStep{{Type: StepCommand, Command: "save-all"}}
 		if !slices.Equal(got.Steps, saved) || !sameTime(got.NextRunAt, schedT0.Add(30*time.Minute)) ||
-			row.OwnerID != "owner1" || row.WarnedFor != nil || !slices.Equal(row.Steps, saved) {
+			row.OwnerID != "owner1" || row.AuthorID != "owner1" || row.WarnedFor != nil || !slices.Equal(row.Steps, saved) {
 			t.Fatalf("PUT answered %+v, stored %+v", got, row)
 		}
 		if len(r.repo.audits) != 1 || r.repo.audits[0].Action != "schedule.update" {

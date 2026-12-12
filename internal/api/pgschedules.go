@@ -102,11 +102,12 @@ func (p *PGRepo) CreateSchedule(ctx context.Context, s *Schedule, limit int) err
 	}
 	if err := tx.QueryRowContext(ctx,
 		`INSERT INTO server_schedules (server_name, owner_id, label, steps, every_minutes,
-		   minute_of_day, weekdays, timezone, run_once_at, max_runs, warn_minutes, enabled, next_run_at, created_by)
-		 VALUES ($1, NULLIF($2, ''), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+		   minute_of_day, weekdays, timezone, run_once_at, max_runs, warn_minutes, enabled, next_run_at, created_by, author_id)
+		 VALUES ($1, NULLIF($2, ''), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NULLIF($15, ''))
 		 RETURNING id, created_at`,
 		s.Server, s.OwnerID, s.Label, steps, s.EveryMinutes,
 		s.MinuteOfDay, s.Weekdays, s.Timezone, s.RunOnceAt, s.MaxRuns, s.WarnMinutes, s.Enabled, s.NextRunAt, s.CreatedBy,
+		s.AuthorID,
 	).Scan(&s.ID, &s.CreatedAt); err != nil {
 		return err
 	}
@@ -138,11 +139,12 @@ func (p *PGRepo) UpdateSchedule(ctx context.Context, s *Schedule) error {
 		`UPDATE server_schedules SET owner_id = NULLIF($3, ''), label = $4, steps = $5,
 		   every_minutes = $6, minute_of_day = $7, weekdays = $8, timezone = $9, run_once_at = $10,
 		   max_runs = $11, warn_minutes = $12, enabled = $13, next_run_at = $14, warned_for = NULL,
-		   run_count = CASE WHEN $13 AND NOT enabled THEN 0 ELSE run_count END, updated_at = now()
+		   run_count = CASE WHEN $13 AND NOT enabled THEN 0 ELSE run_count END,
+		   author_id = NULLIF($15, ''), updated_at = now()
 		 WHERE id = $1 AND server_name = $2 AND run_state = ''`,
 		s.ID, s.Server, s.OwnerID, s.Label, steps,
 		s.EveryMinutes, s.MinuteOfDay, s.Weekdays, s.Timezone, s.RunOnceAt,
-		s.MaxRuns, s.WarnMinutes, s.Enabled, s.NextRunAt)
+		s.MaxRuns, s.WarnMinutes, s.Enabled, s.NextRunAt, s.AuthorID)
 	if err != nil {
 		return err
 	}
@@ -262,5 +264,17 @@ func disableServerSchedulesTx(ctx context.Context, tx *sql.Tx, server string) er
 		     run_state = '', run_step = 0, run_resume = false, run_step_at = NULL,
 		     last_result = 'skipped', last_detail = $2, updated_at = now()
 		 WHERE server_name = $1 AND (enabled OR run_state <> '')`, server, staleScheduleDetail)
+	return err
+}
+
+// disableAuthoredSchedulesTx stops the schedules userID last saved on server, or on every server when server is empty.
+func disableAuthoredSchedulesTx(ctx context.Context, tx *sql.Tx, userID, server string) error {
+	_, err := tx.ExecContext(ctx,
+		`UPDATE server_schedules
+		 SET enabled = false, next_run_at = NULL, warned_for = NULL,
+		     run_state = '', run_step = 0, run_resume = false, run_step_at = NULL,
+		     last_result = 'skipped', last_detail = $3, updated_at = now()
+		 WHERE author_id = $1 AND ($2 = '' OR server_name = $2) AND (enabled OR run_state <> '')`,
+		userID, server, authorGoneScheduleDetail)
 	return err
 }

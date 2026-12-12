@@ -93,7 +93,8 @@ func (a *API) handleCreateSchedule(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	s := &Schedule{Server: rec.Name, OwnerID: rec.OwnerID, CreatedBy: auditActor(principalFromContext(r.Context()))}
+	p := principalFromContext(r.Context())
+	s := &Schedule{Server: rec.Name, OwnerID: rec.OwnerID, CreatedBy: auditActor(p), AuthorID: p.UserID}
 	if err := in.apply(s, a.now()); err != nil {
 		writeError(w, r, err)
 		return
@@ -139,7 +140,7 @@ func (a *API) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, badSchedule("this schedule already ran %d times; set max_runs above that or disable it", s.RunCount))
 		return
 	}
-	s.OwnerID, s.NextRunAt = rec.OwnerID, a.firstRun(s)
+	s.OwnerID, s.AuthorID, s.NextRunAt = rec.OwnerID, principalFromContext(r.Context()).UserID, a.firstRun(s)
 	if err := a.Schedules.UpdateSchedule(r.Context(), s); err != nil {
 		writeScheduleError(w, r, err)
 		return

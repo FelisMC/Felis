@@ -155,13 +155,7 @@ func (p *PGRepo) DeleteServerCollaborator(ctx context.Context, name, userID stri
 	if n == 0 {
 		return ErrNotFound
 	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE server_schedules
-		 SET enabled = false, next_run_at = NULL, warned_for = NULL,
-		     run_state = '', run_step = 0, run_resume = false, run_step_at = NULL,
-		     last_result = 'skipped', last_detail = $3, updated_at = now()
-		 WHERE server_name = $1 AND created_by = $2 AND (enabled OR run_state <> '')`,
-		name, userID, staleScheduleDetail); err != nil {
+	if err := disableAuthoredSchedulesTx(ctx, tx, userID, name); err != nil {
 		return err
 	}
 	return tx.Commit()

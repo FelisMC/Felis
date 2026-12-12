@@ -434,6 +434,9 @@ func (p *PGRepo) DeleteUser(ctx context.Context, userID, _ string, clearPorts fu
 			return err
 		}
 	}
+	if err := disableAuthoredSchedulesTx(ctx, tx, userID, ""); err != nil {
+		return err
+	}
 
 	cleanupStmts := []string{
 		`UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,

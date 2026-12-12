@@ -200,15 +200,16 @@ func (p *PGRepo) RedeemMigration(ctx context.Context, targetUserID, codeHash str
 			return "", nil, err
 		}
 	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE sessions SET revoked_at = $2 WHERE user_id = $1 AND revoked_at IS NULL`,
-		sourceUserID, now); err != nil {
+	if err := disableAuthoredSchedulesTx(ctx, tx, sourceUserID, ""); err != nil {
 		return "", nil, err
 	}
-	if _, err := tx.ExecContext(ctx,
+	for _, stmt := range []string{
+		`UPDATE sessions SET revoked_at = $2 WHERE user_id = $1 AND revoked_at IS NULL`,
 		`UPDATE api_tokens SET revoked_at = $2 WHERE user_id = $1 AND revoked_at IS NULL`,
-		sourceUserID, now); err != nil {
-		return "", nil, err
+	} {
+		if _, err := tx.ExecContext(ctx, stmt, sourceUserID, now); err != nil {
+			return "", nil, err
+		}
 	}
 	for _, stmt := range []string{
 		`DELETE FROM webauthn_credentials WHERE user_id = $1`,

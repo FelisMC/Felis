@@ -89,7 +89,10 @@ type Schedule struct {
 	CreatedAt  time.Time  `json:"created_at"`
 
 	// OwnerID captures ownership at save time; a changed owner invalidates the schedule until saved again.
-	OwnerID   string     `json:"-"`
+	OwnerID string `json:"-"`
+	// AuthorID last saved the schedule; its schedules stop when it loses access to the server.
+	AuthorID string `json:"-"`
+
 	WarnedFor *time.Time `json:"-"`
 	RunResume bool       `json:"-"`
 	RunStepAt *time.Time `json:"-"`

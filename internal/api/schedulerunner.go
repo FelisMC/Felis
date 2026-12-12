@@ -65,7 +65,10 @@ func (a *API) RunSchedules(ctx context.Context) error {
 	return nil
 }
 
-const staleScheduleDetail = "the server has a new owner since this schedule was saved; save it again to use it"
+const (
+	staleScheduleDetail      = "the server has a new owner since this schedule was saved; save it again to use it"
+	authorGoneScheduleDetail = "the account that last saved this schedule lost access to the server; save it again to use it"
+)
 
 func (a *API) tickSchedule(ctx context.Context, d *DueSchedule, now time.Time) error {
 	s := &d.Schedule

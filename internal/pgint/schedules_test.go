@@ -368,6 +368,9 @@ func TestSchedulesFollowTheServer(t *testing.T) {
 	stale := mustCreateSchedule(t, newSchedule(mine, other.ID, api.StepStop, &next))
 	onDst := mustCreateSchedule(t, newSchedule(dstSrv, src.ID, api.StepStop, &next))
 	kept := mustCreateSchedule(t, newSchedule(theirs, src.ID, api.StepStop, &next))
+	written := newSchedule(theirs, other.ID, api.StepStop, &next)
+	written.AuthorID = src.ID
+	mustCreateSchedule(t, written)
 	if err := repo.StartMigration(ctx, "schmig-"+sfx, src.ID, t0); err != nil {
 		t.Fatal(err)
 	}
@@ -390,6 +393,7 @@ func TestSchedulesFollowTheServer(t *testing.T) {
 		{mine, stale.ID, other.ID, false},
 		{dstSrv, onDst.ID, src.ID, true},
 		{theirs, kept.ID, src.ID, true},
+		{theirs, written.ID, other.ID, false},
 	} {
 		g := mustGetSchedule(t, c.server, c.id)
 		if g.OwnerID != c.owner || g.Enabled != c.enabled {
@@ -413,6 +417,56 @@ func TestSchedulesFollowTheServer(t *testing.T) {
 	}
 	if g := mustGetSchedule(t, dstSrv, leftover.ID); g.OwnerID != emptySrc.ID {
 		t.Fatalf("leftover schedule owner = %q, want %q", g.OwnerID, emptySrc.ID)
+	}
+}
+
+func TestSchedulesStopWhenTheirAuthorLosesAccess(t *testing.T) {
+	ctx := context.Background()
+	sfx := suffix(t)
+	owner := newUser(t, "user", "sa-own")
+	removed := newUser(t, "user", "sa-rm")
+	editor := newUser(t, "user", "sa-ed")
+	deleted := newUser(t, "user", "sa-del")
+	srv := "sa-" + sfx
+	seedOwnedServer(t, srv, owner.ID, false)
+	for _, u := range []*api.UserView{removed, editor, deleted} {
+		if _, err := repo.UpsertServerCollaborator(ctx, srv, u.ID, api.CollabRoleManager, owner.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next := mustNow().Add(time.Hour).Truncate(time.Second)
+	authored := func(author string) *api.Schedule {
+		s := newSchedule(srv, owner.ID, api.StepStop, &next)
+		s.AuthorID = author
+		return mustCreateSchedule(t, s)
+	}
+	byOwner, byRemoved, byDeleted := authored(owner.ID), authored(removed.ID), authored(deleted.ID)
+	// The owner wrote this one, but a collaborator's later edit makes it theirs.
+	edited := authored(owner.ID)
+	edited.AuthorID = editor.ID
+	if err := repo.UpdateSchedule(ctx, edited); err != nil {
+		t.Fatal(err)
+	}
+
+	noPorts := func(context.Context, string) error { return nil }
+	for _, step := range []func() error{
+		func() error { return repo.DeleteServerCollaborator(ctx, srv, removed.ID) },
+		func() error { return repo.DeleteServerCollaborator(ctx, srv, editor.ID) },
+		func() error { return repo.DeleteUser(ctx, deleted.ID, "pgint", noPorts) },
+	} {
+		if err := step(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, s := range []*api.Schedule{byRemoved, edited, byDeleted} {
+		g := mustGetSchedule(t, srv, s.ID)
+		if g.Enabled || g.NextRunAt != nil || g.LastResult != api.ScheduleSkipped || !strings.Contains(g.LastDetail, "lost access") {
+			t.Fatalf("schedule %d of an author who lost access: enabled=%v next=%v result=%q detail=%q",
+				s.ID, g.Enabled, g.NextRunAt, g.LastResult, g.LastDetail)
+		}
+	}
+	if g := mustGetSchedule(t, srv, byOwner.ID); !g.Enabled || g.NextRunAt == nil {
+		t.Fatalf("the owner's own schedule stopped: enabled=%v next=%v", g.Enabled, g.NextRunAt)
 	}
 }
 
