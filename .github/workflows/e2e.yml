@@ -255,6 +255,7 @@ jobs:
           k3s kubectl -n felis rollout status deploy/registry --timeout=3m
           k3s kubectl -n felis rollout status deploy/felis-operator --timeout=3m
           k3s kubectl -n felis rollout status deploy/felis-api --timeout=3m
+          k3s kubectl -n felis rollout status deploy/felis-artifacts --timeout=3m
 
       - name: Verify pods and setup-link
         env:
@@ -519,6 +520,14 @@ jobs:
             echo "$(k3s kubectl get namespace minecraft -o jsonpath='{.metadata.uid}') $(k3s kubectl -n felis get pvc felis-postgres-data -o jsonpath='{.metadata.uid}')"
           }
           before="$(uids)"
+          # Stands in for a panel edit that later revisions render and revision 1 lacks.
+          marker="# e2e panel edit"
+          toml="$(k3s kubectl -n felis get secret felis-config -o jsonpath='{.data.felis\.toml}' | base64 -d)"
+          patch="$(TOML="${toml}"$'\n'"${marker}" python3 -c 'import json, os; print(json.dumps({"stringData": {"felis.toml": os.environ["TOML"]}}))')"
+          k3s kubectl -n felis patch secret felis-config --type merge -p "$patch"
+          has_marker() {
+            k3s kubectl -n felis get secret felis-config -o jsonpath='{.data.felis\.toml}' | base64 -d | grep -qxF "$marker"
+          }
           # Shrinking a bound claim is rejected, which leaves the release failed.
           if helm upgrade felis ./charts/felis -n felis --reuse-values --set postgres.storageSize=1Gi; then
             echo "the upgrade was expected to fail"
@@ -528,13 +537,59 @@ jobs:
           NAMESPACE=felis bash -c '
             set -euo pipefail
             log() { echo "$*"; }
-            for f in recover_stuck_helm_release run_helm; do
+            for f in recover_stuck_helm_release apply_chart_crds run_helm; do
               eval "$(sed -n "/^${f}() {/,/^}/p" deploy/install.sh)"
             done
-            run_helm ./charts/felis --reuse-values
+            run_helm ./charts/felis
           '
           helm status felis -n felis -o json | grep -q '"status":"deployed"'
           test "$(uids)" = "$before"
+          helm get values felis -n felis -o json | grep -qF '"tag":"${{ steps.meta.outputs.tag }}"'
+          helm get values felis -n felis -o json | grep -qF '"lobbyEula":true'
+          test "$(helm get values felis -n felis -o json | grep -c '"storageSize":"1Gi"')" = 0
+          has_marker || { echo "an upgrade must keep felis.toml as the panel saved it"; exit 1; }
+          helm rollback felis 1 -n felis
+          has_marker || { echo "a rollback must keep felis.toml as the panel saved it"; exit 1; }
+
+      - name: Uninstall and reinstall on the kept data
+        env:
+          KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+        run: |
+          uids() {
+            echo "$(k3s kubectl get namespace minecraft -o jsonpath='{.metadata.uid}') $(k3s kubectl -n felis get pvc felis-postgres-data -o jsonpath='{.metadata.uid}') $(k3s kubectl -n felis get secret felis-db-password -o jsonpath='{.metadata.uid}')"
+          }
+          before="$(uids)"
+          out="$(sudo env "PATH=$PATH" bash deploy/uninstall.sh --yes 2>&1)" || { echo "$out"; exit 1; }
+          echo "$out"
+          grep -qF 'database bundle written to the felis-backups volume' <<< "$out"
+          if helm status felis -n felis >/dev/null 2>&1; then
+            echo "the uninstall must remove the Helm release"
+            exit 1
+          fi
+          test -z "$(k3s kubectl -n minecraft get pods -l felis.lolicon.best/managed-by=felis-operator -o name)"
+          test "$(uids)" = "$before"
+          NAMESPACE=felis bash -c '
+            set -euo pipefail
+            log() { echo "$*"; }
+            for f in recover_stuck_helm_release apply_chart_crds run_helm; do
+              eval "$(sed -n "/^${f}() {/,/^}/p" deploy/install.sh)"
+            done
+            run_helm ./charts/felis --set "image.tag=${{ steps.meta.outputs.tag }}" --set image.pullPolicy=Never --set velocity.lobbyEula=true
+          '
+          for d in felis-postgres registry felis-operator felis-api; do
+            k3s kubectl -n felis rollout status "deploy/$d" --timeout=3m
+          done
+          test "$(uids)" = "$before"
+          k3s kubectl -n felis exec deploy/felis-api -c api -- felis setup-link | grep -qF 'Owner account is already configured'
+          for s in login lobby; do
+            for i in $(seq 1 60); do
+              k3s kubectl -n minecraft wait --for=condition=Ready pod -l "felis.lolicon.best/server=$s" --timeout=10s >/dev/null 2>&1 && continue 2
+              sleep 5
+            done
+            echo "the reinstalled operator must start $s again"
+            k3s kubectl -n minecraft get statefulsets,pods -o wide
+            exit 1
+          done
 
       - name: Dump cluster state on failure
         if: failure()
