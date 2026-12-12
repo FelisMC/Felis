@@ -651,10 +651,26 @@ if [ "$MODE" = "worker" ]; then
   exit 0
 fi
 
+# follow_host_address restarts k3s when this node still carries an address the host no longer holds, so it registers the current one.
+follow_host_address() {
+  local node registered held a
+  node="$(hostname | tr '[:upper:]' '[:lower:]')"
+  registered="$(/usr/local/bin/k3s kubectl get node "$node" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}' 2>/dev/null || true)"
+  held="$(ip -o addr show 2>/dev/null | awk '{ split($4, a, "/"); print a[1] }')"
+  for a in $registered; do
+    if ! grep -qxF "$a" <<< "$held"; then
+      log "this host no longer holds ${a}, the address its k3s node registered; restarting k3s so the node takes the current address..."
+      systemctl restart k3s
+      return 0
+    fi
+  done
+}
+
 if [ ! -f /etc/rancher/k3s/k3s.yaml ]; then
   log "installing k3s controller ${K3S_VERSION}..."
   run_verified_k3s_installer controller
 else
+  follow_host_address
   have="$(installed_k3s_version)"
   if k3s_update_allowed "$have"; then
     # Running pods keep running while k3s restarts on the new version.
