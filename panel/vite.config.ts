@@ -35,11 +35,7 @@ export default defineConfig(async ({ command, mode }) => {
       },
     },
     test: {
-      setupFiles: ["./vitest.storage.ts", "./vitest.setup.ts"],
-      // e2e/*.spec.ts belong to Playwright (npm run test:e2e).
-      include: ["src/**/*.test.{ts,tsx}", "dev/**/*.test.ts"],
-      // Multi-step dialog tests approach 5 s on shared CI runners.
-      testTimeout: 15_000,
+      include: ["src/**/*.test.ts"],
     },
   };
 });

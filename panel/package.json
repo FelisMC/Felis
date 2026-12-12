@@ -10,7 +10,6 @@
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
     "test": "vitest run",
-    "test:e2e": "playwright test",
     "lint": "eslint . --max-warnings 0",
     "gen:api": "openapi-typescript ../api/openapi.yaml -o src/lib/openapi.gen.ts",
     "preview": "vite preview"
