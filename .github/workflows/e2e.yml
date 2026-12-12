@@ -202,6 +202,11 @@ jobs:
           echo "$version_out" | grep -qF "${APP_VERSION}"
           # felis-uploads binds only once the api pod mounts it (WaitForFirstConsumer).
           test "$(k3s kubectl -n felis get pvc felis-uploads -o jsonpath='{.status.phase}')" = "Bound"
+          mc_toml="$(k3s kubectl -n minecraft get secret felis-config -o jsonpath='{.data.felis\.toml}' | base64 -d)"
+          if ! printf '%s' "$mc_toml" | grep -q 'postgres://felis_jobs:' || printf '%s' "$mc_toml" | grep -q 'postgres://felis:'; then
+            echo "minecraft/felis-config must log in to the database as felis_jobs"
+            exit 1
+          fi
           node_ip="$(k3s kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}' | tr ' ' '\n' | grep -m1 -E '^[0-9.]+$')"
           base="https://${node_ip}:30443"
           echo "panel base ${base}"
