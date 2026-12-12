@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -68,10 +69,12 @@ func syncPlayerEntry(ctx context.Context, cl client.Client, cfg *config.Config, 
 		return nil
 	}
 	ns := cfg.K8s.Namespace
-	outcomes := convergeSystemServers(ctx, cl, ns, systemImagesFrom(cfg.Velocity),
+	images := systemImagesFrom(cfg.Velocity)
+	images.storageClass = os.Getenv("FELIS_SYSTEM_STORAGE_CLASS")
+	outcomes := convergeSystemServers(ctx, cl, ns, images,
 		platform.InternalAPIBaseURL(controlNS), cfg.Server.RootDomain,
 		defaultPanelHostname(cfg.Server.RootDomain, cfg.Auth.PanelHostname))
-	outcomes = append(outcomes, followSystemImages(ctx, cl, ns, systemImagesFrom(cfg.Velocity))...)
+	outcomes = append(outcomes, followSystemImages(ctx, cl, ns, images)...)
 	outcomes = append(outcomes, syncVelocityLink(ctx, cl, controlNS, velocityLink(cfg, panelPort)))
 	return writeOutcomes(out, outcomes)
 }
@@ -189,22 +192,34 @@ func syncVelocityLink(ctx context.Context, cl client.Client, ns string, data map
 	if err != nil {
 		return systemServerOutcome{name: name, err: fmt.Errorf("store the console names: %w", err)}
 	}
-	if err := restartDeployment(ctx, cl, ns, platform.VelocityName); err != nil && !apierrors.IsNotFound(err) {
+	if err := restartWorkload(ctx, cl, ns, platform.VelocityName); err != nil && !apierrors.IsNotFound(err) {
 		return systemServerOutcome{name: name, err: fmt.Errorf("restart: %w", err)}
 	}
 	return systemServerOutcome{name: name, available: true, changes: []string{"console names", "restarted"}}
 }
 
-func restartDeployment(ctx context.Context, cl client.Client, ns, name string) error {
+// restartWorkload rolls the pods of a Deployment, or of the DaemonSet the proxy runs as under controller HA.
+func restartWorkload(ctx context.Context, cl client.Client, ns, name string) error {
+	key := client.ObjectKey{Namespace: ns, Name: name}
 	var dep appsv1.Deployment
-	if err := cl.Get(ctx, client.ObjectKey{Namespace: ns, Name: name}, &dep); err != nil {
+	err := cl.Get(ctx, key, &dep)
+	if err == nil {
+		stampRestart(&dep.Spec.Template)
+		return cl.Update(ctx, &dep)
+	}
+	var ds appsv1.DaemonSet
+	if !apierrors.IsNotFound(err) || cl.Get(ctx, key, &ds) != nil {
 		return err
 	}
-	if dep.Spec.Template.Annotations == nil {
-		dep.Spec.Template.Annotations = map[string]string{}
+	stampRestart(&ds.Spec.Template)
+	return cl.Update(ctx, &ds)
+}
+
+func stampRestart(t *corev1.PodTemplateSpec) {
+	if t.Annotations == nil {
+		t.Annotations = map[string]string{}
 	}
-	dep.Spec.Template.Annotations["felis.lolicon.best/restartedAt"] = time.Now().UTC().Format(time.RFC3339Nano)
-	return cl.Update(ctx, &dep)
+	t.Annotations["felis.lolicon.best/restartedAt"] = time.Now().UTC().Format(time.RFC3339Nano)
 }
 
 // livePanelPort is the panel port players are sent to: the felis-api NodePort under direct access, none behind a proxy or tunnel.

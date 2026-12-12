@@ -226,7 +226,7 @@ func (c *inClusterNodeControl) runTask(id string, req nodecontrol.Request) {
 	}
 	// The restart replaces this pod, so the result is kept before it and the task slot held through it.
 	c.finish(ctx, id, nil, logBuf.String(), false)
-	if err := c.restartDeployment(ctx, platform.SAAPI); err != nil {
+	if err := c.restartWorkload(ctx, platform.SAAPI); err != nil {
 		c.finish(ctx, id, fmt.Errorf("restart felis-api: %w", err), logBuf.String(), true)
 		return
 	}
@@ -484,8 +484,8 @@ func (c *inClusterNodeControl) syncConfigSecretToNamespace(ctx context.Context, 
 	_ = c.cl.Patch(ctx, &mcSec, client.MergeFrom(before))
 }
 
-func (c *inClusterNodeControl) restartDeployment(ctx context.Context, name string) error {
-	return restartDeployment(ctx, c.cl, c.controlNS, name)
+func (c *inClusterNodeControl) restartWorkload(ctx context.Context, name string) error {
+	return restartWorkload(ctx, c.cl, c.controlNS, name)
 }
 
 // convergePlayerEntry is the cluster form of felis converge: it repairs the player entry and fills defaults older servers lack.
@@ -579,6 +579,7 @@ func (c *inClusterNodeControl) configureConnection(ctx context.Context, req node
 		ControlNamespace:   c.controlNS,
 		MinecraftNamespace: cfg.K8s.Namespace,
 		BuildNamespace:     cfg.Registry.BuildNamespace,
+		ControllerHA:       os.Getenv("FELIS_CONTROLLER_HA") == "true",
 	}
 	switch mode {
 	case "cloudflare":

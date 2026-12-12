@@ -92,7 +92,7 @@ func (c *inClusterNodeControl) rotateRegistryAuth(ctx context.Context, out io.Wr
 	if err := c.patchSecret(ctx, c.controlNS, naming.RegistryAuthSecretName, tokens, out); err != nil {
 		return err
 	}
-	if err := c.restartDeployment(ctx, registryDeployment); err != nil {
+	if err := c.restartWorkload(ctx, registryDeployment); err != nil {
 		return fmt.Errorf("restart the registry: %w", err)
 	}
 	fmt.Fprintln(out, "The registry restarts on the new tokens; a build pushing its image at this moment can be started again.")
@@ -242,7 +242,7 @@ func (c *inClusterNodeControl) patchSecret(ctx context.Context, ns, name string,
 }
 
 func (c *inClusterNodeControl) restartProxy(ctx context.Context, out io.Writer) error {
-	switch err := c.restartDeployment(ctx, platform.VelocityName); {
+	switch err := c.restartWorkload(ctx, platform.VelocityName); {
 	case apierrors.IsNotFound(err):
 		fmt.Fprintln(out, "This installation runs no game proxy.")
 	case err != nil:

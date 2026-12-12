@@ -99,7 +99,7 @@ func (c *inClusterNodeControl) setProxyHeap(ctx context.Context, xmx string) err
 	if err != nil {
 		return err
 	}
-	return c.restartDeployment(ctx, platform.VelocityName)
+	return c.restartWorkload(ctx, platform.VelocityName)
 }
 
 // hostSettings is what the panel shows as the current host settings.
@@ -113,9 +113,11 @@ func (c *inClusterNodeControl) hostSettings(ctx context.Context, cfg *config.Con
 	if c.cl.Get(ctx, client.ObjectKey{Namespace: c.controlNS, Name: hostSettingsConfigMap}, &cm) == nil {
 		v.VelocityXmx = cm.Data[hostSettingsXmxKey]
 	}
-	var dep appsv1.Deployment
-	if v.VelocityXmx == "" && c.cl.Get(ctx, client.ObjectKey{Namespace: c.controlNS, Name: platform.VelocityName}, &dep) == nil {
-		for _, ct := range dep.Spec.Template.Spec.Containers {
+	if v.VelocityXmx != "" {
+		return v
+	}
+	if pod := proxyPodSpec(ctx, c.cl, c.controlNS); pod != nil {
+		for _, ct := range pod.Containers {
 			for _, e := range ct.Env {
 				if e.Name == "VELOCITY_XMX" {
 					v.VelocityXmx = e.Value
@@ -124,6 +126,20 @@ func (c *inClusterNodeControl) hostSettings(ctx context.Context, cfg *config.Con
 		}
 	}
 	return v
+}
+
+// proxyPodSpec is the game proxy's pod spec, which a DaemonSet carries under controller HA, or nil without a proxy.
+func proxyPodSpec(ctx context.Context, cl client.Client, ns string) *corev1.PodSpec {
+	key := client.ObjectKey{Namespace: ns, Name: platform.VelocityName}
+	var dep appsv1.Deployment
+	if cl.Get(ctx, key, &dep) == nil {
+		return &dep.Spec.Template.Spec
+	}
+	var ds appsv1.DaemonSet
+	if cl.Get(ctx, key, &ds) == nil {
+		return &ds.Spec.Template.Spec
+	}
+	return nil
 }
 
 // dailyScheduleTime is the HH:MM of a once-a-day cron schedule such as "30 3 * * *", and empty for any other.

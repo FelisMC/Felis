@@ -41,7 +41,7 @@ func TestAdmissionPassesTheInClusterExecutorWrites(t *testing.T) {
 	ctx := context.Background()
 
 	for _, d := range []string{platform.SAAPI, registryDeployment} {
-		if err := c.restartDeployment(ctx, d); err != nil {
+		if err := c.restartWorkload(ctx, d); err != nil {
 			t.Errorf("restart %s: %v", d, err)
 		}
 	}

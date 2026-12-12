@@ -137,6 +137,8 @@ type systemImages struct {
 	lobbyDisabled bool
 	// loginMemory sizes the login space; empty keeps defaultLoginMemory.
 	loginMemory string
+	// storageClass holds the worlds of newly created system servers; empty keeps the cluster default.
+	storageClass string
 }
 
 func systemImagesFrom(v config.VelocityConfig) systemImages {
@@ -249,7 +251,7 @@ func systemServerPlans(images systemImages, apiBaseURL, rootDomain, panelHostnam
 	if images.lobbyDisabled {
 		lobbyState = v1alpha1.DesiredStopped
 	}
-	return []systemServerPlan{
+	plans := []systemServerPlan{
 		{name: naming.SystemLoginServer, image: images.login, build: func(image, ns string) (*v1alpha1.MinecraftServer, error) {
 			return loginSpace(image, ns, apiBaseURL, rootDomain, panelHostname, memory, lobby)
 		}},
@@ -257,6 +259,20 @@ func systemServerPlans(images systemImages, apiBaseURL, rootDomain, panelHostnam
 			return lobbySystemServerWithState(image, ns, lobbyState)
 		}},
 	}
+	if images.storageClass == "" {
+		return plans
+	}
+	for i := range plans {
+		build := plans[i].build
+		plans[i].build = func(image, ns string) (*v1alpha1.MinecraftServer, error) {
+			ms, err := build(image, ns)
+			if err == nil {
+				ms.Spec.Storage.StorageClassName = images.storageClass
+			}
+			return ms, err
+		}
+	}
+	return plans
 }
 
 // ensureSystemServers creates missing login and lobby servers; existing ones are never overwritten and a service with no image is skipped.
