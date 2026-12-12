@@ -246,12 +246,15 @@ func TestWatchdogRunSignsInWithTheHostRelayPassword(t *testing.T) {
 }
 
 func TestWatchdogRunChecksWhatIsConfigured(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	// The port is freed only after the case's own servers are listening, so none of them can take it.
+	closedAddr := func(string) []string {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ln.Close()
+		return []string{"-proxy-addr", ln.Addr().String()}
 	}
-	closed := ln.Addr().String()
-	ln.Close()
 	const offsiteTable = "[offsite]\nendpoint = \"https://s3.example.com\"\nbucket = \"felis\"\n"
 	const registry = "[registry]\nurl = \"registry.felis.svc:5000\"\n"
 	const customImagesOn = "[features]\ncustom_images = true\n"
@@ -264,7 +267,7 @@ func TestWatchdogRunChecksWhatIsConfigured(t *testing.T) {
 		want     string // the one optional check that reports, "" for none
 	}{
 		{what: "none of them", cfg: testWatchdogConfig},
-		{what: "a proxy address", cfg: testWatchdogConfig, flags: func(string) []string { return []string{"-proxy-addr", closed} }, want: "proxy"},
+		{what: "a proxy address", cfg: testWatchdogConfig, flags: closedAddr, want: "proxy"},
 		{what: "a backup directory", cfg: testWatchdogConfig, flags: func(dir string) []string { return []string{"-backup-dir", dir} }, want: "db-backup"},
 		{what: "[offsite]", cfg: testWatchdogConfig + offsiteTable, want: "offsite"},
 		{what: "a registry with custom_images off skips scan-db", cfg: testWatchdogConfig + registry},
