@@ -57,12 +57,12 @@ For GPL-3.0-only components, exact upstream source archives at the commits liste
 - **Corresponding Source (commit)**: https://github.com/PaperMC/Paper/tree/beac08f83f965f86453bb0ef2803329d1ae8f443
 - **Corresponding Source (archive)**: https://github.com/PaperMC/Paper/archive/beac08f83f965f86453bb0ef2803329d1ae8f443.tar.gz
 
-### LuckPerms (5.5.85)
+### LuckPerms (5.5.95)
 
 - **License**: MIT (`deploy/licenses/MIT-LuckPerms.txt`)
-- **Artifact SHA-256**: `dc637ce18f48d3b75a7ffd1784b85be16a627359090dfe5adf15dab6d145dc7d`
-- **Source (commit)**: https://github.com/LuckPerms/LuckPerms/tree/25f223317a9ec2b6e73369126b630eca07d79506
-- **Source (archive)**: https://github.com/LuckPerms/LuckPerms/archive/25f223317a9ec2b6e73369126b630eca07d79506.tar.gz
+- **Artifact SHA-256**: `f559bad1effa0eaa00f44191d13512dcce962f271186043ed7ee1c10f39f36cf`
+- **Source (commit)**: https://github.com/LuckPerms/LuckPerms/tree/50d43bb6cfff7c1209ef1ea6cc37ed996862c5fb
+- **Source (archive)**: https://github.com/LuckPerms/LuckPerms/archive/50d43bb6cfff7c1209ef1ea6cc37ed996862c5fb.tar.gz
 
 ## Base Container Images
 

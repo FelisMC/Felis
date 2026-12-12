@@ -67,18 +67,23 @@ print(url, sha, commit)
   printf '%s %s %s\n' "$url" "$sha" "$commit"
 }
 
+# download.luckperms.net drops a build within days, so the pin points at Modrinth's copy, which stays.
 luckperms_latest_jar() {
-  local json line ver url commit
-  json="$(meta_get "https://metadata.luckperms.net/data/all")" || return 1
+  local json meta line ver url commit
+  json="$(meta_get 'https://api.modrinth.com/v2/project/luckperms/version?loaders=%5B%22bukkit%22%5D')" || return 1
   line="$(printf '%s' "$json" | python3 -c '
 import json, sys
-d = json.load(sys.stdin)
-ver = d.get("version", "")
-url = d.get("downloads", {}).get("bukkit", "")
-commit = next((c.get("commit", "") for c in d.get("changeLog", []) if c.get("version") == ver), "")
-print(ver, url, commit)
+v = json.load(sys.stdin)[0]
+files = v.get("files", [])
+url = next((f.get("url", "") for f in files if f.get("primary")), files[0].get("url", "") if files else "")
+print(v.get("version_number", "").removeprefix("v").removesuffix("-bukkit"), url)
 ')" || return 1
-  read -r ver url commit <<< "$line"
+  read -r ver url <<< "$line"
+  meta="$(meta_get "https://metadata.luckperms.net/data/all")" || return 1
+  commit="$(printf '%s' "$meta" | python3 -c '
+import json, sys
+print(next((c.get("commit", "") for c in json.load(sys.stdin).get("changeLog", []) if c.get("version") == sys.argv[1]), ""))
+' "$ver")" || return 1
   [ -n "$ver" ] && [ -n "$url" ] && is_hex "$commit" 40 || return 1
   printf '%s %s %s\n' "$ver" "$url" "$commit"
 }
