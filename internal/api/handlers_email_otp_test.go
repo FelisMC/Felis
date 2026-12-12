@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -275,6 +276,42 @@ func TestEmailOTPStartRateLimited(t *testing.T) {
 		api.External = staticExternal{p: u2}
 		if w := start(eh, emailA); w.Code != http.StatusTooManyRequests {
 			t.Fatalf("u2 converge on A: code = %d, want 429", w.Code)
+		}
+	})
+
+	t.Run("one caller rotating addresses past the cooldown is capped per hour and per day", func(t *testing.T) {
+		mailer := &captureMailer{}
+		api := newTestAPI(newFakeRepo(), newFakeCluster())
+		api.External = staticExternal{p: u1}
+		api.Mailer = mailer
+		clock := time.Unix(1_700_000_000, 0)
+		api.Now = func() time.Time { return clock }
+		eh := api.ExternalHandler()
+
+		sent := 0
+		send := func() *httptest.ResponseRecorder {
+			clock = clock.Add(otpResendCooldown + time.Second)
+			sent++
+			return start(eh, fmt.Sprintf("r%d@example.net", sent))
+		}
+		for hour := 0; hour < 4; hour++ {
+			for i := 0; i < 5; i++ {
+				if w := send(); w.Code != http.StatusAccepted {
+					t.Fatalf("hour %d send %d: code = %d, want 202 (%s)", hour, i+1, w.Code, w.Body.String())
+				}
+			}
+			if hour == 0 {
+				if w := send(); w.Code != http.StatusTooManyRequests || decodeErr(t, w) != "rate_limited" {
+					t.Fatalf("6th send within an hour: code = %d body %s, want 429 rate_limited", w.Code, w.Body.String())
+				}
+			}
+			clock = clock.Add(time.Hour)
+		}
+		if w := send(); w.Code != http.StatusTooManyRequests || decodeErr(t, w) != "rate_limited" {
+			t.Fatalf("21st send within a day: code = %d body %s, want 429 rate_limited", w.Code, w.Body.String())
+		}
+		if mailer.calls != 20 {
+			t.Errorf("mailer calls = %d, want 20 (refused sends must not mail)", mailer.calls)
 		}
 	})
 }

@@ -30,6 +30,9 @@ const (
 	otpFailureWindow = 24 * time.Hour
 	// otpLiveLoginCodes preserves recent codes so unauthenticated starts cannot invalidate a recipient's sign-in proof.
 	otpLiveLoginCodes = 3
+	// Per-account caps keep one account from draining the shared mail budget by rotating addresses.
+	onboardMailHourMax = 5
+	onboardMailDayMax  = 20
 )
 
 // OTPMailer is nil without a relay; OTP endpoints then return mail_unavailable before minting codes.
@@ -92,6 +95,15 @@ func (a *API) reserveOnboardOTPCooldown(userID, email string) (release func(), o
 	}, true
 }
 
+func (a *API) reserveOnboardMail(ctx context.Context, userID string) (bool, time.Duration, error) {
+	now := a.now()
+	admitted, wait, err := a.Repo.ReserveFactorAttempt(ctx, "onboard-mail:"+userID, now, time.Hour, onboardMailHourMax)
+	if err != nil || !admitted {
+		return admitted, wait, err
+	}
+	return a.Repo.ReserveFactorAttempt(ctx, "onboard-mail-day:"+userID, now, 24*time.Hour, onboardMailDayMax)
+}
+
 func (a *API) issueOnboardEmailOTP(ctx context.Context, userID, email string, expiresAt time.Time) error {
 	code, err := newEmailOTP()
 	if err != nil {
@@ -149,6 +161,16 @@ func (a *API) handleEmailOTPStart(w http.ResponseWriter, r *http.Request) {
 			release()
 		}
 	}()
+	admitted, wait, err := a.reserveOnboardMail(r.Context(), p.UserID)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if !admitted {
+		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited",
+			"this account has requested too many verification emails; try again later").retryAfter(wait))
+		return
+	}
 
 	expiresAt := a.now().Add(otpTTL)
 	if err := a.issueOnboardEmailOTP(r.Context(), p.UserID, email, expiresAt); err != nil {
