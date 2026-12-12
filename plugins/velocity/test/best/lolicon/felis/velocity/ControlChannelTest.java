@@ -101,8 +101,21 @@ public final class ControlChannelTest {
                 Control.encode(ControlFrame.wakeRequest(p.name, "alpha")));
         assertEq("user backend: consumed", false, e.getResult().isAllowed());
         message(p.on(beta), ControlChannel.CHANNEL, Control.encode(ControlFrame.wakeRequest(p.name, "alpha")));
-        assertEq("user backend: logged once", 1, log.count("WARN", "refused felis:control 'WakeRequest' from backend beta"));
+        assertEq("user backend: logged once", 1, log.count("WARN", "refused felis:control frame from backend beta"));
         assertEq("user backend: not woken", 0, api.count("POST " + SERVERS + "alpha/wake"));
+        // A user backend is refused on its source alone, so even a nesting bomb is logged as a refusal.
+        RegisteredServer gamma = net.proxy.getServer("gamma").orElseThrow();
+        PluginMessageEvent bomb = message(p.on(gamma), ControlChannel.CHANNEL,
+                "[".repeat(30_000).getBytes(StandardCharsets.UTF_8));
+        assertEq("user backend bomb: consumed", false, bomb.getResult().isAllowed());
+        assertEq("user backend bomb: refused", 1, log.count("WARN", "refused felis:control frame from backend gamma"));
+
+        // The login gate's frames are small: an oversized one is dropped unread.
+        Fakes.FakePlayer big = player(true);
+        String padded = new String(Control.encode(ControlFrame.loginRelease(big.name)), StandardCharsets.UTF_8)
+                .replace("{", "{" + " ".repeat(ControlChannel.MAX_FRAME_BYTES));
+        message(big.on(login), ControlChannel.CHANNEL, padded.getBytes(StandardCharsets.UTF_8));
+        assertEq("oversized LoginRelease: nothing moved", 0, big.connects.size());
 
         // LoginRelease belongs to the login gate alone.
         message(p.on(lobby), ControlChannel.CHANNEL, Control.encode(ControlFrame.loginRelease(p.name)));

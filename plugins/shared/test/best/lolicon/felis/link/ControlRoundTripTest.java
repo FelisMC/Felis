@@ -135,6 +135,7 @@ public final class ControlRoundTripTest {
         assertRejected("[1,2,3]".getBytes(StandardCharsets.UTF_8)); // root is not an object
         assertRejected("{\"player\":\"p\"}".getBytes(StandardCharsets.UTF_8)); // missing type
         assertRejected("{\"type\":\"Bogus\"}".getBytes(StandardCharsets.UTF_8)); // unknown type
+        assertRejected("[".repeat(30_000).getBytes(StandardCharsets.UTF_8)); // nesting that would overflow the stack
     }
 
 

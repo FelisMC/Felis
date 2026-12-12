@@ -7,8 +7,12 @@ import java.util.Map;
 
 // Keep shared JSON parsing dependency-free and report malformed responses rather than guessing.
 final class Json {
+    // Bounds recursion so hostile input fails as IllegalArgumentException rather than StackOverflowError.
+    private static final int MAX_DEPTH = 64;
+
     private final String s;
     private int i;
+    private int depth;
 
     private Json(String s) {
         this.s = s;
@@ -57,9 +61,13 @@ final class Json {
         char c = s.charAt(i);
         switch (c) {
             case '{':
-                return object();
             case '[':
-                return array();
+                if (++depth > MAX_DEPTH) {
+                    throw err("nesting deeper than " + MAX_DEPTH);
+                }
+                Object nested = c == '{' ? object() : array();
+                depth--;
+                return nested;
             case '"':
                 return string();
             case 't':

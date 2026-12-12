@@ -42,6 +42,8 @@ public final class ControlChannel implements WaitingRouter.MenuTransferListener 
     // A refused source is logged at most once per interval, so a hostile backend
     // cannot turn its own refusals into a log flood.
     private static final long REFUSAL_LOG_INTERVAL_MILLIS = 60_000L;
+    // Frames the lobby and login gate send are a few hundred bytes; anything far larger is not theirs.
+    static final int MAX_FRAME_BYTES = 4096;
 
     private final ProxyServer proxy;
     private final Logger log;
@@ -92,10 +94,19 @@ public final class ControlChannel implements WaitingRouter.MenuTransferListener 
         ServerConnection source = (ServerConnection) event.getSource();
         Player player = source.getPlayer();
         String sourceName = source.getServerInfo().getName();
+        if (!policy.admitsSource(sourceName)) {
+            refused(sourceName, "frame", ControlPolicy.Verdict.FOREIGN_SOURCE);
+            return;
+        }
+        byte[] data = event.getData();
+        if (data.length > MAX_FRAME_BYTES) {
+            log.debug("Felis: dropping a {}-byte felis:control frame from {}", data.length, sourceName);
+            return;
+        }
 
         ControlFrame frame;
         try {
-            frame = Control.decode(event.getData());
+            frame = Control.decode(data);
         } catch (IllegalArgumentException e) {
             log.debug("Felis: dropping malformed felis:control frame from {}: {}", sourceName, e.getMessage());
             return;
@@ -103,7 +114,7 @@ public final class ControlChannel implements WaitingRouter.MenuTransferListener 
 
         ControlPolicy.Verdict verdict = policy.check(sourceName, frame);
         if (verdict != ControlPolicy.Verdict.ACCEPT) {
-            refused(sourceName, frame, verdict);
+            refused(sourceName, "'" + frame.type() + "'", verdict);
             if (verdict == ControlPolicy.Verdict.BAD_SERVER && frame.server() != null
                     && ControlFrame.STATUS_QUERY.equals(frame.type())) {
                 // The tile asked about a server that is gone (or never was): answer so
@@ -192,10 +203,9 @@ public final class ControlChannel implements WaitingRouter.MenuTransferListener 
         return names;
     }
 
-    private void refused(String sourceName, ControlFrame frame, ControlPolicy.Verdict verdict) {
+    private void refused(String sourceName, String what, ControlPolicy.Verdict verdict) {
         if (verdict == ControlPolicy.Verdict.BAD_SERVER) {
-            log.debug("Felis: dropping felis:control '{}' from {}: not a managed user server",
-                    frame.type(), sourceName);
+            log.debug("Felis: dropping felis:control {} from {}: not a managed user server", what, sourceName);
             return;
         }
         long now = System.currentTimeMillis();
@@ -204,10 +214,10 @@ public final class ControlChannel implements WaitingRouter.MenuTransferListener 
             return;
         }
         lastRefusalLog.put(sourceName, now);
-        log.warn("Felis: refused felis:control '{}' from backend {} ({}). Only {} may send menu frames "
+        log.warn("Felis: refused felis:control {} from backend {} ({}). Only {} may send menu frames "
                         + "and only {} may send LoginRelease; a user backend sending these is running "
                         + "a plugin that tries to act for the players on it.",
-                frame.type(), sourceName, verdict, lobbyServer, loginServer);
+                what, sourceName, verdict, lobbyServer, loginServer);
     }
 
     // A StatusQuery refreshes one tile: read the menu projection and answer with a

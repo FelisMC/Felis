@@ -39,15 +39,18 @@ final class ControlPolicy {
         this.managed = managed;
     }
 
+    /** admitsSource is true for the login gate and the lobby, the only backends whose frames are worth decoding. */
+    boolean admitsSource(String sourceServer) {
+        return sourceServer != null
+                && (sourceServer.equalsIgnoreCase(loginServer) || sourceServer.equalsIgnoreCase(lobbyServer));
+    }
+
     Verdict check(String sourceServer, ControlFrame frame) {
-        if (sourceServer == null) {
+        if (!admitsSource(sourceServer)) {
             return Verdict.FOREIGN_SOURCE;
         }
         if (sourceServer.equalsIgnoreCase(loginServer)) {
             return ControlFrame.LOGIN_RELEASE.equals(frame.type()) ? Verdict.ACCEPT : Verdict.TYPE_NOT_ALLOWED;
-        }
-        if (!sourceServer.equalsIgnoreCase(lobbyServer)) {
-            return Verdict.FOREIGN_SOURCE;
         }
         if (!LOBBY_TYPES.contains(frame.type())) {
             return Verdict.TYPE_NOT_ALLOWED;
