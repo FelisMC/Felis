@@ -133,6 +133,17 @@ jobs:
         run: |
           helm lint charts/felis
           helm template felis charts/felis --namespace felis >/dev/null
+          helm template felis charts/felis --namespace felis \
+            --set metrics.serviceMonitor.enabled=true --set metrics.prometheusRule.enabled=true \
+            --show-only templates/metrics.yaml > /tmp/metrics.yaml
+          python3 -c '
+          import yaml
+          docs = [d for d in yaml.safe_load_all(open("/tmp/metrics.yaml")) if d]
+          kinds = sorted(d["kind"] for d in docs)
+          assert kinds == ["PrometheusRule", "Service", "Service", "ServiceMonitor"], kinds
+          rule = next(d for d in docs if d["kind"] == "PrometheusRule")
+          assert rule["spec"] == yaml.safe_load(open("charts/felis/files/felis-alerts.yaml")), "the PrometheusRule must carry the bundled rules unchanged"
+          '
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -344,6 +355,33 @@ jobs:
           st = json.load(sys.stdin)
           assert st.get("label") == "daily" and st.get("name"), st
           '
+          # Pods in the monitoring namespace scrape both metrics Services; pods elsewhere are refused.
+          k3s kubectl create namespace monitoring
+          probe_image="$(k3s kubectl -n felis get deploy registry -o jsonpath='{.spec.template.spec.containers[?(@.name=="registry")].image}')"
+          scrape() {
+            local ns="$1" name="$2" url="$3" phase=""
+            k3s kubectl -n "$ns" run "$name" --restart=Never --image="$probe_image" --image-pull-policy=IfNotPresent \
+              --command -- sh -c 'for i in 1 2 3 4 5; do wget -q -T 5 -O - "$0" && exit 0; sleep 2; done; exit 1' "$url" >/dev/null
+            for _ in $(seq 60); do
+              phase="$(k3s kubectl -n "$ns" get pod "$name" -o jsonpath='{.status.phase}')"
+              [[ "$phase" == Succeeded || "$phase" == Failed ]] && break
+              sleep 2
+            done
+            k3s kubectl -n "$ns" logs "pod/$name"
+            k3s kubectl -n "$ns" delete pod "$name" --wait=false >/dev/null
+          }
+          api_metrics="$(scrape monitoring scrape-api http://felis-api-metrics.felis.svc:9090/metrics)"
+          grep -q '^felis_build_info{component="api"' <<< "$api_metrics" \
+            || { echo "$api_metrics" | tail -n 20; echo "felis-api-metrics must serve the API metrics"; exit 1; }
+          grep -qE '^felis_db_backup_last_success_timestamp_seconds\{label="daily"\} [1-9]' <<< "$api_metrics" \
+            || { grep felis_db_backup <<< "$api_metrics"; echo "felis-api must export the recorded daily backup"; exit 1; }
+          operator_metrics="$(scrape monitoring scrape-operator http://felis-operator-metrics.felis.svc:8080/metrics)"
+          grep -q '^felis_build_info{component="operator"' <<< "$operator_metrics" \
+            || { echo "$operator_metrics" | tail -n 20; echo "felis-operator-metrics must serve the operator metrics"; exit 1; }
+          if scrape default scrape-refused http://felis-api-metrics.felis.svc:9090/metrics | grep -q '^felis_'; then
+            echo "a pod outside the monitoring namespace must not reach the metrics port"
+            exit 1
+          fi
           setting update_report | python3 -c '
           import json, os, sys
           st = json.load(sys.stdin)

@@ -106,6 +106,24 @@ networkPolicies:
   # External package mirror CIDRs allowed from build pods (empty = no internet egress from builds).
   packageSourceCIDRs: []
 
+# Prometheus metrics of felis-api and felis-operator, served by the Services felis-api-metrics and felis-operator-metrics.
+metrics:
+  enabled: true
+  # Labels of the namespaces whose pods may reach the metrics ports.
+  scraperNamespaceLabels:
+    kubernetes.io/metadata.name: monitoring
+  # A ServiceMonitor for both Services; needs the prometheus-operator CRDs.
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    # Labels the Prometheus serviceMonitorSelector matches, e.g. release: kube-prometheus-stack.
+    labels: {}
+  # The bundled alert rules as a PrometheusRule; needs the prometheus-operator CRDs.
+  prometheusRule:
+    enabled: false
+    # Labels the Prometheus ruleSelector matches, e.g. release: kube-prometheus-stack.
+    labels: {}
+
 # Multi-node mode runs servers on approved worker nodes and moves worlds through the archive service; it needs backups.enabled.
 # deploy/install.sh turns it on when it finds a worker node in the cluster.
 distributed:

@@ -1,4 +1,4 @@
-# Prometheus rules supplement the host watchdog; collect operator/API metrics plus node-exporter and kube-state-metrics.
+# Alert rules on the felis-api and felis-operator metrics, node-exporter and kube-state-metrics; metrics.prometheusRule.enabled ships them as a PrometheusRule.
 groups:
   - name: felis.rules
     rules:
@@ -24,7 +24,7 @@ groups:
             Starts regularly take over five minutes (felis_start_duration_seconds,
             observed when readiness is first reached). A start that never completes
             records nothing — cross-check desiredState=Running servers with no ready
-            phase (troubleshooting §1).
+            phase (https://docs.felismc.com/en/operations/troubleshooting#server-stuck-starting).
   - name: felis.platform.rules
     rules:
       - alert: FelisOperatorDown
@@ -39,7 +39,7 @@ groups:
             the operator no server starts, stops or recovers. Check
             `kubectl -n felis get deploy felis-operator` and its log; if the pod is
             healthy, the felis-operator-metrics Service is not being scraped
-            (troubleshooting §14).
+            (https://docs.felismc.com/en/operations/troubleshooting#services-down).
       - alert: FelisAPIDown
         expr: absent(felis_build_info{component="api"})
         for: 10m
@@ -51,8 +51,8 @@ groups:
             No felis_build_info{component="api"} series for 10 minutes. The panel,
             sign-in and the proxy's player lookups all go through felis-api. Check
             `kubectl -n felis get deploy felis-api` and its log; if the pod is
-            healthy, the felis-api-internal Service is not being scraped
-            (troubleshooting §14).
+            healthy, the felis-api-metrics Service is not being scraped
+            (https://docs.felismc.com/en/operations/troubleshooting#services-down).
       - alert: FelisLoginGateDown
         expr: felis_server_phase{role="login",desired="Running",phase!="Running"} == 1
         for: 10m
@@ -64,7 +64,7 @@ groups:
             Every player connection passes through the login server first, so no one
             can join. The MinecraftServer's conditions carry the reason:
             `kubectl -n minecraft describe minecraftserver {{ $labels.server }}`
-            (troubleshooting §1, §2).
+            (https://docs.felismc.com/en/operations/troubleshooting#server-problems).
       - alert: FelisSystemServerDown
         expr: felis_server_phase{role!="",role!="login",desired="Running",phase!="Running"} == 1
         for: 10m
@@ -75,7 +75,7 @@ groups:
           description: >-
             Players who sign in are sent to the lobby; while it is down they stay at
             the gate. `kubectl -n minecraft describe minecraftserver {{ $labels.server }}`
-            shows the reason (troubleshooting §1, §2).
+            shows the reason (https://docs.felismc.com/en/operations/troubleshooting#server-problems).
       - alert: FelisServerFailed
         expr: felis_server_phase{role="",phase="Failed"} == 1
         for: 5m
@@ -87,7 +87,7 @@ groups:
             The operator gave up on this server (a crash loop, an image that will not
             pull, a world volume that will not mount). Its conditions carry the
             reason: `kubectl -n minecraft describe minecraftserver {{ $labels.server }}`
-            (troubleshooting §2).
+            (https://docs.felismc.com/en/operations/troubleshooting#server-failed).
       - alert: FelisReconcileErrors
         expr: sum(increase(controller_runtime_reconcile_errors_total{controller="minecraftserver"}[15m])) > 10
         for: 5m
@@ -122,7 +122,7 @@ groups:
             A world backup, restore or reaper run failed; after a failed backup that
             world's newest archive is older than planned.
             `kubectl -n minecraft logs job/{{ $labels.job_name }}` has the error
-            (troubleshooting §10).
+            (https://docs.felismc.com/en/operations/troubleshooting#backups-database).
       - alert: FelisReaperStale
         expr: time() - kube_cronjob_status_last_successful_time{namespace="minecraft",cronjob="felis-reaper"} > 26 * 3600
         for: 10m
@@ -131,10 +131,10 @@ groups:
         annotations:
           summary: "the world reaper has not succeeded in over 26h"
           description: >-
-            felis-reaper runs daily; idle worlds are neither backed up nor reclaimed
-            while it fails. `kubectl -n minecraft get jobs --sort-by=.metadata.creationTimestamp`
-            lists its runs, and the newest one's log
-            shows why (troubleshooting §10).
+            felis-reaper runs every 15 minutes; idle worlds are neither backed up nor
+            reclaimed while it fails. `kubectl -n minecraft get jobs --sort-by=.metadata.creationTimestamp`
+            lists its runs, and the newest one's log shows why
+            (https://docs.felismc.com/en/operations/troubleshooting#world-cleanup-failed).
   - name: felis.node.rules
     rules:
       - alert: FelisNodeDiskSpaceLow
@@ -148,7 +148,8 @@ groups:
           summary: "node filesystem {{ $labels.mountpoint }} below 15% available"
           description: >-
             Sustained disk pressure evicts game pods and garbage-collects images
-            (troubleshooting §13b). Free space before kubelet raises DiskPressure.
+            (https://docs.felismc.com/en/operations/troubleshooting#disk-full-symptoms).
+            Free space before kubelet raises DiskPressure.
       - alert: FelisNodeDiskPressure
         expr: kube_node_status_condition{condition="DiskPressure",status="true"} == 1
         for: 5m
@@ -159,7 +160,7 @@ groups:
           description: >-
             The eviction chain is in progress: control-plane pods hold
             system-cluster-critical and survive, game pods do not. Free disk now
-            (troubleshooting §13b).
+            (https://docs.felismc.com/en/operations/troubleshooting#disk-full-symptoms).
       - alert: FelisNodeMemoryLow
         expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.10
         for: 15m
@@ -173,29 +174,30 @@ groups:
   - name: felis.backup.rules
     rules:
       - alert: FelisDBBackupStale
-        expr: time() - max(felis_db_backup_last_success_timestamp_seconds) > 26 * 3600
+        expr: time() - max(felis_db_backup_last_success_timestamp_seconds{label="daily"}) > 26 * 3600
         for: 10m
         labels:
           severity: critical
         annotations:
-          summary: "no control-plane database backup in over 26h"
+          summary: "no daily control-plane database backup in over 26h"
           description: >-
-            felis-db-backup.timer runs daily; the newest bundle is more than a day
-            old. Read `journalctl -u felis-db-backup` on the host, then take one now
-            with `sudo felis db backup` (troubleshooting §16).
+            The CronJob felis-db-backup runs daily; the newest daily bundle is more
+            than a day old. `kubectl -n felis logs -l app.kubernetes.io/component=db-backup`
+            shows why, and `kubectl -n felis create job felis-db-backup-now --from=cronjob/felis-db-backup`
+            takes one now (https://docs.felismc.com/en/operations/troubleshooting#database-backup-overdue).
       - alert: FelisDBBackupMetricMissing
-        expr: absent(felis_db_backup_last_success_timestamp_seconds)
+        expr: absent(felis_db_backup_last_success_timestamp_seconds{label="daily"})
         for: 2h
         labels:
           severity: warning
         annotations:
-          summary: "database backup freshness is not being scraped"
+          summary: "no daily database backup is recorded or scraped"
           description: >-
-            No felis_db_backup_last_success_timestamp_seconds series, so
-            FelisDBBackupStale cannot fire. Point node-exporter's
-            --collector.textfile.directory at the directory of
-            FELIS_DB_BACKUP_METRICS (default /var/lib/node_exporter/textfile_collector)
-            (troubleshooting §16).
+            No felis_db_backup_last_success_timestamp_seconds{label="daily"} series, so
+            FelisDBBackupStale cannot fire. felis-api exports it once the CronJob
+            felis-db-backup has recorded a daily bundle; check that the CronJob has run
+            and that the felis-api-metrics Service is scraped
+            (https://docs.felismc.com/en/operations/troubleshooting#database-backup-overdue).
   - name: felis.auth.rules
     rules:
       - alert: FelisMailBudgetExhausted
@@ -208,7 +210,7 @@ groups:
             felis_mail_total{result="throttled"} increased: [smtp] max_per_hour is
             spent, and every sign-in code is refused with 429 mail_rate_limited until
             it refills. Check felis_rate_limited_total for a flood before raising the
-            budget (troubleshooting §17).
+            budget (https://docs.felismc.com/en/operations/troubleshooting#mail-problems).
       - alert: FelisMailDeliveryFailing
         expr: sum(increase(felis_mail_total{result="failed"}[15m])) > 0
         labels:
@@ -218,7 +220,7 @@ groups:
           description: >-
             felis_mail_total{result="failed"} increased: sign-in codes are not being
             delivered (502 mail_undeliverable). The relay's reason is in the
-            felis-api log (troubleshooting §17).
+            felis-api log (https://docs.felismc.com/en/operations/troubleshooting#mail-problems).
       - alert: FelisSignInFlood
         expr: sum(rate(felis_rate_limited_total{scope="auth_door"}[5m])) * 60 > 10
         for: 10m
@@ -230,7 +232,7 @@ groups:
             The per-address sign-in limit has been refusing callers for 10 minutes.
             A script is hammering the auth doors; if real users report rate_limited
             at once instead, [auth] client_ip_header is missing and everyone shares
-            the proxy's address (troubleshooting §17).
+            the proxy's address (https://docs.felismc.com/en/operations/troubleshooting#sign-in-rate-limited).
       - alert: FelisOTPAccountLocked
         expr: sum by (purpose) (increase(felis_auth_otp_lockouts_total[1h])) > 0
         labels:
@@ -241,7 +243,7 @@ groups:
             Someone entered 10 wrong codes for one account within 24h ({{ $labels.purpose }}).
             The audit log names the account (action auth.otp.locked); the owner was
             mailed. Unless they fumbled codes, someone is guessing at it
-            (troubleshooting §17).
+            (https://docs.felismc.com/en/operations/troubleshooting#email-code-locked).
       - alert: FelisSignInFailures
         expr: sum(increase(felis_auth_failures_total[15m])) > 30
         for: 5m
@@ -253,7 +255,8 @@ groups:
             Wrong codes, unknown addresses or bad passkey assertions well above people
             mistyping: someone is guessing or enumerating. `sum by (door, reason)
             (increase(felis_auth_failures_total[15m]))` shows where; the audit rows
-            (action auth.<door>.failed) carry each caller's client_ip (troubleshooting §17).
+            (action auth.<door>.failed) carry each caller's client_ip
+            (https://docs.felismc.com/en/operations/troubleshooting#sign-in-audit).
       - alert: FelisAuditWriteFailing
         expr: increase(felis_audit_write_failures_total[15m]) > 0
         labels:

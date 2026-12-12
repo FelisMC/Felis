@@ -369,4 +369,32 @@ spec:
         - ipBlock:
             cidr: {{ . | quote }}
     {{- end }}
+{{- if .Values.metrics.enabled }}
+{{- range $component, $port := dict "api" 9090 "operator" 8080 }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: felis-{{ $component }}-metrics-ingress
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "felis.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $component }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: felis
+      app.kubernetes.io/component: {{ $component }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              {{- toYaml $.Values.metrics.scraperNamespaceLabels | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ $port }}
+{{- end }}
+{{- end }}
 {{- end }}

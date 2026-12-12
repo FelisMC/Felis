@@ -95,6 +95,7 @@ func cmdAPI(args []string, stdout, stderr io.Writer) int {
 	httpsAddr := fs.String("https-addr", "", "external HTTPS listen address (disabled unless --tls-cert and --tls-key are also set)")
 	tlsCert := fs.String("tls-cert", "", "TLS certificate path for --https-addr")
 	tlsKey := fs.String("tls-key", "", "TLS private key path for --https-addr")
+	metricsAddr := fs.String("metrics-addr", "", "listen address serving only /metrics, for Prometheus (empty disables it)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -166,6 +167,9 @@ func cmdAPI(args []string, stdout, stderr io.Writer) int {
 	if err := api.RegisterStorePool(drv.DB()); err != nil {
 		fmt.Fprintf(stderr, "felis api: store pool metrics unavailable: %v\n", err)
 	}
+	if err := api.RegisterDBBackupStatus(repo); err != nil {
+		fmt.Fprintf(stderr, "felis api: database backup metrics unavailable: %v\n", err)
+	}
 
 	// A malformed [archive] key keeps the defaults here; the reaper Job fails on it and names it.
 	rcfg, err := reaperConfig(cfg)
@@ -210,7 +214,7 @@ func cmdAPI(args []string, stdout, stderr io.Writer) int {
 		defaultPanelHostname(cfg.Server.RootDomain, cfg.Auth.PanelHostname),
 		defaultAdminHostname(cfg.Server.RootDomain, cfg.Auth.AdminHostname),
 		cfg.Velocity.GamePort, cfg.Velocity.GameVersion, resolvedVersion(), panel.Topology{Distributed: distribution != nil, ControllerHA: distribution != nil && os.Getenv("FELIS_CONTROLLER_HA") == "true", NoLobby: cfg.Velocity.LobbyImage == ""}))
-	servers, errc := startAPIListeners(*internalAddr, cfg.Server.Listen, *httpsAddr, *tlsCert, *tlsKey, a, externalHandler, stdout)
+	servers, errc := startAPIListeners(*internalAddr, cfg.Server.Listen, *httpsAddr, *metricsAddr, *tlsCert, *tlsKey, a, externalHandler, stdout)
 
 	if fileStage != nil {
 		go expireFileSessions(ctx, fileStage, fileSessionSweep, stderr)
@@ -568,22 +572,28 @@ func checkTrustedProxyConfig(auth config.AuthConfig, hasPeerCheck, inK8s bool, s
 	return nil
 }
 
-func startAPIListeners(internalAddr, externalAddr, httpsAddr, tlsCert, tlsKey string, a *api.API, externalHandler http.Handler, stdout io.Writer) ([]*http.Server, chan error) {
+func startAPIListeners(internalAddr, externalAddr, httpsAddr, metricsAddr, tlsCert, tlsKey string, a *api.API, externalHandler http.Handler, stdout io.Writer) ([]*http.Server, chan error) {
 	internalSrv := newAPIServer(internalAddr, a.InternalHandler())
 	externalSrv := newAPIServer(externalAddr, externalHandler)
-	errc := make(chan error, 3)
+	errc := make(chan error, 4)
 	go func() { errc <- internalSrv.ListenAndServe() }()
 	go func() { errc <- externalSrv.ListenAndServe() }()
 
 	servers := []*http.Server{internalSrv, externalSrv}
+	addrs := fmt.Sprintf("internal=%s external=%s", internalAddr, externalAddr)
 	if httpsAddr != "" {
 		httpsSrv := newAPIServer(httpsAddr, externalHandler)
 		go func() { errc <- httpsSrv.ListenAndServeTLS(tlsCert, tlsKey) }()
 		servers = append(servers, httpsSrv)
-		fmt.Fprintf(stdout, "felis api: internal=%s external=%s https=%s\n", internalAddr, externalAddr, httpsAddr)
-	} else {
-		fmt.Fprintf(stdout, "felis api: internal=%s external=%s\n", internalAddr, externalAddr)
+		addrs += " https=" + httpsAddr
 	}
+	if metricsAddr != "" {
+		metricsSrv := newAPIServer(metricsAddr, api.MetricsHandler())
+		go func() { errc <- metricsSrv.ListenAndServe() }()
+		servers = append(servers, metricsSrv)
+		addrs += " metrics=" + metricsAddr
+	}
+	fmt.Fprintf(stdout, "felis api: %s\n", addrs)
 	for _, srv := range servers {
 		srv.RegisterOnShutdown(a.CloseStreams)
 	}

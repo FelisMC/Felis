@@ -89,6 +89,10 @@ spec:
             - "/etc/felis/tls/tls.crt"
             - "--tls-key"
             - "/etc/felis/tls/tls.key"
+            {{- if .Values.metrics.enabled }}
+            - "--metrics-addr"
+            - ":9090"
+            {{- end }}
           env:
             - name: FELIS_HOST_IP
               valueFrom:
@@ -195,6 +199,10 @@ spec:
               containerPort: 8443
             - name: internal
               containerPort: 8081
+            {{- if .Values.metrics.enabled }}
+            - name: metrics
+              containerPort: 9090
+            {{- end }}
           readinessProbe:
             httpGet:
               path: /readyz

@@ -33,7 +33,34 @@ spec:
           image: {{ include "felis.image" . }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command: ["/usr/local/bin/felis", "operator"]
-          args: ["-namespace", {{ .Values.namespaces.minecraft | quote }}]
+          args:
+            - "-namespace"
+            - {{ .Values.namespaces.minecraft | quote }}
+            - "-metrics-bind-address"
+            - {{ if .Values.metrics.enabled }}":8080"{{ else }}"0"{{ end }}
+            - "-health-probe-bind-address"
+            - ":8081"
+          ports:
+            {{- if .Values.metrics.enabled }}
+            - name: metrics
+              containerPort: 8080
+            {{- end }}
+            - name: health
+              containerPort: 8081
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 3
           env:
             - name: FELIS_IMAGE
               value: {{ include "felis.image" . | quote }}
