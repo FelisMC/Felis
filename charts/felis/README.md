@@ -39,8 +39,7 @@ Dev channel (explicit opt-in only; add `--set velocity.lobbyEula=true` to accept
 
 ```bash
 helm upgrade --install felis oci://ghcr.io/felismc/charts/felis \
-  --devel --namespace felis --create-namespace \
-  --set image.tag=dev
+  --version '>=0.0.0-main.0 <0.0.0-n' --namespace felis --create-namespace
 ```
 
 Without the host `felis` wrapper:

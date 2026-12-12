@@ -660,40 +660,6 @@ recover_stuck_helm_release() {
   esac
 }
 
-pull_felis_image() {
-  local img="$1"
-  if [ ! -t 1 ]; then
-    log "pulling ${img}..."
-    /usr/local/bin/k3s crictl pull "$img"
-    return 0
-  fi
-  local err_log
-  err_log="$(mktemp)"
-  /usr/local/bin/k3s crictl pull "$img" >/dev/null 2>"$err_log" &
-  local pid=$!
-  local start_ts elapsed ch
-  start_ts="$(date +%s)"
-  local spin='|/-\'
-  local i=0
-  while kill -0 "$pid" 2>/dev/null; do
-    elapsed=$(( $(date +%s) - start_ts ))
-    ch="${spin:$((i % 4)):1}"
-    printf '\r[felis] pulling %s... %s (%ds)' "$img" "$ch" "$elapsed"
-    i=$((i + 1))
-    sleep 0.2
-  done
-  if wait "$pid"; then
-    elapsed=$(( $(date +%s) - start_ts ))
-    printf '\r[felis] pulled %s (%ds)          \n' "$img" "$elapsed"
-  else
-    printf '\r[felis] ERROR: failed to pull %s\n' "$img" >&2
-    cat "$err_log" >&2
-    rm -f "$err_log"
-    return 1
-  fi
-  rm -f "$err_log"
-}
-
 # server_egress_deny_args prints Helm flags that keep game servers off every address of this host and of each node, public ones included.
 server_egress_deny_args() {
   local i=0 addr
@@ -751,8 +717,8 @@ if [ "$ACCEPT_EULA" = "true" ]; then
 fi
 if [ "$CHANNEL" = "dev" ]; then
   log "deploying Felis (dev) via Helm..."
-  pull_felis_image "ghcr.io/felismc/felis:dev"
-  run_helm "$CHART_OCI" --devel --set "image.tag=dev" "${EGRESS_DENY_ARGS[@]}" "${HELM_EULA_ARGS[@]+"${HELM_EULA_ARGS[@]}"}"
+  # Builds of main publish charts 0.0.0-main.<UTC timestamp> that pin their images by digest; the range excludes release charts.
+  run_helm "$CHART_OCI" --version '>=0.0.0-main.0 <0.0.0-n' "${EGRESS_DENY_ARGS[@]}" "${HELM_EULA_ARGS[@]+"${HELM_EULA_ARGS[@]}"}"
 else
   log "deploying Felis (${CHANNEL}) via Helm..."
   deploy_release_chart "$CHANNEL" "${EGRESS_DENY_ARGS[@]}" "${HELM_EULA_ARGS[@]+"${HELM_EULA_ARGS[@]}"}"
