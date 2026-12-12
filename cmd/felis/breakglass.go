@@ -59,8 +59,8 @@ func cmdBreakGlass(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	// Local root is the only authority; os.Geteuid() is -1 on non-Unix, which also refuses.
-	if os.Geteuid() != 0 {
+	// Host root, or exec rights into the felis-api pod, is the only authority; os.Geteuid() is -1 on non-Unix.
+	if os.Geteuid() != 0 && os.Getenv("KUBERNETES_SERVICE_HOST") == "" {
 		fmt.Fprintln(stderr, "felis break-glass: refused — the break-glass emergency console must run as root (try: sudo felis break-glass)")
 		return 1
 	}

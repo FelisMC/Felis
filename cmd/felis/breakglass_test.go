@@ -1,11 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -756,4 +760,22 @@ func TestPerformSetupOwner(t *testing.T) {
 			t.Fatal("invalid origin accepted")
 		}
 	})
+}
+
+func TestBreakGlassOpensInTheAPIPod(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("the root gate only turns away non-root callers")
+	}
+	missing := filepath.Join(t.TempDir(), "felis.toml")
+	var stderr bytes.Buffer
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+	if code := cmdBreakGlass([]string{"-config", missing}, io.Discard, &stderr); code == 0 || !strings.Contains(stderr.String(), "refused") {
+		t.Fatalf("a non-root host caller got %d: %q", code, stderr.String())
+	}
+	stderr.Reset()
+	t.Setenv("KUBERNETES_SERVICE_HOST", "10.43.0.1")
+	cmdBreakGlass([]string{"-config", missing}, io.Discard, &stderr)
+	if strings.Contains(stderr.String(), "refused") || !strings.Contains(stderr.String(), missing) {
+		t.Fatalf("felis-api's non-root user must get past the root gate to reading %s, got %q", missing, stderr.String())
+	}
 }
