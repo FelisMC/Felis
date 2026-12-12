@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -212,6 +213,9 @@ func (k *K8sCluster) WorldExists(ctx context.Context, pvc string) (bool, error) 
 
 // DeletePVC treats missing volumes as success so partial reaps are idempotent.
 func (k *K8sCluster) DeletePVC(ctx context.Context, pvc string) error {
+	if err := k.deleteFinishedJobsMounting(ctx, pvc); err != nil {
+		return err
+	}
 	obj := &corev1.PersistentVolumeClaim{
 		ObjectMeta: metav1.ObjectMeta{Namespace: k.namespace, Name: pvc},
 	}
@@ -219,6 +223,32 @@ func (k *K8sCluster) DeletePVC(ctx context.Context, pvc string) error {
 		return err
 	}
 	return nil
+}
+
+// deleteFinishedJobsMounting removes finished Jobs whose leftover pods would keep the volume from being freed.
+func (k *K8sCluster) deleteFinishedJobsMounting(ctx context.Context, pvc string) error {
+	var jobs batchv1.JobList
+	if err := k.c.List(ctx, &jobs, client.InNamespace(k.namespace)); err != nil {
+		return err
+	}
+	for i := range jobs.Items {
+		j := &jobs.Items[i]
+		if !maintenance.JobFinished(j) || !mountsClaim(j.Spec.Template.Spec.Volumes, pvc) {
+			continue
+		}
+		uid := j.UID
+		err := k.c.Delete(ctx, j, client.PropagationPolicy(metav1.DeletePropagationBackground), client.Preconditions{UID: &uid})
+		if client.IgnoreNotFound(err) != nil {
+			return fmt.Errorf("delete finished job %s: %w", j.Name, err)
+		}
+	}
+	return nil
+}
+
+func mountsClaim(volumes []corev1.Volume, pvc string) bool {
+	return slices.ContainsFunc(volumes, func(v corev1.Volume) bool {
+		return v.PersistentVolumeClaim != nil && v.PersistentVolumeClaim.ClaimName == pvc
+	})
 }
 
 // DeleteServer carries the checked resourceVersion and UID so a recreated same-name object cannot be deleted.

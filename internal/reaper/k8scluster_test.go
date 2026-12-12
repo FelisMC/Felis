@@ -240,3 +240,35 @@ func TestDeleteServerRemovesOnlyTheInspectedServer(t *testing.T) {
 		t.Fatalf("DeleteServer of a server already gone = %v, want nil", err)
 	}
 }
+
+func TestDeletePVCClearsFinishedJobsThatStillMountTheWorld(t *testing.T) {
+	job := func(name, claim string, finished bool) *batchv1.Job {
+		j := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "minecraft", UID: types.UID(name)}}
+		j.Spec.Template.Spec.Volumes = []corev1.Volume{{Name: "world", VolumeSource: corev1.VolumeSource{
+			PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: claim}}}}
+		if finished {
+			j.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}
+		}
+		return j
+	}
+	pvc := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "world-survival-0", Namespace: "minecraft"}}
+	k, c, _ := holdCluster(t, pvc,
+		job("backup-survival", "world-survival-0", true),
+		job("files-survival", "world-survival-0", false),
+		job("backup-other", "world-other-0", true))
+	ctx := context.Background()
+
+	if err := k.DeletePVC(ctx, "world-survival-0"); err != nil {
+		t.Fatalf("DeletePVC: %v", err)
+	}
+	present := map[string]bool{}
+	for _, name := range []string{"backup-survival", "files-survival", "backup-other"} {
+		present[name] = c.Get(ctx, types.NamespacedName{Namespace: "minecraft", Name: name}, &batchv1.Job{}) == nil
+	}
+	if present["backup-survival"] || !present["files-survival"] || !present["backup-other"] {
+		t.Fatalf("jobs left %v: want only the finished job on this world removed", present)
+	}
+	if err := c.Get(ctx, types.NamespacedName{Namespace: "minecraft", Name: "world-survival-0"}, &corev1.PersistentVolumeClaim{}); err == nil {
+		t.Fatal("the world volume is still there")
+	}
+}
