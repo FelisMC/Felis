@@ -53,12 +53,15 @@ spec:
       expression: "request.userInfo.username == 'system:serviceaccount:{{ .Release.Namespace }}:felis-api'"
   validations:
     - expression: >-
-        object.type == 'Opaque' && (
+        (object.type == 'Opaque' && (
           object.metadata.name in ['felis-config', 'felis-cloudflared', 'felis-uploads-s3'] ||
           (object.metadata.name in ['felis-ops-token', 'felis-service-token', 'felis-limbo-token', 'felis-build-token', 'felis-forwarding-secret', 'felis-registry-auth', 'felis-db-password'] &&
            request.operation == 'UPDATE' && has(object.data) && has(oldObject.data) &&
-           object.data.all(k, k in oldObject.data) && oldObject.data.all(k, k in object.data)))
-      message: "felis-api writes only its own Opaque Secrets in this namespace, and only the values of the generated credentials."
+           object.data.all(k, k in oldObject.data) && oldObject.data.all(k, k in object.data)))) ||
+        (object.type == 'kubernetes.io/tls' && object.metadata.name == 'felis-api-tls' &&
+         request.operation == 'UPDATE' && has(object.data) && has(oldObject.data) &&
+         object.data.all(k, k in oldObject.data) && oldObject.data.all(k, k in object.data))
+      message: "felis-api writes only its own Opaque Secrets in this namespace, the values of the generated credentials, and its certificate pair."
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

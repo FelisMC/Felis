@@ -584,10 +584,16 @@ func (c *inClusterNodeControl) configureConnection(ctx context.Context, req node
 		if err := c.upsertObject(ctx, cfSec); err != nil {
 			return fmt.Errorf("apply cloudflared secret: %w", err)
 		}
-		for _, obj := range platform.CloudflaredObjects(cfParams) {
+		objs := platform.CloudflaredObjects(cfParams)
+		stampTunnelToken(objs, tok)
+		for _, obj := range objs {
 			if err := c.upsertObject(ctx, obj); err != nil {
 				return fmt.Errorf("apply cloudflared workload: %w", err)
 			}
+		}
+		stage("await_tunnel")
+		if err := c.awaitTunnel(ctx, out); err != nil {
+			return err
 		}
 		if err := c.deleteIfExists(ctx, &networkingv1.NetworkPolicy{
 			ObjectMeta: metav1.ObjectMeta{Name: platform.APIInternalIngressPolicyName, Namespace: c.controlNS},
@@ -648,7 +654,13 @@ func (c *inClusterNodeControl) configureConnection(ctx context.Context, req node
 		return fmt.Errorf("unknown connection mode %q", mode)
 	}
 
-	return c.saveClusterConfig(ctx, sec, cfg)
+	if err := c.saveClusterConfig(ctx, sec, cfg); err != nil {
+		return err
+	}
+	if err := c.refreshAPICert(ctx, cfg, out); err != nil {
+		return fmt.Errorf("the access method is saved, and the felis-api certificate still needs the new names (apply it again): %w", err)
+	}
+	return nil
 }
 
 func (c *inClusterNodeControl) deleteIfExists(ctx context.Context, obj client.Object) error {
@@ -878,6 +890,9 @@ func (c *inClusterNodeControl) setDomain(ctx context.Context, req nodecontrol.Re
 		return err
 	}
 	fmt.Fprintf(out, "Root domain updated to %s in felis-config\n", domain)
+	if err := c.refreshAPICert(ctx, cfg, out); err != nil {
+		return fmt.Errorf("the domain is saved, and the felis-api certificate still needs the new names (run the change again): %w", err)
+	}
 	return nil
 }
 

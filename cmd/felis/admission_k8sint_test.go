@@ -7,6 +7,7 @@ import (
 	"io"
 	"testing"
 
+	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/k8sint"
 	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/platform"
@@ -59,10 +60,17 @@ func TestAdmissionPassesTheInClusterExecutorWrites(t *testing.T) {
 	if err := c.upsertObject(ctx, secret); err != nil {
 		t.Errorf("apply the tunnel Secret: %v", err)
 	}
-	for _, obj := range platform.CloudflaredObjects(platform.Params{ControlNamespace: ns}) {
+	objs := platform.CloudflaredObjects(platform.Params{ControlNamespace: ns})
+	stampTunnelToken(objs, "token")
+	for _, obj := range objs {
 		if err := c.upsertObject(ctx, obj); err != nil {
 			t.Errorf("apply %T %s: %v", obj, obj.GetName(), err)
 		}
+	}
+	moved := &config.Config{}
+	moved.Server.RootDomain = "admission-moved.example"
+	if err := c.refreshAPICert(ctx, moved, io.Discard); err != nil {
+		t.Errorf("reissue the felis-api certificate: %v", err)
 	}
 }
 
@@ -93,6 +101,14 @@ func TestAdmissionKeepsTheAPIServiceAccountFromEscalating(t *testing.T) {
 	c := newInClusterNodeControl(api, ns, nil)
 	if err := c.patchSecret(ctx, ns, naming.OpsTokenSecretName, map[string][]byte{"extra": []byte("x")}, io.Discard); !k8sint.DeniedBy(err, "felis-api-secrets") {
 		t.Errorf("adding a key to the ops token Secret: %v, want the secrets policy to refuse it", err)
+	}
+	var pair corev1.Secret
+	if err := api.Get(ctx, client.ObjectKey{Namespace: ns, Name: platform.APITLSSecretName}, &pair); err != nil {
+		t.Fatal(err)
+	}
+	pair.Data["extra"] = []byte("x")
+	if err := api.Update(ctx, &pair); !k8sint.DeniedBy(err, "felis-api-secrets") {
+		t.Errorf("adding a key to the felis-api certificate Secret: %v, want the secrets policy to refuse it", err)
 	}
 
 	var tunnel *appsv1.Deployment

@@ -258,7 +258,7 @@ func tomlDomainNames(raw []byte) (domainNames, error) {
 
 // Replace only self-signed Felis certificates carrying installer localhost names; operator certificates remain untouched.
 func felisIssuedCert(c *x509.Certificate) bool {
-	if !bytes.Equal(c.RawIssuer, c.RawSubject) || c.CheckSignature(c.SignatureAlgorithm, c.RawTBSCertificate, c.Signature) != nil {
+	if !selfSigned(c) {
 		return false
 	}
 	hasLocalhost := slices.Contains(c.DNSNames, "localhost")
@@ -267,6 +267,10 @@ func felisIssuedCert(c *x509.Certificate) bool {
 		hasLoopback = hasLoopback || ip.Equal(net.IPv4(127, 0, 0, 1))
 	}
 	return hasLocalhost && hasLoopback
+}
+
+func selfSigned(c *x509.Certificate) bool {
+	return bytes.Equal(c.RawIssuer, c.RawSubject) && c.CheckSignature(c.SignatureAlgorithm, c.RawTBSCertificate, c.Signature) == nil
 }
 
 func certCovers(c *x509.Certificate, hosts ...string) bool {
@@ -283,11 +287,20 @@ func readCertFile(path string) (*x509.Certificate, error) {
 	if err != nil {
 		return nil, err
 	}
+	c, err := parseCertPEM(raw)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return c, nil
+}
+
+// parseCertPEM returns the first certificate in raw.
+func parseCertPEM(raw []byte) (*x509.Certificate, error) {
 	for {
 		var block *pem.Block
 		block, raw = pem.Decode(raw)
 		if block == nil {
-			return nil, fmt.Errorf("%s holds no certificate", path)
+			return nil, errors.New("no certificate in the PEM data")
 		}
 		if block.Type == "CERTIFICATE" {
 			return x509.ParseCertificate(block.Bytes)
@@ -296,20 +309,6 @@ func readCertFile(path string) (*x509.Certificate, error) {
 }
 
 func issuePanelCert(n domainNames, ips []net.IP, now time.Time) (certPEM, keyPEM []byte, err error) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		return nil, nil, err
-	}
-	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
-	if err != nil {
-		return nil, nil, err
-	}
-	var dns []string
-	for _, h := range []string{n.admin, n.panel, "localhost"} {
-		if !slices.Contains(dns, h) {
-			dns = append(dns, h)
-		}
-	}
 	addrs := []net.IP{net.IPv4(127, 0, 0, 1)}
 	for _, ip := range ips {
 		dup := false
@@ -320,11 +319,30 @@ func issuePanelCert(n domainNames, ips []net.IP, now time.Time) (certPEM, keyPEM
 			addrs = append(addrs, ip)
 		}
 	}
+	return selfSignedCert(n.admin, []string{n.admin, n.panel, "localhost"}, addrs, panelCertDays, now)
+}
+
+// selfSignedCert issues a server certificate naming each of names once.
+func selfSignedCert(cn string, names []string, addrs []net.IP, days int, now time.Time) (certPEM, keyPEM []byte, err error) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		return nil, nil, err
+	}
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
+	if err != nil {
+		return nil, nil, err
+	}
+	var dns []string
+	for _, h := range names {
+		if h != "" && !slices.Contains(dns, h) {
+			dns = append(dns, h)
+		}
+	}
 	tmpl := &x509.Certificate{
 		SerialNumber:          serial,
-		Subject:               pkix.Name{CommonName: n.admin},
+		Subject:               pkix.Name{CommonName: cn},
 		NotBefore:             now.Add(-time.Minute),
-		NotAfter:              now.AddDate(0, 0, panelCertDays),
+		NotAfter:              now.AddDate(0, 0, days),
 		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,

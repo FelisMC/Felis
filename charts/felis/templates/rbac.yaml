@@ -439,6 +439,11 @@ rules:
     resources: ["secrets"]
     resourceNames: ["felis-db-jobs"]
     verbs: ["get"]
+  # A domain change reissues the chart's self-signed certificate; felis-api already mounts this pair.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["felis-api-tls"]
+    verbs: ["get", "update"]
   # The panel's credential rotation replaces these values; the felis-api-secrets policy keeps their keys and type.
   - apiGroups: [""]
     resources: ["secrets"]

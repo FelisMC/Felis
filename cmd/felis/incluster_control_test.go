@@ -74,7 +74,18 @@ func newInClusterTestRig(t *testing.T) (*inClusterNodeControl, client.Client) {
 			NodeInfo:   corev1.NodeSystemInfo{Architecture: "amd64", KubeletVersion: "v1.31.4+k3s1"},
 		},
 	}
-	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cfgSecret, apiSvc, apiDep, ctrlNode, workerNode).Build()
+	// The tunnel connector comes up as soon as it is applied.
+	connected := interceptor.Funcs{Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+		if err := c.Get(ctx, key, obj, opts...); err != nil {
+			return err
+		}
+		if d, ok := obj.(*appsv1.Deployment); ok && key.Name == platform.CloudflaredName {
+			n := *d.Spec.Replicas
+			d.Status = appsv1.DeploymentStatus{ObservedGeneration: d.Generation, Replicas: n, UpdatedReplicas: n, AvailableReplicas: n}
+		}
+		return nil
+	}}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cfgSecret, apiSvc, apiDep, ctrlNode, workerNode).WithInterceptorFuncs(connected).Build()
 	nc := newInClusterNodeControl(cl, platform.DefaultControlNamespace, &config.Config{})
 	nc.checkS3 = func(context.Context, submit.S3StoreConfig) error { return nil }
 	return nc, cl
