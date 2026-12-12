@@ -19,6 +19,7 @@ import (
 	"felis.lolicon.best/internal/offsite"
 	"felis.lolicon.best/internal/registrygate"
 	"felis.lolicon.best/internal/registryprune"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // Read registry data anonymously and restore with platform credentials over loopback.
@@ -73,14 +74,14 @@ func (r *registryImages) PutManifest(ctx context.Context, repo, reference, media
 }
 
 // Collect server-spec and whitelist digest pins needed when restoring registry images.
-func imagePins(db *sql.DB, host string) func(ctx context.Context) (map[string][]string, error) {
+func imagePins(db *sql.DB, host, ns string) func(ctx context.Context) (map[string][]string, error) {
 	return func(ctx context.Context) (map[string][]string, error) {
 		cl, err := buildSystemServerClient()
 		if err != nil {
 			return nil, fmt.Errorf("reach the cluster: %w", err)
 		}
 		var servers v1alpha1.MinecraftServerList
-		if err := cl.List(ctx, &servers); err != nil {
+		if err := cl.List(ctx, &servers, client.InNamespace(ns)); err != nil {
 			return nil, fmt.Errorf("list MinecraftServers: %w", err)
 		}
 		refs := make([]string, 0, len(servers.Items))
@@ -122,7 +123,7 @@ func registryGone(err error) error {
 	return err
 }
 
-// Use the flag or local registry port; off disables registry copies.
+// Use the flag, the in-cluster registry's Service from a pod or its local port from the host; off disables registry copies.
 func offsiteRegistryEndpoint(flag string, reg config.RegistryConfig) string {
 	switch flag {
 	case "off":
@@ -133,10 +134,13 @@ func offsiteRegistryEndpoint(flag string, reg config.RegistryConfig) string {
 	}
 	host, _, _ := strings.Cut(reg.URL, "/")
 	name, _, _ := strings.Cut(host, ":")
-	if strings.HasSuffix(name, ".svc") || strings.HasSuffix(name, ".svc.cluster.local") {
-		return loopbackEndpoint(host)
+	switch {
+	case !strings.HasSuffix(name, ".svc") && !strings.HasSuffix(name, ".svc.cluster.local"):
+		return ""
+	case inClusterPod():
+		return host
 	}
-	return ""
+	return loopbackEndpoint(host)
 }
 
 // Explicit registry credentials override the installer's platform token.

@@ -86,14 +86,22 @@ func (c *inClusterNodeControl) dbActionJob(ctx context.Context, action, taskID, 
 
 // dbJob is a Job of the felis-db-backup CronJob's pod running felis with args, as account when one is named.
 func (c *inClusterNodeControl) dbJob(ctx context.Context, name string, args []string, account string, backoff int32) (*batchv1.Job, error) {
+	return c.cronJobRun(ctx, c.dbCronJob, name, args, account, backoff)
+}
+
+// cronJobRun is a Job of cronJob's pod running felis with args, as account when one is named.
+func (c *inClusterNodeControl) cronJobRun(ctx context.Context, cronJob, name string, args []string, account string, backoff int32) (*batchv1.Job, error) {
 	var cj batchv1.CronJob
-	if err := c.cl.Get(ctx, client.ObjectKey{Namespace: c.controlNS, Name: c.dbCronJob}, &cj); err != nil {
-		return nil, fmt.Errorf("read the %s CronJob: %w", c.dbCronJob, err)
+	if err := c.cl.Get(ctx, client.ObjectKey{Namespace: c.controlNS, Name: cronJob}, &cj); err != nil {
+		return nil, fmt.Errorf("read the %s CronJob: %w", cronJob, err)
 	}
 	spec := *cj.Spec.JobTemplate.Spec.DeepCopy()
 	pod := &spec.Template.Spec
 	if len(pod.Containers) != 1 {
-		return nil, fmt.Errorf("the %s CronJob runs %d containers instead of one", c.dbCronJob, len(pod.Containers))
+		return nil, fmt.Errorf("the %s CronJob runs %d containers instead of one", cronJob, len(pod.Containers))
+	}
+	if args == nil {
+		args = pod.Containers[0].Args
 	}
 	pod.Containers[0].Args = args
 	if account != "" {
@@ -178,12 +186,17 @@ func (c *inClusterNodeControl) restoreDatabase(ctx context.Context, id, bundle s
 		return fmt.Errorf("start Job %s: %w", job.Name, err)
 	}
 	fmt.Fprintf(out, "Job %s checks %s, stops felis-api and felis-operator, restores the database and starts them again; felis-api brings the schema up to date as it starts.\n", job.Name, bundle)
-	return c.awaitRestore(ctx, id, out)
+	return c.awaitKeptJob(ctx, id, job.Name, out)
 }
 
-// awaitRestore takes the outcome the restore Job records in the kept task, or the Job's log when it records none.
-func (c *inClusterNodeControl) awaitRestore(ctx context.Context, id string, out io.Writer) error {
-	name := dbJobName("restore", id)
+// keptJobs name the Job of each action that records its outcome in the kept task, since it restarts felis-api.
+var keptJobs = map[string]func(id string) string{
+	"db-restore":   func(id string) string { return dbJobName("restore", id) },
+	"restore-host": rebuildJobName,
+}
+
+// awaitKeptJob takes the outcome the Job records in the kept task, or the Job's log when it records none.
+func (c *inClusterNodeControl) awaitKeptJob(ctx context.Context, id, name string, out io.Writer) error {
 	if _, err := c.waitJob(ctx, name); err != nil {
 		return err
 	}
@@ -195,16 +208,16 @@ func (c *inClusterNodeControl) awaitRestore(ctx context.Context, id string, out 
 		return nil
 	}
 	c.copyJobLog(ctx, name, out)
-	return fmt.Errorf("the %s Job ended without recording the restore's outcome; check that felis-api and felis-operator run again", name)
+	return fmt.Errorf("the %s Job ended without recording its outcome; check that felis-api and felis-operator run again", name)
 }
 
-// resumeRestore follows a restore a replaced felis-api pod started.
-func (c *inClusterNodeControl) resumeRestore(id string) {
-	ctx, cancel := context.WithTimeout(context.Background(), nodecontrol.Timeout("db-restore"))
+// resumeKept follows a restore or rebuild a replaced felis-api pod started.
+func (c *inClusterNodeControl) resumeKept(t nodecontrol.Task) {
+	ctx, cancel := context.WithTimeout(context.Background(), nodecontrol.Timeout(t.Request.Action))
 	defer cancel()
 	var log bytes.Buffer
-	err := c.awaitRestore(ctx, id, &log)
-	c.finish(ctx, id, err, log.String(), true)
+	err := c.awaitKeptJob(ctx, t.ID, keptJobs[t.Request.Action](t.ID), &log)
+	c.finish(ctx, t.ID, err, log.String(), true)
 }
 
 // clusterTasks are the tasks felis-api keeps in its ConfigMap, read and settled from outside felis-api.
@@ -295,7 +308,7 @@ func dbRestoreCluster(fs *flag.FlagSet, dir *string, args []string, stdout, stde
 		status = 1
 	case t.State == nodecontrol.TaskStateRunning:
 		var log bytes.Buffer
-		restoreErr := restoreClusterDatabase(ctx, cl, ns, *cfgPath, resolveBundle(*dir, arg), *dir, io.MultiWriter(stdout, &log))
+		restoreErr := restoreClusterDatabase(ctx, cl, ns, *cfgPath, resolveBundle(*dir, arg), *dir, false, io.MultiWriter(stdout, &log))
 		if restoreErr != nil {
 			fmt.Fprintf(stderr, "felis db restore-cluster: %v\n", restoreErr)
 		}
@@ -315,7 +328,7 @@ func dbRestoreCluster(fs *flag.FlagSet, dir *string, args []string, stdout, stde
 	return status
 }
 
-func restoreClusterDatabase(ctx context.Context, cl client.Client, ns, cfgPath, bundle, dir string, out io.Writer) error {
+func restoreClusterDatabase(ctx context.Context, cl client.Client, ns, cfgPath, bundle, dir string, skipSafety bool, out io.Writer) error {
 	m, err := dbbackup.Verify(bundle)
 	if err != nil {
 		return err
@@ -333,7 +346,7 @@ func restoreClusterDatabase(ctx context.Context, cl client.Client, ns, cfgPath, 
 		return err
 	}
 	opts := dbbackup.RestoreOptions{
-		DatabaseURL: db.URL, Tools: tools, Bundle: bundle, Dir: dir,
+		DatabaseURL: db.URL, Tools: tools, Bundle: bundle, Dir: dir, SkipSafetyBackup: skipSafety,
 		Safety: dbbackup.BackupOptions{Keep: defaultKeep[dbbackup.LabelPreRestore], Version: resolvedVersion()},
 		Log:    out,
 	}

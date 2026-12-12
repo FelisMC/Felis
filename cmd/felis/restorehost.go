@@ -99,8 +99,12 @@ func (st *restoreState) save(dir string) error {
 type restoreRunner interface {
 	// felis runs this binary with args, its output going to the operator.
 	felis(ctx context.Context, args ...string) error
-	// kubectl runs k3s kubectl with stdin.
-	kubectl(ctx context.Context, stdin []byte, args ...string) error
+	// restoreDatabase puts bundle in place of the database with felis-api and felis-operator stopped, and starts them again on the migrated schema.
+	restoreDatabase(ctx context.Context, bundle string) error
+	// applyServers creates the MinecraftServers of a List.
+	applyServers(ctx context.Context, list []byte) error
+	// systemServers creates this install's login space and lobby.
+	systemServers(ctx context.Context) error
 	// serverCount is how many servers the database holds now.
 	serverCount(ctx context.Context) (int, error)
 	// restoreWorld restores a server's newest backup and waits for it, returning the
@@ -167,7 +171,7 @@ func runRestoreHost(ctx context.Context, r restoreRunner, o restoreOptions, st *
 		return err
 	}
 	if err := step(stepDatabase, "restoring the database", func() error {
-		return restoreDatabaseBundle(ctx, r, bundle)
+		return r.restoreDatabase(ctx, bundle)
 	}); err != nil {
 		return err
 	}
@@ -178,7 +182,7 @@ func runRestoreHost(ctx context.Context, r restoreRunner, o restoreOptions, st *
 	}
 	// The bundle leaves the system servers out, so nothing would let players in until the converge pass creates them.
 	if err := step(stepSystemServers, "creating this install's login space and lobby", func() error {
-		return r.felis(ctx, "converge")
+		return r.systemServers(ctx)
 	}); err != nil {
 		return err
 	}
@@ -227,26 +231,6 @@ func restoreFetchDBBundle(ctx context.Context, r restoreRunner, o restoreOptions
 	return nil
 }
 
-func restoreDatabaseBundle(ctx context.Context, r restoreRunner, bundle string) error {
-	for _, d := range []string{platform.SAAPI, platform.SAOperator} {
-		if err := r.kubectl(ctx, nil, "-n", platform.DefaultControlNamespace, "scale", "deployment", d, "--replicas=0"); err != nil {
-			return err
-		}
-	}
-	if err := r.felis(ctx, "db", "restore", "-yes", "-no-safety-backup", bundle); err != nil {
-		return err
-	}
-	if err := r.felis(ctx, "migrate", "up", "-config", hostSetupConfigPath); err != nil {
-		return err
-	}
-	for _, d := range []string{platform.SAAPI, platform.SAOperator} {
-		if err := r.kubectl(ctx, nil, "-n", platform.DefaultControlNamespace, "scale", "deployment", d, "--replicas=1"); err != nil {
-			return err
-		}
-	}
-	return r.kubectl(ctx, nil, "-n", platform.DefaultControlNamespace, "rollout", "status", "deployment/"+platform.SAAPI, "--timeout=300s")
-}
-
 func restoreMinecraftServers(ctx context.Context, r restoreRunner, bundle string, st *restoreState) error {
 	raw, err := bundleEntry(bundle, "k8s/minecraftservers.json")
 	if err != nil {
@@ -260,7 +244,7 @@ func restoreMinecraftServers(ctx context.Context, r restoreRunner, bundle string
 	if len(names) == 0 {
 		return nil
 	}
-	return r.kubectl(ctx, list, "apply", "-f", "-")
+	return r.applyServers(ctx, list)
 }
 
 func restoreAllServerWorlds(ctx context.Context, r restoreRunner, dir string, st *restoreState, stdout io.Writer) error {
@@ -381,6 +365,8 @@ func cmdRestoreHost(args []string, stdout, stderr io.Writer) int {
 	force := fs.Bool("force", false, "restore over an install that already holds servers")
 	dir := fs.String("dir", restoreStateDir, "where the bundle and the progress record are kept")
 	cfgPath := fs.String("config", defaultSetupConfigPath, "path to felis.toml")
+	cluster := fs.Bool("cluster", false, "run as the panel's rebuild Job on a Helm install, keeping the progress on the database backup volume")
+	taskID := fs.String("task", "", "with -cluster, the panel task to record the outcome in")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -401,6 +387,16 @@ func cmdRestoreHost(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintln(stdout, "Run it again with -yes to do it. The bucket and its key come from this install's [offsite] settings.")
 		return 0
+	}
+	if *cluster {
+		if *taskID == "" {
+			fmt.Fprintln(stderr, "felis restore-host: -cluster records its outcome in a panel task; pass -task")
+			return 2
+		}
+		if *dir == restoreStateDir {
+			*dir = clusterRestoreDir
+		}
+		return restoreHostCluster(*cfgPath, *taskID, restoreOptions{dir: *dir, bundle: *bundle, takeOver: *takeOver, force: *force}, stdout, stderr)
 	}
 	if os.Geteuid() != 0 {
 		fmt.Fprintln(stderr, "felis restore-host: run it as root (sudo felis restore-host -yes)")
@@ -433,7 +429,7 @@ func cmdRestoreHost(args []string, stdout, stderr io.Writer) int {
 	defer cancel()
 	r := &hostRestoreRunner{exe: exe, cfg: cfg, stdout: stdout, stderr: stderr}
 	runErr := runRestoreHost(ctx, r, restoreOptions{dir: *dir, bundle: *bundle, takeOver: *takeOver, force: *force}, st, stdout)
-	printRestoreSummary(stdout, st, cfg.Server.RootDomain, *takeOver)
+	printRestoreSummary(stdout, st, cfg.Server.RootDomain, *takeOver, false)
 	if runErr != nil {
 		fmt.Fprintf(stderr, "felis restore-host: %v\n", runErr)
 		return 1
@@ -441,8 +437,8 @@ func cmdRestoreHost(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// printRestoreSummary says what came back and what is left to the operator.
-func printRestoreSummary(w io.Writer, st *restoreState, rootDomain string, tookOver bool) {
+// printRestoreSummary says what came back and what is left to the operator, in the panel's terms for a Helm install.
+func printRestoreSummary(w io.Writer, st *restoreState, rootDomain string, tookOver, panel bool) {
 	fmt.Fprintf(w, "\nfelis restore-host: bundle %s\n", orUnknown(st.Bundle))
 	fmt.Fprintf(w, "  servers brought back: %d\n", len(st.Servers))
 	for _, name := range st.Servers {
@@ -458,10 +454,14 @@ func printRestoreSummary(w io.Writer, st *restoreState, rootDomain string, tookO
 		}
 	}
 	fmt.Fprintln(w, "  Left to do by hand (https://docs.felismc.com/en/operations/backup#rebuild-checks):")
-	fmt.Fprintf(w, "    - the install answers at %s; point your own domain here and run `felis domain set`, or keep this address (passkeys registered on the old address stop working; users sign in with an email code and add a new one)\n", rootDomain)
+	setDomain, takeOver := "run `felis domain set`", "sudo felis offsite take-over -yes"
+	if panel {
+		setDomain, takeOver = "change the domain in the Web panel (Platform settings)", "take the bucket over on the Web panel's off-site copy card"
+	}
+	fmt.Fprintf(w, "    - the install answers at %s; point your own domain here and %s, or keep this address (passkeys registered on the old address stop working; users sign in with an email code and add a new one)\n", rootDomain, setDomain)
 	fmt.Fprintln(w, "    - reconnect Cloudflare Tunnel in the Web panel (Platform settings → Access & security) if the old host served the panel through one")
 	if !tookOver {
-		fmt.Fprintln(w, "    - when this host is to replace the old one for good: sudo felis offsite take-over -yes")
+		fmt.Fprintf(w, "    - when this install is to replace the old one for good: %s\n", takeOver)
 	}
 }
 
@@ -478,6 +478,34 @@ func (h *hostRestoreRunner) felis(ctx context.Context, args ...string) error {
 	return cmd.Run()
 }
 
+func (h *hostRestoreRunner) restoreDatabase(ctx context.Context, bundle string) error {
+	for _, d := range []string{platform.SAAPI, platform.SAOperator} {
+		if err := h.kubectl(ctx, nil, "-n", platform.DefaultControlNamespace, "scale", "deployment", d, "--replicas=0"); err != nil {
+			return err
+		}
+	}
+	if err := h.felis(ctx, "db", "restore", "-yes", "-no-safety-backup", bundle); err != nil {
+		return err
+	}
+	if err := h.felis(ctx, "migrate", "up", "-config", hostSetupConfigPath); err != nil {
+		return err
+	}
+	for _, d := range []string{platform.SAAPI, platform.SAOperator} {
+		if err := h.kubectl(ctx, nil, "-n", platform.DefaultControlNamespace, "scale", "deployment", d, "--replicas=1"); err != nil {
+			return err
+		}
+	}
+	return h.kubectl(ctx, nil, "-n", platform.DefaultControlNamespace, "rollout", "status", "deployment/"+platform.SAAPI, "--timeout=300s")
+}
+
+func (h *hostRestoreRunner) applyServers(ctx context.Context, list []byte) error {
+	return h.kubectl(ctx, list, "apply", "-f", "-")
+}
+
+func (h *hostRestoreRunner) systemServers(ctx context.Context) error {
+	return h.felis(ctx, "converge")
+}
+
 func (h *hostRestoreRunner) kubectl(ctx context.Context, stdin []byte, args ...string) error {
 	cmd := exec.CommandContext(ctx, "k3s", append([]string{"kubectl"}, args...)...)
 	cmd.Env = append(os.Environ(), "KUBECONFIG="+hostBootstrapKubeconfigPath)
@@ -489,9 +517,13 @@ func (h *hostRestoreRunner) kubectl(ctx context.Context, stdin []byte, args ...s
 }
 
 func (h *hostRestoreRunner) serverCount(ctx context.Context) (int, error) {
+	return countServers(ctx, h.cfg.Database.URL)
+}
+
+func countServers(ctx context.Context, url string) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	drv, err := store.Open(ctx, h.cfg.Database.URL)
+	drv, err := store.Open(ctx, url)
 	if err != nil {
 		return 0, err
 	}
@@ -510,6 +542,11 @@ func (h *hostRestoreRunner) restoreWorld(ctx context.Context, server string) (st
 	if err != nil {
 		return "", err
 	}
+	return restoreServerWorld(ctx, cl, base, token, h.cfg.K8s.Namespace, server)
+}
+
+// restoreServerWorld has the internal API at base restore server's newest backup and waits for it, returning the backup's id, or "" when the server has none.
+func restoreServerWorld(ctx context.Context, cl client.Client, base, token, namespace, server string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/v1/internal/servers/"+server+"/restore", nil)
 	if err != nil {
 		return "", err
@@ -536,7 +573,7 @@ func (h *hostRestoreRunner) restoreWorld(ctx context.Context, server string) (st
 	case decErr != nil:
 		return "", fmt.Errorf("decode restore response: %w", decErr)
 	}
-	return body.BackupID, waitRestoreJob(ctx, cl, h.cfg.K8s.Namespace, server)
+	return body.BackupID, waitRestoreJob(ctx, cl, namespace, server)
 }
 
 // waitRestoreJob waits for the server's restore Job to finish.

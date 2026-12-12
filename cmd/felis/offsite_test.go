@@ -109,6 +109,11 @@ func TestOffsiteFetchDBRejectsOddNames(t *testing.T) {
 }
 
 func TestOffsiteRegistryEndpoint(t *testing.T) {
+	t.Setenv("KUBERNETES_SERVICE_HOST", "10.43.0.1")
+	if got := offsiteRegistryEndpoint("", config.RegistryConfig{URL: "registry.felis.svc:5000"}); got != "registry.felis.svc:5000" {
+		t.Errorf("from a pod = %q, want the registry Service", got)
+	}
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
 	for _, tc := range []struct{ flag, url, want string }{
 		{"", "registry.felis.svc:5000", "127.0.0.1:5000"},
 		{"", "registry.felis.svc.cluster.local:5001", "127.0.0.1:5001"},

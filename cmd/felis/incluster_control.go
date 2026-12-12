@@ -70,6 +70,8 @@ type inClusterNodeControl struct {
 	db *sql.DB
 	// dbCronJob names the CronJob whose pod the database tasks run in; empty leaves them out.
 	dbCronJob string
+	// offsiteCronJob names the CronJob whose pod the off-site tasks run in; empty leaves them out.
+	offsiteCronJob string
 	// watchdogCM names the ConfigMap the watchdog shares its alerts through; empty leaves alerts out.
 	watchdogCM string
 	// worldBackup is nil when felis-api cannot back up worlds, which leaves backup-now out.
@@ -270,11 +272,11 @@ func (c *inClusterNodeControl) finish(ctx context.Context, id string, err error,
 	}
 }
 
-// keptTasksLocked are the newest finished tasks and a running restore, whose Job records its outcome.
+// keptTasksLocked are the newest finished tasks and a running restore or rebuild, whose Job records its outcome.
 func (c *inClusterNodeControl) keptTasksLocked(limit int) []nodecontrol.Task {
 	var out []nodecontrol.Task
 	for _, t := range c.tasks {
-		if t.State != nodecontrol.TaskStateRunning || t.Request.Action == "db-restore" {
+		if _, kept := keptJobs[t.Request.Action]; t.State != nodecontrol.TaskStateRunning || kept {
 			t.Log = tail(t.Log, keptTaskLogLimit)
 			out = append(out, t)
 		}
@@ -341,9 +343,9 @@ func (c *inClusterNodeControl) loadKeptTasksLocked(ctx context.Context) {
 			continue
 		}
 		c.tasks[t.ID] = t
-		if t.State == nodecontrol.TaskStateRunning && t.Request.Action == "db-restore" {
+		if _, kept := keptJobs[t.Request.Action]; t.State == nodecontrol.TaskStateRunning && kept {
 			c.running = true
-			go c.resumeRestore(t.ID)
+			go c.resumeKept(t)
 		}
 	}
 }
@@ -356,6 +358,9 @@ func (c *inClusterNodeControl) Actions() []string {
 	}
 	if c.dbCronJob != "" {
 		actions = append(actions, dbActions...)
+	}
+	if c.offsiteCronJob != "" {
+		actions = append(actions, offsiteActions...)
 	}
 	if c.worldBackup != nil {
 		actions = append(actions, "backup-now")
@@ -381,6 +386,8 @@ func (c *inClusterNodeControl) execute(ctx context.Context, req nodecontrol.Requ
 		return c.convergePlayerEntry(ctx, req, stage, out)
 	case "db-backup", "db-verify", "db-delete", "db-restore":
 		return c.dbTask(ctx, req, stage, out)
+	case "offsite-sync", "offsite-list", "offsite-check-key", "offsite-take-over", "offsite-configure", "offsite-disable", "restore-host":
+		return c.offsiteTask(ctx, req, stage, out)
 	case "doctor":
 		return c.doctor(ctx, out)
 	case "support-bundle":
@@ -1090,6 +1097,9 @@ func (c *inClusterNodeControl) Host(ctx context.Context) (json.RawMessage, error
 	if w, err := c.watchdog(); err == nil {
 		ov.Alerts, ov.Ignored, ov.QuietUntil, ov.AlertsError = w.view(ctx, ov.At)
 	}
+	if c.offsiteCronJob != "" {
+		ov.Offsite = c.offsiteOverview(ctx, cfg.Offsite)
+	}
 	raw, err := json.Marshal(ov)
 	return json.RawMessage(raw), err
 }
@@ -1175,7 +1185,4 @@ func pruneSupportBundles(dir string, keep int) {
 	for _, p := range matches[min(len(matches), keep):] {
 		os.Remove(p)
 	}
-}
-func (c *inClusterNodeControl) OffsiteKey(_ context.Context) (string, error) {
-	return "", errors.New("offsite key management is handled via Kubernetes Secrets in containerized mode")
 }

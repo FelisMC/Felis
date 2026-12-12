@@ -14,10 +14,13 @@ import (
 	"strings"
 	"time"
 
+	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/dbbackup"
 	"felis.lolicon.best/internal/platform"
 	"felis.lolicon.best/internal/retention"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 const dbUsage = `usage:
@@ -449,8 +452,41 @@ var serverExportRetry = 10 * time.Second
 // exportMinecraftServers is dbbackup's ExportServers on the host: the
 // MinecraftServer objects through k3s kubectl, tried serverExportTries times.
 func exportMinecraftServers(ctx context.Context) ([]byte, error) {
+	return retryServerExport(ctx, getMinecraftServers)
+}
+
+// serverExport is ExportServers for a command that also runs in a pod, where the servers of ns are listed through its service account.
+func serverExport(ns string) func(context.Context) ([]byte, error) {
+	if !inClusterPod() {
+		return exportMinecraftServers
+	}
+	return func(ctx context.Context) ([]byte, error) {
+		return retryServerExport(ctx, func(ctx context.Context) ([]byte, error) { return listMinecraftServers(ctx, ns) })
+	}
+}
+
+func listMinecraftServers(ctx context.Context, ns string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	cl, err := buildSystemServerClient()
+	if err != nil {
+		return nil, err
+	}
+	var list unstructured.UnstructuredList
+	list.SetGroupVersionKind(v1alpha1.GroupVersion.WithKind("MinecraftServerList"))
+	if err := cl.List(ctx, &list, client.InNamespace(ns)); err != nil {
+		return nil, fmt.Errorf("list minecraftservers in %s: %w", ns, err)
+	}
+	raw, err := list.MarshalJSON()
+	if err != nil {
+		return nil, err
+	}
+	return cleanServerList(raw)
+}
+
+func retryServerExport(ctx context.Context, get func(context.Context) ([]byte, error)) ([]byte, error) {
 	for try := 1; ; try++ {
-		out, err := getMinecraftServers(ctx)
+		out, err := get(ctx)
 		if err == nil {
 			return out, nil
 		}

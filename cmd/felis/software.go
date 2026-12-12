@@ -236,15 +236,24 @@ func cmdInstallSelf(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "felis install-self: %v\n", err)
 		return 1
 	}
-	if err := copyExecutable(self, filepath.Join(*to, "felis")); err != nil {
+	if err := copyFileMode(self, filepath.Join(*to, "felis"), 0o555); err != nil {
 		fmt.Fprintf(stderr, "felis install-self: %v\n", err)
 		return 1
+	}
+	// Images without a CA bundle reach TLS endpoints through this copy, named by SSL_CERT_FILE.
+	if _, err := os.Stat(imageCABundle); err == nil {
+		if err := copyFileMode(imageCABundle, filepath.Join(*to, "ca-certificates.crt"), 0o444); err != nil {
+			fmt.Fprintf(stderr, "felis install-self: %v\n", err)
+			return 1
+		}
 	}
 	fmt.Fprintf(stdout, "felis install-self: copied to %s\n", filepath.Join(*to, "felis"))
 	return 0
 }
 
-func copyExecutable(src, dest string) error {
+const imageCABundle = "/etc/ssl/certs/ca-certificates.crt"
+
+func copyFileMode(src, dest string, mode os.FileMode) error {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
@@ -254,7 +263,7 @@ func copyExecutable(src, dest string) error {
 		return err
 	}
 	tmp := dest + ".tmp"
-	out, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o555)
+	out, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
 	if err != nil {
 		return err
 	}

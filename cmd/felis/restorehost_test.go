@@ -44,11 +44,19 @@ func (f *fakeRestoreRunner) felis(_ context.Context, args ...string) error {
 	return nil
 }
 
-func (f *fakeRestoreRunner) kubectl(_ context.Context, stdin []byte, args ...string) error {
-	f.calls = append(f.calls, "kubectl "+strings.Join(args, " "))
-	if stdin != nil {
-		f.applied = stdin
-	}
+func (f *fakeRestoreRunner) restoreDatabase(_ context.Context, bundle string) error {
+	f.calls = append(f.calls, "restore database "+bundle)
+	return nil
+}
+
+func (f *fakeRestoreRunner) applyServers(_ context.Context, list []byte) error {
+	f.calls = append(f.calls, "apply servers")
+	f.applied = list
+	return nil
+}
+
+func (f *fakeRestoreRunner) systemServers(context.Context) error {
+	f.calls = append(f.calls, "system servers")
 	return nil
 }
 
@@ -133,15 +141,9 @@ func TestRestoreHostRunsTheRunbookOnce(t *testing.T) {
 		"felis offsite fetch-db -dir " + dir + " latest",
 		"felis offsite fetch-images",
 		"felis offsite fetch-uploads -adopt-volume",
-		"kubectl -n felis scale deployment felis-api --replicas=0",
-		"kubectl -n felis scale deployment felis-operator --replicas=0",
-		"felis db restore -yes -no-safety-backup " + bundle,
-		"felis migrate up -config /etc/felis/felis.host.toml",
-		"kubectl -n felis scale deployment felis-api --replicas=1",
-		"kubectl -n felis scale deployment felis-operator --replicas=1",
-		"kubectl -n felis rollout status deployment/felis-api --timeout=300s",
-		"kubectl apply -f -",
-		"felis converge",
+		"restore database " + bundle,
+		"apply servers",
+		"system servers",
 		"felis offsite fetch-worlds",
 		"restore survival",
 		"restore creative",
@@ -217,7 +219,7 @@ func TestRestoreHostTakesTheNamedBundle(t *testing.T) {
 	if r.calls[0] != "felis offsite fetch-db -dir "+dir+" "+older || st.Bundle != older {
 		t.Errorf("the rerun fetched %q and used %q, want %s", r.calls[0], st.Bundle, older)
 	}
-	if !slices.Contains(r.calls, "felis db restore -yes -no-safety-backup "+filepath.Join(dir, older)) {
+	if !slices.Contains(r.calls, "restore database "+filepath.Join(dir, older)) {
 		t.Errorf("the database was not restored from %s: %v", older, r.calls)
 	}
 	r.calls = nil

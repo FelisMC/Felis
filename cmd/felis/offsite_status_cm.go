@@ -1,0 +1,122 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"time"
+
+	"felis.lolicon.best/internal/offsite"
+
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/util/retry"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+)
+
+// offsiteStatusConfigMap keeps a Helm install's sync record and writer id, which a pod's disk would lose.
+const offsiteStatusConfigMap = "felis-offsite-status"
+
+var offsiteStatusKeys = []string{filepath.Base(offsite.DefaultStatusFile), offsite.HostIDFile}
+
+// offsiteStatusPath is file, or with configMap named, a scratch copy of what that ConfigMap keeps; finish(true) puts what the run left back, and finish drops the copy.
+func offsiteStatusPath(file, configMap string) (string, func(save bool) error, error) {
+	if configMap == "" {
+		return file, func(bool) error { return nil }, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cl, err := buildSystemServerClient()
+	if err != nil {
+		return "", nil, fmt.Errorf("reach the cluster for the %s ConfigMap: %w", configMap, err)
+	}
+	dir, err := os.MkdirTemp("", "felis-offsite-")
+	if err != nil {
+		return "", nil, err
+	}
+	path, finish, err := pullOffsiteStatus(ctx, cl, client.ObjectKey{Namespace: podNamespace(), Name: configMap}, dir)
+	if err != nil {
+		os.RemoveAll(dir)
+	}
+	return path, finish, err
+}
+
+// pullOffsiteStatus copies the ConfigMap's keys into dir; finish(true) writes what dir then holds back, creating the ConfigMap on the first run.
+func pullOffsiteStatus(ctx context.Context, cl client.Client, key client.ObjectKey, dir string) (string, func(save bool) error, error) {
+	var cm corev1.ConfigMap
+	if err := cl.Get(ctx, key, &cm); err != nil && !apierrors.IsNotFound(err) {
+		return "", nil, fmt.Errorf("read ConfigMap %s: %w", key.Name, err)
+	}
+	for _, k := range offsiteStatusKeys {
+		if v := cm.Data[k]; v != "" {
+			if err := os.WriteFile(filepath.Join(dir, k), []byte(v), 0o600); err != nil {
+				return "", nil, err
+			}
+		}
+	}
+	finish := func(save bool) error {
+		defer os.RemoveAll(dir)
+		if save {
+			return pushOffsiteStatus(cl, key, dir)
+		}
+		return nil
+	}
+	return filepath.Join(dir, offsiteStatusKeys[0]), finish, nil
+}
+
+func pushOffsiteStatus(cl client.Client, key client.ObjectKey, dir string) error {
+	data := map[string]string{}
+	for _, k := range offsiteStatusKeys {
+		raw, err := os.ReadFile(filepath.Join(dir, k))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		data[k] = string(raw)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var cm corev1.ConfigMap
+		err := cl.Get(ctx, key, &cm)
+		if apierrors.IsNotFound(err) {
+			return cl.Create(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: key.Name}, Data: data})
+		}
+		if err != nil {
+			return err
+		}
+		if cm.Data == nil {
+			cm.Data = map[string]string{}
+		}
+		maps.Copy(cm.Data, data)
+		return cl.Update(ctx, &cm)
+	})
+}
+
+// readOffsiteStatusConfigMap is the record the last sync left in the ConfigMap, nil before the first.
+func readOffsiteStatusConfigMap(ctx context.Context, cl client.Client, key client.ObjectKey) (*offsite.Status, error) {
+	var cm corev1.ConfigMap
+	err := cl.Get(ctx, key, &cm)
+	if apierrors.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	raw := cm.Data[offsiteStatusKeys[0]]
+	if raw == "" {
+		return nil, nil
+	}
+	var st offsite.Status
+	if err := json.Unmarshal([]byte(raw), &st); err != nil {
+		return nil, fmt.Errorf("the %s ConfigMap holds no sync record: %w", key.Name, err)
+	}
+	return &st, nil
+}

@@ -78,9 +78,9 @@ func TestInClusterRestoreReportsWhatItsJobRecorded(t *testing.T) {
 		t.Fatal(err)
 	}
 	var log bytes.Buffer
-	err := nc.awaitRestore(ctx, restoreTaskID, &log)
+	err := nc.awaitKeptJob(ctx, restoreTaskID, dbJobName("restore", restoreTaskID), &log)
 	if err == nil || err.Error() != "the bundle does not verify" || log.String() != "checking the bundle\n" {
-		t.Fatalf("awaitRestore = %v with log %q, want the Job's recorded failure and log", err, log.String())
+		t.Fatalf("awaitKeptJob = %v with log %q, want the Job's recorded failure and log", err, log.String())
 	}
 }
 
