@@ -232,3 +232,70 @@ func TestAdmissionLetsTheAPIRunOnlyThePanelsDatabaseJobs(t *testing.T) {
 		}
 	}
 }
+
+func TestAdmissionLetsTheAPIRunOnlyThePanelsOffsiteJobs(t *testing.T) {
+	api := k8sint.AsServiceAccount(t, platform.SAAPI)
+	c := newInClusterNodeControl(api, k8sint.Namespace(), nil)
+	c.offsiteCronJob = "felis-offsite"
+	ctx := context.Background()
+	const task = "k8s-00000000000000ac"
+	run := func(verb string, args []string, account string) *batchv1.Job {
+		t.Helper()
+		j, err := c.cronJobRun(ctx, c.offsiteCronJob, offsiteJobName(verb, task), args, account, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return j
+	}
+	rebuild := func(p map[string]string) *batchv1.Job {
+		t.Helper()
+		j, err := c.rebuildJob(ctx, task, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return j
+	}
+
+	admitted := []*batchv1.Job{
+		run("sync", nil, ""),
+		rebuild(nil),
+		rebuild(map[string]string{"takeOver": "true"}),
+		rebuild(map[string]string{"bundle": "felis-db-20261201T000000Z-offsite.tar", "takeOver": "true", "force": "true"}),
+	}
+	for verb, args := range offsiteVerbArgs {
+		admitted = append(admitted, run(verb, args, ""))
+	}
+	for _, j := range admitted {
+		if err := api.Create(ctx, j, client.DryRunAll); err != nil {
+			t.Errorf("the panel's Job %v: %v", j.Spec.Template.Spec.Containers[0].Args, err)
+		}
+	}
+
+	pod := func(j *batchv1.Job) *corev1.PodSpec { return &j.Spec.Template.Spec }
+	tampered := []struct {
+		name string
+		job  *batchv1.Job
+		edit func(*batchv1.Job)
+	}{
+		{"a rebuild that names another directory", rebuild(nil), func(j *batchv1.Job) {
+			pod(j).Containers[0].Args = append(pod(j).Containers[0].Args, "-dir", "/")
+		}},
+		{"a rebuild of a file outside the backups", rebuild(map[string]string{"bundle": "../../felis/felis.toml"}), func(*batchv1.Job) {}},
+		{"a rebuild as the sync account", rebuild(nil), func(j *batchv1.Job) { pod(j).ServiceAccountName = "felis-offsite" }},
+		{"a sync as the rebuild account", run("sync", nil, rebuildAccount), func(*batchv1.Job) {}},
+		{"a listing that reads the database password", run("list", offsiteVerbArgs["list"], ""), func(j *batchv1.Job) {
+			pod(j).Containers[0].Env = append(pod(j).Containers[0].Env, corev1.EnvVar{Name: "PW", ValueFrom: &corev1.EnvVarSource{
+				SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "felis-db-password"}, Key: "password"},
+			}})
+		}},
+		{"a shell", run("check-key", offsiteVerbArgs["check-key"], ""), func(j *batchv1.Job) {
+			pod(j).Containers[0].Command, pod(j).Containers[0].Args = []string{"/bin/sh", "-c"}, []string{"id"}
+		}},
+	}
+	for _, tc := range tampered {
+		tc.edit(tc.job)
+		if err := api.Create(ctx, tc.job, client.DryRunAll); !k8sint.DeniedBy(err, "felis-api-jobs") {
+			t.Errorf("an off-site Job %s: %v, want the Jobs policy to refuse it", tc.name, err)
+		}
+	}
+}

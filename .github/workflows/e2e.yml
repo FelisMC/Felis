@@ -582,7 +582,7 @@ jobs:
           fi
           test "$(sql "SELECT count(*) FROM world_backups WHERE server_name = 'e2e' AND status = 'present'")" -ge 1
 
-      - name: Back up, check and restore the database from the panel
+      - name: Run the panel's backup, restore and off-site tasks
         env:
           KUBECONFIG: /etc/rancher/k3s/k3s.yaml
         run: |
@@ -750,6 +750,95 @@ jobs:
           names = [b["name"] for b in json.load(open("/tmp/e2e-body.json"))["databaseBackups"]]
           assert names and sys.argv[1] not in names, names
           ' "$bundle"
+
+          # The off-site copy goes to an S3 bucket inside the cluster, and the rebuild restores the install from it.
+          k3s kubectl apply -f - <<'EOF'
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: e2e-s3
+          ---
+          apiVersion: v1
+          kind: Pod
+          metadata:
+            name: s3
+            namespace: e2e-s3
+            labels:
+              app: s3
+          spec:
+            containers:
+              - name: s3
+                image: docker.io/versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158
+                args: ["--access", "e2e-access", "--secret", "e2e-secret-key", "posix", "/data"]
+                ports:
+                  - containerPort: 7070
+                readinessProbe:
+                  tcpSocket:
+                    port: 7070
+                volumeMounts:
+                  - name: data
+                    mountPath: /data
+            volumes:
+              - name: data
+                emptyDir: {}
+          ---
+          apiVersion: v1
+          kind: Service
+          metadata:
+            name: s3
+            namespace: e2e-s3
+          spec:
+            selector:
+              app: s3
+            ports:
+              - port: 7070
+          EOF
+          k3s kubectl -n e2e-s3 wait --for=condition=Ready pod/s3 --timeout=3m \
+            || { k3s kubectl -n e2e-s3 describe pod/s3; k3s kubectl -n e2e-s3 logs pod/s3 --tail=40; exit 1; }
+          s3="http://$(k3s kubectl -n e2e-s3 get service s3 -o jsonpath='{.spec.clusterIP}'):7070"
+          bucket() {
+            AWS_ACCESS_KEY_ID=e2e-access AWS_SECRET_ACCESS_KEY=e2e-secret-key aws --endpoint-url "$s3" --region us-east-1 "$@"
+          }
+          bucket s3api create-bucket --bucket felis
+          await_job() {
+            for i in $(seq 1 200); do
+              st="$(k3s kubectl -n felis get job "$1" -o jsonpath='{.status.succeeded}/{.status.failed}')"
+              case "$st" in 1/*) k3s kubectl -n felis logs "job/$1" --tail=40; return ;; */?*) break ;; esac
+              sleep 3
+            done
+            k3s kubectl -n felis logs "job/$1" --tail=80
+            exit 1
+          }
+
+          run_task '{"action":"offsite-configure","params":{"endpoint":"http://s3.e2e-s3.svc:7070","bucket":"felis","region":"us-east-1"},"secrets":{"accessKey":"e2e-access","secretKey":"e2e-secret-key"}}'
+          run_task '{"action":"offsite-sync"}'
+          # The task names the pass it started, or the scheduled one already running.
+          sync="$(python3 -c 'import json, re; print(re.search(r"\(Job ([a-z0-9-]+)\)", json.load(open("/tmp/e2e-body.json"))["log"]).group(1))')"
+          await_job "$sync"
+          get /api/v1/platform/host
+          python3 -c '
+          import json
+          o = json.load(open("/tmp/e2e-body.json"))["offsite"]
+          s = o.get("status") or {}
+          assert o["configured"] and o["keyKept"] and not o.get("error"), o
+          assert s.get("last_success") and not s.get("last_error"), s
+          '
+          objects="$(bucket s3 ls s3://felis --recursive)"
+          printf '%s\n' "$objects"
+          grep -q ' db/felis-db-' <<<"$objects"
+          grep -q ' worlds/' <<<"$objects"
+
+          # The listing happens after the copied snapshot, so the rebuild takes its audit entry away.
+          run_task '{"action":"offsite-list"}'
+          test "$(sql "SELECT count(*) FROM audit_logs WHERE action = 'platform.host.offsite-list'")" -ge 1
+          run_task '{"action":"restore-host","confirmMaintenance":true}'
+          k3s kubectl -n felis logs "job/felis-offsite-rebuild-${task#k8s-}" --tail=60 || true
+          for d in felis-api felis-operator; do
+            k3s kubectl -n felis rollout status "deploy/${d}" --timeout=3m
+            test "$(k3s kubectl -n felis get deploy "$d" -o jsonpath='{.spec.replicas}')" = 1
+          done
+          await_panel
+          test "$(sql "SELECT count(*) FROM audit_logs WHERE action = 'platform.host.offsite-list'")" = 0
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
