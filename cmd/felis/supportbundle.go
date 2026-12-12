@@ -56,6 +56,12 @@ var hostSecretSources = secretSources{
 	tokenFiles: []string{"/var/lib/rancher/k3s/server/token", "/var/lib/rancher/k3s/server/agent-token"},
 }
 
+// podSecretSources are felis-api's environment variables that hold secrets.
+var podSecretSources = secretSources{envVars: []string{
+	"FELIS_SERVICE_TOKEN", "FELIS_LIMBO_TOKEN", "FELIS_BUILD_TOKEN", "FELIS_OPS_TOKEN", "FELIS_FACTOR_KEY",
+	"FELIS_REGISTRY_PRUNE_TOKEN", "FELIS_REGISTRY_BUILD_TOKEN", "FELIS_UPLOADS_S3_ACCESS_KEY", "FELIS_UPLOADS_S3_SECRET_KEY", "FELIS_SMTP_PASSWORD",
+}}
+
 // Exclude configuration contents, database, worlds, and Secrets; game logs require -server-logs.
 func cmdSupportBundle(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("support-bundle", flag.ContinueOnError)
@@ -121,6 +127,8 @@ func shortDuration(d time.Duration) string {
 
 // supportBundle is one collection and what it reads the host through.
 type supportBundle struct {
+	// pod collects from felis-api on a Helm install, which has no host units, journal or files to read.
+	pod     bool
 	host    string
 	now     time.Time
 	unitDir string
@@ -173,17 +181,42 @@ func hostSupportBundle(unitDir string, logLines int64, since time.Duration, serv
 		b.clErr = err
 		b.cl = nil
 	} else {
-		limit := int64(8 << 20)
-		b.logs = func(ctx context.Context, ns, pod, container string, previous bool) ([]byte, error) {
-			return cs.CoreV1().Pods(ns).GetLogs(pod, &corev1.PodLogOptions{
-				Container: container, Previous: previous, Timestamps: true, TailLines: &logLines, LimitBytes: &limit,
-			}).DoRaw(ctx)
-		}
+		b.logs = podLogReader(cs, logLines, 8<<20)
 	}
 	b.doctor = func(ctx context.Context, out io.Writer) {
 		runDoctor(ctx, doctorEnv{unitDir: unitDir, run: hostCommand, now: b.now, host: host, cronJob: podWatchdogCronJob()}, out)
 	}
 	return b
+}
+
+func podSupportBundle(cl client.Client, logs func(ctx context.Context, ns, pod, container string, previous bool) ([]byte, error), ns string, cronJob func(ctx context.Context) (*batchv1.CronJob, error), serverLogs bool) *supportBundle {
+	b := &supportBundle{
+		pod: true, host: "kubernetes", now: time.Now(), cl: cl, logs: logs, secrets: podSecretSources,
+		logLines: 2000, since: 48 * time.Hour, serverLogs: serverLogs, procVersion: "/proc/version",
+	}
+	b.w.register(flag.NewFlagSet("watchdog", flag.ContinueOnError))
+	b.w.controlNS = ns
+	if b.cfg, b.cfgErr = config.Load(b.w.cfgPath); b.cfgErr == nil {
+		cfg := b.cfg
+		b.backups = func(ctx context.Context) (map[string]time.Time, error) {
+			return newestWorldBackups(ctx, cfg.Database.URL)
+		}
+	} else {
+		b.cfg = nil
+	}
+	b.doctor = func(ctx context.Context, out io.Writer) {
+		runDoctor(ctx, doctorEnv{now: b.now, host: b.host, cronJob: cronJob}, out)
+	}
+	return b
+}
+
+// podLogReader reads the last lines of a container's log, up to limit bytes, with timestamps.
+func podLogReader(cs kubernetes.Interface, lines, limit int64) func(ctx context.Context, ns, pod, container string, previous bool) ([]byte, error) {
+	return func(ctx context.Context, ns, pod, container string, previous bool) ([]byte, error) {
+		return cs.CoreV1().Pods(ns).GetLogs(pod, &corev1.PodLogOptions{
+			Container: container, Previous: previous, Timestamps: true, TailLines: &lines, LimitBytes: &limit,
+		}).DoRaw(ctx)
+	}
 }
 
 // bundleWriter streams scrubbed files into the archive and keeps what went
@@ -298,7 +331,7 @@ func (b *supportBundle) collect(ctx context.Context, bw *bundleWriter) error {
 	default:
 		printStatus(ctx, statusEnv{
 			cfg: b.cfg, w: b.w, cl: b.cl, clErr: b.clErr, backups: b.backups, run: b.run,
-			unitDir: b.unitDir, meminfo: b.meminfo, host: b.host, now: b.now,
+			unitDir: b.unitDir, meminfo: b.meminfo, host: b.host, now: b.now, pod: b.pod,
 		}, &buf)
 	}
 	if err := bw.logText("status.txt", buf.Bytes()); err != nil {
@@ -314,11 +347,13 @@ func (b *supportBundle) collect(ctx context.Context, bw *bundleWriter) error {
 			return err
 		}
 	}
-	if err := b.collectHost(ctx, bw); err != nil {
-		return err
-	}
-	if err := b.collectJournal(ctx, bw); err != nil {
-		return err
+	if !b.pod {
+		if err := b.collectHost(ctx, bw); err != nil {
+			return err
+		}
+		if err := b.collectJournal(ctx, bw); err != nil {
+			return err
+		}
 	}
 	if b.cl == nil {
 		bw.failed("cluster", b.clErr)
@@ -462,23 +497,30 @@ func (b *supportBundle) collectCluster(ctx context.Context, bw *bundleWriter) er
 		}
 	}
 
-	var all corev1.PodList
-	if err := b.cl.List(ctx, &all); err != nil {
-		bw.failed("list every pod", err)
-	} else if err := bw.plain("cluster/pods-all-namespaces.txt", podTable(all.Items, b.now)); err != nil {
-		return err
+	if !b.pod {
+		var all corev1.PodList
+		if err := b.cl.List(ctx, &all); err != nil {
+			bw.failed("list every pod", err)
+		} else if err := bw.plain("cluster/pods-all-namespaces.txt", podTable(all.Items, b.now)); err != nil {
+			return err
+		}
 	}
 
+	var listed []corev1.Pod
 	for _, ns := range []string{control, build, minecraft} {
 		var pods corev1.PodList
 		if err := b.cl.List(ctx, &pods, client.InNamespace(ns)); err != nil {
 			continue // already recorded by the dump above
 		}
+		listed = append(listed, pods.Items...)
 		for _, p := range pods.Items {
 			if err := b.collectPodLogs(ctx, bw, p, ns == minecraft && !b.serverLogs); err != nil {
 				return err
 			}
 		}
+	}
+	if b.pod {
+		return bw.plain("cluster/pods.txt", podTable(listed, b.now))
 	}
 	return nil
 }
@@ -667,7 +709,19 @@ func (b *supportBundle) manifest(bw *bundleWriter) []byte {
 	control, build, minecraft := b.bundleNamespaces()
 	var buf bytes.Buffer
 	fmt.Fprintf(&buf, "Felis support bundle\nhost %s, collected %s, felis %s\n\n", b.host, b.now.UTC().Format(time.RFC3339), resolvedVersion())
-	fmt.Fprintf(&buf, `What it holds:
+	if b.pod {
+		fmt.Fprintf(&buf, `What it holds (collected by felis-api on a Helm install, which has no host files or units to read):
+  status.txt, doctor.txt   the cluster and the game servers, and felis doctor, at collection time
+  version.txt              the release and the kernel
+  config.txt               a summary of felis.toml: hostnames, namespaces, which features are on
+  logs/                    up to %d lines of each container of the pods in %s and %s, and of the
+                           init containers of the game server pods in %s; the previous run too
+                           where a container restarted
+  cluster/                 nodes, volumes, the MinecraftServers, and the pods, workloads, services,
+                           volume claims, network policies and events of %s, %s and %s
+`, b.logLines, control, build, minecraft, control, build, minecraft)
+	} else {
+		fmt.Fprintf(&buf, `What it holds:
   status.txt, doctor.txt   felis status and felis doctor at collection time
   version.txt              the release, the OS and the kernel
   config.txt               a summary of felis.toml: hostnames, namespaces, which features are on
@@ -680,6 +734,7 @@ func (b *supportBundle) manifest(bw *bundleWriter) []byte {
   cluster/                 nodes, volumes, the MinecraftServers, and the pods, workloads, services,
                            volume claims, network policies and events of %s, %s and %s
 `, b.stateDir, b.logLines, shortDuration(b.since), b.logLines, control, build, minecraft, control, build, minecraft)
+	}
 	if b.serverLogs {
 		fmt.Fprintln(&buf, "\nThe game servers' own logs are in logs/ (-server-logs): they carry player names, IP addresses and chat.")
 	} else {
@@ -696,6 +751,8 @@ Taken out:
 		for _, s := range bw.scrub.sources {
 			fmt.Fprintf(&buf, "      %s\n", s)
 		}
+	} else if b.pod {
+		fmt.Fprintln(&buf, "  - no secret was found in felis-api's environment to take values from")
 	} else {
 		fmt.Fprintln(&buf, "  - no secret file was found on this host to take values from")
 	}
@@ -727,6 +784,7 @@ type secretSources struct {
 	valueFiles []string // one secret, the whole file
 	propsFiles []string // key=value lines; the keys naming a token, secret, password or key hold one
 	tokenFiles []string // k3s join tokens: the whole token and its secret part after the last ':'
+	envVars    []string // environment variables, each a secret
 }
 
 // scrubber takes secrets out of what the bundle collects.
@@ -834,6 +892,11 @@ func (s *scrubber) readSources(src secretSources) {
 			}
 			return whole || part
 		})
+	}
+	for _, name := range src.envVars {
+		if s.add(os.Getenv(name)) {
+			s.sources = append(s.sources, "$"+name)
+		}
 	}
 }
 

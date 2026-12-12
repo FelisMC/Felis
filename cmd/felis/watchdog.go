@@ -119,6 +119,11 @@ func cmdWatchdog(args []string, stdout, stderr io.Writer) int {
 	if saveErr != nil {
 		fmt.Fprintf(stderr, "felis watchdog: save state: %v\n", saveErr)
 	}
+	if w.alertsConfigMap != "" && cl != nil {
+		if err := publishWatchdogAlerts(ctx, cl, w.controlNS, w.alertsConfigMap, state.Alerts); err != nil {
+			fmt.Fprintf(stderr, "felis watchdog: leave the alerts for the panel: %v\n", err)
+		}
+	}
 	beat.report = failureReport(unheard, mailFailed, saveErr, state.Open(), report)
 	beat.fail = beat.report != ""
 	beat.send(hbClient, stdout, stderr)
@@ -137,7 +142,7 @@ type watchdogFlags struct {
 	cfgPath, statePath, fallbackState, smtpPasswordFile, quietPath string
 	ignorePath                                                     string
 	backupDir, diskPaths, certDirs, proxyAddr, nodeIP, controlNS   string
-	offsiteStatus, toolsStatus, heartbeatFile                      string
+	offsiteStatus, toolsStatus, heartbeatFile, alertsConfigMap     string
 	dryRun, unitFailed, backupRecord                               bool
 }
 
@@ -159,6 +164,7 @@ func (w *watchdogFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&w.toolsStatus, "build-tools-status", defaultBuildToolsStatus, "the record `felis mirror-build-tools` leaves, checked when builds scan against the registry's DB copy (empty reads the felis-build-tools CronJob instead)")
 	fs.BoolVar(&w.dryRun, "dry-run", false, "print every finding and the mail that is due; send nothing and keep the state as it was")
 	fs.StringVar(&w.heartbeatFile, "heartbeat-file", defaultHeartbeatFile, "file holding the heartbeat URL each run pings, a dead man's switch at a monitoring service that alerts when the pings stop (no file pings nothing)")
+	fs.StringVar(&w.alertsConfigMap, "alerts-configmap", "", `ConfigMap in -control-namespace where each run leaves its open alerts for the panel ("" leaves none)`)
 	fs.BoolVar(&w.unitFailed, "unit-failed", false, "report a failed run of felis-watchdog.service instead of checking; felis-watchdog-failed.service runs this through OnFailure=")
 }
 

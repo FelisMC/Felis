@@ -540,7 +540,11 @@ func buildAPIHandler(d apiBuildDeps, stderr io.Writer) (*api.API, error) {
 		a.Usage.ReadIO = hostOps.IO
 		d.cluster.NodeMaintenanceGuard = api.NodeMaintenanceGuard(a.NodeControl)
 	} else if d.cl != nil {
-		a.NodeControl = newInClusterNodeControl(d.cl, platform.DefaultControlNamespace, d.cfg)
+		nc := newInClusterNodeControl(d.cl, platform.DefaultControlNamespace, d.cfg)
+		nc.db, nc.dbCronJob, nc.watchdogCM = d.db, os.Getenv("FELIS_DB_BACKUP_CRONJOB"), os.Getenv("FELIS_WATCHDOG_CONFIGMAP")
+		nc.artifactDir = "/tmp/felis-support"
+		nc.podLogs = podLogReader(d.clientset, 2000, 8<<20)
+		a.NodeControl = nc
 		d.cluster.NodeMaintenanceGuard = api.NodeMaintenanceGuard(a.NodeControl)
 	}
 	return a, nil

@@ -1,0 +1,400 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"felis.lolicon.best/internal/dbbackup"
+	"felis.lolicon.best/internal/nodecontrol"
+	"felis.lolicon.best/internal/platform"
+
+	appsv1 "k8s.io/api/apps/v1"
+	autoscalingv1 "k8s.io/api/autoscaling/v1"
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/retry"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+)
+
+// These match the felis-db-backup CronJob's pod and the felis-api-jobs admission policy.
+const (
+	dbJobConfig      = "/etc/felis/felis.toml"
+	dbJobDir         = "/var/backups/felis"
+	dbRestoreAccount = "felis-db-restore"
+)
+
+const (
+	dbJobTTL  = 24 * 60 * 60
+	dbJobPoll = 3 * time.Second
+	// The restore waits this long, in tries, for the database's other clients to leave.
+	restoreClientTries = 12
+	restoreClientWait  = 10 * time.Second
+)
+
+var dbActions = []string{"db-backup", "db-verify", "db-delete", "db-restore"}
+
+// controlPlaneSelector picks the felis-api and felis-operator pods a restore waits out.
+var controlPlaneSelector, _ = labels.Parse("app.kubernetes.io/name=felis,app.kubernetes.io/component in (api,operator)")
+
+func dbJobName(verb, taskID string) string {
+	return "felis-db-" + verb + "-" + strings.TrimPrefix(taskID, "k8s-")
+}
+
+var dbStages = map[string]string{"db-backup": "database_backup", "db-verify": "verify", "db-delete": "delete", "db-restore": "restore_database"}
+
+func (c *inClusterNodeControl) dbTask(ctx context.Context, req nodecontrol.Request, stage func(string), out io.Writer) error {
+	task, _ := nodecontrol.CurrentTask(ctx)
+	bundle := req.Params["bundle"]
+	job, err := c.dbActionJob(ctx, req.Action, task.ID, bundle)
+	if err != nil {
+		return err
+	}
+	stage(dbStages[req.Action])
+	if req.Action == "db-restore" {
+		return c.restoreDatabase(ctx, task.ID, bundle, job, out)
+	}
+	return c.runDBJob(ctx, job, out)
+}
+
+// dbActionJob is the Job that runs the database action for a task.
+func (c *inClusterNodeControl) dbActionJob(ctx context.Context, action, taskID, bundle string) (*batchv1.Job, error) {
+	switch action {
+	case "db-backup":
+		return c.dbJob(ctx, dbJobName("backup", taskID), []string{"db", "backup", "-config", dbJobConfig, "-label", dbbackup.LabelManual, "-state-dir", "", "-no-servers", "-dir", dbJobDir}, "", 0)
+	case "db-verify":
+		return c.dbJob(ctx, dbJobName("verify", taskID), []string{"db", "verify", "-dir", dbJobDir, bundle}, "", 0)
+	case "db-delete":
+		return c.dbJob(ctx, dbJobName("delete", taskID), []string{"db", "delete", "-config", dbJobConfig, "-dir", dbJobDir, "-record", bundle}, "", 0)
+	case "db-restore":
+		return c.dbJob(ctx, dbJobName("restore", taskID), []string{"db", "restore-cluster", "-config", dbJobConfig, "-dir", dbJobDir, "-task", taskID, bundle}, dbRestoreAccount, 2)
+	}
+	return nil, fmt.Errorf("%s is not a database action", action)
+}
+
+// dbJob is a Job of the felis-db-backup CronJob's pod running felis with args, as account when one is named.
+func (c *inClusterNodeControl) dbJob(ctx context.Context, name string, args []string, account string, backoff int32) (*batchv1.Job, error) {
+	var cj batchv1.CronJob
+	if err := c.cl.Get(ctx, client.ObjectKey{Namespace: c.controlNS, Name: c.dbCronJob}, &cj); err != nil {
+		return nil, fmt.Errorf("read the %s CronJob: %w", c.dbCronJob, err)
+	}
+	spec := *cj.Spec.JobTemplate.Spec.DeepCopy()
+	pod := &spec.Template.Spec
+	if len(pod.Containers) != 1 {
+		return nil, fmt.Errorf("the %s CronJob runs %d containers instead of one", c.dbCronJob, len(pod.Containers))
+	}
+	pod.Containers[0].Args = args
+	if account != "" {
+		pod.ServiceAccountName = account
+		pod.AutomountServiceAccountToken = boolPtr(true)
+	}
+	ttl := int32(dbJobTTL)
+	spec.BackoffLimit, spec.TTLSecondsAfterFinished = &backoff, &ttl
+	return &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{Namespace: c.controlNS, Name: name, Labels: spec.Template.Labels},
+		Spec:       spec,
+	}, nil
+}
+
+func (c *inClusterNodeControl) runDBJob(ctx context.Context, job *batchv1.Job, out io.Writer) error {
+	if err := c.cl.Create(ctx, job); err != nil {
+		return fmt.Errorf("start Job %s: %w", job.Name, err)
+	}
+	completed, err := c.waitJob(ctx, job.Name)
+	c.copyJobLog(ctx, job.Name, out)
+	if err != nil {
+		return err
+	}
+	if !completed {
+		return fmt.Errorf("the %s Job failed; the log above says why", job.Name)
+	}
+	return nil
+}
+
+// waitJob reports whether the Job completed, once it has completed or failed.
+func (c *inClusterNodeControl) waitJob(ctx context.Context, name string) (bool, error) {
+	tick := time.NewTicker(dbJobPoll)
+	defer tick.Stop()
+	for {
+		var job batchv1.Job
+		err := c.cl.Get(ctx, client.ObjectKey{Namespace: c.controlNS, Name: name}, &job)
+		if apierrors.IsNotFound(err) {
+			return false, fmt.Errorf("the %s Job is gone", name)
+		}
+		for _, cond := range job.Status.Conditions {
+			if cond.Status == corev1.ConditionTrue && (cond.Type == batchv1.JobComplete || cond.Type == batchv1.JobFailed) {
+				return cond.Type == batchv1.JobComplete, nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return false, fmt.Errorf("the %s Job did not finish in time: %w", name, ctx.Err())
+		case <-tick.C:
+		}
+	}
+}
+
+// copyJobLog writes the log of the Job's newest pod.
+func (c *inClusterNodeControl) copyJobLog(ctx context.Context, name string, out io.Writer) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	var pods corev1.PodList
+	if err := c.cl.List(ctx, &pods, client.InNamespace(c.controlNS), client.MatchingLabels{batchv1.JobNameLabel: name}); err != nil {
+		fmt.Fprintf(out, "(the %s Job's log does not read: %v)\n", name, err)
+		return
+	}
+	if len(pods.Items) == 0 || c.podLogs == nil {
+		fmt.Fprintf(out, "(the %s Job left no log)\n", name)
+		return
+	}
+	newest := slices.MaxFunc(pods.Items, func(a, b corev1.Pod) int {
+		return a.CreationTimestamp.Time.Compare(b.CreationTimestamp.Time)
+	})
+	raw, err := c.podLogs(ctx, c.controlNS, newest.Name, newest.Spec.Containers[0].Name, false)
+	if err != nil {
+		fmt.Fprintf(out, "(the %s Job's log does not read: %v)\n", name, err)
+		return
+	}
+	out.Write(raw)
+}
+
+func (c *inClusterNodeControl) restoreDatabase(ctx context.Context, id, bundle string, job *batchv1.Job, out io.Writer) error {
+	if err := c.keepNow(ctx); err != nil {
+		return fmt.Errorf("keep the task across the restart the restore brings: %w", err)
+	}
+	if err := c.cl.Create(ctx, job); err != nil {
+		return fmt.Errorf("start Job %s: %w", job.Name, err)
+	}
+	fmt.Fprintf(out, "Job %s checks %s, stops felis-api and felis-operator, restores the database and starts them again; felis-api brings the schema up to date as it starts.\n", job.Name, bundle)
+	return c.awaitRestore(ctx, id, out)
+}
+
+// awaitRestore takes the outcome the restore Job records in the kept task, or the Job's log when it records none.
+func (c *inClusterNodeControl) awaitRestore(ctx context.Context, id string, out io.Writer) error {
+	name := dbJobName("restore", id)
+	if _, err := c.waitJob(ctx, name); err != nil {
+		return err
+	}
+	if t, err := (clusterTasks{cl: c.cl, ns: c.controlNS}).get(ctx, id); err == nil && t.State != nodecontrol.TaskStateRunning {
+		io.WriteString(out, t.Log)
+		if t.State == nodecontrol.TaskStateFailed {
+			return errors.New(t.Error)
+		}
+		return nil
+	}
+	c.copyJobLog(ctx, name, out)
+	return fmt.Errorf("the %s Job ended without recording the restore's outcome; check that felis-api and felis-operator run again", name)
+}
+
+// resumeRestore follows a restore a replaced felis-api pod started.
+func (c *inClusterNodeControl) resumeRestore(id string) {
+	ctx, cancel := context.WithTimeout(context.Background(), nodecontrol.Timeout("db-restore"))
+	defer cancel()
+	var log bytes.Buffer
+	err := c.awaitRestore(ctx, id, &log)
+	c.finish(ctx, id, err, log.String(), true)
+}
+
+// clusterTasks are the tasks felis-api keeps in its ConfigMap, read and settled from outside felis-api.
+type clusterTasks struct {
+	cl client.Client
+	ns string
+}
+
+func (k clusterTasks) load(ctx context.Context) (*corev1.ConfigMap, []nodecontrol.Task, error) {
+	var cm corev1.ConfigMap
+	if err := k.cl.Get(ctx, client.ObjectKey{Namespace: k.ns, Name: keptTasksConfigMap}, &cm); err != nil {
+		return nil, nil, err
+	}
+	var tasks []nodecontrol.Task
+	if err := json.Unmarshal([]byte(cm.Data[keptTasksKey]), &tasks); err != nil {
+		return nil, nil, fmt.Errorf("read the kept tasks: %w", err)
+	}
+	return &cm, tasks, nil
+}
+
+func (k clusterTasks) get(ctx context.Context, id string) (nodecontrol.Task, error) {
+	_, tasks, err := k.load(ctx)
+	if err != nil {
+		return nodecontrol.Task{}, err
+	}
+	for _, t := range tasks {
+		if t.ID == id {
+			return t, nil
+		}
+	}
+	return nodecontrol.Task{}, nodecontrol.ErrNotFound
+}
+
+func (k clusterTasks) finish(ctx context.Context, id string, taskErr error, log string) error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		cm, tasks, err := k.load(ctx)
+		if err != nil {
+			return err
+		}
+		i := slices.IndexFunc(tasks, func(t nodecontrol.Task) bool { return t.ID == id })
+		if i < 0 {
+			return nodecontrol.ErrNotFound
+		}
+		finishTask(&tasks[i], taskErr, log, time.Now().UTC())
+		raw, err := json.Marshal(tasks)
+		if err != nil {
+			return err
+		}
+		cm.Data[keptTasksKey] = string(raw)
+		return k.cl.Update(ctx, cm)
+	})
+}
+
+func finishTask(t *nodecontrol.Task, err error, log string, now time.Time) {
+	t.FinishedAt, t.Log = &now, log
+	if err != nil {
+		t.State, t.Error = nodecontrol.TaskStateFailed, err.Error()
+		return
+	}
+	t.State, t.Stage = nodecontrol.TaskStateSucceeded, "complete"
+}
+
+// dbRestoreCluster is the restore Job the panel starts on a Helm install; it records the outcome in the panel's task and always starts the control plane again.
+func dbRestoreCluster(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.Writer) int {
+	cfgPath := fs.String("config", "/etc/felis/felis.toml", "path to felis.toml")
+	taskID := fs.String("task", "", "the panel task to record the outcome in")
+	arg, ok := parseWithArg(fs, args)
+	if !ok {
+		return 2
+	}
+	if arg == "" || *taskID == "" {
+		fmt.Fprint(stderr, dbUsage)
+		return 2
+	}
+	cl, err := buildSystemServerClient()
+	if err != nil {
+		fmt.Fprintf(stderr, "felis db restore-cluster: %v\n", err)
+		return 1
+	}
+	ns := podNamespace()
+	tasks := clusterTasks{cl: cl, ns: ns}
+	status := 0
+	ctx, cancel := signalTimeout(75 * time.Minute)
+	defer cancel()
+	switch t, err := tasks.get(ctx, *taskID); {
+	case err != nil:
+		fmt.Fprintf(stderr, "felis db restore-cluster: read task %s: %v\n", *taskID, err)
+		status = 1
+	case t.State == nodecontrol.TaskStateRunning:
+		var log bytes.Buffer
+		restoreErr := restoreClusterDatabase(ctx, cl, ns, *cfgPath, resolveBundle(*dir, arg), *dir, io.MultiWriter(stdout, &log))
+		if restoreErr != nil {
+			fmt.Fprintf(stderr, "felis db restore-cluster: %v\n", restoreErr)
+		}
+		record, cancelRecord := context.WithTimeout(context.Background(), time.Minute)
+		defer cancelRecord()
+		// A failed record leaves the task running for felis-api to settle; a retried Job would restore again.
+		if err := tasks.finish(record, *taskID, restoreErr, tail(log.String(), keptTaskLogLimit)); err != nil {
+			fmt.Fprintf(stderr, "felis db restore-cluster: record the outcome in task %s: %v\n", *taskID, err)
+		}
+	}
+	start, cancelStart := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancelStart()
+	if err := scaleClusterControlPlane(start, cl, ns, 1, stdout); err != nil {
+		fmt.Fprintf(stderr, "felis db restore-cluster: %v\n", err)
+		status = 1
+	}
+	return status
+}
+
+func restoreClusterDatabase(ctx context.Context, cl client.Client, ns, cfgPath, bundle, dir string, out io.Writer) error {
+	m, err := dbbackup.Verify(bundle)
+	if err != nil {
+		return err
+	}
+	printVerifiedBundle(out, filepath.Base(bundle), m)
+	db, err := dbDatabase(cfgPath)
+	if err != nil {
+		return err
+	}
+	tools, err := dbTools(db)
+	if err != nil {
+		return err
+	}
+	if err := scaleClusterControlPlane(ctx, cl, ns, 0, out); err != nil {
+		return err
+	}
+	opts := dbbackup.RestoreOptions{
+		DatabaseURL: db.URL, Tools: tools, Bundle: bundle, Dir: dir,
+		Safety: dbbackup.BackupOptions{Keep: defaultKeep[dbbackup.LabelPreRestore], Version: resolvedVersion()},
+		Log:    out,
+	}
+	for try := 1; ; try++ {
+		_, safety, err := dbbackup.Restore(ctx, opts)
+		if errors.Is(err, dbbackup.ErrClientsConnected) {
+			if try == restoreClientTries {
+				return fmt.Errorf("other programs stayed connected to the database for %s, so nothing was restored; try again later", restoreClientTries*restoreClientWait)
+			}
+			fmt.Fprintf(out, "other programs are still connected to the database; trying again in %s\n", restoreClientWait)
+			if err := waitCtx(ctx, restoreClientWait); err != nil {
+				return err
+			}
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "restored %s (schema %d)\n", filepath.Base(bundle), m.SchemaVersion)
+		if safety != "" {
+			fmt.Fprintf(out, "the database as it was before is in %s\n", filepath.Base(safety))
+		}
+		return nil
+	}
+}
+
+// scaleClusterControlPlane sets felis-api's and felis-operator's replicas; at zero it waits until their pods are gone.
+func scaleClusterControlPlane(ctx context.Context, cl client.Client, ns string, replicas int32, out io.Writer) error {
+	patch := client.RawPatch(types.MergePatchType, fmt.Appendf(nil, `{"spec":{"replicas":%d}}`, replicas))
+	for _, name := range []string{platform.SAAPI, platform.SAOperator} {
+		dep := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name}}
+		if err := cl.SubResource("scale").Patch(ctx, dep, patch, client.WithSubResourceBody(&autoscalingv1.Scale{})); err != nil {
+			return fmt.Errorf("scale %s to %d: %w", name, replicas, err)
+		}
+		fmt.Fprintf(out, "%s: %d replica(s)\n", name, replicas)
+	}
+	if replicas > 0 {
+		return nil
+	}
+	wait, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	for {
+		var pods corev1.PodList
+		err := cl.List(wait, &pods, client.InNamespace(ns), client.MatchingLabelsSelector{Selector: controlPlaneSelector})
+		if err == nil && len(pods.Items) == 0 {
+			return nil
+		}
+		if err := waitCtx(wait, 2*time.Second); err != nil {
+			return errors.New("felis-api and felis-operator did not stop within 5 minutes")
+		}
+	}
+}
+
+// tail keeps the last limit bytes of s, from a line start.
+func tail(s string, limit int) string {
+	if len(s) <= limit {
+		return s
+	}
+	s = s[len(s)-limit:]
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[i+1:]
+	}
+	return "…\n" + s
+}

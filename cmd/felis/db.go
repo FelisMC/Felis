@@ -24,8 +24,9 @@ const dbUsage = `usage:
   felis db backup  [-config path] [-dir dir] [-label daily|manual|...] [-keep n] [-state-dir dir]
                    [-no-servers] [-metrics-file path]
   felis db restore [-config path] [-dir dir] [-yes] [-force] [-no-safety-backup] <bundle>
+  felis db restore-cluster [-config path] [-dir dir] -task id <bundle>
   felis db verify  [-dir dir] <bundle>
-  felis db delete  [-dir dir] <bundle>
+  felis db delete  [-dir dir] [-config path -record] <bundle>
   felis db list    [-dir dir]
   felis db check   [-dir dir] [-max-age 26h]
   felis db audit-export [-config path] [-since date] [-until date] [-out file]
@@ -55,6 +56,8 @@ func cmdDB(args []string, stdout, stderr io.Writer) int {
 		return dbBackup(fs, dir, rest, stdout, stderr)
 	case "restore":
 		return dbRestore(fs, dir, rest, stdout, stderr)
+	case "restore-cluster":
+		return dbRestoreCluster(fs, dir, rest, stdout, stderr)
 	case "verify":
 		return dbVerify(fs, dir, rest, stdout, stderr)
 	case "delete":
@@ -269,20 +272,24 @@ func dbVerify(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.Wr
 		fmt.Fprintf(stderr, "felis db verify: %v\n", err)
 		return 1
 	}
-	fmt.Fprintf(stdout, "%s: ok\n  taken   %s (%s)\n  felis   %s\n  schema  %d\n  holds   %s\n  %s\n",
-		filepath.Base(bundle), m.CreatedAt.Format(time.RFC3339), m.Label, orUnknown(m.FelisVersion), m.SchemaVersion,
+	printVerifiedBundle(stdout, filepath.Base(bundle), m)
+	return 0
+}
+
+func printVerifiedBundle(w io.Writer, name string, m dbbackup.Manifest) {
+	fmt.Fprintf(w, "%s: ok\n  taken   %s (%s)\n  felis   %s\n  schema  %d\n  holds   %s\n  %s\n",
+		name, m.CreatedAt.Format(time.RFC3339), m.Label, orUnknown(m.FelisVersion), m.SchemaVersion,
 		m.Counts.String(), orUnknown(m.PGDumpVersion))
 	for _, f := range m.Files {
 		if f.Link != "" {
-			fmt.Fprintf(stdout, "  %-40s -> %s\n", f.Name, f.Link)
+			fmt.Fprintf(w, "  %-40s -> %s\n", f.Name, f.Link)
 			continue
 		}
-		fmt.Fprintf(stdout, "  %-40s %d bytes\n", f.Name, f.Size)
+		fmt.Fprintf(w, "  %-40s %d bytes\n", f.Name, f.Size)
 	}
 	if m.ServersError != "" {
-		fmt.Fprintf(stdout, "  (no MinecraftServer objects: %s)\n", m.ServersError)
+		fmt.Fprintf(w, "  (no MinecraftServer objects: %s)\n", m.ServersError)
 	}
-	return 0
 }
 
 func orUnknown(s string) string {
@@ -493,6 +500,8 @@ func cleanServerList(raw []byte) ([]byte, error) {
 // dbDelete removes one bundle and its checksum from the bundle directory. The newest
 // bundle stays: it is the latest restore point.
 func dbDelete(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.Writer) int {
+	cfgPath := fs.String("config", "/etc/felis/felis.toml", "path to felis.toml")
+	record := fs.Bool("record", false, "refresh the list of backups the panel reads from the database")
 	arg, ok := parseWithArg(fs, args)
 	if !ok {
 		return 2
@@ -506,5 +515,21 @@ func dbDelete(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.Wr
 		return 1
 	}
 	fmt.Fprintf(stdout, "deleted %s from %s\n", arg, *dir)
+	if !*record {
+		return 0
+	}
+	db, err := dbDatabase(*cfgPath)
+	if err == nil {
+		var tools dbbackup.Tools
+		if tools, err = dbTools(db); err == nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+			defer cancel()
+			err = dbbackup.RecordNewest(ctx, db.URL, tools, *dir)
+		}
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "felis db delete: refresh the panel's list of backups: %v\n", err)
+		return 1
+	}
 	return 0
 }

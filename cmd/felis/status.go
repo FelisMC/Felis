@@ -71,6 +71,8 @@ type statusEnv struct {
 	meminfo string
 	host    string
 	now     time.Time
+	// pod reports the cluster and the game servers only: a Helm install has no host proxy, backup directory, disks or units to read.
+	pod bool
 }
 
 // hostStatusEnv reads this host: the watchdog's settings, the configuration
@@ -104,6 +106,10 @@ func printStatus(ctx context.Context, env statusEnv, out io.Writer) {
 		fmt.Fprintf(out, "cluster:  unreachable (%v)\n", env.clErr)
 	} else {
 		statusCluster(ctx, env, out)
+	}
+	if env.pod {
+		statusServers(ctx, env, out)
+		return
 	}
 	statusProxy(ctx, env, out)
 	statusServers(ctx, env, out)

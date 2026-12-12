@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"net/netip"
 	neturl "net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -28,9 +30,11 @@ import (
 	"felis.lolicon.best/internal/placement"
 	"felis.lolicon.best/internal/platform"
 	"felis.lolicon.best/internal/submit"
+	"felis.lolicon.best/internal/watchdog"
 
 	"github.com/BurntSushi/toml"
 	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -44,6 +48,7 @@ const (
 	unapprovedNodeTaintKey    = "felis.lolicon.best/unapproved"
 	maxRetainedInClusterTasks = 100
 	maxKeptInClusterTasks     = 20
+	keptTaskLogLimit          = 16 << 10
 	keptTasksConfigMap        = "felis-node-tasks"
 	keptTasksKey              = "tasks.json"
 
@@ -61,6 +66,14 @@ type inClusterNodeControl struct {
 	randReader io.Reader
 	lookupHost func(ctx context.Context, host string) ([]string, error)
 	checkS3    func(ctx context.Context, cfg submit.S3StoreConfig) error
+
+	db *sql.DB
+	// dbCronJob names the CronJob whose pod the database tasks run in; empty leaves them out.
+	dbCronJob string
+	// watchdogCM names the ConfigMap the watchdog shares its alerts through; empty leaves alerts out.
+	watchdogCM  string
+	artifactDir string
+	podLogs     func(ctx context.Context, ns, pod, container string, previous bool) ([]byte, error)
 
 	mu         sync.Mutex
 	running    bool
@@ -151,8 +164,9 @@ func pruneCompletedTasks(tasks map[string]nodecontrol.Task, limit int) {
 	}
 }
 
-func (c *inClusterNodeControl) Start(_ context.Context, req nodecontrol.Request, actor string) (nodecontrol.Task, error) {
+func (c *inClusterNodeControl) Start(ctx context.Context, req nodecontrol.Request, actor string) (nodecontrol.Task, error) {
 	c.mu.Lock()
+	c.loadKeptTasksLocked(ctx)
 	if c.running {
 		c.mu.Unlock()
 		return nodecontrol.Task{}, nodecontrol.ErrBusy
@@ -182,8 +196,9 @@ func (c *inClusterNodeControl) Start(_ context.Context, req nodecontrol.Request,
 }
 
 func (c *inClusterNodeControl) runTask(id string, req nodecontrol.Request) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), nodecontrol.Timeout(req.Action))
 	defer cancel()
+	ctx, outcome := nodecontrol.WithOutcome(nodecontrol.WithTask(ctx, nodecontrol.TaskInfo{ID: id}))
 	var logBuf bytes.Buffer
 	stage := func(s string) {
 		c.mu.Lock()
@@ -195,6 +210,12 @@ func (c *inClusterNodeControl) runTask(id string, req nodecontrol.Request) {
 	}
 
 	err := c.execute(ctx, req, stage, &logBuf)
+	c.mu.Lock()
+	if t, ok := c.tasks[id]; ok {
+		t.Result, t.Artifact = outcome()
+		c.tasks[id] = t
+	}
+	c.mu.Unlock()
 	if err != nil || !restartsAPI[req.Action] {
 		c.finish(ctx, id, err, logBuf.String(), true)
 		return
@@ -227,34 +248,39 @@ func (c *inClusterNodeControl) finish(ctx context.Context, id string, err error,
 		c.mu.Unlock()
 		return
 	}
-	t.FinishedAt = &now
-	t.Log = logText
-	if err != nil {
-		t.State = "failed"
-		t.Error = err.Error()
-	} else {
-		t.State = "succeeded"
-		t.Stage = "complete"
-	}
+	finishTask(&t, err, logText, now)
 	c.tasks[id] = t
 	c.loadKeptTasksLocked(ctx)
 	pruneCompletedTasks(c.tasks, maxRetainedInClusterTasks)
-	kept := c.finishedTasksLocked(maxKeptInClusterTasks)
+	kept := c.keptTasksLocked(maxKeptInClusterTasks)
 	c.mu.Unlock()
 	if err := c.keepTasks(ctx, kept); err != nil {
 		fmt.Fprintf(os.Stderr, "felis api: keep node task %s across restarts: %v\n", id, err)
 	}
 }
 
-func (c *inClusterNodeControl) finishedTasksLocked(limit int) []nodecontrol.Task {
+// keptTasksLocked are the newest finished tasks and a running restore, whose Job records its outcome.
+func (c *inClusterNodeControl) keptTasksLocked(limit int) []nodecontrol.Task {
 	var out []nodecontrol.Task
 	for _, t := range c.tasks {
-		if t.State != "running" {
+		if t.State != nodecontrol.TaskStateRunning || t.Request.Action == "db-restore" {
+			t.Log = tail(t.Log, keptTaskLogLimit)
 			out = append(out, t)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].StartedAt.After(out[j].StartedAt) })
 	return out[:min(len(out), limit)]
+}
+
+// keepNow stores the kept tasks at once, for a task whose outcome is recorded outside this pod.
+func (c *inClusterNodeControl) keepNow(ctx context.Context) error {
+	c.keepMu.Lock()
+	defer c.keepMu.Unlock()
+	c.mu.Lock()
+	c.loadKeptTasksLocked(ctx)
+	kept := c.keptTasksLocked(maxKeptInClusterTasks)
+	c.mu.Unlock()
+	return c.keepTasks(ctx, kept)
 }
 
 // keepTasks stores finished tasks in a ConfigMap so they outlive the API restart that some tasks end with.
@@ -300,17 +326,25 @@ func (c *inClusterNodeControl) loadKeptTasksLocked(ctx context.Context) {
 		return
 	}
 	for _, t := range kept {
-		if _, ok := c.tasks[t.ID]; !ok {
-			c.tasks[t.ID] = t
+		if _, ok := c.tasks[t.ID]; ok {
+			continue
+		}
+		c.tasks[t.ID] = t
+		if t.State == nodecontrol.TaskStateRunning && t.Request.Action == "db-restore" {
+			c.running = true
+			go c.resumeRestore(t.ID)
 		}
 	}
 }
 
 // Actions lists every action execute runs; the API refuses the rest before a task starts.
 func (c *inClusterNodeControl) Actions() []string {
-	actions := []string{"connection-configure", "storage-configure", "domain-set", "domain-check", "approve", "fence"}
+	actions := []string{"connection-configure", "storage-configure", "domain-set", "domain-check", "approve", "fence", "doctor", "support-bundle"}
 	if c.cfg != nil && c.cfg.Velocity.LoginImage != "" {
 		actions = append(actions, "converge")
+	}
+	if c.dbCronJob != "" {
+		actions = append(actions, dbActions...)
 	}
 	return actions
 }
@@ -331,6 +365,12 @@ func (c *inClusterNodeControl) execute(ctx context.Context, req nodecontrol.Requ
 		return c.fenceWorkerNode(ctx, req.Name, stage, out)
 	case "converge":
 		return c.convergePlayerEntry(ctx, req, stage, out)
+	case "db-backup", "db-verify", "db-delete", "db-restore":
+		return c.dbTask(ctx, req, stage, out)
+	case "doctor":
+		return c.doctor(ctx, out)
+	case "support-bundle":
+		return c.supportBundle(ctx, req.Params["serverLogs"] == "true", out)
 	default:
 		return fmt.Errorf("action %q is managed via Helm/Kubernetes in containerized mode", req.Action)
 	}
@@ -999,18 +1039,104 @@ func (c *inClusterNodeControl) Host(ctx context.Context) (json.RawMessage, error
 		Storage:         storageOf(cfg),
 		DatabaseBackups: []hostBundle{},
 	}
+	if c.dbCronJob != "" && c.db != nil {
+		switch st, err := watchdog.RecordedBackup(ctx, c.db); {
+		case err != nil:
+			ov.DatabaseBackupsError = err.Error()
+		case st != nil:
+			for _, b := range st.Bundles {
+				ov.DatabaseBackups = append(ov.DatabaseBackups, hostBundle(b))
+			}
+		}
+	}
+	if w, err := c.watchdog(); err == nil {
+		ov.Alerts, ov.Ignored, ov.QuietUntil, ov.AlertsError = w.view(ctx, ov.At)
+	}
 	raw, err := json.Marshal(ov)
 	return json.RawMessage(raw), err
 }
 
-func (c *inClusterNodeControl) Quiet(_ context.Context, _ time.Time) error {
-	return errors.New("alert quiet window is not supported in containerized mode")
+func (c *inClusterNodeControl) watchdog() (clusterWatchdog, error) {
+	if c.watchdogCM == "" {
+		return clusterWatchdog{}, errors.New("the watchdog is off: set cronjobs.watchdog.enabled=true in the Helm values")
+	}
+	return clusterWatchdog{cl: c.cl, ns: c.controlNS, name: c.watchdogCM}, nil
 }
-func (c *inClusterNodeControl) Ignore(_ context.Context, _ string, _ bool) error {
-	return errors.New("alert ignore rules are not supported in containerized mode")
+
+func (c *inClusterNodeControl) Quiet(ctx context.Context, until time.Time) error {
+	w, err := c.watchdog()
+	if err != nil {
+		return err
+	}
+	return w.setQuiet(ctx, until)
 }
-func (c *inClusterNodeControl) Artifact(_ context.Context, _ string) (io.ReadCloser, int64, string, error) {
-	return nil, 0, "", nodecontrol.ErrNotFound
+
+func (c *inClusterNodeControl) Ignore(ctx context.Context, key string, ignored bool) error {
+	w, err := c.watchdog()
+	if err != nil {
+		return err
+	}
+	return w.setIgnored(ctx, key, ignored)
+}
+
+// Artifact opens a succeeded task's download, a regular file directly inside artifactDir.
+func (c *inClusterNodeControl) Artifact(ctx context.Context, id string) (io.ReadCloser, int64, string, error) {
+	t, err := c.Get(ctx, id)
+	if err != nil || t.State != nodecontrol.TaskStateSucceeded || t.Artifact == "" || c.artifactDir == "" {
+		return nil, 0, "", nodecontrol.ErrNotFound
+	}
+	path := filepath.Clean(t.Artifact)
+	if filepath.Dir(path) != filepath.Clean(c.artifactDir) {
+		return nil, 0, "", nodecontrol.ErrNotFound
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, 0, "", nodecontrol.ErrNotFound
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, 0, "", nodecontrol.ErrNotFound
+	}
+	return f, info.Size(), filepath.Base(path), nil
+}
+
+func (c *inClusterNodeControl) doctor(ctx context.Context, out io.Writer) error {
+	report := collectDoctor(ctx, doctorEnv{now: time.Now(), host: "kubernetes", panel: panelSettings, cronJob: c.watchdogCronJob})
+	printDoctor(out, report)
+	return nodecontrol.SetResult(ctx, report.view())
+}
+
+func (c *inClusterNodeControl) watchdogCronJob(ctx context.Context) (*batchv1.CronJob, error) {
+	var cj batchv1.CronJob
+	if err := c.cl.Get(ctx, client.ObjectKey{Namespace: c.controlNS, Name: watchdogCronJobName}, &cj); err != nil {
+		return nil, err
+	}
+	return &cj, nil
+}
+
+// keptSupportBundles is how many bundles artifactDir holds; older ones are removed.
+const keptSupportBundles = 3
+
+func (c *inClusterNodeControl) supportBundle(ctx context.Context, serverLogs bool, out io.Writer) error {
+	if c.artifactDir == "" {
+		return errors.New("felis-api has no directory for downloads")
+	}
+	b := podSupportBundle(c.cl, c.podLogs, c.controlNS, c.watchdogCronJob, serverLogs)
+	path, err := b.write(ctx, c.artifactDir)
+	if err != nil {
+		return err
+	}
+	pruneSupportBundles(c.artifactDir, keptSupportBundles)
+	fmt.Fprintf(out, "Collected %s. MANIFEST.txt inside says what it holds and what was taken out; read it through before you send it anywhere.\n", filepath.Base(path))
+	return nodecontrol.SetArtifact(ctx, path)
+}
+
+func pruneSupportBundles(dir string, keep int) {
+	matches, _ := filepath.Glob(filepath.Join(dir, "felis-support-*.tar.gz"))
+	sort.Sort(sort.Reverse(sort.StringSlice(matches)))
+	for _, p := range matches[min(len(matches), keep):] {
+		os.Remove(p)
+	}
 }
 func (c *inClusterNodeControl) OffsiteKey(_ context.Context) (string, error) {
 	return "", errors.New("offsite key management is handled via Kubernetes Secrets in containerized mode")

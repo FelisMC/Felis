@@ -196,18 +196,24 @@ func collectHostAlerts(w watchdogFlags) ([]hostAlert, []string, string) {
 	if err != nil {
 		errMsg = err.Error()
 	}
+	state, err := watchdog.LoadState(watchdog.NewestState(w.statePath, w.fallbackState))
+	if err != nil {
+		alerts, ignoredKeys := hostAlertsFrom(nil, ignored)
+		return alerts, ignoredKeys, err.Error()
+	}
+	alerts, ignoredKeys := hostAlertsFrom(state.Alerts, ignored)
+	return alerts, ignoredKeys, errMsg
+}
+
+// hostAlertsFrom lists the open alerts by key, and every ignored key.
+func hostAlertsFrom(open map[string]*watchdog.Alert, ignored map[string]bool) ([]hostAlert, []string) {
 	ignoredKeys := []string{}
 	for key := range ignored {
 		ignoredKeys = append(ignoredKeys, key)
 	}
 	sort.Strings(ignoredKeys)
-
 	alerts := []hostAlert{}
-	state, err := watchdog.LoadState(watchdog.NewestState(w.statePath, w.fallbackState))
-	if err != nil {
-		return alerts, ignoredKeys, err.Error()
-	}
-	for _, a := range state.Alerts {
+	for _, a := range open {
 		if !a.ClearedAt.IsZero() {
 			continue
 		}
@@ -219,7 +225,7 @@ func collectHostAlerts(w watchdogFlags) ([]hostAlert, []string, string) {
 		alerts = append(alerts, alert)
 	}
 	sort.Slice(alerts, func(i, j int) bool { return alerts[i].Key < alerts[j].Key })
-	return alerts, ignoredKeys, errMsg
+	return alerts, ignoredKeys
 }
 
 func collectHostOffsite(o config.OffsiteConfig, statusPath string) hostOffsite {
