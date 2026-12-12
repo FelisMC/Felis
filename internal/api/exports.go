@@ -82,6 +82,9 @@ var (
 	exportStall      = 2 * time.Minute
 	// exportKeepSpent retains finished tickets as 410 before they become unknown.
 	exportKeepSpent = 10 * time.Minute
+	// The browser must take a download at exportMinRate on average, counting only the time writes wait on it.
+	exportGrace   = time.Minute
+	exportMinRate = float64(64 << 10) // bytes per second
 )
 
 const (
@@ -679,15 +682,22 @@ func relayExport(w http.ResponseWriter, up *exportUpload) (int64, string, error)
 	return n, hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// stallWriter omits ReadFrom so io.CopyBuffer uses the supplied buffer and resets deadlines on each write.
+// stallWriter bounds each write by exportStall and all writes together by the minimum-rate budget.
 type stallWriter struct {
-	w  io.Writer
-	rc *http.ResponseController
+	w       io.Writer
+	rc      *http.ResponseController
+	written int64
+	waited  time.Duration
 }
 
 func (s *stallWriter) Write(p []byte) (int, error) {
-	_ = s.rc.SetWriteDeadline(time.Now().Add(exportStall))
-	return s.w.Write(p)
+	budget := exportGrace + time.Duration(float64(s.written+int64(len(p)))/exportMinRate*float64(time.Second)) - s.waited
+	start := time.Now()
+	_ = s.rc.SetWriteDeadline(start.Add(min(budget, exportStall)))
+	n, err := s.w.Write(p)
+	s.waited += time.Since(start)
+	s.written += int64(n)
+	return n, err
 }
 
 // handleInternalExportUpload uses a one-time token and waits for the browser; invalid or spent tokens return 404.

@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -1158,23 +1159,92 @@ func TestExportUploadPace(t *testing.T) {
 		}
 		t.Cleanup(func() { resp.Body.Close() }) // before the servers close, so a held handler ends
 		// Read nothing: the socket buffers fill and the next write waits.
-		reg := a.exportTickets()
-		for deadline := time.Now().Add(5 * time.Second); ; {
-			reg.mu.Lock()
-			state := reg.byTicket[v.Ticket].state
-			reg.mu.Unlock()
-			if state == exportSpent {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("a browser that stopped reading held the download open: state %q", state)
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
+		waitExportSpent(t, a, v.Ticket)
 		if _, err := io.ReadAll(resp.Body); err == nil {
 			t.Fatal("the cut-off download read as complete")
 		}
 	})
+
+	t.Run("a slow archive does not count against the browser", func(t *testing.T) {
+		defer func(g time.Duration, r float64, s time.Duration) { exportGrace, exportMinRate, exportStall = g, r, s }(exportGrace, exportMinRate, exportStall)
+		exportGrace, exportMinRate, exportStall = 100*time.Millisecond, 64<<20, 5*time.Second
+		a, _, _, ex := exportFixture()
+		ext, in := exportServers(t, a)
+		v := beginExport(t, a.ExternalHandler(), worldPath, "owner1")
+		archive := randomBytes(64 << 10)
+		pr, pw := io.Pipe()
+		go func() {
+			for chunk := range slices.Chunk(archive, 16<<10) {
+				_, _ = pw.Write(chunk)
+				time.Sleep(2 * exportGrace)
+			}
+			pw.Close()
+		}()
+		up := realUpload(t, in, ex.reqs[0], pr, -1, contentDigestOf(string(archive)))
+		waitExportReady(t, a.ExternalHandler(), v.Ticket, "owner1")
+		_, got, err := realDownload(ext, v.Ticket)
+		if err != nil || !bytes.Equal(got, archive) {
+			t.Fatalf("read %d of %d bytes, err %v", len(got), len(archive), err)
+		}
+		if resp := awaitResponse(t, up); resp.StatusCode != http.StatusNoContent {
+			t.Fatalf("upload answered %d, want 204", resp.StatusCode)
+		}
+	})
+
+	t.Run("a browser reading below the minimum rate is cut off", func(t *testing.T) {
+		defer func(g time.Duration, r float64, s time.Duration) { exportGrace, exportMinRate, exportStall = g, r, s }(exportGrace, exportMinRate, exportStall)
+		exportGrace, exportMinRate, exportStall = 100*time.Millisecond, 64<<20, 5*time.Second
+		a, _, _, ex := exportFixture()
+		ext, in := exportServers(t, a)
+		v := beginExport(t, a.ExternalHandler(), worldPath, "owner1")
+		realUpload(t, in, ex.reqs[0], io.LimitReader(zeros{}, 1<<30), -1, "")
+		waitExportReady(t, a.ExternalHandler(), v.Ticket, "owner1")
+		req, _ := http.NewRequest("GET", ext.URL+"/api/v1/exports/"+v.Ticket+"/download", nil)
+		req.Header.Set("X-Test-User", "owner1")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { resp.Body.Close() })
+		// About 800 KiB/s: every write finishes far inside the stall limit, yet the average stays below the floor.
+		done := make(chan error, 1)
+		go func() {
+			buf := make([]byte, 8<<10)
+			for {
+				if _, err := io.ReadFull(resp.Body, buf); err != nil {
+					done <- err
+					return
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}()
+		select {
+		case err := <-done:
+			if errors.Is(err, io.EOF) {
+				t.Fatal("the slow download read as complete")
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("a browser reading below the minimum rate held the download open")
+		}
+		waitExportSpent(t, a, v.Ticket)
+	})
+}
+
+func waitExportSpent(t *testing.T, a *API, ticket string) {
+	t.Helper()
+	reg := a.exportTickets()
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		reg.mu.Lock()
+		state := reg.byTicket[ticket].state
+		reg.mu.Unlock()
+		if state == exportSpent {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the download still holds its slot: state %q", state)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func TestK8sExportJobs(t *testing.T) {
