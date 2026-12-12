@@ -3905,6 +3905,63 @@ paths:
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
 
+  /api/v1/internal/host-tasks:
+    get:
+      tags: [account-internal]
+      operationId: internalNodeTasks
+      summary: List host tasks for the felis command inside the cluster (ops token).
+      description: >-
+        The felis command run in the felis-api container reads the task it started
+        here until it finishes, and checks that no host task is running before a
+        world migration.
+      x-felis-face: [internal]
+      x-felis-tier: service
+      x-felis-callers: [ops]
+      security: [{ serviceToken: [] }]
+      responses:
+        '200':
+          description: Current and recent host tasks.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tasks]
+                properties:
+                  tasks:
+                    type: array
+                    items: { $ref: '#/components/schemas/NodeControlTask' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { description: Host task execution is unavailable. }
+    post:
+      tags: [account-internal]
+      operationId: internalStartNodeTask
+      summary: Start a host task for the felis command inside the cluster (ops token).
+      description: >-
+        The felis command run in the felis-api container starts converge, approve,
+        fence, domain-check and domain-set here. The task shares the panel's task
+        slot and is audited under platform.host.* or platform.node.* with the actor
+        "command-line".
+      x-felis-face: [internal]
+      x-felis-tier: service
+      x-felis-callers: [ops]
+      security: [{ serviceToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NodeControlRequest' }
+      responses:
+        '202':
+          description: Task started.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NodeControlTask' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: The command line does not start this action (forbidden). }
+        '409': { description: 'Another host task is running (node_operation_busy), or this installation does not run the action (host_action_unsupported).' }
+        '503': { description: Host task execution is unavailable. }
+
   /api/v1/servers/{name}/wake:
     post:
       tags: [servers]

@@ -100,6 +100,31 @@ func TestNodeControlOwnerBoundaryAndRetries(t *testing.T) {
 		}
 	}
 }
+
+func TestOpsTokenStartsOnlyTheCommandLineTasks(t *testing.T) {
+	a := newTestAPI(newFakeRepo(), newFakeCluster())
+	a.Internal = callerTokensForTest()
+	control := &fakeNodeControl{}
+	a.NodeControl = control
+	const path = "/api/v1/internal/host-tasks"
+	for _, body := range []string{
+		`{"action":"rotate-token","confirmMaintenance":true,"params":{"kind":"db"}}`,
+		`{"action":"db-restore","confirmMaintenance":true,"params":{"bundle":"felis-db-20261212T000000Z-manual.tar"}}`,
+		`{"action":"connection-configure","confirmMaintenance":true,"params":{"mode":"local"}}`,
+	} {
+		if w := do(a.InternalHandler(), "POST", path, body, bearer("tok-ops")); w.Code != 403 {
+			t.Fatalf("%s: %d %s, want 403", body, w.Code, w.Body.String())
+		}
+	}
+	if control.calls != 0 {
+		t.Fatal("the ops token started a task outside the command line's list")
+	}
+	w := do(a.InternalHandler(), "POST", path, `{"action":"fence","name":"worker-01","confirmMaintenance":true}`, bearer("tok-ops"))
+	if w.Code != 202 || control.actor != commandLineActor || control.request.Name != "worker-01" {
+		t.Fatalf("fence: %d %s, actor %q", w.Code, w.Body.String(), control.actor)
+	}
+}
+
 func TestNodeControlErrorsAndStartGuard(t *testing.T) {
 	a := newTestAPI(newFakeRepo(), newFakeCluster())
 	a.External = staticExternal{p: &Principal{UserID: "owner", Role: "owner", ViaAdminAccess: true}}

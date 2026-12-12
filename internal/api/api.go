@@ -330,6 +330,8 @@ func (a *API) internalAPIRoutes() []apiRoute {
 
 		{Method: "POST", Pattern: "/api/v1/internal/servers/{name}/backup", Callers: ops, h: a.handleInternalBackup},
 		{Method: "POST", Pattern: "/api/v1/internal/servers/{name}/restore", Callers: ops, h: a.handleInternalRestore},
+		{Method: "GET", Pattern: "/api/v1/internal/host-tasks", Callers: ops, h: a.handleInternalNodeTasks},
+		{Method: "POST", Pattern: "/api/v1/internal/host-tasks", Callers: ops, h: a.handleInternalStartNodeTask},
 
 		// Upload Jobs authenticate with their single-use upload token rather than a service token.
 		{Method: "GET", Pattern: "/api/v1/internal/file-uploads/{id}", Public: true, h: a.handleInternalFileUpload},

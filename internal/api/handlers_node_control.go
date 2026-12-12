@@ -137,11 +137,65 @@ func (a *API) startNodeTask(w http.ResponseWriter, r *http.Request, req nodecont
 		writeNodeControlError(w, r, err)
 		return
 	}
-	scope := "platform.host."
-	if nodecontrol.NodeAction(req.Action) {
-		scope = "platform.node."
+	a.audit(r, nodeTaskAuditAction(req.Action), task.ID)
+	writeJSON(w, http.StatusAccepted, task)
+}
+
+func nodeTaskAuditAction(action string) string {
+	if nodecontrol.NodeAction(action) {
+		return "platform.node." + action
 	}
-	a.audit(r, scope+req.Action, task.ID)
+	return "platform.host." + action
+}
+
+// commandLineActions are the tasks the felis command inside the cluster starts with the ops token.
+var commandLineActions = []string{"converge", "approve", "fence", "domain-check", "domain-set"}
+
+const commandLineActor = "command-line"
+
+func (a *API) handleInternalNodeTasks(w http.ResponseWriter, r *http.Request) {
+	if !a.nodeControlReady(w, r) {
+		return
+	}
+	tasks, err := a.NodeControl.List(r.Context())
+	if err != nil {
+		writeNodeControlError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tasks": tasks})
+}
+
+func (a *API) handleInternalStartNodeTask(w http.ResponseWriter, r *http.Request) {
+	if !a.nodeControlReady(w, r) {
+		return
+	}
+	if err := requireJSONContentType(r); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	var req nodecontrol.Request
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if !slices.Contains(commandLineActions, req.Action) {
+		writeError(w, r, newError(http.StatusForbidden, "forbidden", "the command line does not start %q", req.Action))
+		return
+	}
+	if err := req.Validate(); err != nil {
+		writeError(w, r, newError(400, "bad_request", "%v", err))
+		return
+	}
+	if !a.nodeActionRuns(req.Action) {
+		writeError(w, r, newError(409, "host_action_unsupported", "this installation does not run %q", req.Action))
+		return
+	}
+	task, err := a.NodeControl.Start(r.Context(), req, commandLineActor)
+	if err != nil {
+		writeNodeControlError(w, r, err)
+		return
+	}
+	a.auditEntry(r, AuditEntry{Actor: commandLineActor, Source: internalSource(r), Action: nodeTaskAuditAction(req.Action), ServerName: task.ID})
 	writeJSON(w, http.StatusAccepted, task)
 }
 func (a *API) nodeControlReady(w http.ResponseWriter, r *http.Request) bool {

@@ -627,6 +627,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/internal/host-tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List host tasks for the felis command inside the cluster (ops token).
+         * @description The felis command run in the felis-api container reads the task it started here until it finishes, and checks that no host task is running before a world migration.
+         */
+        get: operations["internalNodeTasks"];
+        put?: never;
+        /**
+         * Start a host task for the felis command inside the cluster (ops token).
+         * @description The felis command run in the felis-api container starts converge, approve, fence, domain-check and domain-set here. The task shares the panel's task slot and is audited under platform.host.* or platform.node.* with the actor "command-line".
+         */
+        post: operations["internalStartNodeTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/servers/{name}/wake": {
         parameters: {
             query?: never;
@@ -7518,6 +7542,83 @@ export interface operations {
                 };
             };
             503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    internalNodeTasks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current and recent host tasks. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        tasks: components["schemas"]["NodeControlTask"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Host task execution is unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    internalStartNodeTask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NodeControlRequest"];
+            };
+        };
+        responses: {
+            /** @description Task started. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeControlTask"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description The command line does not start this action (forbidden). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Another host task is running (node_operation_busy), or this installation does not run the action (host_action_unsupported). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Host task execution is unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     wake: {
