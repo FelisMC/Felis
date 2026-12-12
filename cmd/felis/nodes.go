@@ -555,12 +555,15 @@ func runNativeWorkerJoin(ctx context.Context, name, server, token, tokenFile, co
 		fmt.Fprintln(stderr, "node join:", err)
 		return 1
 	}
-	cmd := exec.CommandContext(ctx, "systemctl", "enable", "--now", "k3s-agent")
-	cmd.Stdout = stdout
-	cmd.Stderr = stderr
-	if err := cmd.Run(); err != nil {
-		fmt.Fprintln(stderr, "node join: start k3s-agent:", err)
-		return 1
+	// A restart makes a running agent read the new controller address.
+	for _, verb := range []string{"enable", "restart"} {
+		cmd := exec.CommandContext(ctx, "systemctl", verb, "k3s-agent")
+		cmd.Stdout = stdout
+		cmd.Stderr = stderr
+		if err := cmd.Run(); err != nil {
+			fmt.Fprintln(stderr, "node join: start k3s-agent:", err)
+			return 1
+		}
 	}
 	if err := mirrorClusterRegistry(ctx, controlNS, stdout, stderr); err != nil {
 		fmt.Fprintln(stderr, "node join: the worker joined, but servers cannot start on it until it pulls from the platform registry:", err)
