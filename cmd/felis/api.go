@@ -193,6 +193,7 @@ func cmdAPI(args []string, stdout, stderr io.Writer) int {
 		files: files, fileStage: fileStage, fileBrowser: fileBrowser,
 		exporter: exporter, submissions: submissions, mailer: mailer,
 		smtpPassword: smtpPassword, rcfg: rcfg, archive: archive, distribution: distribution,
+		internalAddr: *internalAddr,
 	}, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -426,6 +427,7 @@ type apiBuildDeps struct {
 	rcfg         reaper.Config
 	archive      *api.ArchivePolicy
 	distribution *distributed.Manager
+	internalAddr string
 }
 
 func buildAPIHandler(d apiBuildDeps, stderr io.Writer) (*api.API, error) {
@@ -544,6 +546,9 @@ func buildAPIHandler(d apiBuildDeps, stderr io.Writer) (*api.API, error) {
 		nc.db, nc.dbCronJob, nc.watchdogCM = d.db, os.Getenv("FELIS_DB_BACKUP_CRONJOB"), os.Getenv("FELIS_WATCHDOG_CONFIGMAP")
 		nc.artifactDir = "/tmp/felis-support"
 		nc.podLogs = podLogReader(d.clientset, 2000, 8<<20)
+		if token := os.Getenv("FELIS_OPS_TOKEN"); d.backuper != nil && token != "" {
+			nc.worldBackup = &worldBackupRoute{baseURL: loopbackURL(d.internalAddr), token: token}
+		}
 		a.NodeControl = nc
 		d.cluster.NodeMaintenanceGuard = api.NodeMaintenanceGuard(a.NodeControl)
 	}

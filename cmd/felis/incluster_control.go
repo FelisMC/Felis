@@ -71,7 +71,9 @@ type inClusterNodeControl struct {
 	// dbCronJob names the CronJob whose pod the database tasks run in; empty leaves them out.
 	dbCronJob string
 	// watchdogCM names the ConfigMap the watchdog shares its alerts through; empty leaves alerts out.
-	watchdogCM  string
+	watchdogCM string
+	// worldBackup is nil when felis-api cannot back up worlds, which leaves backup-now out.
+	worldBackup *worldBackupRoute
 	artifactDir string
 	podLogs     func(ctx context.Context, ns, pod, container string, previous bool) ([]byte, error)
 
@@ -339,12 +341,15 @@ func (c *inClusterNodeControl) loadKeptTasksLocked(ctx context.Context) {
 
 // Actions lists every action execute runs; the API refuses the rest before a task starts.
 func (c *inClusterNodeControl) Actions() []string {
-	actions := []string{"connection-configure", "storage-configure", "domain-set", "domain-check", "approve", "fence", "doctor", "support-bundle"}
+	actions := []string{"connection-configure", "storage-configure", "domain-set", "domain-check", "approve", "fence", "doctor", "support-bundle", "server-forwarding", "host-settings"}
 	if c.cfg != nil && c.cfg.Velocity.LoginImage != "" {
 		actions = append(actions, "converge")
 	}
 	if c.dbCronJob != "" {
 		actions = append(actions, dbActions...)
+	}
+	if c.worldBackup != nil {
+		actions = append(actions, "backup-now")
 	}
 	return actions
 }
@@ -371,6 +376,12 @@ func (c *inClusterNodeControl) execute(ctx context.Context, req nodecontrol.Requ
 		return c.doctor(ctx, out)
 	case "support-bundle":
 		return c.supportBundle(ctx, req.Params["serverLogs"] == "true", out)
+	case "backup-now":
+		return c.backUpWorlds(ctx, req, stage, out)
+	case "server-forwarding":
+		return c.setForwarding(ctx, req.Params["server"], req.Params["legacy"] == "true", out)
+	case "host-settings":
+		return c.applyHostSettings(ctx, req.Params, stage, out)
 	default:
 		return fmt.Errorf("action %q is managed via Helm/Kubernetes in containerized mode", req.Action)
 	}
@@ -1037,6 +1048,7 @@ func (c *inClusterNodeControl) Host(ctx context.Context) (json.RawMessage, error
 		RootDomain:      cfg.Server.RootDomain,
 		Connection:      connectionOf(cfg, defaultReverseProxyCIDRs(nodes.Items, os.Getenv("FELIS_HOST_IP"))),
 		Storage:         storageOf(cfg),
+		Settings:        c.hostSettings(ctx, cfg),
 		DatabaseBackups: []hostBundle{},
 	}
 	if c.dbCronJob != "" && c.db != nil {

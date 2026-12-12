@@ -1,0 +1,48 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+
+	"felis.lolicon.best/internal/nodecontrol"
+)
+
+// worldBackupRoute is felis-api's own internal backup route and the ops token it accepts.
+type worldBackupRoute struct {
+	baseURL, token string
+}
+
+// loopbackURL reaches a listener on addr from inside its own pod.
+func loopbackURL(addr string) string {
+	_, port, _ := net.SplitHostPort(addr)
+	return "http://" + net.JoinHostPort("127.0.0.1", port)
+}
+
+// backUpWorlds runs felis backup-now -yes for the panel, one world at a time through the internal backup route.
+func (c *inClusterNodeControl) backUpWorlds(ctx context.Context, req nodecontrol.Request, stage func(string), out io.Writer) error {
+	task, _ := nodecontrol.CurrentTask(ctx)
+	ns := c.worldNamespace()
+	hc := &http.Client{Timeout: backupRequestTimeout}
+	r := clusterBackupNowRun(c.cl, ns, out, out)
+	r.halt = func(ctx context.Context, name string) error {
+		_, err := haltServer(ctx, c.cl, ns, name)
+		return err
+	}
+	r.request = func(ctx context.Context, name string) error {
+		_, err := requestBackup(ctx, hc, c.worldBackup.baseURL, c.worldBackup.token, name, "host-task:"+task.ID)
+		return err
+	}
+	var names []string
+	if s := req.Params["servers"]; s != "" {
+		names = strings.Split(s, ",")
+	}
+	stage("backup")
+	if r.run(ctx, names, true, req.Params["stop"] == "true") != 0 {
+		return errors.New("not every world was backed up; the log lists each server")
+	}
+	return nil
+}
