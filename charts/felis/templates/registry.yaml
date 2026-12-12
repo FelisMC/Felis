@@ -84,6 +84,8 @@ spec:
             - "--listen=:5000"
             - "--upstream=http://127.0.0.1:5001"
             - "--auth-dir=/etc/felis-registry-auth"
+            - "--maint-listen=127.0.0.1:5002"
+            - "--maint-dir=/run/felis-maint"
             - "--data-dir=/var/lib/registry"
           ports:
             - name: http
@@ -108,6 +110,8 @@ spec:
             - name: registry-auth
               mountPath: /etc/felis-registry-auth
               readOnly: true
+            - name: maint
+              mountPath: /run/felis-maint
             - name: data
               mountPath: /var/lib/registry
               readOnly: true
@@ -117,11 +121,42 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
+        - name: gc
+          image: {{ .Values.registry.image }}
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              {{- .Files.Get "files/registry-gc.sh" | nindent 14 }}
+          env:
+            - name: FELIS_GC_MAINT_PORT
+              value: "5002"
+            - name: FELIS_GC_INTERVAL_SECONDS
+              value: "86400"
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/registry
+            - name: tmp
+              mountPath: /tmp
+          securityContext:
+            privileged: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
       volumes:
         - name: data
           persistentVolumeClaim:
             claimName: felis-registry-data
         - name: tmp
+          emptyDir: {}
+        - name: maint
           emptyDir: {}
         - name: registry-auth
           secret:

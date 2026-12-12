@@ -384,6 +384,15 @@ jobs:
             echo "a pod outside the monitoring namespace must not reach the metrics port"
             exit 1
           fi
+          # The registry's collector first runs as its pod starts, inside a read-only window leased from the gate.
+          gc_log=""
+          for _ in $(seq 60); do
+            gc_log="$(k3s kubectl -n felis logs deploy/registry -c gc)"
+            grep -q '^felis-gc: done' <<< "$gc_log" && break
+            sleep 3
+          done
+          grep -q '^felis-gc: done' <<< "$gc_log" \
+            || { echo "$gc_log"; k3s kubectl -n felis logs deploy/registry -c gate --tail=20; echo "the registry's garbage collection must finish its first run"; exit 1; }
           setting update_report | python3 -c '
           import json, os, sys
           st = json.load(sys.stdin)
