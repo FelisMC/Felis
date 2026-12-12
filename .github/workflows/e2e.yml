@@ -245,12 +245,16 @@ jobs:
         env:
           KUBECONFIG: /etc/rancher/k3s/k3s.yaml
         run: |
+          # The database starts on the previous PostgreSQL major version, which a later step upgrades.
+          old_pg="$(sed -n 's/^    "17": //p' charts/felis/values.yaml)"
+          test -n "$old_pg"
           # Omit --wait because felis-backups is a CronJob-only PVC on k3s local-path (WaitForFirstConsumer).
           helm upgrade --install felis ./charts/felis \
             --namespace felis --create-namespace \
             --set "image.tag=${{ steps.meta.outputs.tag }}" \
             --set image.pullPolicy=Never \
-            --set velocity.lobbyEula=true
+            --set velocity.lobbyEula=true \
+            --set "postgres.image=${old_pg}"
           k3s kubectl -n felis rollout status deploy/felis-postgres --timeout=3m
           k3s kubectl -n felis rollout status deploy/registry --timeout=3m
           k3s kubectl -n felis rollout status deploy/felis-operator --timeout=3m
@@ -402,6 +406,45 @@ jobs:
           done
           k3s kubectl -n felis logs deploy/felis-velocity --tail=80
           exit 1
+
+      - name: Upgrade the database to the chart's PostgreSQL major version
+        env:
+          KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+        run: |
+          sql() {
+            k3s kubectl -n felis exec deploy/felis-postgres -c postgres -- psql -U felis -d felis -tAc "$1"
+          }
+          fingerprint() {
+            sql "SELECT md5(string_agg(t, ',' ORDER BY t)) FROM (SELECT 'u:' || id || ':' || username || ':' || role AS t FROM users UNION ALL SELECT 'm:' || version || ':' || name FROM schema_migrations UNION ALL SELECT 's:' || name FROM servers) s"
+          }
+          major() {
+            k3s kubectl -n felis get pvc felis-postgres-data -o jsonpath='{.metadata.annotations.felis\.lolicon\.best/postgres-major}'
+          }
+          test "$(sql 'SHOW server_version_num' | cut -c1-2)" = 17
+          test "$(major)" = 17
+          before="$(fingerprint)"
+          new_pg="$(sed -n 's/^  image: \(docker\.io\/library\/postgres:.*\)$/\1/p' charts/felis/values.yaml)"
+          test -n "$new_pg"
+          helm upgrade felis ./charts/felis -n felis --reuse-values --set "postgres.image=${new_pg}"
+          k3s kubectl -n felis rollout status deploy/felis-postgres --timeout=8m \
+            || { for c in upgrade-dump upgrade-restore; do k3s kubectl -n felis logs deploy/felis-postgres -c "$c" --tail=50 || true; done; exit 1; }
+          k3s kubectl -n felis logs deploy/felis-postgres -c upgrade-dump | grep -qF 'dumped the PostgreSQL 17 database'
+          k3s kubectl -n felis logs deploy/felis-postgres -c upgrade-restore | grep -qF 'restored the database into PostgreSQL 18'
+          test "$(sql 'SHOW server_version_num' | cut -c1-2)" = 18
+          test "$(fingerprint)" = "$before"
+          k3s kubectl -n felis exec deploy/felis-postgres -c postgres -- sh -c 'test -s /var/lib/postgresql/data/pgdata-17-*/PG_VERSION'
+          node_ip="$(k3s kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}' | tr ' ' '\n' | grep -m1 -E '^[0-9.]+$')"
+          for i in $(seq 1 30); do
+            code="$(curl -sk -o /dev/null -w '%{http_code}' -b /tmp/e2e-cookies.txt "https://${node_ip}:30443/api/v1/settings/node-control")"
+            [ "$code" = 200 ] && break
+            sleep 3
+          done
+          test "$code" = 200
+          # The next upgrade sees the database on the new version and drops the dump step.
+          helm upgrade felis ./charts/felis -n felis --reuse-values
+          test "$(major)" = 18
+          test -z "$(k3s kubectl -n felis get deploy felis-postgres -o jsonpath='{.spec.template.spec.initContainers[?(@.name=="upgrade-dump")].name}')"
+          k3s kubectl -n felis rollout status deploy/felis-postgres --timeout=3m
 
       - name: Restart the controller with the installer's node settings
         env:
@@ -715,7 +758,8 @@ jobs:
             echo "$(k3s kubectl get namespace minecraft -o jsonpath='{.metadata.uid}') $(k3s kubectl -n felis get pvc felis-postgres-data -o jsonpath='{.metadata.uid}')"
           }
           before="$(uids)"
-          # Stands in for a panel edit that later revisions render and revision 1 lacks.
+          good="$(helm history felis -n felis -o json | python3 -c 'import json, sys; print(json.load(sys.stdin)[-1]["revision"])')"
+          # Stands in for a panel edit that later revisions render and revision $good lacks.
           marker="# e2e panel edit"
           toml="$(k3s kubectl -n felis get secret felis-config -o jsonpath='{.data.felis\.toml}' | base64 -d)"
           patch="$(TOML="${toml}"$'\n'"${marker}" python3 -c 'import json, os; print(json.dumps({"stringData": {"felis.toml": os.environ["TOML"]}}))')"
@@ -745,7 +789,7 @@ jobs:
           has_marker || { echo "an upgrade must keep felis.toml as the panel saved it"; exit 1; }
           test "$(k3s kubectl -n felis get cronjob felis-db-backup -o jsonpath='{.spec.schedule}')" = "30 3 * * *" \
             || { echo "an upgrade must keep the backup time set in the panel"; exit 1; }
-          helm rollback felis 1 -n felis
+          helm rollback felis "$good" -n felis
           has_marker || { echo "a rollback must keep felis.toml as the panel saved it"; exit 1; }
 
       - name: Uninstall and reinstall on the kept data

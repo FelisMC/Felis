@@ -20,6 +20,11 @@
 {{- end -}}
 {{- end -}}
 
+{{/* felis.pgMajor is the PostgreSQL major version an image tag names, or "" when the tag names none. */}}
+{{- define "felis.pgMajor" -}}
+{{- trimPrefix "postgres:" (regexFind "postgres:[0-9]+" .) -}}
+{{- end -}}
+
 {{- define "felis.labels" -}}
 app.kubernetes.io/name: felis
 app.kubernetes.io/managed-by: {{ .Release.Service }}

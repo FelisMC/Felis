@@ -1,3 +1,30 @@
+{{- /* The data volume records the major version its files belong to; a newer image first dumps them with the older one. */}}
+{{- $newMajor := include "felis.pgMajor" .Values.postgres.image }}
+{{- $dataMajor := "" }}
+{{- $liveMajor := "" }}
+{{- $liveCurrent := false }}
+{{- with lookup "apps/v1" "Deployment" .Release.Namespace "felis-postgres" }}
+{{- range .spec.template.spec.containers }}
+{{- if eq .name "postgres" }}{{ $liveMajor = include "felis.pgMajor" .image }}{{ end }}
+{{- end }}
+{{- $liveCurrent = and (ge (int (dig "status" "readyReplicas" 0 .)) 1) (eq (int (dig "status" "updatedReplicas" 0 .)) (int (dig "status" "replicas" 0 .))) }}
+{{- end }}
+{{- with lookup "v1" "PersistentVolumeClaim" .Release.Namespace "felis-postgres-data" }}
+{{- $dataMajor = dig "metadata" "annotations" "felis.lolicon.best/postgres-major" "" . }}
+{{- end }}
+{{- if not $dataMajor }}{{ $dataMajor = $liveMajor }}{{ end }}
+{{- if or (not $dataMajor) (and $liveCurrent (eq $liveMajor $newMajor)) }}{{ $dataMajor = $newMajor }}{{ end }}
+{{- $upgradeFrom := "" }}
+{{- if and $newMajor $dataMajor }}
+{{- if gt (atoi $dataMajor) (atoi $newMajor) }}
+{{- fail (printf "the database volume holds PostgreSQL %s data and postgres.image is PostgreSQL %s; PostgreSQL cannot move to an older major version" $dataMajor $newMajor) }}
+{{- else if lt (atoi $dataMajor) (atoi $newMajor) }}
+{{- $upgradeFrom = index (.Values.postgres.upgradeFrom | default dict) $dataMajor | default "" }}
+{{- if not $upgradeFrom }}
+{{- fail (printf "the database volume holds PostgreSQL %s data; set postgres.upgradeFrom.\"%s\" to a PostgreSQL %s image so the upgrade can dump it first" $dataMajor $dataMajor $dataMajor) }}
+{{- end }}
+{{- end }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -82,6 +109,63 @@ data:
       WHERE p.proowner = 10 AND n.nspname = 'public' AND p.prokind IN ('f', 'p')
     \gexec
     EOSQL
+  # Runs on the older image: dumps the database and sets its data directory aside on the volume.
+  upgrade-dump.sh: |
+    #!/bin/sh
+    set -eu
+    [ -s "$PGDATA/PG_VERSION" ] || exit 0
+    have="$(cat "$PGDATA/PG_VERSION")"
+    mine="$(postgres -V | sed -n 's/^postgres (PostgreSQL) \([0-9][0-9]*\).*/\1/p')"
+    [ "$have" = "$mine" ] || exit 0
+    root="$(dirname "$PGDATA")"
+    mkdir -p "$root/upgrade"
+    chmod 700 "$PGDATA"
+    pg_ctl -D "$PGDATA" -w -t 300 -o "-c listen_addresses='' -c hba_file=/etc/felis-postgres/pg_hba.conf" start
+    trap 'pg_ctl -D "$PGDATA" -m fast -w -t 50 stop' EXIT
+    pg_dump -U postgres --create --format=custom --file="$root/upgrade/felis.dump.part" felis
+    pg_ctl -D "$PGDATA" -m fast -w -t 50 stop
+    trap - EXIT
+    mv "$root/upgrade/felis.dump.part" "$root/upgrade/felis.dump"
+    kept="$root/pgdata-$have-$(date -u +%Y%m%dT%H%M%SZ)"
+    mv "$PGDATA" "$kept"
+    echo "felis: dumped the PostgreSQL $have database; its data directory is kept at $kept"
+  # Runs on the current image: restores that dump into a new data directory, which replaces the old one only once it is whole.
+  upgrade-restore.sh: |
+    #!/bin/sh
+    set -eu
+    root="$(dirname "$PGDATA")"
+    dump="$root/upgrade/felis.dump"
+    mine="$(postgres -V | sed -n 's/^postgres (PostgreSQL) \([0-9][0-9]*\).*/\1/p')"
+    if [ -s "$PGDATA/PG_VERSION" ]; then
+      have="$(cat "$PGDATA/PG_VERSION")"
+      if [ "$have" = "$mine" ]; then
+        rm -f "$dump"
+        exit 0
+      fi
+      echo "felis: the volume holds PostgreSQL $have data, which PostgreSQL $mine reads only after an image of PostgreSQL $have dumps it." >&2
+      echo "felis: record its version and rerun the install command: sudo k3s kubectl -n {{ .Release.Namespace }} annotate pvc felis-postgres-data felis.lolicon.best/postgres-major=$have --overwrite" >&2
+      exit 1
+    fi
+    [ -s "$dump" ] || exit 0
+    staged="$root/pgdata.restore"
+    rm -rf "$staged"
+    umask 077
+    printf '%s\n' "$POSTGRES_PASSWORD" > /tmp/pwfile
+    initdb -D "$staged" --username=postgres --pwfile=/tmp/pwfile
+    rm -f /tmp/pwfile
+    pg_ctl -D "$staged" -w -t 300 -o "-c listen_addresses='' -c hba_file=/etc/felis-postgres/pg_hba.conf" start
+    trap 'pg_ctl -D "$staged" -m fast -w -t 50 stop' EXIT
+    sh /docker-entrypoint-initdb.d/01-felis-role.sh
+    psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres -c 'DROP DATABASE felis'
+    pg_restore -U postgres --create --exit-on-error -d postgres "$dump"
+    pg_ctl -D "$staged" -m fast -w -t 50 stop
+    trap - EXIT
+    if [ -e "$PGDATA" ]; then
+      rmdir "$PGDATA"
+    fi
+    mv "$staged" "$PGDATA"
+    rm -f "$dump"
+    echo "felis: restored the database into PostgreSQL $mine"
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -90,6 +174,9 @@ metadata:
   namespace: {{ .Release.Namespace }}
   annotations:
     "helm.sh/resource-policy": keep
+    {{- with $dataMajor }}
+    felis.lolicon.best/postgres-major: {{ . | quote }}
+    {{- end }}
   labels:
     {{- include "felis.labels" . | nindent 4 }}
     app.kubernetes.io/component: postgres
@@ -136,6 +223,90 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       initContainers:
+        {{- if $upgradeFrom }}
+        - name: upgrade-dump
+          image: {{ $upgradeFrom }}
+          command: ["/bin/sh", "/etc/felis-postgres/upgrade-dump.sh"]
+          env:
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          securityContext:
+            privileged: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: socket
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
+            - name: shm
+              mountPath: /dev/shm
+            - name: hba
+              mountPath: /etc/felis-postgres
+              readOnly: true
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+        {{- end }}
+        - name: upgrade-restore
+          image: {{ .Values.postgres.image }}
+          command: ["/bin/sh", "/etc/felis-postgres/upgrade-restore.sh"]
+          env:
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+            - name: POSTGRES_USER
+              value: postgres
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: felis-postgres-superuser
+                  key: password
+            - name: FELIS_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: felis-db-password
+                  key: password
+            - name: FELIS_JOBS_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: felis-db-jobs
+                  key: password
+          securityContext:
+            privileged: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: socket
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
+            - name: shm
+              mountPath: /dev/shm
+            - name: hba
+              mountPath: /etc/felis-postgres
+              readOnly: true
+            - name: initdb
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
         - name: converge-roles
           image: {{ .Values.postgres.image }}
           command: ["/bin/sh", "/etc/felis-postgres/converge-roles.sh"]
@@ -271,6 +442,10 @@ spec:
                 path: pg_hba.conf
               - key: converge-roles.sh
                 path: converge-roles.sh
+              - key: upgrade-dump.sh
+                path: upgrade-dump.sh
+              - key: upgrade-restore.sh
+                path: upgrade-restore.sh
         - name: initdb
           configMap:
             name: felis-postgres-config
