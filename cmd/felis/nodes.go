@@ -271,48 +271,6 @@ func encodeWorkerJoinCode(b workerJoinBundle) (string, error) {
 	return workerJoinCodePrefix + base64.StdEncoding.EncodeToString([]byte(sb.String())), nil
 }
 
-func parseWorkerJoinCode(code string) (workerJoinBundle, error) {
-	code = strings.TrimSpace(code)
-	if !strings.HasPrefix(code, workerJoinCodePrefix) {
-		return workerJoinBundle{}, fmt.Errorf("join code must start with %q", workerJoinCodePrefix)
-	}
-	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(code, workerJoinCodePrefix))
-	if err != nil {
-		return workerJoinBundle{}, fmt.Errorf("decode join code: %w", err)
-	}
-	var out workerJoinBundle
-	for _, line := range strings.Split(string(raw), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		k, v, ok := strings.Cut(line, "=")
-		if !ok {
-			return workerJoinBundle{}, fmt.Errorf("malformed join code line")
-		}
-		switch k {
-		case "NAME":
-			out.Name = v
-		case "SERVER":
-			out.Server = v
-		case "REGISTRY_IP":
-			out.RegistryIP = v
-		case "PEERS":
-			out.Peers = v
-		case "K3S_VERSION":
-			out.K3sVersion = v
-		case "TOKEN":
-			out.Token = v
-		default:
-			return workerJoinBundle{}, fmt.Errorf("unknown join code key %q", k)
-		}
-	}
-	if out.Name == "" || out.Server == "" || out.RegistryIP == "" || out.Peers == "" || out.K3sVersion == "" || out.Token == "" {
-		return workerJoinBundle{}, fmt.Errorf("incomplete join code")
-	}
-	return out, nil
-}
-
 func nodePrimaryIP(n corev1.Node) string {
 	for _, kind := range []corev1.NodeAddressType{corev1.NodeExternalIP, corev1.NodeInternalIP} {
 		for _, addr := range n.Status.Addresses {
