@@ -138,7 +138,7 @@ type watchdogFlags struct {
 	ignorePath                                                     string
 	backupDir, diskPaths, certDirs, proxyAddr, nodeIP, controlNS   string
 	offsiteStatus, toolsStatus, heartbeatFile                      string
-	dryRun, unitFailed                                             bool
+	dryRun, unitFailed, backupRecord                               bool
 }
 
 func (w *watchdogFlags) register(fs *flag.FlagSet) {
@@ -149,6 +149,7 @@ func (w *watchdogFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&w.quietPath, "quiet-file", "/run/felis/watchdog-quiet-until", "Unix time before which nothing is mailed; the installer writes it while it restarts things on purpose")
 	fs.StringVar(&w.ignorePath, "ignore-file", defaultIgnoreFile, "JSON list of alert keys the owner ignores: still checked, never mailed")
 	fs.StringVar(&w.backupDir, "backup-dir", "/var/lib/felis/db-backups", `control-plane database backups to check for freshness ("" skips the check)`)
+	fs.BoolVar(&w.backupRecord, "db-backup-record", false, `with -backup-dir "", check freshness from the record each backup leaves in the database`)
 	fs.StringVar(&w.diskPaths, "disk-paths", "/,/var/lib/rancher/k3s,/var/lib/felis", "comma-separated paths whose filesystems must keep free space")
 	fs.StringVar(&w.certDirs, "k3s-cert-dirs", strings.Join(watchdog.K3sCertDirs, ","), `k3s certificate directories whose *.crt files must not be near expiry ("" skips the check)`)
 	fs.StringVar(&w.proxyAddr, "proxy-addr", "", `game proxy address to dial, e.g. 127.0.0.1:25565 ("" skips the check)`)
@@ -196,8 +197,11 @@ func watchdogProbes(ctx context.Context, w watchdogFlags, cfg *config.Config, no
 	if w.proxyAddr != "" {
 		add(proxyFinding(ctx, w.proxyAddr))
 	}
-	if w.backupDir != "" {
+	switch {
+	case w.backupDir != "":
 		add(watchdog.BackupFinding(w.backupDir, now))
+	case w.backupRecord:
+		add(recordedBackupFinding(ctx, cfg.Database.URL, now))
 	}
 	if cfg.Offsite.Enabled() {
 		add(watchdog.OffsiteFinding(w.offsiteStatus, now))
@@ -479,6 +483,22 @@ func ownerEmails(ctx context.Context, url string) ([]string, error) {
 	}
 	defer drv.Close()
 	return watchdog.OwnerEmails(ctx, drv.DB())
+}
+
+// recordedBackupFinding is nil while the record cannot be read; the postgres check reports an unreachable database.
+func recordedBackupFinding(ctx context.Context, url string, now time.Time) *watchdog.Finding {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	drv, err := store.Open(ctx, url)
+	if err != nil {
+		return nil
+	}
+	defer drv.Close()
+	st, err := watchdog.RecordedBackup(ctx, drv.DB())
+	if err != nil {
+		return nil
+	}
+	return watchdog.RecordedBackupFinding(st, now)
 }
 
 // proxyFinding dials the game proxy; players reach every server through it.

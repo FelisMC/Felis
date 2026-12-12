@@ -347,6 +347,32 @@ func BackupFinding(dir string, now time.Time) *Finding {
 	return f
 }
 
+// RecordedBackupFinding measures the daily bundle's age from the status the backup Job records, for bundles on a volume this run does not mount; st is nil when none is recorded.
+func RecordedBackupFinding(st *dbbackup.Status, now time.Time) *Finding {
+	if st != nil && now.Sub(st.Daily()) <= maxBackupAge {
+		return nil
+	}
+	ns := platform.DefaultControlNamespace
+	f := &Finding{
+		Key: "db-backup", Severity: Critical, For: backupFor,
+		Summary:   "没有任何控制面数据库备份的记录",
+		SummaryEN: "no control-plane database backup is recorded",
+		Hint: fmt.Sprintf("kubectl -n %s get cronjob felis-db-backup; kubectl -n %s logs -l app.kubernetes.io/component=db-backup --tail=50 (https://docs.felismc.com/en/operations/backup#verify-bundle)",
+			ns, ns),
+	}
+	switch {
+	case st == nil:
+	case !st.Daily().IsZero():
+		age := roundHours(now.Sub(st.Daily()))
+		f.Summary = fmt.Sprintf("最新的每日控制面数据库备份已是 %s 前", age)
+		f.SummaryEN = fmt.Sprintf("the newest daily control-plane database backup is %s old", age)
+	default:
+		f.Summary = fmt.Sprintf("没有每日定时的控制面数据库备份，最新的 %s 来自手动或其他任务", st.Name)
+		f.SummaryEN = fmt.Sprintf("no daily control-plane database backup is recorded; the newest, %s, came from a manual run or another job", st.Name)
+	}
+	return f
+}
+
 // Report failed server exports; intentional -no-servers bundles are exempt.
 func serversFinding(b dbbackup.Bundle) *Finding {
 	f, err := os.Open(b.Path)

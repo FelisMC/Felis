@@ -110,6 +110,14 @@ type Status struct {
 	DailyAt       time.Time `json:"daily_at,omitzero"` // newest daily bundle in Dir; zero when none
 }
 
+// Daily is when the newest daily bundle was taken, so a newer manual or pre-migration bundle cannot hide a stopped daily schedule.
+func (s Status) Daily() time.Time {
+	if s.Label == LabelDaily {
+		return s.At
+	}
+	return s.DailyAt
+}
+
 type Manifest struct {
 	Format        int             `json:"format"`
 	CreatedAt     time.Time       `json:"created_at"`

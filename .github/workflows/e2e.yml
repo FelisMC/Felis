@@ -344,6 +344,16 @@ jobs:
           st = json.load(sys.stdin)
           assert st.get("checked_at") and st.get("felis") == os.environ["APP_VERSION"], st
           '
+          # A run fails when it cannot save its state, and only the volume is writable.
+          for i in 1 2; do
+            k3s kubectl -n felis create job "felis-watchdog-e2e-${i}" --from=cronjob/felis-watchdog
+            k3s kubectl -n felis wait --for=condition=complete "job/felis-watchdog-e2e-${i}" --timeout=3m \
+              || { k3s kubectl -n felis logs "job/felis-watchdog-e2e-${i}" --tail=50; exit 1; }
+          done
+          test "$(k3s kubectl -n felis get pvc felis-watchdog -o jsonpath='{.status.phase}')" = "Bound"
+          doctor_out="$(k3s kubectl -n felis exec deploy/felis-api -c api -- felis doctor || true)"
+          grep -qxF '✓  database backups' <<< "$doctor_out" \
+            || { echo "$doctor_out"; echo "felis doctor must check the daily backup the database records"; exit 1; }
 
       - name: Verify the player entry
         env:

@@ -176,6 +176,29 @@ func TestBackupFinding(t *testing.T) {
 	}
 }
 
+func TestRecordedBackupFinding(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		st   *dbbackup.Status
+		want string
+	}{
+		{"none recorded", nil, "no control-plane database backup is recorded"},
+		{"fresh daily", &dbbackup.Status{At: t0.Add(-25 * time.Hour), Label: "daily"}, ""},
+		{"stale daily", &dbbackup.Status{At: t0.Add(-30 * time.Hour), Label: "daily"}, "the newest daily control-plane database backup is 30h old"},
+		{"fresh manual over a stale daily", &dbbackup.Status{At: t0.Add(-time.Hour), Label: "manual", DailyAt: t0.Add(-30 * time.Hour)}, "the newest daily control-plane database backup is 30h old"},
+		{"fresh manual over a fresh daily", &dbbackup.Status{At: t0.Add(-time.Hour), Label: "manual", DailyAt: t0.Add(-2 * time.Hour)}, ""},
+		{"manual only", &dbbackup.Status{At: t0.Add(-time.Hour), Label: "manual", Name: "m.tar"}, "no daily control-plane database backup is recorded; the newest, m.tar, came from a manual run or another job"},
+	} {
+		f := RecordedBackupFinding(tc.st, t0)
+		switch {
+		case tc.want == "" && f != nil:
+			t.Errorf("%s: reported %+v", tc.name, f)
+		case tc.want != "" && (f == nil || f.Key != "db-backup" || f.Severity != Critical || f.SummaryEN != tc.want):
+			t.Errorf("%s: got %+v, want %q", tc.name, f, tc.want)
+		}
+	}
+}
+
 func TestBackupFindingServers(t *testing.T) {
 	dir := t.TempDir()
 	bundle := func(at time.Time, label, serversError string) {

@@ -31,10 +31,7 @@ func (a *API) handleGetDBBackup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	// Measure freshness from the daily bundle so newer manual or pre-migration backups cannot hide a stopped daily timer.
-	if st.Label == dbbackup.LabelDaily {
-		st.DailyAt = st.At
-	}
+	st.DailyAt = st.Daily()
 	view.Last = &st
 	view.Stale = a.now().Sub(st.DailyAt) > dbbackup.StaleAfter
 	writeJSON(w, http.StatusOK, view)

@@ -336,7 +336,7 @@ func collectDoctorConfigChecks(ctx context.Context, env doctorEnv, w watchdogFla
 	if w.proxyAddr == "" {
 		skip["proxy"] = "no -proxy-addr"
 	}
-	if w.backupDir == "" {
+	if w.backupDir == "" && !w.backupRecord {
 		skip["db-backup"] = "no -backup-dir"
 	}
 	if !cfg.Offsite.Enabled() {

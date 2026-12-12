@@ -76,6 +76,24 @@ spec:
 {{- end }}
 {{- end }}
 {{- if .Values.cronjobs.watchdog.enabled }}
+# Each run reads what earlier runs saw and mailed, so alerts wait out their delay and are mailed once.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: felis-watchdog
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+    app.kubernetes.io/component: watchdog
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- if .Values.storageClassName }}
+  storageClassName: {{ .Values.storageClassName | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: 64Mi
+---
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -106,6 +124,8 @@ spec:
             runAsNonRoot: true
             runAsUser: 65532
             runAsGroup: 65532
+            fsGroup: 65532
+            fsGroupChangePolicy: OnRootMismatch
             seccompProfile:
               type: RuntimeDefault
           containers:
@@ -113,7 +133,21 @@ spec:
               image: {{ include "felis.image" . }}
               imagePullPolicy: {{ .Values.image.pullPolicy }}
               command: ["/usr/local/bin/felis"]
-              args: ["watchdog", "-config", "/etc/felis/felis.toml", "-state", "/tmp/watchdog-state.json", "-backup-dir", "", "-build-tools-status", ""]
+              args:
+                - watchdog
+                - -config
+                - /etc/felis/felis.toml
+                - -state
+                - /var/lib/felis/watchdog/state.json
+                - -backup-dir
+                - ""
+                {{- if .Values.cronjobs.dbBackup.enabled }}
+                - -db-backup-record
+                {{- end }}
+                - -build-tools-status
+                - ""
+                - -k3s-cert-dirs
+                - ""
               env:
                 - name: FELIS_SMTP_PASSWORD
                   valueFrom:
@@ -133,12 +167,17 @@ spec:
                   readOnly: true
                 - name: tmp
                   mountPath: /tmp
+                - name: state
+                  mountPath: /var/lib/felis/watchdog
           volumes:
             - name: config
               secret:
                 secretName: felis-config
             - name: tmp
               emptyDir: {}
+            - name: state
+              persistentVolumeClaim:
+                claimName: felis-watchdog
 ---
 {{- end }}
 {{- if .Values.cronjobs.updateCheck.enabled }}
