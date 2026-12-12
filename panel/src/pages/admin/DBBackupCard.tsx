@@ -109,7 +109,8 @@ export function DBBackupCard({ onBackup, backupBusy = false, offsite, cluster = 
   }
   const staleTitle = resolveStaleTitle();
   let fixHintKey = dailyAlarm ? "dbbackup_daily_fix_hint" : "dbbackup_fix_hint";
-  if (cluster) fixHintKey = "dbbackup_fix_hint_cluster";
+  const clusterCommands = cluster && !onBackup;
+  if (clusterCommands) fixHintKey = "dbbackup_fix_hint_cluster";
 
   const badge = (() => {
     switch (state) {
@@ -218,7 +219,7 @@ export function DBBackupCard({ onBackup, backupBusy = false, offsite, cluster = 
                 </p>
               </div>
             </div>
-            {cluster && (
+            {clusterCommands && (
               <div className="space-y-2">
                 {CLUSTER_FIX_COMMANDS.map((cmd) => <CopyCommand key={cmd} command={cmd} />)}
               </div>
