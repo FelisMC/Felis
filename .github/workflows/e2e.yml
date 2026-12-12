@@ -559,8 +559,8 @@ jobs:
           sql() {
             k3s kubectl -n felis exec deploy/felis-postgres -c postgres -- psql -U felis -d felis -tAc "$1"
           }
-          # Host tasks need a sign-in confirmed in the last five minutes, and each authenticator code works once.
-          step=0
+          # Host tasks need a sign-in confirmed in the last five minutes, and each authenticator code works once, including the previous step's.
+          step="$(( $(date +%s) / 30 ))"
           confirmed=-1000
           reauth() {
             [ "$(( SECONDS - confirmed ))" -lt 240 ] && return
