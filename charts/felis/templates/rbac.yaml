@@ -444,7 +444,7 @@ rules:
     verbs: ["create"]
   - apiGroups: [""]
     resources: ["configmaps"]
-    resourceNames: ["felis-node-tasks", "felis-velocity-link", "felis-watchdog"]
+    resourceNames: ["felis-node-tasks", "felis-velocity-link", "felis-watchdog", "felis-host-settings"]
     verbs: ["get", "update"]
   # Database tasks run as Jobs of the felis-db-backup CronJob's pod; the felis-api-jobs policy admits only those.
   - apiGroups: ["batch"]
@@ -486,6 +486,11 @@ rules:
     resources: ["cronjobs"]
     resourceNames: ["felis-watchdog", "felis-build-tools", "felis-db-backup"]
     verbs: ["get"]
+  # The panel sets the daily backup's time; the felis-api-cronjobs policy keeps its pod as the chart made it.
+  - apiGroups: ["batch"]
+    resources: ["cronjobs"]
+    resourceNames: ["felis-db-backup"]
+    verbs: ["update"]
   - apiGroups: [""]
     resources: ["services"]
     resourceNames: ["felis-api"]

@@ -5,7 +5,8 @@ set -eu
 DIR="$(pwd)"
 PORT="${FELIS_GAME_PORT:-25565}"
 SECRET="${FELIS_FORWARDING_SECRET:-}"
-XMX="${VELOCITY_XMX:-512M}"
+# A heap set in the panel wins over the one the chart sets.
+XMX="${FELIS_PANEL_XMX:-${VELOCITY_XMX:-512M}}"
 LOGIN="${FELIS_LOGIN_SERVER:-login}"
 
 fail() {

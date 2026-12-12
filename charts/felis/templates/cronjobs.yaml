@@ -40,6 +40,15 @@ spec:
 {{- end }}
 {{- end }}
 {{- if .Values.cronjobs.dbBackup.enabled }}
+{{- $schedule := .Values.cronjobs.dbBackup.schedule }}
+{{- $fromPanel := false }}
+{{- /* A time set in the panel outlives upgrades. */}}
+{{- with lookup "batch/v1" "CronJob" .Release.Namespace "felis-db-backup" }}
+{{- if eq (dig "metadata" "annotations" "felis.lolicon.best/schedule-from-panel" "" .) "true" }}
+{{- $schedule = .spec.schedule }}
+{{- $fromPanel = true }}
+{{- end }}
+{{- end }}
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -48,8 +57,12 @@ metadata:
   labels:
     {{- include "felis.labels" . | nindent 4 }}
     app.kubernetes.io/component: db-backup
+  {{- if $fromPanel }}
+  annotations:
+    felis.lolicon.best/schedule-from-panel: "true"
+  {{- end }}
 spec:
-  schedule: {{ .Values.cronjobs.dbBackup.schedule | quote }}
+  schedule: {{ $schedule | quote }}
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3

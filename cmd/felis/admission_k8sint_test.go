@@ -112,6 +112,43 @@ func TestAdmissionKeepsTheAPIServiceAccountFromEscalating(t *testing.T) {
 	}
 }
 
+func TestAdmissionLetsTheAPIChangeOnlyTheBackupSchedule(t *testing.T) {
+	ns := k8sint.Namespace()
+	api := k8sint.AsServiceAccount(t, platform.SAAPI)
+	c := newInClusterNodeControl(api, ns, nil)
+	c.dbCronJob = "felis-db-backup"
+	ctx := context.Background()
+
+	var current batchv1.CronJob
+	if err := api.Get(ctx, client.ObjectKey{Namespace: ns, Name: c.dbCronJob}, &current); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.setBackupTime(ctx, dailyScheduleTime(current.Spec.Schedule)); err != nil {
+		t.Fatalf("set the backup time: %v", err)
+	}
+
+	tampered := []struct {
+		name string
+		edit func(*batchv1.CronJob)
+	}{
+		{"a shell", func(cj *batchv1.CronJob) {
+			ct := &cj.Spec.JobTemplate.Spec.Template.Spec.Containers[0]
+			ct.Command, ct.Args = []string{"/bin/sh", "-c"}, []string{"id"}
+		}},
+		{"paused", func(cj *batchv1.CronJob) { yes := true; cj.Spec.Suspend = &yes }},
+	}
+	for _, tc := range tampered {
+		var cj batchv1.CronJob
+		if err := api.Get(ctx, client.ObjectKey{Namespace: ns, Name: c.dbCronJob}, &cj); err != nil {
+			t.Fatal(err)
+		}
+		tc.edit(&cj)
+		if err := api.Update(ctx, &cj); !k8sint.DeniedBy(err, "felis-api-cronjobs") {
+			t.Errorf("the backup CronJob %s: %v, want the CronJobs policy to refuse it", tc.name, err)
+		}
+	}
+}
+
 func TestAdmissionLetsTheAPIRunOnlyThePanelsDatabaseJobs(t *testing.T) {
 	api := k8sint.AsServiceAccount(t, platform.SAAPI)
 	c := newInClusterNodeControl(api, k8sint.Namespace(), nil)

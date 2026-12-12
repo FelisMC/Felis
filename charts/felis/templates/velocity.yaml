@@ -53,6 +53,13 @@ spec:
               value: {{ .Values.velocity.gamePort | quote }}
             - name: VELOCITY_XMX
               value: {{ .Values.velocity.xmx | quote }}
+            # A heap set in the panel; the entrypoint prefers it to VELOCITY_XMX.
+            - name: FELIS_PANEL_XMX
+              valueFrom:
+                configMapKeyRef:
+                  name: felis-host-settings
+                  key: velocityXmx
+                  optional: true
           # felis-api keeps the console names here and restarts the proxy when they change.
           envFrom:
             - configMapRef:
