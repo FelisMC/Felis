@@ -122,6 +122,8 @@ type DatabaseConfig struct {
 	URL string `toml:"url"`
 	// Deployment is the database Deployment as "namespace/name", host copy only; pg tools run inside its container. Empty runs them from PATH against url.
 	Deployment string `toml:"deployment"`
+	// BackupKeep is how many daily bundles to keep; 0 keeps the default.
+	BackupKeep int `toml:"backup_keep"`
 }
 
 type VelocityConfig struct {

@@ -41,6 +41,14 @@ var defaultKeep = map[string]int{
 	dbbackup.LabelOffsite:    1,
 }
 
+// bundlesToKeep is how many of label's bundles are kept when -keep is not given; the panel sets the daily count in felis.toml.
+func bundlesToKeep(db config.DatabaseConfig, label string) int {
+	if label == dbbackup.LabelDaily && db.BackupKeep > 0 {
+		return db.BackupKeep
+	}
+	return defaultKeep[label]
+}
+
 func cmdDB(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, dbUsage)
@@ -158,7 +166,7 @@ func dbBackup(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.Wr
 		return 1
 	}
 	if *keep < 0 {
-		*keep = defaultKeep[*label]
+		*keep = bundlesToKeep(db, *label)
 	}
 	o := dbbackup.BackupOptions{
 		DatabaseURL: db.URL, Tools: tools, Dir: *dir, Label: *label, Keep: *keep,
