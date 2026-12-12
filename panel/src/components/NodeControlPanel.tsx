@@ -11,6 +11,7 @@ import { api, humanizeError } from "@/lib/api";
 import { JobStatus } from "@/lib/domain";
 import { useAsync, usePolling, useRefreshSignal } from "@/lib/hooks";
 import type { NodeControlRequest, NodeControlTask } from "@/lib/types";
+import { ClusterJoinSteps } from "./nodes/ClusterJoinSteps";
 import { NodeControlFields } from "./nodes/NodeControlFields";
 import { NodeTaskProgress } from "./nodes/NodeTaskProgress";
 
@@ -74,12 +75,14 @@ export function NodeControlPanel({
     tasks.data?.tasks.some((entry) => entry.state === JobStatus.Running) || task?.state === JobStatus.Running;
   const busy = submitting || !!running;
   const available = tasks.data?.available === true && !tasks.error && distributed !== null;
+  // Inside the cluster the panel only approves nodes; joining one runs on the hosts.
+  const inCluster = tasks.data?.actions !== undefined;
 
   useEffect(() => {
     if (distributed === null) return;
-    setAction(distributed ? "join" : "enable");
+    setAction(inCluster ? "approve" : distributed ? "join" : "enable");
     setConfirmed(false);
-  }, [distributed, controllerHA]);
+  }, [distributed, controllerHA, inCluster]);
 
   const nodeTasks =
     tasks.data?.tasks.filter((entry) => (nodeActions as readonly string[]).includes(entry.request.action)) ?? [];
@@ -99,9 +102,10 @@ export function NodeControlPanel({
   useRefreshSignal(progress.reload);
 
   const needsNode = action !== "enable" && action !== "enable-ha";
-  const needsIP = action === "enable" || action === "join" || action === "join-controller";
+  const needsSSH = needsNode && !inCluster;
+  const needsIP = !inCluster && (action === "enable" || action === "join" || action === "join-controller");
   const ha = action === "enable-ha" || action === "join-controller";
-  const confirmKey = confirmKeys[action] ?? "node_control_confirm_worker";
+  const confirmKey = inCluster ? "node_control_confirm_approve_cluster" : (confirmKeys[action] ?? "node_control_confirm_worker");
   const submitKey = submitLabelKeys[action] ?? "node_control_submit";
 
   async function run(retry = false) {
@@ -119,10 +123,8 @@ export function NodeControlPanel({
         action,
         confirmMaintenance: confirmed,
       };
-      if (needsNode) {
-        startPayload.name = name.trim();
-        startPayload.sshTarget = ssh.trim();
-      }
+      if (needsNode) startPayload.name = name.trim();
+      if (needsSSH) startPayload.sshTarget = ssh.trim();
       if (needsIP) {
         startPayload.externalIP = ip.trim();
         startPayload.peers = peers.split(/[\s,]+/).filter(Boolean);
@@ -143,8 +145,11 @@ export function NodeControlPanel({
     }
   }
 
-  const showForm = distributed === true || (distributed === false && enabling);
-  const valid = confirmed && (!needsNode || (!!name.trim() && !!ssh.trim())) && (!needsIP || !!ip.trim());
+  const showForm = inCluster
+    ? distributed === true && action === "approve"
+    : distributed === true || (distributed === false && enabling);
+  const valid =
+    confirmed && (!needsNode || !!name.trim()) && (!needsSSH || !!ssh.trim()) && (!needsIP || !!ip.trim());
   const hasPollError = Boolean(progress.error || tasks.error);
 
   return (
@@ -153,7 +158,9 @@ export function NodeControlPanel({
         <CardTitle>{t("node_control_title")}</CardTitle>
       </CardHeader>
       <CardContent className="space-y-5">
-        <p className="text-sm leading-relaxed text-muted-foreground">{t("node_control_description")}</p>
+        <p className="text-sm leading-relaxed text-muted-foreground">
+          {t(inCluster ? "node_control_description_cluster" : "node_control_description")}
+        </p>
         {tasks.loading && !tasks.data && (
           <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" />
@@ -182,7 +189,8 @@ export function NodeControlPanel({
         {distributed === null && (
           <p role="status" className="text-sm text-muted-foreground">{t("node_control_mode_loading")}</p>
         )}
-        {distributed === false && !enabling && (
+        {inCluster && <ClusterJoinSteps runbook={runbook} />}
+        {distributed === false && !enabling && !inCluster && (
           <div className="space-y-3 rounded-lg border border-border p-4">
             <p className="text-sm leading-relaxed">{t("node_control_enable_required")}</p>
             <Button
@@ -199,12 +207,13 @@ export function NodeControlPanel({
         {showForm && (
           <>
             <NodeControlFields
-              distributed={distributed}
+              chooseAction={distributed === true && !inCluster}
               controllerHA={controllerHA}
               available={available}
               busy={busy}
               action={action}
               needsNode={needsNode}
+              needsSSH={needsSSH}
               needsIP={needsIP}
               ha={ha}
               name={name}
@@ -259,13 +268,15 @@ export function NodeControlPanel({
             </div>
           </>
         )}
-        <details className="rounded-lg border border-border p-4">
-          <summary className="cursor-pointer text-sm font-medium">{t("node_control_prerequisites")}</summary>
-          <p className="mt-3 text-sm leading-relaxed text-muted-foreground">{t("node_control_prerequisites_body")}</p>
-          <Button asChild variant="outline" size="sm" className="mt-3">
-            <a href={runbook} target="_blank" rel="noopener noreferrer">{t("platform_distribution_runbook")}</a>
-          </Button>
-        </details>
+        {!inCluster && (
+          <details className="rounded-lg border border-border p-4">
+            <summary className="cursor-pointer text-sm font-medium">{t("node_control_prerequisites")}</summary>
+            <p className="mt-3 text-sm leading-relaxed text-muted-foreground">{t("node_control_prerequisites_body")}</p>
+            <Button asChild variant="outline" size="sm" className="mt-3">
+              <a href={runbook} target="_blank" rel="noopener noreferrer">{t("platform_distribution_runbook")}</a>
+            </Button>
+          </details>
+        )}
         <NodeTaskProgress
           id={id}
           nodeTasks={nodeTasks}

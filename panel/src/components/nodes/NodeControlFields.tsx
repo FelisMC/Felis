@@ -10,12 +10,13 @@ const IP_HINT_KEYS: Partial<Record<NodeControlRequest["action"], string>> = {
 };
 
 interface NodeControlFieldsProps {
-  distributed: boolean | null;
+  chooseAction: boolean;
   controllerHA: boolean;
   available: boolean;
   busy: boolean;
   action: NodeControlRequest["action"];
   needsNode: boolean;
+  needsSSH: boolean;
   needsIP: boolean;
   ha: boolean;
   name: string;
@@ -36,12 +37,13 @@ interface NodeControlFieldsProps {
 }
 
 export function NodeControlFields({
-  distributed,
+  chooseAction,
   controllerHA,
   available,
   busy,
   action,
   needsNode,
+  needsSSH,
   needsIP,
   ha,
   name,
@@ -66,7 +68,7 @@ export function NodeControlFields({
   return (
     <>
       <div className="grid gap-5 md:grid-cols-2">
-        {distributed === true && (
+        {chooseAction && (
           <div className="space-y-2">
             <Label htmlFor="node-action">{t("node_control_action")}</Label>
             <Select
@@ -91,29 +93,29 @@ export function NodeControlFields({
           </div>
         )}
         {needsNode && (
-          <>
-            <div className="space-y-2">
-              <Label htmlFor="node-name">{t("node_control_name")}</Label>
-              <Input
-                id="node-name"
-                value={name}
-                disabled={!available || busy}
-                onChange={(e) => onNameChange(e.target.value)}
-                placeholder={action === "join-controller" ? "controller-02" : "worker-01"}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="node-ssh">{t("node_control_ssh")}</Label>
-              <Input
-                id="node-ssh"
-                value={ssh}
-                disabled={!available || busy}
-                onChange={(e) => onSSHChange(e.target.value)}
-                placeholder="root@192.168.1.20"
-              />
-              <p className="text-xs text-muted-foreground">{t("node_control_ssh_hint")}</p>
-            </div>
-          </>
+          <div className="space-y-2">
+            <Label htmlFor="node-name">{t("node_control_name")}</Label>
+            <Input
+              id="node-name"
+              value={name}
+              disabled={!available || busy}
+              onChange={(e) => onNameChange(e.target.value)}
+              placeholder={action === "join-controller" ? "controller-02" : "worker-01"}
+            />
+          </div>
+        )}
+        {needsSSH && (
+          <div className="space-y-2">
+            <Label htmlFor="node-ssh">{t("node_control_ssh")}</Label>
+            <Input
+              id="node-ssh"
+              value={ssh}
+              disabled={!available || busy}
+              onChange={(e) => onSSHChange(e.target.value)}
+              placeholder="root@192.168.1.20"
+            />
+            <p className="text-xs text-muted-foreground">{t("node_control_ssh_hint")}</p>
+          </div>
         )}
         {needsIP && (
           <>

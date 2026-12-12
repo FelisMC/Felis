@@ -152,6 +152,25 @@ describe("host node management", () => {
     await userEvent.click(screen.getByRole("button", { name: "Enable distributed deployment" }));
     expect(calls.startNodeTask).toHaveBeenCalledWith({ action: "enable", externalIP: "192.0.2.10", peers: [], confirmMaintenance: true });
   });
+  it("inside the cluster lists the host steps to add a worker and approves it by name alone", async () => {
+    const user = userEvent.setup();
+    calls.nodeTasks.mockResolvedValue({ available: true, actions: ["approve", "fence", "doctor"], tasks: [] });
+    const running = { ...failed, state: "running" as const, request: { action: "approve" as const, name: "worker-01", confirmMaintenance: true } };
+    calls.startNodeTask.mockResolvedValue(running); calls.nodeTask.mockResolvedValue(running);
+    const view = render(<NodeControlPanel distributed={false} />);
+    expect(await screen.findByRole("heading", { name: "Add a worker" })).toBeTruthy();
+    expect(screen.getByText(/sudo felis node join --server/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Enable distributed deployment" })).toBeNull();
+    expect(screen.queryByLabelText("Node name")).toBeNull();
+    view.rerender(<NodeControlPanel distributed />);
+    await waitFor(() => expect(screen.getByLabelText("Node name")).toHaveProperty("disabled", false));
+    expect(screen.queryByRole("combobox", { name: "Operation" })).toBeNull();
+    expect(screen.queryByLabelText("SSH target")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Node name"), { target: { value: "worker-01" } });
+    await user.click(screen.getByRole("switch"));
+    await user.click(screen.getByRole("button", { name: "Execute operation" }));
+    expect(calls.startNodeTask).toHaveBeenCalledWith({ action: "approve", name: "worker-01", confirmMaintenance: true });
+  });
   it("reports a host connection failure and disables changes", async () => {
     calls.nodeTasks.mockRejectedValue({ status: 503, code: "node_control_unavailable" });
     render(<NodeControlPanel distributed={false} />);
