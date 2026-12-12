@@ -24,7 +24,7 @@ metadata:
     {{- include "felis.labels" . | nindent 4 }}
     app.kubernetes.io/component: cloudflared
 spec:
-  replicas: 1
+  replicas: {{ if include "felis.controllerHA" . }}2{{ else }}1{{ end }}
   selector:
     matchLabels:
       app.kubernetes.io/name: felis
@@ -36,7 +36,7 @@ spec:
         app.kubernetes.io/component: cloudflared
     spec:
       automountServiceAccountToken: false
-      {{- with include "felis.controlPlanePlacement" . }}{{ . | nindent 6 }}{{- end }}
+      {{- with include "felis.floatingPlacement" . }}{{ . | nindent 6 }}{{- end }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532

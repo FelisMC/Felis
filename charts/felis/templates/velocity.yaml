@@ -1,6 +1,8 @@
 {{- if .Values.velocity.enabled }}
+{{- $ha := include "felis.controllerHA" . }}
 apiVersion: apps/v1
-kind: Deployment
+# Under controller HA every controller runs a proxy, so players reach the game port on any of them.
+kind: {{ if $ha }}DaemonSet{{ else }}Deployment{{ end }}
 metadata:
   name: felis-velocity
   namespace: {{ .Release.Namespace }}
@@ -9,10 +11,18 @@ metadata:
     app.kubernetes.io/component: velocity
     app.kubernetes.io/part-of: felis-control-plane
 spec:
+  {{- if $ha }}
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+      maxSurge: 0
+  {{- else }}
   replicas: 1
   # The hostPort allows one proxy per node, so the old pod goes before the new one starts.
   strategy:
     type: Recreate
+  {{- end }}
   selector:
     matchLabels:
       app.kubernetes.io/name: felis
@@ -25,7 +35,7 @@ spec:
         app.kubernetes.io/part-of: felis-control-plane
     spec:
       automountServiceAccountToken: false
-      {{- with include "felis.controlPlanePlacement" . }}{{ . | nindent 6 }}{{- end }}
+      {{- with include "felis.placement" (dict "root" . "withDatabase" false "failover" false) }}{{ . | nindent 6 }}{{- end }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000

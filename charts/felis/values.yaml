@@ -113,6 +113,13 @@ distributed:
   # Name of the controller node; empty takes the node the control-plane pods run on.
   controllerNode: ""
 
+# Controller high availability lets any controller run the control plane and keeps its volumes, and the login and lobby worlds, as Longhorn replicas; it needs distributed.enabled.
+# deploy/install.sh --ha turns it on for a fresh install and installs Longhorn.
+controllerHA:
+  enabled: false
+  # The replicated StorageClass this chart creates on Longhorn.
+  storageClassName: felis-replicated
+
 controlPlane:
   # Pin control-plane workloads to control-plane nodes (protected by Kubernetes NodeRestriction).
   requireControlPlaneNode: true

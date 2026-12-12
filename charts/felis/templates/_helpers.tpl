@@ -105,6 +105,25 @@ true
 {{- end -}}
 {{- end -}}
 
+{{/* "true" when any controller may run the control plane on replicated volumes. */}}
+{{- define "felis.controllerHA" -}}
+{{- if .Values.controllerHA.enabled -}}
+{{- if not (include "felis.distributed" .) -}}
+{{- fail "controllerHA.enabled needs distributed.enabled: controller high availability builds on multi-node mode" -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end -}}
+
+{{/* felis.storageClass is the StorageClass of the chart's volumes, or "" for the cluster default. */}}
+{{- define "felis.storageClass" -}}
+{{- if include "felis.controllerHA" . -}}
+{{- .Values.controllerHA.storageClassName -}}
+{{- else -}}
+{{- .Values.storageClassName -}}
+{{- end -}}
+{{- end -}}
+
 {{/* "true" when the archive service runs. */}}
 {{- define "felis.archiveService" -}}
 {{- if or (include "felis.reaperArchives" .) (include "felis.distributed" .) -}}
@@ -123,6 +142,10 @@ true
   valueFrom:
     fieldRef:
       fieldPath: spec.nodeName
+{{- end }}
+{{- if include "felis.controllerHA" . }}
+- name: FELIS_CONTROLLER_HA
+  value: "true"
 {{- end }}
 {{- end -}}
 
@@ -152,15 +175,43 @@ true
 {{- toJson $args -}}
 {{- end -}}
 
-{{/* The built-in critical class keeps control-plane pods off the kubelet's node-pressure eviction list. */}}
+{{/* felis.controlPlanePlacement places a control-plane pod; under controller HA it shares the database's node, since a replicated volume attaches to one node at a time. */}}
 {{- define "felis.controlPlanePlacement" -}}
+{{- include "felis.placement" (dict "root" . "withDatabase" true "failover" true) -}}
+{{- end -}}
+
+{{/* felis.floatingPlacement places a control-plane pod that mounts no volume another pod shares. */}}
+{{- define "felis.floatingPlacement" -}}
+{{- include "felis.placement" (dict "root" . "withDatabase" false "failover" true) -}}
+{{- end -}}
+
+{{/* The built-in critical class keeps control-plane pods off the kubelet's node-pressure eviction list; with failover under controller HA they leave an unreachable controller after 30 seconds. */}}
+{{- define "felis.placement" -}}
+{{- $root := .root -}}
+{{- $ha := include "felis.controllerHA" $root -}}
 {{- $parts := list "priorityClassName: system-cluster-critical" -}}
-{{- with .Values.controlPlane.nodeSelector -}}
+{{- with $root.Values.controlPlane.nodeSelector -}}
 {{- $parts = append $parts (printf "nodeSelector:%s" (toYaml . | nindent 2)) -}}
 {{- end -}}
-{{- if .Values.controlPlane.requireControlPlaneNode -}}
-{{- $aff := "affinity:\n  nodeAffinity:\n    requiredDuringSchedulingIgnoredDuringExecution:\n      nodeSelectorTerms:\n        - matchExpressions:\n            - key: node-role.kubernetes.io/control-plane\n              operator: Exists\n        - matchExpressions:\n            - key: felis.node-restriction.kubernetes.io/role\n              operator: In\n              values:\n                - controller" -}}
-{{- $parts = append $parts $aff -}}
+{{- $affinity := dict -}}
+{{- if $root.Values.controlPlane.requireControlPlaneNode -}}
+{{- $controlPlane := dict "matchExpressions" (list (dict "key" "node-role.kubernetes.io/control-plane" "operator" "Exists")) -}}
+{{- $controller := dict "matchExpressions" (list (dict "key" "felis.node-restriction.kubernetes.io/role" "operator" "In" "values" (list "controller"))) -}}
+{{- $_ := set $affinity "nodeAffinity" (dict "requiredDuringSchedulingIgnoredDuringExecution" (dict "nodeSelectorTerms" (list $controlPlane $controller))) -}}
+{{- end -}}
+{{- if and $ha .withDatabase -}}
+{{- $database := dict "labelSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" "felis" "app.kubernetes.io/component" "postgres")) "namespaces" (list $root.Release.Namespace) "topologyKey" "kubernetes.io/hostname" -}}
+{{- $_ := set $affinity "podAffinity" (dict "requiredDuringSchedulingIgnoredDuringExecution" (list $database)) -}}
+{{- end -}}
+{{- with $affinity -}}
+{{- $parts = append $parts (printf "affinity:%s" (toYaml . | nindent 2)) -}}
+{{- end -}}
+{{- if and $ha .failover -}}
+{{- $tolerations := list -}}
+{{- range list "node.kubernetes.io/unreachable" "node.kubernetes.io/not-ready" -}}
+{{- $tolerations = append $tolerations (dict "key" . "operator" "Exists" "effect" "NoExecute" "tolerationSeconds" 30) -}}
+{{- end -}}
+{{- $parts = append $parts (printf "tolerations:%s" (toYaml $tolerations | nindent 2)) -}}
 {{- end -}}
 {{- join "\n" $parts -}}
 {{- end -}}

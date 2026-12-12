@@ -89,7 +89,7 @@ spec:
       - apiGroups: ["apps"]
         apiVersions: ["v1"]
         operations: ["CREATE", "UPDATE"]
-        resources: ["deployments"]
+        resources: ["deployments", "daemonsets"]
   matchConditions:
     - name: felis-api
       expression: "request.userInfo.username == 'system:serviceaccount:{{ .Release.Namespace }}:felis-api'"

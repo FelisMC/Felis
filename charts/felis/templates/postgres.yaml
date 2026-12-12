@@ -182,8 +182,8 @@ metadata:
     app.kubernetes.io/component: postgres
 spec:
   accessModes: ["ReadWriteOnce"]
-  {{- if .Values.storageClassName }}
-  storageClassName: {{ .Values.storageClassName | quote }}
+  {{- with include "felis.storageClass" . }}
+  storageClassName: {{ . | quote }}
   {{- end }}
   resources:
     requests:
@@ -214,7 +214,7 @@ spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
       terminationGracePeriodSeconds: 60
-      {{- with include "felis.controlPlanePlacement" . }}{{ . | nindent 6 }}{{- end }}
+      {{- with include "felis.floatingPlacement" . }}{{ . | nindent 6 }}{{- end }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 999

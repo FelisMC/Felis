@@ -11,8 +11,8 @@ metadata:
     app.kubernetes.io/component: api
 spec:
   accessModes: ["ReadWriteOnce"]
-  {{- if .Values.storageClassName }}
-  storageClassName: {{ .Values.storageClassName | quote }}
+  {{- with include "felis.storageClass" . }}
+  storageClassName: {{ . | quote }}
   {{- end }}
   resources:
     requests:
@@ -127,6 +127,11 @@ spec:
             {{- if include "felis.distributed" . }}
             {{- include "felis.distributedEnv" . | nindent 12 }}
             {{- include "felis.archiveEnv" . | nindent 12 }}
+            {{- end }}
+            {{- if include "felis.controllerHA" . }}
+            # The login and lobby worlds follow their servers to any controller.
+            - name: FELIS_SYSTEM_STORAGE_CLASS
+              value: {{ .Values.controllerHA.storageClassName | quote }}
             {{- end }}
             - name: FELIS_SERVICE_TOKEN
               valueFrom:

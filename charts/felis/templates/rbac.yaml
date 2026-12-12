@@ -655,6 +655,12 @@ rules:
     resources: ["deployments"]
     resourceNames: ["felis-api", "felis-cloudflared", "felis-velocity", "registry"]
     verbs: ["get", "update"]
+  {{- if include "felis.controllerHA" . }}
+  - apiGroups: ["apps"]
+    resources: ["daemonsets"]
+    resourceNames: ["felis-velocity"]
+    verbs: ["get", "update"]
+  {{- end }}
   - apiGroups: ["apps"]
     resources: ["deployments"]
     resourceNames: ["felis-cloudflared"]

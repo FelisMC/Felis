@@ -10,8 +10,8 @@ metadata:
     {{- include "felis.labels" . | nindent 4 }}
 spec:
   accessModes: ["ReadWriteOnce"]
-  {{- if .Values.storageClassName }}
-  storageClassName: {{ .Values.storageClassName | quote }}
+  {{- with include "felis.storageClass" . }}
+  storageClassName: {{ . | quote }}
   {{- end }}
   resources:
     requests:
@@ -30,8 +30,8 @@ metadata:
     {{- include "felis.labels" . | nindent 4 }}
 spec:
   accessModes: ["ReadWriteOnce"]
-  {{- if .Values.storageClassName }}
-  storageClassName: {{ .Values.storageClassName | quote }}
+  {{- with include "felis.storageClass" . }}
+  storageClassName: {{ . | quote }}
   {{- end }}
   resources:
     requests:
@@ -106,8 +106,8 @@ metadata:
     app.kubernetes.io/component: watchdog
 spec:
   accessModes: ["ReadWriteOnce"]
-  {{- if .Values.storageClassName }}
-  storageClassName: {{ .Values.storageClassName | quote }}
+  {{- with include "felis.storageClass" . }}
+  storageClassName: {{ . | quote }}
   {{- end }}
   resources:
     requests:

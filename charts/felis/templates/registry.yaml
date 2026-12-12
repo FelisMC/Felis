@@ -10,8 +10,8 @@ metadata:
     app.kubernetes.io/component: registry
 spec:
   accessModes: ["ReadWriteOnce"]
-  {{- if .Values.storageClassName }}
-  storageClassName: {{ .Values.storageClassName | quote }}
+  {{- with include "felis.storageClass" . }}
+  storageClassName: {{ . | quote }}
   {{- end }}
   resources:
     requests:
