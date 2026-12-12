@@ -165,8 +165,6 @@ spec:
                 {{- end }}
                 - -build-tools-status
                 - ""
-                - -k3s-cert-dirs
-                - ""
                 - -alerts-configmap
                 - felis-watchdog
                 - -ignore-file

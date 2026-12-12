@@ -296,6 +296,8 @@ jobs:
             echo "felis doctor in felis-api must reach the cluster as the watchdog does and leave host units alone"
             exit 1
           fi
+          grep -qxF '✓  k3s certificates' <<< "$doctor_out" \
+            || { echo "felis doctor must check the certificates the node's kubelet and API server present"; exit 1; }
           node_ip="$(k3s kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}' | tr ' ' '\n' | grep -m1 -E '^[0-9.]+$')"
           base="https://${node_ip}:30443"
           echo "panel base ${base}"
@@ -410,6 +412,12 @@ jobs:
               || { k3s kubectl -n minecraft describe "minecraftserver/$s"; k3s kubectl -n minecraft logs -l "felis.lolicon.best/server=$s" --all-containers --tail=80; exit 1; }
           done
           k3s kubectl -n felis rollout status deploy/felis-velocity --timeout=3m
+          doctor_out="$(k3s kubectl -n felis exec deploy/felis-api -c api -- felis doctor || true)"
+          if grep -qE 'kube-api:|deployment/felis-velocity' <<< "$doctor_out"; then
+            echo "$doctor_out"
+            echo "felis doctor must find the game proxy Deployment available"
+            exit 1
+          fi
           node_ip="$(k3s kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}' | tr ' ' '\n' | grep -m1 -E '^[0-9.]+$')"
           for i in $(seq 1 30); do
             python3 -c '
@@ -1337,6 +1345,12 @@ jobs:
           fi
           k3s kubectl -n longhorn-system get volumes.longhorn.io
           test "$(k3s kubectl -n longhorn-system get volumes.longhorn.io -o name | wc -l)" -ge "$(wc -l <<< "$claims")"
+          doctor_out="$(k3s kubectl -n felis exec deploy/felis-api -c api -- felis doctor || true)"
+          echo "$doctor_out"
+          if grep -qE 'kube-api:|deployment/felis-velocity' <<< "$doctor_out" || ! grep -qxF '✓  k3s certificates' <<< "$doctor_out"; then
+            echo "felis doctor must find the game proxy DaemonSet available and check the controller's k3s certificates"
+            exit 1
+          fi
 
       - name: Dump cluster state on failure
         if: failure()

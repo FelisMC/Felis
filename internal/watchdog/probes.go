@@ -63,7 +63,9 @@ var controlDeployments = []struct {
 }
 
 // ClusterPrefixes retain alert state when the Kubernetes API cannot be reached.
-var ClusterPrefixes = []string{"deployment/", "system-server/", "server-failed/", "job-failed/", "reaper-stale", "node/"}
+var ClusterPrefixes = []string{"deployment/", "system-server/", "server-failed/", "job-failed/", "reaper-stale", "node/", "k3s-certs/"}
+
+const velocityName = "felis-velocity"
 
 type Cluster struct {
 	Client             client.Client
@@ -82,6 +84,13 @@ func (c Cluster) Check(ctx context.Context, now time.Time) ([]Finding, error) {
 		if f != nil {
 			out = append(out, *f)
 		}
+	}
+	available, want, err := c.velocityReplicas(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if f := velocityFinding(c.ControlNamespace, available, want); f != nil {
+		out = append(out, *f)
 	}
 
 	var servers v1alpha1.MinecraftServerList
@@ -122,6 +131,9 @@ func (c Cluster) Check(ctx context.Context, now time.Time) ([]Finding, error) {
 	}
 	for i := range nodes.Items {
 		out = append(out, nodeFindings(&nodes.Items[i])...)
+		if f := nodeCertFinding(ctx, &nodes.Items[i], now); f != nil {
+			out = append(out, *f)
+		}
 	}
 
 	var egress networkingv1.NetworkPolicy
@@ -164,7 +176,7 @@ func (c Cluster) deployment(ctx context.Context, name, impact, impactEN string) 
 			Key: "deployment/" + name, Severity: Critical, For: controlPlaneFor,
 			Summary:   fmt.Sprintf("控制面组件 %s 不存在：%s", name, impact),
 			SummaryEN: fmt.Sprintf("control-plane Deployment %s is missing: %s", name, impactEN),
-			Hint:      "re-run the installer, or `sudo felis apply`, to recreate it",
+			Hint:      "run the install command again on the controller to recreate it",
 		}, nil
 	}
 	if err != nil {
@@ -183,6 +195,47 @@ func (c Cluster) deployment(ctx context.Context, name, impact, impactEN string) 
 		SummaryEN: fmt.Sprintf("control-plane Deployment %s has no available replica (%d/%d ready): %s", name, d.Status.ReadyReplicas, want, impactEN),
 		Hint:      fmt.Sprintf("kubectl -n %s get pods; kubectl -n %s logs deploy/%s --all-containers", c.ControlNamespace, c.ControlNamespace, name),
 	}, nil
+}
+
+// velocityReplicas reads the game proxy, a DaemonSet under controller HA and a Deployment otherwise; a disabled proxy reads as 0 of 0.
+func (c Cluster) velocityReplicas(ctx context.Context) (available, want int32, err error) {
+	key := client.ObjectKey{Namespace: c.ControlNamespace, Name: velocityName}
+	var d appsv1.Deployment
+	if err := c.Client.Get(ctx, key, &d); err == nil {
+		want = 1
+		if d.Spec.Replicas != nil {
+			want = *d.Spec.Replicas
+		}
+		return d.Status.AvailableReplicas, want, nil
+	} else if !apierrors.IsNotFound(err) {
+		return 0, 0, fmt.Errorf("get deployment %s: %w", velocityName, err)
+	}
+	var ds appsv1.DaemonSet
+	if err := c.Client.Get(ctx, key, &ds); apierrors.IsNotFound(err) {
+		return 0, 0, nil
+	} else if err != nil {
+		return 0, 0, fmt.Errorf("get daemonset %s: %w", velocityName, err)
+	}
+	return ds.Status.NumberAvailable, ds.Status.DesiredNumberScheduled, nil
+}
+
+func velocityFinding(ns string, available, want int32) *Finding {
+	if available >= want {
+		return nil
+	}
+	f := &Finding{
+		Key: "deployment/" + velocityName, Severity: Critical, For: controlPlaneFor,
+		Summary:   fmt.Sprintf("游戏代理 %s 没有可用副本（%d/%d 可用）：玩家无法进入游戏", velocityName, available, want),
+		SummaryEN: fmt.Sprintf("the game proxy %s has no available pod (%d/%d available): no player can join", velocityName, available, want),
+		Hint: fmt.Sprintf("kubectl -n %s get pods -l app.kubernetes.io/component=velocity -o wide; kubectl -n %s logs -l app.kubernetes.io/component=velocity --tail 200",
+			ns, ns),
+	}
+	if available > 0 {
+		f.Severity = Warning
+		f.Summary = fmt.Sprintf("游戏代理 %s 只有 %d/%d 个副本可用：从其余控制节点连入的玩家无法进入游戏", velocityName, available, want)
+		f.SummaryEN = fmt.Sprintf("only %d of %d game proxy %s pods are available: players who connect through the other controllers cannot join", available, want, velocityName)
+	}
+	return f
 }
 
 // Alert on stopped system servers and failed user servers, not ordinary user stops or starts.

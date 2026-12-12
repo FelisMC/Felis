@@ -336,7 +336,7 @@ func collectDoctorConfigChecks(ctx context.Context, env doctorEnv, w watchdogFla
 		relay, beat, _ := env.panel(ctx, cfg.Database.URL)
 		panelRelay, panelBeat = relay != nil, beat != nil
 	}
-	_, owners, ownersErr := watchdogProbes(ctx, w, cfg, env.now, report)
+	cl, owners, ownersErr := watchdogProbes(ctx, w, cfg, env.now, report)
 	report.Findings = append(report.Findings, alertReachFindings(cfg, panelRelay, owners, ownersErr)...)
 	if w.proxyAddr == "" {
 		skip["proxy"] = "no -proxy-addr"
@@ -355,8 +355,8 @@ func collectDoctorConfigChecks(ctx context.Context, env doctorEnv, w watchdogFla
 			skip["scan-db"] = "builds do not scan against the registry's copy"
 		}
 	}
-	if len(splitList(w.certDirs)) == 0 {
-		skip["k3s-certs"] = "no -k3s-cert-dirs"
+	if cl == nil {
+		skip["k3s-certs"] = "the cluster is unreachable"
 	}
 	if w.nodeIP == "" {
 		skip["host-address"] = "no -node-ip"
