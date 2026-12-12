@@ -403,9 +403,10 @@ felis — Felis control-plane CLI
 Usage:
   felis setup-link [-new-link]   Generate or regenerate one-time Web /setup link
   felis status                   Show control-plane pods, services and cronjobs
-  felis logs [api|operator|postgres]
+  felis logs [api|operator|postgres|registry]
                                  Tail control-plane logs (default: api)
-  felis mirror-build-tools       Copy the servers' Java runtimes into the platform registry now
+  felis mirror-build-tools [-only tool,...]
+                                 Copy the servers' Java runtimes into the platform registry now
   felis node list                List cluster nodes
   felis node token [ttl] [--ttl dur] [--out file]
                                  Create a single-use worker join token (default: 10m, max: 1h)
@@ -425,7 +426,41 @@ USAGE
     exec $KUBECTL -n "$NS" get pods,svc,cronjobs
     ;;
   mirror-build-tools)
-    exec $KUBECTL -n "$NS" create job "felis-build-tools-$(date +%s)" --from=cronjob/felis-build-tools
+    shift
+    only=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        -only|--only)
+          [ $# -ge 2 ] || { echo "felis mirror-build-tools: $1 needs a value" >&2; exit 2; }
+          only="$2"
+          shift 2
+          ;;
+        -only=*|--only=*)
+          only="${1#*=}"
+          shift
+          ;;
+        *)
+          echo "felis mirror-build-tools: unknown argument $1 (usage: felis mirror-build-tools [-only tool,...])" >&2
+          exit 2
+          ;;
+      esac
+    done
+    job="felis-build-tools-$(date +%s)"
+    if [ -z "$only" ]; then
+      exec $KUBECTL -n "$NS" create job "$job" --from=cronjob/felis-build-tools
+    fi
+    case "$only" in
+      *[!A-Za-z0-9,._-]*)
+        echo "felis mirror-build-tools: -only takes comma-separated tool names" >&2
+        exit 2
+        ;;
+    esac
+    args_path=/spec/template/spec/containers/0/args/-
+    $KUBECTL -n "$NS" create job "$job" --from=cronjob/felis-build-tools --dry-run=client -o json \
+      | $KUBECTL patch --local -f - --type json -o json \
+          -p "[{\"op\":\"add\",\"path\":\"${args_path}\",\"value\":\"-only\"},{\"op\":\"add\",\"path\":\"${args_path}\",\"value\":\"${only}\"}]" \
+      | $KUBECTL -n "$NS" create -f -
+    exit 0
     ;;
   logs)
     shift
@@ -609,8 +644,23 @@ quarantine_controller_registration() {
 
 quarantine_controller_registration
 
+# helm_too_old is true for Helm before 3.14, which lacks --reset-then-reuse-values.
+helm_too_old() {
+  local v major minor
+  v="$(helm version --template '{{.Version}}' 2>/dev/null || true)"
+  v="${v#v}"
+  major="${v%%.*}"
+  minor="${v#*.}"
+  minor="${minor%%.*}"
+  [[ "$major" =~ ^[0-9]+$ && "$minor" =~ ^[0-9]+$ ]] || return 0
+  [ "$major" -lt 3 ] || { [ "$major" -eq 3 ] && [ "$minor" -lt 14 ]; }
+}
+
 install_helm() {
   if command -v helm >/dev/null 2>&1; then
+    if helm_too_old; then
+      die "$(command -v helm) is Helm $(helm version --short 2>/dev/null || echo '(unknown version)'); Felis needs Helm 3.14 or newer. Upgrade it, or remove it so this installer installs Helm ${HELM_VERSION}."
+    fi
     return 0
   fi
   local expected_sha=""
@@ -678,33 +728,43 @@ server_egress_deny_args() {
   )
 }
 
+# Helm applies a chart's crds/ only on the first install, so every run applies them before upgrading.
+apply_chart_crds() {
+  local chart="$1"
+  helm show crds "$chart" \
+    | /usr/local/bin/k3s kubectl apply --server-side --force-conflicts --field-manager=felis-install -f - >/dev/null
+}
+
+# run_helm keeps the values earlier runs or the operator set; flags given now override them.
 run_helm() {
   local chart="$1"
   shift
   recover_stuck_helm_release
+  apply_chart_crds "$chart" || return 1
   helm upgrade --install felis "$chart" \
     --namespace "$NAMESPACE" --create-namespace \
+    --reset-then-reuse-values \
     "$@"
 }
 
-# deploy_release_chart installs the chart published for one release, after checking it names that release and pins its image by digest.
-deploy_release_chart() {
-  local tag="$1" dir chart app_version
-  shift
+# deploy_chart installs one published chart after checking that it pins its image by digest and, for a release, names that release.
+deploy_chart() {
+  local version="$1" release="$2" dir chart app_version
+  shift 2
   dir="$(mktemp -d)"
-  if ! helm pull "$CHART_OCI" --version "${tag#v}" -d "$dir"; then
+  if ! helm pull "$CHART_OCI" --version "$version" -d "$dir" >/dev/null; then
     rm -rf "$dir"
-    die "could not pull the Felis ${tag} chart from ${CHART_OCI}"
+    die "could not pull the Felis chart ${version} from ${CHART_OCI}"
   fi
   chart="$(find "$dir" -maxdepth 1 -name '*.tgz' -print -quit)"
   app_version="$(helm show chart "$chart" | awk '$1 == "appVersion:" { gsub(/"/, "", $2); print $2; exit }')"
-  if [ "$app_version" != "$tag" ] || ! helm show values "$chart" | grep -Eq '^  digest: "?sha256:[0-9a-f]{64}"?$'; then
+  if { [ -n "$release" ] && [ "$app_version" != "$release" ]; } || ! helm show values "$chart" | grep -Eq '^  digest: "?sha256:[0-9a-f]{64}"?$'; then
     rm -rf "$dir"
-    die "the ${tag} chart at ${CHART_OCI} names release '${app_version}' or leaves its image unpinned; refusing to install it"
+    die "the chart ${version} at ${CHART_OCI} names release '${app_version}' or leaves its image unpinned; refusing to install it"
   fi
   if ! run_helm "$chart" "$@"; then
     rm -rf "$dir"
-    die "Helm deployment of ${tag} failed; verify connectivity or pass --dev explicitly"
+    die "Helm deployment of ${chart##*/} failed; see the Helm output above"
   fi
   rm -rf "$dir"
 }
@@ -718,10 +778,10 @@ fi
 if [ "$CHANNEL" = "dev" ]; then
   log "deploying Felis (dev) via Helm..."
   # Builds of main publish charts 0.0.0-main.<UTC timestamp> that pin their images by digest; the range excludes release charts.
-  run_helm "$CHART_OCI" --version '>=0.0.0-main.0 <0.0.0-n' "${EGRESS_DENY_ARGS[@]}" "${HELM_EULA_ARGS[@]+"${HELM_EULA_ARGS[@]}"}"
+  deploy_chart '>=0.0.0-main.0 <0.0.0-n' "" "${EGRESS_DENY_ARGS[@]}" "${HELM_EULA_ARGS[@]+"${HELM_EULA_ARGS[@]}"}"
 else
   log "deploying Felis (${CHANNEL}) via Helm..."
-  deploy_release_chart "$CHANNEL" "${EGRESS_DENY_ARGS[@]}" "${HELM_EULA_ARGS[@]+"${HELM_EULA_ARGS[@]}"}"
+  deploy_chart "${CHANNEL#v}" "$CHANNEL" "${EGRESS_DENY_ARGS[@]}" "${HELM_EULA_ARGS[@]+"${HELM_EULA_ARGS[@]}"}"
   worker_sha="$(curl -fsSL "https://github.com/${FELIS_REPO}/releases/download/${CHANNEL}/SHA256SUMS" | release_sum "felis-linux-${arch}" || true)"
   if [[ "$worker_sha" =~ ^[0-9a-f]{64}$ ]]; then
     WORKER_INSTALL="curl -fsSL https://raw.githubusercontent.com/${FELIS_REPO}/${CHANNEL}/deploy/install.sh | sudo bash -s -- --worker --version ${CHANNEL} --cli-sha256 ${worker_sha}"
