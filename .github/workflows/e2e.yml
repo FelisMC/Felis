@@ -59,7 +59,7 @@ jobs:
         run: bash -n deploy/install.sh
 
       - name: Install Helm
-        uses: azure/setup-helm@b9e51907a09c216f16ebe8536097933489208112 # v4.3.0
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: v3.17.3
 
@@ -78,7 +78,7 @@ jobs:
           echo "version=dev-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
 
       - name: Build local linux/amd64 Felis image
-        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/amd64
@@ -98,7 +98,7 @@ jobs:
         run: grep -E '^[A-Z0-9_]+=' deploy/game-stack.lock >> "$GITHUB_OUTPUT"
 
       - name: Build local linux/amd64 proxy image
-        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: deploy/velocity/Dockerfile
@@ -120,7 +120,7 @@ jobs:
           cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=e2e-velocity' || '' }}
 
       - name: Build local linux/amd64 login space image
-        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: deploy/limbo/Dockerfile
@@ -139,7 +139,7 @@ jobs:
           cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=e2e-login' || '' }}
 
       - name: Build local linux/amd64 lobby image
-        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: deploy/lobby/Dockerfile
@@ -425,7 +425,7 @@ jobs:
           fi
           test "$(sql "SELECT count(*) FROM world_backups WHERE server_name = 'e2e' AND status = 'present'")" -ge 1
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
 
