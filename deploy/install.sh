@@ -589,14 +589,58 @@ run_verified_k3s_installer() {
   rm -f "$script"
 }
 
+# installed_k3s_version prints the installed k3s version, such as v1.36.4+k3s1.
+installed_k3s_version() {
+  /usr/local/bin/k3s --version 2>/dev/null | awk '$1 == "k3s" && $2 == "version" { print $3; exit }'
+}
+
+k3s_minor() {
+  local v="${1#v}"
+  v="${v#*.}"
+  printf '%s\n' "${v%%.*}"
+}
+
+# k3s_older succeeds when version $1 sorts before version $2.
+k3s_older() {
+  [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n1)" = "$1" ]
+}
+
+# k3s_update_allowed succeeds when k3s $1 may move to K3S_VERSION: Kubernetes moves up one minor version at a time.
+k3s_update_allowed() {
+  local have="$1"
+  [ -n "$have" ] && k3s_older "$have" "$K3S_VERSION" || return 1
+  if [ "$(( $(k3s_minor "$K3S_VERSION") - $(k3s_minor "$have") ))" -gt 1 ]; then
+    log "WARNING: k3s ${have} is more than one minor version behind ${K3S_VERSION} and stays as it is; update it one minor version at a time (https://docs.felismc.com/en/operations/upgrade#k3s)."
+    return 1
+  fi
+}
+
+# controller_k3s_version prints the version of the controller this worker has joined, or nothing before it joins.
+controller_k3s_version() {
+  local kubeconfig=/var/lib/rancher/k3s/agent/kubelet.kubeconfig
+  [ -f "$kubeconfig" ] || return 0
+  /usr/local/bin/k3s kubectl --kubeconfig "$kubeconfig" --request-timeout=10s version -o json 2>/dev/null \
+    | sed -n 's/.*"gitVersion": *"\([^"]*\)".*/\1/p' | tail -n1
+}
+
 configure_firewalld_for_k3s
 
 if [ "$MODE" = "worker" ]; then
+  have="$(installed_k3s_version)"
+  controller="$(controller_k3s_version)"
   if [ ! -x /usr/local/bin/k3s ]; then
     log "installing k3s agent binary ${K3S_VERSION} (not started yet)..."
     run_verified_k3s_installer worker
+  elif [ -n "$controller" ] && k3s_older "$controller" "$K3S_VERSION"; then
+    log "WARNING: the controller runs k3s ${controller}, older than ${K3S_VERSION}; k3s on this worker stays at ${have} until the controller is updated first."
+  elif k3s_update_allowed "$have"; then
+    log "updating k3s agent ${have} -> ${K3S_VERSION}..."
+    run_verified_k3s_installer worker
+    if systemctl is-active --quiet k3s-agent; then
+      systemctl restart k3s-agent
+    fi
   else
-    log "k3s binary already installed"
+    log "k3s ${have:-binary} already installed"
   fi
   install_shell_profile
   install_felis_cli
@@ -611,7 +655,14 @@ if [ ! -f /etc/rancher/k3s/k3s.yaml ]; then
   log "installing k3s controller ${K3S_VERSION}..."
   run_verified_k3s_installer controller
 else
-  log "k3s already installed"
+  have="$(installed_k3s_version)"
+  if k3s_update_allowed "$have"; then
+    # Running pods keep running while k3s restarts on the new version.
+    log "updating k3s ${have} -> ${K3S_VERSION}..."
+    run_verified_k3s_installer controller
+  else
+    log "k3s ${have:-(unknown version)} already installed"
+  fi
 fi
 
 install_shell_profile
@@ -863,6 +914,20 @@ wait_for_api_ready() {
 }
 
 wait_for_api_ready
+
+# report_lagging_workers names the workers whose k3s differs from this controller's, with the command that updates them.
+report_lagging_workers() {
+  local want lagging
+  want="$(installed_k3s_version)"
+  lagging="$(/usr/local/bin/k3s kubectl get nodes -l '!node-role.kubernetes.io/control-plane' \
+    -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.nodeInfo.kubeletVersion}{"\n"}{end}' 2>/dev/null \
+    | awk -v want="$want" 'NF == 2 && $2 != want { printf "%s%s (%s)", sep, $1, $2; sep = ", " }')"
+  [ -n "$want" ] && [ -n "$lagging" ] || return 0
+  log "WARNING: these workers run a different k3s than this controller (${want}): ${lagging}"
+  log "  update each one by running on it: ${WORKER_INSTALL:-curl -fsSL https://raw.githubusercontent.com/${FELIS_REPO}/main/deploy/install.sh | sudo bash -s -- --worker}"
+}
+
+report_lagging_workers
 
 # Run the nightly jobs once now: servers need the Java runtimes, and the panel starts with a backup and a version record.
 for job in felis-build-tools felis-db-backup felis-update-check; do
