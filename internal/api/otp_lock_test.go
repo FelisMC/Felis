@@ -25,12 +25,6 @@ func (m *noticeMailer) SendNotice(_ context.Context, email, subject, body string
 	return nil
 }
 
-func (m *noticeMailer) noticeCount() int {
-	m.noticeMu.Lock()
-	defer m.noticeMu.Unlock()
-	return len(m.notices)
-}
-
 func TestLoginDoorLocksAfterDailyWrongCodeBudget(t *testing.T) {
 	api, repo, _ := seedLoginEmailAPI(t)
 	mailer := &noticeMailer{}
