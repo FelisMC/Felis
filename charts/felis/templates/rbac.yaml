@@ -33,6 +33,52 @@ metadata:
   labels:
     {{- include "felis.labels" . | nindent 4 }}
 automountServiceAccountToken: false
+---
+# The panel's database restore Job stops and starts felis-api and felis-operator around the restore.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: felis-db-restore
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: felis-db-restore
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments/scale"]
+    resourceNames: ["felis-api", "felis-operator"]
+    verbs: ["patch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["felis-node-tasks"]
+    verbs: ["get", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: felis-db-restore
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: felis-db-restore
+subjects:
+  - kind: ServiceAccount
+    name: felis-db-restore
+    namespace: {{ .Release.Namespace }}
 {{- end }}
 {{- if .Values.cronjobs.reaper.enabled }}
 ---
@@ -186,6 +232,19 @@ rules:
     resources: ["cronjobs"]
     resourceNames: ["felis-reaper"]
     verbs: ["get"]
+  # The panel's support bundle lists the workloads here.
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets"]
+    verbs: ["list"]
+  - apiGroups: ["batch"]
+    resources: ["cronjobs"]
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["services", "events"]
+    verbs: ["list"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -318,6 +377,19 @@ rules:
   - apiGroups: [""]
     resources: ["pods/log"]
     verbs: ["get"]
+  # The panel's support bundle lists the workloads here.
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets"]
+    verbs: ["list"]
+  - apiGroups: ["batch"]
+    resources: ["jobs", "cronjobs"]
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["services", "persistentvolumeclaims", "events"]
+    verbs: ["list"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -372,8 +444,28 @@ rules:
     verbs: ["create"]
   - apiGroups: [""]
     resources: ["configmaps"]
-    resourceNames: ["felis-node-tasks", "felis-velocity-link"]
+    resourceNames: ["felis-node-tasks", "felis-velocity-link", "felis-watchdog"]
     verbs: ["get", "update"]
+  # Database tasks run as Jobs of the felis-db-backup CronJob's pod; the felis-api-jobs policy admits only those.
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create", "get"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  # The panel's support bundle lists the workloads here.
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets"]
+    verbs: ["list"]
+  - apiGroups: ["batch"]
+    resources: ["jobs", "cronjobs"]
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["services", "persistentvolumeclaims", "events"]
+    verbs: ["list"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["list"]
   - apiGroups: ["apps"]
     resources: ["deployments"]
     verbs: ["create"]
@@ -392,7 +484,7 @@ rules:
     verbs: ["get"]
   - apiGroups: ["batch"]
     resources: ["cronjobs"]
-    resourceNames: ["felis-watchdog", "felis-build-tools"]
+    resourceNames: ["felis-watchdog", "felis-build-tools", "felis-db-backup"]
     verbs: ["get"]
   - apiGroups: [""]
     resources: ["services"]
@@ -513,6 +605,14 @@ rules:
     resources: ["cronjobs"]
     resourceNames: ["felis-build-tools"]
     verbs: ["get"]
+  # Each run leaves its open alerts in felis-watchdog for the panel.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["felis-watchdog"]
+    verbs: ["get", "update"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -543,7 +643,7 @@ rules:
     verbs: ["get", "list", "patch"]
   - apiGroups: [""]
     resources: ["persistentvolumes"]
-    verbs: ["get"]
+    verbs: ["get", "list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

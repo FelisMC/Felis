@@ -154,6 +154,12 @@ spec:
                 - ""
                 - -k3s-cert-dirs
                 - ""
+                - -alerts-configmap
+                - felis-watchdog
+                - -ignore-file
+                - /etc/felis-watchdog/ignored.json
+                - -quiet-file
+                - /etc/felis-watchdog/quiet-until
               env:
                 - name: FELIS_SMTP_PASSWORD
                   valueFrom:
@@ -175,6 +181,9 @@ spec:
                   mountPath: /tmp
                 - name: state
                   mountPath: /var/lib/felis/watchdog
+                - name: owner-choices
+                  mountPath: /etc/felis-watchdog
+                  readOnly: true
           volumes:
             - name: config
               secret:
@@ -184,6 +193,11 @@ spec:
             - name: state
               persistentVolumeClaim:
                 claimName: felis-watchdog
+            # The panel keeps the ignored alerts and the quiet window in this ConfigMap.
+            - name: owner-choices
+              configMap:
+                name: felis-watchdog
+                optional: true
 ---
 {{- end }}
 {{- if .Values.cronjobs.updateCheck.enabled }}

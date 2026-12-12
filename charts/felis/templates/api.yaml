@@ -111,6 +111,14 @@ spec:
             {{- if .Values.backups.enabled }}
             - name: FELIS_BACKUP_PVC
               value: felis-backups
+            {{- if .Values.cronjobs.dbBackup.enabled }}
+            - name: FELIS_DB_BACKUP_CRONJOB
+              value: felis-db-backup
+            {{- end }}
+            {{- end }}
+            {{- if .Values.cronjobs.watchdog.enabled }}
+            - name: FELIS_WATCHDOG_CONFIGMAP
+              value: felis-watchdog
             {{- end }}
             - name: FELIS_SERVICE_TOKEN
               valueFrom:
