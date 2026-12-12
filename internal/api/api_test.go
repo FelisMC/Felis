@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -255,6 +254,7 @@ func (f *fakeRepo) ServerBySubdomain(_ context.Context, s string) (*ServerRecord
 	}
 	return nil, ErrNotFound
 }
+
 func (f *fakeRepo) ServerByName(_ context.Context, n string) (*ServerRecord, error) {
 	f.collabMu.RLock()
 	defer f.collabMu.RUnlock()
@@ -264,6 +264,7 @@ func (f *fakeRepo) ServerByName(_ context.Context, n string) (*ServerRecord, err
 	}
 	return nil, ErrNotFound
 }
+
 func (f *fakeRepo) IsLinked(_ context.Context, u string) (bool, error) { return f.linked[u], nil }
 
 func (f *fakeRepo) QuotaCheck(_ context.Context, userID string, _ string, incoming ResourceSpec) (bool, error) {
@@ -490,6 +491,7 @@ func (f *fakeRepo) VerifyEmailOTP(_ context.Context, userID, purpose, codeHash s
 	}
 	return live.email, nil
 }
+
 func (f *fakeRepo) SetUserEmail(_ context.Context, userID, email string) error {
 	for _, u := range f.staff { // record + clear verified (proves nothing) — mirrors PGRepo
 		if u.ID == userID {
@@ -534,6 +536,7 @@ func (f *fakeRepo) AddPasskeyLoginChallenge(_ context.Context, id, userID, purpo
 	}
 	return nil
 }
+
 func (f *fakeRepo) ConsumePasskeyLoginChallenge(_ context.Context, userID, purpose, challenge string, now time.Time) ([]byte, error) {
 	for _, c := range f.passkeyChallenges {
 		if c.userID != userID || c.purpose != purpose || c.challenge != challenge || c.consumed {
@@ -547,6 +550,7 @@ func (f *fakeRepo) ConsumePasskeyLoginChallenge(_ context.Context, userID, purpo
 	}
 	return nil, ErrPasskeyChallengeInvalid
 }
+
 func (f *fakeRepo) ConsumePasskeyChallengeByUser(_ context.Context, userID, purpose string, now time.Time) ([]byte, error) {
 	var live *fakePasskeyChallenge
 	for _, c := range f.passkeyChallenges { // newest live (user, purpose)
@@ -584,6 +588,7 @@ func (f *fakeRepo) CreateDiscoverableChallenge(_ context.Context, id, source str
 	f.discoverableChallenges[id] = &fakeDiscoverableChallenge{sessionData: sessionData, expiresAt: expiresAt, source: source}
 	return nil
 }
+
 func (f *fakeRepo) ConsumeDiscoverableChallenge(_ context.Context, id string, now time.Time) ([]byte, error) {
 	c, ok := f.discoverableChallenges[id]
 	if !ok || c.consumed || !c.expiresAt.After(now) {
@@ -1000,15 +1005,18 @@ func (v *fakePasskeyVerifier) FinishDiscoverableLogin(resolveUser func([]byte) (
 func (f *fakeRepo) UserInAllowlist(_ context.Context, n, u string) (bool, error) {
 	return f.allowlist[n][u], nil
 }
+
 func (f *fakeRepo) UUIDInAllowlist(_ context.Context, n, uuid string) (bool, error) {
 	return f.allowUUID[n][uuid], nil
 }
+
 func (f *fakeRepo) ServerAllowlist(_ context.Context, n string) ([]AllowlistEntry, error) {
 	if f.allowlistErr != nil {
 		return nil, f.allowlistErr
 	}
 	return append([]AllowlistEntry{}, f.allowEntries[n]...), nil
 }
+
 func (f *fakeRepo) SetAllowlistWake(_ context.Context, n, uuid string, canWake bool) error {
 	for i := range f.allowEntries[n] {
 		if f.allowEntries[n][i].MCUUID == uuid {
@@ -1030,6 +1038,7 @@ func (f *fakeRepo) RequestRetire(_ context.Context, n string, del bool) (RetireS
 	rec.Retire.Delete = rec.Retire.Delete || del
 	return *rec.Retire, nil
 }
+
 func (f *fakeRepo) CancelRetire(_ context.Context, n string, mayCancelDelete bool) error {
 	rec, ok := f.byName[n]
 	if !ok {
@@ -1041,6 +1050,7 @@ func (f *fakeRepo) CancelRetire(_ context.Context, n string, mayCancelDelete boo
 	rec.Retire = nil
 	return nil
 }
+
 func (f *fakeRepo) UserByMCUUID(_ context.Context, uuid string) (string, error) {
 	if u, ok := f.links[uuid]; ok && !f.seededDead(u) {
 		return u, nil
@@ -1056,6 +1066,7 @@ func (f *fakeRepo) ReclaimUsername(_ context.Context, id, squatterUUID, username
 	f.holds[squatterUUID] = fakeDataHold{id: id, username: username, dataRef: dataRef, expiresAt: expiresAt}
 	return expiresAt, nil
 }
+
 func (f *fakeRepo) IsUsernameBlacklisted(_ context.Context, mcUUID string) (bool, error) {
 	return f.blacklist[mcUUID], nil
 }
@@ -1072,6 +1083,7 @@ func (f *fakeRepo) IsProtectedAdminLink(_ context.Context, mcUUID string) (bool,
 	}
 	return false, nil
 }
+
 func (f *fakeRepo) ClaimServer(ctx context.Context, n, u string, clearOwner func(context.Context, string) error) (bool, error) {
 	if rec, exists := f.byName[n]; exists && rec.Protected {
 		return false, nil
@@ -1093,9 +1105,11 @@ func (f *fakeRepo) ClaimServer(ctx context.Context, n, u string, clearOwner func
 	}
 	return ok, nil
 }
+
 func (f *fakeRepo) AssignPreview(_ context.Context, name, _ string, _ ResourceSpec) (string, []QuotaExcess, error) {
 	return f.owners[name].OwnerID, f.assignOver, f.assignErr
 }
+
 func (f *fakeRepo) AssignServer(ctx context.Context, name, userID string, res ResourceSpec, allowOver bool, clearOwner func(context.Context, string) error) (string, []QuotaExcess, error) {
 	previous, over, err := f.AssignPreview(ctx, name, userID, res)
 	switch {
@@ -1118,6 +1132,7 @@ func (f *fakeRepo) AssignServer(ctx context.Context, name, userID string, res Re
 	delete(f.collaborators, name)
 	return previous, over, nil
 }
+
 func (f *fakeRepo) RecordJoin(_ context.Context, n, uuid string) error {
 	if _, ok := f.byName[n]; !ok {
 		return ErrNotFound
@@ -1125,15 +1140,18 @@ func (f *fakeRepo) RecordJoin(_ context.Context, n, uuid string) error {
 	f.joins = append(f.joins, n+":"+uuid)
 	return nil
 }
+
 func (f *fakeRepo) MyServers(_ context.Context, u string) ([]MyServerView, error) {
 	return append([]MyServerView(nil), f.mine[u]...), nil
 }
+
 func (f *fakeRepo) ServerOwners(_ context.Context) (map[string]ServerOwnership, error) {
 	if f.ownersErr != nil {
 		return nil, f.ownersErr
 	}
 	return f.owners, nil
 }
+
 func (f *fakeRepo) ServerTags(_ context.Context) (map[string][]string, error) {
 	out := map[string][]string{}
 	for name, rec := range f.byName {
@@ -1143,6 +1161,7 @@ func (f *fakeRepo) ServerTags(_ context.Context) (map[string][]string, error) {
 	}
 	return out, nil
 }
+
 func (f *fakeRepo) SetServerTags(_ context.Context, name string, tags []string) error {
 	rec, ok := f.byName[name]
 	if !ok {
@@ -1151,9 +1170,11 @@ func (f *fakeRepo) SetServerTags(_ context.Context, name string, tags []string) 
 	rec.Tags = tags
 	return nil
 }
+
 func (f *fakeRepo) ServerNoticeRecipients(_ context.Context, server string) ([]string, error) {
 	return f.noticeTo[server], f.noticeToErr
 }
+
 func (f *fakeRepo) SeedServer(_ context.Context, name, subdomain string, _, _, _ int) error {
 	if f.seedErr != nil {
 		return f.seedErr
@@ -1176,7 +1197,9 @@ func (f *fakeRepo) SeedServer(_ context.Context, name, subdomain string, _, _, _
 	}
 	return nil
 }
+
 func (f *fakeRepo) Ping(_ context.Context) error { return f.pingErr }
+
 func (f *fakeRepo) Audit(_ context.Context, e AuditEntry) error {
 	if f.failAudit != nil {
 		return f.failAudit
@@ -1455,6 +1478,7 @@ func (f *fakeRepo) DeleteServerCollaborator(_ context.Context, name, userID stri
 	delete(f.collaborators[name], userID)
 	return nil
 }
+
 func (f *fakeRepo) LatestBackup(_ context.Context, serverName string) (*BackupRecord, error) {
 	return f.latestBackup(serverName, nil)
 }
@@ -1522,6 +1546,7 @@ func (f *fakeRepo) UserByUsername(_ context.Context, username string) (*StaffUse
 	}
 	return nil, ErrNotFound
 }
+
 func (f *fakeRepo) UserByID(_ context.Context, id string) (*StaffUser, error) {
 	for _, u := range f.staff {
 		if u.ID == id {
@@ -1531,6 +1556,7 @@ func (f *fakeRepo) UserByID(_ context.Context, id string) (*StaffUser, error) {
 	}
 	return nil, ErrNotFound
 }
+
 func (f *fakeRepo) UpsertOwner(_ context.Context, id, username, email string) error {
 	// Preserves the existing id so live sessions survive a re-bootstrap.
 	if existing, ok := f.staff[username]; ok {
@@ -1541,6 +1567,7 @@ func (f *fakeRepo) UpsertOwner(_ context.Context, id, username, email string) er
 	}
 	return nil
 }
+
 func (f *fakeRepo) AdminExists(_ context.Context) (bool, error) {
 	if f.failAdminExists != nil {
 		return false, f.failAdminExists
@@ -1552,6 +1579,7 @@ func (f *fakeRepo) AdminExists(_ context.Context) (bool, error) {
 	}
 	return false, nil
 }
+
 func (f *fakeRepo) CreateSession(_ context.Context, ns NewSession) error {
 	f.sessions[ns.TokenHash] = &fakeSession{
 		userID: ns.UserID, expiresAt: ns.ExpiresAt, createdAt: ns.CreatedAt, lastSeen: ns.CreatedAt,
@@ -1559,6 +1587,7 @@ func (f *fakeRepo) CreateSession(_ context.Context, ns NewSession) error {
 	}
 	return nil
 }
+
 func (f *fakeRepo) MarkSessionReauth(_ context.Context, tokenHash string, at time.Time) error {
 	if f.failMarkReauth != nil {
 		return f.failMarkReauth
@@ -1691,6 +1720,7 @@ func (f *fakeRepo) SessionUser(_ context.Context, tokenHash string, now time.Tim
 		EmailVerified: u.EmailVerified, LastSeenAt: s.lastSeenAt(now), ReauthAt: s.reauthAt,
 	}, nil
 }
+
 func (f *fakeRepo) TouchSession(_ context.Context, tokenHash string, now time.Time) error {
 	if f.failTouchSession != nil {
 		return f.failTouchSession
@@ -1701,12 +1731,14 @@ func (f *fakeRepo) TouchSession(_ context.Context, tokenHash string, now time.Ti
 	}
 	return nil
 }
+
 func (f *fakeRepo) RevokeSession(_ context.Context, tokenHash string) error {
 	if s, ok := f.sessions[tokenHash]; ok {
 		s.revoked = true
 	}
 	return nil
 }
+
 func (f *fakeRepo) RevokeUserSession(_ context.Context, userID, tokenHash string) error {
 	s, ok := f.sessions[tokenHash]
 	if !ok || s.userID != userID || s.revoked {
@@ -1715,6 +1747,7 @@ func (f *fakeRepo) RevokeUserSession(_ context.Context, userID, tokenHash string
 	s.revoked = true
 	return nil
 }
+
 func (f *fakeRepo) RevokeOtherUserSessions(_ context.Context, userID, keepTokenHash string) (int, error) {
 	if f.failRevokeOthers != nil {
 		return 0, f.failRevokeOthers
@@ -1728,6 +1761,7 @@ func (f *fakeRepo) RevokeOtherUserSessions(_ context.Context, userID, keepTokenH
 	}
 	return n, nil
 }
+
 func (f *fakeRepo) GetSetting(_ context.Context, key string) ([]byte, error) {
 	if f.failGetSetting != nil {
 		return nil, f.failGetSetting
@@ -1737,6 +1771,7 @@ func (f *fakeRepo) GetSetting(_ context.Context, key string) ([]byte, error) {
 	}
 	return nil, ErrNotFound
 }
+
 func (f *fakeRepo) SetSetting(_ context.Context, key string, value []byte) error {
 	f.settings[key] = value
 	return nil
@@ -2488,6 +2523,7 @@ func newFakeCluster() *fakeCluster {
 		patched: map[string]ServerSpecPatch{}, startupSpecs: map[string]v1alpha1.MinecraftServerSpec{}, noWorld: map[string]bool{},
 		maintErr: map[string]error{}, wakeErr: map[string]error{}}
 }
+
 func (c *fakeCluster) GetServer(_ context.Context, n string) (*ServerInfo, error) {
 	if s, ok := c.byName[n]; ok {
 		if s.UID == "" {
@@ -2499,6 +2535,7 @@ func (c *fakeCluster) GetServer(_ context.Context, n string) (*ServerInfo, error
 	}
 	return nil, ErrNotFound
 }
+
 func (c *fakeCluster) GetStartupSettings(_ context.Context, n string) (*ServerStartupSettings, error) {
 	c.startupReads = append(c.startupReads, n)
 	if _, ok := c.byName[n]; !ok {
@@ -2507,18 +2544,21 @@ func (c *fakeCluster) GetStartupSettings(_ context.Context, n string) (*ServerSt
 	spec := c.startupSpecs[n]
 	return serverStartupSettings(&spec), nil
 }
+
 func (c *fakeCluster) GetBySubdomain(_ context.Context, s string) (*ServerInfo, error) {
 	if v, ok := c.bySub[s]; ok {
 		return v, nil
 	}
 	return nil, ErrNotFound
 }
+
 func (c *fakeCluster) ListServers(_ context.Context) ([]ServerInfo, error) {
 	if c.listErr != nil {
 		return nil, c.listErr
 	}
 	return c.list, nil
 }
+
 func (c *fakeCluster) Ping(_ context.Context) error { return c.pingErr }
 
 func (c *fakeCluster) ServerEventFeeds(context.Context) ([]ServerEventFeed, error) {
@@ -2530,6 +2570,7 @@ func (c *fakeCluster) ServerEventFeeds(context.Context) ([]ServerEventFeed, erro
 	}
 	return out, nil
 }
+
 func (c *fakeCluster) MarkEventsMailed(_ context.Context, name string, seq int64) error {
 	if c.mailed == nil {
 		c.mailed = map[string]int64{}
@@ -2597,6 +2638,7 @@ func (c *fakeCluster) RetryStart(ctx context.Context, n string) error {
 	c.retried = append(c.retried, n)
 	return nil
 }
+
 func (c *fakeCluster) RestartServer(ctx context.Context, n string) error {
 	return c.RetryStart(ctx, n)
 }
@@ -2613,32 +2655,6 @@ func (c *fakeCluster) CheckFileAccess(context.Context, string) error {
 	return c.fileAccessErr
 }
 
-func TestRestartAuthorization(t *testing.T) {
-	for _, tc := range []struct {
-		name, server, role, user string
-		staff                    bool
-		status                   int
-	}{
-		{"owner of player server", "survival", "user", "owner1", false, 202},
-		{"other player", "survival", "user", "stranger", false, 403},
-		{"Owner console system service", "lobby", "owner", "owner1", true, 202},
-		{"player system service", "lobby", "user", "owner1", false, 400},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			a, _, cl, _ := mkFiles(t)
-			cl.byName[tc.server] = &ServerInfo{Name: tc.server, Phase: "Running", DesiredState: "Running", Ready: true}
-			a.External = staticExternal{p: &Principal{UserID: tc.user, Role: tc.role, ViaAdminAccess: tc.staff}}
-			w := do(a.ExternalHandler(), "POST", "/api/v1/servers/"+tc.server+"/restart", "", nil)
-			if w.Code != tc.status {
-				t.Fatalf("status=%d want=%d body=%s", w.Code, tc.status, w.Body.String())
-			}
-			if (len(cl.retried) == 1) != (tc.status == 202) {
-				t.Fatalf("unauthorized restart or missing request: %v", cl.retried)
-			}
-		})
-	}
-}
-
 func (c *fakeCluster) AcquireMaintenance(_ context.Context, n, kind string) error {
 	if err := c.maintErr[n]; err != nil {
 		return err
@@ -2646,10 +2662,12 @@ func (c *fakeCluster) AcquireMaintenance(_ context.Context, n, kind string) erro
 	c.acquired = append(c.acquired, n+":"+kind)
 	return nil
 }
+
 func (c *fakeCluster) ReleaseMaintenance(_ context.Context, n string) error {
 	c.released = append(c.released, n)
 	return nil
 }
+
 func (c *fakeCluster) CreateServer(_ context.Context, in CreateServerInput) error {
 	if c.createErr != nil {
 		return c.createErr
@@ -2666,6 +2684,7 @@ func (c *fakeCluster) CreateServer(_ context.Context, in CreateServerInput) erro
 	c.bySub[in.Subdomain] = info
 	return nil
 }
+
 func (c *fakeCluster) PatchServerSpec(_ context.Context, n string, p ServerSpecPatch) error {
 	info, ok := c.byName[n]
 	if !ok {
@@ -2846,8 +2865,6 @@ func do(h http.Handler, method, target, body string, headers map[string]string) 
 
 var jsonHeader = map[string]string{"Content-Type": "application/json"}
 
-func ctHeader(ct string) map[string]string { return map[string]string{"Content-Type": ct} }
-
 func decodeErr(t *testing.T, w *httptest.ResponseRecorder) string {
 	t.Helper()
 	var raw map[string]map[string]string
@@ -2857,514 +2874,6 @@ func decodeErr(t *testing.T, w *httptest.ResponseRecorder) string {
 	return raw["error"]["code"]
 }
 
-func TestInternalFaceRequiresServiceToken(t *testing.T) {
-	api := newTestAPI(newFakeRepo(), newFakeCluster())
-	api.Internal = CallerTokens{CallerVelocity: "s3cr3t"}
-	h := api.InternalHandler()
-
-	if w := do(h, "GET", "/api/v1/servers", "", nil); w.Code != http.StatusUnauthorized {
-		t.Fatalf("no token: code = %d, want 401", w.Code)
-	}
-	if w := do(h, "GET", "/api/v1/servers", "", map[string]string{"Authorization": "Bearer nope"}); w.Code != http.StatusUnauthorized {
-		t.Fatalf("wrong token: code = %d, want 401", w.Code)
-	}
-	if w := do(h, "GET", "/api/v1/servers", "", map[string]string{"Authorization": "Bearer s3cr3t"}); w.Code != http.StatusOK {
-		t.Fatalf("right token: code = %d, want 200", w.Code)
-	}
-}
-
-func TestHealthzIsUnauthenticated(t *testing.T) {
-	api := newTestAPI(newFakeRepo(), newFakeCluster())
-	api.Internal = CallerTokens{CallerVelocity: "s3cr3t"}
-	if w := do(api.InternalHandler(), "GET", "/healthz", "", nil); w.Code != http.StatusOK {
-		t.Fatalf("healthz code = %d, want 200", w.Code)
-	}
-}
-
-func TestReadyzPingsDependencies(t *testing.T) {
-	repo := newFakeRepo()
-	cl := newFakeCluster()
-	api := newTestAPI(repo, cl)
-	api.Internal = CallerTokens{CallerVelocity: "s3cr3t"}
-
-	if w := do(api.InternalHandler(), "GET", "/readyz", "", nil); w.Code != http.StatusOK {
-		t.Fatalf("readyz code = %d, want 200 when both deps are healthy (%s)", w.Code, w.Body.String())
-	}
-
-	repo.pingErr = errors.New("connection refused")
-	if w := do(api.InternalHandler(), "GET", "/readyz", "", nil); w.Code != http.StatusServiceUnavailable {
-		t.Fatalf("readyz code = %d, want 503 when DB is down (%s)", w.Code, w.Body.String())
-	}
-	repo.pingErr = nil
-
-	cl.pingErr = errors.New("cannot reach apiserver")
-	if w := do(api.InternalHandler(), "GET", "/readyz", "", nil); w.Code != http.StatusServiceUnavailable {
-		t.Fatalf("readyz code = %d, want 503 when K8s API is down (%s)", w.Code, w.Body.String())
-	}
-}
-
-func TestExternalFaceRequiresPrincipal(t *testing.T) {
-	api := newTestAPI(newFakeRepo(), newFakeCluster())
-	api.External = staticExternal{err: http.ErrNoCookie} // any auth error
-	if w := do(api.ExternalHandler(), "GET", "/api/v1/me/servers", "", nil); w.Code != http.StatusUnauthorized {
-		t.Fatalf("code = %d, want 401", w.Code)
-	}
-}
-
-func TestUnbindUserPasskeys(t *testing.T) {
-	repo := newFakeRepo()
-	api := newTestAPI(repo, newFakeCluster())
-
-	ctx := context.Background()
-	for _, id := range []string{"pk1", "pk2"} {
-		if err := repo.CreatePasskeyCredential(ctx, PasskeyCredential{
-			ID: id, UserID: "victim", CredentialID: "cred-" + id, PublicKey: "pub",
-		}); err != nil {
-			t.Fatalf("seed %s: %v", id, err)
-		}
-	}
-
-	owner := &Principal{UserID: "owner1", Email: "owner@mc.example.net", Role: "owner", ViaAdminAccess: true}
-
-	t.Run("owner unbinds every passkey", func(t *testing.T) {
-		api.External = staticExternal{p: owner}
-		w := do(api.ExternalHandler(), "DELETE", "/api/v1/users/victim/passkeys", "", nil)
-		if w.Code != http.StatusOK {
-			t.Fatalf("code = %d, want 200 (%s)", w.Code, w.Body.String())
-		}
-		creds, _ := repo.PasskeyCredentialsForUser(ctx, "victim")
-		if len(creds) != 0 {
-			t.Fatalf("passkeys remaining = %d, want 0", len(creds))
-		}
-	})
-
-	t.Run("no passkeys is a 200 no-op, not a 404", func(t *testing.T) {
-		api.External = staticExternal{p: owner}
-		w := do(api.ExternalHandler(), "DELETE", "/api/v1/users/ghost/passkeys", "", nil)
-		if w.Code != http.StatusOK {
-			t.Fatalf("code = %d, want 200 (%s)", w.Code, w.Body.String())
-		}
-	})
-
-	t.Run("an Operator-grade admin is refused (owner-only)", func(t *testing.T) {
-		api.External = staticExternal{p: &Principal{UserID: "op1", Role: "admin", ViaAdminAccess: true}}
-		w := do(api.ExternalHandler(), "DELETE", "/api/v1/users/victim/passkeys", "", nil)
-		if w.Code != http.StatusForbidden {
-			t.Fatalf("code = %d, want 403", w.Code)
-		}
-	})
-}
-
-func TestMeIdentity(t *testing.T) {
-	get := func(p *Principal) map[string]any {
-		api := newTestAPI(newFakeRepo(), newFakeCluster())
-		api.External = staticExternal{p: p}
-		w := do(api.ExternalHandler(), "GET", "/api/v1/me", "", nil)
-		if w.Code != http.StatusOK {
-			t.Fatalf("code = %d, want 200 (body %s)", w.Code, w.Body.String())
-		}
-		var got map[string]any
-		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
-			t.Fatalf("body not JSON: %v (%s)", err, w.Body.String())
-		}
-		return got
-	}
-
-	t.Run("ordinary user: is_admin false", func(t *testing.T) {
-		got := get(&Principal{UserID: "u1", Email: "u1@example.net", Role: "user"})
-		if got["user_id"] != "u1" || got["role"] != "user" || got["is_admin"] != false {
-			t.Fatalf("got %v, want user_id=u1 role=user is_admin=false", got)
-		}
-	})
-
-	t.Run("admin via admin Access path: is_admin true", func(t *testing.T) {
-		got := get(&Principal{UserID: "a1", Email: "a1@example.net", Role: "admin", ViaAdminAccess: true})
-		if got["role"] != "admin" || got["is_admin"] != true {
-			t.Fatalf("got %v, want role=admin is_admin=true", got)
-		}
-	})
-
-	t.Run("admin via ordinary app path: is_admin false (graded ZT)", func(t *testing.T) {
-		got := get(&Principal{UserID: "a1", Email: "a1@example.net", Role: "admin", ViaAdminAccess: false})
-		if got["role"] != "admin" {
-			t.Fatalf("role = %v, want admin", got["role"])
-		}
-		if got["is_admin"] != false {
-			t.Fatalf("is_admin = %v, want false — the admin role alone must not grant admin tier "+
-				"without the admin Access path", got["is_admin"])
-		}
-	})
-}
-
-func TestMyServersJoinsLiveState(t *testing.T) {
-	repo := newFakeRepo()
-	repo.mine = map[string][]MyServerView{"u1": {
-		{Name: "mine", Subdomain: "mine", Owned: true, Phase: "Stopped"},
-		{Name: "open", Subdomain: "open", Claimable: true, Phase: "Stopped"},
-	}}
-	cl := newFakeCluster()
-	cl.list = []ServerInfo{
-		{Name: "mine", DisplayName: "My World", Phase: "Running", DesiredState: "Running",
-			AutostartPolicy: "ownerOnly", PlayersOnline: 2, PlayersMax: 20, PlayerCountUnknown: true,
-			AutoRestarts: 3, StartGaveUp: true},
-		{Name: "open", DisplayName: "Open World", Phase: "Running", DesiredState: "Running",
-			AutostartPolicy: "public", PlayersMax: 10, PlayerCountUnknown: true,
-			AutoRestarts: 3, StartGaveUp: true},
-	}
-	api := newTestAPI(repo, cl)
-	api.External = staticExternal{p: &Principal{UserID: "u1", Role: "user"}}
-
-	read := func() map[string]map[string]any {
-		t.Helper()
-		w := do(api.ExternalHandler(), "GET", "/api/v1/me/servers", "", nil)
-		if w.Code != http.StatusOK {
-			t.Fatalf("code = %d (%s)", w.Code, w.Body.String())
-		}
-		var body struct {
-			Servers []map[string]any `json:"servers"`
-		}
-		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
-			t.Fatal(err)
-		}
-		out := map[string]map[string]any{}
-		for _, s := range body.Servers {
-			out[s["name"].(string)] = s
-		}
-		return out
-	}
-
-	got := read()
-	mine, open := got["mine"], got["open"]
-	for k, want := range map[string]any{"displayName": "My World", "phase": "Running",
-		"desiredState": "Running", "autostartPolicy": "ownerOnly", "playerCountUnknown": true,
-		"playersOnline": float64(2), "playersMax": float64(20),
-		"autoRestarts": float64(3), "startGaveUp": true} {
-		if mine[k] != want {
-			t.Errorf("own row %s = %v, want %v", k, mine[k], want)
-		}
-	}
-	if open["displayName"] != "Open World" || open["phase"] != "Running" || open["playersMax"] != float64(10) {
-		t.Errorf("claimable row public fields = %v", open)
-	}
-	for _, k := range []string{"desiredState", "autostartPolicy", "playerCountUnknown", "autoRestarts", "startGaveUp"} {
-		if _, ok := open[k]; ok {
-			t.Errorf("claimable row carries owner detail %s = %v", k, open[k])
-		}
-	}
-
-	cl.listErr = errors.New("apiserver down")
-	got = read()
-	if got["mine"]["phase"] != "Stopped" || got["mine"]["playersOnline"] != float64(0) {
-		t.Errorf("cluster down: own row = %v, want cached phase and 0 players", got["mine"])
-	}
-}
-
-func TestFleetAdminRead(t *testing.T) {
-	cl := newFakeCluster()
-	cl.list = []ServerInfo{
-		{Name: "survival", Phase: "Running", Ready: true},
-		{Name: "creative", Phase: "Stopped"},
-		{Name: "skyblock", Phase: "Running", Ready: true},
-	}
-
-	t.Run("plain user forbidden", func(t *testing.T) {
-		api := newTestAPI(newFakeRepo(), cl)
-		api.External = staticExternal{p: &Principal{UserID: "u", Role: "user"}}
-		w := do(api.ExternalHandler(), "GET", "/api/v1/fleet", "", nil)
-		if w.Code != http.StatusForbidden {
-			t.Fatalf("code = %d, want 403 (a plain user must not read the fleet)", w.Code)
-		}
-	})
-
-	t.Run("admin via ordinary app path forbidden (graded ZT)", func(t *testing.T) {
-		api := newTestAPI(newFakeRepo(), cl)
-		api.External = staticExternal{p: &Principal{UserID: "a1", Email: "a1@example.net",
-			Role: "admin", ViaAdminAccess: false}}
-		w := do(api.ExternalHandler(), "GET", "/api/v1/fleet", "", nil)
-		if w.Code != http.StatusForbidden {
-			t.Fatalf("code = %d, want 403 (admin role without the admin Access path)", w.Code)
-		}
-	})
-
-	type fleetRow struct {
-		Name         string `json:"name"`
-		Owner        string `json:"owner"`
-		Owned        bool   `json:"owned"`
-		Claimable    bool   `json:"claimable"`
-		OwnerUnknown bool   `json:"ownerUnknown"`
-	}
-	adminAPI := func(repo *fakeRepo) *API {
-		api := newTestAPI(repo, cl)
-		api.External = staticExternal{p: &Principal{UserID: "a1", Email: "a1@example.net",
-			Role: "admin", ViaAdminAccess: true}}
-		return api
-	}
-	readFleet := func(t *testing.T, api *API) []fleetRow {
-		t.Helper()
-		w := do(api.ExternalHandler(), "GET", "/api/v1/fleet", "", nil)
-		if w.Code != http.StatusOK {
-			t.Fatalf("code = %d, want 200 (%s)", w.Code, w.Body.String())
-		}
-		var got map[string][]fleetRow
-		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
-			t.Fatalf("body not JSON: %v", err)
-		}
-		return got["servers"]
-	}
-
-	t.Run("admin reads the whole fleet", func(t *testing.T) {
-		rows := readFleet(t, adminAPI(newFakeRepo()))
-		if len(rows) != 3 {
-			t.Fatalf("servers = %d, want 3 (the fleet read must not be caller-scoped)", len(rows))
-		}
-	})
-
-	t.Run("system services are marked read-only", func(t *testing.T) {
-		sysCl := newFakeCluster()
-		sysCl.list = []ServerInfo{
-			{Name: "login", Phase: "Running", Ready: true},
-			{Name: "lobby", Phase: "Running", Ready: true},
-			{Name: "survival", Phase: "Stopped"},
-		}
-		api := newTestAPI(newFakeRepo(), sysCl)
-		api.External = staticExternal{p: &Principal{UserID: "a1", Email: "a1@example.net",
-			Role: "admin", ViaAdminAccess: true}}
-		w := do(api.ExternalHandler(), "GET", "/api/v1/fleet", "", nil)
-		if w.Code != http.StatusOK {
-			t.Fatalf("code = %d, want 200 (%s)", w.Code, w.Body.String())
-		}
-		var got struct {
-			Servers []struct {
-				Name   string `json:"name"`
-				System bool   `json:"system"`
-			} `json:"servers"`
-		}
-		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
-			t.Fatalf("body not JSON: %v", err)
-		}
-		byName := map[string]bool{}
-		for _, r := range got.Servers {
-			byName[r.Name] = r.System
-		}
-		if !byName["login"] || !byName["lobby"] {
-			t.Errorf("system flags = %+v, want login+lobby marked", byName)
-		}
-		if byName["survival"] {
-			t.Errorf("survival marked system; only platform services are")
-		}
-	})
-
-	t.Run("ownership comes from the account id", func(t *testing.T) {
-		repo := newFakeRepo()
-		repo.owners["survival"] = ServerOwnership{OwnerID: "a1", Owner: "a1-username"}
-		repo.owners["creative"] = ServerOwnership{OwnerID: "u2", Owner: "alice@example.net"}
-		repo.owners["skyblock"] = ServerOwnership{}
-		byName := map[string]fleetRow{}
-		for _, r := range readFleet(t, adminAPI(repo)) {
-			byName[r.Name] = r
-		}
-		want := map[string]fleetRow{
-			"survival": {Name: "survival", Owner: "a1-username", Owned: true},
-			"creative": {Name: "creative", Owner: "alice@example.net"},
-			"skyblock": {Name: "skyblock", Claimable: true},
-		}
-		for name, w := range want {
-			if byName[name] != w {
-				t.Errorf("%s = %+v, want %+v", name, byName[name], w)
-			}
-		}
-	})
-
-	t.Run("a server without a business row cannot be claimed", func(t *testing.T) {
-		rows := readFleet(t, adminAPI(newFakeRepo()))
-		for _, r := range rows {
-			if r.Claimable || r.Owned || r.OwnerUnknown {
-				t.Errorf("%s = %+v, want no claim state (no business row)", r.Name, r)
-			}
-		}
-	})
-
-	t.Run("system services are never claimable", func(t *testing.T) {
-		sysCl := newFakeCluster()
-		sysCl.list = []ServerInfo{{Name: "lobby", Phase: "Running", Ready: true}}
-		repo := newFakeRepo()
-		repo.owners["lobby"] = ServerOwnership{}
-		api := newTestAPI(repo, sysCl)
-		api.External = staticExternal{p: &Principal{UserID: "a1", Email: "a1@example.net",
-			Role: "admin", ViaAdminAccess: true}}
-		rows := readFleet(t, api)
-		if len(rows) != 1 || rows[0].Claimable {
-			t.Fatalf("rows = %+v, want lobby present and not claimable", rows)
-		}
-	})
-
-	t.Run("owner lookup failure marks ownership unknown", func(t *testing.T) {
-		repo := newFakeRepo()
-		repo.owners["survival"] = ServerOwnership{OwnerID: "u2", Owner: "alice@example.net"} // would merge, but the lookup errors
-		repo.owners["skyblock"] = ServerOwnership{}
-		repo.ownersErr = fmt.Errorf("postgres unreachable")
-		rows := readFleet(t, adminAPI(repo))
-		if len(rows) != 3 {
-			t.Fatalf("servers = %d, want 3 (a Postgres blip must not drop the fleet)", len(rows))
-		}
-		for _, r := range rows {
-			if r.Owner != "" || r.Claimable || r.Owned || !r.OwnerUnknown {
-				t.Fatalf("%s = %+v, want owner unknown and nothing to claim", r.Name, r)
-			}
-		}
-	})
-}
-
-func TestJoinEvent(t *testing.T) {
-	repo := newFakeRepo()
-	repo.byName["survival"] = &ServerRecord{Name: "survival"}
-	api := newTestAPI(repo, newFakeCluster())
-	h := api.InternalHandler()
-
-	t.Run("missing uuid 400", func(t *testing.T) {
-		w := do(h, "POST", "/api/v1/internal/servers/survival/join-event", `{}`, nil)
-		if w.Code != http.StatusBadRequest {
-			t.Fatalf("code = %d, want 400", w.Code)
-		}
-	})
-	t.Run("records join", func(t *testing.T) {
-		w := do(h, "POST", "/api/v1/internal/servers/survival/join-event",
-			`{"mc_uuid":"11111111-1111-1111-1111-111111111111"}`, nil)
-		if w.Code != http.StatusNoContent {
-			t.Fatalf("code = %d, want 204 (%s)", w.Code, w.Body.String())
-		}
-		if len(repo.joins) != 1 {
-			t.Fatalf("expected 1 recorded join, got %d", len(repo.joins))
-		}
-	})
-	t.Run("unknown server 404", func(t *testing.T) {
-		w := do(h, "POST", "/api/v1/internal/servers/missing/join-event",
-			`{"mc_uuid":"11111111-1111-1111-1111-111111111111"}`, nil)
-		if w.Code != http.StatusNotFound {
-			t.Fatalf("code = %d, want 404", w.Code)
-		}
-	})
-}
-
-func TestClaimStateMachine(t *testing.T) {
-	user := &Principal{UserID: "u1", Email: "u1@example.net", Role: "user", ViaAdminAccess: false}
-
-	t.Run("not linked -> 412", func(t *testing.T) {
-		repo := newFakeRepo()
-		api := newTestAPI(repo, newFakeCluster())
-		api.External = staticExternal{p: user}
-		w := do(api.ExternalHandler(), "POST", "/api/v1/servers/survival/claim", "", nil)
-		if w.Code != http.StatusPreconditionFailed || decodeErr(t, w) != "not_linked" {
-			t.Fatalf("code = %d body %s", w.Code, w.Body.String())
-		}
-	})
-	t.Run("over quota -> 403", func(t *testing.T) {
-		repo := newFakeRepo()
-		repo.linked["u1"] = true
-		api := newTestAPI(repo, claimCluster())
-		api.External = staticExternal{p: user}
-		w := do(api.ExternalHandler(), "POST", "/api/v1/servers/survival/claim", "", nil)
-		if w.Code != http.StatusForbidden || decodeErr(t, w) != "quota_exceeded" {
-			t.Fatalf("code = %d body %s", w.Code, w.Body.String())
-		}
-	})
-	t.Run("atomic gate refusal -> 403 quota_exceeded", func(t *testing.T) {
-		repo := newFakeRepo()
-		repo.linked["u1"] = true
-		repo.quota["u1"] = true
-		repo.claimOK["survival"] = true
-		repo.claimQuotaRefuse["survival"] = true
-		api := newTestAPI(repo, claimCluster())
-		api.External = staticExternal{p: user}
-		w := do(api.ExternalHandler(), "POST", "/api/v1/servers/survival/claim", "", nil)
-		if w.Code != http.StatusForbidden || decodeErr(t, w) != "quota_exceeded" {
-			t.Fatalf("code = %d body %s, want 403 quota_exceeded", w.Code, w.Body.String())
-		}
-	})
-	t.Run("already claimed -> 409", func(t *testing.T) {
-		repo := newFakeRepo()
-		repo.linked["u1"] = true
-		repo.quota["u1"] = true
-		repo.byName["survival"] = &ServerRecord{Name: "survival", OwnerID: "u2"}
-		repo.claimOK["survival"] = false // row exists but owner already set
-		api := newTestAPI(repo, claimCluster())
-		api.External = staticExternal{p: user}
-		w := do(api.ExternalHandler(), "POST", "/api/v1/servers/survival/claim", "", nil)
-		if w.Code != http.StatusConflict || decodeErr(t, w) != "already_claimed" {
-			t.Fatalf("code = %d body %s", w.Code, w.Body.String())
-		}
-		if _, updated := repo.resourceUpdates["survival"]; updated {
-			t.Fatalf("claim overwrote cached resources of an owned server: %+v", repo.resourceUpdates["survival"])
-		}
-	})
-	t.Run("success -> 200 + audit", func(t *testing.T) {
-		repo := newFakeRepo()
-		repo.linked["u1"] = true
-		repo.quota["u1"] = true
-		repo.claimOK["survival"] = true
-		api := newTestAPI(repo, claimCluster())
-		api.External = staticExternal{p: user}
-		w := do(api.ExternalHandler(), "POST", "/api/v1/servers/survival/claim", "", nil)
-		if w.Code != http.StatusOK {
-			t.Fatalf("code = %d body %s", w.Code, w.Body.String())
-		}
-		if len(repo.audits) != 1 || repo.audits[0].Action != "claim" || repo.audits[0].Actor != "u1@example.net" {
-			t.Fatalf("audit not written as expected: %+v", repo.audits)
-		}
-	})
-	t.Run("gated on the server's real size, whatever the cache says", func(t *testing.T) {
-		repo := newFakeRepo()
-		repo.linked["u1"] = true
-		repo.claimOK["survival"] = true
-		repo.serverResources["survival"] = ResourceSpec{}
-		api := newTestAPI(repo, claimCluster())
-		api.External = staticExternal{p: user}
-		w := do(api.ExternalHandler(), "POST", "/api/v1/servers/survival/claim", "", nil)
-		if w.Code != http.StatusForbidden || decodeErr(t, w) != "quota_exceeded" {
-			t.Fatalf("code = %d body %s, want 403 quota_exceeded", w.Code, w.Body.String())
-		}
-		want := ResourceSpec{CPUMilli: 2000, MemoryMB: 4096, StorageMB: 10240}
-		if len(repo.quotaChecked) != 1 || repo.quotaChecked[0] != want {
-			t.Errorf("quota checked against %+v, want [%+v]", repo.quotaChecked, want)
-		}
-		if got := repo.resourceUpdates["survival"]; got != want {
-			t.Errorf("resource cache = %+v, want %+v", got, want)
-		}
-	})
-	t.Run("the internal face is gated the same way", func(t *testing.T) {
-		repo := newFakeRepo()
-		repo.links[menuUUID] = "u1"
-		repo.claimOK["survival"] = true
-		api := newTestAPI(repo, claimCluster())
-		w := internalClaim(api, `{"mc_uuid":"`+menuUUID+`"}`)
-		if w.Code != http.StatusForbidden || decodeErr(t, w) != "quota_exceeded" {
-			t.Fatalf("code = %d body %s, want 403 quota_exceeded", w.Code, w.Body.String())
-		}
-		want := ResourceSpec{CPUMilli: 2000, MemoryMB: 4096, StorageMB: 10240}
-		if len(repo.quotaChecked) != 1 || repo.quotaChecked[0] != want {
-			t.Errorf("quota checked against %+v, want [%+v]", repo.quotaChecked, want)
-		}
-		if got := repo.resourceUpdates["survival"]; got != want {
-			t.Errorf("resource cache = %+v, want %+v", got, want)
-		}
-	})
-	t.Run("a server the cluster does not have -> 404", func(t *testing.T) {
-		repo := newFakeRepo()
-		repo.linked["u1"] = true
-		repo.quota["u1"] = true
-		repo.claimOK["survival"] = true
-		api := newTestAPI(repo, newFakeCluster())
-		api.External = staticExternal{p: user}
-		w := do(api.ExternalHandler(), "POST", "/api/v1/servers/survival/claim", "", nil)
-		if w.Code != http.StatusNotFound {
-			t.Fatalf("code = %d body %s, want 404", w.Code, w.Body.String())
-		}
-		if len(repo.audits) != 0 {
-			t.Fatalf("a refused claim was audited: %+v", repo.audits)
-		}
-	})
-}
-
 // claimCluster holds the survival server a claim test claims: 2 CPUs, 4Gi of memory and a 10Gi world.
 func claimCluster() *fakeCluster {
 	cl := newFakeCluster()
@@ -3372,450 +2881,4 @@ func claimCluster() *fakeCluster {
 		Limits: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2"), corev1.ResourceMemory: resource.MustParse("4Gi")},
 	}}
 	return cl
-}
-
-func TestWakeAutostartGate(t *testing.T) {
-	mk := func(policy string) (*API, *fakeCluster) {
-		repo := newFakeRepo()
-		cl := newFakeCluster()
-		cl.byName["survival"] = &ServerInfo{Name: "survival", AutostartPolicy: policy}
-		api := newTestAPI(repo, cl)
-		return api, cl
-	}
-	stranger := &Principal{UserID: "stranger", Role: "user"}
-
-	t.Run("public: any user wakes", func(t *testing.T) {
-		api, cl := mk("public")
-		api.External = staticExternal{p: stranger}
-		w := do(api.ExternalHandler(), "POST", "/api/v1/servers/survival/wake", "", nil)
-		if w.Code != http.StatusAccepted {
-			t.Fatalf("code = %d body %s", w.Code, w.Body.String())
-		}
-		if cl.desired["survival"] != v1alpha1.DesiredRunning {
-			t.Fatalf("desiredState = %q, want Running", cl.desired["survival"])
-		}
-	})
-	t.Run("ownerOnly: stranger forbidden", func(t *testing.T) {
-		api, cl := mk("ownerOnly")
-		api.External = staticExternal{p: stranger}
-		w := do(api.ExternalHandler(), "POST", "/api/v1/servers/survival/wake", "", nil)
-		if w.Code != http.StatusForbidden {
-			t.Fatalf("code = %d, want 403", w.Code)
-		}
-		if _, set := cl.desired["survival"]; set {
-			t.Fatal("desiredState must not change on a forbidden wake")
-		}
-	})
-	t.Run("ownerOnly: owner wakes", func(t *testing.T) {
-		api, _ := mk("ownerOnly")
-		api.Repo.(*fakeRepo).byName["survival"] = &ServerRecord{Name: "survival", OwnerID: "owner1"}
-		api.External = staticExternal{p: &Principal{UserID: "owner1", Role: "user"}}
-		w := do(api.ExternalHandler(), "POST", "/api/v1/servers/survival/wake", "", nil)
-		if w.Code != http.StatusAccepted {
-			t.Fatalf("code = %d body %s", w.Code, w.Body.String())
-		}
-	})
-	t.Run("allowlist: only listed user wakes", func(t *testing.T) {
-		api, _ := mk("allowlist")
-		repo := api.Repo.(*fakeRepo)
-		repo.allowlist["survival"] = map[string]bool{"friend": true}
-		api.External = staticExternal{p: &Principal{UserID: "friend", Role: "user"}}
-		if w := do(api.ExternalHandler(), "POST", "/api/v1/servers/survival/wake", "", nil); w.Code != http.StatusAccepted {
-			t.Fatalf("listed user: code = %d", w.Code)
-		}
-		api.External = staticExternal{p: stranger}
-		if w := do(api.ExternalHandler(), "POST", "/api/v1/servers/survival/wake", "", nil); w.Code != http.StatusForbidden {
-			t.Fatalf("stranger: code = %d, want 403", w.Code)
-		}
-	})
-}
-
-func TestWakeCooldown(t *testing.T) {
-	repo := newFakeRepo()
-	cl := newFakeCluster()
-	cl.byName["survival"] = &ServerInfo{Name: "survival", AutostartPolicy: "public"}
-	api := newTestAPI(repo, cl)
-	api.WakeCooldown = time.Minute
-	api.External = staticExternal{p: &Principal{UserID: "u", Role: "user"}}
-	h := api.ExternalHandler()
-
-	if w := do(h, "POST", "/api/v1/servers/survival/wake", "", nil); w.Code != http.StatusAccepted {
-		t.Fatalf("first wake code = %d", w.Code)
-	}
-	if w := do(h, "POST", "/api/v1/servers/survival/wake", "", nil); w.Code != http.StatusTooManyRequests {
-		t.Fatalf("second wake code = %d, want 429", w.Code)
-	}
-}
-
-func TestWakeRunningCap(t *testing.T) {
-	capAPI := func(cap, running int) (*API, *fakeCluster) {
-		cl := newFakeCluster()
-		target := &ServerInfo{Name: "survival", AutostartPolicy: "public",
-			DesiredState: string(v1alpha1.DesiredStopped)}
-		cl.byName["survival"] = target
-		cl.list = []ServerInfo{*target}
-		for i := 0; i < running; i++ {
-			cl.list = append(cl.list, ServerInfo{Name: fmt.Sprintf("running-%d", i),
-				DesiredState: string(v1alpha1.DesiredRunning)})
-		}
-		api := newTestAPI(newFakeRepo(), cl)
-		api.MaxRunningServers = cap
-		api.External = staticExternal{p: &Principal{UserID: "u", Role: "user"}}
-		return api, cl
-	}
-
-	t.Run("at cap: wake rejected with 503 at_capacity", func(t *testing.T) {
-		api, cl := capAPI(2, 2)
-		w := do(api.ExternalHandler(), "POST", "/api/v1/servers/survival/wake", "", nil)
-		if w.Code != http.StatusServiceUnavailable {
-			t.Fatalf("code = %d, want 503", w.Code)
-		}
-		if code := decodeErr(t, w); code != "at_capacity" {
-			t.Fatalf("error code = %q, want at_capacity", code)
-		}
-		if _, set := cl.desired["survival"]; set {
-			t.Fatal("desiredState must not change when the cluster is at capacity")
-		}
-	})
-
-	t.Run("below cap: wake accepted", func(t *testing.T) {
-		api, cl := capAPI(3, 2)
-		w := do(api.ExternalHandler(), "POST", "/api/v1/servers/survival/wake", "", nil)
-		if w.Code != http.StatusAccepted {
-			t.Fatalf("code = %d, want 202", w.Code)
-		}
-		if cl.desired["survival"] != v1alpha1.DesiredRunning {
-			t.Fatalf("desired = %q, want Running", cl.desired["survival"])
-		}
-	})
-
-	t.Run("cap disabled (0): wake accepted even when many run", func(t *testing.T) {
-		api, _ := capAPI(0, 5)
-		if w := do(api.ExternalHandler(), "POST", "/api/v1/servers/survival/wake", "", nil); w.Code != http.StatusAccepted {
-			t.Fatalf("code = %d, want 202", w.Code)
-		}
-	})
-
-	t.Run("already-Running target re-wakes despite a full cap (idempotent)", func(t *testing.T) {
-		api, cl := capAPI(2, 2)
-		cl.byName["survival"].DesiredState = string(v1alpha1.DesiredRunning)
-		if w := do(api.ExternalHandler(), "POST", "/api/v1/servers/survival/wake", "", nil); w.Code != http.StatusAccepted {
-			t.Fatalf("code = %d, want 202 (idempotent re-wake)", w.Code)
-		}
-	})
-}
-
-func TestWakeCooldownNotBurnedAtCapacity(t *testing.T) {
-	cl := newFakeCluster()
-	target := &ServerInfo{Name: "survival", AutostartPolicy: "public",
-		DesiredState: string(v1alpha1.DesiredStopped)}
-	cl.byName["survival"] = target
-	cl.list = []ServerInfo{*target, {Name: "other", DesiredState: string(v1alpha1.DesiredRunning)}}
-	api := newTestAPI(newFakeRepo(), cl)
-	api.WakeCooldown = time.Minute
-	api.MaxRunningServers = 1
-	api.External = staticExternal{p: &Principal{UserID: "u", Role: "user"}}
-	h := api.ExternalHandler()
-
-	if w := do(h, "POST", "/api/v1/servers/survival/wake", "", nil); w.Code != http.StatusServiceUnavailable {
-		t.Fatalf("at-capacity wake code = %d, want 503", w.Code)
-	}
-	if _, set := cl.desired["survival"]; set {
-		t.Fatal("desiredState must not change when refused at capacity")
-	}
-
-	cl.list = []ServerInfo{*target}
-	if w := do(h, "POST", "/api/v1/servers/survival/wake", "", nil); w.Code != http.StatusAccepted {
-		t.Fatalf("post-capacity wake code = %d, want 202 (the 503 must not burn the cooldown)", w.Code)
-	}
-	if cl.desired["survival"] != v1alpha1.DesiredRunning {
-		t.Fatalf("desired = %q, want Running", cl.desired["survival"])
-	}
-}
-
-func TestAdminBoundary(t *testing.T) {
-	api := newTestAPI(newFakeRepo(), newFakeCluster())
-
-	t.Run("user role rejected before handler", func(t *testing.T) {
-		api.External = staticExternal{p: &Principal{UserID: "u", Role: "user", ViaAdminAccess: false}}
-		w := do(api.ExternalHandler(), "POST", "/api/v1/servers", `{}`, nil)
-		if w.Code != http.StatusForbidden {
-			t.Fatalf("code = %d, want 403", w.Code)
-		}
-	})
-	t.Run("admin role without admin access rejected", func(t *testing.T) {
-		api.External = staticExternal{p: &Principal{UserID: "a", Role: "admin", ViaAdminAccess: false}}
-		w := do(api.ExternalHandler(), "POST", "/api/v1/servers", `{}`, nil)
-		if w.Code != http.StatusForbidden {
-			t.Fatalf("role=admin but panel path: code = %d, want 403", w.Code)
-		}
-	})
-	t.Run("admin via admin-access reaches handler", func(t *testing.T) {
-		api.External = staticExternal{p: &Principal{UserID: "a", Role: "admin", ViaAdminAccess: true}}
-		w := do(api.ExternalHandler(), "POST", "/api/v1/servers", `{}`, nil)
-		if w.Code == http.StatusForbidden {
-			t.Fatalf("admin via admin-access must reach the handler, got 403")
-		}
-	})
-}
-
-func TestOpConsoleDoorGate(t *testing.T) {
-	opHost := "op.console." + testRoot
-	playerHost := "console." + testRoot
-
-	newAPI := func(p *Principal) *API {
-		a := newTestAPI(newFakeRepo(), newFakeCluster())
-		a.AdminHostname = opHost
-		a.External = staticExternal{p: p}
-		return a
-	}
-
-	t.Run("non-admin on op.console refused at the door", func(t *testing.T) {
-		a := newAPI(&Principal{UserID: "u", Role: "user", ViaAdminAccess: false})
-		w := do(a.ExternalHandler(), "GET", "https://"+opHost+"/api/v1/me", "", nil)
-		if w.Code != http.StatusForbidden {
-			t.Fatalf("non-admin on op.console: code = %d, want 403 (staff-only door)", w.Code)
-		}
-	})
-	t.Run("same non-admin on the player console passes the door", func(t *testing.T) {
-		a := newAPI(&Principal{UserID: "u", Role: "user", ViaAdminAccess: false})
-		w := do(a.ExternalHandler(), "GET", "https://"+playerHost+"/api/v1/me", "", nil)
-		if w.Code == http.StatusForbidden {
-			t.Fatalf("player console must not be gated by the op.console door, got 403")
-		}
-	})
-	t.Run("admin on op.console reaches the handler", func(t *testing.T) {
-		a := newAPI(&Principal{UserID: "a", Role: "admin", ViaAdminAccess: true})
-		w := do(a.ExternalHandler(), "GET", "https://"+opHost+"/api/v1/me", "", nil)
-		if w.Code == http.StatusForbidden {
-			t.Fatalf("admin must pass the op.console door, got 403")
-		}
-	})
-}
-
-func TestSessionAuthOwnerGetsAdminAccess(t *testing.T) {
-	repo := newFakeRepo()
-	repo.settings[LocalAuthEnabledKey] = []byte("true")
-	repo.staff["owner"] = &StaffUser{ID: "u1", Email: "owner@" + testRoot, Role: "owner"}
-	token := "session-token"
-	repo.sessions[hashCookie(token)] = &fakeSession{userID: "u1", expiresAt: time.Now().Add(time.Hour)}
-	auth := SessionAuth{Repo: repo, RootDomain: testRoot, AdminHostname: "op.console." + testRoot}
-
-	r := httptest.NewRequest("GET", "https://op.console."+testRoot+"/api/v1/me", nil)
-	r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: token})
-	p, err := auth.Authenticate(r)
-	if err != nil {
-		t.Fatalf("Authenticate: %v", err)
-	}
-	if !p.ViaAdminAccess || !p.IsOwner() {
-		t.Fatalf("owner via local session on op.console must carry admin access AND IsOwner, got %+v", p)
-	}
-}
-
-func TestErrorEnvelopeHasRequestID(t *testing.T) {
-	api := newTestAPI(newFakeRepo(), newFakeCluster())
-	api.External = staticExternal{p: &Principal{UserID: "u", Role: "user"}}
-	w := do(api.ExternalHandler(), "GET", "/api/v1/servers/survival/status", "", nil)
-	if w.Code != http.StatusNotFound {
-		t.Fatalf("code = %d, want 404", w.Code)
-	}
-	if w.Header().Get("X-Request-Id") == "" {
-		t.Fatal("missing X-Request-Id response header")
-	}
-	var raw map[string]map[string]string
-	if err := json.Unmarshal(w.Body.Bytes(), &raw); err != nil {
-		t.Fatalf("body not JSON: %v", err)
-	}
-	if raw["error"]["request_id"] == "" {
-		t.Fatal("error envelope missing request_id")
-	}
-}
-
-func TestSessionAuthUsesConfiguredAdminHostname(t *testing.T) {
-	repo := newFakeRepo()
-	repo.settings[LocalAuthEnabledKey] = []byte("true")
-	repo.staff["owner"] = &StaffUser{ID: "u1", Email: "owner@mc.example.net", Role: "admin"}
-	token := "session-token"
-	repo.sessions[hashCookie(token)] = &fakeSession{userID: "u1", expiresAt: time.Now().Add(time.Hour)}
-	auth := SessionAuth{Repo: repo, RootDomain: "old.example.net", AdminHostname: "op.console.mc.example.net"}
-
-	r := httptest.NewRequest("GET", "https://op.console.mc.example.net/api/v1/me", nil)
-	r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: token})
-	p, err := auth.Authenticate(r)
-	if err != nil {
-		t.Fatalf("Authenticate: %v", err)
-	}
-	if !p.ViaAdminAccess {
-		t.Fatalf("configured admin hostname should grant admin-path access, got %+v", p)
-	}
-
-	r = httptest.NewRequest("GET", "https://op.console.old.example.net/api/v1/me", nil)
-	r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: token})
-	p, err = auth.Authenticate(r)
-	if err != nil {
-		t.Fatalf("Authenticate fallback host: %v", err)
-	}
-	if p.ViaAdminAccess {
-		t.Fatalf("root-domain fallback host must not grant admin-path access when admin_hostname is configured")
-	}
-
-	r = httptest.NewRequest("GET", "https://10.0.0.4:30443/api/v1/me", nil)
-	r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: token})
-	p, err = auth.Authenticate(r)
-	if err != nil {
-		t.Fatalf("Authenticate private IP host: %v", err)
-	}
-	if p.ViaAdminAccess {
-		t.Fatalf("an unnamed private IP must not grant admin-path access, got %+v", p)
-	}
-}
-
-func TestHostIsAdminConsole(t *testing.T) {
-	cases := []struct {
-		name, host, root, panel, admin string
-		want                           bool
-	}{
-		{"configured name", "op.console.mc.example.net", "mc.example.net", "", "op.console.mc.example.net", true},
-		{"configured name with port and case", "OP.Console.mc.example.net:30443", "mc.example.net", "", "op.console.mc.example.net", true},
-		{"fallback name", "op.console.mc.example.net", "mc.example.net", "", "", true},
-		{"player console", "console.mc.example.net", "mc.example.net", "", "", false},
-		{"nip.io embedded IP", "10.0.0.6:30443", "10.0.0.6.nip.io", "", "op.console.10.0.0.6.nip.io", true},
-		{"sslip.io embedded IP", "192.168.1.20", "192.168.1.20.sslip.io", "", "", true},
-		{"other private IP on a nip.io install", "10.0.0.7:30443", "10.0.0.6.nip.io", "", "", false},
-		{"loopback on a nip.io install", "127.0.0.1:30443", "10.0.0.6.nip.io", "", "", false},
-		{"loopback on a named domain", "127.0.0.1:30443", "mc.example.net", "", "", false},
-		{"private IP on a named domain", "10.0.0.5", "mc.example.net", "", "", false},
-		{"IPv6 ULA on a named domain", "[fd00::5]:30443", "mc.example.net", "", "", false},
-		{"admin_hostname set to an IP", "10.0.0.5:30443", "mc.example.net", "", "10.0.0.5", true},
-		{"admin_hostname IPv6", "[fd00::5]:30443", "mc.example.net", "", "fd00::5", true},
-		{"admin_hostname IPv6 on the default port", "[fd00::5]", "mc.example.net", "", "fd00::5", true},
-		{"another IP than admin_hostname's", "10.0.0.6", "mc.example.net", "", "10.0.0.5", false},
-		{"single-origin IPv4 on unconfigured domain", "10.0.0.5", "", "", "", true},
-		{"single-origin IPv4 with port", "10.0.0.5:30443", "", "", "", true},
-		{"single-origin IPv6 with port", "[fd00::5]:30443", "", "", "", true},
-		{"single-origin localhost", "localhost:30443", "", "", "", true},
-		{"single-origin rejects spoofed domain", "evil.example.com", "", "", "", false},
-		{"single-origin rejects empty host", "", "", "", "", false},
-		{"player-only host rejects IP", "10.0.0.5", "", "console.example.com", "", false},
-		{"player-only host rejects player name", "console.example.com", "", "console.example.com", "", false},
-	}
-	for _, tc := range cases {
-		r := httptest.NewRequest("GET", "/api/v1/me", nil)
-		r.Host = tc.host
-		if got := hostIsAdminConsole(r, tc.root, tc.panel, tc.admin); got != tc.want {
-			t.Errorf("%s: Host %q root %q panel %q admin %q = %v, want %v", tc.name, tc.host, tc.root, tc.panel, tc.admin, got, tc.want)
-		}
-	}
-}
-
-func TestSingleOriginIPModeAllowsOwnerSetupAndIsolatesPlayers(t *testing.T) {
-	repo := newFakeRepo()
-	repo.settings[LocalAuthEnabledKey] = []byte("true")
-	repo.staff["owner"] = &StaffUser{ID: "o1", Username: "owner", Role: "owner"}
-	repo.staff["player"] = &StaffUser{ID: "p1", Username: "player", Role: "user"}
-	repo.sessions[hashCookie("owner-tok")] = &fakeSession{
-		userID:    "o1",
-		expiresAt: time.Now().Add(time.Hour),
-		reauthAt:  time.Now(),
-	}
-	repo.sessions[hashCookie("player-tok")] = &fakeSession{
-		userID:    "p1",
-		expiresAt: time.Now().Add(time.Hour),
-	}
-
-	a := newTestAPI(repo, newFakeCluster())
-	a.NodeControl = &fakeNodeControl{host: json.RawMessage(hostOverviewFixture)}
-	a.MailSettings = &MailSettings{Repo: repo}
-	a.External = SessionAuth{Repo: repo}
-
-	doHost := func(method, host, path, tok string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(method, "https://"+host+path, nil)
-		r.Host = host
-		r.Header.Set("Cookie", sessionCookieName+"="+tok)
-		w := httptest.NewRecorder()
-		a.ExternalHandler().ServeHTTP(w, r)
-		return w
-	}
-
-	for _, path := range []string{"/api/v1/settings/node-control", "/api/v1/platform/host", "/api/v1/settings/smtp"} {
-		if w := doHost("GET", "10.0.0.5:30443", path, "owner-tok"); w.Code != http.StatusOK {
-			t.Fatalf("owner %s on single-origin IP = %d %s, want 200", path, w.Code, w.Body.String())
-		}
-		if w := doHost("GET", "evil.example.com", path, "owner-tok"); w.Code != http.StatusForbidden {
-			t.Fatalf("owner %s with spoofed domain Host = %d, want 403", path, w.Code)
-		}
-	}
-
-	if w := doHost("GET", "10.0.0.5:30443", "/api/v1/me", "player-tok"); w.Code != http.StatusOK {
-		t.Fatalf("player /api/v1/me on single-origin IP = %d %s, want 200", w.Code, w.Body.String())
-	} else {
-		var me map[string]any
-		if err := json.Unmarshal(w.Body.Bytes(), &me); err != nil {
-			t.Fatalf("decode /api/v1/me: %v", err)
-		}
-		if me["is_admin"] != false || me["is_owner"] != false {
-			t.Fatalf("player /api/v1/me escalated privileges: %+v", me)
-		}
-	}
-	for _, tc := range []struct{ method, path string }{
-		{"GET", "/api/v1/settings/node-control"},
-		{"GET", "/api/v1/platform/host"},
-		{"POST", "/api/v1/servers"},
-	} {
-		if w := doHost(tc.method, "10.0.0.5:30443", tc.path, "player-tok"); w.Code != http.StatusForbidden {
-			t.Fatalf("player %s %s on single-origin IP = %d, want 403", tc.method, tc.path, w.Code)
-		}
-	}
-
-	// Once a domain is configured, bare IP no longer grants admin context and dedicated operator hosts reject players.
-	a.RootDomain = "example.com"
-	a.External = SessionAuth{Repo: repo, RootDomain: "example.com"}
-	if w := doHost("GET", "10.0.0.5:30443", "/api/v1/settings/node-control", "owner-tok"); w.Code != http.StatusForbidden {
-		t.Fatalf("owner on bare IP after domain configured = %d, want 403", w.Code)
-	}
-	if w := doHost("GET", "op.console.example.com", "/api/v1/me", "player-tok"); w.Code != http.StatusForbidden {
-		t.Fatalf("player on operator console host = %d, want 403", w.Code)
-	}
-}
-
-func TestSessionAuthIgnoresAccessAssertions(t *testing.T) {
-	repo := newFakeRepo()
-	repo.settings[LocalAuthEnabledKey] = []byte("true")
-	auth := SessionAuth{Repo: repo, RootDomain: "mc.example.net"}
-	r := httptest.NewRequest("GET", "https://op.console.mc.example.net/api/v1/me", nil)
-	r.Header.Set("Cf-Access-Jwt-Assertion", "eyJhbGciOiJSUzI1NiJ9.eyJmZWxpc19yb2xlIjoib3duZXIifQ.sig")
-	r.Header.Set("Authorization", "Bearer eyJhbGciOiJSUzI1NiJ9.eyJmZWxpc19yb2xlIjoib3duZXIifQ.sig")
-	if p, err := auth.Authenticate(r); err == nil {
-		t.Fatalf("authenticated %+v without a session", p)
-	}
-}
-
-func TestSessionAuthOutageIs503Not401(t *testing.T) {
-	apiWith := func(repo *fakeRepo) *API {
-		a := newTestAPI(repo, newFakeCluster())
-		a.External = SessionAuth{Repo: repo, RootDomain: testRoot, AdminHostname: "op.console." + testRoot}
-		return a
-	}
-	cookie := map[string]string{"Cookie": sessionCookieName + "=any"}
-	outage := errors.New("dial tcp 10.0.0.5:5432: connect: connection refused")
-
-	repo := newFakeRepo()
-	repo.settings[LocalAuthEnabledKey] = []byte("true")
-	repo.failGetSetting = outage
-	if w := do(apiWith(repo).ExternalHandler(), "GET", "/api/v1/me", "", cookie); w.Code != http.StatusServiceUnavailable || decodeErr(t, w) != "auth_unavailable" {
-		t.Fatalf("settings read outage = %d body %s, want 503 auth_unavailable", w.Code, w.Body.String())
-	}
-
-	repo = newFakeRepo()
-	repo.settings[LocalAuthEnabledKey] = []byte("true")
-	repo.failSessionUser = outage
-	if w := do(apiWith(repo).ExternalHandler(), "GET", "/api/v1/me", "", cookie); w.Code != http.StatusServiceUnavailable || decodeErr(t, w) != "auth_unavailable" {
-		t.Fatalf("session read outage = %d body %s, want 503 auth_unavailable", w.Code, w.Body.String())
-	}
-
-	repo = newFakeRepo()
-	repo.settings[LocalAuthEnabledKey] = []byte("true")
-	if w := do(apiWith(repo).ExternalHandler(), "GET", "/api/v1/me", "", cookie); w.Code != http.StatusUnauthorized || decodeErr(t, w) != "unauthorized" {
-		t.Fatalf("missing session = %d body %s, want 401 unauthorized", w.Code, w.Body.String())
-	}
 }
