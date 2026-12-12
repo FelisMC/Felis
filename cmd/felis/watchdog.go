@@ -42,6 +42,11 @@ func cmdWatchdog(args []string, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
+	release, err := w.readOffsiteStatusConfigMap()
+	if err != nil {
+		fmt.Fprintf(stderr, "felis watchdog: %v\n", err)
+	}
+	defer release()
 	now := time.Now()
 	hbClient := &http.Client{Timeout: heartbeatTimeout}
 	if w.unitFailed {
@@ -143,6 +148,7 @@ type watchdogFlags struct {
 	ignorePath                                                     string
 	backupDir, diskPaths, certDirs, proxyAddr, nodeIP, controlNS   string
 	offsiteStatus, toolsStatus, heartbeatFile, alertsConfigMap     string
+	offsiteStatusCM                                                string
 	dryRun, unitFailed, backupRecord                               bool
 }
 
@@ -161,11 +167,25 @@ func (w *watchdogFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&w.nodeIP, "node-ip", "", `the node address the install was made on, which must stay on this host ("" skips the check)`)
 	fs.StringVar(&w.controlNS, "control-namespace", platform.DefaultControlNamespace, "namespace of the control plane")
 	fs.StringVar(&w.offsiteStatus, "offsite-status", offsite.DefaultStatusFile, "the record `felis offsite sync` leaves, checked when [offsite] is configured")
+	fs.StringVar(&w.offsiteStatusCM, "offsite-status-configmap", "", `ConfigMap in this pod's namespace holding that record, in place of -offsite-status ("" reads the file)`)
 	fs.StringVar(&w.toolsStatus, "build-tools-status", defaultBuildToolsStatus, "the record `felis mirror-build-tools` leaves, checked when builds scan against the registry's DB copy (empty reads the felis-build-tools CronJob instead)")
 	fs.BoolVar(&w.dryRun, "dry-run", false, "print every finding and the mail that is due; send nothing and keep the state as it was")
 	fs.StringVar(&w.heartbeatFile, "heartbeat-file", defaultHeartbeatFile, "file holding the heartbeat URL each run pings, a dead man's switch at a monitoring service that alerts when the pings stop (no file pings nothing)")
 	fs.StringVar(&w.alertsConfigMap, "alerts-configmap", "", `ConfigMap in -control-namespace where each run leaves its open alerts for the panel ("" leaves none)`)
 	fs.BoolVar(&w.unitFailed, "unit-failed", false, "report a failed run of felis-watchdog.service instead of checking; felis-watchdog-failed.service runs this through OnFailure=")
+}
+
+// readOffsiteStatusConfigMap points -offsite-status at a scratch copy of the record -offsite-status-configmap holds; release drops the copy.
+func (w *watchdogFlags) readOffsiteStatusConfigMap() (release func(), err error) {
+	if w.offsiteStatusCM == "" {
+		return func() {}, nil
+	}
+	path, finish, err := offsiteStatusPath(w.offsiteStatus, w.offsiteStatusCM)
+	if err != nil {
+		return func() {}, err
+	}
+	w.offsiteStatus = path
+	return func() { finish(false) }, nil
 }
 
 // A nil cluster client marks Kubernetes checks unknown; ownersErr records unavailable database recipients.

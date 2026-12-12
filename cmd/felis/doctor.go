@@ -187,6 +187,11 @@ func collectDoctor(ctx context.Context, env doctorEnv) doctorReport {
 	if env.cronJob != nil {
 		w, out.source = cronJobWatchdogFlags(ctx, env, &report)
 		skip["systemd"] = "a Helm install has no host units; the " + watchdogCronJobName + " CronJob runs the checks"
+		release, err := w.readOffsiteStatusConfigMap()
+		if err != nil {
+			notes = append(notes, fmt.Sprintf("the off-site copy's record did not read: %v", err))
+		}
+		defer release()
 	} else {
 		var found bool
 		var unit string

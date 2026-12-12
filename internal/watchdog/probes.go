@@ -426,7 +426,7 @@ func serversFinding(b dbbackup.Bundle) *Finding {
 
 // OffsiteFinding warns when no clean sync has completed within offsite.StaleAfter.
 func OffsiteFinding(statusFile string, now time.Time) *Finding {
-	const hint = "journalctl -u felis-node-control -n 50; `sudo felis offsite status` (https://docs.felismc.com/en/operations/troubleshooting#offsite-stopped)"
+	const hint = "the Web panel's off-site copy card shows the last error; kubectl -n felis logs -l app.kubernetes.io/component=offsite --tail=100 (https://docs.felismc.com/en/operations/troubleshooting#offsite-stopped)"
 	st, err := offsite.ReadStatus(statusFile)
 	if err != nil {
 		return &Finding{
@@ -441,7 +441,7 @@ func OffsiteFinding(statusFile string, now time.Time) *Finding {
 			Key: "offsite", Severity: Warning, For: backupFor,
 			Summary:   "异地备份已停止：桶里的对象是用另一把密钥加密的，本机不往桶里写入也不清理任何对象（" + st.LastError + "）",
 			SummaryEN: "the off-site copy has stopped: the bucket's objects are sealed with another key, and this host writes and prunes nothing there (" + st.LastError + ")",
-			Hint:      "`sudo felis offsite check-key`; set FELIS_OFFSITE_KEY in /etc/felis/offsite.env to the key the bucket was written with (https://docs.felismc.com/en/operations/backup#offsite-key)",
+			Hint:      "check the key on the Web panel's off-site copy card, then enter the key the bucket was written with (https://docs.felismc.com/en/operations/backup#offsite-key)",
 		}
 	}
 	if st != nil && st.Displaced && st.Writer != nil {
@@ -449,7 +449,7 @@ func OffsiteFinding(statusFile string, now time.Time) *Finding {
 			Key: "offsite", Severity: Warning, For: backupFor,
 			Summary:   fmt.Sprintf("异地备份已停止：主机 %s（id %s）接管了异地备份桶，本机不再往桶里写入", st.Writer.Host, st.Writer.HostID),
 			SummaryEN: fmt.Sprintf("the off-site copy has stopped: %s took the bucket over, and this host copies nothing there any more", st.Writer),
-			Hint:      "if that host is a rehearsal machine, take the bucket back with `sudo felis offsite take-over -yes`; `sudo felis offsite status` (https://docs.felismc.com/en/operations/backup#take-over)",
+			Hint:      "if that host is a rehearsal machine, take the bucket back on the Web panel's off-site copy card (https://docs.felismc.com/en/operations/backup#take-over)",
 		}
 	}
 	if st != nil && st.Standby {
@@ -463,7 +463,7 @@ func OffsiteFinding(statusFile string, now time.Time) *Finding {
 			Key: "offsite", Severity: Warning, For: backupFor,
 			Summary:   "本机是从另一台主机的备份建起来的，不往异地备份桶写入：" + who,
 			SummaryEN: "this host was built from another host's backup and copies nothing into the off-site bucket: " + whoEN,
-			Hint:      "once this host replaces that one for good: `sudo felis offsite take-over -yes` (https://docs.felismc.com/en/operations/backup#take-over)",
+			Hint:      "once this host replaces that one for good, take the bucket over on the Web panel's off-site copy card (https://docs.felismc.com/en/operations/backup#take-over)",
 		}
 	}
 	if st != nil && !st.LastSuccess.IsZero() && now.Sub(st.LastSuccess) <= offsite.StaleAfter {
