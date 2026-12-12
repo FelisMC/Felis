@@ -207,6 +207,13 @@ jobs:
             echo "minecraft/felis-config must log in to the database as felis_jobs"
             exit 1
           fi
+          doctor_out="$(k3s kubectl -n felis exec deploy/felis-api -c api -- felis doctor || true)"
+          echo "$doctor_out"
+          grep -qF 'checks run as the felis-watchdog CronJob runs them' <<< "$doctor_out"
+          if grep -qE 'kube-api:|unit/' <<< "$doctor_out"; then
+            echo "felis doctor in felis-api must reach the cluster as the watchdog does and leave host units alone"
+            exit 1
+          fi
           node_ip="$(k3s kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}' | tr ' ' '\n' | grep -m1 -E '^[0-9.]+$')"
           base="https://${node_ip}:30443"
           echo "panel base ${base}"

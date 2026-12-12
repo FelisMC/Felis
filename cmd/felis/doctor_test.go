@@ -16,6 +16,11 @@ import (
 	"felis.lolicon.best/internal/heartbeatsettings"
 	"felis.lolicon.best/internal/mailsettings"
 	"felis.lolicon.best/internal/watchdog"
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 // bootstrapWatchdogExecStart builds the ExecStart= line for felis-node-control.service
@@ -488,5 +493,46 @@ func TestDoctorSkipsScanDBWhenCustomImagesDisabled(t *testing.T) {
 	runDoctor(context.Background(), envOn, &out)
 	if !strings.Contains(out.String(), "warning  scan-db: ") {
 		t.Fatalf("expected scan-db warning when custom_images is on:\n%s", out.String())
+	}
+}
+
+func TestDoctorInAPodChecksTheWatchdogCronJob(t *testing.T) {
+	env, h := doctorHost(t, testWatchdogConfig, "")
+	env.run = func(context.Context, string, ...string) ([]byte, error) {
+		t.Error("doctor ran systemctl in a pod")
+		return nil, errors.New("a pod has no systemd")
+	}
+	ran := func(scheduled, succeeded time.Duration) *batchv1.CronJob {
+		cj := &batchv1.CronJob{ObjectMeta: metav1.ObjectMeta{Name: watchdogCronJobName, Namespace: "felis",
+			CreationTimestamp: metav1.NewTime(env.now.Add(-24 * time.Hour))}}
+		cj.Spec.JobTemplate.Spec.Template.Spec.Containers = []corev1.Container{{Name: "watchdog",
+			Args: append(append([]string{"watchdog"}, h.args...), "-disk-paths", "/nonexistent-felis-doctor-test")}}
+		at, ok := metav1.NewTime(env.now.Add(-scheduled)), metav1.NewTime(env.now.Add(-succeeded))
+		cj.Status.LastScheduleTime, cj.Status.LastSuccessfulTime = &at, &ok
+		return cj
+	}
+	suspended, suspend := ran(time.Minute, 30*time.Second), true
+	suspended.Spec.Suspend = &suspend
+	for _, tc := range []struct {
+		name   string
+		cj     *batchv1.CronJob
+		err    error
+		want   string
+		absent string
+	}{
+		{"healthy", ran(2*time.Minute, time.Minute), nil,
+			"checks run as the felis-watchdog CronJob runs them (config " + filepath.Join(h.dir, "felis.toml") + ")", "watchdog/cronjob"},
+		{"latest run failed", ran(20*time.Minute, 25*time.Minute), nil, "critical watchdog/cronjob: the felis-watchdog run started at ", ""},
+		{"suspended", suspended, nil, "critical watchdog/cronjob: the felis-watchdog CronJob is suspended", ""},
+		{"not installed", nil, apierrors.NewNotFound(schema.GroupResource{Group: "batch", Resource: "cronjobs"}, watchdogCronJobName), "critical watchdog/cronjob: the felis-watchdog CronJob is not installed", ""},
+	} {
+		env.cronJob = func(context.Context) (*batchv1.CronJob, error) { return tc.cj, tc.err }
+		var out bytes.Buffer
+		runDoctor(context.Background(), env, &out)
+		got := out.String()
+		if !strings.Contains(got, tc.want) || !strings.Contains(got, "-  systemd units and timers: not checked, a Helm install has no host units") ||
+			tc.absent != "" && strings.Contains(got, tc.absent) {
+			t.Errorf("%s: want %q, the systemd units skipped and no %q:\n%s", tc.name, tc.want, tc.absent, got)
+		}
 	}
 }
