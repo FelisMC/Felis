@@ -107,10 +107,11 @@ func cmdOperator(args []string, _, stderr io.Writer) int {
 		Secrets: mgr.GetAPIReader(),
 		// And pods: pod-0 is read by name, so the Role grants pods:get and no
 		// namespace-wide pod informer runs.
-		Pods:     mgr.GetAPIReader(),
-		Volumes:  mgr.GetAPIReader(),
-		Recorder: mgr.GetEventRecorderFor("felis-operator"),
-		Watch:    watch,
+		Pods:       mgr.GetAPIReader(),
+		Volumes:    mgr.GetAPIReader(),
+		NodeLister: mgr.GetAPIReader(),
+		Recorder:   mgr.GetEventRecorderFor("felis-operator"),
+		Watch:      watch,
 		// Freeze and thaw Jobs run in the control namespace, whose admission allows the host access they need.
 		HibernateNamespace: os.Getenv("FELIS_CONTROL_NAMESPACE"),
 	}

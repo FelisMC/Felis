@@ -105,6 +105,8 @@ type Reconciler struct {
 	Volumes client.Reader
 	// ExtraResources reads uncached to confirm port cleanup before ownership release.
 	ExtraResources client.Reader
+	// NodeLister lists every node before a game pod is created; nil skips the node-address egress check.
+	NodeLister client.Reader
 	// A nil BootID counts every restart as a crash.
 	BootID   BootIDFunc
 	Recorder record.EventRecorder // nil disables Events
@@ -467,6 +469,18 @@ func (r *Reconciler) reconcileRunning(ctx context.Context, server *v1alpha1.Mine
 		}
 		return ctrl.Result{RequeueAfter: requeueSecret}, nil
 	}
+	if addr, err := r.nodeReachableFromServers(ctx, server); err != nil {
+		return ctrl.Result{}, err
+	} else if addr != "" {
+		msg := "felis-server-egress lets game servers reach node address " + addr +
+			"; deny it with networkPolicies.serverEgressDenyCIDRs or narrow serverEgressAllowCIDRs"
+		r.markStarting(server, "NodeAddressReachable", msg)
+		r.event(server, corev1.EventTypeWarning, "NodeAddressReachable", msg)
+		if perr := r.patchStatus(ctx, server); perr != nil {
+			return ctrl.Result{}, perr
+		}
+		return ctrl.Result{RequeueAfter: requeueSecret}, nil
+	}
 
 	endpointAddress, err := r.ensureServices(ctx, server)
 	if err != nil {
@@ -771,14 +785,8 @@ func (r *Reconciler) maintenanceHold(ctx context.Context, server *v1alpha1.Minec
 	if r.Jobs == nil {
 		return "", false, nil
 	}
-	var sts appsv1.StatefulSet
-	err := r.Get(ctx, types.NamespacedName{Namespace: server.Namespace, Name: server.Name}, &sts)
-	switch {
-	case apierrors.IsNotFound(err):
-	case err != nil:
+	if zero, err := r.scaledToZero(ctx, server); err != nil || !zero {
 		return "", false, err
-	case sts.Spec.Replicas == nil || *sts.Spec.Replicas > 0 || sts.Status.Replicas > 0:
-		return "", false, nil
 	}
 	var jobs batchv1.JobList
 	if err := r.Jobs.List(ctx, &jobs, client.InNamespace(server.Namespace),
@@ -787,6 +795,19 @@ func (r *Reconciler) maintenanceHold(ctx context.Context, server *v1alpha1.Minec
 	}
 	kind, held := maintenance.Holder(server.Name, server.Annotations, jobs.Items, r.now().Time)
 	return kind, held, nil
+}
+
+// scaledToZero reports whether the server has no game pod and none requested, so the next step creates one.
+func (r *Reconciler) scaledToZero(ctx context.Context, server *v1alpha1.MinecraftServer) (bool, error) {
+	var sts appsv1.StatefulSet
+	err := r.Get(ctx, types.NamespacedName{Namespace: server.Namespace, Name: server.Name}, &sts)
+	if apierrors.IsNotFound(err) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return sts.Spec.Replicas != nil && *sts.Spec.Replicas <= 0 && sts.Status.Replicas <= 0, nil
 }
 
 func (r *Reconciler) ensureServices(ctx context.Context, server *v1alpha1.MinecraftServer) (string, error) {
