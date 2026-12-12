@@ -477,10 +477,46 @@ jobs:
           print("%06d" % ((struct.unpack(">I", h[o:o + 4])[0] & 0x7FFFFFFF) % 1000000))
           ')"
           call /api/v1/account/totp/enroll/finish "{\"code\":\"${code}\"}"
+          enrolled="$(( $(date +%s) / 30 ))"
           call /api/v1/servers "{\"name\":\"e2e\",\"subdomain\":\"e2e\",\"memory\":\"2Gi\",\"storage\":\"2Gi\",\"acceptEula\":true,\"software\":{\"type\":\"paper\",\"minecraftVersion\":\"${MC_VERSION}\"}}"
           call /api/v1/servers/e2e/wake
           k3s kubectl -n minecraft wait --for=jsonpath='{.status.ready}'=true minecraftserver/e2e --timeout=8m \
             || { k3s kubectl -n minecraft describe minecraftserver/e2e; k3s kubectl -n minecraft logs -l felis.lolicon.best/server=e2e --all-containers --tail=80; exit 1; }
+          # Each host task confirms the sign-in again, and each authenticator code works once.
+          step="$enrolled"
+          run_task() {
+            while [ "$(( $(date +%s) / 30 ))" -le "$step" ]; do sleep 2; done
+            step="$(( $(date +%s) / 30 ))"
+            otp="$(python3 -c '
+          import base64, hashlib, hmac, struct, sys
+          s = open("/tmp/e2e-totp.txt").read().strip()
+          k = base64.b32decode(s + "=" * (-len(s) % 8))
+          h = hmac.new(k, struct.pack(">Q", int(sys.argv[1])), hashlib.sha1).digest()
+          o = h[-1] & 15
+          print("%06d" % ((struct.unpack(">I", h[o:o + 4])[0] & 0x7FFFFFFF) % 1000000))
+          ' "$step")"
+            call /api/v1/account/reauth/totp "{\"code\":\"${otp}\"}"
+            call /api/v1/settings/node-control/tasks "$1"
+            task="$(python3 -c 'import json; print(json.load(open("/tmp/e2e-body.json"))["id"])')"
+            for i in $(seq 1 200); do
+              curl -sk -b /tmp/e2e-cookies.txt -o /tmp/e2e-body.json "${base}/api/v1/settings/node-control/tasks/${task}"
+              [ "$(python3 -c 'import json; print(json.load(open("/tmp/e2e-body.json"))["state"])')" = running ] || break
+              sleep 3
+            done
+            python3 -c 'import json; t = json.load(open("/tmp/e2e-body.json")); print(t.get("log", "")); assert t["state"] == "succeeded", t'
+          }
+          forwarding() {
+            k3s kubectl -n minecraft get minecraftserver e2e -o jsonpath='{.metadata.labels.felis\.lolicon\.best/forwarding}'
+          }
+          # The panel's world backup reaches the internal backup route with the ops token.
+          k3s kubectl -n minecraft wait --for=jsonpath='{.status.phase}'=Running minecraftserver/e2e --timeout=2m
+          run_task '{"action":"backup-now","params":{"servers":"e2e"}}'
+          test "$(sql "SELECT count(*) FROM world_backups WHERE server_name = 'e2e' AND reason = 'manual' AND status = 'present'")" -ge 1
+          test "$(sql "SELECT count(*) FROM audit_logs WHERE action = 'backup.create' AND source = 'internal:ops' AND actor = 'host-task:${task}'")" = 1
+          run_task '{"action":"server-forwarding","params":{"server":"e2e","legacy":"true"},"confirmMaintenance":true}'
+          test "$(forwarding)" = legacy
+          run_task '{"action":"server-forwarding","params":{"server":"e2e","legacy":"false"}}'
+          test -z "$(forwarding)"
           # The reaper archives a deleted server through the archive service before it removes the world.
           call PUT /api/v1/servers/e2e/retirement '{"delete":true,"confirm":"e2e"}'
           k3s kubectl -n minecraft wait --for=jsonpath='{.status.phase}'=Stopped minecraftserver/e2e --timeout=3m
@@ -607,6 +643,24 @@ jobs:
           get /api/v1/platform/host
           python3 -c 'import json; h = json.load(open("/tmp/e2e-body.json")); assert not h.get("quietUntil") and h["ignored"] == [], h'
 
+          run_task '{"action":"host-settings","confirmMaintenance":true,"params":{"dbBackupTime":"03:30","dbBackupKeep":"20","velocityXmx":"768M"}}'
+          test "$(k3s kubectl -n felis get cronjob felis-db-backup -o jsonpath='{.spec.schedule}')" = "30 3 * * *"
+          conf="$(k3s kubectl -n felis get secret felis-config -o jsonpath='{.data.felis\.toml}' | base64 -d)"
+          printf '%s' "$conf" | python3 -c 'import sys, tomllib; assert tomllib.loads(sys.stdin.read())["database"]["backup_keep"] == 20'
+          k3s kubectl -n felis rollout status deploy/felis-velocity --timeout=3m
+          for i in $(seq 1 40); do
+            cmd="$(k3s kubectl -n felis exec deploy/felis-velocity -c velocity -- cat /proc/1/cmdline 2>/dev/null | tr '\0' ' ' || true)"
+            case "$cmd" in *-Xmx768M*) break ;; esac
+            sleep 3
+          done
+          case "$cmd" in *-Xmx768M*) ;; *) echo "the proxy runs: ${cmd}"; exit 1 ;; esac
+          get /api/v1/platform/host
+          python3 -c '
+          import json
+          s = json.load(open("/tmp/e2e-body.json"))["settings"]
+          assert s == {"dbBackupTime": "03:30", "dbBackupKeep": 20, "velocityXmx": "768M"}, s
+          '
+
           # The bundle predates the verify task, so the restore takes its audit entry away.
           test "$(sql "SELECT count(*) FROM audit_logs WHERE action = 'platform.host.db-verify'")" -ge 1
           run_task "{\"action\":\"db-restore\",\"confirmMaintenance\":true,\"params\":{\"bundle\":\"${bundle}\"}}"
@@ -672,6 +726,8 @@ jobs:
           helm get values felis -n felis -o json | grep -qF '"lobbyEula":true'
           test "$(helm get values felis -n felis -o json | grep -c '"storageSize":"1Gi"')" = 0
           has_marker || { echo "an upgrade must keep felis.toml as the panel saved it"; exit 1; }
+          test "$(k3s kubectl -n felis get cronjob felis-db-backup -o jsonpath='{.spec.schedule}')" = "30 3 * * *" \
+            || { echo "an upgrade must keep the backup time set in the panel"; exit 1; }
           helm rollback felis 1 -n felis
           has_marker || { echo "a rollback must keep felis.toml as the panel saved it"; exit 1; }
 
