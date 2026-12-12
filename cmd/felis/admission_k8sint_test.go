@@ -4,9 +4,11 @@ package main
 
 import (
 	"context"
+	"io"
 	"testing"
 
 	"felis.lolicon.best/internal/k8sint"
+	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/platform"
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
@@ -37,8 +39,10 @@ func TestAdmissionPassesTheInClusterExecutorWrites(t *testing.T) {
 	c := newInClusterNodeControl(k8sint.AsServiceAccount(t, platform.SAAPI), ns, nil)
 	ctx := context.Background()
 
-	if err := c.restartDeployment(ctx, platform.SAAPI); err != nil {
-		t.Errorf("restart felis-api: %v", err)
+	for _, d := range []string{platform.SAAPI, registryDeployment} {
+		if err := c.restartDeployment(ctx, d); err != nil {
+			t.Errorf("restart %s: %v", d, err)
+		}
 	}
 	var link corev1.ConfigMap
 	_ = c.cl.Get(ctx, client.ObjectKey{Namespace: ns, Name: velocityLinkConfigMap}, &link)
@@ -77,6 +81,18 @@ func TestAdmissionKeepsTheAPIServiceAccountFromEscalating(t *testing.T) {
 	}
 	if err := api.Create(ctx, tokenSecret); !k8sint.DeniedBy(err, "felis-api-secrets") {
 		t.Errorf("service account token Secret: %v, want the secrets policy to refuse it", err)
+	}
+	opsToken := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: naming.OpsTokenSecretName, Namespace: ns},
+		Type:       corev1.SecretTypeOpaque,
+		Data:       map[string][]byte{naming.ServiceTokenSecretKey: []byte("chosen")},
+	}
+	if err := api.Create(ctx, opsToken); !k8sint.DeniedBy(err, "felis-api-secrets") {
+		t.Errorf("creating the ops token Secret: %v, want the secrets policy to refuse it", err)
+	}
+	c := newInClusterNodeControl(api, ns, nil)
+	if err := c.patchSecret(ctx, ns, naming.OpsTokenSecretName, map[string][]byte{"extra": []byte("x")}, io.Discard); !k8sint.DeniedBy(err, "felis-api-secrets") {
+		t.Errorf("adding a key to the ops token Secret: %v, want the secrets policy to refuse it", err)
 	}
 
 	var tunnel *appsv1.Deployment

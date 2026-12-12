@@ -52,8 +52,13 @@ spec:
     - name: felis-api
       expression: "request.userInfo.username == 'system:serviceaccount:{{ .Release.Namespace }}:felis-api'"
   validations:
-    - expression: "object.metadata.name in ['felis-config', 'felis-cloudflared', 'felis-uploads-s3'] && object.type == 'Opaque'"
-      message: "felis-api writes only its own Opaque Secrets in this namespace."
+    - expression: >-
+        object.type == 'Opaque' && (
+          object.metadata.name in ['felis-config', 'felis-cloudflared', 'felis-uploads-s3'] ||
+          (object.metadata.name in ['felis-ops-token', 'felis-service-token', 'felis-limbo-token', 'felis-build-token', 'felis-forwarding-secret', 'felis-registry-auth', 'felis-db-password'] &&
+           request.operation == 'UPDATE' && has(object.data) && has(oldObject.data) &&
+           object.data.all(k, k in oldObject.data) && oldObject.data.all(k, k in object.data)))
+      message: "felis-api writes only its own Opaque Secrets in this namespace, and only the values of the generated credentials."
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -89,14 +94,14 @@ spec:
     - name: pod
       expression: "object.spec.template.spec"
   validations:
-    - expression: "object.metadata.name in ['felis-api', 'felis-cloudflared', 'felis-velocity']"
-      message: "felis-api writes only the felis-api, felis-cloudflared and felis-velocity Deployments."
+    - expression: "object.metadata.name in ['felis-api', 'felis-cloudflared', 'felis-velocity', 'registry']"
+      message: "felis-api writes only the felis-api, felis-cloudflared, felis-velocity and registry Deployments."
     - expression: >-
-        !(object.metadata.name in ['felis-api', 'felis-velocity']) ||
+        !(object.metadata.name in ['felis-api', 'felis-velocity', 'registry']) ||
         (request.operation == 'UPDATE' &&
          object.spec.template.spec == oldObject.spec.template.spec &&
          object.spec.template.metadata.labels == oldObject.spec.template.metadata.labels)
-      message: "felis-api may only restart its own Deployment and the proxy."
+      message: "felis-api may only restart its own Deployment, the proxy and the registry."
     - expression: >-
         object.metadata.name != 'felis-cloudflared' || (
           object.spec.template.metadata.labels == {'app.kubernetes.io/name': 'felis', 'app.kubernetes.io/component': 'cloudflared'} &&
