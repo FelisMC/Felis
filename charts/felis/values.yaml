@@ -52,6 +52,11 @@ backups:
   # Requested separately by the database dump claim and the world archive claim.
   storageSize: 20Gi
 
+# Shared download cache for server software; its contents can always be downloaded again.
+artifacts:
+  enabled: true
+  storageGi: 10
+
 # The player entry: the proxy on gamePort, the login space and the lobby.
 # Empty images default to <image.repository>-velocity|-login|-lobby with the Felis image's tag; published charts pin them by digest.
 velocity:

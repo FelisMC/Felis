@@ -1,0 +1,192 @@
+{{- if .Values.artifacts.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: felis-artifacts
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+    app.kubernetes.io/component: artifacts
+  annotations:
+    "helm.sh/resource-policy": keep
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- if .Values.storageClassName }}
+  storageClassName: {{ .Values.storageClassName | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.artifacts.storageGi }}Gi
+---
+# Server Pods download software through this cache and fall back to upstream when it is unavailable.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: felis-artifacts
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+    app.kubernetes.io/component: artifacts
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: felis
+      app.kubernetes.io/component: artifacts
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: felis
+        app.kubernetes.io/component: artifacts
+    spec:
+      automountServiceAccountToken: false
+      {{- with include "felis.controlPlanePlacement" . }}{{ . | nindent 6 }}{{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: artifacts
+          image: {{ include "felis.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/usr/local/bin/felis", "artifact-cache"]
+          # Local-path volumes do not enforce their size, so the cache evicts at 90% of it.
+          args:
+            - "--listen"
+            - ":8090"
+            - "--dir"
+            - "/cache"
+            - "--max-bytes"
+            - {{ div (mul .Values.artifacts.storageGi 1073741824 9) 10 | quote }}
+          ports:
+            - name: http
+              containerPort: 8090
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 2
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            timeoutSeconds: 3
+          resources:
+            requests:
+              cpu: 20m
+              memory: 32Mi
+            limits:
+              cpu: "1"
+              memory: 256Mi
+          securityContext:
+            privileged: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: cache
+              mountPath: /cache
+      volumes:
+        - name: cache
+          persistentVolumeClaim:
+            claimName: felis-artifacts
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: felis-artifacts
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+    app.kubernetes.io/component: artifacts
+spec:
+  selector:
+    app.kubernetes.io/name: felis
+    app.kubernetes.io/component: artifacts
+  ports:
+    - name: http
+      port: 8090
+      targetPort: http
+{{- if .Values.networkPolicies.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: felis-artifacts
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+    app.kubernetes.io/component: artifacts
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: felis
+      app.kubernetes.io/component: artifacts
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.namespaces.minecraft | quote }}
+          podSelector:
+            matchLabels:
+              felis.lolicon.best/managed-by: felis-operator
+              felis.lolicon.best/component: server
+      ports:
+        - protocol: TCP
+          port: 8090
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 0.0.0.0/8
+              - 10.0.0.0/8
+              - 100.64.0.0/10
+              - 127.0.0.0/8
+              - 169.254.0.0/16
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 224.0.0.0/4
+              - 240.0.0.0/4
+              {{- range .Values.networkPolicies.serverEgressDenyCIDRs }}
+              {{- if not (contains ":" .) }}
+              - {{ . | quote }}
+              {{- end }}
+              {{- end }}
+        - ipBlock:
+            cidr: "::/0"
+            except:
+              - "::1/128"
+              - "fc00::/7"
+              - "fe80::/10"
+              - "ff00::/8"
+              {{- range .Values.networkPolicies.serverEgressDenyCIDRs }}
+              {{- if contains ":" . }}
+              - {{ . | quote }}
+              {{- end }}
+              {{- end }}
+{{- end }}
+{{- end }}
