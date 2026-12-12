@@ -181,7 +181,7 @@ func hostSupportBundle(unitDir string, logLines int64, since time.Duration, serv
 		}
 	}
 	b.doctor = func(ctx context.Context, out io.Writer) {
-		runDoctor(ctx, doctorEnv{unitDir: unitDir, run: hostCommand, now: b.now, host: host}, out)
+		runDoctor(ctx, doctorEnv{unitDir: unitDir, run: hostCommand, now: b.now, host: host, cronJob: podWatchdogCronJob()}, out)
 	}
 	return b
 }

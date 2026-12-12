@@ -181,6 +181,11 @@ rules:
   - apiGroups: ["metrics.k8s.io"]
     resources: ["pods"]
     verbs: ["list"]
+  # felis doctor runs the watchdog's checks from felis-api.
+  - apiGroups: ["batch"]
+    resources: ["cronjobs"]
+    resourceNames: ["felis-reaper"]
+    verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -380,6 +385,15 @@ rules:
     resources: ["deployments"]
     resourceNames: ["felis-cloudflared"]
     verbs: ["delete"]
+  # felis doctor runs the watchdog's checks from felis-api.
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["felis-postgres", "felis-operator", "registry"]
+    verbs: ["get"]
+  - apiGroups: ["batch"]
+    resources: ["cronjobs"]
+    resourceNames: ["felis-watchdog", "felis-build-tools"]
+    verbs: ["get"]
   - apiGroups: [""]
     resources: ["services"]
     resourceNames: ["felis-api"]

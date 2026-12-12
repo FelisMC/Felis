@@ -17,6 +17,9 @@ import (
 	"felis.lolicon.best/internal/heartbeatsettings"
 	"felis.lolicon.best/internal/mailsettings"
 	"felis.lolicon.best/internal/watchdog"
+	batchv1 "k8s.io/api/batch/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // systemdUnitDir is where the installer writes its units.
@@ -41,14 +44,15 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
-	if os.Geteuid() != 0 {
+	cronJob := podWatchdogCronJob()
+	if cronJob == nil && os.Geteuid() != 0 {
 		fmt.Fprintln(stderr, "felis doctor: run as root (sudo felis doctor): the checks read root-only state under /etc/felis and /var/lib/felis")
 		return 1
 	}
 	host, _ := os.Hostname()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	return runDoctor(ctx, doctorEnv{unitDir: *unitDir, run: hostCommand, now: time.Now(), host: host, panel: panelSettings}, stdout)
+	return runDoctor(ctx, doctorEnv{unitDir: *unitDir, run: hostCommand, now: time.Now(), host: host, panel: panelSettings, cronJob: cronJob}, stdout)
 }
 
 // doctorEnv is what one doctor run reads the host through.
@@ -60,6 +64,28 @@ type doctorEnv struct {
 	// panel reads the relay and the heartbeat the Owner saved in the panel, which win over
 	// felis.toml's [smtp] and the heartbeat file; nil reads none.
 	panel func(ctx context.Context, url string) (*mailsettings.Settings, *heartbeatsettings.Settings, error)
+	// cronJob reads the watchdog CronJob when doctor runs in a pod; nil checks the host's systemd units instead.
+	cronJob func(ctx context.Context) (*batchv1.CronJob, error)
+}
+
+const watchdogCronJobName = "felis-watchdog"
+
+// podWatchdogCronJob reads the watchdog CronJob from this pod's namespace, or is nil outside a pod.
+func podWatchdogCronJob() func(ctx context.Context) (*batchv1.CronJob, error) {
+	if os.Getenv("KUBERNETES_SERVICE_HOST") == "" {
+		return nil
+	}
+	return func(ctx context.Context) (*batchv1.CronJob, error) {
+		cl, err := buildSystemServerClient()
+		if err != nil {
+			return nil, err
+		}
+		var cj batchv1.CronJob
+		if err := cl.Get(ctx, client.ObjectKey{Namespace: podNamespace(), Name: watchdogCronJobName}, &cj); err != nil {
+			return nil, err
+		}
+		return &cj, nil
+	}
 }
 
 // doctorAreas are the report's headings in order, by the area findingArea
@@ -153,18 +179,111 @@ func printDoctor(stdout io.Writer, r doctorReport) int {
 }
 
 func collectDoctor(ctx context.Context, env doctorEnv) doctorReport {
-	w, found, unit, unitErr := resolveWatchdogUnitFlags(env.unitDir)
 	var report watchdog.Report
 	var notes []string
-	out := doctorReport{host: env.host, at: env.now, source: doctorWatchdogSource(unit, w.cfgPath, found, unitErr, &report)}
-
+	out := doctorReport{host: env.host, at: env.now}
 	skip := map[string]string{}
+	var w watchdogFlags
+	if env.cronJob != nil {
+		w, out.source = cronJobWatchdogFlags(ctx, env, &report)
+		skip["systemd"] = "a Helm install has no host units; the " + watchdogCronJobName + " CronJob runs the checks"
+	} else {
+		var found bool
+		var unit string
+		var unitErr error
+		w, found, unit, unitErr = resolveWatchdogUnitFlags(env.unitDir)
+		out.source = doctorWatchdogSource(unit, w.cfgPath, found, unitErr, &report)
+	}
+
 	panelBeat := collectDoctorConfigChecks(ctx, env, w, &report, skip)
-	report.Findings = append(report.Findings, unitFindings(ctx, env)...)
+	if env.cronJob == nil {
+		report.Findings = append(report.Findings, unitFindings(ctx, env)...)
+	}
 	collectDoctorHeartbeatAndQuiet(w, env.now, panelBeat, &report, &notes)
 
 	out.findings, out.skip, out.notes = report.Findings, skip, notes
 	return out
+}
+
+// cronJobWatchdogFlags reads the flags the watchdog CronJob runs with and reports a CronJob that is missing, suspended or failing.
+func cronJobWatchdogFlags(ctx context.Context, env doctorEnv, report *watchdog.Report) (watchdogFlags, string) {
+	var w watchdogFlags
+	fs := flag.NewFlagSet("watchdog", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	w.register(fs)
+	defaults := fmt.Sprintf("checks run with the watchdog's defaults (config %s)", w.cfgPath)
+	cj, err := env.cronJob(ctx)
+	if err != nil {
+		ns := podNamespace()
+		f := watchdog.Finding{Key: "watchdog/cronjob", Severity: watchdog.Critical,
+			SummaryEN: fmt.Sprintf("cannot read the %s CronJob: %v", watchdogCronJobName, err),
+			Hint:      fmt.Sprintf("kubectl -n %s get cronjob %s", ns, watchdogCronJobName),
+		}
+		if apierrors.IsNotFound(err) {
+			f.SummaryEN = fmt.Sprintf("the %s CronJob is not installed: nothing checks this cluster or mails anyone when it breaks", watchdogCronJobName)
+			f.Hint = helmUpgradeHint(ns) + " --set cronjobs.watchdog.enabled=true"
+		}
+		report.Findings = append(report.Findings, f)
+		return w, defaults
+	}
+	var args []string
+	for _, c := range cj.Spec.JobTemplate.Spec.Template.Spec.Containers {
+		if i := slices.Index(c.Args, "watchdog"); i >= 0 {
+			args = c.Args[i+1:]
+			break
+		}
+	}
+	if err := fs.Parse(args); err != nil {
+		report.Findings = append(report.Findings, watchdog.Finding{Key: "watchdog/cronjob", Severity: watchdog.Critical,
+			SummaryEN: fmt.Sprintf("cannot read the %s CronJob's settings: %v", watchdogCronJobName, err),
+			Hint:      helmUpgradeHint(cj.Namespace) + ", which rewrites the CronJob",
+		})
+		return w, defaults
+	}
+	if f := watchdogCronJobFinding(cj, env.now); f != nil {
+		report.Findings = append(report.Findings, *f)
+	}
+	return w, fmt.Sprintf("checks run as the %s CronJob runs them (config %s)", watchdogCronJobName, w.cfgPath)
+}
+
+// watchdogCronJobFinding reports a suspended watchdog CronJob, or one whose latest run did not succeed.
+func watchdogCronJobFinding(cj *batchv1.CronJob, now time.Time) *watchdog.Finding {
+	logs := fmt.Sprintf("kubectl -n %s get jobs -l app.kubernetes.io/component=watchdog, then kubectl -n %s logs job/<the newest>", cj.Namespace, cj.Namespace)
+	if cj.Spec.Suspend != nil && *cj.Spec.Suspend {
+		return &watchdog.Finding{Key: "watchdog/cronjob", Severity: watchdog.Critical,
+			SummaryEN: fmt.Sprintf("the %s CronJob is suspended: nothing checks this cluster or mails anyone when it breaks", watchdogCronJobName),
+			Hint:      fmt.Sprintf(`kubectl -n %s patch cronjob %s -p '{"spec":{"suspend":false}}'`, cj.Namespace, watchdogCronJobName),
+		}
+	}
+	scheduled, succeeded := cj.Status.LastScheduleTime, cj.Status.LastSuccessfulTime
+	switch {
+	case scheduled == nil:
+		if now.Sub(cj.CreationTimestamp.Time) > watchdogCronJobNeverRanAfter {
+			return &watchdog.Finding{Key: "watchdog/cronjob", Severity: watchdog.Critical,
+				SummaryEN: fmt.Sprintf("the %s CronJob has never run since it was created %s ago", watchdogCronJobName, now.Sub(cj.CreationTimestamp.Time).Round(time.Minute)),
+				Hint:      fmt.Sprintf("kubectl -n %s describe cronjob %s", cj.Namespace, watchdogCronJobName),
+			}
+		}
+	case (succeeded == nil || succeeded.Before(scheduled)) && now.Sub(scheduled.Time) > watchdogRunTimeout:
+		return &watchdog.Finding{Key: "watchdog/cronjob", Severity: watchdog.Critical,
+			SummaryEN: fmt.Sprintf("the %s run started at %s did not succeed: its checks and alerts are not running", watchdogCronJobName, scheduled.UTC().Format("2006-01-02 15:04 UTC")),
+			Hint:      logs,
+		}
+	}
+	return nil
+}
+
+const (
+	// watchdogRunTimeout is how long a watchdog run may still be in progress.
+	watchdogRunTimeout = 10 * time.Minute
+	// watchdogCronJobNeverRanAfter leaves room for an hourly schedule's first run.
+	watchdogCronJobNeverRanAfter = 2 * time.Hour
+)
+
+// helmUpgradeHint re-applies the installed chart with its current values.
+func helmUpgradeHint(ns string) string {
+	return fmt.Sprintf("helm upgrade felis oci://ghcr.io/felismc/charts/felis --version %s -n %s --reuse-values",
+		strings.TrimPrefix(resolvedVersion(), "v"), ns)
 }
 
 func doctorWatchdogSource(unit, cfgPath string, found bool, unitErr error, report *watchdog.Report) string {
