@@ -26,6 +26,7 @@ func cmdMigrate(args []string, stdout, stderr io.Writer) int {
 	backupDir := fs.String("backup-dir", dbbackup.DefaultDir, "where the pre-migration snapshot goes")
 	noBackup := fs.Bool("no-backup", false, "apply pending migrations without snapshotting the database first")
 	waitTimeout := fs.Duration("wait", 90*time.Second, "max time to wait for PostgreSQL to accept connections during startup")
+	jobsRole := fs.String("jobs-role", "", "database role the backup and reaper Jobs log in as; after migrating, its privileges are reset to the tables those Jobs use")
 	// The "up" verb precedes any flags: Go's flag.Parse stops at the first non-flag token, so the verb is pulled off the front before the rest is parsed.
 	if len(args) == 0 || args[0] != "up" {
 		fmt.Fprintln(stderr, "usage: felis migrate up [-config path]")
@@ -77,6 +78,13 @@ func cmdMigrate(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "felis migrate: database already up to date")
 	} else {
 		fmt.Fprintf(stdout, "felis migrate: applied %d migration(s): %v\n", len(applied), applied)
+	}
+	if *jobsRole != "" {
+		if err := store.GrantJobsRole(ctx, drv.DB(), *jobsRole); err != nil {
+			fmt.Fprintf(stderr, "felis migrate: grant the jobs role: %v\n", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "felis migrate: role %s holds only the privileges the backup and reaper Jobs use\n", *jobsRole)
 	}
 	return 0
 }

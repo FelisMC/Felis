@@ -12,7 +12,9 @@ import (
 	"maps"
 	"net"
 	"net/netip"
+	neturl "net/url"
 	"os"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -365,10 +367,35 @@ func (c *inClusterNodeControl) saveClusterConfig(ctx context.Context, sec *corev
 	return nil
 }
 
+// jobsDBSecret names the login, in the control namespace, that the workload namespace's copy of felis.toml connects with.
+const jobsDBSecret = "felis-db-jobs"
+
+var dbURLLogin = regexp.MustCompile(`postgres://[^:/@"]*:[^@"]*@`)
+
+// withJobsLogin rewrites the database login in felis.toml to the jobs role when the control namespace provisions one.
+func withJobsLogin(ctx context.Context, cl client.Client, controlNS string, tomlBytes []byte) ([]byte, error) {
+	var login corev1.Secret
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: controlNS, Name: jobsDBSecret}, &login); err != nil {
+		if apierrors.IsNotFound(err) {
+			return tomlBytes, nil
+		}
+		return nil, err
+	}
+	if len(login.Data["username"]) == 0 || len(login.Data["password"]) == 0 {
+		return nil, fmt.Errorf("secret %s/%s lacks a username or password", controlNS, jobsDBSecret)
+	}
+	user := neturl.UserPassword(string(login.Data["username"]), string(login.Data["password"]))
+	return dbURLLogin.ReplaceAllLiteral(tomlBytes, []byte("postgres://"+user.String()+"@")), nil
+}
+
 func (c *inClusterNodeControl) syncConfigSecretToNamespace(ctx context.Context, ns string, tomlBytes []byte) {
+	tomlBytes, err := withJobsLogin(ctx, c.cl, c.controlNS, tomlBytes)
+	if err != nil {
+		return
+	}
 	var mcSec corev1.Secret
 	key := client.ObjectKey{Namespace: ns, Name: platform.ConfigSecretName}
-	err := c.cl.Get(ctx, key, &mcSec)
+	err = c.cl.Get(ctx, key, &mcSec)
 	if apierrors.IsNotFound(err) {
 		_ = c.cl.Create(ctx, &corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: platform.ConfigSecretName},

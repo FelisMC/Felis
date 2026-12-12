@@ -637,8 +637,15 @@ func TestInClusterConfigSyncAndTaskBounds(t *testing.T) {
 	if err := cl.Get(ctx, client.ObjectKey{Namespace: platform.DefaultControlNamespace, Name: platform.ConfigSecretName}, &sec); err != nil {
 		t.Fatal(err)
 	}
-	sec.Data["felis.toml"] = []byte("[server]\nroot_domain = \"example.com\"\n[k8s]\nnamespace = \"minecraft\"\n")
+	sec.Data["felis.toml"] = []byte("[server]\nroot_domain = \"example.com\"\n[k8s]\nnamespace = \"minecraft\"\n" +
+		"[database]\nurl = \"postgres://felis:control-pass@felis-postgres.felis.svc.cluster.local:5432/felis?sslmode=disable\"\n")
 	if err := cl.Update(ctx, &sec); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Create(ctx, &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Namespace: platform.DefaultControlNamespace, Name: jobsDBSecret},
+		Data:       map[string][]byte{"username": []byte("felis_jobs"), "password": []byte("jobs-pass")},
+	}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -658,9 +665,19 @@ func TestInClusterConfigSyncAndTaskBounds(t *testing.T) {
 		if err := cl.Get(ctx, client.ObjectKey{Namespace: "minecraft", Name: platform.ConfigSecretName}, &mcSec); err != nil {
 			t.Fatalf("expected minecraft/felis-config synced for %s: %v", domain, err)
 		}
-		if !strings.Contains(string(mcSec.Data[platform.ConfigSecretKey]), domain) {
-			t.Fatalf("minecraft/felis-config missing %s: %s", domain, mcSec.Data[platform.ConfigSecretKey])
+		mcToml := string(mcSec.Data[platform.ConfigSecretKey])
+		if !strings.Contains(mcToml, domain) {
+			t.Fatalf("minecraft/felis-config missing %s: %s", domain, mcToml)
 		}
+		if !strings.Contains(mcToml, "postgres://felis_jobs:jobs-pass@felis-postgres") || strings.Contains(mcToml, "control-pass") {
+			t.Fatalf("minecraft/felis-config = %q; want the database login of felis_jobs and no trace of the control password", mcToml)
+		}
+	}
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: platform.DefaultControlNamespace, Name: platform.ConfigSecretName}, &sec); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(sec.Data["felis.toml"]), "postgres://felis:control-pass@") {
+		t.Errorf("the control namespace's felis.toml lost its own login: %s", sec.Data["felis.toml"])
 	}
 
 	// Failing randReader returns an error and must not wedge nc.running.

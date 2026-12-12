@@ -137,19 +137,14 @@ func newReaperWarner(ctx context.Context, db *sql.DB, smtp config.SMTPConfig, st
 		fmt.Fprintln(stderr, "felis reaper: no mail relay (panel or [smtp]) — pre-reap warnings are logged and NOT marked sent")
 		return nil
 	}
+	st := reaper.NewPGStore(db)
 	return &mailWarner{
 		lookupEmail: func(ctx context.Context, ownerID string) (string, error) {
-			var email string
-			switch err := db.QueryRowContext(ctx,
-				`SELECT email FROM users
-				 WHERE id = $1 AND email_verified = true AND COALESCE(email, '') <> ''`,
-				ownerID).Scan(&email); {
-			case errors.Is(err, sql.ErrNoRows):
+			email, err := st.VerifiedEmail(ctx, ownerID)
+			if errors.Is(err, sql.ErrNoRows) {
 				return "", fmt.Errorf("owner %s has no verified email", ownerID)
-			case err != nil:
-				return "", err
 			}
-			return email, nil
+			return email, err
 		},
 		notifier: notifier,
 	}

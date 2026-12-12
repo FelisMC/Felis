@@ -8,6 +8,7 @@ import (
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/naming"
+	"felis.lolicon.best/internal/platform"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -488,7 +489,7 @@ func provisionSecretReplicas(ctx context.Context, cl client.Client, controlNS, m
 			naming.ForwardingSecretName, naming.ForwardingSecretKey, "forwarding-secret", "minecraft ns", false),
 		// refresh: the rendered config goes stale (e.g. after a database credential rotation) for the Jobs and reaper that mount it.
 		ensureSecretReplica(ctx, cl, controlNS, minecraftNS,
-			"felis-config", "felis.toml", "config", "minecraft ns", true),
+			platform.ConfigSecretName, platform.ConfigSecretKey, "config", "minecraft ns", true),
 		// The reaper pod needs a local copy of the SMTP relay password; skipped until the relay is configured.
 		ensureSecretReplica(ctx, cl, controlNS, minecraftNS,
 			"felis-smtp", "password", "smtp", "minecraft ns", false),
@@ -565,6 +566,13 @@ func readControlSecretSource(ctx context.Context, cl client.Client, name, contro
 	out := validateSecretKey(name, &src, controlNamespace, secretName, secretKey, "")
 	if !out.available {
 		return nil, out
+	}
+	if secretName == platform.ConfigSecretName {
+		tomlBytes, err := withJobsLogin(ctx, cl, controlNamespace, src.Data[secretKey])
+		if err != nil {
+			return nil, systemServerOutcome{name: name, err: err}
+		}
+		src.Data[secretKey] = tomlBytes
 	}
 	return &src, out
 }

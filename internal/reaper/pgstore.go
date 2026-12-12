@@ -245,6 +245,15 @@ func (s *PGStore) MarkBackupDeleted(ctx context.Context, id string, at time.Time
 	return err
 }
 
+// VerifiedEmail returns sql.ErrNoRows when the user has no verified address.
+func (s *PGStore) VerifiedEmail(ctx context.Context, userID string) (string, error) {
+	var email string
+	err := s.db.QueryRowContext(ctx,
+		`SELECT email FROM users WHERE id = $1 AND email_verified = true AND COALESCE(email, '') <> ''`,
+		userID).Scan(&email)
+	return email, err
+}
+
 func (s *PGStore) Audit(ctx context.Context, rec AuditRecord) error {
 	payload := []byte("{}")
 	if rec.FormerOwner != "" {

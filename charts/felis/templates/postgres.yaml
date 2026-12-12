@@ -17,9 +17,12 @@ data:
     #!/bin/sh
     set -eu
     psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres \
-      -v felis_pass="$FELIS_DB_PASSWORD" <<'EOSQL'
+      -v felis_pass="$FELIS_DB_PASSWORD" -v jobs_pass="$FELIS_JOBS_DB_PASSWORD" <<'EOSQL'
     SELECT format('CREATE ROLE felis LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT PASSWORD %L', :'felis_pass')
     WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'felis')
+    \gexec
+    SELECT format('CREATE ROLE felis_jobs LOGIN NOINHERIT PASSWORD %L', :'jobs_pass')
+    WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'felis_jobs')
     \gexec
     SELECT 'CREATE DATABASE felis OWNER felis'
     WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'felis')
@@ -53,9 +56,14 @@ data:
     COMMIT;
     EOSQL
     fi
-    run -U postgres -d postgres <<'EOSQL'
+    run -U postgres -d postgres -v jobs_pass="$FELIS_JOBS_DB_PASSWORD" <<'EOSQL'
     DROP ROLE IF EXISTS felis_converge;
     ALTER ROLE felis NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+    SELECT 'CREATE ROLE felis_jobs'
+    WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'felis_jobs')
+    \gexec
+    SELECT format('ALTER ROLE felis_jobs LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT PASSWORD %L', :'jobs_pass')
+    \gexec
     EOSQL
     run -U postgres -d felis <<'EOSQL'
     SELECT format('ALTER DATABASE %I OWNER TO felis', datname) FROM pg_database WHERE datname = current_database() AND datdba = 10
@@ -132,6 +140,11 @@ spec:
           env:
             - name: PGDATA
               value: /var/lib/postgresql/data/pgdata
+            - name: FELIS_JOBS_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: felis-db-jobs
+                  key: password
           securityContext:
             privileged: false
             allowPrivilegeEscalation: false
@@ -177,6 +190,11 @@ spec:
               valueFrom:
                 secretKeyRef:
                   name: felis-db-password
+                  key: password
+            - name: FELIS_JOBS_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: felis-db-jobs
                   key: password
           ports:
             - name: postgres

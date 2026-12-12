@@ -7,6 +7,7 @@ import (
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/naming"
+	"felis.lolicon.best/internal/platform"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -568,14 +569,21 @@ func TestProvisionSecretReplicasCarryCallerTokens(t *testing.T) {
 			Data:       map[string][]byte{key: []byte(val)},
 		}
 	}
+	const controlToml = "[database]\nurl = \"postgres://felis:control-pass@felis-postgres.felis.svc.cluster.local:5432/felis?sslmode=disable\"\n"
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
 		secret("felis", "felis-service-token", "token", "proxy-tok"),
 		secret("felis", "felis-limbo-token", "token", "limbo-new"),
 		secret("felis", "felis-build-token", "token", "build-tok"),
 		secret("felis", "felis-ops-token", "token", "ops-tok"),
 		secret("felis", naming.ForwardingSecretName, naming.ForwardingSecretKey, "fwd"),
+		secret("felis", platform.ConfigSecretName, platform.ConfigSecretKey, controlToml),
+		&corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: jobsDBSecret, Namespace: "felis"},
+			Data:       map[string][]byte{"username": []byte("felis_jobs"), "password": []byte("jobs-pass")},
+		},
 		// What a rotation leaves behind before setup runs again.
 		secret("minecraft", "felis-limbo-token", "token", "limbo-old"),
+		secret("minecraft", platform.ConfigSecretName, platform.ConfigSecretKey, controlToml),
 	).Build()
 
 	outcomes := provisionSecretReplicas(ctx, cl, "felis", "minecraft", "felis-build")
@@ -610,6 +618,13 @@ func TestProvisionSecretReplicasCarryCallerTokens(t *testing.T) {
 	}
 	if _, ok := read("felis-build", "felis-limbo-token"); ok {
 		t.Error("the limbo token was copied into the build namespace")
+	}
+	var mcConfig corev1.Secret
+	if err := cl.Get(ctx, client.ObjectKey{Namespace: "minecraft", Name: platform.ConfigSecretName}, &mcConfig); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(mcConfig.Data[platform.ConfigSecretKey]); !strings.Contains(got, "postgres://felis_jobs:jobs-pass@felis-postgres") || strings.Contains(got, "control-pass") {
+		t.Errorf("minecraft/felis-config = %q; want the database login of felis_jobs and no trace of the control password", got)
 	}
 }
 
