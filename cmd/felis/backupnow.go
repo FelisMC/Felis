@@ -188,12 +188,54 @@ func cmdBackupNow(args []string, stdout, stderr io.Writer) int {
 
 func newBackupNowRunner(cl client.Client, cfg *config.Config, osUser string, stdout, stderr io.Writer) (*backupNowRun, func()) {
 	ns := cfg.K8s.Namespace
-	jobs := api.NewK8sJobStatus(cl, ns)
 	var baseURL, token string
 	var repo ownerStore
 	var drv *store.PostgresDriver
 	hc := &http.Client{Timeout: backupRequestTimeout}
-	r := &backupNowRun{
+	r := clusterBackupNowRun(cl, ns, stdout, stderr)
+	r.afterArchive = backupNowOffsiteHint
+	r.halt = func(ctx context.Context, name string) error {
+		// The database opens only when a server must be stopped, since the halt is audited like the console's.
+		if repo == nil {
+			d, err := store.Open(ctx, cfg.Database.URL)
+			if err != nil {
+				return fmt.Errorf("open the database for the audit log: %w", err)
+			}
+			drv, repo = d, api.NewPGRepo(d.DB())
+		}
+		out, err := performHalt(ctx, cl, repo, ns, name, osUser)
+		if err != nil {
+			return err
+		}
+		if out.auditErr != nil {
+			fmt.Fprintf(stderr, "felis backup-now: the audit row for stopping %s was not written: %v\n", name, out.auditErr)
+		}
+		return nil
+	}
+	r.request = func(ctx context.Context, name string) error {
+		if baseURL == "" {
+			var err error
+			if baseURL, token, err = resolveInternalAPI(ctx, cl, platform.DefaultControlNamespace); err != nil {
+				return fmt.Errorf("%w: %w", errBackupAPIUnreachable, err)
+			}
+		}
+		_, err := requestBackup(ctx, hc, baseURL, token, name, osUser)
+		return err
+	}
+	cleanup := func() {
+		if drv != nil {
+			_ = drv.Close()
+		}
+	}
+	return r, cleanup
+}
+
+const backupNowOffsiteHint = "The archives reach the off-site bucket with the hourly copy; sudo systemctl start felis-offsite.service sends them now."
+
+// clusterBackupNowRun reads the servers and their Jobs from the cluster; the caller supplies halt and request.
+func clusterBackupNowRun(cl client.Client, ns string, stdout, stderr io.Writer) *backupNowRun {
+	jobs := api.NewK8sJobStatus(cl, ns)
+	return &backupNowRun{
 		out:  stdout,
 		errw: stderr,
 		ns:   ns,
@@ -205,44 +247,10 @@ func newBackupNowRunner(cl client.Client, cfg *config.Config, osUser string, std
 			}
 			return backupNowStopped(ctx, cl, &ms)
 		},
-		halt: func(ctx context.Context, name string) error {
-			// The database opens only when a server must be stopped, since the halt is audited like the console's.
-			if repo == nil {
-				d, err := store.Open(ctx, cfg.Database.URL)
-				if err != nil {
-					return fmt.Errorf("open the database for the audit log: %w", err)
-				}
-				drv, repo = d, api.NewPGRepo(d.DB())
-			}
-			out, err := performHalt(ctx, cl, repo, ns, name, osUser)
-			if err != nil {
-				return err
-			}
-			if out.auditErr != nil {
-				fmt.Fprintf(stderr, "felis backup-now: the audit row for stopping %s was not written: %v\n", name, out.auditErr)
-			}
-			return nil
-		},
-		request: func(ctx context.Context, name string) error {
-			if baseURL == "" {
-				var err error
-				if baseURL, token, err = resolveInternalAPI(ctx, cl, platform.DefaultControlNamespace); err != nil {
-					return fmt.Errorf("%w: %w", errBackupAPIUnreachable, err)
-				}
-			}
-			_, err := requestBackup(ctx, hc, baseURL, token, name, osUser)
-			return err
-		},
 		jobs:  jobs.LatestJobs,
 		now:   time.Now,
 		sleep: sleepCtx,
 	}
-	cleanup := func() {
-		if drv != nil {
-			_ = drv.Close()
-		}
-	}
-	return r, cleanup
 }
 
 // sleepCtx waits d or until ctx ends.
@@ -343,6 +351,8 @@ type backupNowRun struct {
 	jobs      func(ctx context.Context, name string) ([]api.AsyncJob, error)
 	now       func() time.Time
 	sleep     func(ctx context.Context, d time.Duration)
+	// afterArchive is printed once some world was archived; empty prints nothing.
+	afterArchive string
 }
 
 // pickBackupNowWorlds narrows worlds to names, in the order given, or keeps them
@@ -506,8 +516,8 @@ func (r *backupNowRun) printSummary(done, failed, busy, empty int, leftStopped [
 	if len(leftStopped) > 0 {
 		fmt.Fprintf(r.out, "Left stopped: %s. Start them from the panel when you are done.\n", strings.Join(leftStopped, ", "))
 	}
-	if done > 0 {
-		fmt.Fprintln(r.out, "The archives reach the off-site bucket with the hourly copy; sudo systemctl start felis-offsite.service sends them now.")
+	if done > 0 && r.afterArchive != "" {
+		fmt.Fprintln(r.out, r.afterArchive)
 	}
 	if failed > 0 || busy > 0 || interrupted {
 		return 1

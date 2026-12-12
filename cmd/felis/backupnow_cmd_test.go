@@ -65,7 +65,7 @@ func newBNRig(worlds ...backupNowWorld) *bnRig {
 
 func (g *bnRig) run(names []string, yes, stop bool) int {
 	r := backupNowRun{
-		out: &g.out, errw: &g.errw, ns: "minecraft",
+		out: &g.out, errw: &g.errw, ns: "minecraft", afterArchive: backupNowOffsiteHint,
 		list: func(context.Context) ([]backupNowWorld, error) {
 			return append([]backupNowWorld(nil), g.worlds...), nil
 		},
