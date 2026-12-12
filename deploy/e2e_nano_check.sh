@@ -1,32 +1,43 @@
 #!/bin/bash
-# Checks a Felis-nano install on a CI runner: usage: e2e_nano_check.sh <installer-log> [release-assets-dir]
+# Runs deploy/nano/docker-compose.yml on a locally built image and checks Felis-nano: usage: e2e_nano_check.sh <image-tag> <work-dir>
 set -euo pipefail
 
-log="$1"
-dist="${2:-}"
+src="$(cd "$(dirname "$0")" && pwd)"
+dir="$2"
+root=nano.e2e.test
 fail() { echo "FAIL: $*" >&2; exit 1; }
 pass() { echo "PASS: $*"; }
 
-if ! systemctl is-active --quiet felis-nano; then
-  journalctl -u felis-nano -n 60 --no-pager || true
-  fail "felis-nano is not active"
-fi
-pass "felis-nano is active"
+mkdir -p "$dir/certs"
+cp "$src/nano/docker-compose.yml" "$dir/"
+cd "$dir"
+FELIS_TAG="$1"
+FELIS_DB_PASSWORD="$(openssl rand -hex 16)"
+FELIS_SERVICE_TOKEN="$(openssl rand -hex 32)"
+FELIS_FACTOR_KEY="$(openssl rand -hex 32)"
+export FELIS_TAG FELIS_DB_PASSWORD FELIS_SERVICE_TOKEN FELIS_FACTOR_KEY
 
-perm="$(stat -c '%a %G' /etc/felis/felis.toml)"
-[ "$perm" = "640 felis-nano" ] || fail "felis.toml is ${perm}, want 640 felis-nano"
-grep -qx 'tag = "e2e"' /etc/felis/felis.toml || fail "the earlier nano's auth source left felis.toml"
-pass "felis.toml keeps the earlier source and is readable by felis-nano alone"
+# The containers reach the stub source below through the host's docker0 address.
+gateway="$(ip -4 -o addr show docker0 | awk '{print $4}' | cut -d/ -f1)"
+cat > felis.toml <<TOML
+[server]
+root_domain = "${root}"
 
-out="$(curl -fsS http://127.0.0.1:8081/readyz)"
-[[ "$out" == *'"ready"'* ]] || fail "readyz answered ${out}"
-out="$(curl -fsSk https://127.0.0.1:8443/config.json)"
-[[ "$out" == *'"nano":true'* ]] || fail "the panel's config.json is not a nano one: ${out}"
-code="$(curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:8443/api/v1/servers)"
-[ "$code" = 404 ] || fail "the panel serves /api/v1/servers (${code})"
-pass "the internal port is ready and the panel is a nano panel without server routes"
+[database]
+url = "postgres://felis:${FELIS_DB_PASSWORD}@postgres:5432/felis?sslmode=disable"
 
-# A Yggdrasil source on loopback answers serverId felis-e2e with a fixed native id.
+[[auth_source]]
+tag = "e2e"
+prefix = "E2E"
+url = "http://${gateway}:9999/session/minecraft/hasJoined"
+TOML
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 \
+  -subj "/CN=console.${root}" -addext "subjectAltName=DNS:console.${root},DNS:op.console.${root}" \
+  -keyout certs/tls.key -out certs/tls.crt 2>/dev/null
+chmod 600 felis.toml certs/tls.key
+sudo chown 65532:65532 felis.toml certs/tls.key
+
+# A Yggdrasil source answers serverId felis-e2e with a fixed native id.
 python3 - <<'PY' &
 import http.server, json, urllib.parse
 class H(http.server.BaseHTTPRequestHandler):
@@ -45,11 +56,31 @@ class H(http.server.BaseHTTPRequestHandler):
             self.end_headers()
     def log_message(self, *args):
         pass
-http.server.HTTPServer(("127.0.0.1", 9999), H).serve_forever()
+http.server.HTTPServer(("0.0.0.0", 9999), H).serve_forever()
 PY
 stub=$!
-trap 'kill "$stub" 2>/dev/null || true' EXIT
-sleep 1
+on_exit() {
+  local rc=$?
+  kill "$stub" 2>/dev/null || true
+  [ "$rc" = 0 ] || docker compose logs --no-color --tail=200 || true
+}
+trap on_exit EXIT
+
+docker compose up -d
+for _ in $(seq 1 90); do
+  curl -fsS http://127.0.0.1:8081/readyz >/dev/null 2>&1 && break
+  sleep 2
+done
+out="$(curl -fsS http://127.0.0.1:8081/readyz)" || fail "felis-nano never became ready"
+[[ "$out" == *'"ready"'* ]] || fail "readyz answered ${out}"
+[ "$(docker compose ps -a migrate --format '{{.ExitCode}}')" = 0 ] || fail "the migrate service did not exit cleanly"
+pass "migrations ran before felis-nano started and the internal port is ready"
+
+out="$(curl -fsS --cacert certs/tls.crt --resolve "console.${root}:8443:127.0.0.1" "https://console.${root}:8443/config.json")"
+[[ "$out" == *'"nano":true'* ]] || fail "the panel's config.json is not a nano one: ${out}"
+code="$(curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:8443/api/v1/servers)"
+[ "$code" = 404 ] || fail "the panel serves /api/v1/servers (${code})"
+pass "the panel serves the mounted certificate and has no server routes"
 
 # The UUID a source's player gets is uuid3(namespace, tag:native-id); Python computes it independently of Felis.
 want="$(python3 -c 'import uuid, sys; print(uuid.uuid3(uuid.UUID("07228eae-77f6-500e-9dc0-436afbc87c27"), "e2e:" + sys.argv[1]).hex)' 0123456789abcdef0123456789abcdef)"
@@ -58,33 +89,24 @@ got="$(python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])' <<<"$out
 [ "$got" = "$want" ] || fail "the source's player joined as ${got}, want ${want}"
 pass "a player of the configured source joins with the derived UUID"
 
-token="$(sed -n 's/^FELIS_SERVICE_TOKEN=//p' /etc/felis/nano.env)"
-[ -n "$token" ] || fail "nano.env holds no FELIS_SERVICE_TOKEN"
 body="{\"mc_uuid\":\"${got}\"}"
 code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d "$body" http://127.0.0.1:8081/api/v1/internal/account/link/code)"
 [ "$code" = 401 ] || fail "a link code without the service token answered ${code}"
-out="$(curl -fsS -X POST -H "Authorization: Bearer ${token}" -H 'Content-Type: application/json' -d "$body" http://127.0.0.1:8081/api/v1/internal/account/link/code)"
-root="$(sed -n 's/^root_domain = "\(.*\)"$/\1/p' /etc/felis/felis.toml)"
+out="$(curl -fsS -X POST -H "Authorization: Bearer ${FELIS_SERVICE_TOKEN}" -H 'Content-Type: application/json' -d "$body" http://127.0.0.1:8081/api/v1/internal/account/link/code)"
 [[ "$out" == *'"code":"'* ]] || fail "no link code: ${out}"
 [[ "$out" == *"\"panel_url\":\"https://console.${root}:8443\""* ]] || fail "the link reply does not name the panel with its port: ${out}"
 pass "the proxy plugin's link call needs the service token and names the panel's port"
 
-props=/etc/felis/nano-proxy/felis-link.properties
-[ "$(stat -c '%a' "$props")" = 600 ] || fail "${props} is not 0600"
-grep -qx 'mode=nano' "$props" || fail "${props} has no mode=nano"
-grep -qx 'api-base-url=http://127.0.0.1:8081' "$props" || fail "${props} names another api-base-url"
-grep -qx "service-token=${token}" "$props" || fail "${props} carries another token than nano.env"
-jar=/etc/felis/nano-proxy/felis-velocity.jar
-if [ -n "$dist" ]; then
-  cmp -s "$jar" "${dist}/felis-velocity.jar" || fail "the staged plugin is not the release's"
-else
-  python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).getinfo("velocity-plugin.json")' "$jar" || fail "the staged plugin is no Velocity plugin"
-fi
-pass "the proxy bundle carries nano mode, the token and the plugin"
+out="$(docker compose exec -T -u 0 felis-nano felis nano setup)"
+[[ "$out" == *"https://op.console.${root}:8443/setup#token="* ]] || fail "felis nano setup printed no setup link: ${out}"
+pass "felis nano setup prints the owner's setup link"
 
-grep -q '/setup#token=' "$log" || fail "the installer printed no setup link"
-out="$(ufw status)"
-[[ "$out" == *'felis-nano-panel'* ]] || fail "ufw does not admit the panel port"
-if felis update >/dev/null 2>"${TMPDIR:-/tmp}/nano-update.err"; then fail "felis update ran on a nano host"; fi
-grep -q 'Felis-nano' "${TMPDIR:-/tmp}/nano-update.err" || fail "felis update did not point at the installer"
-pass "setup link printed, panel port admitted, felis update refused"
+cat > felis-link.properties <<PROPS
+mode=nano
+api-base-url=http://127.0.0.1:8081
+service-token=${FELIS_SERVICE_TOKEN}
+panel-hostname=console.${root}
+admin-hostname=op.console.${root}
+panel-port=8443
+PROPS
+chmod 600 felis-link.properties

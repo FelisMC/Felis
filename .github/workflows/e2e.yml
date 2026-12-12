@@ -12,6 +12,8 @@ on:
       - 'deploy/licenses/**'
       - 'deploy/render-third-party-notices.sh'
       - 'deploy/game-stack.lock'
+      - 'deploy/nano/**'
+      - 'deploy/e2e_nano_*.sh'
       - 'plugins/**'
       - 'cmd/**'
       - 'internal/**'
@@ -30,6 +32,8 @@ on:
       - 'deploy/licenses/**'
       - 'deploy/render-third-party-notices.sh'
       - 'deploy/game-stack.lock'
+      - 'deploy/nano/**'
+      - 'deploy/e2e_nano_*.sh'
       - 'plugins/**'
       - 'cmd/**'
       - 'internal/**'
@@ -48,6 +52,68 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  nano-compose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Resolve image version
+        id: meta
+        run: echo "version=dev-${GITHUB_SHA::8}" >> "$GITHUB_OUTPUT"
+
+      - name: Read the game stack lock
+        id: lock
+        run: grep -E '^[A-Z0-9_]+=' deploy/game-stack.lock >> "$GITHUB_OUTPUT"
+
+      - name: Build local Felis image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          provenance: false
+          sbom: false
+          load: true
+          tags: ghcr.io/felismc/felis:e2e-nano
+          build-args: |
+            FELIS_VERSION=${{ steps.meta.outputs.version }}
+          cache-from: |
+            type=gha,scope=e2e
+            type=gha
+
+      - name: Build local proxy image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/velocity/Dockerfile
+          platforms: linux/amd64
+          provenance: false
+          sbom: false
+          load: true
+          tags: ghcr.io/felismc/felis-velocity:e2e-nano
+          build-args: |
+            VELOCITY_JAR_URL=${{ steps.lock.outputs.VELOCITY_JAR_URL }}
+            VELOCITY_JAR_SHA256=${{ steps.lock.outputs.VELOCITY_JAR_SHA256 }}
+            VIAVERSION_VERSION=${{ steps.lock.outputs.VIAVERSION_VERSION }}
+            VIAVERSION_SHA256=${{ steps.lock.outputs.VIAVERSION_SHA256 }}
+            VIABACKWARDS_VERSION=${{ steps.lock.outputs.VIABACKWARDS_VERSION }}
+            VIABACKWARDS_SHA256=${{ steps.lock.outputs.VIABACKWARDS_SHA256 }}
+            VIAREWIND_VERSION=${{ steps.lock.outputs.VIAREWIND_VERSION }}
+            VIAREWIND_SHA256=${{ steps.lock.outputs.VIAREWIND_SHA256 }}
+          cache-from: type=gha,scope=e2e-velocity
+
+      - name: Run the Compose deployment
+        run: bash deploy/e2e_nano_check.sh e2e-nano "$RUNNER_TEMP/nano"
+
+      - name: Run the plugin in the locked Velocity
+        run: |
+          id="$(docker create ghcr.io/felismc/felis-velocity:e2e-nano)"
+          docker cp "$id:/opt/velocity/plugins/felis-velocity.jar" "$RUNNER_TEMP/felis-velocity.jar"
+          docker rm "$id" >/dev/null
+          bash deploy/e2e_nano_velocity.sh "$RUNNER_TEMP/felis-velocity.jar" "$RUNNER_TEMP/nano/felis-link.properties"
+
   helm-e2e:
     # Pin to ubuntu-24.04 until k3s ships containerd v2.3.8+ (containerd/containerd#14485 breaks postgres signals on Ubuntu 26.04).
     runs-on: ubuntu-24.04

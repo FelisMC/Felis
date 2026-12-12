@@ -1,5 +1,5 @@
 #!/bin/bash
-# Starts the locked Velocity with the staged Felis-nano bundle and checks that the plugin comes up in nano mode.
+# Starts the locked Velocity with felis-velocity in nano mode: usage: e2e_nano_velocity.sh <felis-velocity.jar> <felis-link.properties>
 set -euo pipefail
 
 lock="$(cd "$(dirname "$0")" && pwd)/game-stack.lock"
@@ -13,8 +13,8 @@ trap '[ -z "$proxy" ] || kill "$proxy" 2>/dev/null || true; rm -rf "$dir"' EXIT
 curl -fsSL --retry 5 --retry-delay 2 -o "$dir/velocity.jar" "$url"
 printf '%s  %s\n' "$sum" "$dir/velocity.jar" | sha256sum -c -
 mkdir -p "$dir/plugins/felis-link"
-sudo install -o "$(id -u)" -g "$(id -g)" -m 0644 /etc/felis/nano-proxy/felis-velocity.jar "$dir/plugins/felis-velocity.jar"
-sudo install -o "$(id -u)" -g "$(id -g)" -m 0600 /etc/felis/nano-proxy/felis-link.properties "$dir/plugins/felis-link/felis-link.properties"
+install -m 0644 "$1" "$dir/plugins/felis-velocity.jar"
+install -m 0600 "$2" "$dir/plugins/felis-link/felis-link.properties"
 
 cd "$dir"
 "$java" -Xmx256M -Dmojang.sessionserver=http://127.0.0.1:8081/session/minecraft/hasJoined -jar velocity.jar \
