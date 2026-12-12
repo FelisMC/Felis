@@ -48,6 +48,7 @@ func TestHostTaskRequests(t *testing.T) {
 		{Action: "server-forwarding", Params: map[string]string{"server": "legacy18", "legacy": "false"}},
 		{Action: "server-forwarding", Params: map[string]string{"server": "legacy18", "legacy": "true"}, ConfirmMaintenance: true},
 		{Action: "enable-ha", Params: map[string]string{"vip": "192.0.2.50", "vipInterface": "eth0", "vrid": "51"}, ConfirmMaintenance: true},
+		{Action: "approve", Name: "worker-01", ConfirmMaintenance: true},
 	}
 	for _, r := range accepted {
 		if err := r.Validate(); err != nil {
@@ -99,6 +100,8 @@ func TestHostTaskRequests(t *testing.T) {
 		{Action: "enable-ha", Params: map[string]string{"vip": "2001:db8::1"}, ConfirmMaintenance: true},
 		{Action: "join", Name: "worker-01", SSHTarget: "root@192.0.2.10", ExternalIP: "192.0.2.10", Params: map[string]string{"vip": "192.0.2.50"}, ConfirmMaintenance: true},
 		{Action: "shell", ConfirmMaintenance: true},
+		{Action: "approve", Name: "worker-01", SSHTarget: "-oProxyCommand=x", ConfirmMaintenance: true},
+		{Action: "approve", Name: "../worker", ConfirmMaintenance: true},
 	}
 	for _, r := range refused {
 		if r.Validate() == nil {

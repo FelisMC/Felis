@@ -53,7 +53,7 @@ var actions = map[string]action{
 	"unfence":         nodeAction(func(r Request) error { return needNodeName(r) }),
 	"enable-ha":       {blocking: true, confirm: true, timeout: 45 * time.Minute, params: []string{"vip", "vipInterface", "vrid"}, check: checkHA},
 	"join":            nodeAction(func(r Request) error { return needWorker(r, true) }),
-	"approve":         nodeAction(func(r Request) error { return needWorker(r, false) }),
+	"approve":         nodeAction(needApproval),
 	"upgrade":         nodeAction(func(r Request) error { return needWorker(r, false) }),
 	"join-controller": nodeAction(func(r Request) error { return needWorker(r, true) }),
 	"enable":          nodeAction(needFixedIP),
@@ -208,6 +208,14 @@ func needWorker(r Request, fixedIP bool) error {
 		return needFixedIP(r)
 	}
 	return nil
+}
+
+// needApproval accepts a bare node name, which approval inside the cluster needs; the host also needs the SSH target.
+func needApproval(r Request) error {
+	if r.SSHTarget == "" {
+		return needNodeName(r)
+	}
+	return needWorker(r, false)
 }
 
 func needFixedIP(r Request) error {

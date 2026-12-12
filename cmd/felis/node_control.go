@@ -389,6 +389,9 @@ func (e nodeExecutor) runWorkerPreflight(ctx context.Context, r nodecontrol.Requ
 	if err := stage("ssh_check"); err != nil {
 		return err
 	}
+	if r.SSHTarget == "" {
+		return errors.New("an SSH target for the worker is required")
+	}
 	arch := map[string]string{"amd64": "x86_64", "arm64": "aarch64"}[runtime.GOARCH]
 	if arch == "" {
 		return errors.New("unsupported host architecture")
