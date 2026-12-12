@@ -599,6 +599,15 @@ jobs:
             echo "GET $1 -> $code"
             case "$code" in 2??) ;; *) cat "${2:-/tmp/e2e-body.json}"; exit 1 ;; esac
           }
+          # The node port forwards to a new felis-api pod a moment after it reports ready.
+          await_panel() {
+            for i in $(seq 1 30); do
+              curl -sk --max-time 5 -o /dev/null "${base}/" && return
+              sleep 2
+            done
+            echo "the panel did not answer on ${base}"
+            exit 1
+          }
           sql() {
             k3s kubectl -n felis exec deploy/felis-postgres -c postgres -- psql -U felis -d felis -tAc "$1"
           }
@@ -714,6 +723,7 @@ jobs:
               sleep 2
             done
             k3s kubectl -n felis rollout status deploy/felis-api --timeout=3m
+            await_panel
             test "$(k3s kubectl -n felis get secret "$2" -o jsonpath="{.data.$3}")" != "$old"
           }
           rotate ops felis-ops-token token
@@ -728,6 +738,7 @@ jobs:
             k3s kubectl -n felis rollout status "deploy/${d}" --timeout=3m
             test "$(k3s kubectl -n felis get deploy "$d" -o jsonpath='{.spec.replicas}')" = 1
           done
+          await_panel
           test "$(sql "SELECT count(*) FROM audit_logs WHERE action = 'platform.host.db-verify'")" = 0
 
           # The restored sessions table holds the confirmation from before the backup.
