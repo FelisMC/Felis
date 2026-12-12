@@ -661,6 +661,23 @@ jobs:
           assert s == {"dbBackupTime": "03:30", "dbBackupKeep": 20, "velocityXmx": "768M"}, s
           '
 
+          # felis-api restarts after a rotation to read the new value.
+          rotate() {
+            gen="$(k3s kubectl -n felis get deploy felis-api -o jsonpath='{.metadata.generation}')"
+            old="$(k3s kubectl -n felis get secret "$2" -o jsonpath="{.data.$3}")"
+            run_task "{\"action\":\"rotate-token\",\"confirmMaintenance\":true,\"params\":{\"kind\":\"$1\"}}"
+            for i in $(seq 1 60); do
+              [ "$(k3s kubectl -n felis get deploy felis-api -o jsonpath='{.metadata.generation}')" -gt "$gen" ] && break
+              sleep 2
+            done
+            k3s kubectl -n felis rollout status deploy/felis-api --timeout=3m
+            test "$(k3s kubectl -n felis get secret "$2" -o jsonpath="{.data.$3}")" != "$old"
+          }
+          rotate ops felis-ops-token token
+          rotate db felis-db-password password
+          # The backup Job connects with the password felis.toml now carries.
+          run_task '{"action":"db-backup"}'
+
           # The bundle predates the verify task, so the restore takes its audit entry away.
           test "$(sql "SELECT count(*) FROM audit_logs WHERE action = 'platform.host.db-verify'")" -ge 1
           run_task "{\"action\":\"db-restore\",\"confirmMaintenance\":true,\"params\":{\"bundle\":\"${bundle}\"}}"
