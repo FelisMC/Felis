@@ -292,8 +292,8 @@ jobs:
           doctor_out="$(k3s kubectl -n felis exec deploy/felis-api -c api -- felis doctor || true)"
           echo "$doctor_out"
           grep -qF 'checks run as the felis-watchdog CronJob runs them' <<< "$doctor_out"
-          if grep -qE 'kube-api:|unit/' <<< "$doctor_out"; then
-            echo "felis doctor in felis-api must reach the cluster as the watchdog does and leave host units alone"
+          if grep -qE 'kube-api:|unit/|systemd units|node address|edge origin fence' <<< "$doctor_out"; then
+            echo "felis doctor in felis-api must reach the cluster as the watchdog does and list no host checks"
             exit 1
           fi
           grep -qxF '✓  k3s certificates' <<< "$doctor_out" \

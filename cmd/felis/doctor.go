@@ -88,9 +88,11 @@ func podWatchdogCronJob() func(ctx context.Context) (*batchv1.CronJob, error) {
 	}
 }
 
+type doctorArea struct{ key, title string }
+
 // doctorAreas are the report's headings in order, by the area findingArea
 // puts a finding under.
-var doctorAreas = []struct{ key, title string }{
+var doctorAreas = []doctorArea{
 	{key: "config", title: "configuration"},
 	{key: "cluster", title: "Kubernetes cluster"},
 	{key: "postgres", title: "PostgreSQL"},
@@ -121,6 +123,23 @@ type doctorReport struct {
 	findings []watchdog.Finding
 	skip     map[string]string
 	notes    []string
+	omit     map[string]bool // areas left out of the report unless they hold a finding
+}
+
+// hostAreas check the machine felis runs on, which a Helm install does not have.
+var hostAreas = map[string]bool{"host-address": true, "edge-fence": true, "systemd": true}
+
+// byArea groups the findings by heading and drops the omitted areas that hold none.
+func (r doctorReport) byArea() (map[string][]watchdog.Finding, []doctorArea) {
+	byArea := map[string][]watchdog.Finding{}
+	for _, f := range r.findings {
+		a := findingArea(f.Key)
+		byArea[a] = append(byArea[a], f)
+	}
+	areas := slices.DeleteFunc(slices.Clone(doctorAreas), func(a doctorArea) bool {
+		return r.omit[a.key] && len(byArea[a.key]) == 0
+	})
+	return byArea, areas
 }
 
 // doctorView is the report as the panel shows it: every area in order, with its findings
@@ -146,11 +165,8 @@ type doctorAreaView struct {
 
 func (r doctorReport) view() doctorView {
 	v := doctorView{Host: r.host, At: r.at.UTC(), Source: r.source, Notes: r.notes}
-	byArea := map[string][]watchdog.Finding{}
-	for _, f := range r.findings {
-		byArea[findingArea(f.Key)] = append(byArea[findingArea(f.Key)], f)
-	}
-	for _, a := range doctorAreas {
+	byArea, areas := r.byArea()
+	for _, a := range areas {
 		area := doctorAreaView{Key: a.key, Title: a.title, State: "ok"}
 		switch fs := byArea[a.key]; {
 		case len(fs) > 0:
@@ -175,7 +191,7 @@ func printDoctor(stdout io.Writer, r doctorReport) int {
 	fmt.Fprintf(stdout, "felis doctor on %s at %s\n", r.host, r.at.UTC().Format("2006-01-02 15:04 UTC"))
 	fmt.Fprintln(stdout, r.source)
 	fmt.Fprintln(stdout)
-	return printDoctorReport(stdout, r.findings, r.skip, r.notes)
+	return printDoctorReport(stdout, r)
 }
 
 func collectDoctor(ctx context.Context, env doctorEnv) doctorReport {
@@ -186,7 +202,7 @@ func collectDoctor(ctx context.Context, env doctorEnv) doctorReport {
 	var w watchdogFlags
 	if env.cronJob != nil {
 		w, out.source = cronJobWatchdogFlags(ctx, env, &report)
-		skip["systemd"] = "a Helm install has no host units; the " + watchdogCronJobName + " CronJob runs the checks"
+		out.omit = hostAreas
 		release, err := w.readOffsiteStatusConfigMap()
 		if err != nil {
 			notes = append(notes, fmt.Sprintf("the off-site copy's record did not read: %v", err))
@@ -388,19 +404,15 @@ func collectDoctorHeartbeatAndQuiet(w watchdogFlags, now time.Time, panelBeat bo
 	}
 }
 
-func printDoctorReport(stdout io.Writer, findings []watchdog.Finding, skip map[string]string, notes []string) int {
-	byArea := map[string][]watchdog.Finding{}
-	for _, f := range findings {
-		a := findingArea(f.Key)
-		byArea[a] = append(byArea[a], f)
-	}
+func printDoctorReport(stdout io.Writer, r doctorReport) int {
+	byArea, areas := r.byArea()
 	var critical, warning int
-	for _, a := range doctorAreas {
+	for _, a := range areas {
 		fs := byArea[a.key]
 		switch {
 		case len(fs) > 0:
-		case skip[a.key] != "":
-			fmt.Fprintf(stdout, "-  %s: not checked, %s\n", a.title, skip[a.key])
+		case r.skip[a.key] != "":
+			fmt.Fprintf(stdout, "-  %s: not checked, %s\n", a.title, r.skip[a.key])
 			continue
 		default:
 			fmt.Fprintf(stdout, "✓  %s\n", a.title)
@@ -423,7 +435,7 @@ func printDoctorReport(stdout io.Writer, findings []watchdog.Finding, skip map[s
 			}
 		}
 	}
-	for _, n := range notes {
+	for _, n := range r.notes {
 		fmt.Fprintf(stdout, "\nnote: %s\n", n)
 	}
 	fmt.Fprintln(stdout)
