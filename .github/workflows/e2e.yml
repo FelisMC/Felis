@@ -975,7 +975,7 @@ jobs:
             k3s kubectl -n felis rollout status "deploy/${d}" --timeout=3m
           done
           k3s kubectl -n minecraft rollout status deploy/felis-archive --timeout=3m
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             curl -sk --max-time 5 -o /tmp/e2e-body.json "${base}/config.json" && break
             sleep 2
           done
@@ -984,7 +984,7 @@ jobs:
           grep -qF 'migration not found' <<< "$out" || { echo "$out"; exit 1; }
           # Servers from before multi-node mode stay on the node that holds their world.
           for s in login lobby; do
-            for i in $(seq 1 60); do
+            for _ in $(seq 1 60); do
               [ "$(k3s kubectl -n minecraft get minecraftserver "$s" -o jsonpath='{.spec.nodeName}')" = "$node" ] && break
               sleep 2
             done
@@ -1014,7 +1014,7 @@ jobs:
             || { k3s kubectl -n minecraft describe minecraftserver/multi; k3s kubectl -n minecraft logs -l felis.lolicon.best/server=multi --all-containers --tail=80; exit 1; }
           # An upload Job streams the world to the archive service, and the API records the backup once the archive holds it.
           call /api/v1/servers/multi/backup
-          for i in $(seq 1 100); do
+          for _ in $(seq 1 100); do
             [ "$(sql "SELECT count(*) FROM world_backups WHERE server_name = 'multi' AND reason = 'manual' AND status = 'present'")" -ge 1 ] && break
             sleep 3
           done
@@ -1025,7 +1025,7 @@ jobs:
           call /api/v1/servers/multi/stop
           k3s kubectl -n minecraft wait --for=jsonpath='{.status.phase}'=Stopped minecraftserver/multi --timeout=3m
           call /api/v1/servers/multi/restore-backup '{}'
-          for i in $(seq 1 100); do
+          for _ in $(seq 1 100); do
             restored="$(k3s kubectl -n minecraft get jobs -l felis.lolicon.best/archive-job=true,app.kubernetes.io/managed-by=felis-restore -o jsonpath='{.items[*].status.succeeded}')"
             [ "$restored" = 1 ] && break
             sleep 3
@@ -1033,22 +1033,14 @@ jobs:
           test "$restored" = 1 || fail_with_jobs
           test "$(sql "SELECT count(*) FROM world_backups WHERE server_name = 'multi' AND reason = 'pre_restore' AND status = 'present'")" -ge 1
 
-          # The reaper archives a deleted server from its node before it removes the world.
+          # The reaper archives a deleted server from its node and keeps the world until the off-site copy holds it.
           call PUT /api/v1/servers/multi/retirement '{"delete":true,"confirm":"multi"}'
-          for i in 1 2 3; do
-            k3s kubectl -n minecraft create job "felis-reaper-multi-${i}" --from=cronjob/felis-reaper
-            k3s kubectl -n minecraft wait --for=jsonpath='{.status.conditions[0].status}'=True "job/felis-reaper-multi-${i}" --timeout=10m
-            k3s kubectl -n minecraft logs "job/felis-reaper-multi-${i}" --tail=40 || true
-            k3s kubectl -n minecraft get minecraftserver multi >/dev/null 2>&1 || break
-            sleep 10
-          done
-          for i in $(seq 1 60); do
-            k3s kubectl -n minecraft get pvc/world-multi-0 >/dev/null 2>&1 || break
-            sleep 2
-          done
-          if k3s kubectl -n minecraft get minecraftserver/multi 2>/dev/null || k3s kubectl -n minecraft get pvc/world-multi-0 2>/dev/null; then
-            fail_with_jobs
-          fi
+          k3s kubectl -n minecraft create job felis-reaper-multi --from=cronjob/felis-reaper
+          k3s kubectl -n minecraft wait --for=condition=complete job/felis-reaper-multi --timeout=10m || fail_with_jobs
+          log="$(k3s kubectl -n minecraft logs job/felis-reaper-multi --tail=40)"
+          printf '%s\n' "$log"
+          grep -q 'world archived.*server=multi' <<<"$log" || fail_with_jobs
+          k3s kubectl -n minecraft get pvc/world-multi-0 >/dev/null || fail_with_jobs
 
       - name: Run maintenance commands inside the cluster
         env:
