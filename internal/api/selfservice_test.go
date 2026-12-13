@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"time"
-
-	"felis.lolicon.best/internal/software"
 )
 
 type fakeOwned struct {
@@ -88,61 +86,4 @@ func (f *fakeRepo) DiscardSeededServer(_ context.Context, name, ownerID string, 
 func (f *fakeRepo) SelfServiceState(_ context.Context, userID string) (QuotaState, error) {
 	caps, source := f.fakeCaps(userID)
 	return QuotaState{Source: source, Limits: caps, Usage: f.usage(userID, "")}, nil
-}
-
-// fakeCatalog offers fixed Paper and vanilla builds on Java 21, including a release candidate.
-type fakeCatalog struct{ err error }
-
-func (c fakeCatalog) Versions(_ context.Context, t software.Type) ([]software.Version, error) {
-	if c.err != nil {
-		return nil, c.err
-	}
-	return []software.Version{{ID: "1.21.5-rc1"}, {ID: "1.21.4", Stable: true}}, nil
-}
-
-func (c fakeCatalog) Builds(_ context.Context, t software.Type, mc string) ([]software.Build, error) {
-	return []software.Build{{ID: "232", Stable: true, Recommended: true}, {ID: "231", Stable: true}}, nil
-}
-
-func (c fakeCatalog) RequiredJava(context.Context, software.Type, string) (int, error) {
-	return 21, nil
-}
-
-func (c fakeCatalog) ForwardingFor(_ context.Context, s software.Spec) (string, error) {
-	if s.Type == software.Vanilla {
-		return software.ForwardingNone, nil
-	}
-	return software.ForwardingVelocity, nil
-}
-
-const runtimeRegistry = "registry.felis.svc:5000"
-
-// newSelfServiceAPI supplies a linked u1 and a configured software catalog.
-func newSelfServiceAPI() (*API, *fakeRepo, *fakeCluster) {
-	repo := newFakeRepo()
-	cl := newFakeCluster()
-	a := newTestAPI(repo, cl)
-	a.Software = fakeCatalog{}
-	a.RuntimeRegistry = runtimeRegistry
-	a.External = staticExternal{p: &Principal{UserID: "u1", Email: "player@example.net", Role: "user"}}
-	repo.linked["u1"] = true
-	return a, repo, cl
-}
-
-func enableDefaultQuota(repo *fakeRepo, servers, memoryMB int) {
-	raw, _ := json.Marshal(selfServiceQuota{Enabled: true, MaxServers: &servers, MaxMemoryMB: &memoryMB})
-	repo.settings[selfServiceQuotaKey] = raw
-}
-
-func selfCreate(a *API, name, memory string) (int, string, string) {
-	body := `{"name":"` + name + `","subdomain":"` + name + `","memory":"` + memory + `","storage":"10Gi",` +
-		`"software":{"type":"paper","minecraftVersion":"1.21.4"},"acceptEula":true}`
-	w := do(a.ExternalHandler(), "POST", "/api/v1/me/servers", body, nil)
-	code := ""
-	if w.Code >= 400 {
-		var raw map[string]map[string]string
-		_ = json.Unmarshal(w.Body.Bytes(), &raw)
-		code = raw["error"]["code"]
-	}
-	return w.Code, code, w.Body.String()
 }

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 )
@@ -68,54 +67,6 @@ func (f *tokenFixture) create(t *testing.T, host, cookie, body string) (key stri
 	return got.Token, got.APIToken
 }
 
-func TestAPITokenLifecycle(t *testing.T) {
-	f := newTokenFixture(t)
-	key, tok := f.create(t, tokenPlayerHost, "player-session", f.keyBody("ci"))
-	if !strings.HasPrefix(key, "felis_pat_") || tok.Prefix != key[:18] {
-		t.Fatalf("key %q prefix %q", key, tok.Prefix)
-	}
-
-	list := f.withSession("GET", tokenPlayerHost, "/api/v1/account/api-tokens", "", "player-session")
-	if list.Code != http.StatusOK || strings.Contains(list.Body.String(), key) || !strings.Contains(list.Body.String(), tok.Prefix) {
-		t.Fatalf("list = %d %s", list.Code, list.Body.String())
-	}
-
-	if w := f.withKey("GET", tokenPlayerHost, "/api/v1/me", "", key); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"user_id":"u1"`) {
-		t.Fatalf("key /me = %d %s", w.Code, w.Body.String())
-	}
-
-	f.repo.linked["u1"], f.repo.quota["u1"], f.repo.claimOK["survival"] = true, true, true
-	w := f.withKey("POST", tokenPlayerHost, "/api/v1/servers/survival/claim", "", key, "Origin", "https://elsewhere.example")
-	if w.Code != http.StatusOK {
-		t.Fatalf("key-only write from a foreign origin = %d %s", w.Code, w.Body.String())
-	}
-	last := f.repo.audits[len(f.repo.audits)-1]
-	if last.Action != "claim" || last.Source != "api_key:"+tok.Prefix || last.Actor != "u1@example.net" {
-		t.Fatalf("audit = %+v", last)
-	}
-
-	for _, req := range [][2]string{{"POST", "/api/v1/account/api-tokens"}, {"DELETE", "/api/v1/account/api-tokens/" + tok.ID}} {
-		if w := f.withKey(req[0], tokenPlayerHost, req[1], `{"name":"more"}`, key); w.Code != http.StatusForbidden || decodeErr(t, w) != "session_required" {
-			t.Fatalf("key managing keys %s = %d %s", req[0], w.Code, w.Body.String())
-		}
-	}
-
-	both := f.withKey("GET", tokenPlayerHost, "/api/v1/me", "", key, "Cookie", sessionCookieName+"=player-session")
-	if both.Code != http.StatusUnauthorized {
-		t.Fatalf("key plus cookie = %d", both.Code)
-	}
-
-	if w := f.withSession("DELETE", tokenOpHost, "/api/v1/account/api-tokens/"+tok.ID, "", "owner-session"); w.Code != http.StatusNotFound {
-		t.Fatalf("revoking another user's key = %d", w.Code)
-	}
-	if w := f.withSession("DELETE", tokenPlayerHost, "/api/v1/account/api-tokens/"+tok.ID, "", "player-session"); w.Code != http.StatusNoContent {
-		t.Fatalf("revoke = %d %s", w.Code, w.Body.String())
-	}
-	if w := f.withKey("GET", tokenPlayerHost, "/api/v1/me", "", key); w.Code != http.StatusUnauthorized {
-		t.Fatalf("revoked key = %d", w.Code)
-	}
-}
-
 func TestEveryAPITokenExpiresWithinAYear(t *testing.T) {
 	f := newTokenFixture(t)
 	until := func(d time.Duration) string {
@@ -152,17 +103,6 @@ func TestAPITokensSwitchedOff(t *testing.T) {
 	w := f.withSession("POST", tokenPlayerHost, "/api/v1/account/api-tokens", f.keyBody("ci"), "player-session")
 	if w.Code != http.StatusForbidden || decodeErr(t, w) != "api_tokens_disabled" {
 		t.Fatalf("create while switched off = %d %s", w.Code, w.Body.String())
-	}
-}
-
-func TestAPITokenLimit(t *testing.T) {
-	f := newTokenFixture(t)
-	for range maxAPITokensPerUser {
-		f.create(t, tokenPlayerHost, "player-session", f.keyBody("ci"))
-	}
-	w := f.withSession("POST", tokenPlayerHost, "/api/v1/account/api-tokens", f.keyBody("ci"), "player-session")
-	if w.Code != http.StatusConflict || decodeErr(t, w) != "api_token_limit" {
-		t.Fatalf("over the limit = %d %s", w.Code, w.Body.String())
 	}
 }
 

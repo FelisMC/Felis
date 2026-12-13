@@ -3,10 +3,7 @@ package api
 import (
 	"context"
 	"slices"
-	"testing"
 	"time"
-
-	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 )
 
 var _ ServerSchedules = (*PGRepo)(nil)
@@ -41,16 +38,6 @@ func (f *fakeSchedules) put(s Schedule) int64 {
 	s.ID = f.nextID
 	f.rows[s.ID] = cloneSchedule(&s)
 	return s.ID
-}
-
-// row reads a schedule back for a test's assertions.
-func (f *fakeSchedules) row(t *testing.T, id int64) *Schedule {
-	t.Helper()
-	r, ok := f.rows[id]
-	if !ok {
-		t.Fatalf("schedule %d is gone", id)
-	}
-	return cloneSchedule(r)
 }
 
 func (f *fakeSchedules) ListSchedules(_ context.Context, server string) ([]Schedule, error) {
@@ -241,59 +228,4 @@ func (f *fakeSchedules) DisableSchedule(_ context.Context, id int64, detail stri
 	r.Enabled, r.NextRunAt, r.WarnedFor = false, nil, nil
 	r.LastResult, r.LastDetail = ScheduleSkipped, detail
 	return true, nil
-}
-
-// schedRig fixes time at 2026-09-28 03:00 UTC with a running survival server owned by owner1.
-type schedRig struct {
-	a     *API
-	repo  *fakeRepo
-	cl    *fakeCluster
-	st    *fakeSchedules
-	con   *fakeConsole
-	b     *fakeScheduledBackuper
-	jobs  *fakeJobStatus
-	clock time.Time
-}
-
-var schedT0 = time.Date(2026, 9, 28, 3, 0, 0, 0, time.UTC)
-
-func newSchedRig(t *testing.T) *schedRig {
-	t.Helper()
-	r := &schedRig{repo: newFakeRepo(), cl: newFakeCluster(), st: newFakeSchedules(), con: &fakeConsole{},
-		b: &fakeScheduledBackuper{}, jobs: &fakeJobStatus{}, clock: schedT0}
-	r.repo.byName["survival"] = &ServerRecord{Name: "survival", OwnerID: "owner1"}
-	r.cl.byName["survival"] = &ServerInfo{Name: "survival", Phase: string(v1alpha1.PhaseRunning), Ready: true,
-		DesiredState: string(v1alpha1.DesiredRunning)}
-	r.st.owners["survival"] = "owner1"
-	r.a = newTestAPI(r.repo, r.cl)
-	r.a.Now = func() time.Time { return r.clock }
-	r.a.Schedules, r.a.Console, r.a.Backuper, r.a.JobStatus = r.st, r.con, r.b, r.jobs
-	return r
-}
-
-// schedule stores a schedule of survival owned by owner1, due at due; a command step says hi.
-func (r *schedRig) schedule(types []string, due time.Time, edit ...func(*Schedule)) int64 {
-	s := Schedule{Server: "survival", OwnerID: "owner1", MinuteOfDay: due.Hour()*60 + due.Minute(),
-		Weekdays: 0x7f, Timezone: "UTC", Enabled: true, NextRunAt: ptrTime(due), CreatedBy: "owner1@example.net"}
-	for _, ty := range types {
-		st := ScheduleStep{Type: ty}
-		switch ty {
-		case StepCommand:
-			st.Command = "say hi"
-		case StepDelay:
-			st.Seconds = 60
-		}
-		s.Steps = append(s.Steps, st)
-	}
-	for _, e := range edit {
-		e(&s)
-	}
-	return r.st.put(s)
-}
-
-func (r *schedRig) tick(t *testing.T) {
-	t.Helper()
-	if err := r.a.RunSchedules(context.Background()); err != nil {
-		t.Fatalf("RunSchedules: %v", err)
-	}
 }

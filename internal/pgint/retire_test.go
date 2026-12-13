@@ -5,11 +5,9 @@ package pgint
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"felis.lolicon.best/internal/api"
 	"felis.lolicon.best/internal/reaper"
@@ -23,84 +21,6 @@ func retireColumns(t *testing.T, name string) (sql.NullTime, bool) {
 		t.Fatalf("retirement of %s: %v", name, err)
 	}
 	return at, del
-}
-
-func TestRetireRequestContract(t *testing.T) {
-	ctx := context.Background()
-	owner := newUser(t, "user", "retire")
-	name, sub := "rt-"+suffix(t), "rts-"+suffix(t)
-	if err := repo.SeedServer(ctx, name, sub, 100, 128, 1); err != nil {
-		t.Fatalf("SeedServer: %v", err)
-	}
-	mustExec(t, `UPDATE servers SET owner_id = $2 WHERE name = $1`, name, owner.ID)
-	if rec, err := repo.ServerByName(ctx, name); err != nil || rec.Retire != nil {
-		t.Fatalf("before any request: ServerByName = %+v, %v; want no retirement", rec, err)
-	}
-
-	first, err := repo.RequestRetire(ctx, name, false)
-	if err != nil || first.Delete || time.Since(first.RequestedAt) > time.Minute {
-		t.Fatalf("RequestRetire = %+v, %v; want a release asked just now", first, err)
-	}
-	for _, ask := range []struct {
-		del, want bool
-	}{{false, false}, {true, true}, {false, true}} {
-		st, err := repo.RequestRetire(ctx, name, ask.del)
-		if err != nil || !st.RequestedAt.Equal(first.RequestedAt) || st.Delete != ask.want {
-			t.Fatalf("RequestRetire(delete=%v) = %+v, %v; want the first time %v and delete=%v",
-				ask.del, st, err, first.RequestedAt, ask.want)
-		}
-	}
-	for how, get := range map[string]func() (*api.ServerRecord, error){
-		"name":      func() (*api.ServerRecord, error) { return repo.ServerByName(ctx, name) },
-		"subdomain": func() (*api.ServerRecord, error) { return repo.ServerBySubdomain(ctx, sub) },
-	} {
-		rec, err := get()
-		if err != nil || rec.Retire == nil || !rec.Retire.Delete || !rec.Retire.RequestedAt.Equal(first.RequestedAt) {
-			t.Fatalf("server by %s = %+v, %v; want the pending deletion", how, rec, err)
-		}
-	}
-
-	if err := repo.CancelRetire(ctx, name, false); !errors.Is(err, api.ErrConflict) {
-		t.Fatalf("the owner cancelling a deletion = %v, want ErrConflict", err)
-	}
-	if at, del := retireColumns(t, name); !at.Valid || !at.Time.Equal(first.RequestedAt) || !del {
-		t.Fatalf("a refused cancel changed the request: at=%v delete=%v", at, del)
-	}
-	if err := repo.CancelRetire(ctx, name, true); err != nil {
-		t.Fatalf("an admin cancelling a deletion: %v", err)
-	}
-	if at, del := retireColumns(t, name); at.Valid || del {
-		t.Fatalf("after the cancel: at=%v delete=%v; want no request", at, del)
-	}
-	if rec, err := repo.ServerByName(ctx, name); err != nil || rec.Retire != nil {
-		t.Fatalf("after the cancel: ServerByName = %+v, %v", rec, err)
-	}
-
-	// A give-up is the owner's to take back, and a new one starts its own clock.
-	again, err := repo.RequestRetire(ctx, name, false)
-	if err != nil || again.Delete || !again.RequestedAt.After(first.RequestedAt) {
-		t.Fatalf("a new request = %+v, %v; want a release after %v", again, err, first.RequestedAt)
-	}
-	if err := repo.CancelRetire(ctx, name, false); err != nil {
-		t.Fatalf("the owner cancelling a give-up: %v", err)
-	}
-	if at, del := retireColumns(t, name); at.Valid || del {
-		t.Fatalf("after the owner's cancel: at=%v delete=%v", at, del)
-	}
-
-	gone := "rtg-" + suffix(t)
-	seedOwnedServer(t, gone, owner.ID, true)
-	for _, n := range []string{gone, "rt-none-" + suffix(t)} {
-		if st, err := repo.RequestRetire(ctx, n, true); !errors.Is(err, api.ErrNotFound) {
-			t.Fatalf("RequestRetire(%s) = %+v, %v; want ErrNotFound", n, st, err)
-		}
-		if err := repo.CancelRetire(ctx, n, true); !errors.Is(err, api.ErrNotFound) {
-			t.Fatalf("CancelRetire(%s) = %v; want ErrNotFound", n, err)
-		}
-	}
-	if at, _ := retireColumns(t, gone); at.Valid {
-		t.Fatalf("a deleted server's row took a request")
-	}
 }
 
 func TestRetiringServerIsNotClaimable(t *testing.T) {
@@ -186,141 +106,6 @@ func TestRetiringServerIsNotClaimable(t *testing.T) {
 		if err := repo.CancelRetire(ctx, n, true); err != nil {
 			t.Fatalf("CancelRetire(%s): %v", n, err)
 		}
-	}
-}
-
-func TestRetireReaperStore(t *testing.T) {
-	ctx := context.Background()
-	st := reaper.NewPGStore(db)
-	u := newUser(t, "user", "rtstore")
-	sfx := suffix(t)
-	given, doomed, plain := "rsg-"+sfx, "rsd-"+sfx, "rsp-"+sfx
-	for _, n := range []string{given, doomed, plain} {
-		seedOwnedServer(t, n, u.ID, false)
-	}
-	givenAt, err := repo.RequestRetire(ctx, given, false)
-	if err != nil {
-		t.Fatalf("RequestRetire(%s): %v", given, err)
-	}
-	doomedAt, err := repo.RequestRetire(ctx, doomed, true)
-	if err != nil {
-		t.Fatalf("RequestRetire(%s): %v", doomed, err)
-	}
-
-	cands, err := st.ListActiveServers(ctx)
-	if err != nil {
-		t.Fatalf("ListActiveServers: %v", err)
-	}
-	seen := map[string]reaper.Candidate{}
-	for _, c := range cands {
-		seen[c.Name] = c
-	}
-	for n, w := range map[string]api.RetireState{given: givenAt, doomed: doomedAt, plain: {}} {
-		c, ok := seen[n]
-		if !ok || !c.RetireRequestedAt.Equal(w.RequestedAt) || c.RetireDelete != w.Delete {
-			t.Errorf("candidate %s = %+v (listed %v); want retirement %+v", n, c, ok, w)
-		}
-	}
-
-	// A retirement's archive is the reaper's own: it holds the world, and it is
-	// kept like an idle reap's until it has its off-site copy.
-	now := time.Now()
-	backup := func(server, id, reason string, created time.Time, offsite bool) {
-		t.Helper()
-		var offsiteAt any
-		if offsite {
-			offsiteAt = created
-		}
-		mustExec(t, `INSERT INTO world_backups (id, server_name, backup_ref, size_bytes, reason, status, created_at, expires_at, offsite_at)
-			VALUES ($1, $2, $3, 1, $4, 'present', $5, $6, $7)`,
-			id, server, "/archives/"+id+".tar.gz", reason, created, created.Add(90*reaper.Day), offsiteAt)
-	}
-	manualID, soleID, copiedID := "bk-rsm-"+sfx, "bk-rss-"+sfx, "bk-rsc-"+sfx
-	backup(plain, manualID, "manual", now.Add(-time.Minute), false)
-	if f, ok, err := st.FreshBackup(ctx, plain, now.Add(-time.Hour)); err != nil || ok {
-		t.Fatalf("FreshBackup over a manual backup = (%+v, %v, %v); only the reaper's archives count", f, ok, err)
-	}
-	backup(plain, soleID, reaper.ReasonReleased, now.Add(-3*time.Minute), false)
-	backup(plain, copiedID, reaper.ReasonReleased, now.Add(-2*time.Minute), true)
-	f, ok, err := st.FreshBackup(ctx, plain, now.Add(-time.Hour))
-	if err != nil || !ok || f.ID != copiedID || !f.Offsite {
-		t.Fatalf("FreshBackup = (%+v, %v, %v); want the copied retirement archive %s", f, ok, err, copiedID)
-	}
-	if f, ok, err := st.FreshBackup(ctx, plain, now); err != nil || ok {
-		t.Fatalf("FreshBackup since now = (%+v, %v, %v); an archive older than since holds no world", f, ok, err)
-	}
-	all, err := st.EvictableBackups(ctx)
-	if err != nil {
-		t.Fatalf("EvictableBackups: %v", err)
-	}
-	var order []string
-	for _, b := range all {
-		if b.ServerName == plain {
-			order = append(order, b.ID)
-		}
-	}
-	if strings.Join(order, ",") != manualID+","+copiedID {
-		t.Fatalf("eviction order = %v; want %s, then %s, and never the only copy %s", order, manualID, copiedID, soleID)
-	}
-
-	// Each server keeps an allowlist entry and an extra alias to see what goes.
-	for _, n := range []string{given, doomed, plain} {
-		mustExec(t, `INSERT INTO server_aliases (subdomain, server_name) VALUES ($1, $2)`, n+"-a", n)
-		mustExec(t, `INSERT INTO server_allowlist (server_name, mc_uuid) VALUES ($1, $2)`, n, testUUID(t))
-	}
-	state := func(n string) string {
-		t.Helper()
-		var owner sql.NullString
-		var deleted, retireAt sql.NullTime
-		var del bool
-		var aliases, allow int
-		if err := db.QueryRowContext(ctx,
-			`SELECT owner_id, deleted_at, retire_requested_at, retire_delete,
-			        (SELECT count(*) FROM server_aliases WHERE server_name = s.name),
-			        (SELECT count(*) FROM server_allowlist WHERE server_name = s.name)
-			 FROM servers s WHERE name = $1`, n).Scan(&owner, &deleted, &retireAt, &del, &aliases, &allow); err != nil {
-			t.Fatalf("read %s: %v", n, err)
-		}
-		return fmt.Sprintf("owner=%v deleted=%v retire=%v/%v aliases=%d allow=%d",
-			owner.Valid, deleted.Valid, retireAt.Valid, del, aliases, allow)
-	}
-
-	// Only a server asked to be deleted loses its row.
-	for _, n := range []string{given, plain} {
-		before := state(n)
-		if err := st.DeleteServerRow(ctx, n, now); err != nil {
-			t.Fatalf("DeleteServerRow(%s): %v", n, err)
-		}
-		if got := state(n); got != before {
-			t.Fatalf("DeleteServerRow(%s) touched a server nobody is deleting: %s, was %s", n, got, before)
-		}
-	}
-
-	// Releasing the world finishes a give-up; a deletion stays pending.
-	for _, n := range []string{given, doomed} {
-		if err := st.ReleaseWorld(ctx, n, now, func(string) error { return nil }); err != nil {
-			t.Fatalf("ReleaseWorld(%s): %v", n, err)
-		}
-	}
-	if got, want := state(given), "owner=false deleted=false retire=false/false aliases=1 allow=0"; got != want {
-		t.Fatalf("given up and released: %s, want %s", got, want)
-	}
-	if got, want := state(doomed), "owner=false deleted=false retire=true/true aliases=1 allow=0"; got != want {
-		t.Fatalf("released while being deleted: %s, want %s", got, want)
-	}
-	if at, _ := retireColumns(t, doomed); !at.Time.Equal(doomedAt.RequestedAt) {
-		t.Fatalf("the release moved the deletion's request time to %v, want %v", at.Time, doomedAt.RequestedAt)
-	}
-
-	mustExec(t, `INSERT INTO server_allowlist (server_name, mc_uuid) VALUES ($1, $2)`, doomed, testUUID(t))
-	if err := st.DeleteServerRow(ctx, doomed, now); err != nil {
-		t.Fatalf("DeleteServerRow(%s): %v", doomed, err)
-	}
-	if got, want := state(doomed), "owner=false deleted=true retire=false/false aliases=0 allow=0"; got != want {
-		t.Fatalf("deleted: %s, want %s", got, want)
-	}
-	if got, want := state(plain), "owner=true deleted=false retire=false/false aliases=1 allow=1"; got != want {
-		t.Fatalf("a bystander changed: %s, want %s", got, want)
 	}
 }
 

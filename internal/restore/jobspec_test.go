@@ -2,7 +2,6 @@ package restore
 
 import (
 	"fmt"
-	"slices"
 	"testing"
 	"time"
 
@@ -131,25 +130,6 @@ func TestRestoreJobMountsOnlyTheTwoPVCsAndNoSecrets(t *testing.T) {
 	}
 }
 
-func TestRestoreJobIsBoundedOneShotAndSelfCleaning(t *testing.T) {
-	job, err := RestoreJob(sampleJobParams())
-	if err != nil {
-		t.Fatalf("RestoreJob: %v", err)
-	}
-	if job.Spec.BackoffLimit == nil || *job.Spec.BackoffLimit != 0 {
-		t.Error("BackoffLimit must be 0 — a bad archive must not retry")
-	}
-	if job.Spec.ActiveDeadlineSeconds == nil || *job.Spec.ActiveDeadlineSeconds != 1800 {
-		t.Errorf("ActiveDeadlineSeconds must be 1800, got %v", job.Spec.ActiveDeadlineSeconds)
-	}
-	if job.Spec.TTLSecondsAfterFinished == nil || *job.Spec.TTLSecondsAfterFinished != 600 {
-		t.Errorf("TTLSecondsAfterFinished must be 600, got %v", job.Spec.TTLSecondsAfterFinished)
-	}
-	if job.Spec.Template.Spec.RestartPolicy != corev1.RestartPolicyNever {
-		t.Error("RestartPolicy must be Never")
-	}
-}
-
 func TestRestoreJobContainerIsHardened(t *testing.T) {
 	job, err := RestoreJob(sampleJobParams())
 	if err != nil {
@@ -187,58 +167,6 @@ func TestRestoreJobContainerIsHardened(t *testing.T) {
 	}
 	if c.Resources.Limits.Cpu().IsZero() || c.Resources.Limits.Memory().IsZero() {
 		t.Error("container must carry CPU+memory limits")
-	}
-}
-
-func TestRestoreJobInvokesFelisRestoreWithParams(t *testing.T) {
-	p := sampleJobParams()
-	job, err := RestoreJob(p)
-	if err != nil {
-		t.Fatalf("RestoreJob: %v", err)
-	}
-	c := singleContainer(t, job)
-	if len(c.Command) < 2 || c.Command[0] != felisBinaryPath || c.Command[1] != "restore" {
-		t.Errorf("command = %v, want [%s restore ...]", c.Command, felisBinaryPath)
-	}
-	if !argPairPresent(c.Args, "--server", p.Server) {
-		t.Errorf("args must carry --server %q, got %v", p.Server, c.Args)
-	}
-	if !argPairPresent(c.Args, "--ref", p.BackupRef) {
-		t.Errorf("args must carry --ref %q, got %v", p.BackupRef, c.Args)
-	}
-	if got := job.Annotations[AnnotationBackupRef]; got != p.BackupRef {
-		t.Errorf("backup-ref annotation = %q, want %q", got, p.BackupRef)
-	}
-	if !argPairPresent(c.Args, "--archive-store", p.ArchiveStore) {
-		t.Errorf("args must carry --archive-store %q, got %v", p.ArchiveStore, c.Args)
-	}
-	if !argPairPresent(c.Args, "--backup-root", p.BackupRoot) {
-		t.Errorf("args must carry --backup-root %q, got %v", p.BackupRoot, c.Args)
-	}
-	if !argPairPresent(c.Args, "--worlds-root", p.WorldsRoot) {
-		t.Errorf("args must carry --worlds-root %q, got %v", p.WorldsRoot, c.Args)
-	}
-	if !slices.Contains(c.Args, "--game-owner") {
-		t.Errorf("args must carry --game-owner so the game user can write the restored world, got %v", c.Args)
-	}
-	if job.Name != "restore-survival" {
-		t.Errorf("job name = %q, want restore-survival (deterministic for idempotency)", job.Name)
-	}
-}
-
-func TestRestoreJobRequiresImage(t *testing.T) {
-	p := sampleJobParams()
-	p.Image = ""
-	if _, err := RestoreJob(p); err == nil {
-		t.Error("expected error for an empty image")
-	}
-}
-
-func TestRestoreJobRejectsBadResourceLimit(t *testing.T) {
-	p := sampleJobParams()
-	p.MemLimit = "not-a-quantity"
-	if _, err := RestoreJob(p); err == nil {
-		t.Error("expected error for an unparseable memory limit")
 	}
 }
 

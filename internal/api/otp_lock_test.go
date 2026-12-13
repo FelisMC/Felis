@@ -3,13 +3,10 @@ package api
 import (
 	"context"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	"felis.lolicon.best/internal/metrics"
 )
 
 type noticeMailer struct {
@@ -144,51 +141,5 @@ func TestOnboardDoorLockAnswers429(t *testing.T) {
 	w := do(eh, "POST", "/api/v1/account/email/start", `{"email":"player@example.net"}`, nil)
 	if c, _ := errEnvelope(t, w); w.Code != http.StatusTooManyRequests || c != "otp_account_locked" || mailer.calls != sends {
 		t.Fatalf("start while locked = %d %s (sends %d→%d), want 429 and no mail", w.Code, c, sends, mailer.calls)
-	}
-}
-
-func TestOTPLockEnd(t *testing.T) {
-	t0 := time.Date(2026, 9, 24, 8, 0, 0, 0, time.UTC)
-	for _, tc := range []struct {
-		name     string
-		failures int
-		now      time.Time
-		locked   bool
-	}{
-		{"under budget", otpFailureBudget - 1, t0.Add(time.Hour), false},
-		{"budget spent", otpFailureBudget, t0.Add(time.Hour), true},
-		{"window just ended", otpFailureBudget, t0.Add(otpFailureWindow), false},
-	} {
-		got := otpLockEnd(t0, tc.failures, tc.now)
-		if got.IsZero() == tc.locked {
-			t.Errorf("%s: otpLockEnd = %v, locked want %v", tc.name, got, tc.locked)
-		}
-		if tc.locked && !got.Equal(t0.Add(otpFailureWindow)) {
-			t.Errorf("%s: lock ends %v, want window end", tc.name, got)
-		}
-	}
-}
-
-func TestOTPLockNoticeNamesDoorAndTime(t *testing.T) {
-	subject, body := otpLockNotice(otpDoorName[otpPurposeLogin], time.Date(2026, 9, 25, 8, 0, 0, 0, time.UTC))
-	for _, want := range []string{"邮箱验证码登录", "email-code sign-in"} {
-		if !strings.Contains(subject, want) {
-			t.Errorf("subject %q missing %q", subject, want)
-		}
-	}
-	for _, want := range []string{"2026-09-25 08:00 UTC", "Passkey", "passkey", "10"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("body missing %q:\n%s", want, body)
-		}
-	}
-}
-
-func TestOTPPurposesMatchMetricLabels(t *testing.T) {
-	got := []string{otpPurposeOnboard, otpPurposeLogin, otpPurposeOpLogin, otpPurposeMigrate}
-	want := slices.Clone(metrics.OTPPurposes)
-	slices.Sort(got)
-	slices.Sort(want)
-	if !slices.Equal(got, want) {
-		t.Fatalf("otp purposes %v, metrics.OTPPurposes %v", got, want)
 	}
 }

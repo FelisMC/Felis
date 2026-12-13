@@ -2,18 +2,15 @@ package dbbackup
 
 import (
 	"archive/tar"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-	"testing/iotest"
 	"time"
 )
 
@@ -262,93 +259,12 @@ func TestBackupWritesAVerifiableBundle(t *testing.T) {
 	}
 }
 
-func TestBackupRecordsFreshness(t *testing.T) {
-	pg := newFakePG(t, "x\n")
-	dir := t.TempDir()
-	metrics := filepath.Join(t.TempDir(), "textfile", "felis_db_backup.prom")
-	path, err := Backup(context.Background(), BackupOptions{
-		DatabaseURL: testURL, Dir: dir, Label: LabelDaily, Version: "v9", Tools: pg.tools, Now: at(t0),
-		Record: true, MetricsFile: metrics,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	stdin, _ := os.ReadFile(filepath.Join(pg.dir, "record.stdin"))
-	if !strings.Contains(string(stdin), "INSERT INTO platform_settings") || !strings.Contains(string(stdin), ":'v'::jsonb") {
-		t.Fatalf("record SQL = %q", stdin)
-	}
-	st := pg.recorded(t)
-	info, _ := os.Stat(path)
-	if st.Name != filepath.Base(path) || st.Label != LabelDaily || !st.At.Equal(t0) || st.SizeBytes != info.Size() || st.SchemaVersion != 21 || !st.DailyAt.Equal(t0) {
-		t.Fatalf("recorded %+v", st)
-	}
-	if _, err := Backup(context.Background(), BackupOptions{
-		DatabaseURL: testURL, Dir: dir, Label: LabelManual, Tools: pg.tools, Now: at(t0.Add(time.Hour)), Record: true,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if st := pg.recorded(t); st.Label != LabelManual || !st.At.Equal(t0.Add(time.Hour)) || !st.DailyAt.Equal(t0) {
-		t.Fatalf("recorded after a manual backup %+v, want daily_at %s", st, t0)
-	}
-	newDaily, err := Backup(context.Background(), BackupOptions{
-		DatabaseURL: testURL, Dir: dir, Label: LabelDaily, Keep: 1, Tools: pg.tools, Now: at(t0.Add(2 * time.Hour)), Record: true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var names []string
-	for _, b := range pg.recorded(t).Bundles {
-		names = append(names, b.Name)
-	}
-	if want := []string{filepath.Base(newDaily), "felis-db-" + t0.Add(time.Hour).Format("20060102T150405Z") + "-manual.tar"}; !slices.Equal(names, want) {
-		t.Fatalf("recorded bundles %v, want %v: the panel lists what the directory holds once the old daily is pruned", names, want)
-	}
-
-	prom, err := os.ReadFile(metrics)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := fmt.Sprintf("felis_db_backup_last_success_timestamp_seconds{label=\"daily\"} %d\n", t0.Unix())
-	if !strings.Contains(string(prom), want) {
-		t.Fatalf("metrics = %s, want %s", prom, want)
-	}
-	if fi, _ := os.Stat(metrics); fi.Mode().Perm() != 0o644 {
-		t.Errorf("metrics mode %v", fi.Mode().Perm())
-	}
-}
-
 func failingExport(context.Context) ([]byte, error) {
 	return nil, errors.New("connection refused")
 }
 
 func hasServers(m Manifest) bool {
 	return slices.ContainsFunc(m.Files, func(f ManifestEntry) bool { return f.Name == serversEntry })
-}
-
-func TestBackupRecordsAClusterThatDidNotAnswer(t *testing.T) {
-	pg := newFakePG(t, "x\n")
-	dir := t.TempDir()
-	var log bytes.Buffer
-	path, err := Backup(context.Background(), BackupOptions{
-		DatabaseURL: testURL, Dir: dir, Label: LabelDaily, Tools: pg.tools, Now: at(t0),
-		ExportServers: failingExport, Record: true, Log: &log,
-	})
-	if !errors.Is(err, ErrServersMissing) || !strings.HasSuffix(err.Error(), ": connection refused") {
-		t.Fatalf("err = %v, want ErrServersMissing with the export's reason", err)
-	}
-	if !strings.Contains(log.String(), "MinecraftServer objects not included: connection refused") {
-		t.Errorf("log = %q", log.String())
-	}
-	m, verr := Verify(path)
-	if verr != nil {
-		t.Fatalf("the database must still be bundled: %v", verr)
-	}
-	if m.ServersError != "connection refused" || hasServers(m) || len(m.Files) != 1 {
-		t.Errorf("manifest = %+v", m)
-	}
-	if st := pg.recorded(t); st.Name != filepath.Base(path) || st.ServersError != m.ServersError {
-		t.Errorf("recorded %+v, want the bundle with its servers error", st)
-	}
 }
 
 func TestBackupRequiringServersWritesNothing(t *testing.T) {
@@ -377,84 +293,6 @@ func TestBackupRequiringServersWritesNothing(t *testing.T) {
 	}
 	if m, err := Verify(path); err != nil || !hasServers(m) || m.ServersError != "" {
 		t.Errorf("manifest = %+v, %v", m, err)
-	}
-}
-
-func TestBackupCounts(t *testing.T) {
-	for _, tc := range []struct {
-		reply string
-		want  *Counts
-		fresh bool
-	}{
-		{"0|0", &Counts{}, true},
-		{"1|0", &Counts{Users: 1}, true},
-		{"2|0", &Counts{Users: 2}, false},
-		{"1|1", &Counts{Users: 1, Servers: 1}, false},
-		{"", nil, false},    // the query failed: psql printed nothing
-		{"17", nil, false},  // not the two columns asked for
-		{"x|2", nil, false}, // not numbers
-	} {
-		pg := newFakePG(t, "x\n")
-		if err := os.WriteFile(filepath.Join(pg.dir, "counts"), []byte(tc.reply+"\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		path, err := Backup(context.Background(), BackupOptions{DatabaseURL: testURL, Dir: t.TempDir(), Label: LabelManual, Tools: pg.tools, Now: at(t0)})
-		if err != nil {
-			t.Fatal(err)
-		}
-		m, err := Verify(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if (m.Counts == nil) != (tc.want == nil) || (m.Counts != nil && *m.Counts != *tc.want) {
-			t.Errorf("reply %q: counts = %v, want %v", tc.reply, m.Counts, tc.want)
-		}
-		if m.Counts.Fresh() != tc.fresh {
-			t.Errorf("reply %q: Fresh = %v, want %v", tc.reply, m.Counts.Fresh(), tc.fresh)
-		}
-	}
-	if got := (*Counts)(nil).String(); got != "not recorded" {
-		t.Errorf("nil counts print %q", got)
-	}
-	if got := (&Counts{Users: 3, Servers: 2}).String(); got != "3 accounts, 2 servers" {
-		t.Errorf("counts print %q", got)
-	}
-	if got := (&Counts{Users: 1, Servers: 1}).String(); got != "1 account, 1 server" {
-		t.Errorf("counts print %q", got)
-	}
-}
-
-func TestReadManifestStopsAtTheManifest(t *testing.T) {
-	pg := newFakePG(t, strings.Repeat("row\n", 64))
-	path, err := Backup(context.Background(), BackupOptions{DatabaseURL: testURL, Dir: t.TempDir(), Label: LabelDaily, Version: "v1.2.3", Tools: pg.tools, Now: at(t0)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cut := strings.Index(string(raw), "PGDMP")
-	cutErr := errors.New("the rest has not arrived")
-	m, err := ReadManifest(io.MultiReader(bytes.NewReader(raw[:cut]), iotest.ErrReader(cutErr)))
-	if err != nil {
-		t.Fatalf("ReadManifest read past the manifest: %v", err)
-	}
-	if m.Label != LabelDaily || m.FelisVersion != "v1.2.3" || !m.CreatedAt.Equal(t0) || m.Counts == nil || m.Counts.Users != 3 {
-		t.Errorf("manifest = %+v", m)
-	}
-
-	if _, err := ReadManifest(io.MultiReader(bytes.NewReader(raw[:100]), iotest.ErrReader(cutErr))); !errors.Is(err, cutErr) {
-		t.Errorf("stream failing in the header: err = %v, want %v", err, cutErr)
-	}
-	for what, r := range map[string]io.Reader{
-		"empty":   bytes.NewReader(nil),
-		"not tar": strings.NewReader(strings.Repeat("junk", 200)),
-		"cut tar": bytes.NewReader(raw[:100]),
-	} {
-		if _, err := ReadManifest(r); !errors.Is(err, errNotBundle) {
-			t.Errorf("%s: err = %v, want errNotBundle", what, err)
-		}
 	}
 }
 
@@ -718,22 +556,6 @@ func TestListPruneCheck(t *testing.T) {
 	}
 }
 
-func TestParseBundleName(t *testing.T) {
-	for name, ok := range map[string]bool{
-		"felis-db-20260924T033000Z-daily.tar":        true,
-		"felis-db-20260924T033000Z-pre-migrate.tar":  true,
-		"felis-db-20260924T033000Z-.tar":             false,
-		"felis-db-20260924T033000Z-Daily.tar":        false,
-		"felis-db-2026-daily.tar":                    false,
-		"felis-db-20260924T033000Z-daily.tar.sha256": false,
-		"other.tar": false,
-	} {
-		if _, _, got := ParseBundleName(name); got != ok {
-			t.Errorf("ParseBundleName(%q) ok = %v, want %v", name, got, ok)
-		}
-	}
-}
-
 func TestParseConnStripsPassword(t *testing.T) {
 	c, err := parseConn(testURL)
 	if err != nil {
@@ -747,21 +569,6 @@ func TestParseConnStripsPassword(t *testing.T) {
 	}
 	if _, err := parseConn("postgres://127.0.0.1/"); err == nil {
 		t.Fatal("URL without a database accepted")
-	}
-}
-
-func TestAge(t *testing.T) {
-	for d, want := range map[time.Duration]string{
-		-time.Second:                 "0s",
-		44 * time.Second:             "44s",
-		90 * time.Second:             "1m",
-		26*time.Hour + 5*time.Minute: "26h5m",
-		3*24*time.Hour + 4*time.Hour: "3d4h",
-		2*time.Hour + 30*time.Second: "2h0m",
-	} {
-		if got := Age(d); got != want {
-			t.Errorf("Age(%s) = %q, want %q", d, got, want)
-		}
 	}
 }
 

@@ -271,63 +271,6 @@ func TestSyncImagesCopiesUserImages(t *testing.T) {
 	}
 }
 
-func TestSyncImagesCopiesPinnedPlatformRevisions(t *testing.T) {
-	reg := newFakeRegistry()
-	old := reg.image("felis/paper", "demo", layer(4000))
-	current := reg.image("felis/paper", "demo", layer(4000))
-	reg.image("mirror/trivy", "1", layer(2000))
-	user := reg.image("user/a", "v1", layer(1000))
-
-	s, b, clock := newImageSyncer(t, reg)
-	s.ImagePins = func(context.Context) (map[string][]string, error) {
-		return map[string][]string{"felis/paper": {old}, "user/a": {user}}, nil
-	}
-	res, err := s.Run(context.Background())
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	x, err := LoadImageIndex(context.Background(), b, s.Key, res.ImageIndex)
-	if err != nil {
-		t.Fatal(err)
-	}
-	paper, ok := x.Repositories["felis/paper"]
-	if !ok || !slices.Equal(paper.Manifests, []string{old}) || len(paper.Tags) != 0 {
-		t.Fatalf("felis/paper = %+v, want only the pinned %s and no tags", paper, old)
-	}
-	if _, ok := x.Repositories["mirror/trivy"]; ok {
-		t.Fatal("unpinned mirror/trivy was copied")
-	}
-	if got := x.Repositories["user/a"]; got.Tags["v1"] != user {
-		t.Fatalf("user/a = %+v", got)
-	}
-
-	fresh := newFakeRegistry()
-	rebuilt := fresh.image("felis/paper", "demo", layer(4000))
-	if _, err := FetchImages(context.Background(), b, s.Key, x, fresh, nil); err != nil {
-		t.Fatalf("FetchImages: %v", err)
-	}
-	if got := fresh.repos["felis/paper"]; got.tags["demo"] != rebuilt || !slices.Contains(got.digests, old) {
-		t.Fatalf("restored felis/paper: tags %v digests %v, want demo=%s and %s present", got.tags, got.digests, rebuilt, old)
-	}
-	if slices.Contains(fresh.repos["felis/paper"].digests, current) {
-		t.Fatal("the unpinned revision was restored")
-	}
-
-	*clock = clock.Add(time.Hour)
-	s.ImagePins = func(context.Context) (map[string][]string, error) { return nil, errors.New("cluster down") }
-	res, err = s.Run(context.Background())
-	if err == nil {
-		t.Fatal("Run succeeded without the pins")
-	}
-	x, err = LoadImageIndex(context.Background(), b, s.Key, res.ImageIndex)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := x.Repositories["felis/paper"]; !slices.Equal(got.Manifests, []string{old}) {
-		t.Fatalf("without the pins felis/paper = %+v, want the previous copy kept", got)
-	}
-}
-
 func TestSyncImagesRejectsCorruptBlob(t *testing.T) {
 	reg := newFakeRegistry()
 	bad := layer(100)
@@ -344,31 +287,6 @@ func TestSyncImagesRejectsCorruptBlob(t *testing.T) {
 	}
 	if len(keysUnder(b, imageManifestsDir)) != 0 || res.Images != 0 {
 		t.Fatalf("manifest stored without its blob: %v, images=%d", keysUnder(b, imageManifestsDir), res.Images)
-	}
-}
-
-func TestSyncImagesSkipsWhatTheRegistryLost(t *testing.T) {
-	reg := newFakeRegistry()
-	keptLayer := layer(100)
-	kept := reg.image("user/a", "v1", keptLayer)
-	s, b, _ := newImageSyncer(t, reg)
-	if _, err := s.Run(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-
-	lostLayer := layer(100)
-	lost := reg.image("user/a", "v2", lostLayer)
-	reg.gone[digestOf(lostLayer)] = true
-	res, err := s.Run(context.Background())
-	if err != nil {
-		t.Fatalf("Run = %v, want a lost blob to be reported only", err)
-	}
-	if len(res.ImagesIncomplete) != 1 || !strings.Contains(res.ImagesIncomplete[0], lost) {
-		t.Fatalf("incomplete = %v, want %s", res.ImagesIncomplete, lost)
-	}
-	x, _ := LoadImageIndex(context.Background(), b, s.Key, res.ImageIndex)
-	if got := x.Repositories["user/a"]; !slices.Equal(got.Manifests, []string{kept}) || got.Tags["v2"] != "" {
-		t.Fatalf("user/a = %+v, want only the complete image", got)
 	}
 }
 

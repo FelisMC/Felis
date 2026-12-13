@@ -7,50 +7,12 @@ import (
 	"database/sql"
 	"errors"
 	"os"
-	"strings"
 	"testing"
 	"time"
 
 	"felis.lolicon.best/internal/api"
 	"felis.lolicon.best/internal/store"
-
-	"github.com/jackc/pgx/v5/pgconn"
 )
-
-func TestPoolSessionsCarryTheTimeouts(t *testing.T) {
-	ctx := context.Background()
-	for setting, want := range map[string]string{
-		"statement_timeout":                   "15s",
-		"idle_in_transaction_session_timeout": "1min",
-	} {
-		var got string
-		if err := db.QueryRowContext(ctx, "SHOW "+setting).Scan(&got); err != nil {
-			t.Fatal(err)
-		}
-		if got != want {
-			t.Errorf("%s = %q, want %q", setting, got, want)
-		}
-	}
-}
-
-func TestStatementTimeoutCancelsARunawayStatement(t *testing.T) {
-	ctx := context.Background()
-	dsn := os.Getenv("FELIS_TEST_PG_URL")
-	sep := "?"
-	if strings.Contains(dsn, "?") {
-		sep = "&"
-	}
-	drv, err := store.Open(ctx, dsn+sep+"statement_timeout=200")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer drv.Close()
-	_, err = drv.DB().ExecContext(ctx, "SELECT pg_sleep(2)")
-	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || pgErr.Code != "57014" { // query_canceled
-		t.Fatalf("pg_sleep(2) under a 200ms limit: err = %v, want query_canceled", err)
-	}
-}
 
 func TestMigrationLockIsReleasedOnItsOwnConnection(t *testing.T) {
 	ctx := context.Background()

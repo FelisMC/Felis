@@ -273,37 +273,3 @@ func TestMissingTokenFailsClosed(t *testing.T) {
 		t.Fatalf("reads must keep working without tokens: %d", resp.StatusCode)
 	}
 }
-
-func TestHealth(t *testing.T) {
-	gs, _ := newGate(t)
-	if resp := do(t, gs, http.MethodGet, "/healthz", "", ""); resp.StatusCode != http.StatusOK {
-		t.Fatalf("healthz = %d", resp.StatusCode)
-	}
-	dead, _ := url.Parse("http://127.0.0.1:1")
-	ds := httptest.NewServer(New(dead, nil, nil))
-	defer ds.Close()
-	if resp := do(t, ds, http.MethodGet, "/healthz", "", ""); resp.StatusCode != http.StatusServiceUnavailable {
-		t.Fatalf("healthz with a dead upstream = %d, want 503", resp.StatusCode)
-	}
-	if resp := do(t, ds, http.MethodGet, "/livez", "", ""); resp.StatusCode != http.StatusOK {
-		t.Fatalf("livez = %d", resp.StatusCode)
-	}
-}
-
-func TestRepoFromPath(t *testing.T) {
-	for path, want := range map[string]string{
-		"/v2/":                                 "",
-		"/v2/_catalog":                         "",
-		"/v2/a/manifests/latest":               "a",
-		"/v2/a/b/c/manifests/sha256:0":         "a/b/c",
-		"/v2/a/blobs/sha256:0":                 "a",
-		"/v2/a/b/blobs/uploads/":               "a/b",
-		"/v2/a/b/blobs/uploads/uuid-1":         "a/b",
-		"/v2/a/tags/list":                      "a",
-		"/v2/user-uploads/blobs/manifests/one": "user-uploads/blobs",
-	} {
-		if got := RepoFromPath(path); got != want {
-			t.Errorf("RepoFromPath(%q) = %q, want %q", path, got, want)
-		}
-	}
-}

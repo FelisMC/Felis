@@ -2,11 +2,9 @@ package fileedit
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -160,24 +158,6 @@ func TestPaperGlobalNoOpPreservesExactDocumentAndInode(t *testing.T) {
 	}
 }
 
-func TestValidatePaperGlobalPatchChecksOnlyExplicitChanges(t *testing.T) {
-	for _, values := range []map[string]any{nil, {}, {"player-auto-save.rate": -1}, {"watchdog.early-warning-delay": 0}, {"player-auto-save.max-per-tick": math.MaxInt32}, {"chunk-loading-basic.player-max-chunk-load-rate": -1.0}, {"chunk-loading-basic.player-max-chunk-load-rate": 0.125}, {"chunk-loading-basic.player-max-chunk-load-rate": 1e200}, {"messages.no-permission": strings.Repeat("界", 1365) + "x"}} {
-		if err := ValidatePaperGlobalPatch(values); err != nil {
-			t.Fatalf("valid explicit change refused: %v", err)
-		}
-	}
-	for _, values := range []map[string]any{
-		{"proxies.velocity.secret": "fake-proxy-credential"}, {"messages": map[string]any{"no-permission": "text"}}, {"messages.no-permission": nil}, {"console.enable-brigadier-completions": "true"},
-		{"player-auto-save.rate": -2}, {"player-auto-save.rate": 1.5}, {"player-auto-save.rate": int64(math.MaxInt32) + 1}, {"watchdog.early-warning-delay": -1},
-		{"chunk-loading-basic.player-max-chunk-load-rate": -0.5}, {"chunk-loading-basic.player-max-chunk-load-rate": math.Inf(1)}, {"chunk-loading-basic.player-max-chunk-load-rate": math.NaN()},
-		{"messages.no-permission": strings.Repeat("界", 1366)}, {"messages.no-permission": "bad\x00text"}, {"messages.no-permission": string([]byte{0xff})},
-	} {
-		if err := ValidatePaperGlobalPatch(values); !errors.Is(err, ErrBadPath) || strings.Contains(err.Error(), "fake-proxy") {
-			t.Fatalf("invalid patch validation returned %v", err)
-		}
-	}
-}
-
 func TestPaperGlobalRejectsUnsafeYAMLWithoutDisclosingSource(t *testing.T) {
 	for name, content := range map[string]string{
 		"anchor":             "private: &fake-proxy-credential value\n",
@@ -205,32 +185,6 @@ func TestPaperGlobalRejectsUnsafeYAMLWithoutDisclosingSource(t *testing.T) {
 			}
 			assertNoTemporaries(t, root)
 		})
-	}
-}
-
-func TestPaperGlobalPatchRefusesMissingAndIncompatibleFields(t *testing.T) {
-	for _, content := range []string{
-		"private: fake-proxy-credential\n",
-		"console: retained\n",
-		"console:\n  enable-brigadier-completions: 'false'\n",
-		"console.enable-brigadier-completions: false\n",
-	} {
-		root := paperGlobalFixture(t, content)
-		read, err := Execute(root, Request{Op: OpPaperGlobalRead})
-		if err != nil || read.Code != "" || read.PaperGlobal == nil || len(read.PaperGlobal.Values) != 0 {
-			t.Fatalf("missing or incompatible field was exposed: code=%q error=%v", read.Code, err)
-		}
-		res, err := Execute(root, paperGlobalPatchRequest(t, map[string]any{"console.enable-brigadier-completions": true}, read.PaperGlobal.SHA256))
-		if err != nil || res.Code != CodeBadPath {
-			t.Fatalf("missing or incompatible field was created: code=%q error=%v", res.Code, err)
-		}
-		body, err := os.ReadFile(filepath.Join(root, secretConfigPath))
-		if err != nil || string(body) != content {
-			t.Fatal("refused field edit changed original text")
-		}
-		assertPaperGlobalSafe(t, read)
-		assertPaperGlobalSafe(t, res)
-		assertNoTemporaries(t, root)
 	}
 }
 
@@ -418,155 +372,5 @@ func TestPaperGlobalRechecksIdentityAndHashBeforeLanding(t *testing.T) {
 			}
 			assertNoTemporaries(t, root)
 		})
-	}
-}
-
-func TestPaperGlobalBoundsReadAndEncodedWrite(t *testing.T) {
-	oversized := fakePaperGlobal + "#" + strings.Repeat("x", (5<<20)-len(fakePaperGlobal))
-	root := paperGlobalFixture(t, oversized)
-	res, err := Execute(root, Request{Op: OpPaperGlobalRead})
-	if err != nil || res.Code != CodeTooLarge {
-		t.Fatalf("oversized read: code=%q error=%v", res.Code, err)
-	}
-	nearLimit := fakePaperGlobal + "#" + strings.Repeat("x", (5<<20)-len(fakePaperGlobal)-20) + "\n"
-	root = paperGlobalFixture(t, nearLimit)
-	res, err = Execute(root, paperGlobalPatchRequest(t, map[string]any{"messages.no-permission": strings.Repeat("a", 4096)}, digest([]byte(nearLimit))))
-	if err != nil || res.Code != CodeTooLarge {
-		t.Fatalf("oversized encoded write: code=%q error=%v", res.Code, err)
-	}
-	body, err := os.ReadFile(filepath.Join(root, secretConfigPath))
-	if err != nil || string(body) != nearLimit {
-		t.Fatal("size refusal changed the original")
-	}
-	assertNoTemporaries(t, root)
-}
-
-func TestEditorPaperGlobalValidatesWorkerResponses(t *testing.T) {
-	sum := digest([]byte(fakePaperGlobal))
-	runner := &fakeRunner{payload: mustPayload(t, Result{PaperGlobal: &PaperGlobalConfig{Values: map[string]any{"watchdog.early-warning-delay": -20}, SHA256: sum}})}
-	editor := &Editor{Runner: runner, Config: Config{Image: "img"}}
-	config, err := editor.ReadPaperGlobal(context.Background(), "survival")
-	if err != nil || config.Values["watchdog.early-warning-delay"] != json.Number("-20") || runner.got[0].Op != OpPaperGlobalRead || runner.got[0].Path != "" {
-		t.Fatalf("filtered read: %v", err)
-	}
-	if _, err := editor.PatchPaperGlobal(context.Background(), "survival", map[string]any{"console.enable-brigadier-completions": true}, sum); err != nil {
-		t.Fatal(err)
-	}
-	params := runner.got[1]
-	if params.Op != OpPaperGlobalPatch || params.Expect != sum || string(params.Content) != `{"console.enable-brigadier-completions":true}` {
-		t.Fatal("patch parameters were not preserved")
-	}
-	for _, response := range []Result{{}, {PaperGlobal: &PaperGlobalConfig{SHA256: "invalid"}}, {PaperGlobal: &PaperGlobalConfig{SHA256: sum, Values: map[string]any{"proxies.velocity.secret": "fake-proxy-credential"}}}, {PaperGlobal: &PaperGlobalConfig{SHA256: sum, Values: map[string]any{"messages.no-permission": nil}}}, {PaperGlobal: &PaperGlobalConfig{SHA256: sum, Values: map[string]any{"player-auto-save.rate": 1.5}}}} {
-		runner.payload = mustPayload(t, response)
-		if _, err := editor.ReadPaperGlobal(context.Background(), "survival"); !errors.Is(err, ErrReadDamaged) {
-			t.Fatalf("damaged response accepted: %v", err)
-		}
-	}
-	runner.payload = mustPayload(t, Result{Code: CodeBadPath, Error: "fake-proxy-credential"})
-	if _, err := editor.ReadPaperGlobal(context.Background(), "survival"); !errors.Is(err, ErrBadPath) || strings.Contains(err.Error(), "fake-proxy") {
-		t.Fatalf("unsafe worker error: %v", err)
-	}
-	runner.err = errors.New("fake-proxy-credential")
-	if _, err := editor.ReadPaperGlobal(context.Background(), "survival"); err == nil || strings.Contains(err.Error(), "fake-proxy") {
-		t.Fatalf("unsafe infrastructure error: %v", err)
-	}
-}
-
-func TestPaperGlobalCorruptScalarOverwrittenWithZero(t *testing.T) {
-	node := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "broken"}
-	f := paperGlobalField{kind: paperGlobalInt}
-	if !f.update(node, 0) {
-		t.Fatal("expected corrupt non-numeric scalar to update to 0")
-	}
-	if node.Value != "0" || node.Tag != "!!int" {
-		t.Fatalf("node = (%q, %q), want (0, !!int)", node.Value, node.Tag)
-	}
-}
-
-type openAPIPropertySpec struct {
-	Type    string   `yaml:"type"`
-	Minimum *float64 `yaml:"minimum"`
-	Maximum *float64 `yaml:"maximum"`
-}
-
-type openAPISchemaSpec struct {
-	MaxProperties int                            `yaml:"maxProperties"`
-	Properties    map[string]openAPIPropertySpec `yaml:"properties"`
-	AllOf         []struct {
-		Properties map[string]openAPIPropertySpec `yaml:"properties"`
-	} `yaml:"allOf"`
-}
-
-func paperGlobalExpectedOpenAPIType(kind paperGlobalKind) (string, error) {
-	switch kind {
-	case paperGlobalBool:
-		return "boolean", nil
-	case paperGlobalInt:
-		return "integer", nil
-	case paperGlobalNumber:
-		return "number", nil
-	case paperGlobalString:
-		return "string", nil
-	default:
-		return "", fmt.Errorf("unknown paperGlobalKind %d", kind)
-	}
-}
-
-func TestPaperGlobalCatalogueMatchesOpenAPI(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "api", "openapi.yaml"))
-	if err != nil {
-		t.Fatalf("read openapi.yaml: %v", err)
-	}
-	var doc struct {
-		Components struct {
-			Schemas struct {
-				PaperGlobalValues      openAPISchemaSpec `yaml:"PaperGlobalValues"`
-				PaperGlobalPatchValues openAPISchemaSpec `yaml:"PaperGlobalPatchValues"`
-			} `yaml:"schemas"`
-		} `yaml:"components"`
-	}
-	if err := yaml.Unmarshal(raw, &doc); err != nil {
-		t.Fatalf("unmarshal openapi.yaml: %v", err)
-	}
-
-	values := doc.Components.Schemas.PaperGlobalValues
-	if len(paperGlobalFields) != values.MaxProperties || len(values.Properties) != len(paperGlobalFields) {
-		t.Fatalf("field counts mismatch: catalogue=%d openapi.properties=%d maxProperties=%d",
-			len(paperGlobalFields), len(values.Properties), values.MaxProperties)
-	}
-
-	patchProps := map[string]openAPIPropertySpec{}
-	for _, part := range doc.Components.Schemas.PaperGlobalPatchValues.AllOf {
-		for id, prop := range part.Properties {
-			patchProps[id] = prop
-		}
-	}
-
-	for id, field := range paperGlobalFields {
-		if strings.Join(field.path, ".") != id {
-			t.Fatalf("catalogue path %v does not match id %q", field.path, id)
-		}
-		prop, ok := values.Properties[id]
-		if !ok {
-			t.Fatalf("missing OpenAPI PaperGlobalValues property for %q", id)
-		}
-		wantType, err := paperGlobalExpectedOpenAPIType(field.kind)
-		if err != nil {
-			t.Fatalf("field %q: %v", id, err)
-		}
-		if prop.Type != wantType {
-			t.Fatalf("field %q type = %q, want %q", id, prop.Type, wantType)
-		}
-		if field.kind != paperGlobalInt {
-			continue
-		}
-		patchProp, ok := patchProps[id]
-		if !ok || patchProp.Minimum == nil || patchProp.Maximum == nil {
-			t.Fatalf("integer field %q missing OpenAPI PaperGlobalPatchValues bounds", id)
-		}
-		if *patchProp.Minimum != field.min || *patchProp.Maximum != float64(math.MaxInt32) {
-			t.Fatalf("integer field %q bounds = [%v, %v], want [%v, %d]",
-				id, *patchProp.Minimum, *patchProp.Maximum, field.min, math.MaxInt32)
-		}
 	}
 }

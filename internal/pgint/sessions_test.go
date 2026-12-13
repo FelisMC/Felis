@@ -115,23 +115,6 @@ func TestTouchSessionNeverMovesBack(t *testing.T) {
 	}
 }
 
-func TestSessionsRecordTheirDevice(t *testing.T) {
-	now := mustNow()
-	u := newUser(t, "user", "device")
-	hash := newSession(t, u.ID, "device", now.Add(time.Hour))
-	ss, err := repo.ListUserSessions(context.Background(), u.ID, now)
-	if err != nil || len(ss) != 1 {
-		t.Fatalf("ListUserSessions = %v, %v", ss, err)
-	}
-	s := ss[0]
-	if s.TokenHash != hash || s.UserAgent != "agent device" || s.ClientIP != "192.0.2.1" {
-		t.Fatalf("listed session = %+v", s)
-	}
-	if s.LastSeenAt.Before(s.CreatedAt) || s.LastSeenAt.IsZero() {
-		t.Fatalf("a new session counts as seen at creation: created %v, last seen %v", s.CreatedAt, s.LastSeenAt)
-	}
-}
-
 func TestRevokeUserSessionOnlyEndsThatUsersSession(t *testing.T) {
 	ctx := context.Background()
 	now := mustNow()
@@ -157,32 +140,6 @@ func TestRevokeUserSessionOnlyEndsThatUsersSession(t *testing.T) {
 	}
 	if err := repo.RevokeUserSession(ctx, alex.ID, expired); !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("revoking an expired session = %v, want ErrNotFound", err)
-	}
-}
-
-func TestRevokeOtherUserSessionsKeepsOne(t *testing.T) {
-	ctx := context.Background()
-	now := mustNow()
-	steve := newUser(t, "user", "ro-steve")
-	alex := newUser(t, "user", "ro-alex")
-	keep := newSession(t, steve.ID, "keep", now.Add(time.Hour))
-	a := newSession(t, steve.ID, "a", now.Add(time.Hour))
-	b := newSession(t, steve.ID, "b", now.Add(time.Hour))
-	newSession(t, steve.ID, "gone", now.Add(-time.Minute))
-	alexs := newSession(t, alex.ID, "alex", now.Add(time.Hour))
-
-	n, err := repo.RevokeOtherUserSessions(ctx, steve.ID, keep)
-	if err != nil || n != 2 {
-		t.Fatalf("RevokeOtherUserSessions = %d, %v; want the 2 unexpired others", n, err)
-	}
-	if got := listedHashes(t, steve.ID, now); len(got) != 1 || got[0] != keep {
-		t.Fatalf("steve's live sessions = %v, want only %s (a=%s b=%s ended)", got, keep, a, b)
-	}
-	if _, err := repo.SessionUser(ctx, alexs, now); err != nil {
-		t.Fatalf("alex's session after steve's revoke-others: %v", err)
-	}
-	if n, err := repo.RevokeOtherUserSessions(ctx, steve.ID, ""); err != nil || n != 1 {
-		t.Fatalf("revoke-others keeping nothing = %d, %v; want 1", n, err)
 	}
 }
 

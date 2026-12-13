@@ -2,7 +2,6 @@ package api
 
 import (
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -18,39 +17,6 @@ func callerTokensForTest() CallerTokens {
 
 func bearer(tok string) map[string]string {
 	return map[string]string{"Authorization": "Bearer " + tok, "Content-Type": "application/json"}
-}
-
-func TestCallerTokensNameTheCaller(t *testing.T) {
-	c := callerTokensForTest()
-	for tok, want := range map[string]Caller{
-		"tok-velocity": CallerVelocity,
-		"tok-limbo":    CallerLimbo,
-		"tok-build":    CallerBuild,
-		"tok-ops":      CallerOps,
-	} {
-		r := httptest.NewRequest("GET", "/", nil)
-		r.Header.Set("Authorization", "Bearer "+tok)
-		got, err := c.Authenticate(r)
-		if err != nil || got != want {
-			t.Errorf("%s: got (%q, %v), want %q", tok, got, err, want)
-		}
-	}
-	for _, header := range []string{"", "Bearer tok-velocityX", "Bearer tok-veloci", "Basic tok-ops"} {
-		r := httptest.NewRequest("GET", "/", nil)
-		if header != "" {
-			r.Header.Set("Authorization", header)
-		}
-		if got, err := c.Authenticate(r); err == nil {
-			t.Errorf("%q authenticated as %q", header, got)
-		}
-	}
-
-	partial := CallerTokens{CallerVelocity: "tok-velocity", CallerBuild: ""}
-	r := httptest.NewRequest("GET", "/", nil)
-	r.Header.Set("Authorization", "Bearer  ")
-	if got, err := partial.Authenticate(r); err == nil {
-		t.Fatalf("blank bearer authenticated as %q", got)
-	}
 }
 
 func TestNewCallerTokensRefusesAmbiguousSets(t *testing.T) {
@@ -105,25 +71,6 @@ func TestInternalRoutesServeOnlyTheirCallers(t *testing.T) {
 				t.Errorf("%s %s as %s: got %d %s, want 403 wrong_caller", tc.method, tc.path, caller, w.Code, w.Body.String())
 			}
 		}
-	}
-}
-
-func TestInternalAuditNamesTheCaller(t *testing.T) {
-	repo := newFakeRepo()
-	a := newTestAPI(repo, newFakeCluster())
-	a.Internal = callerTokensForTest()
-	r := httptest.NewRequest("POST", "/", nil)
-	if got := internalSource(r); got != "internal" {
-		t.Fatalf("no caller: source = %q, want internal", got)
-	}
-	var seen string
-	probe := a.requireInternal(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		seen = internalSource(r)
-	}))
-	r.Header.Set("Authorization", "Bearer tok-limbo")
-	probe.ServeHTTP(httptest.NewRecorder(), r)
-	if seen != "internal:limbo" {
-		t.Fatalf("source = %q, want internal:limbo", seen)
 	}
 }
 

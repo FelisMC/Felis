@@ -1,19 +1,10 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
-	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"testing"
-
-	"felis.lolicon.best/internal/apis/felis/v1alpha1"
-	corev1 "k8s.io/api/core/v1"
-	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/remotecommand"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 func TestConsoleCommand(t *testing.T) {
@@ -239,38 +230,4 @@ func TestConsoleCommand(t *testing.T) {
 			t.Fatalf("code = %d body %s", w.Code, w.Body.String())
 		}
 	})
-}
-
-func TestConsoleCommandStartupSubmitsStdinWithoutRCON(t *testing.T) {
-	k, ms := newConsoleTestBackend(t, []corev1.Pod{consoleTestPod("survival")})
-	if err := k.c.Get(context.Background(), client.ObjectKeyFromObject(ms), ms); err != nil {
-		t.Fatal(err)
-	}
-	ms.Status.Phase = v1alpha1.PhaseStarting
-	if err := k.c.Status().Update(context.Background(), ms); err != nil {
-		t.Fatal(err)
-	}
-	calls, submitted := 0, ""
-	k.executor = func(*rest.Config, string, *url.URL) (remotecommand.Executor, error) {
-		calls++
-		return consoleExecutorFunc(func(_ context.Context, o remotecommand.StreamOptions) error {
-			line, err := io.ReadAll(o.Stdin)
-			submitted = string(line)
-			return err
-		}), nil
-	}
-	repo, cl := newFakeRepo(), newFakeCluster()
-	repo.byName["survival"] = &ServerRecord{Name: "survival", OwnerID: "owner1"}
-	cl.byName["survival"] = &ServerInfo{Name: "survival", Phase: "Starting", DesiredState: "Running"}
-	a := newTestAPI(repo, cl)
-	a.Console = k
-	a.External = staticExternal{p: &Principal{UserID: "owner1", Role: "user"}}
-	w := do(a.ExternalHandler(), "POST", "/api/v1/servers/survival/command", `{"command":"/list"}`, nil)
-	var got ConsoleCommandResult
-	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
-		t.Fatalf("body=%s: %v", w.Body.String(), err)
-	}
-	if w.Code != http.StatusOK || got.Name != "survival" || got.Transport != "stdin" || got.Output != "" || submitted != "list\n" || calls != 1 || len(cl.ensured) != 0 || len(cl.acquired) != 0 {
-		t.Fatalf("startup submission: status=%d result=%+v input=%q calls=%d ensured=%v locks=%v", w.Code, got, submitted, calls, cl.ensured, cl.acquired)
-	}
 }

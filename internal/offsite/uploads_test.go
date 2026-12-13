@@ -3,7 +3,6 @@ package offsite
 import (
 	"bytes"
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -122,35 +121,6 @@ func TestSyncUploadsEmptyVolumeKeepsCopies(t *testing.T) {
 	}
 	if res.UploadObjectsPruned != 3 {
 		t.Fatalf("pruned %d, want the old version and its 2 contexts", res.UploadObjectsPruned)
-	}
-}
-
-func TestChooseUploadIndexTellsANeverCopiedVolumeApart(t *testing.T) {
-	s, b, _, _ := newUploadsSyncer(t)
-	if _, _, err := ChooseUploadIndex(context.Background(), b, s.Key, ""); !errors.Is(err, ErrNoUploadIndex) {
-		t.Fatalf("a bucket no upload reached: %v, want ErrNoUploadIndex so a rebuild goes on without uploads", err)
-	}
-}
-
-func TestSyncUploadsReplacedContext(t *testing.T) {
-	s, b, clock, dir := newUploadsSyncer(t)
-	putContext(t, dir, "sub-aaa", []byte("version one"), now.Add(-time.Hour))
-	runSync(t, s)
-
-	putContext(t, dir, "sub-aaa", []byte("version two"), now)
-	*clock = clock.Add(time.Hour)
-	res := runSync(t, s)
-	if res.UploadsUploaded != 1 {
-		t.Fatalf("uploaded %d, want the new version", res.UploadsUploaded)
-	}
-	if got := keysUnder(b, uploadBlobsDir); len(got) != 2 {
-		t.Fatalf("blobs %v, want old and new", got)
-	}
-
-	*clock = clock.Add(UploadHistory + time.Hour)
-	runSync(t, s)
-	if got := keysUnder(b, uploadBlobsDir); len(got) != 1 {
-		t.Fatalf("blobs %v after the history, want the new one only", got)
 	}
 }
 

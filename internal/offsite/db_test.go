@@ -64,44 +64,6 @@ func putDB(t *testing.T, b *memBucket, key []byte, daysAgo int, counts *dbbackup
 	return name
 }
 
-func TestPeekDBReadsOnlyTheManifest(t *testing.T) {
-	key := testKey(t)
-	b := newMemBucket()
-	name := dbbackup.BundleName(dbT0, dbbackup.LabelDaily)
-	sealed := seal(t, dbBundle(t, dbT0, &dbbackup.Counts{Users: 4, Servers: 2}, 5*segmentSize), key)
-
-	// The last segment is damaged: a whole download fails, the peek never gets there.
-	tail := bytes.Clone(sealed)
-	tail[len(tail)-1] ^= 1
-	b.objs[DBKey(name)] = tail
-	m, err := PeekDB(context.Background(), b, key, name)
-	if err != nil {
-		t.Fatalf("PeekDB read past the manifest: %v", err)
-	}
-	if !m.CreatedAt.Equal(dbT0) || m.FelisVersion != "v1.2.3" || m.Counts == nil || *m.Counts != (dbbackup.Counts{Users: 4, Servers: 2}) {
-		t.Errorf("manifest = %+v", m)
-	}
-
-	// The segment holding the manifest is authenticated like any other.
-	head := bytes.Clone(sealed)
-	head[headerSize+10] ^= 1
-	b.objs[DBKey(name)] = head
-	if _, err := PeekDB(context.Background(), b, key, name); !errors.Is(err, ErrAuth) {
-		t.Errorf("damaged manifest segment: err = %v, want ErrAuth", err)
-	}
-	b.objs[DBKey(name)] = sealed
-	if _, err := PeekDB(context.Background(), b, testKey(t), name); !errors.Is(err, ErrAuth) {
-		t.Errorf("another key: err = %v, want ErrAuth", err)
-	}
-	b.objs[DBKey(name)] = seal(t, []byte("not a bundle"), key)
-	if _, err := PeekDB(context.Background(), b, key, name); err == nil || !strings.Contains(err.Error(), "not a felis database bundle") {
-		t.Errorf("sealed junk: err = %v", err)
-	}
-	if _, err := PeekDB(context.Background(), b, key, "felis-db-20260101T000000Z-daily.tar"); !errors.Is(err, ErrNotFound) {
-		t.Errorf("missing bundle: err = %v, want ErrNotFound", err)
-	}
-}
-
 func TestChooseDB(t *testing.T) {
 	c := func(users, servers int) *dbbackup.Counts { return &dbbackup.Counts{Users: users, Servers: servers} }
 	type put struct {

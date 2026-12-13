@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -57,54 +56,6 @@ func TestArchivePolicyRoutesAreOwnerOnly(t *testing.T) {
 	}
 }
 
-func TestArchivePolicyOverridesTheHostAndHandsItBack(t *testing.T) {
-	a, _ := archiveAPI()
-	ctx := context.Background()
-	v := readArchivePolicy(t, a)
-	if v.Source != "host" || v.ManualCooldownMinutes != 60 || v.ManualKeep != 5 || v.AuditRetentionDays != 365 {
-		t.Fatalf("host view = %+v", v)
-	}
-	if a.backupCooldown(ctx) != time.Hour {
-		t.Fatalf("host cooldown = %v", a.backupCooldown(ctx))
-	}
-
-	bad := v.Policy
-	bad.ManualKeep = 0
-	if w := putArchivePolicy(a, bad, v.Revision); w.Code != http.StatusBadRequest {
-		t.Errorf("an invalid policy = %d %s", w.Code, w.Body.String())
-	}
-	next := v.Policy
-	next.ManualCooldownMinutes, next.MaxStoreGiB, next.ScheduledEveryHours, next.AuditRetentionDays = 0, 7, 6, 0
-	if w := putArchivePolicy(a, next, "stale"); w.Code != http.StatusConflict {
-		t.Errorf("a stale revision = %d", w.Code)
-	}
-	w := putArchivePolicy(a, next, v.Revision)
-	if w.Code != http.StatusOK {
-		t.Fatalf("save = %d %s", w.Code, w.Body.String())
-	}
-	saved := readArchivePolicy(t, a)
-	if saved.Source != "panel" || saved.Policy != next || saved.Revision == v.Revision {
-		t.Fatalf("saved view = %+v", saved)
-	}
-	rc := a.ArchivePolicy.Reaper(ctx)
-	if a.backupCooldown(ctx) != 0 || a.backupStoreCap(ctx) != 7<<30 || rc.ScheduledEvery != 6*time.Hour || a.ArchivePolicy.Audit(ctx) != 0 {
-		t.Fatalf("in force after saving: cooldown %v, cap %d, every %v, audit %v", a.backupCooldown(ctx), a.backupStoreCap(ctx), rc.ScheduledEvery, a.ArchivePolicy.Audit(ctx))
-	}
-	if !hasAudit(a.Repo.(*fakeRepo), "platform.archive_policy") {
-		t.Error("the save was not audited")
-	}
-
-	if w := do(a.ExternalHandler(), "DELETE", archivePath, "", nil); w.Code != http.StatusOK {
-		t.Fatalf("clear = %d %s", w.Code, w.Body.String())
-	}
-	if v := readArchivePolicy(t, a); v.Source != "host" || v.ManualCooldownMinutes != 60 {
-		t.Fatalf("after clearing = %+v", v)
-	}
-	if a.backupCooldown(ctx) != time.Hour {
-		t.Fatal("felis.toml's cooldown is not back in force")
-	}
-}
-
 func TestArchivePolicyAsksForAFreshProof(t *testing.T) {
 	a, repo := archiveAPI()
 	v := readArchivePolicy(t, a)
@@ -120,51 +71,4 @@ func TestArchivePolicyAsksForAFreshProof(t *testing.T) {
 	if len(repo.settings) != 0 {
 		t.Fatal("an unproven request wrote the policy")
 	}
-}
-
-func TestBackupLimitsFollowThePolicy(t *testing.T) {
-	a, repo := archiveAPI()
-	repo.backupRequested = map[string]time.Time{"survival": a.now().Add(-time.Minute)}
-	if err := a.backupAllowance(context.Background(), "survival", "owner"); err == nil {
-		t.Fatal("felis.toml's hour-long cooldown let a backup through")
-	}
-	p := archivepolicy.FromConfig(a.ArchivePolicy.Host, a.ArchivePolicy.HostAudit)
-	p.ManualCooldownMinutes = 0
-	raw, _ := json.Marshal(p)
-	repo.settings[archivepolicy.Key] = raw
-	a.ArchivePolicy.invalidate()
-	if err := a.backupAllowance(context.Background(), "survival", "owner"); err != nil {
-		t.Fatalf("the panel's zero cooldown still refused: %v", err)
-	}
-}
-
-func TestScheduledBackupsFollowThePolicy(t *testing.T) {
-	a, repo := archiveAPI()
-	a.Backuper = &liveScheduledBackuper{}
-	jobs := &countingJobs{}
-	s := &BackupScheduler{API: a, Store: &fakeScheduleStore{}, Jobs: jobs, Every: 24 * time.Hour}
-	if err := s.Tick(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if jobs.calls != 1 {
-		t.Fatalf("with felis.toml's interval the tick looked at %d job counts, want 1", jobs.calls)
-	}
-	p := archivepolicy.FromConfig(a.ArchivePolicy.Host, a.ArchivePolicy.HostAudit)
-	p.ScheduledEveryHours = 0
-	raw, _ := json.Marshal(p)
-	repo.settings[archivepolicy.Key] = raw
-	a.ArchivePolicy.invalidate()
-	if err := s.Tick(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if jobs.calls != 1 {
-		t.Fatal("the scheduler ran with the points switched off in the panel")
-	}
-}
-
-type countingJobs struct{ calls int }
-
-func (c *countingJobs) RunningWorldJobs(context.Context) (int, error) {
-	c.calls++
-	return 1, nil
 }

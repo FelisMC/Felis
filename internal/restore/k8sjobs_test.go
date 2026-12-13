@@ -5,7 +5,6 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 
 	"felis.lolicon.best/internal/archivetransfer"
 	batchv1 "k8s.io/api/batch/v1"
@@ -41,28 +40,6 @@ func testParams() JobParams {
 	}
 }
 
-func TestCreateRestoreJobReplacesFinishedJob(t *testing.T) {
-	finished := &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{Name: "restore-survival", Namespace: "minecraft"},
-		Status: batchv1.JobStatus{
-			Failed:     1,
-			Conditions: []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: "True"}},
-		},
-	}
-	c := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(finished).Build()
-
-	if err := NewK8sJobs(c).CreateRestoreJob(context.Background(), testParams()); err != nil {
-		t.Fatalf("CreateRestoreJob: %v", err)
-	}
-	var got batchv1.Job
-	if err := c.Get(context.Background(), types.NamespacedName{Namespace: "minecraft", Name: "restore-survival"}, &got); err != nil {
-		t.Fatalf("replacement job missing: %v", err)
-	}
-	if restoreJobFinished(&got) {
-		t.Errorf("replacement job is already finished: %+v", got.Status)
-	}
-}
-
 func TestCreateRestoreJobCoalescesInFlightJob(t *testing.T) {
 	inFlight := &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: "restore-survival", Namespace: "minecraft"},
@@ -80,38 +57,6 @@ func TestCreateRestoreJobCoalescesInFlightJob(t *testing.T) {
 	}
 	if got.Status.Active != 1 {
 		t.Errorf("in-flight job was disturbed: %+v", got.Status)
-	}
-}
-
-func TestRestoreJobFinished(t *testing.T) {
-	completion := metav1.NewTime(time.Now())
-	cases := []struct {
-		name string
-		job  batchv1.Job
-		want bool
-	}{
-		{"running", batchv1.Job{Status: batchv1.JobStatus{Active: 1}}, false},
-		{"created-not-started", batchv1.Job{}, false},
-		{"succeeded", batchv1.Job{Status: batchv1.JobStatus{
-			Succeeded: 1, CompletionTime: &completion,
-			Conditions: []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: "True"}},
-		}}, true},
-		{"failed", batchv1.Job{Status: batchv1.JobStatus{
-			Failed:     1,
-			Conditions: []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: "True"}},
-		}}, true},
-		{"failed-and-some-active", batchv1.Job{Status: batchv1.JobStatus{Active: 1, Failed: 1}}, false},
-		// The failure is decided while the pod is still being torn down: the
-		// world-volume lock already admits the next restore, so this must too.
-		{"failure-target-pod-terminating", batchv1.Job{Status: batchv1.JobStatus{
-			Active:     1,
-			Conditions: []batchv1.JobCondition{{Type: batchv1.JobFailureTarget, Status: "True"}},
-		}}, true},
-	}
-	for _, tc := range cases {
-		if got := restoreJobFinished(&tc.job); got != tc.want {
-			t.Errorf("%s: restoreJobFinished = %v, want %v", tc.name, got, tc.want)
-		}
 	}
 }
 

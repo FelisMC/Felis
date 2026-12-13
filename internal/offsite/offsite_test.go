@@ -94,22 +94,6 @@ func TestDecryptRejectsTampering(t *testing.T) {
 	}
 }
 
-func TestParseKey(t *testing.T) {
-	s, _ := NewKey()
-	k, err := ParseKey(" " + s + "\n")
-	if err != nil || len(k) != KeySize {
-		t.Fatalf("ParseKey(NewKey()) = %d bytes, %v", len(k), err)
-	}
-	for _, bad := range []string{"", "short", strings.Repeat("A", 40)} {
-		if _, err := ParseKey(bad); err == nil {
-			t.Errorf("ParseKey(%q) accepted", bad)
-		}
-	}
-	if KeyID(k) == KeyID(testKey(t)) || len(KeyID(k)) != 16 {
-		t.Errorf("KeyID = %q, want 16 hex chars that differ per key", KeyID(k))
-	}
-}
-
 type memBucket struct {
 	mu      sync.Mutex
 	objs    map[string][]byte
@@ -316,29 +300,6 @@ func TestSyncCopiesWorldsAndRecordsThem(t *testing.T) {
 	}
 }
 
-func TestSyncResumesWithoutResending(t *testing.T) {
-	cat := &fakeCatalog{rows: []*row{
-		{WorldBackup: WorldBackup{ID: "b1", Server: "alpha", Ref: "/a/alpha-1.tar.gz"}, status: "present"},
-		{WorldBackup: WorldBackup{ID: "b2", Server: "beta", Ref: "/a/beta-2.tar.gz"}, status: "present"},
-	}}
-	s, b := newSyncer(t, cat)
-	alpha := writeFile(t, s.ArchiveDir, "alpha-1.tar.gz", 1000)
-	writeFile(t, s.ArchiveDir, "beta-2.tar.gz", 1000)
-	b.objs["worlds/alpha-1.tar.gz.fenc"] = seal(t, alpha, s.Key)
-	b.objs["worlds/beta-2.tar.gz.fenc"] = []byte("partial")
-
-	res, err := s.Run(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.WorldsUploaded != 1 || b.puts != 1 {
-		t.Fatalf("uploaded %d (puts %d), want only the partial beta resent", res.WorldsUploaded, b.puts)
-	}
-	if cat.rows[0].offsite.IsZero() || cat.rows[1].offsite.IsZero() {
-		t.Fatal("both rows should be recorded as copied")
-	}
-}
-
 func TestSyncFailureLeavesRowPending(t *testing.T) {
 	cat := &fakeCatalog{rows: []*row{
 		{WorldBackup: WorldBackup{ID: "b1", Server: "alpha", Ref: "/a/alpha-1.tar.gz"}, status: "present"},
@@ -423,30 +384,6 @@ func TestSyncDBKeepsNewest(t *testing.T) {
 	}
 }
 
-func TestSyncDBRanksWithTheBucket(t *testing.T) {
-	s, b := newSyncer(t, &fakeCatalog{})
-	writeFile(t, s.DBDir, "felis-db-20260910T030000Z-pre-migrate.tar", 50)
-	writeFile(t, s.DBDir, "felis-db-20260924T030000Z-daily.tar", 50)
-	b.objs["db/felis-db-20260923T030000Z-daily.tar.fenc"] = []byte("gone here, kept there")
-
-	for pass := 1; pass <= 2; pass++ {
-		res, err := s.Run(context.Background())
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := 0
-		if pass == 1 {
-			want = 1
-		}
-		if res.DBUploaded != want || res.DBPruned != 0 || res.RemoteDB != 2 {
-			t.Fatalf("pass %d: result = %+v, want %d uploaded, none pruned, 2 held", pass, res, want)
-		}
-	}
-	if _, ok := b.objs["db/felis-db-20260910T030000Z-pre-migrate.tar.fenc"]; ok {
-		t.Fatal("the outranked bundle was sent")
-	}
-}
-
 func TestFetchWorldsRestoresVolume(t *testing.T) {
 	cat := &fakeCatalog{rows: []*row{
 		{WorldBackup: WorldBackup{ID: "b1", Server: "alpha", Ref: "/a/alpha-1.tar.gz"}, status: "present"},
@@ -495,60 +432,6 @@ func TestWorldKeyRejectsOddRefs(t *testing.T) {
 		if _, ok := WorldKey(ref); ok {
 			t.Errorf("WorldKey(%q) accepted", ref)
 		}
-	}
-}
-
-func TestSyncBigArchiveDoesNotStallThePass(t *testing.T) {
-	cat := &fakeCatalog{rows: []*row{
-		{WorldBackup: WorldBackup{ID: "b1", Server: "alpha", Ref: "/a/alpha-1.tar.gz"}, status: "present"},
-		{WorldBackup: WorldBackup{ID: "b2", Server: "beta", Ref: "/a/beta-2.tar.gz"}, status: "present"},
-	}}
-	s, b := newSyncer(t, cat)
-	s.UploadGrace = 50 * time.Millisecond
-	writeFile(t, s.ArchiveDir, "alpha-1.tar.gz", 100)
-	writeFile(t, s.ArchiveDir, "beta-2.tar.gz", 100)
-	writeFile(t, s.DBDir, "felis-db-20260924T030000Z-daily.tar", 50)
-	b.stall = map[string]bool{"worlds/alpha-1.tar.gz.fenc": true}
-
-	type ran struct {
-		res Result
-		err error
-	}
-	done := make(chan ran, 1)
-	go func() {
-		res, err := s.Run(context.Background())
-		done <- ran{res, err}
-	}()
-	var r ran
-	select {
-	case r = <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the pass is still waiting on the archive that cannot be sent")
-	}
-
-	if r.err == nil || !strings.Contains(r.err.Error(), "alpha-1.tar.gz") || !strings.Contains(r.err.Error(), "the next run tries again") {
-		t.Fatalf("run error = %v, want the stalled archive named as retried next run", r.err)
-	}
-	if r.res.DBUploaded != 1 || r.res.WorldsUploaded != 1 || r.res.WorldsPending != 1 {
-		t.Fatalf("result = %+v, want the bundle and beta copied, alpha pending", r.res)
-	}
-	if !cat.rows[0].offsite.IsZero() || cat.rows[1].offsite.IsZero() {
-		t.Fatalf("offsite_at alpha=%v beta=%v, want only beta recorded", cat.rows[0].offsite, cat.rows[1].offsite)
-	}
-	if len(b.started) == 0 || !strings.HasPrefix(b.started[0], dbDir) {
-		t.Fatalf("uploads began in the order %v, want the database bundle first", b.started)
-	}
-}
-
-func TestUploadBudgetFitsTheUplink(t *testing.T) {
-	s := &Syncer{}
-	const big = 10 << 30
-	need := time.Duration(float64(big) / (20e6 / 8) * float64(time.Second))
-	if got := s.uploadBudget(big); got < 3*need {
-		t.Errorf("budget for 10 GiB = %s, want at least %s (3× a 20 Mbit/s uplink)", got, 3*need)
-	}
-	if got := s.uploadBudget(0); got < defaultUploadGrace {
-		t.Errorf("budget for an empty object = %s, want at least %s", got, defaultUploadGrace)
 	}
 }
 

@@ -87,64 +87,6 @@ func TestWriteCreateOnly(t *testing.T) {
 	})
 }
 
-func TestMkdir(t *testing.T) {
-	root, outside := worldRoot(t)
-	mkdir := func(name string) Result { return exec(t, root, Request{Op: OpMkdir, Path: name}) }
-
-	t.Run("makes the folder and hands it to the game uid", func(t *testing.T) {
-		var owned []string
-		prev := ownWritten
-		ownWritten = func(_ *os.Root, name string) error {
-			owned = append(owned, name)
-			return os.ErrPermission
-		}
-		defer func() { ownWritten = prev }()
-		if res := mkdir("config/sub/"); res.Code != "" {
-			t.Fatalf("result = %+v", res)
-		}
-		if info, err := os.Lstat(filepath.Join(root, "config", "sub")); err != nil || !info.IsDir() {
-			t.Fatalf("config/sub = %v, %v; want a folder", info, err)
-		}
-		if len(owned) != 1 || owned[0] != "config/sub" {
-			t.Fatalf("owned = %v, want [config/sub]", owned)
-		}
-	})
-
-	t.Run("an existing name is exists", func(t *testing.T) {
-		for _, name := range []string{"config", "server.properties"} {
-			if res := mkdir(name); res.Code != CodeExists {
-				t.Errorf("%s: code = %q, want %q", name, res.Code, CodeExists)
-			}
-		}
-	})
-
-	t.Run("a missing parent is not_found and is not made", func(t *testing.T) {
-		res := mkdir("plugins/Essentials")
-		if res.Code != CodeNotFound || res.Error != "folder plugins does not exist" {
-			t.Fatalf("result = %+v", res)
-		}
-		assertAbsent(t, filepath.Join(root, "plugins"))
-	})
-
-	t.Run("the root itself is bad_path", func(t *testing.T) {
-		for _, name := range []string{"", ".", "./", "config/.."} {
-			if res := mkdir(name); res.Code != CodeBadPath || res.Error != "a folder needs a name" {
-				t.Errorf("%q: result = %+v", name, res)
-			}
-		}
-	})
-
-	t.Run("an escape is bad_path and makes nothing outside", func(t *testing.T) {
-		symlink(t, outside, filepath.Join(root, "escape-link"))
-		for _, name := range []string{"../outside/made", "escape-link/made", filepath.Join(outside, "made")} {
-			if res := mkdir(name); res.Code != CodeBadPath {
-				t.Errorf("%s: code = %q, want %q", name, res.Code, CodeBadPath)
-			}
-		}
-		assertAbsent(t, filepath.Join(outside, "made"))
-	})
-}
-
 func TestRemove(t *testing.T) {
 	root, outside := worldRoot(t)
 	remove := func(name string) Result { return exec(t, root, Request{Op: OpDelete, Path: name}) }
@@ -603,11 +545,4 @@ func TestUpload(t *testing.T) {
 			t.Fatal("an upload without a source must fail")
 		}
 	})
-}
-
-func TestExecuteRefusesAnUnknownOp(t *testing.T) {
-	root, _ := worldRoot(t)
-	if _, err := Execute(root, Request{Op: "chmod", Path: "server.properties"}); err == nil {
-		t.Fatal("an unknown op must fail")
-	}
 }

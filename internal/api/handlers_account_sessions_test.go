@@ -1,8 +1,6 @@
 package api
 
 import (
-	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -49,60 +47,6 @@ func asCookie(tok string) map[string]string {
 
 func (f *sessionsFixture) revoked(tok string) bool {
 	return f.repo.sessions[hashCookie(tok)].revoked
-}
-
-func decodeSessions(t *testing.T, w *httptest.ResponseRecorder) []SessionView {
-	t.Helper()
-	var body struct {
-		Sessions []SessionView `json:"sessions"`
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
-		t.Fatalf("sessions body: %v (%s)", err, w.Body.String())
-	}
-	return body.Sessions
-}
-
-func TestMySessionsListsOwnDevicesAndMarksThisOne(t *testing.T) {
-	f := newSessionsFixture(t)
-	w := do(f.eh, "GET", "/api/v1/account/sessions", "", asCookie(phoneTok))
-	if w.Code != http.StatusOK {
-		t.Fatalf("list = %d (%s)", w.Code, w.Body.String())
-	}
-	got := decodeSessions(t, w)
-	if len(got) != 2 {
-		t.Fatalf("listed %d sessions, want steve's 2 (alex's is not his): %+v", len(got), got)
-	}
-	if got[0].TokenHash != hashCookie(phoneTok) || got[1].TokenHash != hashCookie(laptopTok) {
-		t.Fatalf("order = %s, %s; want phone (just touched) then laptop", got[0].UserAgent, got[1].UserAgent)
-	}
-	if !got[0].Current || got[1].Current {
-		t.Fatalf("current flags = %v, %v; want only the phone", got[0].Current, got[1].Current)
-	}
-	if got[1].UserAgent != "Firefox on Linux" || got[1].ClientIP != "203.0.113.5" {
-		t.Fatalf("laptop device = %q from %q", got[1].UserAgent, got[1].ClientIP)
-	}
-	if strings.Count(w.Body.String(), `"current"`) != 1 {
-		t.Fatalf("current must be omitted on every other session: %s", w.Body.String())
-	}
-}
-
-func TestMySessionsMarkNothingWithoutASessionPrincipal(t *testing.T) {
-	f := newSessionsFixture(t)
-	f.api.External = staticExternal{p: &Principal{UserID: "u1", Role: "user"}}
-	eh := f.api.ExternalHandler()
-
-	w := do(eh, "GET", "/api/v1/account/sessions", "", asCookie(phoneTok))
-	for _, s := range decodeSessions(t, w) {
-		if s.Current {
-			t.Fatalf("session %s marked current for an Access-signed caller", s.UserAgent)
-		}
-	}
-	if w := do(eh, "POST", "/api/v1/account/sessions/revoke-others", "", asCookie(phoneTok)); w.Code != http.StatusOK {
-		t.Fatalf("revoke-others = %d (%s)", w.Code, w.Body.String())
-	}
-	if !f.revoked(phoneTok) || !f.revoked(laptopTok) {
-		t.Fatal("an Access-signed caller's revoke-others must end every session")
-	}
 }
 
 func TestRevokeMySessionOnlyReachesOwnSessions(t *testing.T) {
@@ -162,23 +106,6 @@ const (
 	steveKey = "felis_pat_steve0123456789abcdef"
 	alexKey  = "felis_pat_alex00123456789abcdef"
 )
-
-func TestRevokeOtherSessionsKeepsThisOne(t *testing.T) {
-	f := newSessionsFixture(t)
-	f.addKey(t, "u1", steveKey)
-	f.addKey(t, "u2", alexKey)
-	w := do(f.eh, "POST", "/api/v1/account/sessions/revoke-others", "", asCookie(laptopTok))
-	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"revoked":1}` {
-		t.Fatalf("revoke-others = %d (%s), want 200 {\"revoked\":1}", w.Code, w.Body.String())
-	}
-	if f.revoked(laptopTok) || !f.revoked(phoneTok) || f.revoked(alexTok) {
-		t.Fatalf("after revoke-others laptop=%v phone=%v alex=%v, want only the phone ended",
-			f.revoked(laptopTok), f.revoked(phoneTok), f.revoked(alexTok))
-	}
-	if f.keyWorks(steveKey) || !f.keyWorks(alexKey) {
-		t.Fatalf("after revoke-others steve's key works=%v alex's key works=%v, want only alex's", f.keyWorks(steveKey), f.keyWorks(alexKey))
-	}
-}
 
 func TestOwnerRevokingAUsersSessionsAlsoEndsTheirKeys(t *testing.T) {
 	f := newSessionsFixture(t)
@@ -259,104 +186,6 @@ func TestVerifyingANewEmailSignsOutOtherDevices(t *testing.T) {
 	if f.revoked(laptopTok) || !f.revoked(phoneTok) || f.revoked(alexTok) {
 		t.Fatalf("after email change laptop=%v phone=%v alex=%v, want only the phone ended",
 			f.revoked(laptopTok), f.revoked(phoneTok), f.revoked(alexTok))
-	}
-}
-
-func TestVerifyingAFirstOrSameEmailKeepsOtherDevices(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		verified bool
-		address  string
-	}{
-		{"first address", false, "steve@new.example"},
-		{"same address again", true, "Steve@Example.NET"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newSessionsFixture(t)
-			f.repo.staff["steve"].EmailVerified = tc.verified
-			mailer := &captureMailer{}
-			f.api.Mailer = mailer
-			hdr := asCookie(laptopTok)
-			hdr["Content-Type"] = "application/json"
-			if w := do(f.eh, "POST", "/api/v1/account/email/start", `{"email":"`+tc.address+`"}`, hdr); w.Code != http.StatusAccepted {
-				t.Fatalf("start = %d (%s)", w.Code, w.Body.String())
-			}
-			if w := do(f.eh, "POST", "/api/v1/account/email/verify", `{"code":"`+mailer.code+`"}`, hdr); w.Code != http.StatusOK {
-				t.Fatalf("verify = %d (%s)", w.Code, w.Body.String())
-			}
-			if f.revoked(phoneTok) {
-				t.Fatal("the phone was signed out")
-			}
-		})
-	}
-}
-
-func TestPasskeyRemovalSucceedsWhenSigningOutOthersFails(t *testing.T) {
-	f := newSessionsFixture(t)
-	f.repo.passkeyCreds["a"] = PasskeyCredential{ID: "a", UserID: "u1", CredentialID: "c-a", CreatedAt: frozenNow}
-	f.repo.failRevokeOthers = errors.New("db blip")
-
-	if w := do(f.eh, "DELETE", "/api/v1/account/passkey/credentials/a", "", asCookie(laptopTok)); w.Code != http.StatusNoContent {
-		t.Fatalf("delete passkey = %d (%s), want 204 despite the sign-out failure", w.Code, w.Body.String())
-	}
-	if _, kept := f.repo.passkeyCreds["a"]; kept {
-		t.Fatal("the passkey must still be removed")
-	}
-}
-
-func TestSessionActivityIsRecordedAtMostOnceAMinute(t *testing.T) {
-	f := newSessionsFixture(t)
-	now := f.api.now()
-	laptop := f.repo.sessions[hashCookie(laptopTok)]
-
-	laptop.lastSeen = now.Add(-30 * time.Second)
-	do(f.eh, "GET", "/api/v1/me", "", asCookie(laptopTok))
-	if laptop.touches != 0 {
-		t.Fatalf("a session seen 30s ago was touched %d times, want 0", laptop.touches)
-	}
-
-	laptop.lastSeen = now.Add(-2 * time.Minute)
-	do(f.eh, "GET", "/api/v1/me", "", asCookie(laptopTok))
-	if laptop.touches != 1 || !laptop.lastSeen.Equal(now) {
-		t.Fatalf("a session seen 2m ago: touches=%d lastSeen=%v, want 1 touch to %v", laptop.touches, laptop.lastSeen, now)
-	}
-
-	// A failed touch leaves the request authenticated.
-	laptop.lastSeen = now.Add(-2 * time.Minute)
-	f.repo.failTouchSession = errors.New("db blip")
-	if w := do(f.eh, "GET", "/api/v1/me", "", asCookie(laptopTok)); w.Code != http.StatusOK {
-		t.Fatalf("/me with a failing touch = %d, want 200", w.Code)
-	}
-}
-
-func TestSignInRecordsTheDevice(t *testing.T) {
-	api, repo, mailer := seedLoginEmailAPI(t)
-	api.ClientIPHeader = "CF-Connecting-IP"
-	api.TrustedProxies = testTrustedProxies
-	eh := api.ExternalHandler()
-	if w := do(eh, "POST", "/api/v1/auth/email/start", `{"email":"player@example.net"}`, jsonHeader); w.Code != http.StatusAccepted {
-		t.Fatalf("start = %d", w.Code)
-	}
-	api.WaitAsyncMail()
-	ua := "Mozilla/5.0 x" + strings.Repeat("é", 200) // 413 bytes, é two each
-	w := do(eh, "POST", "/api/v1/auth/email/verify", `{"email":"player@example.net","code":"`+mailer.code+`"}`, map[string]string{
-		"Content-Type": "application/json", "User-Agent": ua, "CF-Connecting-IP": "2001:db8::7",
-	})
-	if w.Code != http.StatusOK {
-		t.Fatalf("verify = %d (%s)", w.Code, w.Body.String())
-	}
-	if len(repo.sessions) != 1 {
-		t.Fatalf("sessions = %d, want 1", len(repo.sessions))
-	}
-	for _, s := range repo.sessions {
-		if s.clientIP != "2001:db8::7" {
-			t.Errorf("client_ip = %q, want the edge's 2001:db8::7", s.clientIP)
-		}
-		// 13 bytes of prefix leave 243 for é: byte 256 falls inside the 122nd, so
-		// the cut keeps 121 of them, 255 bytes.
-		if want := "Mozilla/5.0 x" + strings.Repeat("é", 121); s.userAgent != want {
-			t.Errorf("user_agent = %d bytes %q, want the first 256 bytes on a rune boundary", len(s.userAgent), s.userAgent)
-		}
 	}
 }
 

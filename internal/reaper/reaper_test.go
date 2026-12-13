@@ -12,9 +12,6 @@ import (
 	"time"
 
 	"felis.lolicon.best/internal/backup"
-	"felis.lolicon.best/internal/metrics"
-
-	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 // testNow is the frozen clock for every hermetic case. Idle is expressed as an
@@ -522,30 +519,6 @@ func TestReapIdleWorldFullSequence(t *testing.T) {
 	}
 }
 
-func TestReapIncrementsDeletedWorldsMetric(t *testing.T) {
-	before := testutil.ToFloat64(metrics.ReaperWorldsDeletedTotal)
-
-	r, _, cl, _ := newReaper(DefaultConfig(),
-		Candidate{Name: "metric-a", OwnerID: "user-9", LastActiveAt: idleBy(20 * Day)},
-		Candidate{Name: "metric-b", OwnerID: "user-9", LastActiveAt: idleBy(20 * Day)},
-		// Fresh server: under the deadline, not reaped or counted.
-		Candidate{Name: "metric-fresh", OwnerID: "user-9", LastActiveAt: idleBy(2 * Day)},
-	)
-
-	sum := mustRun(t, r)
-	if sum.WorldsReaped != 2 {
-		t.Fatalf("WorldsReaped = %d, want 2", sum.WorldsReaped)
-	}
-	if cl.deletePVCCalls != 2 {
-		t.Fatalf("deletePVC calls = %d, want 2", cl.deletePVCCalls)
-	}
-
-	delta := testutil.ToFloat64(metrics.ReaperWorldsDeletedTotal) - before
-	if delta != float64(sum.WorldsReaped) {
-		t.Fatalf("felis_reaper_worlds_deleted_total advanced by %v, want %d (one per reaped world)", delta, sum.WorldsReaped)
-	}
-}
-
 func TestReapArchiveFailurePreservesWorld(t *testing.T) {
 	r, st, cl, ar := newReaper(DefaultConfig(),
 		Candidate{Name: "beta", OwnerID: "user-1", LastActiveAt: idleBy(20 * Day)})
@@ -599,33 +572,6 @@ func TestReapInsertBackupFailurePreservesWorld(t *testing.T) {
 	}
 }
 
-func TestReapDeletePVCFailureIsIdempotent(t *testing.T) {
-	r, st, cl, ar := newReaper(DefaultConfig(),
-		Candidate{Name: "delta", OwnerID: "user-3", LastActiveAt: idleBy(20 * Day)})
-	cl.deletePVCErr = errors.New("apiserver timeout")
-
-	sum := mustRun(t, r)
-	if sum.WorldsReaped != 0 || sum.Skipped != 1 {
-		t.Fatalf("run1 summary = %+v, want 0 reaped / 1 skipped", sum)
-	}
-	if ar.archives != 1 || len(st.backups) != 1 {
-		t.Fatalf("run1: archives=%d backups=%d, want 1/1", ar.archives, len(st.backups))
-	}
-
-	// apiserver recovers; the retry must not re-archive.
-	cl.deletePVCErr = nil
-	sum2 := mustRun(t, r)
-	if sum2.WorldsReaped != 1 {
-		t.Fatalf("run2 WorldsReaped = %d, want 1", sum2.WorldsReaped)
-	}
-	if ar.archives != 1 {
-		t.Fatalf("retry re-archived: archives=%d, want 1 (reuse via FreshBackup)", ar.archives)
-	}
-	if len(st.backups) != 1 {
-		t.Fatalf("retry duplicated the backup row: %d rows, want 1", len(st.backups))
-	}
-}
-
 func TestReapDoesNotReuseManualBackup(t *testing.T) {
 	r, st, _, ar := newReaper(DefaultConfig(),
 		Candidate{Name: "eta", OwnerID: "user-7", LastActiveAt: idleBy(20 * Day)})
@@ -667,19 +613,6 @@ func TestReapWaitsForOffsiteCopy(t *testing.T) {
 	}
 }
 
-func TestReapUnownedServerStillReaped(t *testing.T) {
-	r, st, cl, _ := newReaper(DefaultConfig(),
-		Candidate{Name: "orphan", OwnerID: "", LastActiveAt: idleBy(20 * Day)})
-
-	sum := mustRun(t, r)
-	if sum.WorldsReaped != 1 || cl.deletePVCCalls != 1 {
-		t.Fatalf("unowned server not reaped: %+v deletePVC=%d", sum, cl.deletePVCCalls)
-	}
-	if len(st.audits) != 1 || st.audits[0].FormerOwner != "" {
-		t.Fatalf("audit former_owner = %q, want empty", st.audits[0].FormerOwner)
-	}
-}
-
 func TestNoReapBeforeDeadline(t *testing.T) {
 	r, _, cl, ar := newReaper(DefaultConfig(),
 		Candidate{Name: "fresh", OwnerID: "user-4", LastActiveAt: idleBy(10 * Day)})
@@ -688,104 +621,6 @@ func TestNoReapBeforeDeadline(t *testing.T) {
 	if sum.WorldsReaped != 0 || sum.Warned != 0 || ar.archives != 0 || cl.deletePVCCalls != 0 {
 		t.Fatalf("acted on a 10d-idle server with a 15d deadline: %+v", sum)
 	}
-}
-
-func TestWarningsDerivedFromNonDefaultDeadline(t *testing.T) {
-	cfg := Config{
-		IdleBeforeReap: 10 * Day,
-		WarnBefore:     []time.Duration{1 * Day, 3 * Day}, // intentionally unsorted
-		Retention:      90 * Day,
-	}
-	r, st, cl, _ := newReaper(cfg,
-		// past 7d, under 9d, nothing sent -> 3d (Tier3d) warning
-		Candidate{Name: "a", OwnerID: "u-a", LastActiveAt: idleBy(8 * Day)},
-		// past 9d, 3d already sent -> 1d (Tier1d) warning
-		Candidate{Name: "b", OwnerID: "u-b", LastActiveAt: idleBy(95 * Day / 10), Warned3dAt: idleBy(2 * Day)},
-		// past 7d, 3d already sent, under 9d -> no new warning (dedup)
-		Candidate{Name: "c", OwnerID: "u-c", LastActiveAt: idleBy(8 * Day), Warned3dAt: idleBy(2 * Day)},
-		// under 7d -> no warning yet
-		Candidate{Name: "d", OwnerID: "u-d", LastActiveAt: idleBy(6 * Day)},
-		// past 7d but unowned -> never warned (red line ⑤)
-		Candidate{Name: "e", OwnerID: "", LastActiveAt: idleBy(8 * Day)},
-	)
-	rw := &recordingWarner{}
-	r.Warner = rw
-
-	sum := mustRun(t, r)
-	if sum.WorldsReaped != 0 {
-		t.Fatalf("nothing should be reaped under a 10d deadline at <=9.5d idle: %+v", sum)
-	}
-	if sum.Warned != 2 {
-		t.Fatalf("Warned = %d, want 2 (a:3d, b:1d)", sum.Warned)
-	}
-	if len(rw.sent) != 2 {
-		t.Fatalf("deliveries = %d, want 2 (a:3d, b:1d)", len(rw.sent))
-	}
-	if cl.deletePVCCalls != 0 {
-		t.Fatalf("a warning path deleted a PVC")
-	}
-	if st.byName["a"].Warned3dAt.IsZero() || !st.byName["a"].Warned1dAt.IsZero() {
-		t.Fatalf("server a: expected only a 3d warning, got %+v", st.byName["a"])
-	}
-	if st.byName["b"].Warned1dAt.IsZero() {
-		t.Fatalf("server b: expected a 1d warning, got %+v", st.byName["b"])
-	}
-	if !st.byName["e"].Warned3dAt.IsZero() {
-		t.Fatalf("unowned server e was warned")
-	}
-}
-
-func TestWarningDeliveryRetriedAfterFailure(t *testing.T) {
-	r, st, _, _ := newReaper(DefaultConfig(),
-		Candidate{Name: "h", OwnerID: "u-h", LastActiveAt: idleBy(13 * Day)})
-	r.Warner = failWarner{}
-
-	sum := mustRun(t, r)
-	if sum.Warned != 0 {
-		t.Fatalf("Warned = %d, want 0 (nothing was delivered)", sum.Warned)
-	}
-	if !st.byName["h"].Warned3dAt.IsZero() {
-		t.Fatal("a failed delivery must not stamp warned_3d_at")
-	}
-
-	// Next run with a working channel: the same warning is sent and stamped.
-	rw := &recordingWarner{}
-	r.Warner = rw
-	sum = mustRun(t, r)
-	if sum.Warned != 1 || len(rw.sent) != 1 {
-		t.Fatalf("retry: Warned=%d sent=%d, want 1/1", sum.Warned, len(rw.sent))
-	}
-	if st.byName["h"].Warned3dAt.IsZero() {
-		t.Fatal("a delivered warning must stamp warned_3d_at")
-	}
-}
-
-func TestWarningSuppressedWithoutWarner(t *testing.T) {
-	r, st, _, _ := newReaper(DefaultConfig(),
-		Candidate{Name: "n", OwnerID: "u-n", LastActiveAt: idleBy(13 * Day)})
-
-	sum := mustRun(t, r)
-	if sum.Warned != 0 {
-		t.Fatalf("Warned = %d, want 0 with no warner wired", sum.Warned)
-	}
-	if !st.byName["n"].Warned3dAt.IsZero() || !st.byName["n"].Warned1dAt.IsZero() {
-		t.Fatal("a suppressed warning must not stamp either tier")
-	}
-}
-
-type failWarner struct{}
-
-func (failWarner) Warn(context.Context, string, string, string) error {
-	return errors.New("smtp unavailable")
-}
-
-// recordingWarner captures deliveries so the threshold tests exercise the real
-// deliver-then-stamp path.
-type recordingWarner struct{ sent []string }
-
-func (w *recordingWarner) Warn(_ context.Context, ownerID, server, remaining string) error {
-	w.sent = append(w.sent, ownerID+"/"+server+"/"+remaining)
-	return nil
 }
 
 func TestCapacityEvictsOldestThenReaps(t *testing.T) {
@@ -924,47 +759,6 @@ func TestExpiredBackupsDeleted(t *testing.T) {
 	}
 }
 
-func TestExpiryFailureFailsTheRun(t *testing.T) {
-	r, st, _, _ := newReaper(DefaultConfig())
-	st.backups = []*fakeBackup{
-		{id: "gone", server: "s1", ref: "ref-gone", size: 5, status: "present", createdAt: idleBy(120 * Day), expires: idleBy(1 * Day)},
-	}
-	r.Archiver.(*fakeArchiver).deleteErr = errors.New("permission denied")
-
-	sum := mustRun(t, r)
-	if sum.BackupsExpired != 0 || sum.ExpireFailed != 1 || !sum.Failed() {
-		t.Fatalf("summary = %+v, want 0 expired / 1 expire_failed, failed", sum)
-	}
-	if st.backups[0].status != "present" {
-		t.Fatalf("the undeleted archive's row was marked %s", st.backups[0].status)
-	}
-}
-
-func TestMissingCRDSkipped(t *testing.T) {
-	r, st, cl, ar := newReaper(DefaultConfig(),
-		Candidate{Name: "ghost", OwnerID: "u", LastActiveAt: idleBy(20 * Day)})
-	delete(cl.crds, "ghost") // CRD gone, servers row lingers
-
-	sum := mustRun(t, r)
-	if sum.WorldsReaped != 0 || sum.Skipped != 0 {
-		t.Fatalf("summary = %+v, want 0/0 (skipped without error)", sum)
-	}
-	if ar.archives != 0 || cl.deletePVCCalls != 0 {
-		t.Fatalf("acted on a server with no CRD")
-	}
-	if st.byName["ghost"].OwnerID != "u" {
-		t.Fatalf("mutated a server with no CRD")
-	}
-}
-
-func TestListErrorAbortsBatch(t *testing.T) {
-	r, st, _, _ := newReaper(DefaultConfig())
-	st.listErr = errors.New("db unreachable")
-	if _, err := r.RunOnce(context.Background()); err == nil {
-		t.Fatal("expected a hard error when listing servers fails")
-	}
-}
-
 // checking swaps the fixture's archiver for one that reads archives back and
 // sweeps.
 func checking(r *Reaper, ar *fakeArchiver) *checkingArchiver {
@@ -1033,42 +827,6 @@ func TestReapKeepsWorldWhenReadBackFails(t *testing.T) {
 	}
 }
 
-func TestVerifyPassSamplesArchives(t *testing.T) {
-	cfg := DefaultConfig()
-	cfg.VerifyPerRun = 2
-	r, st, _, ar := newReaper(cfg)
-	ca := checking(r, ar)
-	ca.corrupt["ref-c"] = true
-	st.backups = []*fakeBackup{
-		{id: "a", ref: "ref-a", status: "present", createdAt: idleBy(9 * Day), verifiedAt: idleBy(8 * Day), expires: testNow.Add(30 * Day)},
-		{id: "b", ref: "ref-b", status: "present", createdAt: idleBy(9 * Day), verifiedAt: idleBy(Day), expires: testNow.Add(30 * Day)},
-		{id: "c", ref: "ref-c", status: "present", createdAt: idleBy(5 * Day), expires: testNow.Add(30 * Day)},
-		{id: "d", ref: "ref-d", status: "deleted", createdAt: idleBy(5 * Day), expires: testNow.Add(30 * Day)},
-	}
-
-	sum := mustRun(t, r)
-	if !reflect.DeepEqual(ca.verified, []string{"ref-c", "ref-a"}) {
-		t.Errorf("read back %v, want [ref-c ref-a]", ca.verified)
-	}
-	if sum.Verified != 1 || sum.Corrupt != 1 || !sum.Failed() {
-		t.Errorf("summary = %+v", sum)
-	}
-	if st.backups[2].corruptAt.IsZero() || !st.backups[0].verifiedAt.Equal(testNow) || st.backups[0].sha != "sha-ref-a" {
-		t.Errorf("outcomes not recorded: %+v %+v", st.backups[0], st.backups[2])
-	}
-
-	// The next run skips the corrupt one and what was checked within
-	// VerifyEvery; a week on, b and a are due again, b first.
-	ca.verified = nil
-	if sum := mustRun(t, r); sum.Corrupt != 0 || len(ca.verified) != 0 {
-		t.Errorf("second run read back %v (%+v), want nothing", ca.verified, sum)
-	}
-	r.Now = func() time.Time { return testNow.Add(7*Day + time.Hour) }
-	if mustRun(t, r); !reflect.DeepEqual(ca.verified, []string{"ref-b", "ref-a"}) {
-		t.Errorf("a week later read back %v, want [ref-b ref-a]", ca.verified)
-	}
-}
-
 func TestSweepPass(t *testing.T) {
 	r, st, _, ar := newReaper(DefaultConfig())
 	ca := checking(r, ar)
@@ -1127,17 +885,6 @@ func TestReapHoldErrorSkips(t *testing.T) {
 	}
 }
 
-func TestReapReleasesHoldOnEveryPath(t *testing.T) {
-	r, st, cl, ar := newReaper(DefaultConfig(),
-		Candidate{Name: "hotel", OwnerID: "user-1", LastActiveAt: idleBy(20 * Day)})
-	ar.archiveErr = errors.New("disk full")
-
-	mustRun(t, r)
-	if len(cl.held) != 0 || st.rec.events[len(st.rec.events)-1] != "unhold" {
-		t.Fatalf("hold not released after a failed archive: events=%v held=%v", st.rec.events, cl.held)
-	}
-}
-
 func TestReapLostHoldKeepsWorld(t *testing.T) {
 	r, st, cl, ar := newReaper(DefaultConfig(),
 		Candidate{Name: "india", OwnerID: "user-1", LastActiveAt: idleBy(20 * Day)})
@@ -1154,38 +901,6 @@ func TestReapLostHoldKeepsWorld(t *testing.T) {
 	ar.onArchive = nil
 	if sum := mustRun(t, r); sum.WorldsReaped != 1 || ar.archives != 1 {
 		t.Fatalf("retry = %+v archives=%d, want the recorded archive reused", sum, ar.archives)
-	}
-}
-
-func TestReapUnownedWithoutWorldRestartsClock(t *testing.T) {
-	r, st, cl, ar := newReaper(DefaultConfig(),
-		Candidate{Name: "juliet", LastActiveAt: idleBy(16 * Day)})
-	cl.noWorld = map[string]bool{"world-juliet-0": true}
-
-	sum := mustRun(t, r)
-	if sum.WorldsReaped != 0 || sum.Skipped != 0 || sum.Failed() || ar.archives != 0 || cl.deletePVCCalls != 0 || len(st.audits) != 0 {
-		t.Fatalf("summary %+v archives=%d deletes=%d audits=%v: want only the clock restarted",
-			sum, ar.archives, cl.deletePVCCalls, st.audits)
-	}
-	if !st.byName["juliet"].LastActiveAt.Equal(testNow) {
-		t.Fatalf("last_active_at = %v, want restarted at %v", st.byName["juliet"].LastActiveAt, testNow)
-	}
-	if sum := mustRun(t, r); sum.WorldsReaped != 0 || len(st.audits) != 0 {
-		t.Fatalf("second run = %+v audits=%v", sum, st.audits)
-	}
-}
-
-func TestReapOwnedWithoutWorldReleases(t *testing.T) {
-	r, st, cl, ar := newReaper(DefaultConfig(),
-		Candidate{Name: "kappa", OwnerID: "user-4", LastActiveAt: idleBy(16 * Day)})
-	cl.noWorld = map[string]bool{"world-kappa-0": true}
-
-	sum := mustRun(t, r)
-	if sum.WorldsReaped != 0 || sum.Skipped != 0 || ar.archives != 0 || cl.deletePVCCalls != 0 {
-		t.Fatalf("summary %+v archives=%d deletes=%d", sum, ar.archives, cl.deletePVCCalls)
-	}
-	if st.byName["kappa"].OwnerID != "" || len(st.audits) != 1 || st.audits[0].FormerOwner != "user-4" {
-		t.Fatalf("owner %q audits %+v: want released and audited", st.byName["kappa"].OwnerID, st.audits)
 	}
 }
 

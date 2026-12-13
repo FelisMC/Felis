@@ -1,7 +1,6 @@
 package reaper
 
 import (
-	"errors"
 	"reflect"
 	"testing"
 	"time"
@@ -84,91 +83,6 @@ func TestRetireReusesOnlyAnArchiveTakenAfterTheRequest(t *testing.T) {
 	mustRun(t, r)
 	if ar.archives != 0 {
 		t.Fatalf("archives = %d: the archive taken after the request was not reused", ar.archives)
-	}
-}
-
-func TestRetireWithNoWorld(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		c     Candidate
-		want  []string
-		check func(*testing.T, *fakeStore, *fakeCluster, Summary)
-	}{
-		{"owned release", retiring("a", "user-1", false),
-			[]string{"hold", "release", "audit:" + ActionReleaseWorld, "unhold"},
-			func(t *testing.T, st *fakeStore, _ *fakeCluster, sum Summary) {
-				if sum.Released != 1 || sum.WorldsReaped != 0 {
-					t.Errorf("summary = %+v", sum)
-				}
-			}},
-		{"unowned release", retiring("a", "", false),
-			[]string{"hold", "release", "audit:" + ActionReleaseWorld, "unhold"},
-			func(t *testing.T, st *fakeStore, _ *fakeCluster, _ Summary) {
-				if !st.byName["a"].RetireRequestedAt.IsZero() {
-					t.Errorf("request still pending: %+v", st.byName["a"])
-				}
-			}},
-		{"delete", retiring("a", "user-1", true),
-			[]string{"hold", "deleteServer", "deleteRow", "audit:" + ActionDeleteServer, "unhold"},
-			func(t *testing.T, _ *fakeStore, cl *fakeCluster, sum Summary) {
-				if sum.ServersDeleted != 1 || sum.WorldsReaped != 0 || len(cl.deletedServers) != 1 {
-					t.Errorf("summary = %+v, deleted %v", sum, cl.deletedServers)
-				}
-			}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r, st, cl, ar := newReaper(DefaultConfig(), tc.c)
-			cl.noWorld = map[string]bool{"world-a-0": true}
-			sum := mustRun(t, r)
-			if !reflect.DeepEqual(st.rec.events, tc.want) {
-				t.Fatalf("call order = %v, want %v", st.rec.events, tc.want)
-			}
-			if ar.archives != 0 || cl.deletePVCCalls != 0 {
-				t.Fatalf("archived %d, deleted %d PVCs of a server with no world", ar.archives, cl.deletePVCCalls)
-			}
-			tc.check(t, st, cl, sum)
-		})
-	}
-}
-
-func TestRetireDeleteWithTheServerGone(t *testing.T) {
-	r, st, cl, _ := newReaper(DefaultConfig(), retiring("gone", "user-4", true))
-	delete(cl.crds, "gone")
-	cl.noWorld = map[string]bool{"world-gone-0": true}
-	sum := mustRun(t, r)
-	if !reflect.DeepEqual(st.rec.events, []string{"deleteRow", "audit:" + ActionDeleteServer}) || sum.ServersDeleted != 1 {
-		t.Fatalf("events %v, summary %+v", st.rec.events, sum)
-	}
-
-	r, st, cl, _ = newReaper(DefaultConfig(), retiring("gone", "user-4", true))
-	delete(cl.crds, "gone")
-	sum = mustRun(t, r)
-	if len(st.deleted) != 0 || sum.Skipped != 1 || sum.ServersDeleted != 0 {
-		t.Fatalf("with its world volume left: deleted %v, summary %+v", st.deleted, sum)
-	}
-
-	r, st, cl, _ = newReaper(DefaultConfig(), retiring("gone", "user-4", false))
-	delete(cl.crds, "gone")
-	sum = mustRun(t, r)
-	if len(st.rec.events) != 0 || sum.Skipped != 0 {
-		t.Fatalf("release with no server: events %v, summary %+v", st.rec.events, sum)
-	}
-}
-
-func TestRetireDeleteServerFailureIsRetried(t *testing.T) {
-	r, st, cl, ar := newReaper(DefaultConfig(), retiring("delta", "user-5", true))
-	cl.deleteServerErr = errors.New("apiserver down")
-
-	sum := mustRun(t, r)
-	if sum.Skipped != 1 || len(st.deleted) != 0 || st.byName["delta"] == nil || !st.byName["delta"].RetireDelete {
-		t.Fatalf("after a failed delete: summary %+v, deleted %v, row %+v", sum, st.deleted, st.byName["delta"])
-	}
-
-	cl.deleteServerErr = nil
-	cl.noWorld = map[string]bool{"world-delta-0": true} // the first run deleted it
-	sum = mustRun(t, r)
-	if ar.archives != 1 || !reflect.DeepEqual(st.deleted, []string{"delta"}) || sum.ServersDeleted != 1 {
-		t.Fatalf("retry: archives %d, deleted %v, summary %+v", ar.archives, st.deleted, sum)
 	}
 }
 

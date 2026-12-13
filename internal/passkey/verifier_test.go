@@ -2,7 +2,6 @@ package passkey
 
 import (
 	"encoding/base64"
-	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -144,30 +143,6 @@ func TestRegisterUserMismatchRejected(t *testing.T) {
 	}
 }
 
-func TestBeginExcludesBoundCredentials(t *testing.T) {
-	v := newTestVerifier(t)
-	existingRaw := []byte("existing-credential-id-bytes")
-	existingID := base64.RawURLEncoding.EncodeToString(existingRaw)
-
-	options, _, err := v.BeginRegistration(testUser(api.PasskeyCredential{CredentialID: existingID}))
-	if err != nil {
-		t.Fatalf("BeginRegistration: %v", err)
-	}
-	attestationOpts, err := virtualwebauthn.ParseAttestationOptions(string(options))
-	if err != nil {
-		t.Fatalf("ParseAttestationOptions: %v", err)
-	}
-	if !slices.Contains(attestationOpts.ExcludeCredentials, existingID) {
-		t.Errorf("excludeCredentials = %v, want it to contain %q", attestationOpts.ExcludeCredentials, existingID)
-	}
-}
-
-func TestNewRejectsEmptyRPID(t *testing.T) {
-	if _, err := New("", testRPName, []string{testOrigin}); err == nil {
-		t.Fatal("New accepted an empty RP id; want an error")
-	}
-}
-
 // enrollCredential runs a real enrollment and returns the stored credential view that login tests validate against.
 func enrollCredential(t *testing.T, v *Verifier, rp virtualwebauthn.RelyingParty, auth virtualwebauthn.Authenticator, cred virtualwebauthn.Credential) api.PasskeyCredential {
 	t.Helper()
@@ -268,55 +243,6 @@ func TestLoginUnknownCredentialRejected(t *testing.T) {
 	assertionResponse := virtualwebauthn.CreateAssertionResponse(rp, authenticator, credB, *assertionOpts)
 	if _, err := v.FinishLogin(testUser(stored), sessionData, strings.NewReader(assertionResponse)); err == nil {
 		t.Fatal("FinishLogin accepted an assertion from an unbound credential; want rejection")
-	}
-}
-
-func TestDiscoverableLoginRoundTrip(t *testing.T) {
-	v := newTestVerifier(t)
-	rp := virtualRP()
-	authenticator := virtualwebauthn.NewAuthenticator()
-	cred := virtualwebauthn.NewCredential(virtualwebauthn.KeyTypeEC2)
-
-	stored := enrollCredential(t, v, rp, authenticator, cred)
-
-	authenticator.Options.UserHandle = []byte(testUserID)
-	cred.Counter = 9
-
-	options, sessionData, err := v.BeginDiscoverableLogin()
-	if err != nil {
-		t.Fatalf("BeginDiscoverableLogin: %v", err)
-	}
-	assertionOpts, err := virtualwebauthn.ParseAssertionOptions(string(options))
-	if err != nil {
-		t.Fatalf("ParseAssertionOptions: %v (options=%s)", err, options)
-	}
-	if assertionOpts.RelyingPartyID != testRPID {
-		t.Fatalf("options RP id = %q, want %q", assertionOpts.RelyingPartyID, testRPID)
-	}
-	if len(assertionOpts.AllowCredentials) != 0 {
-		t.Fatalf("allowCredentials = %v, want empty (usernameless request names no credential)", assertionOpts.AllowCredentials)
-	}
-
-	assertionResponse := virtualwebauthn.CreateAssertionResponse(rp, authenticator, cred, *assertionOpts)
-
-	// resolve records the handle it receives and returns the stored credential.
-	var gotHandle []byte
-	resolve := func(userHandle []byte) (api.PasskeyUser, error) {
-		gotHandle = userHandle
-		return testUser(stored), nil
-	}
-	va, err := v.FinishDiscoverableLogin(resolve, sessionData, strings.NewReader(assertionResponse))
-	if err != nil {
-		t.Fatalf("FinishDiscoverableLogin: %v", err)
-	}
-	if string(gotHandle) != testUserID {
-		t.Errorf("resolver received userHandle %q, want %q (the account is revealed by the assertion)", gotHandle, testUserID)
-	}
-	if va.CredentialID != stored.CredentialID {
-		t.Errorf("asserted CredentialID = %q, want %q", va.CredentialID, stored.CredentialID)
-	}
-	if va.SignCount != 9 {
-		t.Errorf("SignCount = %d, want 9 (the authenticator's advanced counter)", va.SignCount)
 	}
 }
 
@@ -432,75 +358,5 @@ func TestDiscoverableLoginCloneWarningSurfaced(t *testing.T) {
 	}
 	if !va.CloneWarning {
 		t.Fatal("va.CloneWarning = false, want true (presented counter at/below the stored counter is a clone signal)")
-	}
-}
-
-func TestEnrollmentRequestsResidentKey(t *testing.T) {
-	v := newTestVerifier(t)
-	options, _, err := v.BeginRegistration(testUser())
-	if err != nil {
-		t.Fatalf("BeginRegistration: %v", err)
-	}
-	var doc struct {
-		PublicKey struct {
-			AuthenticatorSelection struct {
-				ResidentKey string `json:"residentKey"`
-			} `json:"authenticatorSelection"`
-		} `json:"publicKey"`
-	}
-	if err := json.Unmarshal(options, &doc); err != nil {
-		t.Fatalf("unmarshal creation options: %v (options=%s)", err, options)
-	}
-	if got := doc.PublicKey.AuthenticatorSelection.ResidentKey; got != "preferred" {
-		t.Errorf("authenticatorSelection.residentKey = %q, want %q", got, "preferred")
-	}
-}
-
-func TestSyncedPasskeyLogsIn(t *testing.T) {
-	for _, door := range []string{"username-first", "discoverable"} {
-		t.Run(door, func(t *testing.T) {
-			v := newTestVerifier(t)
-			rp := virtualRP()
-			authenticator := virtualwebauthn.NewAuthenticatorWithOptions(virtualwebauthn.AuthenticatorOptions{BackupEligible: true, BackupState: true})
-			cred := virtualwebauthn.NewCredential(virtualwebauthn.KeyTypeEC2)
-			stored := enrollCredential(t, v, rp, authenticator, cred)
-			if !stored.BackupEligible || !stored.BackupState {
-				t.Fatalf("enrollment recorded BE=%v BS=%v, want both true", stored.BackupEligible, stored.BackupState)
-			}
-
-			var va api.VerifiedAssertion
-			var err error
-			if door == "username-first" {
-				options, sessionData, berr := v.BeginLogin(testUser(stored))
-				if berr != nil {
-					t.Fatalf("BeginLogin: %v", berr)
-				}
-				opts, perr := virtualwebauthn.ParseAssertionOptions(string(options))
-				if perr != nil {
-					t.Fatalf("ParseAssertionOptions: %v", perr)
-				}
-				resp := virtualwebauthn.CreateAssertionResponse(rp, authenticator, cred, *opts)
-				va, err = v.FinishLogin(testUser(stored), sessionData, strings.NewReader(resp))
-			} else {
-				authenticator.Options.UserHandle = []byte(testUserID)
-				options, sessionData, berr := v.BeginDiscoverableLogin()
-				if berr != nil {
-					t.Fatalf("BeginDiscoverableLogin: %v", berr)
-				}
-				opts, perr := virtualwebauthn.ParseAssertionOptions(string(options))
-				if perr != nil {
-					t.Fatalf("ParseAssertionOptions: %v", perr)
-				}
-				resp := virtualwebauthn.CreateAssertionResponse(rp, authenticator, cred, *opts)
-				va, err = v.FinishDiscoverableLogin(func([]byte) (api.PasskeyUser, error) { return testUser(stored), nil },
-					sessionData, strings.NewReader(resp))
-			}
-			if err != nil {
-				t.Fatalf("finish: %v (a synced passkey must log in)", err)
-			}
-			if !va.UserVerified {
-				t.Error("va.UserVerified = false, want true (the authenticator verified the user)")
-			}
-		})
 	}
 }

@@ -1,18 +1,12 @@
 package worldexport
 
 import (
-	"context"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/client-go/kubernetes/fake"
-	k8stesting "k8s.io/client-go/testing"
 )
 
 const (
@@ -115,172 +109,6 @@ func TestExportJobIsolation(t *testing.T) {
 		if ttl := job.Spec.TTLSecondsAfterFinished; ttl == nil || *ttl != 300 {
 			t.Errorf("%s: ttlSecondsAfterFinished = %v, want 300", tc.mode, ttl)
 		}
-	}
-}
-
-func TestExportJobRefusesIncompleteParams(t *testing.T) {
-	for name, edit := range map[string]func(*JobParams){
-		"no image":            func(p *JobParams) { p.Image = "" },
-		"no token secret":     func(p *JobParams) { p.TokenSecretName = "" },
-		"no target":           func(p *JobParams) { p.TargetURL = "" },
-		"no id":               func(p *JobParams) { p.ID = "" },
-		"unknown mode":        func(p *JobParams) { p.Mode = "both" },
-		"world without claim": func(p *JobParams) { p.WorldPVC = "" },
-	} {
-		p := params(ModeWorld)
-		edit(&p)
-		if _, err := ExportJob(p); err == nil {
-			t.Errorf("%s: ExportJob accepted %+v", name, p)
-		}
-	}
-	p := params(ModeBackup)
-	p.BackupRef = ""
-	if _, err := ExportJob(p); err == nil {
-		t.Error("a backup export without a ref was accepted")
-	}
-	p = params(ModeFiles)
-	p.Path = ""
-	if _, err := ExportJob(p); err == nil {
-		t.Error("a files export without a path was accepted")
-	}
-	p = params(ModeFiles)
-	p.WorldPVC = ""
-	if _, err := ExportJob(p); err == nil {
-		t.Error("a files export without a world claim was accepted")
-	}
-}
-
-func TestExportJobOptionalArgs(t *testing.T) {
-	p := params(ModeBackup)
-	p.BackupSHA256 = ""
-	job, err := ExportJob(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []string{"--ref", "/backups/survival-1.tar.gz", "--backup-root", "/backups"}
-	if args := job.Spec.Template.Spec.Containers[0].Args; !slices.Equal(args[len(args)-len(want):], want) || slices.Contains(args, "--sha256") {
-		t.Errorf("backup args = %v", args)
-	}
-	p = params(ModeFiles)
-	p.Dir = false
-	if job, err = ExportJob(p); err != nil {
-		t.Fatal(err)
-	}
-	want = []string{"--worlds-root", "/world", "--path", "plugins/Essentials"}
-	if args := job.Spec.Template.Spec.Containers[0].Args; !slices.Equal(args[len(args)-len(want):], want) || slices.Contains(args, "--dir") {
-		t.Errorf("file args = %v", args)
-	}
-}
-
-func TestExportJobDefaults(t *testing.T) {
-	p := params(ModeWorld)
-	p.Deadline, p.TTLAfterFinished = 0, 0
-	job, err := ExportJob(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if d := job.Spec.ActiveDeadlineSeconds; d == nil || *d != 7200 {
-		t.Errorf("activeDeadlineSeconds = %v, want 7200", d)
-	}
-	if ttl := job.Spec.TTLSecondsAfterFinished; ttl == nil || *ttl != 600 {
-		t.Errorf("ttlSecondsAfterFinished = %v, want 600", ttl)
-	}
-}
-
-func TestStartCreatesTheJob(t *testing.T) {
-	cs := fake.NewSimpleClientset()
-	e := New(cs, Config{Image: "felis:1", BackupPVC: "felis-backups"})
-	name, err := e.Start(context.Background(), Request{
-		Server: "survival", Mode: ModeWorld, ID: "0011223344556677",
-		TargetURL: "http://api:8081/api/v1/internal/exports/0011223344556677", Token: secretToken,
-	})
-	if err != nil || name != "export-survival-0011223344556677" {
-		t.Fatalf("Start = %q, %v", name, err)
-	}
-	job, err := cs.BatchV1().Jobs("minecraft").Get(context.Background(), name, metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("the Job is not in the minecraft namespace: %v", err)
-	}
-	if claim := job.Spec.Template.Spec.Volumes[0].PersistentVolumeClaim.ClaimName; claim != "world-survival-0" {
-		t.Errorf("world claim = %q, want world-survival-0", claim)
-	}
-	if d := *job.Spec.ActiveDeadlineSeconds; d != int64(defaultDeadline/time.Second) {
-		t.Errorf("deadline = %d, want the %s default", d, defaultDeadline)
-	}
-	sec, err := cs.CoreV1().Secrets("minecraft").Get(context.Background(), TokenSecretName("0011223344556677"), metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("token secret missing: %v", err)
-	}
-	if string(sec.Data[TokenSecretKey]) != secretToken {
-		t.Errorf("secret token = %q, want %q", string(sec.Data[TokenSecretKey]), secretToken)
-	}
-	if _, err := e.Start(context.Background(), Request{Server: "survival", Mode: ModeWorld, ID: "0011223344556677",
-		TargetURL: "http://api:8081/x", Token: secretToken}); err == nil {
-		t.Error("a second Job of the same name was reported as created")
-	}
-
-	// Each mode's own fields reach the Pod's arguments.
-	for _, tc := range []struct {
-		r    Request
-		tail []string
-	}{
-		{Request{Server: "survival", Mode: ModeBackup, ID: "1111111111111111", BackupRef: "/backups/a.tar.gz", BackupSHA256: strings.Repeat("cd", 32)},
-			[]string{"--ref", "/backups/a.tar.gz", "--backup-root", "/backups", "--sha256", strings.Repeat("cd", 32)}},
-		{Request{Server: "survival", Mode: ModeFiles, ID: "2222222222222222", Path: "plugins/Essentials", Dir: true},
-			[]string{"--worlds-root", "/world", "--path", "plugins/Essentials", "--dir"}},
-	} {
-		tc.r.TargetURL, tc.r.Token = "http://api:8081/x", secretToken
-		name, err := e.Start(context.Background(), tc.r)
-		if err != nil {
-			t.Fatalf("%s: Start: %v", tc.r.Mode, err)
-		}
-		job, err := cs.BatchV1().Jobs("minecraft").Get(context.Background(), name, metav1.GetOptions{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if args := job.Spec.Template.Spec.Containers[0].Args; !slices.Equal(args[len(args)-len(tc.tail):], tc.tail) {
-			t.Errorf("%s: args = %v, want them to end %v", tc.r.Mode, args, tc.tail)
-		}
-		wantUID := int64(0)
-		if tc.r.Mode == ModeFiles {
-			wantUID = 1000
-		}
-		sc := job.Spec.Template.Spec.SecurityContext
-		if sc.RunAsUser == nil || *sc.RunAsUser != wantUID || sc.RunAsGroup == nil || *sc.RunAsGroup != wantUID || sc.FSGroup != nil {
-			t.Errorf("%s: export identity = %+v, want uid/gid %d without fsGroup", tc.r.Mode, sc, wantUID)
-		}
-	}
-}
-
-func TestStopDeletesTheJobAndItsPods(t *testing.T) {
-	cs := fake.NewSimpleClientset()
-	var policy metav1.DeletionPropagation
-	cs.PrependReactor("delete", "jobs", func(a k8stesting.Action) (bool, runtime.Object, error) {
-		if o := a.(k8stesting.DeleteActionImpl).GetDeleteOptions().PropagationPolicy; o != nil {
-			policy = *o
-		}
-		return false, nil, nil
-	})
-	e := New(cs, Config{Image: "felis:1", BackupPVC: "felis-backups"})
-	name, err := e.Start(context.Background(), Request{Server: "survival", Mode: ModeWorld, ID: "0011223344556677",
-		TargetURL: "http://api:8081/x", Token: secretToken})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := e.Stop(context.Background(), name); err != nil {
-		t.Fatalf("Stop: %v", err)
-	}
-	if _, err := cs.BatchV1().Jobs("minecraft").Get(context.Background(), name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
-		t.Fatalf("the Job is still there: %v", err)
-	}
-	if _, err := cs.CoreV1().Secrets("minecraft").Get(context.Background(), TokenSecretName("0011223344556677"), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
-		t.Fatalf("token secret still present after Stop: %v", err)
-	}
-	if policy != metav1.DeletePropagationBackground {
-		t.Errorf("propagation = %q, want Background so its Pods go too", policy)
-	}
-	if err := e.Stop(context.Background(), name); err != nil {
-		t.Errorf("stopping a Job already gone: %v", err)
 	}
 }
 

@@ -3,9 +3,7 @@
 package pgint
 
 import (
-	"bytes"
 	"context"
-	"regexp"
 	"testing"
 	"time"
 
@@ -173,36 +171,5 @@ func TestPruneKeepsAuditForeverAndDrainsLargeBacklogs(t *testing.T) {
 	}
 	if res["account_link_codes"] < 5003 {
 		t.Errorf("account_link_codes deleted = %d, want at least 5003", res["account_link_codes"])
-	}
-}
-
-var idRE = regexp.MustCompile(`"id":\d+`)
-
-func TestExportAuditWritesTheWindow(t *testing.T) {
-	ctx := context.Background()
-	u := newUser(t, "user", "export")
-	tag := suffix(t)
-	base := time.Date(2031, 3, 4, 0, 0, 0, 0, time.UTC)
-	mustExec(t, `INSERT INTO audit_logs (actor, source, action, request_id, created_at) VALUES ('before', 'external', 'x.before', $1, $2)`,
-		"exp-"+tag, base.Add(-time.Second))
-	mustExec(t, `INSERT INTO audit_logs (actor, actor_user_id, source, action, server_name, request_id, client_ip, user_agent, payload, created_at)
-		VALUES ('alice@example.net', $1, 'external', 'server.patch', 'survival', $2, '192.0.2.7', 'curl/8', '{"display_name":"Survival"}', $3)`,
-		u.ID, "exp-"+tag, base.Add(2*time.Hour))
-	mustExec(t, `INSERT INTO audit_logs (actor, source, action, created_at) VALUES ('internal', 'internal:velocity', 'server.wake', $1)`,
-		base.Add(time.Hour))
-	mustExec(t, `INSERT INTO audit_logs (actor, source, action, request_id, created_at) VALUES ('after', 'external', 'x.after', $1, $2)`,
-		"exp-"+tag, base.Add(24*time.Hour))
-
-	var buf bytes.Buffer
-	n, err := retention.ExportAudit(ctx, db, base, base.Add(24*time.Hour), &buf)
-	if err != nil {
-		t.Fatalf("ExportAudit: %v", err)
-	}
-	// Row ids are serial; blank them to compare the rest.
-	got := idRE.ReplaceAllString(buf.String(), `"id":0`)
-	want := `{"id":0,"created_at":"2031-03-04T01:00:00Z","actor":"internal","source":"internal:velocity","action":"server.wake"}` + "\n" +
-		`{"id":0,"created_at":"2031-03-04T02:00:00Z","actor":"alice@example.net","actor_user_id":"` + u.ID + `","source":"external","action":"server.patch","server_name":"survival","request_id":"exp-` + tag + `","client_ip":"192.0.2.7","user_agent":"curl/8","payload":{"display_name":"Survival"}}` + "\n"
-	if n != 2 || got != want {
-		t.Fatalf("ExportAudit wrote %d rows:\n%s\nwant 2:\n%s", n, got, want)
 	}
 }

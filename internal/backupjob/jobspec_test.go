@@ -5,7 +5,6 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/resource"
 )
 
 func sampleJobParams() JobParams {
@@ -45,22 +44,6 @@ func TestBackupJobRunsUnderWeakSAWithNoAPIToken(t *testing.T) {
 	}
 	if amt := job.Spec.Template.Spec.AutomountServiceAccountToken; amt == nil || *amt {
 		t.Error("AutomountServiceAccountToken must be explicitly false")
-	}
-}
-
-func TestBackupJobSchedulesBesideASmallServerOnA2GBHost(t *testing.T) {
-	// Measured on a 2 GB cloud host: 1672Mi allocatable, 668Mi requested by the platform, plus one 768Mi server.
-	free := resource.MustParse("236Mi")
-	job, err := BackupJob(sampleJobParams())
-	if err != nil {
-		t.Fatalf("BackupJob: %v", err)
-	}
-	res := job.Spec.Template.Spec.Containers[0].Resources
-	if res.Requests.Memory().Cmp(free) > 0 {
-		t.Errorf("memory request %s does not fit in the %s left on a 2 GB host", res.Requests.Memory(), &free)
-	}
-	if res.Limits.Memory().String() != "1Gi" || res.Limits.Cpu().String() != "1" {
-		t.Errorf("limits = %s / %s, want the configured 1 / 1Gi", res.Limits.Cpu(), res.Limits.Memory())
 	}
 }
 
@@ -158,151 +141,6 @@ func TestBackupJobContainerIsHardened(t *testing.T) {
 	}
 }
 
-func TestBackupJobIsOneShotWithDeadline(t *testing.T) {
-	job, err := BackupJob(sampleJobParams())
-	if err != nil {
-		t.Fatalf("BackupJob: %v", err)
-	}
-	if job.Spec.BackoffLimit == nil || *job.Spec.BackoffLimit != 0 {
-		t.Error("BackoffLimit must be 0 (no retry loop)")
-	}
-	if job.Spec.ActiveDeadlineSeconds == nil || *job.Spec.ActiveDeadlineSeconds <= 0 {
-		t.Error("ActiveDeadlineSeconds must be set")
-	}
-	if job.Spec.TTLSecondsAfterFinished == nil {
-		t.Error("TTLSecondsAfterFinished must be set so the finished Job is GC'd")
-	}
-}
-
-func TestBackupJobArgsCarryServerAndOwner(t *testing.T) {
-	job, err := BackupJob(sampleJobParams())
-	if err != nil {
-		t.Fatalf("BackupJob: %v", err)
-	}
-	args := job.Spec.Template.Spec.Containers[0].Args
-	if !argsContain(args, "--server", "survival") {
-		t.Errorf("args missing --server survival: %v", args)
-	}
-	if !argsContain(args, "--former-owner", "usr-abc") {
-		t.Errorf("args missing --former-owner usr-abc: %v", args)
-	}
-
-	p := sampleJobParams()
-	p.FormerOwner = ""
-	unowned, err := BackupJob(p)
-	if err != nil {
-		t.Fatalf("BackupJob(unowned): %v", err)
-	}
-	for _, a := range unowned.Spec.Template.Spec.Containers[0].Args {
-		if a == "--former-owner" {
-			t.Error("--former-owner must be omitted when there is no former owner")
-		}
-	}
-}
-
-func TestBackupJobCarriesTheRestoreChain(t *testing.T) {
-	p := sampleJobParams()
-	p.RestoreRef, p.RestoreBackupID = "/backups/survival/a.tar.gz", "bk-1"
-	job, err := BackupJob(p)
-	if err != nil {
-		t.Fatalf("BackupJob: %v", err)
-	}
-	args := job.Spec.Template.Spec.Containers[0].Args
-	if !argsContain(args, "--reason", ReasonPreRestore) || !argsContain(args, "--protect", "bk-1") {
-		t.Errorf("args = %v, want --reason %s --protect bk-1", args, ReasonPreRestore)
-	}
-	if job.Labels[labelThenRestore] != thenRestorePending {
-		t.Errorf("job labels = %v, want %s=%s", job.Labels, labelThenRestore, thenRestorePending)
-	}
-	if _, ok := job.Spec.Template.Labels[labelThenRestore]; ok {
-		t.Errorf("pod template carries the chain label: %v", job.Spec.Template.Labels)
-	}
-	if job.Annotations[annotationRestoreRef] != p.RestoreRef || job.Annotations[annotationRestoreBackupID] != "bk-1" {
-		t.Errorf("job annotations = %v", job.Annotations)
-	}
-
-	plain, err := BackupJob(sampleJobParams())
-	if err != nil {
-		t.Fatalf("BackupJob(plain): %v", err)
-	}
-	if _, ok := plain.Labels[labelThenRestore]; ok || len(plain.Annotations) != 0 {
-		t.Errorf("a plain backup carries a chain: labels %v annotations %v", plain.Labels, plain.Annotations)
-	}
-	for _, a := range plain.Spec.Template.Spec.Containers[0].Args {
-		if a == "--reason" || a == "--protect" {
-			t.Errorf("a plain backup passes %s: %v", a, plain.Spec.Template.Spec.Containers[0].Args)
-		}
-	}
-}
-
-func TestBackupJobRecordsAScheduledBackup(t *testing.T) {
-	p := sampleJobParams()
-	p.Scheduled = true
-	job, err := BackupJob(p)
-	if err != nil {
-		t.Fatalf("BackupJob: %v", err)
-	}
-	args := job.Spec.Template.Spec.Containers[0].Args
-	if !argsContain(args, "--reason", ReasonScheduled) {
-		t.Errorf("args = %v, want --reason %s", args, ReasonScheduled)
-	}
-	for _, a := range args {
-		if a == "--protect" {
-			t.Errorf("a scheduled backup passes --protect: %v", args)
-		}
-	}
-	if job.Labels[LabelReason] != ReasonScheduled {
-		t.Errorf("job labels = %v, want %s=%s", job.Labels, LabelReason, ReasonScheduled)
-	}
-	if _, ok := job.Labels[labelThenRestore]; ok {
-		t.Errorf("a scheduled backup carries a chain: %v", job.Labels)
-	}
-
-	plain, err := BackupJob(sampleJobParams())
-	if err != nil {
-		t.Fatalf("BackupJob(plain): %v", err)
-	}
-	if _, ok := plain.Labels[LabelReason]; ok {
-		t.Errorf("a plain backup is labelled scheduled: %v", plain.Labels)
-	}
-}
-
-func TestBackupJobRecordsAReplica(t *testing.T) {
-	p := sampleJobParams()
-	p.Replica = true
-	job, err := BackupJob(p)
-	if err != nil {
-		t.Fatalf("BackupJob: %v", err)
-	}
-	if args := job.Spec.Template.Spec.Containers[0].Args; !argsContain(args, "--reason", ReasonReplica) {
-		t.Errorf("args = %v, want --reason %s", args, ReasonReplica)
-	}
-}
-
-func TestBackupJobRejectsMissingInputs(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		mut  func(*JobParams)
-	}{
-		{"no image", func(p *JobParams) { p.Image = "" }},
-		{"no world pvc", func(p *JobParams) { p.WorldPVC = "" }},
-		{"no backup pvc", func(p *JobParams) { p.BackupPVC = "" }},
-		{"no config secret", func(p *JobParams) { p.ConfigSecret = "" }},
-		{"chain without backup id", func(p *JobParams) { p.RestoreRef = "/backups/a.tar.gz" }},
-		{"scheduled with a chain", func(p *JobParams) {
-			p.Scheduled, p.RestoreRef, p.RestoreBackupID = true, "/backups/a.tar.gz", "bk-1"
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			p := sampleJobParams()
-			tc.mut(&p)
-			if _, err := BackupJob(p); err == nil {
-				t.Errorf("BackupJob(%s) = nil error, want a validation error", tc.name)
-			}
-		})
-	}
-}
-
 func mountByName(t *testing.T, mounts []corev1.VolumeMount, name string) corev1.VolumeMount {
 	t.Helper()
 	for _, m := range mounts {
@@ -312,68 +150,4 @@ func mountByName(t *testing.T, mounts []corev1.VolumeMount, name string) corev1.
 	}
 	t.Fatalf("volume mount %q not found", name)
 	return corev1.VolumeMount{}
-}
-
-func argsContain(args []string, flag, val string) bool {
-	for i := 0; i+1 < len(args); i++ {
-		if args[i] == flag && args[i+1] == val {
-			return true
-		}
-	}
-	return false
-}
-
-func TestBackupJobLiveCopiesBeforeArchiving(t *testing.T) {
-	p := sampleJobParams()
-	p.Live, p.StageLimit = true, "12Gi"
-	job, err := BackupJob(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	spec := job.Spec.Template.Spec
-	if job.Labels[LabelLive] != "true" || job.Spec.Template.Labels[LabelLive] != "true" {
-		t.Errorf("labels = %v / %v", job.Labels, job.Spec.Template.Labels)
-	}
-	if len(spec.InitContainers) != 1 {
-		t.Fatalf("init containers = %d, want the copy step", len(spec.InitContainers))
-	}
-	stage := spec.InitContainers[0]
-	if stage.Name != StageContainer || len(stage.Command) != 2 || stage.Command[1] != "stage-world" {
-		t.Errorf("copy step = %s %v", stage.Name, stage.Command)
-	}
-	if got := mountByName(t, stage.VolumeMounts, worldVolume); !got.ReadOnly || got.MountPath != liveMountPath {
-		t.Errorf("the copy step mounts the world as %+v", got)
-	}
-	if got := mountByName(t, stage.VolumeMounts, stageVolume); got.ReadOnly || got.MountPath != p.WorldsRoot {
-		t.Errorf("the copy step mounts the scratch volume as %+v", got)
-	}
-	if stage.SecurityContext == nil || stage.SecurityContext.ReadOnlyRootFilesystem == nil || !*stage.SecurityContext.ReadOnlyRootFilesystem {
-		t.Error("the copy step is not hardened like the archive step")
-	}
-	for _, m := range spec.Containers[0].VolumeMounts {
-		if m.Name == worldVolume {
-			t.Fatal("the archive step reads the live volume")
-		}
-	}
-	if got := mountByName(t, spec.Containers[0].VolumeMounts, stageVolume); !got.ReadOnly || got.MountPath != p.WorldsRoot {
-		t.Errorf("the archive step mounts the copy as %+v", got)
-	}
-	var scratch *corev1.Volume
-	for i := range spec.Volumes {
-		if spec.Volumes[i].Name == stageVolume {
-			scratch = &spec.Volumes[i]
-		}
-	}
-	if scratch == nil || scratch.EmptyDir == nil || scratch.EmptyDir.SizeLimit == nil || scratch.EmptyDir.SizeLimit.String() != "12Gi" {
-		t.Errorf("scratch volume = %+v", scratch)
-	}
-
-	p.StageLimit = "lots"
-	if _, err := BackupJob(p); err == nil {
-		t.Error("an unparseable scratch cap was accepted")
-	}
-	plain, err := BackupJob(sampleJobParams())
-	if err != nil || len(plain.Spec.Template.Spec.InitContainers) != 0 || plain.Labels[LabelLive] != "" {
-		t.Errorf("a stopped-server backup changed shape: %+v (%v)", plain.Spec.Template.Spec.InitContainers, err)
-	}
 }

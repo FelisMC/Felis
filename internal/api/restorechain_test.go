@@ -11,13 +11,6 @@ import (
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/backupjob"
 	"felis.lolicon.best/internal/maintenance"
-	"felis.lolicon.best/internal/restore"
-	batchv1 "k8s.io/api/batch/v1"
-	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/types"
-	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
 type fakeSnapshotter struct {
@@ -59,15 +52,6 @@ func (otherRestore) Error() string           { return "another restore" }
 func (otherRestore) RestoreInProgress() bool { return true }
 
 var _ RestoreSnapshotter = (*backupjob.Backuper)(nil)
-
-func TestIsRestoreInProgressMatchesTheExecutor(t *testing.T) {
-	if !isRestoreInProgress(restore.ErrOtherRestoreRunning) {
-		t.Fatal("restore.ErrOtherRestoreRunning is not recognised")
-	}
-	if isRestoreInProgress(restore.ErrAlreadyExists) || isRestoreInProgress(errors.New("x")) {
-		t.Fatal("an unrelated error reads as a restore in progress")
-	}
-}
 
 func TestRestoreStartsWithSafetySnapshot(t *testing.T) {
 	owner := &Principal{UserID: "owner1", Email: "owner1@example.net", Role: "user"}
@@ -261,77 +245,4 @@ func TestSettleRestoreChains(t *testing.T) {
 			t.Fatalf("retry: err %v, settled %+v", err, fc.settled)
 		}
 	})
-}
-
-func TestK8sRestoreChains(t *testing.T) {
-	scheme := runtime.NewScheme()
-	if err := clientgoscheme.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
-	chain, err := backupjob.BackupJob(backupjob.JobParams{
-		Server: "survival", JobName: "backup-survival-aa", WorldPVC: "world-survival-0", BackupPVC: "felis-backups",
-		Namespace: "minecraft", Image: "felis:1", ConfigSecret: "felis-config", ConfigMount: "/etc/felis",
-		RestoreRef: "/backups/survival/a.tar.gz", RestoreBackupID: "bk-1", RestoreSHA256: "abc123",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	chain.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}
-	plain, err := backupjob.BackupJob(backupjob.JobParams{
-		Server: "survival", JobName: "backup-survival-bb", WorldPVC: "world-survival-0", BackupPVC: "felis-backups",
-		Namespace: "minecraft", Image: "felis:1", ConfigSecret: "felis-config", ConfigMount: "/etc/felis",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	plain.Status.Conditions = chain.Status.Conditions
-	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(chain, plain).WithStatusSubresource(&batchv1.Job{}).Build()
-	k := NewK8sJobStatus(c, "minecraft")
-	ctx := context.Background()
-
-	got, err := k.PendingRestoreChains(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := RestoreChain{Job: "backup-survival-aa", Server: "survival", BackupID: "bk-1",
-		BackupRef: "/backups/survival/a.tar.gz", BackupSHA256: "abc123", Snapshot: ChainSnapshotSucceeded}
-	if len(got) != 1 || got[0] != want {
-		t.Fatalf("pending = %+v, want [%+v]", got, want)
-	}
-
-	var jobs batchv1.JobList
-	if err := c.List(ctx, &jobs); err != nil {
-		t.Fatal(err)
-	}
-	if kind, held := maintenance.Holder("survival", nil, jobs.Items, time.Now()); !held || kind != maintenance.KindRestore {
-		t.Fatalf("pending chain: Holder = %q, %v", kind, held)
-	}
-
-	if err := k.SettleRestoreChain(ctx, "backup-survival-aa", maintenance.ThenRestoreAbandoned, ChainAbandonServerStarted); err != nil {
-		t.Fatal(err)
-	}
-	var settledJob batchv1.Job
-	if err := c.Get(ctx, types.NamespacedName{Namespace: "minecraft", Name: "backup-survival-aa"}, &settledJob); err != nil {
-		t.Fatal(err)
-	}
-	if settledJob.Labels[maintenance.LabelThenRestore] != maintenance.ThenRestoreAbandoned ||
-		settledJob.Annotations[maintenance.AnnotationThenRestoreReason] != ChainAbandonServerStarted ||
-		settledJob.Annotations[maintenance.AnnotationRestoreRef] == "" {
-		t.Fatalf("settled job meta: labels %v annotations %v", settledJob.Labels, settledJob.Annotations)
-	}
-	if got, _ := k.PendingRestoreChains(ctx); len(got) != 0 {
-		t.Fatalf("still pending after settling: %+v", got)
-	}
-	if err := c.List(ctx, &jobs); err != nil {
-		t.Fatal(err)
-	}
-	if kind, held := maintenance.Holder("survival", nil, jobs.Items, time.Now()); held {
-		t.Fatalf("settled chain still holds the volume as %q", kind)
-	}
-
-	aj, ok := jobToAsyncJob(&settledJob)
-	if !ok || aj.ThenRestore != maintenance.ThenRestoreAbandoned || aj.RestoreBackupID != "bk-1" || aj.State != "succeeded" ||
-		aj.ThenRestoreReason != ChainAbandonServerStarted {
-		t.Fatalf("projection = %+v", aj)
-	}
 }

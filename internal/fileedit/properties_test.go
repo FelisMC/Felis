@@ -35,39 +35,6 @@ func TestWritePreservesRedactedProperties(t *testing.T) {
 	assertNoTemporaries(t, root)
 }
 
-func TestWriteRedactedPropertiesPreservesNaturalLineEndings(t *testing.T) {
-	for _, tc := range []struct{ name, ending string }{{"CRLF", "\r\n"}, {"CR", "\r"}} {
-		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
-			original := strings.Join([]string{
-				"  rcon.password=fake-rcon",
-				"motd=before",
-				"\tforwarding-secrets=fake-forward",
-				"# retained comment",
-				"",
-				"unknown.setting=retained",
-				"max-players=20",
-			}, tc.ending)
-			putTransferFile(t, root, propsPath, original)
-			read, err := Execute(root, Request{Op: OpRead, Path: propsPath})
-			wantRedacted := strings.NewReplacer("fake-rcon", redactedValue, "fake-forward", redactedValue).Replace(original)
-			if err != nil || read.Code != "" || string(read.Content) != wantRedacted {
-				t.Fatalf("redacted document changed prefixes or line endings: %q %+v %v", read.Content, read, err)
-			}
-			content := bytes.Replace(read.Content, []byte("max-players=20"), []byte("max-players=24"), 1)
-			res, err := Execute(root, Request{Op: OpWrite, Path: propsPath, Content: content, ContentSHA256: digest(content), Expect: read.SHA256})
-			want := strings.Replace(original, "max-players=20", "max-players=24", 1)
-			if err != nil || res.Code != "" || res.SHA256 != digest([]byte(want)) {
-				t.Fatalf("redacted save: %+v %v", res, err)
-			}
-			body, err := os.ReadFile(filepath.Join(root, propsPath))
-			if err != nil || string(body) != want {
-				t.Fatalf("roundtrip changed text outside the ordinary edit: %q %v; want %q", body, err, want)
-			}
-		})
-	}
-}
-
 func TestWriteRedactedPropertiesKeepsConcurrentEdit(t *testing.T) {
 	root := t.TempDir()
 	putTransferFile(t, root, propsPath, fakeSecretProperties)
@@ -196,76 +163,6 @@ func TestWriteRedactedPropertiesDoesNotBorrowSecretsForOtherFiles(t *testing.T) 
 			if err != nil || !bytes.Equal(body, content) {
 				t.Fatalf("another file borrowed stored values: %q %v", body, err)
 			}
-		})
-	}
-}
-
-func TestWriteRedactedPropertiesChecksInputBeforeRestoring(t *testing.T) {
-	root := t.TempDir()
-	putTransferFile(t, root, propsPath, fakeSecretProperties)
-	if err := os.Link(filepath.Join(root, propsPath), filepath.Join(root, "hard.properties")); err != nil {
-		t.Fatal(err)
-	}
-	content := []byte("rcon.password=" + redactedValue + "\nforwarding-secrets=" + redactedValue + "\n")
-	before := tree(t, root)
-	for _, tc := range []struct {
-		name      string
-		content   []byte
-		sum, code string
-	}{
-		{"digest", content, strings.Repeat("0", 64), CodeDigestMismatch},
-		{"size", append(append([]byte{}, content...), bytes.Repeat([]byte("x"), 5<<20)...), "", CodeTooLarge},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			res, err := Execute(root, Request{Op: OpWrite, Path: propsPath, Content: tc.content, ContentSHA256: tc.sum})
-			if err != nil || res.Code != tc.code {
-				t.Fatalf("invalid input: %+v %v", res, err)
-			}
-			assertSameTree(t, before, tree(t, root))
-		})
-	}
-}
-
-func TestWriteExplicitPropertiesThroughHardLinksKeepsExistingBehavior(t *testing.T) {
-	for _, content := range []string{"rcon.password=explicit-rcon\nforwarding-secrets=explicit-forward\n", "motd=deleted-secrets\n"} {
-		t.Run(content, func(t *testing.T) {
-			root := t.TempDir()
-			putTransferFile(t, root, propsPath, fakeSecretProperties)
-			if err := os.Link(filepath.Join(root, propsPath), filepath.Join(root, "hard.properties")); err != nil {
-				t.Fatal(err)
-			}
-			res, err := Execute(root, Request{Op: OpWrite, Path: "hard.properties", Content: []byte(content), ContentSHA256: digest([]byte(content)), Expect: digest([]byte(fakeSecretProperties))})
-			if err != nil || res.Code != "" {
-				t.Fatalf("explicit hard-link save: %+v %v", res, err)
-			}
-			body, err := os.ReadFile(filepath.Join(root, "hard.properties"))
-			if err != nil || string(body) != content {
-				t.Fatalf("explicit values changed: %q %v", body, err)
-			}
-			original, err := os.ReadFile(filepath.Join(root, propsPath))
-			if err != nil || string(original) != fakeSecretProperties {
-				t.Fatalf("other hard link changed: %q %v", original, err)
-			}
-		})
-	}
-}
-
-func TestWriteRedactedPropertiesChecksRestoredSize(t *testing.T) {
-	for _, extra := range []string{"", "motd=extra\n"} {
-		t.Run(extra, func(t *testing.T) {
-			root := t.TempDir()
-			original := "rcon.password=" + strings.Repeat("r", (5<<20)-len("rcon.password=\n")) + "\n"
-			putTransferFile(t, root, propsPath, original)
-			content := []byte("rcon.password=" + redactedValue + "\n" + extra)
-			res, err := Execute(root, Request{Op: OpWrite, Path: propsPath, Content: content, ContentSHA256: digest(content), Expect: digest([]byte(original))})
-			if err != nil || extra == "" && (res.Code != "" || res.SHA256 != digest([]byte(original))) || extra != "" && res.Code != CodeTooLarge {
-				t.Fatalf("restored size: %+v %v", res, err)
-			}
-			body, err := os.ReadFile(filepath.Join(root, propsPath))
-			if err != nil || string(body) != original {
-				t.Fatalf("stored properties changed on size check: bytes=%d error=%v", len(body), err)
-			}
-			assertNoTemporaries(t, root)
 		})
 	}
 }

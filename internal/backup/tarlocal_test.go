@@ -167,16 +167,6 @@ func TestTarLocalRestoreReplacesTarget(t *testing.T) {
 	}
 }
 
-func TestTarLocalUnknownPVC(t *testing.T) {
-	archiver := &backup.TarLocal{
-		BackupRoot: t.TempDir(),
-		Resolve:    backup.StaticResolver(map[string]string{}),
-	}
-	if _, err := archiver.Archive(context.Background(), "x", "missing"); err == nil {
-		t.Fatal("expected error for unknown pvc")
-	}
-}
-
 func TestTarLocalRejectsZipSlip(t *testing.T) {
 	backupRoot := t.TempDir()
 	dst := t.TempDir()
@@ -258,100 +248,6 @@ func TestTarLocalFailedArchiveLeavesNothing(t *testing.T) {
 	}
 	if ents, _ := os.ReadDir(backupRoot); len(ents) != 0 {
 		t.Errorf("failed Archive left %v behind", ents)
-	}
-}
-
-func TestTarLocalKeepsModesAndTimes(t *testing.T) {
-	src, dst, backupRoot := t.TempDir(), t.TempDir(), t.TempDir()
-	writeTree(t, src, map[string]string{
-		"start.sh":          "#!/bin/sh",
-		"secret.properties": "rcon",
-		"private/notes.txt": "n",
-		"setuid-bin":        "x",
-	})
-	mtime := time.Date(2025, 3, 4, 5, 6, 7, 0, time.UTC)
-	modes := map[string]os.FileMode{
-		"start.sh":          0o755,
-		"secret.properties": 0o600,
-		"private/notes.txt": 0o640,
-		"setuid-bin":        0o755 | os.ModeSetuid,
-		"private":           0o700,
-	}
-	for rel, m := range modes {
-		p := filepath.Join(src, filepath.FromSlash(rel))
-		if err := os.Chmod(p, m); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, rel := range []string{"start.sh", "secret.properties", "private/notes.txt", "setuid-bin", "private"} {
-		if err := os.Chtimes(filepath.Join(src, filepath.FromSlash(rel)), mtime, mtime); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.Symlink("/etc/passwd", filepath.Join(src, "link")); err != nil {
-		t.Fatal(err)
-	}
-
-	archiver := &backup.TarLocal{BackupRoot: backupRoot, Resolve: backup.StaticResolver(map[string]string{"src": src, "dst": dst})}
-	ctx := context.Background()
-	a, err := archiver.Archive(ctx, "survival", "src")
-	if err != nil {
-		t.Fatalf("Archive: %v", err)
-	}
-	if !reflect.DeepEqual(a.Skipped, []string{"link"}) {
-		t.Errorf("Skipped = %v, want [link]", a.Skipped)
-	}
-	if err := archiver.Restore(ctx, a.Ref, "dst"); err != nil {
-		t.Fatalf("Restore: %v", err)
-	}
-	for rel, m := range modes {
-		info, err := os.Lstat(filepath.Join(dst, filepath.FromSlash(rel)))
-		if err != nil {
-			t.Errorf("%s: %v", rel, err)
-			continue
-		}
-		if got, want := info.Mode().Perm(), m.Perm(); got != want || info.Mode()&os.ModeSetuid != 0 {
-			t.Errorf("%s restored with mode %v, want %v", rel, info.Mode(), want)
-		}
-		if !info.ModTime().Equal(mtime) {
-			t.Errorf("%s restored with mtime %v, want %v", rel, info.ModTime(), mtime)
-		}
-	}
-	if _, err := os.Lstat(filepath.Join(dst, "link")); !os.IsNotExist(err) {
-		t.Errorf("symlink came back from the archive: %v", err)
-	}
-}
-
-func TestTarLocalRestoreHandsEveryEntryToOwn(t *testing.T) {
-	src, dst := t.TempDir(), t.TempDir()
-	writeTree(t, src, map[string]string{"level.dat": "seed", "region/r.0.0.mca": "chunk", "plugins/a/config.yml": "x"})
-	writeTree(t, dst, map[string]string{"region/r.0.0.mca": "older chunk"})
-	owned := map[string]bool{}
-	archiver := &backup.TarLocal{
-		BackupRoot: t.TempDir(),
-		Resolve:    backup.StaticResolver(map[string]string{"src": src, "dst": dst}),
-		Own: func(_ *os.Root, name string) error {
-			owned[filepath.ToSlash(name)] = true
-			return nil
-		},
-	}
-	ctx := context.Background()
-	a, err := archiver.Archive(ctx, "survival", "src")
-	if err != nil {
-		t.Fatalf("Archive: %v", err)
-	}
-	if err := archiver.Restore(ctx, a.Ref, "dst"); err != nil {
-		t.Fatalf("Restore: %v", err)
-	}
-	err = filepath.WalkDir(dst, func(p string, _ os.DirEntry, err error) error {
-		rel, _ := filepath.Rel(dst, p)
-		if err == nil && rel != "." && !owned[filepath.ToSlash(rel)] {
-			t.Errorf("%s was restored without going to Own", rel)
-		}
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
 }
 

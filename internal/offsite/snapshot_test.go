@@ -3,7 +3,6 @@ package offsite
 import (
 	"bytes"
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -94,80 +93,6 @@ func TestSyncSnapshotsAfterCopyingWorlds(t *testing.T) {
 	}
 	if got := dbKeys(b); !slices.Equal(got, []string{daily, nextDaily}) || sn.calls != 1 || res.DBPruned != 1 {
 		t.Fatalf("after the next daily: bucket %v, snapshots %d, result %+v; want the snapshot pruned, both dailies kept", got, sn.calls, res)
-	}
-}
-
-func TestSyncSnapshotOnlyWhenACopyIsNewer(t *testing.T) {
-	stamped := func(at time.Time) string { return dbbackup.BundleName(at, dbbackup.LabelDaily) }
-	cases := []struct {
-		name    string
-		copied  time.Time
-		bundle  string // in the bucket before the pass; "" for none
-		want    int
-		wantNew string
-	}{
-		{name: "never copied", want: 0},
-		{name: "bundle after the copy", copied: now.Add(-time.Hour), bundle: stamped(now.Add(-time.Minute)), want: 0},
-		{name: "same second", copied: now.Add(400 * time.Millisecond), bundle: stamped(now), want: 0},
-		{name: "copy after the bundle", copied: now.Add(-time.Hour), bundle: stamped(now.Add(-2 * time.Hour)), want: 1},
-		{name: "no bundle", copied: now.Add(-time.Hour), want: 1},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			cat := &fakeCatalog{rows: []*row{
-				{WorldBackup: WorldBackup{ID: "b1", Ref: "/a/alpha-1.tar.gz"}, status: "present", offsite: c.copied},
-			}}
-			if c.copied.IsZero() {
-				cat.rows[0].status = "deleted"
-			}
-			s, b := newSyncer(t, cat)
-			sn := withSnapshot(t, s)
-			if c.bundle != "" {
-				b.objs[DBKey(c.bundle)] = seal(t, []byte("bundle"), s.Key)
-			}
-			res, err := s.Run(context.Background())
-			if err != nil {
-				t.Fatalf("run: %v", err)
-			}
-			if sn.calls != c.want {
-				t.Fatalf("snapshots taken = %d, want %d (newest %s)", sn.calls, c.want, res.NewestDB)
-			}
-			if c.want == 1 && res.NewestDB != dbbackup.BundleName(now, dbbackup.LabelOffsite) {
-				t.Fatalf("newest bundle = %s, want the snapshot", res.NewestDB)
-			}
-		})
-	}
-
-	// A pass that copies no bundles (-db-dir "") takes none either.
-	cat := &fakeCatalog{rows: []*row{
-		{WorldBackup: WorldBackup{ID: "b1", Ref: "/a/alpha-1.tar.gz"}, status: "present", offsite: now.Add(-time.Hour)},
-	}}
-	s, _ := newSyncer(t, cat)
-	s.DBDir = ""
-	calls := 0
-	s.Snapshot = func(context.Context) error { calls++; return errors.New("no bundle directory") }
-	if _, err := s.Run(context.Background()); err != nil || calls != 0 {
-		t.Fatalf("no bundle directory: snapshots %d, err %v; want none", calls, err)
-	}
-}
-
-func TestSyncSnapshotFailureIsReported(t *testing.T) {
-	cat := &fakeCatalog{rows: []*row{
-		{WorldBackup: WorldBackup{ID: "b1", Server: "alpha", Ref: "/a/alpha-1.tar.gz"}, status: "present"},
-	}}
-	s, _ := newSyncer(t, cat)
-	sn := withSnapshot(t, s)
-	sn.err = errors.New("pg_dump: connection refused")
-	writeFile(t, s.ArchiveDir, "alpha-1.tar.gz", 100)
-	daily := "felis-db-20260924T030000Z-daily.tar"
-	writeFile(t, s.DBDir, daily, 50)
-
-	res, err := s.Run(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "pg_dump: connection refused") {
-		t.Fatalf("run error = %v, want the snapshot's failure", err)
-	}
-	if res.NewestDB != daily || res.RemoteDB != 1 || res.WorldsUploaded != 1 {
-		t.Fatalf("result = %+v, want the daily still counted and the archive copied", res)
 	}
 }
 

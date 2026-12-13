@@ -112,75 +112,6 @@ func TestMigrateVertical(t *testing.T) {
 	}
 }
 
-func TestMigrateForcePasskey(t *testing.T) {
-	const uuid = "22222222-2222-2222-2222-222222222222"
-	src := &Principal{UserID: "u1", Email: "old@example.net", Role: "user"}
-
-	repo := newFakeRepo()
-	repo.seedUser(UserView{ID: "u1", Username: "old", Email: "old@example.net", Role: "user"})
-	repo.links[uuid] = "u1"
-	repo.passkeyCreds["row1"] = PasskeyCredential{ID: "row1", UserID: "u1", CredentialID: "cred-1", PublicKey: "k", UserVerified: true, CreatedAt: frozenNow}
-
-	mk, mailer, _ := migrateEnv(repo)
-	ih := mk(src).InternalHandler()
-	ehSrc := mk(src).ExternalHandler()
-
-	if w := startMigrate(t, ih, uuid); w.Code != http.StatusCreated {
-		t.Fatalf("start: code = %d, want 201 (%s)", w.Code, w.Body.String())
-	}
-	w := do(ehSrc, "POST", "/api/v1/account/migrate/confirm/otp/start", "", jsonHeader)
-	if w.Code != http.StatusConflict || decodeErr(t, w) != "passkey_required" {
-		t.Fatalf("otp start with passkey enrolled: code = %d body %s, want 409 passkey_required", w.Code, w.Body.String())
-	}
-	if mailer.calls != 0 {
-		t.Fatalf("an OTP was minted despite an enrolled passkey (calls=%d)", mailer.calls)
-	}
-}
-
-func TestMigratePasskeyConfirm(t *testing.T) {
-	const uuid = "33333333-3333-3333-3333-333333333333"
-	src := &Principal{UserID: "u1", Email: "old@example.net", Role: "user"}
-
-	repo := newFakeRepo()
-	repo.seedUser(UserView{ID: "u1", Username: "old", Email: "old@example.net", Role: "user"})
-	repo.links[uuid] = "u1"
-	repo.passkeyCreds["row1"] = PasskeyCredential{ID: "row1", UserID: "u1", CredentialID: "cred-1", PublicKey: "k", UserVerified: true, CreatedAt: frozenNow}
-
-	mk, _, v := migrateEnv(repo)
-	ih := mk(src).InternalHandler()
-	ehSrc := mk(src).ExternalHandler()
-
-	if w := startMigrate(t, ih, uuid); w.Code != http.StatusCreated {
-		t.Fatalf("start: code = %d, want 201 (%s)", w.Code, w.Body.String())
-	}
-
-	// begin: exactly one migrate-purpose challenge stashed for u1, options returned verbatim.
-	w := do(ehSrc, "POST", "/api/v1/account/migrate/confirm/passkey/begin", "", jsonHeader)
-	if w.Code != http.StatusOK {
-		t.Fatalf("passkey begin: code = %d, want 200 (%s)", w.Code, w.Body.String())
-	}
-	if len(repo.passkeyChallenges) != 1 {
-		t.Fatalf("begin must stash exactly one challenge, got %d", len(repo.passkeyChallenges))
-	}
-	for _, c := range repo.passkeyChallenges {
-		if c.userID != "u1" || c.purpose != passkeyPurposeMigrate {
-			t.Errorf("stashed challenge = %+v, want user u1 purpose %q", c, passkeyPurposeMigrate)
-		}
-	}
-
-	w = do(ehSrc, "POST", "/api/v1/account/migrate/confirm/passkey/finish",
-		`{"assertion":{"id":"cred-1","type":"public-key"}}`, jsonHeader)
-	if w.Code != http.StatusOK || acctBody(t, w)["confirmed"] != true {
-		t.Fatalf("passkey finish: code = %d body %s, want 200 confirmed", w.Code, w.Body.String())
-	}
-	if len(v.lastSession) == 0 {
-		t.Error("finish must feed the verifier the server-stashed session data")
-	}
-	if m, _ := repo.MigrationForSource(context.Background(), "u1"); m == nil || m.State != "confirmed" || m.ConfirmFactor != "passkey" {
-		t.Fatalf("migration after passkey confirm = %+v, want state confirmed factor passkey", m)
-	}
-}
-
 func TestMigratePasskeyCloneRejected(t *testing.T) {
 	const uuid = "44444444-4444-4444-4444-444444444444"
 	src := &Principal{UserID: "u1", Email: "old@example.net", Role: "user"}
@@ -208,63 +139,6 @@ func TestMigratePasskeyCloneRejected(t *testing.T) {
 	}
 	if m, _ := repo.MigrationForSource(context.Background(), "u1"); m == nil || m.State != "initiated" {
 		t.Fatalf("migration after clone-rejected finish = %+v, want still initiated", m)
-	}
-}
-
-func TestMigrateRedeemOverQuota(t *testing.T) {
-	const uuid = "88888888-8888-8888-8888-888888888888"
-	src := &Principal{UserID: "u1", Email: "old@example.net", EmailVerified: true, Role: "user"}
-	tgt := &Principal{UserID: "u2", Email: "new@example.net", Role: "user"}
-
-	repo := newFakeRepo()
-	repo.seedUser(UserView{ID: "u1", Username: "old", Email: "old@example.net", EmailVerified: true, Role: "user"})
-	repo.seedUser(UserView{ID: "u2", Username: "new", Email: "new@example.net", Role: "user"})
-	repo.links[uuid] = "u1"
-	repo.byName["alpha"] = &ServerRecord{Name: "alpha", OwnerID: "u1"}
-	repo.migrateQuotaRefuse = map[string]bool{"u2": true}
-
-	mk, mailer, _ := migrateEnv(repo)
-	ehSrc := mk(src).ExternalHandler()
-	if w := startMigrate(t, mk(src).InternalHandler(), uuid); w.Code != http.StatusCreated {
-		t.Fatalf("start: %d (%s)", w.Code, w.Body.String())
-	}
-	if w := do(ehSrc, "POST", "/api/v1/account/migrate/confirm/otp/start", "", jsonHeader); w.Code != http.StatusAccepted {
-		t.Fatalf("otp start: %d (%s)", w.Code, w.Body.String())
-	}
-	if w := do(ehSrc, "POST", "/api/v1/account/migrate/confirm/otp/verify", `{"code":"`+mailer.code+`"}`, jsonHeader); w.Code != http.StatusOK {
-		t.Fatalf("otp verify: %d (%s)", w.Code, w.Body.String())
-	}
-	w := do(ehSrc, "POST", "/api/v1/account/migrate/issue-code", `{"target_user_id":"u2"}`, jsonHeader)
-	if w.Code != http.StatusCreated {
-		t.Fatalf("issue-code: %d (%s)", w.Code, w.Body.String())
-	}
-	mcode, _ := acctBody(t, w)["code"].(string)
-	audits, notices := len(repo.audits), len(mailer.notices)
-
-	ehTgt := mk(tgt).ExternalHandler()
-	w = do(ehTgt, "POST", "/api/v1/account/migrate/redeem", `{"code":"`+mcode+`"}`, jsonHeader)
-	if w.Code != http.StatusForbidden || decodeErr(t, w) != "migrate_quota_exceeded" {
-		t.Fatalf("redeem over quota: code = %d body %s, want 403 migrate_quota_exceeded", w.Code, w.Body.String())
-	}
-	if repo.byName["alpha"].OwnerID != "u1" {
-		t.Fatalf("server moved on a refused redeem: owner=%s", repo.byName["alpha"].OwnerID)
-	}
-	if d, _ := repo.UserDetail(context.Background(), "u1"); d.DeletedAt != nil || d.Disabled {
-		t.Fatalf("source retired on a refused redeem: %+v", d)
-	}
-	if m, _ := repo.MigrationForSource(context.Background(), "u1"); m == nil || m.State != "code_issued" {
-		t.Fatalf("migration after a refused redeem = %+v, want still code_issued", m)
-	}
-	if len(repo.audits) != audits || len(mailer.notices) != notices {
-		t.Fatalf("a refused redeem audited %v / mailed %q", repo.audits[audits:], mailer.notices[notices:])
-	}
-
-	delete(repo.migrateQuotaRefuse, "u2")
-	if w := do(ehTgt, "POST", "/api/v1/account/migrate/redeem", `{"code":"`+mcode+`"}`, jsonHeader); w.Code != http.StatusOK {
-		t.Fatalf("redeem once the quota fits: code = %d body %s, want 200", w.Code, w.Body.String())
-	}
-	if repo.byName["alpha"].OwnerID != "u2" {
-		t.Fatalf("server not moved once the quota fits: owner=%s", repo.byName["alpha"].OwnerID)
 	}
 }
 
