@@ -7,19 +7,22 @@ import (
 	"felis.lolicon.best/internal/placement"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
 )
 
-// freeMemory reports what each online, schedulable node can still promise a new server.
-func (e nodeExecutor) freeMemory(ctx context.Context) ([]nodecontrol.NodeMemory, error) {
-	nodes, err := e.cs.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return nil, err
+// clusterFreeMemory reports what each online, schedulable node can still promise a new server.
+func clusterFreeMemory(cs kubernetes.Interface) func(context.Context) ([]nodecontrol.NodeMemory, error) {
+	return func(ctx context.Context) ([]nodecontrol.NodeMemory, error) {
+		nodes, err := cs.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return nil, err
+		}
+		pods, err := cs.CoreV1().Pods("").List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return nil, err
+		}
+		return unrequestedMemory(nodes.Items, pods.Items), nil
 	}
-	pods, err := e.cs.CoreV1().Pods("").List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return nil, err
-	}
-	return unrequestedMemory(nodes.Items, pods.Items), nil
 }
 
 // unrequestedMemory subtracts what the live pods bound to each node request from its allocatable memory, the sum the scheduler admits a pod against.

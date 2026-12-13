@@ -32,7 +32,6 @@ import (
 	"felis.lolicon.best/internal/mailsettings"
 	"felis.lolicon.best/internal/metrics"
 	"felis.lolicon.best/internal/naming"
-	"felis.lolicon.best/internal/nodecontrol"
 	"felis.lolicon.best/internal/panel"
 	"felis.lolicon.best/internal/passkey"
 	"felis.lolicon.best/internal/placement"
@@ -539,13 +538,9 @@ func buildAPIHandler(d apiBuildDeps, stderr io.Writer) (*api.API, error) {
 	if d.distribution != nil {
 		a.Distribution = d.distribution
 	}
-	if socket := os.Getenv("FELIS_NODE_CONTROL_SOCKET"); socket != "" {
-		hostOps := nodecontrol.NewClient(socket)
-		a.NodeControl = hostOps
-		a.FreeMemory = hostOps.FreeMemory
-		a.Usage.ReadIO = hostOps.IO
-		d.cluster.NodeMaintenanceGuard = api.NodeMaintenanceGuard(a.NodeControl)
-	} else if d.cl != nil {
+	if d.cl != nil {
+		a.FreeMemory = clusterFreeMemory(d.clientset)
+		a.Usage.ReadIO = newClusterNodeIO(d.clientset, podNamespace()).sample
 		nc := newInClusterNodeControl(d.cl, platform.DefaultControlNamespace, d.cfg)
 		nc.db, nc.dbCronJob, nc.watchdogCM = d.db, os.Getenv("FELIS_DB_BACKUP_CRONJOB"), os.Getenv("FELIS_WATCHDOG_CONFIGMAP")
 		nc.offsiteCronJob = os.Getenv("FELIS_OFFSITE_CRONJOB")
@@ -603,9 +598,7 @@ func startAPIListeners(internalAddr, externalAddr, httpsAddr, metricsAddr, tlsCe
 func newAPILeaderLoops(a *api.API, cfg *config.Config, db *sql.DB, cl client.Client, cluster *api.K8sCluster, builder *build.Builder, submissions *submit.Manager, archive *api.ArchivePolicy, repo *api.PGRepo, jobStatus *api.K8sJobStatus, rcfg reaper.Config, diskFiles *fileedit.Editor, backuper api.Backuper, distribution *distributed.Manager, stderr io.Writer) func(context.Context) {
 	// These loops run only in the felis-api instance holding the lease (leadLoops).
 	return func(ctx context.Context) {
-		if os.Getenv("FELIS_NODE_CONTROL_SOCKET") == "" {
-			go keepPlayerEntry(ctx, cl, cfg, stderr)
-		}
+		go keepPlayerEntry(ctx, cl, cfg, stderr)
 		go sampleUsage(ctx, a, stderr)
 		if diskFiles != nil {
 			go sampleDiskUsage(ctx, cluster, diskFiles, stderr)

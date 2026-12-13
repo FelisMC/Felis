@@ -271,6 +271,7 @@ jobs:
           k3s kubectl -n felis rollout status deploy/felis-operator --timeout=3m
           k3s kubectl -n felis rollout status deploy/felis-api --timeout=3m
           k3s kubectl -n felis rollout status deploy/felis-artifacts --timeout=3m
+          k3s kubectl -n felis rollout status ds/felis-node-io --timeout=3m
 
       - name: Verify pods and setup-link
         env:
@@ -608,6 +609,14 @@ jobs:
           }
           # The panel's world backup reaches the internal backup route with the ops token.
           k3s kubectl -n minecraft wait --for=jsonpath='{.status.phase}'=Running minecraftserver/e2e --timeout=2m
+          curl -sfk -b /tmp/e2e-cookies.txt -o /tmp/e2e-body.json "${base}/api/v1/fleet/usage?include=free_memory"
+          python3 -c '
+          import json, sys
+          u = json.load(open("/tmp/e2e-body.json"))
+          free = u.get("freeMemory") or []
+          assert any(m["node"] == sys.argv[1] and m["bytes"] > 0 and m.get("capacity", 0) > 0 for m in free), ("no free memory for the node", free)
+          assert any(p.get("ioLatencyMs") is not None for p in u.get("history", [])), ("no IO latency sample", u.get("history", [])[-3:])
+          ' "$(k3s kubectl get nodes -o jsonpath='{.items[0].metadata.name}')"
           run_task '{"action":"backup-now","params":{"servers":"e2e"}}'
           test "$(sql "SELECT count(*) FROM world_backups WHERE server_name = 'e2e' AND reason = 'manual' AND status = 'present'")" -ge 1
           test "$(sql "SELECT count(*) FROM audit_logs WHERE action = 'backup.create' AND source = 'internal:ops' AND actor = 'host-task:${task}'")" = 1
