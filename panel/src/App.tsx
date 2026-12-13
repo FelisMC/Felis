@@ -10,6 +10,7 @@ import { RequireAuth } from "@/components/RequireAuth";
 import { RequireOwner } from "@/components/RequireOwner";
 import { FullFelisOnly, NanoSwitch } from "@/components/InstallGate";
 import { SetupRequiredRedirect } from "@/components/SetupRequiredRedirect";
+import { ReauthHost } from "@/components/ReauthDialog";
 import { Loading } from "@/components/States";
 import { ToastProvider } from "@/components/Toaster";
 import { ValidParam } from "@/components/ValidParam";
@@ -89,6 +90,7 @@ export default function App() {
         <FeaturesProvider>
         <BrowserRouter>
         <SetupRequiredRedirect />
+        <ReauthHost />
         <Routes>
           {/* Pre-app sign-in surface (passwordless). It sits outside
               RequireAuth — RequireAuth redirects here — and outside AppShell, so

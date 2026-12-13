@@ -13,7 +13,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { api, clientError, humanizeError } from "@/lib/api";
+import { api, clientError, humanizeError, setReauthPrompt } from "@/lib/api";
 import { useAsync } from "@/lib/hooks";
 import { requestAssertion } from "@/lib/passkey";
 import { useTier } from "@/lib/tier";
@@ -67,6 +67,16 @@ export function useReauth() {
 
   const dialog = <ReauthDialog open={open} onDone={() => finish(true)} onCancel={() => finish(false)} />;
   return { guard, confirm, dialog };
+}
+
+// ReauthHost asks for the proof whenever any request is refused with reauth_required, then the request is retried.
+export function ReauthHost() {
+  const { confirm, dialog } = useReauth();
+  useEffect(() => {
+    setReauthPrompt(confirm);
+    return () => setReauthPrompt(null);
+  }, [confirm]);
+  return dialog;
 }
 
 function ReauthDialog({ open, onDone, onCancel }: { open: boolean; onDone: () => void; onCancel: () => void }) {

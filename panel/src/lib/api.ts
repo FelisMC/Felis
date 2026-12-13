@@ -197,8 +197,38 @@ export function urlPath(strings: TemplateStringsArray, ...values: string[]): str
   return out;
 }
 
+// The app shell registers how to obtain a fresh identity proof; a request refused with reauth_required asks it once and is retried.
+let reauthPrompt: (() => Promise<boolean>) | null = null;
+let pendingProof: Promise<boolean> | null = null;
+
+// Passkey creation needs the user's own click after the proof, so its callers ask for the proof themselves.
+const CALLER_PROVES: ReadonlySet<string> = new Set(["/account/passkey/register/begin"]);
+
+export function setReauthPrompt(prompt: (() => Promise<boolean>) | null): void {
+  reauthPrompt = prompt;
+}
+
+function proveRecent(prompt: () => Promise<boolean>): Promise<boolean> {
+  pendingProof ??= prompt().finally(() => {
+    pendingProof = null;
+  });
+  return pendingProof;
+}
+
 // Preserve HTTP status even for non-JSON upstream errors.
 async function fetchOK(path: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetchOnce(path, init);
+  } catch (e) {
+    const prompt = reauthPrompt;
+    const replayable = !(typeof ReadableStream !== "undefined" && init.body instanceof ReadableStream);
+    if ((e as ApiError).code !== "reauth_required" || !prompt || CALLER_PROVES.has(path) || !replayable) throw e;
+    if (!(await proveRecent(prompt))) throw clientError("reauth_cancelled");
+    return fetchOnce(path, init);
+  }
+}
+
+async function fetchOnce(path: string, init: RequestInit): Promise<Response> {
   const { apiBase } = await loadConfig();
   let res: Response;
   try {
