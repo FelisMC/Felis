@@ -17,7 +17,6 @@ import { BrandingCard } from "@/components/BrandingCard";
 import { APITokenSettingsCard } from "@/components/APITokenSettingsCard";
 import { PageHeader } from "@/components/PageHeader";
 import { MessageLine } from "@/components/MessageLine";
-import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -40,7 +39,6 @@ export function PlatformSettingsPage() {
   const { t } = useTranslation("admin");
   const caps = useCapabilities();
   const query = useAsync(api.getWakePolicy, []);
-  const reauth = useReauth();
   const cards = usePageRefresh();
   const [params, setParams] = useSearchParams();
   const requested = params.get("tab");
@@ -75,11 +73,11 @@ export function PlatformSettingsPage() {
     setSaving(true);
     setMessage(null);
     try {
-      const policy = await reauth.guard(() => api.setWakePolicy({ maxRunningServers: Number(limit), wakeCooldownSeconds: Number(cooldown), revision: saved.revision }));
+      const policy = await api.setWakePolicy({ maxRunningServers: Number(limit), wakeCooldownSeconds: Number(cooldown), revision: saved.revision });
       load(policy);
       setMessage({ kind: "success", text: t("platform_saved") });
     } catch (error) {
-      if (!isReauthCancelled(error)) setMessage({ kind: "error", text: humanizeError(error) });
+      setMessage({ kind: "error", text: humanizeError(error) });
     } finally { setSaving(false); }
   }
   return <RefreshContext.Provider value={cards.scope}><div className="space-y-6">
@@ -203,6 +201,5 @@ export function PlatformSettingsPage() {
     </div>
     {caps.isDistributed && <FailoverPolicyCard />}
     </div>
-    {reauth.dialog}
   </div></RefreshContext.Provider>;
 }

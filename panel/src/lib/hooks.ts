@@ -188,11 +188,9 @@ export interface ActionMessage {
   text: string;
 }
 
-export function useAsyncAction(options?: { ignoreError?: (error: unknown) => boolean }) {
+export function useAsyncAction() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<ActionMessage | null>(null);
-  const ignoreRef = useRef(options?.ignoreError);
-  ignoreRef.current = options?.ignoreError;
 
   const clear = useCallback(() => setMessage(null), []);
 
@@ -204,9 +202,7 @@ export function useAsyncAction(options?: { ignoreError?: (error: unknown) => boo
       if (successText) setMessage({ kind: "success", text: successText });
       return result;
     } catch (error) {
-      if (!ignoreRef.current?.(error)) {
-        setMessage({ kind: "error", text: humanizeError(error) });
-      }
+      setMessage({ kind: "error", text: humanizeError(error) });
       return undefined;
     } finally {
       setBusy(false);

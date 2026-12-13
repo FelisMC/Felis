@@ -5,7 +5,6 @@ import { useTranslation } from "react-i18next";
 import { PageHeader } from "@/components/PageHeader";
 import { PageTabs } from "@/components/PageTabs";
 import { MessageLine } from "@/components/MessageLine";
-import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
@@ -29,7 +28,6 @@ export function ImagesHubPage() {
   const { t } = useTranslation("admin");
   const { features, loaded, apply } = useFeatures();
   const { isOwner } = useTier();
-  const reauth = useReauth();
   const [params, setParams] = useSearchParams();
   const requested = params.get("tab");
   const tab: HubTab = HUB_TABS.some((x) => x.key === requested) ? (requested as HubTab) : "images";
@@ -44,18 +42,16 @@ export function ImagesHubPage() {
     setToggleError(null);
     try {
       const latest = await api.getFeatures();
-      const next = await reauth.guard(() =>
-        api.setFeatures({
-          mode: latest.mode,
-          useLobby: latest.lobbyAvailable ? latest.useLobby : false,
-          customImages: latest.customImages,
-          allowSubmissions: checked,
-          revision: latest.revision,
-        }),
-      );
+      const next = await api.setFeatures({
+        mode: latest.mode,
+        useLobby: latest.lobbyAvailable ? latest.useLobby : false,
+        customImages: latest.customImages,
+        allowSubmissions: checked,
+        revision: latest.revision,
+      });
       apply(next);
     } catch (err) {
-      if (!isReauthCancelled(err)) setToggleError(humanizeError(err));
+      setToggleError(humanizeError(err));
     } finally {
       setSavingToggle(false);
     }
@@ -134,7 +130,6 @@ export function ImagesHubPage() {
           <SubmissionsPage embedded />
         </div>
       )}
-      {reauth.dialog}
     </div>
   );
 }

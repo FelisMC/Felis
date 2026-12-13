@@ -15,7 +15,6 @@ import { MessageLine } from "@/components/MessageLine";
 import { api, humanizeError } from "@/lib/api";
 import { formatAbsolute, formatRelative } from "@/lib/format";
 import type { RetireState } from "@/lib/types";
-import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { cn } from "@/lib/utils";
 
 // Retirement holds the server stopped; only administrators can cancel deletion.
@@ -220,7 +219,6 @@ function RetireDialog({
   const [error, setError] = useState<string | null>(null);
   const del = mode === "delete";
   const stopping = mode === "stop";
-  const reauth = useReauth();
   const [accepted, setAccepted] = useState(false);
 
   function setOpen(open: boolean) {
@@ -233,7 +231,7 @@ function RetireDialog({
     setError(null);
     try {
       if (stopping) {
-        await reauth.guard(() => api.emergencyStop(name, typed));
+        await api.emergencyStop(name, typed);
         setAccepted(true);
         setBusy(false);
         onDone();
@@ -244,7 +242,7 @@ function RetireDialog({
       onClose();
       onDone();
     } catch (e) {
-      if (!isReauthCancelled(e)) setError(humanizeError(e));
+      setError(humanizeError(e));
       setBusy(false);
     }
   }
@@ -260,7 +258,6 @@ function RetireDialog({
   }
 
   return (
-    <>
     <Dialog open onOpenChange={setOpen}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
@@ -301,7 +298,5 @@ function RetireDialog({
         />
       </DialogContent>
     </Dialog>
-    {reauth.dialog}
-    </>
   );
 }

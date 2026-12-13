@@ -7,14 +7,12 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { InlineError } from "@/components/MessageLine";
-import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { TotpQrButton } from "@/components/TotpQrButton";
 import { api, humanizeError } from "@/lib/api";
 import { useAsync } from "@/lib/hooks";
 
 export function AuthFactorsCard({ isOwner }: { isOwner: boolean }) {
   const { t } = useTranslation(["account", "auth"]);
-  const reauth = useReauth();
   const totp = useAsync(() => api.totpStatus(), []);
   const ownerPw = useAsync(async () => (isOwner ? api.ownerPasswordStatus() : { enabled: false }), [isOwner]);
 
@@ -29,11 +27,11 @@ export function AuthFactorsCard({ isOwner }: { isOwner: boolean }) {
     setBusy(true);
     setError(null);
     try {
-      const res = await reauth.guard(() => api.totpEnrollBegin());
+      const res = await api.totpEnrollBegin();
       setPending({ secret: res.secret, otpauth_uri: res.otpauth_uri });
       setCode("");
     } catch (err) {
-      if (!isReauthCancelled(err)) setError(humanizeError(err));
+      setError(humanizeError(err));
     } finally {
       setBusy(false);
     }
@@ -45,12 +43,12 @@ export function AuthFactorsCard({ isOwner }: { isOwner: boolean }) {
     setBusy(true);
     setError(null);
     try {
-      await reauth.guard(() => api.totpEnrollFinish(code.trim()));
+      await api.totpEnrollFinish(code.trim());
       setPending(null);
       setCode("");
       totp.reload();
     } catch (err) {
-      if (!isReauthCancelled(err)) setError(humanizeError(err));
+      setError(humanizeError(err));
     } finally {
       setBusy(false);
     }
@@ -61,10 +59,10 @@ export function AuthFactorsCard({ isOwner }: { isOwner: boolean }) {
     setBusy(true);
     setError(null);
     try {
-      await reauth.guard(() => api.totpDelete());
+      await api.totpDelete();
       totp.reload();
     } catch (err) {
-      if (!isReauthCancelled(err)) setError(humanizeError(err));
+      setError(humanizeError(err));
     } finally {
       setBusy(false);
     }
@@ -75,10 +73,10 @@ export function AuthFactorsCard({ isOwner }: { isOwner: boolean }) {
     setBusy(true);
     setError(null);
     try {
-      await reauth.guard(() => api.ownerPasswordDisable());
+      await api.ownerPasswordDisable();
       ownerPw.reload();
     } catch (err) {
-      if (!isReauthCancelled(err)) setError(humanizeError(err));
+      setError(humanizeError(err));
     } finally {
       setBusy(false);
     }
@@ -184,7 +182,6 @@ export function AuthFactorsCard({ isOwner }: { isOwner: boolean }) {
         )}
 
         <InlineError message={error} />
-        {reauth.dialog}
       </CardContent>
     </Card>
   );

@@ -388,7 +388,7 @@
   "startup_waiting_resources": "等待资源",
   "startup_failed_hint": "请根据报错检查镜像、配置与内存。修正问题后再重新启动服务器。",
   "emergency_stop": "应急停止",
-  "emergency_stop_warning": "普通停止无响应时，可直接将工作负载副本数设为零，绕过游戏进程及 Operator，并保留正常终止宽限期。世界数据不删除，但未保存的更改可能丢失。执行前须重新验证身份。",
+  "emergency_stop_warning": "普通停止无响应时，可直接将工作负载副本数设为零，绕过游戏进程及 Operator，并保留正常终止宽限期。世界数据不删除，但未保存的更改可能丢失。",
   "emergency_stop_accepted": "停止意图已保存，工作负载副本数已设为零。系统将继续检查 Pod 退出状态；请求受理不代表进程已停止。",
   "emergency_stop_unknown": "操作结果尚未确认。停止意图可能已经保存，请重新读取状态；若控制 API 不可达，请使用主机侧恢复步骤。",
   "host_recovery": "主机侧应急停止步骤",

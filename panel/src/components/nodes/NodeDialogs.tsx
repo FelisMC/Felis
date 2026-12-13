@@ -6,13 +6,11 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { InlineConfirm } from "@/components/InlineConfirm";
 import { InlineError } from "@/components/MessageLine";
-import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { api, humanizeError } from "@/lib/api";
 import { useAsync, usePolling } from "@/lib/hooks";
 
 export function UnfenceController({ node, onChanged }: { node: string; onChanged: () => void }) {
   const { t } = useTranslation("servers");
-  const reauth = useReauth();
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [started, setStarted] = useState(false);
@@ -20,9 +18,9 @@ export function UnfenceController({ node, onChanged }: { node: string; onChanged
   async function unfence() {
     setBusy(true); setError(null);
     try {
-      await reauth.guard(() => api.startNodeTask({ action: "unfence", name: node, confirmMaintenance: true }));
+      await api.startNodeTask({ action: "unfence", name: node, confirmMaintenance: true });
       setStarted(true); setConfirming(false); onChanged();
-    } catch (e) { if (!isReauthCancelled(e)) setError(humanizeError(e)); }
+    } catch (e) { setError(humanizeError(e)); }
     finally { setBusy(false); }
   }
   function renderUnfenceStatus() {
@@ -49,7 +47,6 @@ export function UnfenceController({ node, onChanged }: { node: string; onChanged
   return <div className="basis-full space-y-2">
     {renderUnfenceStatus()}
     {error && <InlineError message={error} />}
-    {reauth.dialog}
   </div>;
 }
 

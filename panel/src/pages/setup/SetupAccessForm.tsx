@@ -271,7 +271,6 @@ export function SetupAccessForm({ overview }: { overview: OverviewQuery }) {
           }
         }}
       />
-      {host.reauth.dialog}
     </div>
   );
 }

@@ -3,7 +3,6 @@ import { Fingerprint, KeyRound, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ConfirmFooter } from "@/components/ConfirmFooter";
 import { InlineError, MessageLine } from "@/components/MessageLine";
-import { isReauthCancelled, isReauthRequired, type useReauth } from "@/components/ReauthDialog";
 import { ErrorState, Loading } from "@/components/States";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -28,13 +27,11 @@ export function PasskeysCard({
   passkeys,
   credentials,
   keepLastPasskey,
-  reauth,
   onSessionsInvalidated,
 }: {
   passkeys: ReturnType<typeof useAsync<{ credentials: PasskeyCredential[] }>>;
   credentials: PasskeyCredential[];
   keepLastPasskey: boolean;
-  reauth: ReturnType<typeof useReauth>;
   onSessionsInvalidated: () => void;
 }) {
   const { t, i18n } = useTranslation("account");
@@ -71,15 +68,7 @@ export function PasskeysCard({
     abortControllerRef.current = controller;
 
     try {
-      let options;
-      try {
-        options = await api.passkeyRegisterBegin();
-      } catch (err) {
-        if (!isReauthRequired(err)) throw err;
-        // Confirmation consumes the user activation token required by credentials.create.
-        if (await reauth.confirm()) setPasskeyNotice(t("reauth_done_continue"));
-        return;
-      }
+      const options = await api.passkeyRegisterBegin();
       const publicKey: PublicKeyCredentialCreationOptions = {
         ...options,
         challenge: base64urlToBytes(options.challenge),
@@ -130,12 +119,11 @@ export function PasskeysCard({
     setDeletingPasskey(true);
     setDeleteError(null);
     try {
-      await reauth.guard(() => api.passkeyDelete(pendingDelete.id));
+      await api.passkeyDelete(pendingDelete.id);
       setPendingDelete(null);
       onSessionsInvalidated();
       await passkeys.reload();
     } catch (err) {
-      if (isReauthCancelled(err)) return;
       void passkeys.reload();
       if ((err as { code?: string }).code === "not_found") {
         setPendingDelete(null);

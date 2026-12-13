@@ -7,13 +7,11 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { InlineError } from "@/components/MessageLine";
-import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { TotpQrButton } from "@/components/TotpQrButton";
 import { api, humanizeError } from "@/lib/api";
 
 export function TOTPEnrollPane({ onEnrolled }: { onEnrolled: () => Promise<void> }) {
   const { t } = useTranslation("auth");
-  const reauth = useReauth();
   const [pending, setPending] = useState<{ secret: string; otpauth_uri: string } | null>(null);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
@@ -25,11 +23,11 @@ export function TOTPEnrollPane({ onEnrolled }: { onEnrolled: () => Promise<void>
     setBusy(true);
     setError(null);
     try {
-      const data = await reauth.guard(() => api.totpEnrollBegin());
+      const data = await api.totpEnrollBegin();
       setPending({ secret: data.secret, otpauth_uri: data.otpauth_uri });
       setCode("");
     } catch (err) {
-      if (!isReauthCancelled(err)) setError(humanizeError(err));
+      setError(humanizeError(err));
     } finally {
       setBusy(false);
     }
@@ -41,12 +39,12 @@ export function TOTPEnrollPane({ onEnrolled }: { onEnrolled: () => Promise<void>
     setBusy(true);
     setError(null);
     try {
-      await reauth.guard(() => api.totpEnrollFinish(code.trim()));
+      await api.totpEnrollFinish(code.trim());
       setPending(null);
       setCode("");
       await onEnrolled();
     } catch (err) {
-      if (!isReauthCancelled(err)) setError(humanizeError(err));
+      setError(humanizeError(err));
     } finally {
       setBusy(false);
     }
@@ -110,7 +108,6 @@ export function TOTPEnrollPane({ onEnrolled }: { onEnrolled: () => Promise<void>
           <InlineError message={error} />
         </form>
       )}
-      {reauth.dialog}
     </div>
   );
 }
@@ -125,7 +122,6 @@ export function EmergencyPasswordPane({
   onChanged: () => Promise<void>;
 }) {
   const { t } = useTranslation("auth");
-  const reauth = useReauth();
   const [ack, setAck] = useState(false);
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -138,13 +134,13 @@ export function EmergencyPasswordPane({
     setBusy(true);
     setError(null);
     try {
-      await reauth.guard(() => api.ownerPasswordSet(password, true));
+      await api.ownerPasswordSet(password, true);
       setPassword("");
       setConfirm("");
       setAck(false);
       await onChanged();
     } catch (err) {
-      if (!isReauthCancelled(err)) setError(humanizeError(err));
+      setError(humanizeError(err));
     } finally {
       setBusy(false);
     }
@@ -155,10 +151,10 @@ export function EmergencyPasswordPane({
     setBusy(true);
     setError(null);
     try {
-      await reauth.guard(() => api.ownerPasswordDisable());
+      await api.ownerPasswordDisable();
       await onChanged();
     } catch (err) {
-      if (!isReauthCancelled(err)) setError(humanizeError(err));
+      setError(humanizeError(err));
     } finally {
       setBusy(false);
     }
@@ -182,7 +178,6 @@ export function EmergencyPasswordPane({
           </Button>
         )}
         <InlineError message={error} />
-        {reauth.dialog}
       </div>
     );
   }
@@ -230,7 +225,6 @@ export function EmergencyPasswordPane({
         {busy && <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />}
         {t("setup_password_submit")}
       </Button>
-      {reauth.dialog}
     </form>
   );
 }

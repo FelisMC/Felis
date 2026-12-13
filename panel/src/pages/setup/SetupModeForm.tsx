@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { MessageLine } from "@/components/MessageLine";
-import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { EulaCheckbox } from "@/components/SoftwarePicker";
 import { api, humanizeError } from "@/lib/api";
 import { normalizeFeaturesDraft } from "@/lib/capabilities";
@@ -18,7 +17,6 @@ export function SetupModeForm() {
   const { t } = useTranslation(["auth", "admin"]);
   const { apply } = useFeatures();
   const query = useAsync(api.getFeatures, []);
-  const reauth = useReauth();
   const [saved, setSaved] = useState<PlatformFeaturesSettings | null>(null);
   const [draft, setDraft] = useState<PlatformFeaturesSettings>(INITIAL_FEATURES);
   const [lobbyEula, setLobbyEula] = useState(false);
@@ -54,24 +52,22 @@ export function SetupModeForm() {
     setSaving(true);
     setMessage(null);
     try {
-      const next = await reauth.guard(() =>
-        api.setFeatures({
-          mode: normalized.mode,
-          useLobby: saved.lobbyAvailable ? normalized.useLobby : false,
-          ...(needsLobbyEula ? { acceptLobbyEula: lobbyEula } : {}),
-          customImages: normalized.customImages,
-          allowSubmissions: normalized.mode === "community" && normalized.customImages ? normalized.allowSubmissions : false,
-          syncRequireAccountLink: normalized.mode !== saved.mode,
-          revision: saved.revision,
-        }),
-      );
+      const next = await api.setFeatures({
+        mode: normalized.mode,
+        useLobby: saved.lobbyAvailable ? normalized.useLobby : false,
+        ...(needsLobbyEula ? { acceptLobbyEula: lobbyEula } : {}),
+        customImages: normalized.customImages,
+        allowSubmissions: normalized.mode === "community" && normalized.customImages ? normalized.allowSubmissions : false,
+        syncRequireAccountLink: normalized.mode !== saved.mode,
+        revision: saved.revision,
+      });
       setSaved(next);
       setDraft(next);
       setLobbyEula(false);
       apply(next);
       setMessage({ kind: "success", text: t("admin:features_saved") });
     } catch (err) {
-      if (!isReauthCancelled(err)) setMessage({ kind: "error", text: humanizeError(err) });
+      setMessage({ kind: "error", text: humanizeError(err) });
     } finally {
       setSaving(false);
     }
@@ -169,7 +165,6 @@ export function SetupModeForm() {
           {t("admin:features_save")}
         </Button>
       </div>
-      {reauth.dialog}
     </div>
   );
 }

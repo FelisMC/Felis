@@ -28,7 +28,6 @@ export function SettingsCard({
   onDiscard,
   onSave,
   contentClassName,
-  extra,
   children,
 }: {
   icon: LucideIcon;
@@ -48,7 +47,6 @@ export function SettingsCard({
   onDiscard: () => void;
   onSave: () => void;
   contentClassName?: string;
-  extra?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -86,7 +84,6 @@ export function SettingsCard({
           </Button>
         </div>
       </CardFooter>
-      {extra}
     </Card>
   );
 }

@@ -10,7 +10,6 @@ import { Label } from "@/components/ui/label";
 import { Loading, ErrorState } from "@/components/States";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { InlineError, MessageLine } from "@/components/MessageLine";
-import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { api, humanizeError } from "@/lib/api";
 import { formatAbsolute, formatRelative } from "@/lib/format";
@@ -176,7 +175,6 @@ export function AccountAPITokensCard() {
 
 function CreateTokenDialog({ canCreateAdmin, onClose }: { canCreateAdmin: boolean; onClose: (created: boolean) => void }) {
   const { t } = useTranslation("account");
-  const reauth = useReauth();
   const [name, setName] = useState("");
   const [admin, setAdmin] = useState(false);
   const [expiry, setExpiry] = useState<Expiry>("90");
@@ -200,86 +198,83 @@ function CreateTokenDialog({ canCreateAdmin, onClose }: { canCreateAdmin: boolea
     setError(null);
     const body = { name: name.trim(), expires_at: expiresAt(expiry), admin: admin || undefined };
     try {
-      setCreated(await reauth.guard(() => api.createAPIToken(body)));
+      setCreated(await api.createAPIToken(body));
     } catch (err) {
-      if (!isReauthCancelled(err)) setError(humanizeError(err));
+      setError(humanizeError(err));
     } finally {
       setSubmitting(false);
     }
   }
 
   return (
-    <>
-      <Dialog
-        open
-        onOpenChange={(open) => {
-          if (!open && !created && !submitting) onClose(false);
-        }}
-      >
-        <DialogContent hideClose={created !== null || submitting}>
-          {created ? (
-            <CreatedKey created={created} onDone={() => onClose(true)} />
-          ) : (
-            <form onSubmit={(e) => void submit(e)} className="grid gap-4">
-              <DialogHeader>
-                <DialogTitle>{t("api_token_create_title")}</DialogTitle>
-                <DialogDescription>{t("api_token_create_desc")}</DialogDescription>
-              </DialogHeader>
-              <div className="grid gap-2">
-                <Label htmlFor="api-token-name">{t("api_token_name")}</Label>
-                <Input
-                  id="api-token-name"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder={t("api_token_name_placeholder")}
-                  autoComplete="off"
-                  spellCheck={false}
-                  disabled={submitting}
-                  aria-invalid={tooLong}
-                />
-                <p className={tooLong ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
-                  {t("api_token_name_hint")}
-                </p>
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !created && !submitting) onClose(false);
+      }}
+    >
+      <DialogContent hideClose={created !== null || submitting}>
+        {created ? (
+          <CreatedKey created={created} onDone={() => onClose(true)} />
+        ) : (
+          <form onSubmit={(e) => void submit(e)} className="grid gap-4">
+            <DialogHeader>
+              <DialogTitle>{t("api_token_create_title")}</DialogTitle>
+              <DialogDescription>{t("api_token_create_desc")}</DialogDescription>
+            </DialogHeader>
+            <div className="grid gap-2">
+              <Label htmlFor="api-token-name">{t("api_token_name")}</Label>
+              <Input
+                id="api-token-name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={t("api_token_name_placeholder")}
+                autoComplete="off"
+                spellCheck={false}
+                disabled={submitting}
+                aria-invalid={tooLong}
+              />
+              <p className={tooLong ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
+                {t("api_token_name_hint")}
+              </p>
+            </div>
+            <div className="grid gap-2">
+              <span className="text-sm font-medium leading-none">{t("api_token_expiry")}</span>
+              <SegmentedControl
+                label={t("api_token_expiry")}
+                value={expiry}
+                onChange={setExpiry}
+                segments={options.map((key) => ({ key, label: t(`api_token_expiry_${key}`) }))}
+              />
+            </div>
+            {canCreateAdmin && (
+              <div className="grid gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3">
+                <label htmlFor="api-token-admin" className="flex cursor-pointer items-center gap-2 text-sm font-medium">
+                  <Checkbox
+                    id="api-token-admin"
+                    checked={admin}
+                    disabled={submitting}
+                    onChange={(e) => chooseAdmin(e.target.checked)}
+                  />
+                  {t("api_token_admin")}
+                </label>
+                <p className="text-xs leading-relaxed text-muted-foreground">{t("api_token_admin_risk")}</p>
               </div>
-              <div className="grid gap-2">
-                <span className="text-sm font-medium leading-none">{t("api_token_expiry")}</span>
-                <SegmentedControl
-                  label={t("api_token_expiry")}
-                  value={expiry}
-                  onChange={setExpiry}
-                  segments={options.map((key) => ({ key, label: t(`api_token_expiry_${key}`) }))}
-                />
-              </div>
-              {canCreateAdmin && (
-                <div className="grid gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3">
-                  <label htmlFor="api-token-admin" className="flex cursor-pointer items-center gap-2 text-sm font-medium">
-                    <Checkbox
-                      id="api-token-admin"
-                      checked={admin}
-                      disabled={submitting}
-                      onChange={(e) => chooseAdmin(e.target.checked)}
-                    />
-                    {t("api_token_admin")}
-                  </label>
-                  <p className="text-xs leading-relaxed text-muted-foreground">{t("api_token_admin_risk")}</p>
-                </div>
-              )}
-              <InlineError message={error} />
-              <DialogFooter>
-                <Button type="button" variant="outline" onClick={() => onClose(false)} disabled={submitting}>
-                  {t("common:cancel")}
-                </Button>
-                <Button type="submit" disabled={length === 0 || tooLong || submitting}>
-                  {submitting && <Loader2 className="animate-spin" />}
-                  {t("api_token_create_submit")}
-                </Button>
-              </DialogFooter>
-            </form>
-          )}
-        </DialogContent>
-      </Dialog>
-      {reauth.dialog}
-    </>
+            )}
+            <InlineError message={error} />
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => onClose(false)} disabled={submitting}>
+                {t("common:cancel")}
+              </Button>
+              <Button type="submit" disabled={length === 0 || tooLong || submitting}>
+                {submitting && <Loader2 className="animate-spin" />}
+                {t("api_token_create_submit")}
+              </Button>
+            </DialogFooter>
+          </form>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }
 

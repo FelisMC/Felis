@@ -205,7 +205,7 @@ export interface paths {
         get: operations["failoverPlan"];
         put?: never;
         /**
-         * Fail a lost worker over to another node (Owner, fresh reauthentication).
+         * Fail a lost worker over to another node (Owner).
          * @description Starts a failover of every server on the node towards targetNode, each from its newest intact backup, and fences the node (cordon, remove its approval, taint it out of service). A server already failing over keeps its failover; one without an intact backup, or that cannot start, is reported in skipped and left where it is. confirm must repeat the node's name.
          */
         post: operations["failOverNode"];
@@ -794,7 +794,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Toggle protected mode on a server (Owner with reauth). */
+        /** Toggle protected mode on a server (Owner). */
         put: operations["setServerProtection"];
         post?: never;
         delete?: never;
@@ -1729,7 +1729,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Execute fixed node operation (Owner, fresh reauthentication).
+         * Execute fixed node operation (Owner).
          * @description Tasks are serialized, audited and persisted on the controller. Bootstrap credentials never cross the external API. Server starts fail closed during node operations and when the node task records cannot be read.
          */
         post: operations["startNodeTask"];
@@ -1765,7 +1765,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create a new attempt from a failed task (Owner, fresh reauthentication). */
+        /** Create a new attempt from a failed task (Owner). */
         post: operations["retryNodeTask"];
         delete?: never;
         options?: never;
@@ -1780,7 +1780,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Download the file a finished host task produced, such as a support bundle (Owner, fresh reauthentication). */
+        /** Download the file a finished host task produced, such as a support bundle (Owner). */
         get: operations["nodeTaskArtifact"];
         put?: never;
         post?: never;
@@ -1816,7 +1816,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Hold the watchdog's mail until a time within the next seven days, or lift the hold (Owner, fresh reauthentication). */
+        /** Hold the watchdog's mail until a time within the next seven days, or lift the hold (Owner). */
         post: operations["holdAlerts"];
         delete?: never;
         options?: never;
@@ -1834,7 +1834,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Ignore one watchdog check, or restore its mail (Owner, fresh reauthentication).
+         * Ignore one watchdog check, or restore its mail (Owner).
          * @description An ignored check keeps running and stays listed, but the watchdog mails nothing about it and does not count it as open. A restored check that still fires goes back to the usual mail and reminder schedule.
          */
         post: operations["ignoreAlert"];
@@ -1853,7 +1853,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Read the key that seals the off-site copies, to keep it somewhere other than this host (Owner, fresh reauthentication). */
+        /** Read the key that seals the off-site copies, to keep it somewhere other than this host (Owner). */
         post: operations["revealOffsiteKey"];
         delete?: never;
         options?: never;
@@ -1885,7 +1885,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Download the audit rows of a period as JSON lines (Owner, fresh reauthentication). */
+        /** Download the audit rows of a period as JSON lines (Owner). */
         get: operations["exportAudit"];
         put?: never;
         post?: never;
@@ -1938,7 +1938,7 @@ export interface paths {
         };
         /** Read effective platform mode and optional component toggles. */
         get: operations["getPlatformFeatures"];
-        /** Update platform operating mode and optional components (Owner, fresh reauthentication). */
+        /** Update platform operating mode and optional components (Owner). */
         put: operations["setPlatformFeatures"];
         post?: never;
         delete?: never;
@@ -1957,7 +1957,7 @@ export interface paths {
         /** Read player entry policy (Owner). */
         get: operations["getEntryPolicy"];
         /**
-         * Save player entry policy (Owner, fresh reauthentication).
+         * Save player entry policy (Owner).
          * @description Applies to new connections within the proxy's 15-second refresh interval and starts or stops the formal lobby server to match useLobby. Does not change online-mode, autostart authorization or existing players.
          */
         put: operations["setEntryPolicy"];
@@ -1978,7 +1978,7 @@ export interface paths {
         /** Read platform startup policy (Owner). */
         get: operations["getWakePolicy"];
         /**
-         * Save platform startup policy (Owner, fresh reauthentication).
+         * Save platform startup policy (Owner).
          * @description Atomically persists an override shared by all replicas. The admission limit applies to panel, in-game and scheduled starts without restarting. It does not stop existing servers or reserve memory. Wake cooldown applies to panel and in-game wakes.
          */
         put: operations["setWakePolicy"];
@@ -2020,7 +2020,7 @@ export interface paths {
         /** Read the panel branding settings (Owner). */
         get: operations["getBrandingSettings"];
         /**
-         * Save the panel name, notice and footer credit (Owner, fresh reauthentication).
+         * Save the panel name, notice and footer credit (Owner).
          * @description Applies to visitors on their next page load. The name and notice are stored without leading or trailing whitespace.
          */
         put: operations["setBrandingSettings"];
@@ -2040,12 +2040,12 @@ export interface paths {
         };
         get?: never;
         /**
-         * Upload the logo (Owner, fresh reauthentication).
+         * Upload the logo (Owner).
          * @description The body is the image itself, sent as image/png or image/webp, at most 256 KiB. A PNG may be at most 4096 by 4096 pixels. SVG is not accepted. The file must match its declared type (bad_image).
          */
         put: operations["setBrandingLogo"];
         post?: never;
-        /** Remove the logo (Owner, fresh reauthentication). */
+        /** Remove the logo (Owner). */
         delete: operations["clearBrandingLogo"];
         options?: never;
         head?: never;
@@ -2061,12 +2061,12 @@ export interface paths {
         };
         get?: never;
         /**
-         * Upload the sign-in background image (Owner, fresh reauthentication).
+         * Upload the sign-in background image (Owner).
          * @description The body is the image itself, sent as image/png or image/webp, at most 2 MiB. A PNG may be at most 4096 by 4096 pixels. SVG is not accepted. The file must match its declared type (bad_image).
          */
         put: operations["setBrandingBackground"];
         post?: never;
-        /** Remove the sign-in background image (Owner, fresh reauthentication). */
+        /** Remove the sign-in background image (Owner). */
         delete: operations["clearBrandingBackground"];
         options?: never;
         head?: never;
@@ -2104,12 +2104,12 @@ export interface paths {
         /** Read the backup and audit retention (Owner). */
         get: operations["getArchivePolicy"];
         /**
-         * Save the backup and audit retention (Owner, fresh reauthentication).
+         * Save the backup and audit retention (Owner).
          * @description Overrides felis.toml's [archive] and [audit] keys for felis-api, the backup Job and the reaper. It takes effect within seconds on every felis-api replica and on the next backup or reaper run.
          */
         put: operations["setArchivePolicy"];
         post?: never;
-        /** Hand the retention back to felis.toml (Owner, fresh reauthentication). */
+        /** Hand the retention back to felis.toml (Owner). */
         delete: operations["clearArchivePolicy"];
         options?: never;
         head?: never;
@@ -2126,12 +2126,12 @@ export interface paths {
         /** Read the watchdog heartbeat setting (Owner). */
         get: operations["getHeartbeat"];
         /**
-         * Save the watchdog heartbeat URL (Owner, fresh reauthentication).
+         * Save the watchdog heartbeat URL (Owner).
          * @description The watchdog pings it on its next run, in preference to the host file's URL.
          */
         put: operations["setHeartbeat"];
         post?: never;
-        /** Remove the panel's heartbeat URL (Owner, fresh reauthentication). */
+        /** Remove the panel's heartbeat URL (Owner). */
         delete: operations["clearHeartbeat"];
         options?: never;
         head?: never;
@@ -2147,7 +2147,7 @@ export interface paths {
         };
         /** Read the failover setting (Owner). */
         get: operations["getFailoverPolicy"];
-        /** Save the failover setting (Owner, fresh reauthentication). */
+        /** Save the failover setting (Owner). */
         put: operations["setFailoverPolicy"];
         post?: never;
         delete?: never;
@@ -2165,7 +2165,7 @@ export interface paths {
         };
         /** Read the default quota (Owner). */
         get: operations["getSelfServiceQuota"];
-        /** Save the default quota (Owner, fresh reauthentication). */
+        /** Save the default quota (Owner). */
         put: operations["setSelfServiceQuota"];
         post?: never;
         delete?: never;
@@ -2187,12 +2187,12 @@ export interface paths {
          */
         get: operations["getMailSettings"];
         /**
-         * Save the mail relay (Owner, fresh reauthentication).
+         * Save the mail relay (Owner).
          * @description Proves the relay accepts mail from the sender (a complete transaction delivering one self-test message to the sender) and then saves it, overriding felis.toml's relay for felis-api, the reaper, the watchdog and the break-glass console. It takes effect without restarting. An absent password keeps the current one. Only the submission ports 25, 465, 587 and 2525 are accepted.
          */
         put: operations["setMailSettings"];
         post?: never;
-        /** Hand the mail relay back to felis.toml (Owner, fresh reauthentication). */
+        /** Hand the mail relay back to felis.toml (Owner). */
         delete: operations["clearMailSettings"];
         options?: never;
         head?: never;
@@ -2209,7 +2209,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Send a test message through an unsaved relay (Owner, fresh reauthentication).
+         * Send a test message through an unsaved relay (Owner).
          * @description Sends one message to the caller's verified address, else to the sender itself, and spends the install's mail budget like any other mail.
          */
         post: operations["testMailSettings"];
@@ -2229,7 +2229,7 @@ export interface paths {
         /** Read authentication sources (Owner). */
         get: operations["getAuthSources"];
         /**
-         * Save authentication sources (Owner, fresh reauthentication).
+         * Save authentication sources (Owner).
          * @description Atomically persists an override in platform_settings. It applies to the next login and role lookup on every API replica without restarting; existing players stay online. Tags identify permanent UUID namespaces: a source left out of sources is deleted and its tag retired, reusable only with the same url. Built-in Mojang stays trusted when enabled and may be ordered alongside third-party sources or disabled altogether; configured third-party sources never assert official UUIDs. Nano remains TOML-only.
          */
         put: operations["setAuthSources"];
@@ -3263,7 +3263,7 @@ export interface paths {
         put?: never;
         /**
          * Mint and deliver an email one-time code for the caller (web onboarding, spec §B2).
-         * @description Generates a one-time code bound to the authenticated principal and the supplied address, persists only its hash, and delivers it out of band. The code is never returned in the response. A re-request supersedes the prior unconsumed code. Once the account has a passkey or a verified email, the session must have reauthed within 5 minutes (403 reauth_required).
+         * @description Generates a one-time code bound to the authenticated principal and the supplied address, persists only its hash, and delivers it out of band. The code is never returned in the response. A re-request supersedes the prior unconsumed code.
          */
         post: operations["emailOtpStart"];
         delete?: never;
@@ -3283,7 +3283,7 @@ export interface paths {
         put?: never;
         /**
          * Redeem an email one-time code and mark the caller's email verified (spec §B2).
-         * @description Consumes a previously delivered code for the authenticated principal. On success the user's email is written and email_verified is set true. When the new address replaces a different verified one, every other session of the caller is signed out: sign-in codes now go to the new address, so a session opened through the old one ends; the old address is mailed a notice with the new one masked. A verified code also counts as a reauth for this session. Too many incorrect attempts lock the code (429 otp_locked); 10 wrong codes in 24h, counted across every code, lock the account's email-code door until the window ends (429 otp_account_locked with Retry-After). An unknown, expired, consumed, or mismatched code is a 400.
+         * @description Consumes a previously delivered code for the authenticated principal. On success the user's email is written and email_verified is set true. When the new address replaces a different verified one, every other session of the caller is signed out: sign-in codes now go to the new address, so a session opened through the old one ends; the old address is mailed a notice with the new one masked. Too many incorrect attempts lock the code (429 otp_locked); 10 wrong codes in 24h, counted across every code, lock the account's email-code door until the window ends (429 otp_account_locked with Retry-After). An unknown, expired, consumed, or mismatched code is a 400.
          */
         post: operations["emailOtpVerify"];
         delete?: never;
@@ -3303,7 +3303,7 @@ export interface paths {
         put?: never;
         /**
          * Record the caller's email WITHOUT verifying it (setup bootstrap, spec §B2).
-         * @description Writes the supplied address to the authenticated principal's user row and clears email_verified (already false for a fresh Owner). The setup bootstrap has no SMTP, so the Owner cannot receive an emailed code; a later Settings/SMTP flow proves control of the address via /account/email/verify. Clearing a verified address strips a factor, so once the account has one the session must have reauthed within 5 minutes (403 reauth_required).
+         * @description Writes the supplied address to the authenticated principal's user row and clears email_verified (already false for a fresh Owner). The setup bootstrap has no SMTP, so the Owner cannot receive an emailed code; a later Settings/SMTP flow proves control of the address via /account/email/verify.
          */
         post: operations["setEmail"];
         delete?: never;
@@ -3323,7 +3323,7 @@ export interface paths {
         put?: never;
         /**
          * Begin a passkey (WebAuthn) registration ceremony for the caller (spec §14, Phase 6 bind).
-         * @description Mints a credential-creation challenge bound to the authenticated principal, stashes the server-side ceremony state under a short TTL, and returns the WebAuthn publicKey creation options for navigator.credentials.create(). The challenge is never echoed by the client. Once the account has a passkey or a verified email, the session must have reauthed within 5 minutes (403 reauth_required). 503 when the WebAuthn verifier is not configured on this instance.
+         * @description Mints a credential-creation challenge bound to the authenticated principal, stashes the server-side ceremony state under a short TTL, and returns the WebAuthn publicKey creation options for navigator.credentials.create(). The challenge is never echoed by the client. 503 when the WebAuthn verifier is not configured on this instance.
          */
         post: operations["passkeyRegisterBegin"];
         delete?: never;
@@ -3343,7 +3343,7 @@ export interface paths {
         put?: never;
         /**
          * Finish a passkey registration ceremony and bind the credential (spec §14, Phase 6 bind).
-         * @description Consumes the caller's live registration challenge (single-use), verifies the authenticator's attestation against the server-stashed ceremony state, and persists the public credential. A missing or expired ceremony is a 400; an attestation that fails verification is a 400; a credential already bound to any account is a 409. The verified email is mailed a notice, and the ceremony counts as a reauth for this session. 503 when the WebAuthn verifier is not configured.
+         * @description Consumes the caller's live registration challenge (single-use), verifies the authenticator's attestation against the server-stashed ceremony state, and persists the public credential. A missing or expired ceremony is a 400; an attestation that fails verification is a 400; a credential already bound to any account is a 409. The verified email is mailed a notice. 503 when the WebAuthn verifier is not configured.
          */
         post: operations["passkeyRegisterFinish"];
         delete?: never;
@@ -3384,106 +3384,9 @@ export interface paths {
         post?: never;
         /**
          * Unbind one of the caller's passkeys (spec §14, Phase 6 bind).
-         * @description Removes a passkey scoped to the authenticated principal, so a caller can only unbind their OWN credential. An unknown or cross-user id is a 404; it never silently no-ops as success. The account's only passkey cannot be removed while its email is unverified (409 last_passkey): it is then the account's only durable way in. Removing a passkey signs out every other session of the caller, so a session opened with that passkey ends with it, and mails the verified email a notice. The session must have reauthed within 5 minutes (403 reauth_required).
+         * @description Removes a passkey scoped to the authenticated principal, so a caller can only unbind their OWN credential. An unknown or cross-user id is a 404; it never silently no-ops as success. The account's only passkey cannot be removed while its email is unverified (409 last_passkey): it is then the account's only durable way in. Removing a passkey signs out every other session of the caller, so a session opened with that passkey ends with it, and mails the verified email a notice.
          */
         delete: operations["passkeyDelete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/account/reauth": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Say whether a passkey or email change needs a reauth first, and how to give one.
-         * @description needed is true when the account has a passkey or a verified email and this session has not proven one within the last 5 minutes. until is when the current proof stops counting. factors lists the ways this caller can reauth, best first: passkey (an enrolled passkey), email (a player's verified address), sign_in (an operator signs out and back in through op-login or a passkey).
-         */
-        get: operations["reauthStatus"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/account/reauth/passkey/begin": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Begin a passkey assertion that reauths this session.
-         * @description Returns WebAuthn assertion request options over the caller's own passkeys, bound to a fresh reauth-purpose challenge.
-         */
-        post: operations["reauthPasskeyBegin"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/account/reauth/passkey/finish": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Finish the passkey assertion and mark this session reauthed for 5 minutes.
-         * @description Verifies the assertion against the reauth challenge with the login door's user-verification and clone checks (a credential or assertion without user verification, or a cloned authenticator, is 400 passkey_login_invalid).
-         */
-        post: operations["reauthPasskeyFinish"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/account/reauth/email/start": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Mail a reauth code to the caller's verified address.
-         * @description For players with a verified email. Operators reauth with a passkey or by signing in again (403 staff_reauth).
-         */
-        post: operations["reauthEmailStart"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/account/reauth/email/verify": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Redeem the reauth code and mark this session reauthed for 5 minutes. */
-        post: operations["reauthEmailVerify"];
-        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -4188,23 +4091,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/account/reauth/totp": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Confirm recent authentication using a 6-digit TOTP code */
-        post: operations["reauthTOTP"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/account/password": {
         parameters: {
             query?: never;
@@ -4219,23 +4105,6 @@ export interface paths {
         post: operations["setOwnerPassword"];
         /** Wipe Owner password hash and disable password sign-in */
         delete: operations["disableOwnerPassword"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/account/reauth/password": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Confirm recent authentication using Owner fallback password when enabled */
-        post: operations["reauthPassword"];
-        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -6142,22 +6011,8 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description This session is reauthed until the returned time. */
-        Reauthed: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content: {
-                "application/json": {
-                    /** @constant */
-                    ok: true;
-                    /** Format: date-time */
-                    until: string;
-                };
-            };
-        };
-        /** @description reauth_required: this change adds, removes or moves a way into the account, and the account has a passkey or a verified email, so the session must have proven one of them within the last 5 minutes. Signing in by passkey, email code, op-login or the setup token counts; a bind-code sign-in does not. GET /api/v1/account/reauth lists the factors that can give the proof, then retry the change. */
-        ReauthRequired: {
+        /** @description session_required — the request used an API key; this change needs a signed-in session. */
+        SessionRequired: {
             headers: {
                 [name: string]: unknown;
             };
@@ -14374,7 +14229,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
-            /** @description Not an owner (forbidden); a change to the caller's own role (self_protected); a role change on the owner account (owner_protected), which only the host's break-glass console (sudo felis break-glass) may make; or a change to the caller's own email without a reauth in the last 5 minutes (reauth_required). */
+            /** @description Not an owner (forbidden); a change to the caller's own role (self_protected); a role change on the owner account (owner_protected), which only the host's break-glass console (sudo felis break-glass) may make; or a change to the caller's own email or a staff role made with an API key (session_required). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14668,7 +14523,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Not an owner (forbidden); or unbinding the caller's own passkeys without a reauth in the last 5 minutes (reauth_required). */
+            /** @description Not an owner (forbidden); or unbinding the caller's own passkeys with an API key (session_required). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14904,7 +14759,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Role already linked to another user */
+            /** @description Role already linked to another user. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -14994,7 +14849,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Reauth or browser session required (session_required or reauth_required). */
+            /** @description Browser session required (session_required). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15079,7 +14934,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
-            /** @description Reauth or browser session required (session_required or reauth_required). */
+            /** @description Browser session required (session_required). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15140,7 +14995,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["ReauthRequired"];
+            403: components["responses"]["SessionRequired"];
             /** @description Resend requested before the cooldown elapsed (otp_resend_cooldown); or the account spent its daily wrong-code budget (otp_account_locked, with Retry-After); or the install-wide mail budget is spent (mail_rate_limited, with Retry-After). */
             429: {
                 headers: {
@@ -15251,7 +15106,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["ReauthRequired"];
+            403: components["responses"]["SessionRequired"];
         };
     };
     passkeyRegisterBegin: {
@@ -15273,7 +15128,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["ReauthRequired"];
+            403: components["responses"]["SessionRequired"];
             /** @description Passkey subsystem is not configured. */
             503: {
                 headers: {
@@ -15385,7 +15240,7 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["ReauthRequired"];
+            403: components["responses"]["SessionRequired"];
             /** @description No such passkey for this caller. */
             404: {
                 headers: {
@@ -15397,212 +15252,6 @@ export interface operations {
             };
             /** @description last_passkey — this is the only passkey and the email is unverified. */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    reauthStatus: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Where the caller stands. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        needed: boolean;
-                        /** Format: date-time */
-                        until?: string;
-                        factors: ("passkey" | "email" | "sign_in")[];
-                    };
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-        };
-    };
-    reauthPasskeyBegin: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description WebAuthn assertion request options (PublicKeyCredentialRequestOptions) for navigator.credentials.get. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": Record<string, never>;
-                };
-            };
-            /** @description The caller has no enrolled passkey (no_passkey), or no browser session to mark (no_session). */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            503: components["responses"]["ServiceUnavailable"];
-        };
-    };
-    reauthPasskeyFinish: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    /** @description The navigator.credentials.get() PublicKeyCredential assertion. */
-                    assertion: Record<string, never>;
-                };
-            };
-        };
-        responses: {
-            200: components["responses"]["Reauthed"];
-            /** @description Assertion invalid, challenge stale, no user verification, or a cloned authenticator (passkey_login_invalid); no browser session (no_session). */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            503: components["responses"]["ServiceUnavailable"];
-        };
-    };
-    reauthEmailStart: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Code minted and dispatched. */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @constant */
-                        sent: true;
-                        /** Format: date-time */
-                        expires_at: string;
-                    };
-                };
-            };
-            /** @description No browser session to mark (no_session). */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            /** @description Operators cannot reauth by email (staff_reauth). */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description The account has no verified email (no_step_up_factor). */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Resend requested before the cooldown elapsed (otp_resend_cooldown); or the account's daily wrong-code budget is spent (otp_account_locked, with Retry-After); or the install-wide mail budget is spent (mail_rate_limited, with Retry-After). */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            502: components["responses"]["MailUndeliverable"];
-            503: components["responses"]["MailUnavailable"];
-        };
-    };
-    reauthEmailVerify: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    code: string;
-                };
-            };
-        };
-        responses: {
-            200: components["responses"]["Reauthed"];
-            /** @description Invalid or expired code (invalid_code), or no browser session (no_session). */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            /** @description Operators cannot reauth by email (staff_reauth). */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description The account has no verified email (no_step_up_factor). */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Too many incorrect attempts on this code (otp_locked), or the account's daily wrong-code budget is spent (otp_account_locked, with Retry-After). */
-            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -15703,7 +15352,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description session_required — API keys cannot revoke browser sessions; or reauth_required — signing out every other device also forgets the account's trusted devices, so the session must have reauthed within 5 minutes. */
+            /** @description session_required — API keys cannot revoke browser sessions. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15778,7 +15427,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
-            /** @description api_tokens_disabled — API keys are turned off; session_required — the request used an API key; reauth_required — creating a key needs a recent confirmation of identity; forbidden — only staff on the operator console create admin keys. */
+            /** @description api_tokens_disabled — API keys are turned off; session_required — the request used an API key; forbidden — only staff on the operator console create admin keys. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17254,30 +16903,6 @@ export interface operations {
             };
         };
     };
-    reauthTOTP: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    code: string;
-                };
-            };
-        };
-        responses: {
-            /** @description Reauth window refreshed */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     getOwnerPasswordStatus: {
         parameters: {
             query?: never;
@@ -17331,30 +16956,6 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Owner password fallback disabled */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    reauthPassword: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    password: string;
-                };
-            };
-        };
-        responses: {
-            /** @description Reauth window refreshed */
             200: {
                 headers: {
                     [name: string]: unknown;

@@ -458,7 +458,7 @@ function initMockDevtools() {
   };
 
   const quickSignIn = async (account) => {
-    await postMock("session", { account, proven: true });
+    await postMock("session", { account });
     if (location.pathname === "/login") {
       location.assign(safeNextPath());
     } else {
@@ -527,9 +527,7 @@ function initMockDevtools() {
             class: "danger",
             onClick: async () => { await postMock("session", { account: null }); location.assign("/login"); },
           }, "退出登录"),
-          el("span", { class: "muted" }, cur ? `高敏验证：${cur.reauthValid ? "有效" : "已过期"}` : "当前未登录"),
-          cur && el("button", { type: "button", onClick: () => void postMock("reauth", { valid: true }) }, "刷新 5 分钟"),
-          cur && el("button", { type: "button", onClick: () => void postMock("reauth", { valid: false }) }, "置为过期"),
+          !cur && el("span", { class: "muted" }, "当前未登录"),
         ),
       ),
       el("div", { style: "margin-top:10px" },

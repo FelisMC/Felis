@@ -194,7 +194,6 @@ export function SetupStorageForm({ overview }: { overview: OverviewQuery }) {
         confirmLabel={t("admin:storage_apply")}
         onConfirm={applyStorage}
       />
-      {host.reauth.dialog}
     </div>
   );
 }

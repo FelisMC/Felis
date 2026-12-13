@@ -132,7 +132,6 @@ export function PanelUpdateCard({ windowClosed }: { windowClosed: boolean }) {
           </div>
         )}
       </ConfirmDialog>
-      {host.reauth.dialog}
     </Card>
   );
 }

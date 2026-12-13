@@ -8,7 +8,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { MessageLine } from "@/components/MessageLine";
-import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { api, humanizeError } from "@/lib/api";
 import { useAsync } from "@/lib/hooks";
 import type { MailSettings, MailSettingsRequest } from "@/lib/types";
@@ -26,7 +25,6 @@ export function SetupMailForm({
 }) {
   const { t } = useTranslation(["auth", "admin"]);
   const query = useAsync(api.getMailSettings, []);
-  const reauth = useReauth();
   const [saved, setSaved] = useState<MailSettings | null>(null);
   const [draft, setDraft] = useState<MailDraft | null>(null);
   const [busy, setBusy] = useState<"save" | "test" | "clear" | null>(null);
@@ -73,12 +71,10 @@ export function SetupMailForm({
     setMessage(null);
     try {
       if (kind === "test") {
-        const res = await reauth.guard(() => api.testMailSettings(buildRequest()));
+        const res = await api.testMailSettings(buildRequest());
         setMessage({ kind: "success", text: t("admin:mail_test_sent", { to: res.sent_to }) });
       } else {
-        const next = await reauth.guard(() =>
-          kind === "save" ? api.setMailSettings(buildRequest()) : api.clearMailSettings(),
-        );
+        const next = await (kind === "save" ? api.setMailSettings(buildRequest()) : api.clearMailSettings());
         setSaved(next);
         setDraft(mailDraftOf(next));
         setConfirmClear(false);
@@ -86,7 +82,7 @@ export function SetupMailForm({
         setMessage({ kind: "success", text: t(kind === "save" ? "admin:mail_saved" : "admin:mail_cleared") });
       }
     } catch (err) {
-      if (!isReauthCancelled(err)) setMessage({ kind: "error", text: humanizeError(err) });
+      setMessage({ kind: "error", text: humanizeError(err) });
     } finally {
       setBusy(null);
     }
@@ -257,7 +253,6 @@ export function SetupMailForm({
         confirmLabel={t("admin:mail_clear")}
         onConfirm={() => run("clear")}
       />
-      {reauth.dialog}
     </div>
   );
 }

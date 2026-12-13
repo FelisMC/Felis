@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 import { ConfirmFooter } from "@/components/ConfirmFooter";
 import { MessageLine } from "@/components/MessageLine";
 import { PageHeader } from "@/components/PageHeader";
-import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { ErrorState, Loading } from "@/components/States";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -27,7 +26,6 @@ export function Account() {
   const { identity, refresh } = useTier();
   const cfg = useConfig();
   const { t } = useTranslation("account");
-  const reauth = useReauth();
 
   const [sessionsVersion, setSessionsVersion] = useState(0);
   const [signingOut, setSigningOut] = useState(false);
@@ -64,13 +62,13 @@ export function Account() {
     setSubmitting(true);
     setError(null);
     try {
-      const res = await reauth.guard(() => api.linkVerify(trimmed));
+      const res = await api.linkVerify(trimmed);
       setVerifiedUUID(res.mc_uuid);
       setCode("");
       myLinks.reload();
       status.reload();
     } catch (err) {
-      if (!isReauthCancelled(err)) setError(humanizeError(err));
+      setError(humanizeError(err));
     } finally {
       setSubmitting(false);
     }
@@ -81,14 +79,14 @@ export function Account() {
     setUnlinking(true);
     setUnlinkError(null);
     try {
-      await reauth.guard(() => api.unlinkMyAccount(pendingUnlink));
+      await api.unlinkMyAccount(pendingUnlink);
       if (verifiedUUID === pendingUnlink) setVerifiedUUID(null);
       setPendingUnlink(null);
       setSessionsVersion((v) => v + 1);
       myLinks.reload();
       status.reload();
     } catch (err) {
-      if (!isReauthCancelled(err)) setUnlinkError(humanizeError(err));
+      setUnlinkError(humanizeError(err));
     } finally {
       setUnlinking(false);
     }
@@ -185,7 +183,6 @@ export function Account() {
 
       <EmailCard
         identity={identity}
-        reauth={reauth}
         refresh={refresh}
         onSessionsInvalidated={() => setSessionsVersion((v) => v + 1)}
       />
@@ -194,7 +191,6 @@ export function Account() {
         passkeys={passkeys}
         credentials={credentials}
         keepLastPasskey={keepLastPasskey}
-        reauth={reauth}
         onSessionsInvalidated={() => setSessionsVersion((v) => v + 1)}
       />
 
@@ -212,8 +208,6 @@ export function Account() {
       />
 
       <AccountAPITokensCard />
-
-      {reauth.dialog}
     </>
   );
 }

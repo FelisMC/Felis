@@ -9,7 +9,6 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { MessageLine } from "@/components/MessageLine";
-import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { api, humanizeError } from "@/lib/api";
 import { entryComponentsHintKey, entryWaitingHintKey, SystemSpace } from "@/lib/capabilities";
 import { EntryModes, OfflineActions } from "@/lib/domain";
@@ -36,7 +35,6 @@ export function PlayerEntrySettings({
   const caps = useCapabilities();
   const query = useAsync(api.getEntryPolicy, []);
   const fleet = useAsync(api.fleet, []);
-  const reauth = useReauth();
   const lobbyInstalled = caps.lobbyInstalled;
   const [draft, setDraft] = useState(INITIAL_ENTRY_POLICY);
   const [saved, setSaved] = useState<EntryPolicySettings | null>(null);
@@ -108,14 +106,14 @@ export function PlayerEntrySettings({
     setSaving(true);
     setMessage(null);
     try {
-      const policy = await reauth.guard(() => api.setEntryPolicy(draft));
+      const policy = await api.setEntryPolicy(draft);
       setSaved(policy);
       setDraft(policy);
       void reloadFeatures();
       onSaved?.();
       setMessage({ kind: "success", text: t("entry_saved") });
     } catch (error) {
-      if (!isReauthCancelled(error)) setMessage({ kind: "error", text: humanizeError(error) });
+      setMessage({ kind: "error", text: humanizeError(error) });
     } finally {
       setSaving(false);
     }
@@ -274,7 +272,6 @@ export function PlayerEntrySettings({
           </Button>
         </div>
       </CardFooter>
-      {reauth.dialog}
     </Card>
   );
 }

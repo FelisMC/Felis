@@ -136,7 +136,6 @@ export function WorldBackupCard() {
         confirmLabel={t("world_backup_start")}
         onConfirm={async () => { await request(); }}
       />
-      {host.reauth.dialog}
     </Card>
   );
 }

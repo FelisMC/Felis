@@ -8,7 +8,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { MessageLine } from "@/components/MessageLine";
-import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { api, humanizeError } from "@/lib/api";
 import { useAsync, useRefreshSignal, useUnsavedGuard } from "@/lib/hooks";
 import type { FailoverPolicySettings } from "@/lib/types";
@@ -35,7 +34,6 @@ function validDraft(d: Draft): boolean {
 export function FailoverPolicyCard() {
   const { t } = useTranslation("admin");
   const query = useAsync(api.getFailoverPolicy, []);
-  const reauth = useReauth();
   const [saved, setSaved] = useState<FailoverPolicySettings | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
@@ -60,14 +58,14 @@ export function FailoverPolicyCard() {
     setSaving(true);
     setMessage(null);
     try {
-      const next = await reauth.guard(() => api.setFailoverPolicy({
+      const next = await api.setFailoverPolicy({
         automatic: draft.automatic, afterMinutes: Number(draft.afterMinutes), replicaMinutes: Number(draft.replicaMinutes), revision: saved.revision,
-      }));
+      });
       setSaved(next);
       setDraft(draftOf(next));
       setMessage({ kind: "success", text: t("failover_saved") });
     } catch (error) {
-      if (!isReauthCancelled(error)) setMessage({ kind: "error", text: humanizeError(error) });
+      setMessage({ kind: "error", text: humanizeError(error) });
     } finally {
       setSaving(false);
     }
@@ -137,7 +135,6 @@ export function FailoverPolicyCard() {
           <Button disabled={disabled || !valid || !dirty} onClick={() => void save()}>{saving ? <Loader2 className="animate-spin" /> : <Save />}{t("failover_save")}</Button>
         </div>
       </CardFooter>
-      {reauth.dialog}
     </Card>
   );
 }

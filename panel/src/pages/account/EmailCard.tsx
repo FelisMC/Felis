@@ -2,7 +2,6 @@ import { useEffect, useState, type FormEvent } from "react";
 import { CheckCircle2, Mail } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { InlineError } from "@/components/MessageLine";
-import { isReauthCancelled, type useReauth } from "@/components/ReauthDialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -16,12 +15,10 @@ interface EmailIdentity {
 
 export function EmailCard({
   identity,
-  reauth,
   refresh,
   onSessionsInvalidated,
 }: {
   identity: EmailIdentity | null;
-  reauth: ReturnType<typeof useReauth>;
   refresh: () => Promise<void>;
   onSessionsInvalidated: () => void;
 }) {
@@ -50,11 +47,11 @@ export function EmailCard({
     setEmailSending(true);
     setEmailError(null);
     try {
-      await reauth.guard(() => api.emailStart(trimmed));
+      await api.emailStart(trimmed);
       setEmailSent(true);
       setSentEmailAddress(trimmed);
     } catch (err) {
-      if (!isReauthCancelled(err)) setEmailError(humanizeError(err));
+      setEmailError(humanizeError(err));
     } finally {
       setEmailSending(false);
     }

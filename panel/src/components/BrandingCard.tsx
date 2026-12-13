@@ -9,7 +9,6 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { MessageLine } from "@/components/MessageLine";
-import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { api, humanizeError } from "@/lib/api";
 import { useBranding, useRefreshBranding } from "@/lib/branding";
 import { useAsync, useRefreshSignal, useUnsavedGuard } from "@/lib/hooks";
@@ -27,7 +26,6 @@ const hasControlBesidesLineBreaks = (text: string) => /[\u0000-\u0009\u000B\u000
 export function BrandingCard() {
   const { t } = useTranslation("admin");
   const query = useAsync(api.getBrandingSettings, []);
-  const reauth = useReauth();
   const live = useBranding();
   const refreshBranding = useRefreshBranding();
   const [saved, setSaved] = useState<BrandingSettings | null>(null);
@@ -62,11 +60,11 @@ export function BrandingCard() {
     setBusy("save");
     setMessage(null);
     try {
-      load(await reauth.guard(() => api.setBrandingSettings({ name, notice, show_powered_by: poweredBy, revision: saved.revision })));
+      load(await api.setBrandingSettings({ name, notice, show_powered_by: poweredBy, revision: saved.revision }));
       refreshBranding();
       setMessage({ kind: "success", text: t("branding_saved") });
     } catch (error) {
-      if (!isReauthCancelled(error)) setMessage({ kind: "error", text: humanizeError(error) });
+      setMessage({ kind: "error", text: humanizeError(error) });
     } finally {
       setBusy(null);
     }
@@ -77,11 +75,11 @@ export function BrandingCard() {
     setBusy(kind);
     setMessage(null);
     try {
-      setSaved(await reauth.guard(change));
+      setSaved(await change());
       refreshBranding();
       setMessage({ kind: "success", text: t(done) });
     } catch (error) {
-      if (!isReauthCancelled(error)) setMessage({ kind: "error", text: humanizeError(error) });
+      setMessage({ kind: "error", text: humanizeError(error) });
     } finally {
       setBusy(null);
     }
@@ -167,7 +165,6 @@ export function BrandingCard() {
           </Button>
         </div>
       </CardFooter>
-      {reauth.dialog}
     </Card>
   );
 }

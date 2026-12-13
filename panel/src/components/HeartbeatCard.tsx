@@ -8,7 +8,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { InlineConfirm } from "@/components/InlineConfirm";
 import { MessageLine } from "@/components/MessageLine";
-import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { api, humanizeError } from "@/lib/api";
 import { useAsync, useRefreshSignal, useUnsavedGuard } from "@/lib/hooks";
 import type { HeartbeatSettings } from "@/lib/types";
@@ -27,7 +26,6 @@ function looksLikeURL(s: string): boolean {
 export function HeartbeatCard() {
   const { t } = useTranslation("admin");
   const query = useAsync(api.getHeartbeat, []);
-  const reauth = useReauth();
   const [saved, setSaved] = useState<HeartbeatSettings | null>(null);
   const [url, setURL] = useState("");
   const [busy, setBusy] = useState<"save" | "clear" | null>(null);
@@ -46,13 +44,13 @@ export function HeartbeatCard() {
     setBusy(kind);
     setMessage(null);
     try {
-      const next = await reauth.guard(() => (kind === "save" ? api.setHeartbeat(typed, saved.revision) : api.clearHeartbeat()));
+      const next = await (kind === "save" ? api.setHeartbeat(typed, saved.revision) : api.clearHeartbeat());
       setSaved(next);
       setURL("");
       setConfirmClear(false);
       setMessage({ kind: "success", text: t(kind === "save" ? "heartbeat_saved" : "heartbeat_cleared") });
     } catch (error) {
-      if (!isReauthCancelled(error)) setMessage({ kind: "error", text: humanizeError(error) });
+      setMessage({ kind: "error", text: humanizeError(error) });
     } finally {
       setBusy(null);
     }
@@ -118,7 +116,6 @@ export function HeartbeatCard() {
           <Button disabled={disabled || !valid} onClick={() => void run("save")}>{busy === "save" ? <Loader2 className="animate-spin" /> : <Save />}{t("heartbeat_save")}</Button>
         </div>
       </CardFooter>
-      {reauth.dialog}
     </Card>
   );
 }

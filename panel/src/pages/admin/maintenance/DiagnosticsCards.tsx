@@ -9,7 +9,6 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { HostTaskNotice, HostTaskStatus, useHostTask } from "@/components/HostTask";
 import { MessageLine } from "@/components/MessageLine";
-import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { api, humanizeError } from "@/lib/api";
 import { isJobSucceeded } from "@/lib/domain";
 import { saveBlob } from "@/lib/download";
@@ -104,7 +103,6 @@ export function DoctorCard() {
         )}
         {host.task && !isJobSucceeded(host.task.state) && <HostTaskStatus task={host.task} />}
       </CardContent>
-      {host.reauth.dialog}
     </Card>
   );
 }
@@ -143,14 +141,12 @@ export function SupportBundleCard() {
         {host.error && <MessageLine kind="error" message={host.error} />}
         {host.task && <HostTaskStatus task={host.task} />}
       </CardContent>
-      {host.reauth.dialog}
     </Card>
   );
 }
 
 export function AuditExportCard() {
   const { t } = useTranslation("admin");
-  const reauth = useReauth();
   const [since, setSince] = useState("");
   const [until, setUntil] = useState("");
   const [busy, setBusy] = useState(false);
@@ -161,10 +157,10 @@ export function AuditExportCard() {
     setBusy(true);
     setError(null);
     try {
-      const file = await reauth.guard(() => api.exportAudit(since, until));
+      const file = await api.exportAudit(since, until);
       saveBlob(file.blob, file.filename);
     } catch (e) {
-      if (!isReauthCancelled(e)) setError(humanizeError(e));
+      setError(humanizeError(e));
     } finally {
       setBusy(false);
     }
@@ -198,7 +194,6 @@ export function AuditExportCard() {
         </Button>
         {error && <MessageLine kind="error" message={error} />}
       </CardContent>
-      {reauth.dialog}
     </Card>
   );
 }

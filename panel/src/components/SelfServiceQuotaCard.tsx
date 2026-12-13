@@ -8,7 +8,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { MessageLine } from "@/components/MessageLine";
-import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { api, humanizeError } from "@/lib/api";
 import { useAsync, useRefreshSignal, useUnsavedGuard } from "@/lib/hooks";
 import type { SelfServiceQuotaSettings } from "@/lib/types";
@@ -46,7 +45,6 @@ export function parseCap(v: string, scale = 1): number | null | undefined {
 export function SelfServiceQuotaCard({ collapsible = false }: { collapsible?: boolean }) {
   const { t } = useTranslation("admin");
   const query = useAsync(api.getSelfServiceQuota, []);
-  const reauth = useReauth();
   const [expanded, setExpanded] = useState(!collapsible);
   const [saved, setSaved] = useState<SelfServiceQuotaSettings | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -79,21 +77,19 @@ export function SelfServiceQuotaCard({ collapsible = false }: { collapsible?: bo
     setSaving(true);
     setMessage(null);
     try {
-      const next = await reauth.guard(() =>
-        api.setSelfServiceQuota({
-          enabled: draft.enabled,
-          max_servers: caps.max_servers as number | null,
-          max_memory_mb: caps.max_memory_mb as number | null,
-          max_cpu_milli: caps.max_cpu_milli as number | null,
-          max_storage_gb: caps.max_storage_gb as number | null,
-          revision: saved.revision,
-        }),
-      );
+      const next = await api.setSelfServiceQuota({
+        enabled: draft.enabled,
+        max_servers: caps.max_servers as number | null,
+        max_memory_mb: caps.max_memory_mb as number | null,
+        max_cpu_milli: caps.max_cpu_milli as number | null,
+        max_storage_gb: caps.max_storage_gb as number | null,
+        revision: saved.revision,
+      });
       setSaved(next);
       setDraft(draftOf(next));
       setMessage({ kind: "success", text: t("self_service_saved") });
     } catch (error) {
-      if (!isReauthCancelled(error)) setMessage({ kind: "error", text: humanizeError(error) });
+      setMessage({ kind: "error", text: humanizeError(error) });
     } finally {
       setSaving(false);
     }
@@ -200,7 +196,6 @@ export function SelfServiceQuotaCard({ collapsible = false }: { collapsible?: bo
           </CardFooter>
         </>
       )}
-      {reauth.dialog}
     </Card>
   );
 }

@@ -10,7 +10,6 @@ import { Switch } from "@/components/ui/switch";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { HostTaskNotice, HostTaskStatus, useHostTask } from "@/components/HostTask";
 import { MessageLine } from "@/components/MessageLine";
-import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { api, humanizeError } from "@/lib/api";
 import { formatAbsolute, formatRelative } from "@/lib/format";
 import type { AsyncState } from "@/lib/hooks";
@@ -23,7 +22,6 @@ export function OffsiteCard({ overview }: { overview: AsyncState<HostOverview> }
   const { t, i18n } = useTranslation("admin");
   const locale = i18n.language;
   const host = useHostTask(["offsite-sync", "offsite-list", "offsite-check-key", "offsite-take-over", "offsite-configure", "offsite-disable"]);
-  const reauth = useReauth();
   const offsite = overview.data?.offsite;
   const status = offsite?.status as OffsiteStatus | undefined;
   const [editing, setEditing] = useState(false);
@@ -65,10 +63,10 @@ export function OffsiteCard({ overview }: { overview: AsyncState<HostOverview> }
   async function reveal() {
     setKeyError(null);
     try {
-      const answer = await reauth.guard(() => api.revealOffsiteKey());
+      const answer = await api.revealOffsiteKey();
       setKey(answer.key);
     } catch (e) {
-      if (!isReauthCancelled(e)) setKeyError(humanizeError(e));
+      setKeyError(humanizeError(e));
     }
   }
   const field = (name: keyof typeof blank, label: string, extra: { type?: string; placeholder?: string; hint?: string } = {}) => (
@@ -250,8 +248,6 @@ export function OffsiteCard({ overview }: { overview: AsyncState<HostOverview> }
           if (await host.start({ action: confirm === "disable" ? "offsite-disable" : "offsite-take-over", confirmMaintenance: true })) overview.reload();
         }}
       />
-      {host.reauth.dialog}
-      {reauth.dialog}
     </Card>
   );
 }
@@ -327,7 +323,6 @@ export function RestoreHostCard({ overview }: { overview: AsyncState<HostOvervie
           <Input id="restore-host-confirm" value={typed} autoComplete="off" onChange={(e) => setTyped(e.target.value)} />
         </div>
       </ConfirmDialog>
-      {host.reauth.dialog}
     </Card>
   );
 }

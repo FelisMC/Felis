@@ -10,7 +10,6 @@ import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { InlineConfirm } from "@/components/InlineConfirm";
 import { MessageLine } from "@/components/MessageLine";
-import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { api, humanizeError } from "@/lib/api";
 import { useAsync, useRefreshSignal, useUnsavedGuard } from "@/lib/hooks";
 import type { MailSettings, MailSettingsRequest } from "@/lib/types";
@@ -50,7 +49,6 @@ function draftOf(s: MailSettings): Draft {
 export function MailSettingsCard() {
   const { t } = useTranslation("admin");
   const query = useAsync(api.getMailSettings, []);
-  const reauth = useReauth();
   const [saved, setSaved] = useState<MailSettings | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState<"save" | "test" | "clear" | null>(null);
@@ -91,17 +89,17 @@ export function MailSettingsCard() {
     setMessage(null);
     try {
       if (kind === "test") {
-        const result = await reauth.guard(() => api.testMailSettings(request()));
+        const result = await api.testMailSettings(request());
         setMessage({ kind: "success", text: t("mail_test_sent", { to: result.sent_to }) });
       } else {
-        const next = await reauth.guard(() => (kind === "save" ? api.setMailSettings(request()) : api.clearMailSettings()));
+        const next = await (kind === "save" ? api.setMailSettings(request()) : api.clearMailSettings());
         setSaved(next);
         setDraft(draftOf(next));
         setConfirmClear(false);
         setMessage({ kind: "success", text: t(kind === "save" ? "mail_saved" : "mail_cleared") });
       }
     } catch (error) {
-      if (!isReauthCancelled(error)) setMessage({ kind: "error", text: humanizeError(error) });
+      setMessage({ kind: "error", text: humanizeError(error) });
     } finally {
       setBusy(null);
     }
@@ -227,7 +225,6 @@ export function MailSettingsCard() {
           </Button>
         </div>
       </CardFooter>
-      {reauth.dialog}
     </Card>
   );
 }

@@ -8,7 +8,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { InlineConfirm } from "@/components/InlineConfirm";
 import { MessageLine } from "@/components/MessageLine";
-import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { api, humanizeError } from "@/lib/api";
 import { useAsync, useRefreshSignal, useUnsavedGuard } from "@/lib/hooks";
 import type { ArchivePolicy, ArchivePolicySettings } from "@/lib/types";
@@ -58,7 +57,6 @@ function fieldValid(key: Key, value: string): boolean {
 export function RetentionCard() {
   const { t } = useTranslation("admin");
   const query = useAsync(api.getArchivePolicy, []);
-  const reauth = useReauth();
   const [saved, setSaved] = useState<ArchivePolicySettings | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState<"save" | "clear" | null>(null);
@@ -80,7 +78,7 @@ export function RetentionCard() {
     setBusy(kind);
     setMessage(null);
     try {
-      const next = await reauth.guard(() => kind === "save"
+      const next = await (kind === "save"
         ? api.setArchivePolicy({ ...policyOf(draft), revision: saved.revision })
         : api.clearArchivePolicy());
       setSaved(next);
@@ -88,7 +86,7 @@ export function RetentionCard() {
       setConfirmClear(false);
       setMessage({ kind: "success", text: t(kind === "save" ? "retention_saved" : "retention_cleared") });
     } catch (error) {
-      if (!isReauthCancelled(error)) setMessage({ kind: "error", text: humanizeError(error) });
+      setMessage({ kind: "error", text: humanizeError(error) });
     } finally {
       setBusy(null);
     }
@@ -172,7 +170,6 @@ export function RetentionCard() {
           </Button>
         </div>
       </CardFooter>
-      {reauth.dialog}
     </Card>
   );
 }

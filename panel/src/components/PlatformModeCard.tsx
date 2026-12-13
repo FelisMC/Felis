@@ -15,7 +15,6 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { ConfirmFooter } from "@/components/ConfirmFooter";
 import { MessageLine } from "@/components/MessageLine";
-import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { EulaCheckbox } from "@/components/SoftwarePicker";
 import { api, humanizeError } from "@/lib/api";
 import { normalizeFeaturesDraft } from "@/lib/capabilities";
@@ -52,7 +51,6 @@ export function PlatformModeCard({ onApplied }: { onApplied?: () => void }) {
   const { t } = useTranslation("admin");
   const { apply } = useFeatures();
   const query = useAsync(api.getFeatures, []);
-  const reauth = useReauth();
   const [saved, setSaved] = useState<PlatformFeaturesSettings | null>(null);
   const [draft, setDraft] = useState<PlatformFeaturesSettings>(INITIAL);
   const [saving, setSaving] = useState(false);
@@ -90,17 +88,15 @@ export function PlatformModeCard({ onApplied }: { onApplied?: () => void }) {
     setSaving(true);
     setMessage(null);
     try {
-      const next = await reauth.guard(() =>
-        api.setFeatures({
-          mode: normalized.mode,
-          useLobby: saved.lobbyAvailable ? normalized.useLobby : false,
-          ...(needsLobbyEula ? { acceptLobbyEula: lobbyEula } : {}),
-          customImages: normalized.customImages,
-          allowSubmissions: opts?.allowSubmissions ?? normalized.allowSubmissions,
-          syncRequireAccountLink: opts?.syncRequireAccountLink,
-          revision: saved.revision,
-        }),
-      );
+      const next = await api.setFeatures({
+        mode: normalized.mode,
+        useLobby: saved.lobbyAvailable ? normalized.useLobby : false,
+        ...(needsLobbyEula ? { acceptLobbyEula: lobbyEula } : {}),
+        customImages: normalized.customImages,
+        allowSubmissions: opts?.allowSubmissions ?? normalized.allowSubmissions,
+        syncRequireAccountLink: opts?.syncRequireAccountLink,
+        revision: saved.revision,
+      });
       setSaved(next);
       setDraft(next);
       setLobbyEula(false);
@@ -109,7 +105,7 @@ export function PlatformModeCard({ onApplied }: { onApplied?: () => void }) {
       onApplied?.();
       setMessage({ kind: "success", text: t("features_saved") });
     } catch (err) {
-      if (!isReauthCancelled(err)) setMessage({ kind: "error", text: humanizeError(err) });
+      setMessage({ kind: "error", text: humanizeError(err) });
     } finally {
       setSaving(false);
     }
@@ -307,7 +303,6 @@ export function PlatformModeCard({ onApplied }: { onApplied?: () => void }) {
           />
         </DialogContent>
       </Dialog>
-      {reauth.dialog}
     </Card>
   );
 }

@@ -2,7 +2,6 @@ import { useMemo, useState } from "react";
 import { Loader2, Plus, Shield, ShieldCheck, Trash2, Users } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { MessageLine } from "@/components/MessageLine";
-import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { RoleBadge } from "@/components/RoleBadge";
 import { ErrorState, Loading } from "@/components/States";
 import { Badge } from "@/components/ui/badge";
@@ -49,7 +48,6 @@ export function ServerAccessCard({
   onProtectionChanged,
 }: ServerAccessCardProps) {
   const { t } = useTranslation("servers");
-  const reauth = useReauth();
   const query = useAsync(() => api.listServerCollaborators(serverName), [serverName]);
 
   const [toggling, setToggling] = useState(false);
@@ -72,7 +70,7 @@ export function ServerAccessCard({
     setToggling(true);
     setMessage(null);
     try {
-      await reauth.guard(() => api.setServerProtection(serverName, next));
+      await api.setServerProtection(serverName, next);
       setMessage({
         kind: "success",
         text: t(next ? "protected_enabled_success" : "protected_disabled_success"),
@@ -80,7 +78,7 @@ export function ServerAccessCard({
       onProtectionChanged();
       query.reload();
     } catch (e) {
-      if (!isReauthCancelled(e)) setMessage({ kind: "error", text: humanizeError(e) });
+      setMessage({ kind: "error", text: humanizeError(e) });
     } finally {
       setToggling(false);
     }
@@ -300,7 +298,6 @@ export function ServerAccessCard({
         </div>
 
         {message && <MessageLine kind={message.kind} message={message.text} />}
-        {reauth.dialog}
       </CardContent>
     </Card>
   );

@@ -11,7 +11,6 @@ import { formatAbsolute } from "@/lib/format";
 import type { LinkedAccount, MinecraftProfile } from "@/lib/types";
 import { useAsync, useConfig } from "@/lib/hooks";
 import { useCapabilities } from "@/lib/features";
-import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { entryAddress } from "@/lib/config";
 import { CopyAddress } from "@/components/CopyAddress";
@@ -93,7 +92,6 @@ export function LinkedState({
 export function StaffLinkForm({ onLinked }: { onLinked: (uuid: string) => void }) {
   const { t } = useTranslation("account");
   const sources = useAsync(() => api.linkSources(), []);
-  const reauth = useReauth();
   const [selected, setSelected] = useState("");
   const [input, setInput] = useState("");
   const [preview, setPreview] = useState<MinecraftProfile | null>(null);
@@ -122,10 +120,10 @@ export function StaffLinkForm({ onLinked }: { onLinked: (uuid: string) => void }
     setBusy(true);
     setError(null);
     try {
-      const result = await reauth.guard(() => api.linkProfile(preview.source, preview.profile_uuid));
+      const result = await api.linkProfile(preview.source, preview.profile_uuid);
       onLinked(result.mc_uuid);
     } catch (err) {
-      if (!isReauthCancelled(err)) setError(humanizeError(err));
+      setError(humanizeError(err));
     } finally {
       setBusy(false);
     }
@@ -184,7 +182,6 @@ export function StaffLinkForm({ onLinked }: { onLinked: (uuid: string) => void }
         </div>
       )}
       <InlineError message={error} />
-      {reauth.dialog}
     </div>
   );
 }

@@ -8,7 +8,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { InlineError, MessageLine } from "@/components/MessageLine";
-import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { api, humanizeError } from "@/lib/api";
 import { formatBytes, formatRelative } from "@/lib/format";
 import { useAsync, usePolling } from "@/lib/hooks";
@@ -28,7 +27,6 @@ export function FailoverDialog({ node, controllers = [], onChanged }: { node: st
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<FailoverResult | null>(null);
-  const reauth = useReauth();
   const plan = useAsync(() => (open ? api.failoverPlan(node) : Promise.resolve(null)), [open, node]);
   usePolling(() => { if (open) plan.reload(); }, 5_000);
   const p = plan.data;
@@ -51,13 +49,13 @@ export function FailoverDialog({ node, controllers = [], onChanged }: { node: st
     setBusy(true);
     setError(null);
     try {
-      const res = await reauth.guard(() => api.failOverNode(node, target, confirm.trim()));
+      const res = await api.failOverNode(node, target, confirm.trim());
       setResult(res);
       setConfirm("");
       plan.reload();
       onChanged();
     } catch (e) {
-      if (!isReauthCancelled(e)) setError(humanizeError(e));
+      setError(humanizeError(e));
     } finally {
       setBusy(false);
     }
@@ -178,7 +176,6 @@ export function FailoverDialog({ node, controllers = [], onChanged }: { node: st
             )}
           </div>
         )}
-        {reauth.dialog}
       </DialogContent>
     </Dialog>
   );

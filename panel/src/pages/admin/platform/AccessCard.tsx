@@ -328,7 +328,6 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
           }
         }}
       />
-      {host.reauth.dialog}
     </Card>
   );
 }

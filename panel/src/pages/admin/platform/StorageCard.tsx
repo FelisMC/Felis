@@ -158,7 +158,6 @@ export function StorageCard({ overview }: { overview: HostOverviewState }) {
           }
         }}
       />
-      {host.reauth.dialog}
     </Card>
   );
 }

@@ -117,7 +117,6 @@ interface MockAccount {
   updated_at?: string;
   quota?: Omit<QuotaView, "custom">; // the default quota applies when absent
   sessions?: SessionView[];
-  reauthUntil?: number; // ms epoch until which the session counts as re-authenticated
   pendingEmail?: string; // address the email-change code was last sent to
 }
 
@@ -341,7 +340,6 @@ async function handleMockControlRoute(ctx: RequestContext, setState: (next: Mock
             email: current.email,
             linked: current.linked,
             emailVerified: current.emailVerified,
-            reauthValid: (current.reauthUntil ?? 0) > Date.now(),
           }
         : null,
       accounts: Object.values(ctx.state.accounts).map((a) => ({ id: a.id, role: a.role, email: a.email, linked: a.linked })),
@@ -362,7 +360,7 @@ async function handleMockControlRoute(ctx: RequestContext, setState: (next: Mock
   }
 
   if (action === "POST session") {
-    const body = await readJSON<{ account?: string | null; proven?: boolean }>(ctx.req);
+    const body = await readJSON<{ account?: string | null }>(ctx.req);
     if (!body.account) {
       clearSessionCookie(ctx.res);
       sendJSON(ctx.res, 200, { ok: true, account: null });
@@ -373,21 +371,8 @@ async function handleMockControlRoute(ctx: RequestContext, setState: (next: Mock
       sendError(ctx.res, 404, "not_found", "unknown mock account");
       return true;
     }
-    if (body.proven !== false) signInProven(ctx, acc.id);
-    else setSessionCookie(ctx.res, acc.id);
+    setSessionCookie(ctx.res, acc.id);
     sendJSON(ctx.res, 200, { ok: true, account: acc.id });
-    return true;
-  }
-
-  if (action === "POST reauth") {
-    const acc = readAccount(ctx.req, ctx.state);
-    if (!acc) {
-      sendError(ctx.res, 401, "unauthenticated", "no active mock session");
-      return true;
-    }
-    const body = await readJSON<{ valid?: boolean }>(ctx.req);
-    acc.reauthUntil = body.valid === false ? 0 : Date.now() + REAUTH_MS;
-    sendJSON(ctx.res, 200, { ok: true, valid: body.valid !== false });
     return true;
   }
 
@@ -512,7 +497,7 @@ async function handleMockControlRoute(ctx: RequestContext, setState: (next: Mock
       emailVerified: true,
       hasPasskey: true,
     };
-    signInProven(ctx, "owner");
+    setSessionCookie(ctx.res, "owner");
     sendJSON(ctx.res, 200, setupStateView(ctx.state));
     return true;
   }
@@ -1064,38 +1049,6 @@ function readAccount(req: IncomingMessage, state: MockState): MockAccount | null
 
 function setSessionCookie(res: ServerResponse, accountID: string): void {
   res.setHeader("Set-Cookie", `${SESSION_COOKIE}=${accountID}; Path=/; SameSite=Lax`);
-}
-
-// signInProven opens a session through a proven factor (email code, passkey, operator login), which counts as a re-auth.
-function signInProven(ctx: RequestContext, accountID: AccountID): void {
-  setSessionCookie(ctx.res, accountID);
-  const acc = ctx.state.accounts[accountID];
-  if (acc) acc.reauthUntil = Date.now() + REAUTH_MS;
-}
-
-const REAUTH_MS = 5 * 60_000;
-
-// reauthFactors mirrors the backend reauthState; empty when there is nothing to re-prove.
-function reauthFactors(state: MockState, acc: MockAccount): string[] {
-  const hasPasskey = (state.passkeys[acc.id] ?? []).length > 0;
-  if (!hasPasskey && !acc.emailVerified) return [];
-  const factors = hasPasskey ? ["passkey"] : [];
-  if (acc.role !== "user") factors.push("sign_in");
-  else if (acc.emailVerified) factors.push("email");
-  return factors;
-}
-
-// refusedForReauth answers 403 reauth_required for a sign-in change without a recent proof.
-function refusedForReauth(ctx: SessionContext): boolean {
-  const acc = ctx.account;
-  if (reauthFactors(ctx.state, acc).length === 0 || (acc.reauthUntil ?? 0) > Date.now()) return false;
-  sendError(ctx.res, 403, "reauth_required", "confirm it's you first: this change needs your passkey or email code from the last few minutes");
-  return true;
-}
-
-function markReauth(ctx: SessionContext): void {
-  ctx.account.reauthUntil = Date.now() + REAUTH_MS;
-  sendJSON(ctx.res, 200, { ok: true, until: new Date(ctx.account.reauthUntil).toISOString() });
 }
 
 function clearSessionCookie(res: ServerResponse): void {
@@ -1941,7 +1894,7 @@ async function handlePublic(ctx: RequestContext): Promise<boolean> {
       }
       const target = ctx.state.accounts[req.accountId] ?? ctx.state.accounts.owner;
       opLogins.delete(body.request_id!);
-      signInProven(ctx, target.id);
+      setSessionCookie(ctx.res, target.id);
       sendJSON(ctx.res, 200, { user_id: `mock-${target.id}`, role: target.role });
       return true;
     }
@@ -1996,7 +1949,7 @@ async function handlePublic(ctx: RequestContext): Promise<boolean> {
         sendError(ctx.res, 403, "team_mode_staff_only", "panel access is restricted to staff and collaborators in team mode");
         return true;
       }
-      signInProven(ctx, target.id);
+      setSessionCookie(ctx.res, target.id);
       sendJSON(ctx.res, 200, { user_id: `mock-${target.id}`, role: target.role });
       return true;
     }
@@ -2035,7 +1988,7 @@ async function handlePublic(ctx: RequestContext): Promise<boolean> {
         return true;
       }
       const target = resolveLoginAccount(ctx.state.accounts, body.email);
-      signInProven(ctx, target.id);
+      setSessionCookie(ctx.res, target.id);
       sendJSON(ctx.res, 200, { user_id: `mock-${target.id}`, role: target.role });
       return true;
     }
@@ -2049,7 +2002,7 @@ async function handlePublic(ctx: RequestContext): Promise<boolean> {
         sendError(ctx.res, 401, "invalid_credentials", "invalid account or password");
         return true;
       }
-      signInProven(ctx, "owner");
+      setSessionCookie(ctx.res, "owner");
       sendJSON(ctx.res, 200, { user_id: "mock-owner", role: "owner" });
       return true;
     }
@@ -2064,7 +2017,7 @@ async function handlePublic(ctx: RequestContext): Promise<boolean> {
         sendError(ctx.res, 403, "team_mode_staff_only", "panel access is restricted to staff and collaborators in team mode");
         return true;
       }
-      signInProven(ctx, target.id);
+      setSessionCookie(ctx.res, target.id);
       sendJSON(ctx.res, 200, { user_id: `mock-${target.id}`, role: target.role });
       return true;
     }
@@ -2077,7 +2030,7 @@ async function handlePublic(ctx: RequestContext): Promise<boolean> {
       }
       ctx.state.mockConfig.ownerBound = false;
       ctx.state.mockConfig.setup.active = true;
-      signInProven(ctx, "owner");
+      setSessionCookie(ctx.res, "owner");
       sendJSON(ctx.res, 200, setupStateView(ctx.state));
       return true;
     }
@@ -2097,7 +2050,7 @@ async function handlePublic(ctx: RequestContext): Promise<boolean> {
           hasTOTP: false,
           hasPassword: false,
         };
-        signInProven(ctx, "owner");
+        setSessionCookie(ctx.res, "owner");
       }
       sendJSON(ctx.res, 200, setupStateView(ctx.state));
       return true;
@@ -2151,7 +2104,7 @@ async function handlePublic(ctx: RequestContext): Promise<boolean> {
         sendError(ctx.res, 403, "team_mode_staff_only", "panel access is restricted to staff and collaborators in team mode");
         return true;
       }
-      signInProven(ctx, target.id);
+      setSessionCookie(ctx.res, target.id);
       sendJSON(ctx.res, 200, {
         user_id: `mock-${target.id}`,
         role: target.role,
@@ -2448,7 +2401,7 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
     case "PUT settings/features": {
       if (!isOwner(ctx.account.role)) {
         sendError(ctx.res, 403, "forbidden", "Owner account required");
-      } else if (!refusedForReauth(ctx)) {
+      } else {
         const body = await readJSON<SetPlatformFeaturesRequest>(ctx.req);
         if (body.revision !== ctx.state.features.revision) {
           sendError(ctx.res, 409, "conflict", "features changed; reload before saving");
@@ -2942,7 +2895,6 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
         sendError(ctx.res, 400, "bad_request", "invalid email");
         return true;
       }
-      if (!inSetup && refusedForReauth(ctx)) return true;
       ctx.account.pendingEmail = email;
       sendJSON(ctx.res, 202, { sent: true, expires_at: new Date(Date.now() + 600000).toISOString() });
       return true;
@@ -2957,7 +2909,7 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
         return true;
       }
       const next = ctx.account.pendingEmail ?? ctx.account.email;
-      // Replacing a verified address signs the other devices out; a proven code counts as a re-auth.
+      // Replacing a verified address signs the other devices out.
       if (ctx.account.emailVerified && next.toLowerCase() !== ctx.account.email.toLowerCase()) {
         const here = thisSessionHash(ctx.account);
         ctx.account.sessions = accountSessions(ctx.account).filter((s) => s.token_hash === here);
@@ -2965,7 +2917,6 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
       ctx.account.email = next;
       ctx.account.pendingEmail = undefined;
       ctx.account.emailVerified = true;
-      ctx.account.reauthUntil = Date.now() + REAUTH_MS;
       if (ctx.state.mockConfig.setup.active && ctx.account.id === "owner") {
         ctx.state.mockConfig.setup.email = next;
         ctx.state.mockConfig.setup.emailVerified = true;
@@ -2976,8 +2927,6 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
       return true;
     }
     case "POST account/passkey/register/begin": {
-      const inSetup = ctx.state.mockConfig.setup.active && ctx.account.id === "owner";
-      if (!inSetup && refusedForReauth(ctx)) return true;
       const rpId = requestHostname(ctx.req.headers.host);
       sendJSON(ctx.res, 200, {
         challenge: "c29tZV9jaGFsbGVuZ2VfZGF0YQ",
@@ -3008,7 +2957,6 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
         ctx.state.passkeys[ctx.account.id] = [];
       }
       ctx.state.passkeys[ctx.account.id].unshift(newCred);
-      ctx.account.reauthUntil = Date.now() + REAUTH_MS;
       if (ctx.account.id === "owner") {
         ctx.state.mockConfig.setup.hasPasskey = true;
       }
@@ -3048,23 +2996,12 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
         ctx.state.mockConfig.setup.active = false;
         ctx.state.mockConfig.ownerBound = true;
       }
-      ctx.account.reauthUntil = Date.now() + REAUTH_MS;
       sendJSON(ctx.res, 200, { enabled: true });
       return true;
     }
     case "DELETE account/totp": {
       if (ctx.account.id === "owner") ctx.state.mockConfig.setup.hasTOTP = false;
       sendJSON(ctx.res, 200, { enabled: false });
-      return true;
-    }
-    case "POST account/reauth/totp": {
-      ctx.account.reauthUntil = Date.now() + REAUTH_MS;
-      sendJSON(ctx.res, 200, { ok: true, until: new Date(ctx.account.reauthUntil).toISOString() });
-      return true;
-    }
-    case "POST account/reauth/password": {
-      ctx.account.reauthUntil = Date.now() + REAUTH_MS;
-      sendJSON(ctx.res, 200, { ok: true, until: new Date(ctx.account.reauthUntil).toISOString() });
       return true;
     }
     case "GET account/password": {
@@ -3084,7 +3021,6 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
       ctx.state.mockConfig.setup.hasPassword = true;
       ctx.state.mockConfig.setup.active = false;
       ctx.state.mockConfig.ownerBound = true;
-      ctx.account.reauthUntil = Date.now() + REAUTH_MS;
       sendJSON(ctx.res, 200, { enabled: true });
       return true;
     }
@@ -3120,61 +3056,6 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
       };
       ctx.state.apiTokens[ctx.account.id] = [token, ...(ctx.state.apiTokens[ctx.account.id] ?? [])];
       sendJSON(ctx.res, 201, { ...token, token: secret });
-      return true;
-    }
-    case "GET account/reauth": {
-      const factors = reauthFactors(ctx.state, ctx.account);
-      const until = ctx.account.reauthUntil ?? 0;
-      if (factors.length === 0) sendJSON(ctx.res, 200, { needed: false, factors });
-      else if (until > Date.now()) sendJSON(ctx.res, 200, { needed: false, until: new Date(until).toISOString(), factors });
-      else sendJSON(ctx.res, 200, { needed: true, factors });
-      return true;
-    }
-    case "POST account/reauth/passkey/begin": {
-      const list = ctx.state.passkeys[ctx.account.id] ?? [];
-      if (list.length === 0) {
-        sendError(ctx.res, 409, "no_passkey", "no passkey enrolled; confirm with an email code instead");
-        return true;
-      }
-      sendJSON(ctx.res, 200, {
-        publicKey: {
-          challenge: "c29tZV9yZWF1dGhfY2hhbGxlbmdl",
-          rpId: requestHostname(ctx.req.headers.host),
-          allowCredentials: list.map(() => ({ type: "public-key", id: "cGstMQ" })),
-          userVerification: "preferred",
-          timeout: 60000,
-        },
-      });
-      return true;
-    }
-    case "POST account/reauth/passkey/finish": {
-      const body = await readJSON<{ assertion?: unknown }>(ctx.req);
-      if (!body.assertion) {
-        sendError(ctx.res, 400, "bad_request", "assertion is required");
-        return true;
-      }
-      markReauth(ctx);
-      return true;
-    }
-    case "POST account/reauth/email/start": {
-      if (ctx.account.role !== "user") {
-        sendError(ctx.res, 403, "staff_reauth", "operators confirm with a passkey or by signing in again");
-        return true;
-      }
-      if (!ctx.account.emailVerified) {
-        sendError(ctx.res, 409, "no_step_up_factor", "no verified email to send a code to");
-        return true;
-      }
-      sendJSON(ctx.res, 202, { sent: true, expires_at: new Date(Date.now() + 600000).toISOString() });
-      return true;
-    }
-    case "POST account/reauth/email/verify": {
-      const body = await readJSON<{ code?: string }>(ctx.req);
-      if (body.code?.trim() !== MOCK_OTP_CODE) {
-        sendError(ctx.res, 400, "invalid_code", "email code is invalid or expired");
-        return true;
-      }
-      markReauth(ctx);
       return true;
     }
     case "GET account/migrate":
@@ -3292,8 +3173,6 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
         return true;
       }
       if (ctx.method === "DELETE" && ctx.parts[2] === "account" && ctx.parts[3] === "passkey" && ctx.parts[4] === "credentials" && ctx.parts[5]) {
-        // Re-auth is checked before the passkey lookup.
-        if (refusedForReauth(ctx)) return true;
         const id = ctx.parts[5];
         const list = ctx.state.passkeys[ctx.account.id] ?? [];
         const idx = list.findIndex((k) => k.id === id);
@@ -4171,7 +4050,6 @@ async function handleProtectionMock(ctx: SessionContext, serverInfo: MockServer)
     sendError(ctx.res, 403, "forbidden", "owner account required");
     return true;
   }
-  if (refusedForReauth(ctx)) return true;
   const body = await readJSON<{ protected?: boolean }>(ctx.req);
   serverInfo.protected = body.protected === true;
   sendJSON(ctx.res, 200, { name: serverInfo.name, protected: serverInfo.protected });

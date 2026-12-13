@@ -8,7 +8,6 @@ import { api, clientError, humanizeError } from "@/lib/api";
 import { base64urlToBytes, bytesToBase64url } from "@/lib/utils";
 import { useConfig } from "@/lib/hooks";
 import { InlineError } from "@/components/MessageLine";
-import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 
 // With a mail relay, a verified email completes setup on its own, so a self-signed certificate cannot block it.
 export function EmailVerifyStep({
@@ -21,7 +20,6 @@ export function EmailVerifyStep({
   compact?: boolean;
 }) {
   const { t } = useTranslation("auth");
-  const reauth = useReauth();
   const [email, setEmail] = useState(initialEmail ?? "");
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [code, setCode] = useState("");
@@ -35,11 +33,11 @@ export function EmailVerifyStep({
     setBusy(true);
     setError(null);
     try {
-      await reauth.guard(() => api.emailStart(addr));
+      await api.emailStart(addr);
       setSentTo(addr);
       setCode("");
     } catch (err) {
-      if (!isReauthCancelled(err)) setError(humanizeError(err));
+      setError(humanizeError(err));
     } finally {
       setBusy(false);
     }
@@ -52,10 +50,10 @@ export function EmailVerifyStep({
     setBusy(true);
     setError(null);
     try {
-      await reauth.guard(() => api.emailVerify(value));
+      await api.emailVerify(value);
       await onVerified();
     } catch (err) {
-      if (!isReauthCancelled(err)) setError(humanizeError(err));
+      setError(humanizeError(err));
     } finally {
       setBusy(false);
     }
@@ -124,7 +122,6 @@ export function EmailVerifyStep({
           </div>
         </form>
       )}
-      {reauth.dialog}
     </div>
   );
 }
@@ -137,7 +134,6 @@ export function PasskeyStep({
   compact?: boolean;
 }) {
   const { t } = useTranslation("auth");
-  const reauth = useReauth();
   const nano = Boolean(useConfig()?.nano);
   const refusal = nano ? "setup_passkey_refused_nano" : "setup_passkey_refused";
   const [busy, setBusy] = useState(false);
@@ -148,7 +144,7 @@ export function PasskeyStep({
     setBusy(true);
     setError(null);
     try {
-      const options = await reauth.guard(() => api.passkeyRegisterBegin());
+      const options = await api.passkeyRegisterBegin();
       const publicKey: PublicKeyCredentialCreationOptions = {
         ...options,
         challenge: base64urlToBytes(options.challenge),
@@ -186,12 +182,10 @@ export function PasskeyStep({
       await api.passkeyRegisterFinish(t("setup_default_passkey_name"), attestation);
       await onEnrolled();
     } catch (err: unknown) {
-      if (!isReauthCancelled(err)) {
-        // Chromium refuses passkeys on pages whose certificate it does not trust and reports it like a cancel.
-        const name = (err as { name?: string } | null)?.name;
-        const refused = name === "NotAllowedError" || name === "SecurityError";
-        setError(refused ? t(refusal) : humanizeError(err));
-      }
+      // Chromium refuses passkeys on pages whose certificate it does not trust and reports it like a cancel.
+      const name = (err as { name?: string } | null)?.name;
+      const refused = name === "NotAllowedError" || name === "SecurityError";
+      setError(refused ? t(refusal) : humanizeError(err));
     } finally {
       setBusy(false);
     }
@@ -225,7 +219,6 @@ export function PasskeyStep({
           )}
         </Button>
       </div>
-      {reauth.dialog}
     </div>
   );
 }

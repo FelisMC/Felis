@@ -6,7 +6,6 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { MessageLine } from "@/components/MessageLine";
-import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { api, humanizeError } from "@/lib/api";
 import { JobStatus } from "@/lib/domain";
 import { useAsync, usePolling, useRefreshSignal } from "@/lib/hooks";
@@ -41,7 +40,6 @@ export function NodeControlPanel({
 }) {
   const { t, i18n } = useTranslation("admin");
   const runbook = `https://docs.felismc.com${i18n.language.startsWith("zh") ? "" : "/en"}/guide/distributed`;
-  const reauth = useReauth();
   const tasks = useAsync(api.nodeTasks, [], { coalesce: true });
   const [id, setId] = useState<string | null>(null);
   const [action, setAction] = useState<NodeControlRequest["action"]>(distributed ? "join" : "enable");
@@ -132,14 +130,12 @@ export function NodeControlPanel({
       if (Object.keys(params).length > 0) {
         startPayload.params = params;
       }
-      const result: NodeControlTask = await reauth.guard(() =>
-        retry && id ? api.retryNodeTask(id) : api.startNodeTask(startPayload),
-      );
+      const result: NodeControlTask = await (retry && id ? api.retryNodeTask(id) : api.startNodeTask(startPayload));
       setId(result.id);
       setConfirmed(false);
       tasks.reload();
     } catch (e) {
-      if (!isReauthCancelled(e)) setError(humanizeError(e));
+      setError(humanizeError(e));
     } finally {
       setSubmitting(false);
     }
@@ -290,7 +286,6 @@ export function NodeControlPanel({
           onRetry={() => void run(true)}
         />
       </CardContent>
-      {reauth.dialog}
     </Card>
   );
 }

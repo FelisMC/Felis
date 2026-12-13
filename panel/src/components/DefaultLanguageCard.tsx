@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 import { FormField } from "@/components/ui/form-field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SettingsCard } from "@/components/SettingsCard";
-import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { api, humanizeError } from "@/lib/api";
 import { useAsync, useAsyncAction, useRefreshSignal, useUnsavedGuard } from "@/lib/hooks";
 import type { DefaultLanguageSettings, PanelLanguageSetting } from "@/lib/types";
@@ -17,8 +16,7 @@ export function DefaultLanguageCard() {
   const query = useAsync(api.getDefaultLanguage, []);
   const [saved, setSaved] = useState<DefaultLanguageSettings | null>(null);
   const [draft, setDraft] = useState<PanelLanguageSetting>("");
-  const reauth = useReauth();
-  const action = useAsyncAction({ ignoreError: isReauthCancelled });
+  const action = useAsyncAction();
 
   useEffect(() => {
     if (!query.data) return;
@@ -34,7 +32,7 @@ export function DefaultLanguageCard() {
   async function save() {
     if (!saved || !dirty || action.busy) return;
     const next = await action.run(
-      () => reauth.guard(() => api.setDefaultLanguage({ language: draft, revision: saved.revision })),
+      () => api.setDefaultLanguage({ language: draft, revision: saved.revision }),
       t("default_language_saved"),
     );
     if (!next) return;
@@ -43,8 +41,7 @@ export function DefaultLanguageCard() {
   }
 
   return (
-    <>
-      <SettingsCard
+    <SettingsCard
       icon={Languages}
       title={t("default_language_title")}
       description={t("default_language_description")}
@@ -88,8 +85,6 @@ export function DefaultLanguageCard() {
           </SelectContent>
         </Select>
       </FormField>
-      </SettingsCard>
-      {reauth.dialog}
-    </>
+    </SettingsCard>
   );
 }

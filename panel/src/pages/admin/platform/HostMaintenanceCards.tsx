@@ -60,7 +60,6 @@ export function CredentialsCard() {
           if (kind) await host.start({ action: "rotate-token", params: { kind }, confirmMaintenance: true });
         }}
       />
-      {host.reauth.dialog}
     </Card>
   );
 }
@@ -132,7 +131,6 @@ export function ProxyCard({ overview }: { overview: HostOverviewState }) {
           if (started) overview.reload();
         }}
       />
-      {host.reauth.dialog}
     </Card>
   );
 }
@@ -184,7 +182,6 @@ export function ConvergeCard() {
           await start();
         }}
       />
-      {host.reauth.dialog}
     </Card>
   );
 }

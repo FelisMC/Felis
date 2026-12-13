@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import { SettingToggleRow } from "@/components/ui/form-field";
 import { Switch } from "@/components/ui/switch";
-import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { SettingsCard } from "@/components/SettingsCard";
 import { api, humanizeError } from "@/lib/api";
 import { useAsync, useAsyncAction, useRefreshSignal, useUnsavedGuard } from "@/lib/hooks";
@@ -13,10 +12,9 @@ import type { APITokenSettings } from "@/lib/types";
 export function APITokenSettingsCard() {
   const { t } = useTranslation("admin");
   const query = useAsync(api.getAPITokenSettings, []);
-  const reauth = useReauth();
   const [saved, setSaved] = useState<APITokenSettings | null>(null);
   const [enabled, setEnabled] = useState(false);
-  const action = useAsyncAction({ ignoreError: isReauthCancelled });
+  const action = useAsyncAction();
 
   useEffect(() => {
     if (!query.data) return;
@@ -32,7 +30,7 @@ export function APITokenSettingsCard() {
   async function save() {
     if (!saved || !dirty || action.busy) return;
     const next = await action.run(
-      () => reauth.guard(() => api.setAPITokenSettings({ enabled, revision: saved.revision })),
+      () => api.setAPITokenSettings({ enabled, revision: saved.revision }),
       t("api_tokens_saved"),
     );
     if (!next) return;
@@ -62,7 +60,6 @@ export function APITokenSettingsCard() {
         action.clear();
       }}
       onSave={() => void save()}
-      extra={reauth.dialog}
     >
       <SettingToggleRow
         id="api-tokens-enabled"

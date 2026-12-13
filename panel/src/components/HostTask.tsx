@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { MessageLine } from "@/components/MessageLine";
-import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { api, humanizeError } from "@/lib/api";
 import { isJobFailed, isJobSucceeded, JobStatus } from "@/lib/domain";
 import { saveBlob } from "@/lib/download";
@@ -17,9 +16,8 @@ function taskBadgeVariant(state: NodeControlTask["state"]): "destructive" | "def
   return "muted";
 }
 
-// Host tasks require fresh authentication; any active task makes the host busy.
+// Any active task makes the host busy.
 export function useHostTask(actions: HostTaskAction[]) {
-  const reauth = useReauth();
   const list = useAsync(api.nodeTasks, [], { coalesce: true });
   const [chosen, setChosen] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
@@ -49,12 +47,12 @@ export function useHostTask(actions: HostTaskAction[]) {
     setStarting(true);
     setError(null);
     try {
-      const created = await reauth.guard(() => api.startNodeTask(request));
+      const created = await api.startNodeTask(request);
       setChosen(created.id);
       list.reload();
       return created;
     } catch (e) {
-      if (!isReauthCancelled(e)) setError(humanizeError(e));
+      setError(humanizeError(e));
       return null;
     } finally {
       setStarting(false);
@@ -73,7 +71,6 @@ export function useHostTask(actions: HostTaskAction[]) {
     starting,
     error,
     start,
-    reauth,
   };
 }
 
@@ -83,7 +80,6 @@ const cloudflareLogin = /https:\/\/dash\.cloudflare\.com\/argotunnel\S+/;
  *  behind (a download, the Cloudflare page to authorize the host on). */
 export function HostTaskStatus({ task, onRetry, retryDisabled }: { task: NodeControlTask; onRetry?: () => void; retryDisabled?: boolean }) {
   const { t } = useTranslation("admin");
-  const reauth = useReauth();
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const login = task.state === JobStatus.Running ? cloudflareLogin.exec(task.log ?? "")?.[0] : undefined;
@@ -92,10 +88,10 @@ export function HostTaskStatus({ task, onRetry, retryDisabled }: { task: NodeCon
     setDownloading(true);
     setDownloadError(null);
     try {
-      const file = await reauth.guard(() => api.nodeTaskArtifact(task.id));
+      const file = await api.nodeTaskArtifact(task.id);
       saveBlob(file.blob, file.filename);
     } catch (e) {
-      if (!isReauthCancelled(e)) setDownloadError(humanizeError(e));
+      setDownloadError(humanizeError(e));
     } finally {
       setDownloading(false);
     }
@@ -142,7 +138,6 @@ export function HostTaskStatus({ task, onRetry, retryDisabled }: { task: NodeCon
       {task.state === "failed" && onRetry && (
         <Button variant="outline" size="sm" disabled={retryDisabled} onClick={onRetry}><RefreshCw />{t("node_control_retry")}</Button>
       )}
-      {reauth.dialog}
     </section>
   );
 }

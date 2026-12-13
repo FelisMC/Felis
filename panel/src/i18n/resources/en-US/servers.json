@@ -390,7 +390,7 @@
   "startup_waiting_resources": "Waiting for resources",
   "startup_failed_hint": "Check the image, configuration and memory using the reported error. Correct the problem before restarting the server.",
   "emergency_stop": "Emergency stop",
-  "emergency_stop_warning": "When normal shutdown is unresponsive, set workload replicas directly to zero, bypassing the game process and Operator while retaining the normal termination grace period. World data is not deleted, but unsaved changes may be lost. Identity verification is required before execution.",
+  "emergency_stop_warning": "When normal shutdown is unresponsive, set workload replicas directly to zero, bypassing the game process and Operator while retaining the normal termination grace period. World data is not deleted, but unsaved changes may be lost.",
   "emergency_stop_accepted": "Stop intent has been saved and workload replicas set to zero. The system will continue checking Pod termination. Request acceptance does not confirm process termination.",
   "emergency_stop_unknown": "The result is unconfirmed. Stop intent may already be saved. Refresh status; if the control API is unreachable, use the host recovery steps.",
   "host_recovery": "Host emergency shutdown procedure",

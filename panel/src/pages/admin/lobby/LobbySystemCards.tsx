@@ -106,7 +106,6 @@ export function CreateSystemServers({ onCreated }: { onCreated: () => void }) {
       </Button>
       {host.error && <MessageLine kind="error" message={host.error} />}
       {host.task && <HostTaskStatus task={host.task} />}
-      {host.reauth.dialog}
     </div>
   );
 }

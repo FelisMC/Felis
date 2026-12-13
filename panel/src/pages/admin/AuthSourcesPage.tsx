@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { PageHeader } from "@/components/PageHeader";
 import { InlineError, MessageLine } from "@/components/MessageLine";
-import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter } from "@/components/ui/card";
 import { api, humanizeError } from "@/lib/api";
@@ -66,7 +65,6 @@ function loadedDraft(settings: AuthSourcesSettings, previousItems: readonly Unif
 export function AuthSourcesPage() {
   const { t } = useTranslation("authSources");
   const query = useAsync(api.getAuthSources, []);
-  const reauth = useReauth();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const [testingIndex, setTestingIndex] = useState<number | null>(null);
@@ -120,13 +118,11 @@ export function AuthSourcesPage() {
     setSaving(true);
     setMessage(null);
     try {
-      const saved = await reauth.guard(() =>
-        api.setAuthSources(currentParts.mojang, wireCustomSources(currentParts.sources), draft.revision),
-      );
+      const saved = await api.setAuthSources(currentParts.mojang, wireCustomSources(currentParts.sources), draft.revision);
       setDraft((current) => loadedDraft(saved, current?.items));
       setMessage({ kind: "success", text: t("saved") });
     } catch (error) {
-      if (!isReauthCancelled(error)) setMessage({ kind: "error", text: humanizeError(error) });
+      setMessage({ kind: "error", text: humanizeError(error) });
     } finally {
       setSaving(false);
     }
@@ -359,8 +355,6 @@ export function AuthSourcesPage() {
           await commitSave();
         }}
       />
-
-      {reauth.dialog}
     </div>
   );
 }

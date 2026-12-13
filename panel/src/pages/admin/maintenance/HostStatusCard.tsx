@@ -6,7 +6,6 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { MessageLine } from "@/components/MessageLine";
-import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { api, humanizeError } from "@/lib/api";
 import { formatAbsolute, formatBytes, formatRelative } from "@/lib/format";
 import type { AsyncState } from "@/lib/hooks";
@@ -47,7 +46,6 @@ const holds = [1, 4, 24] as const;
 
 export function HostStatusCard({ overview }: { overview: AsyncState<HostOverview> }) {
   const { t, i18n } = useTranslation("admin");
-  const reauth = useReauth();
   const [hold, setHold] = useState<string>("4");
   const [holding, setHolding] = useState(false);
   const [ignoring, setIgnoring] = useState<string | null>(null);
@@ -59,10 +57,10 @@ export function HostStatusCard({ overview }: { overview: AsyncState<HostOverview
     setHolding(true);
     setError(null);
     try {
-      await reauth.guard(() => api.holdAlerts(hours === null ? null : new Date(Date.now() + hours * 3600_000).toISOString()));
+      await api.holdAlerts(hours === null ? null : new Date(Date.now() + hours * 3600_000).toISOString());
       overview.reload();
     } catch (e) {
-      if (!isReauthCancelled(e)) setError(humanizeError(e));
+      setError(humanizeError(e));
     } finally {
       setHolding(false);
     }
@@ -71,10 +69,10 @@ export function HostStatusCard({ overview }: { overview: AsyncState<HostOverview
     setIgnoring(key);
     setError(null);
     try {
-      await reauth.guard(() => api.ignoreAlert(key, ignored));
+      await api.ignoreAlert(key, ignored);
       overview.reload();
     } catch (e) {
-      if (!isReauthCancelled(e)) setError(humanizeError(e));
+      setError(humanizeError(e));
     } finally {
       setIgnoring(null);
     }
@@ -215,7 +213,6 @@ export function HostStatusCard({ overview }: { overview: AsyncState<HostOverview
         </>}
         {error && <MessageLine kind="error" message={error} />}
       </CardContent>
-      {reauth.dialog}
     </Card>
   );
 }

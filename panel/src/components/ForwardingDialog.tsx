@@ -61,7 +61,6 @@ export function ForwardingDialog({ serverName, legacy, onUpdated, trigger }: { s
             {host.starting ? <Loader2 className="animate-spin" /> : <Save />}{t("forwarding_save")}
           </Button>
         </div>
-        {host.reauth.dialog}
       </DialogContent>
     </Dialog>
   );

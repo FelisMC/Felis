@@ -188,8 +188,6 @@ export function DatabaseBundlesCard({ overview, db }: { overview: AsyncState<Hos
           if (remove) await db.start({ action: "db-delete", params: { bundle: remove }, confirmMaintenance: false });
         }}
       />
-      {db.reauth.dialog}
-      {schedule.reauth.dialog}
     </Card>
   );
 }

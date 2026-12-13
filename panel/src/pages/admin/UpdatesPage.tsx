@@ -3,7 +3,6 @@ import { Activity, Archive, Calendar, Clock, CloudUpload, Globe, Loader2, Packag
 import { useSearchParams } from "react-router-dom";
 import { useHostSupport, useHostTask } from "@/components/HostTask";
 import { MessageLine } from "@/components/MessageLine";
-import { isReauthCancelled, useReauth } from "@/components/ReauthDialog";
 import { StatCard } from "@/components/StatCard";
 import { PageHeader } from "@/components/PageHeader";
 import { PageTabs } from "@/components/PageTabs";
@@ -45,7 +44,6 @@ function UpdatesSection() {
   const { t, i18n } = useTranslation("admin");
   const locale = i18n.language;
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const reauth = useReauth();
 
   const { data, error, loading, reload } = useAsync(() => api.getUpdateWindow(), []);
   useRefreshSignal(reload);
@@ -80,13 +78,13 @@ function UpdatesSection() {
     setActionError(null);
     setSuccessMsg(null);
     try {
-      await reauth.guard(() => api.setUpdateWindow({ start: null, end: null }));
+      await api.setUpdateWindow({ start: null, end: null });
       setStartVal("");
       setEndVal("");
       setSuccessMsg(t("updates_clear_success"));
       reload();
     } catch (err) {
-      if (!isReauthCancelled(err)) setActionError(humanizeError(err));
+      setActionError(humanizeError(err));
     } finally {
       setClearing(false);
     }
@@ -118,16 +116,14 @@ function UpdatesSection() {
 
     setSubmitting(true);
     try {
-      await reauth.guard(() =>
-        api.setUpdateWindow({
-          start: startD.toISOString(),
-          end: endD.toISOString(),
-        }),
-      );
+      await api.setUpdateWindow({
+        start: startD.toISOString(),
+        end: endD.toISOString(),
+      });
       setSuccessMsg(t("updates_save_success"));
       reload();
     } catch (err) {
-      if (!isReauthCancelled(err)) setActionError(humanizeError(err));
+      setActionError(humanizeError(err));
     } finally {
       setSubmitting(false);
     }
@@ -316,7 +312,6 @@ function UpdatesSection() {
           </form>
         </CardContent>
       </Card>
-      {reauth.dialog}
     </div>
   );
 }
