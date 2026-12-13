@@ -59,8 +59,7 @@ spec:
           image: {{ include "felis.image" . }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command: ["/usr/local/bin/felis"]
-          # The felis-db-backup-pre-upgrade hook has snapshotted the database already; this image has no pg_dump.
-          args: ["migrate", "up", "-no-backup", "-jobs-role", "felis_jobs"]
+          args: ["migrate", "up", "-jobs-role", "felis_jobs"]
           securityContext:
             privileged: false
             allowPrivilegeEscalation: false

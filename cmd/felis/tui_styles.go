@@ -11,7 +11,6 @@ var (
 	cDim     = lipgloss.Color("240") // gray
 	cAccent  = lipgloss.Color("99")  // purple
 	cBgDark  = lipgloss.Color("236") // dark gray background
-	cBgInput = lipgloss.Color("235") // input field bg
 	cWhite   = lipgloss.Color("15")
 
 	// Card styles
@@ -44,11 +43,6 @@ var (
 		Bold(true).
 		Foreground(cWarning)
 
-	// Error text
-	tuiErr = lipgloss.NewStyle().
-		Bold(true).
-		Foreground(cError)
-
 	// Password display — inverted highlight
 	tuiPassword = lipgloss.NewStyle().
 			Bold(true).
@@ -59,28 +53,5 @@ var (
 	// Action bar — bottom stripe
 	tuiActionBar = lipgloss.NewStyle().
 			Foreground(cWhite).
-			Padding(0, 1)
-
-	// Status icon styles
-	tuiIconOK   = lipgloss.NewStyle().Bold(true).Foreground(cSuccess).Render("✓")
-	tuiIconOpt  = lipgloss.NewStyle().Foreground(cWhite).Render("○")
-	tuiIconSpin = lipgloss.NewStyle().Bold(true).Foreground(cWarning).Render("⟳")
-
-	// Info box — subtle background
-	tuiInfoBox = lipgloss.NewStyle().
-			Background(cBgDark).
-			Padding(1, 2).
-			Width(60)
-
-	// Step rail (breadcrumb) — shows the current position in the linear wizard.
-	tuiRailDone   = lipgloss.NewStyle().Foreground(cSuccess)
-	tuiRailActive = lipgloss.NewStyle().Bold(true).Foreground(cWhite).Background(cPrimary).Padding(0, 1)
-	tuiRailTodo   = lipgloss.NewStyle().Foreground(cDim)
-	tuiRailSep    = lipgloss.NewStyle().Foreground(cDim)
-
-	// Code/guide block — monospace-ish snippet on a subtle background.
-	tuiCodeBox = lipgloss.NewStyle().
-			Foreground(cWhite).
-			Background(cBgInput).
 			Padding(0, 1)
 )

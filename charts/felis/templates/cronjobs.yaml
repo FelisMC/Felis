@@ -158,8 +158,6 @@ spec:
                 - /etc/felis/felis.toml
                 - -state
                 - /var/lib/felis/watchdog/state.json
-                - -backup-dir
-                - ""
                 {{- if .Values.cronjobs.dbBackup.enabled }}
                 - -db-backup-record
                 {{- end }}

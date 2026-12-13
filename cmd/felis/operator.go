@@ -92,8 +92,7 @@ func cmdOperator(args []string, _, stderr io.Writer) int {
 		Prober: operator.NewRconProber(),
 		// The operator's own image, for the forwarding-config initContainer it injects into user servers (passed as FELIS_IMAGE); absent, that injection is skipped.
 		FelisImage: os.Getenv("FELIS_IMAGE"),
-		// The server-software download cache runtime-image servers install
-		// through (platform.ArtifactCacheURL); absent, they download directly.
+		// The server-software download cache runtime-image servers install through; absent, they download directly.
 		ArtifactCache:  os.Getenv("FELIS_ARTIFACT_CACHE"),
 		Nodes:          nil,
 		EgressProbe:    os.Getenv("FELIS_EGRESS_PROBE"),

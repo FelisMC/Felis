@@ -123,7 +123,7 @@ func registryGone(err error) error {
 	return err
 }
 
-// Use the flag, the in-cluster registry's Service from a pod or its local port from the host; off disables registry copies.
+// Use the flag or the in-cluster registry's Service; off disables registry copies.
 func offsiteRegistryEndpoint(flag string, reg config.RegistryConfig) string {
 	switch flag {
 	case "off":
@@ -134,13 +134,10 @@ func offsiteRegistryEndpoint(flag string, reg config.RegistryConfig) string {
 	}
 	host, _, _ := strings.Cut(reg.URL, "/")
 	name, _, _ := strings.Cut(host, ":")
-	switch {
-	case !strings.HasSuffix(name, ".svc") && !strings.HasSuffix(name, ".svc.cluster.local"):
+	if !strings.HasSuffix(name, ".svc") && !strings.HasSuffix(name, ".svc.cluster.local") {
 		return ""
-	case inClusterPod():
-		return host
 	}
-	return loopbackEndpoint(host)
+	return host
 }
 
 // Explicit registry credentials override the installer's platform token.

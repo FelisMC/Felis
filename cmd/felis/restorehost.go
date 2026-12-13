@@ -2,7 +2,6 @@ package main
 
 import (
 	"archive/tar"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,17 +10,14 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
-	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/distributed"
 	"felis.lolicon.best/internal/maintenance"
-	"felis.lolicon.best/internal/platform"
 	"felis.lolicon.best/internal/store"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -29,9 +25,6 @@ import (
 )
 
 // Persist restore steps for retry; domain and tunnel migration remain operator actions.
-
-// restoreStateDir holds the fetched bundle and the progress record.
-const restoreStateDir = "/var/lib/felis/restore-host"
 
 const restoreStateFile = "state.json"
 
@@ -166,7 +159,7 @@ func runRestoreHost(ctx context.Context, r restoreRunner, o restoreOptions, st *
 		return err
 	}
 	if err := step(stepUploads, "putting the submission uploads back", func() error {
-		return r.felis(ctx, "offsite", "fetch-uploads", "-adopt-volume")
+		return r.felis(ctx, "offsite", "fetch-uploads")
 	}); err != nil {
 		return err
 	}
@@ -363,10 +356,10 @@ func cmdRestoreHost(args []string, stdout, stderr io.Writer) int {
 	bundle := fs.String("bundle", "", "a bundle name from `felis offsite list` instead of the newest")
 	takeOver := fs.Bool("take-over", false, "make this host the one that writes the bucket once the rebuild is done (skip it on a rehearsal machine)")
 	force := fs.Bool("force", false, "restore over an install that already holds servers")
-	dir := fs.String("dir", restoreStateDir, "where the bundle and the progress record are kept")
+	dir := fs.String("dir", clusterRestoreDir, "where the bundle and the progress record are kept")
 	cfgPath := fs.String("config", defaultSetupConfigPath, "path to felis.toml")
-	cluster := fs.Bool("cluster", false, "run as the panel's rebuild Job on a Helm install, keeping the progress on the database backup volume")
-	taskID := fs.String("task", "", "with -cluster, the panel task to record the outcome in")
+	cluster := fs.Bool("cluster", false, "run as the panel's rebuild Job, keeping the progress on the database backup volume")
+	taskID := fs.String("task", "", "the panel task to record the outcome in")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -388,57 +381,15 @@ func cmdRestoreHost(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "Run it again with -yes to do it. The bucket and its key come from this install's [offsite] settings.")
 		return 0
 	}
-	if *cluster {
-		if *taskID == "" {
-			fmt.Fprintln(stderr, "felis restore-host: -cluster records its outcome in a panel task; pass -task")
-			return 2
-		}
-		if *dir == restoreStateDir {
-			*dir = clusterRestoreDir
-		}
-		return restoreHostCluster(*cfgPath, *taskID, restoreOptions{dir: *dir, bundle: *bundle, takeOver: *takeOver, force: *force}, stdout, stderr)
+	if !*cluster || *taskID == "" {
+		fmt.Fprintln(stderr, "felis restore-host: a rebuild runs as the panel's task (-cluster -task <id>); start it on the Web panel's off-site copy card")
+		return 2
 	}
-	if os.Geteuid() != 0 {
-		fmt.Fprintln(stderr, "felis restore-host: run it as root (sudo felis restore-host -yes)")
-		return 1
-	}
-	cfg, err := config.Load(*cfgPath)
-	if err != nil {
-		fmt.Fprintf(stderr, "felis restore-host: %v\n", err)
-		return 1
-	}
-	if !cfg.Offsite.Enabled() {
-		fmt.Fprintln(stderr, "felis restore-host: this install has no [offsite] bucket; reinstall with FELIS_OFFSITE_ENDPOINT, FELIS_OFFSITE_BUCKET, FELIS_OFFSITE_ACCESS_KEY, FELIS_OFFSITE_SECRET_KEY and FELIS_OFFSITE_KEY set to the old install's")
-		return 1
-	}
-	if err := os.MkdirAll(*dir, 0o700); err != nil {
-		fmt.Fprintf(stderr, "felis restore-host: %v\n", err)
-		return 1
-	}
-	st, err := loadRestoreState(*dir)
-	if err != nil {
-		fmt.Fprintf(stderr, "felis restore-host: %v\n", err)
-		return 1
-	}
-	exe, err := os.Executable()
-	if err != nil {
-		fmt.Fprintf(stderr, "felis restore-host: %v\n", err)
-		return 1
-	}
-	ctx, cancel := signalTimeout(12 * time.Hour)
-	defer cancel()
-	r := &hostRestoreRunner{exe: exe, cfg: cfg, stdout: stdout, stderr: stderr}
-	runErr := runRestoreHost(ctx, r, restoreOptions{dir: *dir, bundle: *bundle, takeOver: *takeOver, force: *force}, st, stdout)
-	printRestoreSummary(stdout, st, cfg.Server.RootDomain, *takeOver, false)
-	if runErr != nil {
-		fmt.Fprintf(stderr, "felis restore-host: %v\n", runErr)
-		return 1
-	}
-	return 0
+	return restoreHostCluster(*cfgPath, *taskID, restoreOptions{dir: *dir, bundle: *bundle, takeOver: *takeOver, force: *force}, stdout, stderr)
 }
 
-// printRestoreSummary says what came back and what is left to the operator, in the panel's terms for a Helm install.
-func printRestoreSummary(w io.Writer, st *restoreState, rootDomain string, tookOver, panel bool) {
+// printRestoreSummary says what came back and what is left to the operator, in the panel's terms.
+func printRestoreSummary(w io.Writer, st *restoreState, rootDomain string, tookOver bool) {
 	fmt.Fprintf(w, "\nfelis restore-host: bundle %s\n", orUnknown(st.Bundle))
 	fmt.Fprintf(w, "  servers brought back: %d\n", len(st.Servers))
 	for _, name := range st.Servers {
@@ -454,70 +405,11 @@ func printRestoreSummary(w io.Writer, st *restoreState, rootDomain string, tookO
 		}
 	}
 	fmt.Fprintln(w, "  Left to do by hand (https://docs.felismc.com/en/operations/backup#rebuild-checks):")
-	setDomain, takeOver := "run `felis domain set`", "sudo felis offsite take-over -yes"
-	if panel {
-		setDomain, takeOver = "change the domain in the Web panel (Platform settings)", "take the bucket over on the Web panel's off-site copy card"
-	}
-	fmt.Fprintf(w, "    - the install answers at %s; point your own domain here and %s, or keep this address (passkeys registered on the old address stop working; users sign in with an email code and add a new one)\n", rootDomain, setDomain)
+	fmt.Fprintf(w, "    - the install answers at %s; point your own domain here and change the domain in the Web panel (Platform settings), or keep this address (passkeys registered on the old address stop working; users sign in with an email code and add a new one)\n", rootDomain)
 	fmt.Fprintln(w, "    - reconnect Cloudflare Tunnel in the Web panel (Platform settings → Access & security) if the old host served the panel through one")
 	if !tookOver {
-		fmt.Fprintf(w, "    - when this install is to replace the old one for good: %s\n", takeOver)
+		fmt.Fprintln(w, "    - when this install is to replace the old one for good: take the bucket over on the Web panel's off-site copy card")
 	}
-}
-
-// hostRestoreRunner is the real restoreRunner.
-type hostRestoreRunner struct {
-	exe            string
-	cfg            *config.Config
-	stdout, stderr io.Writer
-}
-
-func (h *hostRestoreRunner) felis(ctx context.Context, args ...string) error {
-	cmd := exec.CommandContext(ctx, h.exe, args...)
-	cmd.Stdout, cmd.Stderr = h.stdout, h.stderr
-	return cmd.Run()
-}
-
-func (h *hostRestoreRunner) restoreDatabase(ctx context.Context, bundle string) error {
-	for _, d := range []string{platform.SAAPI, platform.SAOperator} {
-		if err := h.kubectl(ctx, nil, "-n", platform.DefaultControlNamespace, "scale", "deployment", d, "--replicas=0"); err != nil {
-			return err
-		}
-	}
-	if err := h.felis(ctx, "db", "restore", "-yes", "-no-safety-backup", bundle); err != nil {
-		return err
-	}
-	if err := h.felis(ctx, "migrate", "up", "-config", hostSetupConfigPath); err != nil {
-		return err
-	}
-	for _, d := range []string{platform.SAAPI, platform.SAOperator} {
-		if err := h.kubectl(ctx, nil, "-n", platform.DefaultControlNamespace, "scale", "deployment", d, "--replicas=1"); err != nil {
-			return err
-		}
-	}
-	return h.kubectl(ctx, nil, "-n", platform.DefaultControlNamespace, "rollout", "status", "deployment/"+platform.SAAPI, "--timeout=300s")
-}
-
-func (h *hostRestoreRunner) applyServers(ctx context.Context, list []byte) error {
-	return h.kubectl(ctx, list, "apply", "-f", "-")
-}
-
-func (h *hostRestoreRunner) systemServers(ctx context.Context) error {
-	return h.felis(ctx, "converge")
-}
-
-func (h *hostRestoreRunner) kubectl(ctx context.Context, stdin []byte, args ...string) error {
-	cmd := exec.CommandContext(ctx, "k3s", append([]string{"kubectl"}, args...)...)
-	cmd.Env = append(os.Environ(), "KUBECONFIG="+hostBootstrapKubeconfigPath)
-	if stdin != nil {
-		cmd.Stdin = bytes.NewReader(stdin)
-	}
-	cmd.Stdout, cmd.Stderr = h.stdout, h.stderr
-	return cmd.Run()
-}
-
-func (h *hostRestoreRunner) serverCount(ctx context.Context) (int, error) {
-	return countServers(ctx, h.cfg.Database.URL)
 }
 
 func countServers(ctx context.Context, url string) (int, error) {
@@ -531,18 +423,6 @@ func countServers(ctx context.Context, url string) (int, error) {
 	var n int
 	err = drv.DB().QueryRowContext(ctx, `SELECT count(*) FROM servers WHERE deleted_at IS NULL`).Scan(&n)
 	return n, err
-}
-
-func (h *hostRestoreRunner) restoreWorld(ctx context.Context, server string) (string, error) {
-	cl, err := buildSystemServerClient()
-	if err != nil {
-		return "", err
-	}
-	base, token, err := resolveInternalAPI(ctx, cl, platform.DefaultControlNamespace)
-	if err != nil {
-		return "", err
-	}
-	return restoreServerWorld(ctx, cl, base, token, h.cfg.K8s.Namespace, server)
 }
 
 // restoreServerWorld has the internal API at base restore server's newest backup and waits for it, returning the backup's id, or "" when the server has none.

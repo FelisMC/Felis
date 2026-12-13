@@ -13,7 +13,6 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
-	"time"
 
 	"felis.lolicon.best/internal/api"
 	"felis.lolicon.best/internal/config"
@@ -22,9 +21,6 @@ import (
 )
 
 const defaultSetupConfigPath = "/etc/felis/felis.toml"
-const hostSetupConfigPath = "/etc/felis/felis.host.toml"
-const hostBootstrapDonePath = "/etc/felis/bootstrap.done"
-const hostBootstrapBinPath = "/usr/local/bin/felis"
 const hostBootstrapKubeconfigPath = "/etc/rancher/k3s/k3s.yaml"
 
 func cmdSetup(args []string, stdout, stderr io.Writer) int {
@@ -33,47 +29,15 @@ func cmdSetup(args []string, stdout, stderr io.Writer) int {
 	cfgPath := fs.String("config", defaultSetupConfigPath, "path to felis.toml")
 	newLink := fs.Bool("new-link", false, "mint a fresh one-time Web setup URL even if an Owner already exists")
 	publicHost := fs.String("public-host", "", "fallback IP or hostname for the printed setup link when root_domain is unset")
-	dev := fs.Bool("dev", false, "rejected: the install channel is chosen by the bootstrap installer, not by setup")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
 		return 2
 	}
-	// Setup uses the running binary; changing release channels requires rerunning the installer.
-	if *dev {
-		fmt.Fprintln(stderr, "felis setup: --dev is not supported here; setup re-images this host from the felis binary it is already running.")
-		fmt.Fprintln(stderr, "To install a different channel, re-run deploy/install.sh with --dev (see https://docs.felismc.com/en/guide/deployment#channels).")
-		return 2
-	}
-	configFlagSet := false
-	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "config" {
-			configFlagSet = true
-		}
-	})
-
-	inClusterPod := os.Getenv("KUBERNETES_SERVICE_HOST") != ""
-	if os.Geteuid() != 0 && !inClusterPod {
-		fmt.Fprintln(stderr, "felis setup: refused — the setup console must run as root (try: sudo felis setup)")
-		return 1
-	}
-
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	effectiveCfgPath := *cfgPath
-	if !inClusterPod {
-		if !configFlagSet && !hostBootstrapReady(hostBootstrapDonePath, hostSetupConfigPath, hostBootstrapBinPath, hostBootstrapKubeconfigPath) {
-			fmt.Fprintln(stderr, "felis setup: host bootstrap is not complete — run deploy/install.sh first")
-			return 1
-		}
-		if err := repairDefaultSetupConfig(configFlagSet); err != nil {
-			fmt.Fprintf(stderr, "felis setup: repair default config: %v\n", err)
-			return 1
-		}
-		effectiveCfgPath = setupConfigPath(*cfgPath, configFlagSet)
-	}
-	setup, err := openConfiguredSetup(ctx, effectiveCfgPath)
+	setup, err := openConfiguredSetup(ctx, *cfgPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "felis setup: %v\n", err)
 		return 1
@@ -103,9 +67,6 @@ func setupPanelURL(cfg *config.Config, fallbackHost string) string {
 	}
 	if host == "" {
 		host = strings.TrimSpace(os.Getenv("FELIS_HOST_IP"))
-	}
-	if host == "" && os.Getenv("KUBERNETES_SERVICE_HOST") == "" {
-		host = firstNonLoopbackIPv4()
 	}
 	if host == "" {
 		return ""
@@ -290,59 +251,4 @@ func openConfiguredSetup(ctx context.Context, cfgPath string) (*configuredSetup,
 		return nil, &setupOpenError{stage: "detect existing admin", err: err}
 	}
 	return &configuredSetup{cfg: cfg, drv: drv, repo: repo, adminExists: adminExists}, nil
-}
-
-func setupConfigPath(requested string, configFlagSet bool) string {
-	return setupConfigPathFor(requested, hostSetupConfigPath, configFlagSet)
-}
-
-func setupConfigPathFor(requested, host string, configFlagSet bool) string {
-	if configFlagSet {
-		return requested
-	}
-	if _, err := os.Stat(host); err == nil {
-		return host
-	}
-	return requested
-}
-
-func repairDefaultSetupConfig(configFlagSet bool) error {
-	if configFlagSet {
-		return nil
-	}
-	if _, err := os.Stat(hostSetupConfigPath); err != nil {
-		return nil
-	}
-	return ensureDefaultConfigLink(defaultSetupConfigPath, hostSetupConfigPath)
-}
-
-func ensureDefaultConfigLink(target, host string) error {
-	if link, err := os.Readlink(target); err == nil && link == host {
-		return nil
-	}
-	if _, err := os.Lstat(target); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return os.Symlink(host, target)
-		}
-		return err
-	}
-	backup := fmt.Sprintf("%s.bak.%s.%d", target, time.Now().UTC().Format("20060102150405"), os.Getpid())
-	if err := os.Rename(target, backup); err != nil {
-		return err
-	}
-	return os.Symlink(host, target)
-}
-
-func hostBootstrapReady(marker, hostConfig, hostBin, kubeconfig string) bool {
-	return fileExists(marker) && fileExists(hostConfig) && executableExists(hostBin) && fileExists(kubeconfig)
-}
-
-func fileExists(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && !info.IsDir()
-}
-
-func executableExists(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && !info.IsDir() && info.Mode()&0o111 != 0
 }

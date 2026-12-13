@@ -19,7 +19,6 @@ import (
 	"felis.lolicon.best/internal/api"
 	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/mailsettings"
-	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/platform"
 	"felis.lolicon.best/internal/store"
 
@@ -100,17 +99,17 @@ func cmdBreakGlass(args []string, stdout, stderr io.Writer) int {
 		return mailsettings.Parse(raw)
 	}, hostRecoveryMailer(cfg.SMTP, hostSMTPPasswordPath, platform.DefaultControlNamespace)), host: host}
 
-	res, err := runBreakGlassTUI(ctx, repo, cfg.Database, cfg.Server.RootDomain, cfg.Auth.AdminHostname, cfg.Auth.PanelHostname, cfg.Auth.AccessJWTAud, cfg.K8s.Namespace, accountableOSUser(), adminExists, recovery)
+	res, err := runBreakGlassTUI(newRootModel(ctx, repo, cfg.Server.RootDomain, cfg.Auth.AdminHostname, cfg.K8s.Namespace, accountableOSUser(), adminExists, recovery))
 	if err != nil {
 		fmt.Fprintf(stderr, "felis break-glass: %v\n", err)
 		return 1
 	}
-	printBreakGlassSummary(res, *cfgPath, stdout)
+	printBreakGlassSummary(res, stdout)
 	return 0
 }
 
-func printBreakGlassSummary(res breakGlassResult, cfgPath string, stdout io.Writer) {
-	if !res.provisioned && !res.edgeConfigured && !res.halted && !res.backedUp {
+func printBreakGlassSummary(res breakGlassResult, stdout io.Writer) {
+	if !res.provisioned && !res.halted && !res.backedUp {
 		fmt.Fprintln(stdout, "felis break-glass: cancelled — no changes made.")
 		return
 	}
@@ -135,20 +134,6 @@ func printBreakGlassSummary(res breakGlassResult, cfgPath string, stdout io.Writ
 		if url := adminLoginURL(res.rootDomain, res.adminHostname); url != "" {
 			fmt.Fprintf(stdout, "Admin console: %s\n", url)
 		}
-	}
-	if res.edgeConfigured {
-		// felis.toml is left alone; the operator sets the Access audience and runs the tunnel.
-		fmt.Fprintf(stdout, "\nfelis break-glass: Cloudflare Tunnel + Access edge configured.\n")
-		if len(res.edgeRoutedHosts) > 0 {
-			fmt.Fprintf(stdout, "Routed web hostnames: %s\n", strings.Join(res.edgeRoutedHosts, ", "))
-		}
-		if res.edgeConfigPath != "" {
-			fmt.Fprintf(stdout, "Wrote tunnel config: %s\n", res.edgeConfigPath)
-		}
-		fmt.Fprintf(stdout, "\nACTION REQUIRED — make felis-api trust the edge:\n")
-		fmt.Fprintf(stdout, "  in %s under [auth], set: access_jwt_aud = %q\n", cfgPath, res.edgeAud)
-		fmt.Fprintln(stdout, "Then start the tunnel:  cloudflared tunnel run")
-		fmt.Fprintln(stdout, "Verify the Access app actually guards the admin face before relying on it.")
 	}
 	if res.halted {
 		verb := "is now stopping"
@@ -386,7 +371,6 @@ func auditAddOperator(ctx context.Context, s ownerStore, op breakGlassOp) error 
 // breakGlassResult is the TUI outcome printed after exit; provisioned is false on cancel.
 type breakGlassResult struct {
 	provisioned   bool
-	alreadySetUp  bool // setup found an Owner and changed nothing; distinguishes a re-run from a cancel
 	isOperator    bool // an Operator was added rather than the Owner provisioned
 	mode          string
 	accountable   string
@@ -396,15 +380,6 @@ type breakGlassResult struct {
 	auditWarning  string
 	rootDomain    string
 	adminHostname string
-	panelURL      string
-
-	connectMethod     connectMethod
-	connectConfigured bool
-	panelHostname     string
-	reverseProxyGuide string
-
-	storageMethod storageMethod
-	storageDetail string
 
 	halted             bool
 	haltServer         string
@@ -416,49 +391,9 @@ type breakGlassResult struct {
 	backedUp     bool
 	backupServer string
 	backupStatus string
-
-	edgeConfigured  bool
-	edgeAud         string
-	edgeRoutedHosts []string
-	edgeConfigPath  string
 }
 
-type consoleMode string
-
-const (
-	consoleModeBreakGlass consoleMode = "breakGlass"
-	consoleModeSetup      consoleMode = "setup"
-)
-
-const (
-	defaultTunnelName       = "felis"
-	defaultTunnelConfigPath = "/etc/felis/cloudflared.yml"
-
-	// Access app/policy token template; tunnel and DNS rights come from the cloudflared browser login.
-	cloudflareAccessTokenTemplateURL = "https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22access%22%2C%22type%22%3A%22edit%22%7D%5D&accountId=*&zoneId=all"
-	cloudflareAPITokenDocsURL        = "https://developers.cloudflare.com/fundamentals/api/how-to/account-owned-token-template/"
-)
-
-func runBreakGlassTUI(ctx context.Context, s ownerStore, db config.DatabaseConfig, rootDomain, adminHostname, panelHostname, accessAud, namespace, osUser string, adminExists bool, recovery recoveryConfig) (breakGlassResult, error) {
-	return runConsoleTUI(ctx, s, db, rootDomain, adminHostname, panelHostname, accessAud, namespace, osUser, adminExists, consoleModeBreakGlass, recovery)
-}
-
-// newConsoleRoot builds the console root model; the summary reads this host's alert route.
-func newConsoleRoot(ctx context.Context, s ownerStore, db config.DatabaseConfig, rootDomain, adminHostname, panelHostname, accessAud, namespace, osUser string, adminExists bool, mode consoleMode, recovery recoveryConfig) *rootModel {
-	rm := newRootModel(ctx, s, db, rootDomain, adminHostname, panelHostname, accessAud, namespace, osUser, adminExists, mode)
-	rm.recovery = recovery
-	rm.alertRoute = func(ctx context.Context) alertRoute {
-		return hostAlertRoute(ctx, hostSetupConfigPath, db.URL, defaultHeartbeatFile)
-	}
-	rm.localAccess = localAccessSwitch
-	return rm
-}
-
-func runConsoleTUI(ctx context.Context, s ownerStore, db config.DatabaseConfig, rootDomain, adminHostname, panelHostname, accessAud, namespace, osUser string, adminExists bool, mode consoleMode, recovery recoveryConfig) (breakGlassResult, error) {
-	return runConsoleRoot(newConsoleRoot(ctx, s, db, rootDomain, adminHostname, panelHostname, accessAud, namespace, osUser, adminExists, mode, recovery))
-}
-
-func runConsoleRoot(rm *rootModel) (breakGlassResult, error) {
+func runBreakGlassTUI(rm *rootModel) (breakGlassResult, error) {
 	final, err := tea.NewProgram(rm, tea.WithAltScreen()).Run()
 	if err != nil {
 		return breakGlassResult{}, err
@@ -491,55 +426,6 @@ func defaultAdminHostname(rootDomain, configured string) string {
 		return "op.console." + rootDomain
 	}
 	return ""
-}
-
-func normalizeEdgeHostname(s string) string {
-	return strings.Trim(strings.TrimSpace(s), ".")
-}
-
-func validateEdgeHostname(label, host string, required bool) error {
-	if host == "" {
-		if required {
-			return fmt.Errorf("%s is required", label)
-		}
-		return nil
-	}
-	if strings.Contains(host, "://") || strings.ContainsAny(host, "/\\ \t\r\n") {
-		return fmt.Errorf("%s must be a hostname, not a URL", label)
-	}
-	if strings.Contains(host, ":") {
-		return fmt.Errorf("%s must not include a port", label)
-	}
-	if strings.HasPrefix(host, ".") {
-		return fmt.Errorf("%s must not start with a dot", label)
-	}
-	return nil
-}
-
-// validateAdminConsoleHostname checks the admin console host and how it pairs with the player console host, defaulted from the root domain when blank.
-func validateAdminConsoleHostname(rootDomain, panelInput, adminInput string) error {
-	admin := normalizeEdgeHostname(adminInput)
-	if err := validateEdgeHostname("admin console", admin, true); err != nil {
-		return err
-	}
-	panel := defaultPanelHostname(rootDomain, normalizeEdgeHostname(panelInput))
-	if strings.EqualFold(panel, admin) {
-		return errors.New("player and admin console hostnames must be different")
-	}
-	return naming.ValidateConsoleHosts(panel, admin)
-}
-
-func isHex32(s string) bool {
-	if len(s) != 32 {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
-			return false
-		}
-	}
-	return true
 }
 
 func adminLoginURL(rootDomain, adminHostname string) string {

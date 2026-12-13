@@ -9,7 +9,6 @@ import (
 	"io"
 	neturl "net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -177,7 +176,7 @@ func dbBackup(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.Wr
 		MetricsFile: *metrics, Record: true,
 	}
 	if !*noServers {
-		o.ExportServers = exportMinecraftServers
+		o.ExportServers = serverExport(dbServerNamespace(*cfgPath))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
@@ -248,7 +247,7 @@ func dbRestore(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.W
 	_, safety, err := dbbackup.Restore(ctx, dbbackup.RestoreOptions{
 		DatabaseURL: db.URL, Tools: tools, Bundle: bundle, Dir: *dir, Force: *force, SkipSafetyBackup: *noSafety,
 		Safety: dbbackup.BackupOptions{Keep: defaultKeep[dbbackup.LabelPreRestore], StateDir: *stateDir,
-			Version: resolvedVersion(), ExportServers: exportMinecraftServers},
+			Version: resolvedVersion(), ExportServers: serverExport(dbServerNamespace(*cfgPath))},
 		Log: stderr,
 	})
 	if err != nil {
@@ -449,17 +448,16 @@ const serverExportTries = 3
 
 var serverExportRetry = 10 * time.Second
 
-// exportMinecraftServers is dbbackup's ExportServers on the host: the
-// MinecraftServer objects through k3s kubectl, tried serverExportTries times.
-func exportMinecraftServers(ctx context.Context) ([]byte, error) {
-	return retryServerExport(ctx, getMinecraftServers)
+// dbServerNamespace is the namespace whose servers a bundle exports.
+func dbServerNamespace(cfgPath string) string {
+	if cfg, err := config.Load(cfgPath); err == nil && cfg.K8s.Namespace != "" {
+		return cfg.K8s.Namespace
+	}
+	return platform.DefaultMinecraftNamespace
 }
 
-// serverExport is ExportServers for a command that also runs in a pod, where the servers of ns are listed through its service account.
+// serverExport is dbbackup's ExportServers: the MinecraftServer objects of ns, tried serverExportTries times.
 func serverExport(ns string) func(context.Context) ([]byte, error) {
-	if !inClusterPod() {
-		return exportMinecraftServers
-	}
 	return func(ctx context.Context) ([]byte, error) {
 		return retryServerExport(ctx, func(ctx context.Context) ([]byte, error) { return listMinecraftServers(ctx, ns) })
 	}
@@ -497,25 +495,6 @@ func retryServerExport(ctx context.Context, get func(context.Context) ([]byte, e
 			return nil, fmt.Errorf("%w (tried %d times)", err, try)
 		}
 	}
-}
-
-// getMinecraftServers reads every MinecraftServer through the host's k3s
-// kubectl and strips what the API server owns, so the result can be fed back
-// with `kubectl apply -f` on a rebuilt cluster.
-func getMinecraftServers(ctx context.Context) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	// Output, not the CombinedOutput kubectlOutput uses: a deprecation warning
-	// on stderr must not end up inside the JSON.
-	cmd := exec.CommandContext(ctx, "k3s", "kubectl", "get", "minecraftservers.felis.lolicon.best", "-A", "-o", "json")
-	cmd.Env = append(os.Environ(), "KUBECONFIG="+hostBootstrapKubeconfigPath)
-	var errBuf strings.Builder
-	cmd.Stderr = &errBuf
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, fmt.Errorf("k3s kubectl get minecraftservers: %w: %s", err, strings.TrimSpace(errBuf.String()))
-	}
-	return cleanServerList(out)
 }
 
 // cleanServerList drops status and the server-assigned metadata from a

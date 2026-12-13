@@ -331,7 +331,7 @@ func (a *API) failOver(ctx context.Context, node, target, actor string) (Failove
 
 const fenceRetry = 2 * time.Minute
 
-var errNoNodeControl = errors.New("the host node service is not configured, so the node cannot be fenced; the failover waits")
+var errNoNodeControl = errors.New("felis-api has no Kubernetes access, so the node cannot be fenced; the failover waits")
 
 // ensureFence suppresses concurrent or recent fence requests within fenceRetry.
 func (a *API) ensureFence(ctx context.Context, node, actor string) (*nodecontrol.Task, error) {

@@ -33,7 +33,6 @@ const (
 	owProvision
 	owWorking
 	owDone
-	owError
 )
 
 // Use one model for owner and operator operations; zero selects owner provisioning.

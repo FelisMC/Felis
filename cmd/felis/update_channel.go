@@ -24,17 +24,10 @@ func devBuildCommit(stamp string) (string, bool) {
 	return m[1], true
 }
 
-// followMain targets main when --dev is given, or when a development build names no other target.
-func (o *updateOptions) followMain(dev bool, stamp string) {
-	if _, devBuild := devBuildCommit(stamp); dev || (devBuild && o.release == "" && o.ref == "") {
-		o.ref = "main"
-	}
-}
-
-// channelTopology leaves felis-api to checkMain on a development build; a Pod reads only felis-api, since the installer upgrades the rest with the chart.
-func channelTopology(dev, pod bool) []updater.Spec {
+// channelTopology reads only felis-api, since the installer upgrades the rest with the chart; a development build leaves it to checkMain.
+func channelTopology(dev bool) []updater.Spec {
 	return slices.DeleteFunc(updater.Topology(), func(s updater.Spec) bool {
-		return (dev && s.Name == "felis-api") || (pod && s.Name != "felis-api")
+		return dev || s.Name != "felis-api"
 	})
 }
 

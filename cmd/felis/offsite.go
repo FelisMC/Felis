@@ -63,8 +63,7 @@ until -yes makes it the writer; the host it replaces then stops copying and
 says so.
 `
 
-// defaultOffsiteEnvFile is where bootstrap keeps the [offsite] secrets; the
-// felis-offsite.service unit loads it as its EnvironmentFile.
+// defaultOffsiteEnvFile supplies any [offsite] secret the environment leaves unset.
 const defaultOffsiteEnvFile = "/etc/felis/offsite.env"
 
 func cmdOffsite(args []string, stdout, stderr io.Writer) int {
@@ -583,7 +582,7 @@ func offsiteStatus(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) in
 		return 1
 	}
 	if st == nil {
-		fmt.Fprintln(stdout, "last sync:    never (sudo systemctl start felis-offsite.service)")
+		fmt.Fprintln(stdout, "last sync:    never (k3s kubectl -n felis create job --from=cronjob/felis-offsite felis-offsite-now)")
 		return 1
 	}
 	return printOffsiteStatus(st, time.Now(), stdout)
@@ -652,7 +651,7 @@ func printOffsiteSyncSummary(st *offsite.Status, now time.Time, stdout io.Writer
 		fmt.Fprintf(stdout, "not whole:    %s\n", m)
 	}
 	if st.LastSuccess.IsZero() || now.Sub(st.LastSuccess) > offsite.StaleAfter {
-		fmt.Fprintf(stdout, "\nThe last successful sync is older than %s: journalctl -u felis-offsite -n 50\n", dbbackup.Age(offsite.StaleAfter))
+		fmt.Fprintf(stdout, "\nThe last successful sync is older than %s: k3s kubectl -n felis logs -l app.kubernetes.io/component=offsite --tail 50\n", dbbackup.Age(offsite.StaleAfter))
 		return 1
 	}
 	return 0
@@ -886,9 +885,6 @@ func takeOver(ctx context.Context, b offsite.Bucket, key []byte, lease offsite.L
 	}
 	id, _ := lease.ID()
 	fmt.Fprintf(stdout, "felis offsite take-over: this host (id %s) writes the bucket now; %s stops at its next copy.\n", id, who)
-	if !inClusterPod() {
-		fmt.Fprintln(stdout, "Start the first copy: sudo systemctl start felis-offsite.service")
-	}
 	return 0
 }
 

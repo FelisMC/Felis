@@ -411,3 +411,5 @@ func tail(s string, limit int) string {
 	}
 	return "…\n" + s
 }
+
+func boolPtr(b bool) *bool { return &b }

@@ -6,25 +6,19 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
-	"os/signal"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
-	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/nodecontrol"
-	"felis.lolicon.best/internal/platform"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// Explicit root-only convergence fills missing defaults while preserving customization.
+// cmdConverge fills missing defaults while preserving customization, as a platform task in felis-api.
 func cmdConverge(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("converge", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	cfgPath := fs.String("config", defaultSetupConfigPath, "path to felis.toml")
 	userRcon := fs.Bool("user-rcon", false, "also turn RCON on for user servers created before it was the default")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -32,56 +26,8 @@ func cmdConverge(args []string, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
-	if inClusterPod() {
-		return runInPod("felis converge", nodecontrol.Request{Action: "converge", ConfirmMaintenance: true,
-			Params: map[string]string{"userRcon": strconv.FormatBool(*userRcon)}}, stdout, stderr)
-	}
-	if os.Geteuid() != 0 {
-		fmt.Fprintln(stderr, "felis converge: refused — converging needs the cluster credentials, so it must run as root (try: sudo felis converge)")
-		return 1
-	}
-
-	cfg, err := config.Load(*cfgPath)
-	if err != nil {
-		fmt.Fprintf(stderr, "felis converge: %v\n", err)
-		fmt.Fprintln(stderr, "If this host was never installed, run `sudo felis setup` first.")
-		return 1
-	}
-	cl, err := buildSystemServerClient()
-	if err != nil {
-		fmt.Fprintf(stderr, "felis converge: %v\n", err)
-		return 1
-	}
-
-	controlNS := platform.DefaultControlNamespace
-	buildNS := cfg.Registry.BuildNamespace
-	if buildNS == "" {
-		buildNS = platform.DefaultBuildNamespace
-	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	// A system server this pass creates mounts the Secrets setup replicates into the
-	// game namespace; only the replicas that changed or are unusable are reported.
-	var outcomes []systemServerOutcome
-	for _, o := range provisionSecretReplicas(ctx, cl, controlNS, cfg.K8s.Namespace, buildNS) {
-		if o.created || o.updated || o.err != nil || !o.available {
-			outcomes = append(outcomes, o)
-		}
-	}
-	outcomes = append(outcomes, convergeSystemServers(ctx, cl, cfg.K8s.Namespace,
-		systemImagesFrom(cfg.Velocity),
-		platform.InternalAPIBaseURL(controlNS), cfg.Server.RootDomain,
-		defaultPanelHostname(cfg.Server.RootDomain, cfg.Auth.PanelHostname))...)
-
-	outcomes = append(outcomes, convergeUserServerIdle(ctx, cl, cfg.K8s.Namespace)...)
-	outcomes = append(outcomes, convergeUserServerRcon(ctx, cl, cfg.K8s.Namespace, *userRcon)...)
-
-	fmt.Fprintln(stdout, "felis converge: filling fields an installed server predates (operator-set values are never overwritten):")
-	if err := writeOutcomes(stdout, outcomes); err != nil {
-		return 1
-	}
-	return 0
+	return runInPod("felis converge", nodecontrol.Request{Action: "converge", ConfirmMaintenance: true,
+		Params: map[string]string{"userRcon": strconv.FormatBool(*userRcon)}}, stdout, stderr)
 }
 
 // writeOutcomes prints one line per outcome and returns an error naming how many failed.

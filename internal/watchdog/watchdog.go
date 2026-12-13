@@ -225,9 +225,8 @@ func (p Plan) Message(host string, now time.Time) (subject, body string) {
 			fmt.Fprintf(&b, "  [%s] %s / %s\r\n", a.Severity, a.Summary, a.SummaryEN)
 		}
 	}
-	// Read the unit journal to include the actual configured flags.
-	fmt.Fprintf(&b, "\r\n在主机上运行 `journalctl -u felis-watchdog -n 40` 查看最近一次巡检的全部检查结果。\r\n"+
-		"Run `journalctl -u felis-watchdog -n 40` on the host for every check of the latest run.\r\n")
+	fmt.Fprintf(&b, "\r\n在主控上运行 `k3s kubectl -n felis logs -l app.kubernetes.io/component=watchdog --tail 40` 查看最近一次巡检的全部检查结果。\r\n"+
+		"Run `k3s kubectl -n felis logs -l app.kubernetes.io/component=watchdog --tail 40` on the controller for every check of the latest run.\r\n")
 	return subject, b.String()
 }
 
@@ -391,35 +390,6 @@ func IgnoredList(set map[string]bool) []byte {
 	sort.Strings(keys)
 	raw, _ := json.MarshalIndent(keys, "", "  ")
 	return append(raw, '\n')
-}
-
-// SetIgnored adds or removes one key in the ignore file, replacing it in one rename.
-func SetIgnored(path, key string, ignored bool) error {
-	set, err := LoadIgnored(path)
-	if err != nil {
-		return err
-	}
-	if ignored {
-		set[key] = true
-	} else {
-		delete(set, key)
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".ignored-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(IgnoredList(set)); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
 }
 
 // QuietUntil reads a Unix timestamp; missing or unreadable markers disable the quiet period.

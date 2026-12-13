@@ -40,12 +40,6 @@ check "felis-api is ready (database and cluster reachable)" \
   curl -sf --retry 10 --retry-delay 3 --retry-all-errors -o /dev/null "http://${internal}/readyz"
 
 check "k3s is active" systemctl is-active --quiet k3s
-if systemctl cat felis-node-control.service >/dev/null 2>&1; then
-  check "felis-node-control is active" systemctl is-active --quiet felis-node-control
-fi
-if systemctl cat felis-velocity.service >/dev/null 2>&1; then
-  check "felis-velocity is active" systemctl is-active --quiet felis-velocity
-fi
 # pod_psql runs one statement in the database's pod, over its socket, as the felis role on
 # the felis database.
 pod_psql() {
@@ -113,7 +107,6 @@ if [ -f /etc/felis/felis.host.toml ]; then
       fail "felis db backup writes a bundle: ${out}"
     fi
     rm -rf "$bundle_dir"
-    check "felis-offsite.timer is not installed without an [offsite] bucket" test ! -e "/etc/systemd/system/felis-offsite.timer"
     check "felis-build-tools CronJob exists" "${KUBECTL[@]}" -n felis get cronjob/felis-build-tools >/dev/null
   fi
 else
@@ -184,9 +177,8 @@ while len(data) < size:
 print(json.loads(data)["version"]["name"])
 EOF
 }
-# The installer returns once the unit is started; the JVM binds the port a few
-# seconds later.
-if "${KUBECTL[@]}" -n felis get deploy/felis-velocity >/dev/null 2>&1 || systemctl cat felis-velocity.service >/dev/null 2>&1; then
+# The JVM binds the port a few seconds after the Deployment starts.
+if "${KUBECTL[@]}" -n felis get deploy/felis-velocity >/dev/null 2>&1; then
   for _ in $(seq 30); do
     if version="$(ping_proxy 2>&1)"; then
       break

@@ -13,10 +13,7 @@ import (
 
 const (
 	annotationImageName = "io.containerd.image.name"
-	annotationRefName   = "org.opencontainers.image.ref.name"
 	layoutIndexFile     = "index.json"
-	layoutMarkerFile    = "oci-layout"
-	layoutMarkerContent = `{"imageLayoutVersion":"1.0.0"}`
 )
 
 type layoutDescriptor struct {
@@ -44,7 +41,6 @@ func blobPath(digest string) string {
 }
 
 func isManifestType(mt string) bool { return mt == mediaOCIManifest || mt == mediaDockerManifest }
-func isIndexType(mt string) bool    { return mt == mediaOCIIndex || mt == mediaDockerList }
 
 func readLayoutIndex(tarPath string) (*layoutIndex, error) {
 	raw, err := readEntry(tarPath, layoutIndexFile, maxManifestBytes)

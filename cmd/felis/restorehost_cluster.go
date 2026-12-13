@@ -97,7 +97,7 @@ func (c *clusterRestoreRunner) run(ctx context.Context, o restoreOptions) error 
 		return err
 	}
 	err = runRestoreHost(ctx, c, o, st, c.stdout)
-	printRestoreSummary(c.stdout, st, c.cfg.Server.RootDomain, o.takeOver, true)
+	printRestoreSummary(c.stdout, st, c.cfg.Server.RootDomain, o.takeOver)
 	return err
 }
 

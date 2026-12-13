@@ -51,7 +51,7 @@ func cloudflaredDeployment(p Params) *appsv1.Deployment {
 	}
 	container := corev1.Container{
 		Name:  ComponentCloudflared,
-		Image: p.CloudflaredImage,
+		Image: DefaultCloudflaredImage,
 		// Read TUNNEL_TOKEN from env instead of --token argv to avoid exposing it in Pod specs.
 		Args: []string{"tunnel", "--no-autoupdate", "run"},
 		Env: []corev1.EnvVar{

@@ -1,21 +1,13 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
-
-	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// Store bare host credentials at mode 0600 so installation and backup recovery can recreate Secrets.
-const (
-	hostSMTPPasswordPath       = "/etc/felis/smtp-password"
-	hostUploadsS3AccessKeyPath = "/etc/felis/uploads-s3-access-key"
-	hostUploadsS3SecretKeyPath = "/etc/felis/uploads-s3-secret-key"
-)
+const hostSMTPPasswordPath = "/etc/felis/smtp-password"
 
 // writeHostCredential replaces the file at path with value, mode 0600, through a
 // temporary file in the same directory, so a crash leaves the old value or the
@@ -59,16 +51,3 @@ func readHostCredential(path string) (value string, ok bool, err error) {
 	}
 	return string(b), true, nil
 }
-
-// Read the host password first, consulting the cluster only when the file is missing.
-func relayPassword(ctx context.Context, path string, cl client.Client, ns string) (string, error) {
-	if pw, ok, err := readHostCredential(path); err != nil || ok {
-		return pw, err
-	}
-	if cl == nil {
-		return "", errClusterUnreachable
-	}
-	return smtpSecretPassword(ctx, cl, ns)
-}
-
-var errClusterUnreachable = errors.New("the cluster did not answer")

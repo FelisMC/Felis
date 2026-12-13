@@ -228,7 +228,7 @@ const (
 	defaultMaxConcurrent  = 2
 )
 
-// MaxConcurrentLimit is the highest MaxConcurrent accepted; BuildResourceQuota's pod quota fits this many build pods plus the user-namespace probe.
+// MaxConcurrentLimit is the highest MaxConcurrent accepted; the chart's felis-build-quota fits this many build pods plus the user-namespace probe.
 const MaxConcurrentLimit = 6
 
 func (c Config) withDefaults() Config {

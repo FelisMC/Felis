@@ -11,10 +11,10 @@ Usage:
   felis <command> [flags]
 
 Commands:
-  migrate up        Apply embedded database migrations under an advisory lock (snapshots the database first)
+  migrate up        Apply embedded database migrations under an advisory lock
   db                Back up, verify, list and restore the control-plane database (backup|restore|verify|list|check)
   offsite           Copy world archives, database bundles, user images and uploads to an off-site bucket, and fetch them back (sync|status|list|fetch-db|fetch-worlds|fetch-images|fetch-uploads|keygen)
-  restore-host      Rebuild this freshly installed host from the off-site copy: database, images, uploads, servers and worlds (prints the steps, -yes applies; resumable; requires root/sudo)
+  restore-host      Rebuild this install from the off-site copy: database, images, uploads, servers and worlds (the panel's rebuild Job runs it)
   operator          Run the MinecraftServer controller-manager
   api               Run the felis-api HTTP server
   nano              Run the Felis-nano hasJoined multiplexer (multi-Yggdrasil, no control plane)
@@ -22,38 +22,29 @@ Commands:
   restore           Extract a world archive into a world volume (internal Job entrypoint)
   backup            Archive a world into the backup store and record it (internal Job entrypoint)
   stage-world       Copy a running server's frozen world into a live backup's scratch volume (internal init container entrypoint)
-  ha                Controller high availability on the host: which controller runs the host's cluster-wide jobs (leader), and moving the control plane's volumes to replicated storage (migrate-storage; the installer runs it)
-  panel-settings    Whether a mail relay and a heartbeat are saved in the panel, where they win over the host's (prints yes or no for each; the installer's summary uses it)
-  backup-now        Archive every user server's world now, one at a time (or the named ones; running ones are backed up live, -stop stops them first; prints the plan, -yes applies; requires root/sudo)
   files             List, read, write, mkdir, delete, rename, upload or unzip one path in a stopped server's world (internal Job entrypoint)
   export            Archive a stopped server's world, or read one of its backups, and hand it to felis-api for download (internal Job entrypoint)
   egress-gate       Hold a build or game server pod until its egress NetworkPolicy is enforced (internal init container entrypoint)
   fetch-context     Fetch and extract a submission's build context (internal Job entrypoint)
   scan-gate         Apply the scan policy to a build's Trivy report and hand felis-api the report and SBOM (internal Job entrypoint)
   push-image        Push a scanned image tarball to the registry (internal Job entrypoint)
-  mirror-build-tools Copy kaniko, trivy, Trivy's DBs and the servers' Java runtimes into the registry (run by felis-build-tools.timer)
-  server-migrate    Move a stopped world between approved nodes (start|status|retry|abort; requires root)
-  node              Join, approve and update trusted daemon nodes (list|token|join-code|join|approve|upgrade|firewall; requires root)
-  node-control      Run the host node-task service on an API-only Unix socket (requires root)
-  node-probe        Verify reachability and observed sources (internal admission probe)
+  mirror-build-tools Copy kaniko, trivy, Trivy's DBs and the servers' Java runtimes into the registry (the felis-build-tools CronJob runs it)
+  server-migrate    Move a stopped world between approved nodes (start|status|retry|abort)
+  node              Bind a worker host to the controller (join, on the worker), or approve and fence nodes (approve|fence)
+  node-io           Serve this machine's disk counters to felis-api (felis-node-io DaemonSet)
   archive-serve     Serve scoped one-use archive transfers on the controller (internal entrypoint)
   registry-gate     Authorize registry writes in front of registry:2 (internal sidecar entrypoint)
   artifact-cache    Serve the cluster's server-software download cache (internal Deployment entrypoint)
-  manifests         Render the control-plane RBAC + NetworkPolicy install bundle as YAML
   apply             Create a MinecraftServer CRD (direct K8s write; use -f server.json)
-  setup             Print or regenerate the one-time Web setup link (requires root/sudo)
-  setup-link        Alias of setup: print or regenerate the one-time Web setup link (requires root/sudo)
+  setup             Print or regenerate the one-time Web setup link
+  setup-link        Alias of setup: print or regenerate the one-time Web setup link
   converge          Fill in fields a newer desired spec added to already-installed system servers
-  rotate-token      Replace a generated credential and restart what reads it (velocity|limbo|build|ops|registry|forwarding|db; prints the plan, -yes applies; requires root/sudo)
-  domain            Move the install to a new root domain on every surface that carries it, or check each one (set|check; requires root/sudo)
-  start             Start every Felis service this host is set to run at boot, cluster first, and wait for the control plane (requires root/sudo)
-  status            Print the platform at a glance: node, control plane, proxy, servers, backups, host, open alerts (requires root/sudo)
-  doctor            Run every health check once, grouped by area, with where to look next; mails nothing (requires root/sudo)
-  support-bundle    Collect status, doctor, logs and cluster state into one redacted tar.gz to share when asking for help (requires root/sudo)
-  watchdog          Check the platform once and mail the owners what has gone wrong (run by felis-watchdog.timer)
+  domain            Move the install to a new root domain on every surface that carries it, or check each one (set|check)
+  doctor            Run every health check once, grouped by area, with where to look next; mails nothing
+  watchdog          Check the platform once and mail the owners what has gone wrong (the felis-watchdog CronJob runs it)
   version           Print the build stamp of this binary
-  update            Check platform versions; --apply installs a reviewed target
-  break-glass       Open the local break-glass emergency console (TUI; requires root/sudo)
+  update            Check platform versions; the install command upgrades the installation
+  break-glass       Open the break-glass emergency console (TUI)
 
 Run "felis <command> -h" for command-specific flags.
 `
@@ -71,9 +62,6 @@ var commands = map[string]func(args []string, stdout, stderr io.Writer) int{
 	"backup":             cmdBackup,
 	"restore-host":       cmdRestoreHost,
 	"stage-world":        cmdStageWorld,
-	"backup-now":         cmdBackupNow,
-	"ha":                 cmdHA,
-	"panel-settings":     cmdPanelSettings,
 	"files":              cmdFiles,
 	"export":             cmdExport,
 	"egress-gate":        cmdEgressGate,
@@ -84,18 +72,14 @@ var commands = map[string]func(args []string, stdout, stderr io.Writer) int{
 	"registry-gate":      cmdRegistryGate,
 	"archive-serve":      cmdArchiveServe,
 	"node":               cmdNode,
-	"node-control":       cmdNodeControl,
 	"server-migrate":     cmdServerMigrate,
-	"node-probe":         cmdNodeProbe,
-	"manifests":          cmdManifests,
+	"node-io":            cmdNodeIO,
 	"apply":              cmdApply,
 	"setup":              cmdSetup,
 	"setup-link":         cmdSetup,
 	"converge":           cmdConverge,
-	"rotate-token":       cmdRotateToken,
 	"domain":             cmdDomain,
 	"break-glass":        cmdBreakGlass,
-	"bootstrap-assets":   cmdBootstrapAssets,
 	"init-forwarding":    cmdInitForwarding,
 	"init-volume":        cmdInitVolume,
 	"install-server":     cmdInstallServer,
@@ -103,15 +87,10 @@ var commands = map[string]func(args []string, stdout, stderr io.Writer) int{
 	"launch":             cmdLaunch,
 	"hibernate":          cmdHibernate,
 	"artifact-cache":     cmdArtifactCache,
-	"pin-images":         cmdPinImages,
-	"image-bundle":       cmdImageBundle,
 	"version":            cmdVersion,
 	"update":             cmdUpdate,
 	"watchdog":           cmdWatchdog,
-	"start":              cmdStart,
-	"status":             cmdStatus,
 	"doctor":             cmdDoctor,
-	"support-bundle":     cmdSupportBundle,
 }
 
 // commandAliases keep earlier spellings working without listing them in usage.

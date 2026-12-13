@@ -87,9 +87,3 @@ func Read(ctx context.Context, db *sql.DB) (*Settings, error) {
 	}
 	return Parse(raw)
 }
-
-// Clear removes the panel override so the relay in felis.toml takes effect.
-func Clear(ctx context.Context, db *sql.DB) error {
-	_, err := db.ExecContext(ctx, `UPDATE platform_settings SET value = 'null'::jsonb, updated_at = now() WHERE key = $1 AND value <> 'null'::jsonb`, Key)
-	return err
-}

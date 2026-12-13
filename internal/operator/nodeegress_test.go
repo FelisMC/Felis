@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
-	"felis.lolicon.best/internal/platform"
+	"felis.lolicon.best/internal/operator"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -38,12 +38,19 @@ func TestServersStartOnlyWhenEgressKeepsThemOffEveryNode(t *testing.T) {
 			server := runningServer()
 			r, c := newReconciler(t, fakeProber{}, server, rconSecret(), node)
 			r.NodeLister = c
-			egress := platform.ServerEgressPolicies(platform.Params{
-				ControlNamespace: "felis", MinecraftNamespace: "minecraft",
-				ServerEgressDenyCIDRs: tc.deny, ServerEgressAllowCIDRs: tc.allow,
-			})[0]
+			var sets []string
+			if len(tc.deny) > 0 {
+				sets = append(sets, "networkPolicies.serverEgressDenyCIDRs={"+strings.Join(tc.deny, ",")+"}")
+			}
+			if len(tc.allow) > 0 {
+				sets = append(sets, "networkPolicies.serverEgressAllowCIDRs={"+strings.Join(tc.allow, ",")+"}")
+			}
+			egress, ok := operator.RenderChartPolicies(t, sets...)[operator.ServerEgressPolicy]
+			if !ok {
+				t.Fatalf("chart renders no %s", operator.ServerEgressPolicy)
+			}
 			var live networkingv1.NetworkPolicy
-			if err := c.Get(context.Background(), client.ObjectKeyFromObject(egress), &live); err != nil {
+			if err := c.Get(context.Background(), client.ObjectKey{Namespace: "minecraft", Name: operator.ServerEgressPolicy}, &live); err != nil {
 				t.Fatal(err)
 			}
 			live.Spec = egress.Spec

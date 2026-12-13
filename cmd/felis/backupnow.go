@@ -5,24 +5,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"net/http"
-	"os"
-	"os/signal"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 
 	"felis.lolicon.best/internal/api"
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
-	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/operator"
 	"felis.lolicon.best/internal/platform"
-	"felis.lolicon.best/internal/store"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -144,94 +138,6 @@ func backupPickable(servers []haltableServer) []haltableServer {
 	return out
 }
 
-func cmdBackupNow(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("backup-now", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	cfgPath := fs.String("config", defaultSetupConfigPath, "path to felis.toml")
-	yes := fs.Bool("yes", false, "back up; without it the plan is printed and nothing changes")
-	stop := fs.Bool("stop", false, "stop the running servers first instead of backing them up live: their players are disconnected and the servers stay stopped")
-	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: felis backup-now [-yes] [-stop] [server ...]")
-		fmt.Fprintln(stderr)
-		fmt.Fprintln(stderr, "Archives the world of every user server, or of the named ones, one at a time, and waits for each archive.")
-		fmt.Fprintln(stderr, "A running server is backed up live: the game stops saving while its world is copied, and players stay on.")
-		fmt.Fprintln(stderr, "A server starting or stopping is skipped unless -stop is given. Without -yes it prints what it would do.")
-		fs.PrintDefaults()
-	}
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return 0
-		}
-		return 2
-	}
-	if os.Geteuid() != 0 {
-		fmt.Fprintln(stderr, "felis backup-now: refused — it reads the cluster's ops token, so it must run as root (try: sudo felis backup-now)")
-		return 1
-	}
-	cfg, err := config.Load(*cfgPath)
-	if err != nil {
-		fmt.Fprintf(stderr, "felis backup-now: %v\n", err)
-		return 1
-	}
-	cl, err := buildSystemServerClient()
-	if err != nil {
-		fmt.Fprintf(stderr, "felis backup-now: %v\n", err)
-		return 1
-	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
-
-	r, cleanup := newBackupNowRunner(cl, cfg, accountableOSUser(), stdout, stderr)
-	defer cleanup()
-	return r.run(ctx, fs.Args(), *yes, *stop)
-}
-
-func newBackupNowRunner(cl client.Client, cfg *config.Config, osUser string, stdout, stderr io.Writer) (*backupNowRun, func()) {
-	ns := cfg.K8s.Namespace
-	var baseURL, token string
-	var repo ownerStore
-	var drv *store.PostgresDriver
-	hc := &http.Client{Timeout: backupRequestTimeout}
-	r := clusterBackupNowRun(cl, ns, stdout, stderr)
-	r.afterArchive = backupNowOffsiteHint
-	r.halt = func(ctx context.Context, name string) error {
-		// The database opens only when a server must be stopped, since the halt is audited like the console's.
-		if repo == nil {
-			d, err := store.Open(ctx, cfg.Database.URL)
-			if err != nil {
-				return fmt.Errorf("open the database for the audit log: %w", err)
-			}
-			drv, repo = d, api.NewPGRepo(d.DB())
-		}
-		out, err := performHalt(ctx, cl, repo, ns, name, osUser)
-		if err != nil {
-			return err
-		}
-		if out.auditErr != nil {
-			fmt.Fprintf(stderr, "felis backup-now: the audit row for stopping %s was not written: %v\n", name, out.auditErr)
-		}
-		return nil
-	}
-	r.request = func(ctx context.Context, name string) error {
-		if baseURL == "" {
-			var err error
-			if baseURL, token, err = resolveInternalAPI(ctx, cl, platform.DefaultControlNamespace); err != nil {
-				return fmt.Errorf("%w: %w", errBackupAPIUnreachable, err)
-			}
-		}
-		_, err := requestBackup(ctx, hc, baseURL, token, name, osUser)
-		return err
-	}
-	cleanup := func() {
-		if drv != nil {
-			_ = drv.Close()
-		}
-	}
-	return r, cleanup
-}
-
-const backupNowOffsiteHint = "The archives reach the off-site bucket with the hourly copy; sudo systemctl start felis-offsite.service sends them now."
-
 // clusterBackupNowRun reads the servers and their Jobs from the cluster; the caller supplies halt and request.
 func clusterBackupNowRun(cl client.Client, ns string, stdout, stderr io.Writer) *backupNowRun {
 	jobs := api.NewK8sJobStatus(cl, ns)
@@ -351,8 +257,6 @@ type backupNowRun struct {
 	jobs      func(ctx context.Context, name string) ([]api.AsyncJob, error)
 	now       func() time.Time
 	sleep     func(ctx context.Context, d time.Duration)
-	// afterArchive is printed once some world was archived; empty prints nothing.
-	afterArchive string
 }
 
 // pickBackupNowWorlds narrows worlds to names, in the order given, or keeps them
@@ -515,9 +419,6 @@ func (r *backupNowRun) printSummary(done, failed, busy, empty int, leftStopped [
 	fmt.Fprintf(r.out, "%s.\n", strings.Join(parts, ", "))
 	if len(leftStopped) > 0 {
 		fmt.Fprintf(r.out, "Left stopped: %s. Start them from the panel when you are done.\n", strings.Join(leftStopped, ", "))
-	}
-	if done > 0 && r.afterArchive != "" {
-		fmt.Fprintln(r.out, r.afterArchive)
 	}
 	if failed > 0 || busy > 0 || interrupted {
 		return 1

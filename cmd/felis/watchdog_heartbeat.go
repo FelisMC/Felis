@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -15,9 +14,6 @@ import (
 	"felis.lolicon.best/internal/offsite"
 	"felis.lolicon.best/internal/watchdog"
 )
-
-// Keep heartbeat configuration under /etc/felis so recovered hosts retain the monitoring identity.
-const defaultHeartbeatFile = "/etc/felis/watchdog-heartbeat-url"
 
 const (
 	// heartbeatTimeout bounds one ping; a monitoring service slower than that
@@ -35,8 +31,7 @@ type heartbeat struct {
 	report string
 	// standby is a host standing by for another host's off-site bucket. It pings nothing, or it would keep the check of the host that writes the bucket green after that host died.
 	standby bool
-	// quiet is the installer's quiet window, which restarts things on
-	// purpose: no failure is pinged.
+	// quiet is the owner's quiet window: no failure is pinged.
 	quiet bool
 }
 
@@ -49,7 +44,7 @@ func (b heartbeat) send(cl *http.Client, stdout, stderr io.Writer) {
 		fmt.Fprintln(stdout, "felis watchdog: this host stands by for the off-site bucket; pinging no heartbeat (the host that writes the bucket pings it)")
 		return
 	case b.fail && b.quiet:
-		fmt.Fprintln(stdout, "felis watchdog: quiet while the installer runs; withholding the failure ping")
+		fmt.Fprintln(stdout, "felis watchdog: inside the quiet window; withholding the failure ping")
 		return
 	}
 	sent, err := b.ping(cl)
@@ -104,40 +99,18 @@ func clipUTF8(s string, n int) string {
 	return strings.ToValidUTF8(s[:n], "")
 }
 
-// readHeartbeatURL reads the heartbeat URL from path; no file is no heartbeat.
-func readHeartbeatURL(path string) (string, error) {
-	if path == "" {
-		return "", nil
-	}
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	s := strings.TrimSpace(string(raw))
-	if err := heartbeatsettings.Check(s); err != nil {
-		return "", fmt.Errorf("%s: %w", path, err)
-	}
-	return s, nil
-}
-
 // redactURL is a heartbeat URL as logs show it: its scheme and host.
 func redactURL(s string) string { return heartbeatsettings.Redact(s) }
 
-// Cache panel heartbeat overrides across database outages.
-func heartbeatFor(state *watchdog.State, panel *heartbeatsettings.Settings, panelErr error, file string) string {
+// heartbeatFor is the panel's heartbeat URL, cached across database outages.
+func heartbeatFor(state *watchdog.State, panel *heartbeatsettings.Settings, panelErr error) string {
 	switch {
 	case panel != nil:
 		state.Heartbeat = panel.URL
 	case panelErr == nil:
 		state.Heartbeat = ""
 	}
-	if state.Heartbeat != "" {
-		return state.Heartbeat
-	}
-	return file
+	return state.Heartbeat
 }
 
 // Standby remains effective until takeover or this host's first write, regardless of status age.

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"os/signal"
 	"sort"
 	"strings"
@@ -26,7 +25,6 @@ import (
 const updateTimeout = 60 * time.Second
 
 // updateTarget maps report selectors onto the components tracked by the planner.
-// Application always reuses bootstrap.sh for the compatible platform bundle.
 type updateTarget struct {
 	selector  string
 	help      string
@@ -84,24 +82,9 @@ var updateTargets = []updateTarget{
 	},
 }
 
-const nanoUnitPath = "/etc/systemd/system/felis-nano.service"
-
-// legacyInstaller is the only installer that still manages systemd-layout hosts; this build ships the Helm one.
-const legacyInstaller = "deploy/bootstrap.sh from the Felis release this host was installed with"
-
-// nanoHost reports a Felis-nano install: the nano unit without the full install's marker.
-func nanoHost(unit, bootstrapDone string) bool {
-	if _, err := os.Stat(unit); err != nil {
-		return false
-	}
-	_, err := os.Stat(bootstrapDone)
-	return errors.Is(err, os.ErrNotExist)
-}
-
 const clusterUpgradeHint = "This is a cluster installation: to upgrade, run the install command again on the controller host (https://docs.felismc.com/en/operations/upgrade#update)."
 
-// cmdUpdate checks by default; only --apply changes the host. --record remains
-// read-only so the daily timer cannot start an unattended upgrade.
+// cmdUpdate only checks; --record stores the check for the panel, so the daily CronJob never upgrades anything.
 func cmdUpdate(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("update", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -109,20 +92,12 @@ func cmdUpdate(args []string, stdout, stderr io.Writer) int {
 	for _, t := range updateTargets {
 		flags[t.selector] = fs.Bool(t.selector, false, t.help)
 	}
-	var opts updateOptions
-	fs.BoolVar(&opts.all, "all", false, "include the release-pinned k3s and cloudflared updates")
-	fs.BoolVar(&opts.force, "force", false, "reinstall even at the same version; allow an explicitly requested Felis downgrade (does not bypass maintenance or dependency guards)")
-	fs.BoolVar(&opts.apply, "apply", false, "apply the inspected target after checking the maintenance window (when one is set) and taking a database/state backup")
-	fs.BoolVar(&opts.now, "now", false, "start maintenance now even when the configured maintenance window is not open (requires --apply)")
-	fs.StringVar(&opts.release, "version", "", "install a published Felis release, e.g. v0.2.0")
-	fs.StringVar(&opts.expectedCommit, "expect-commit", "", "refuse application if the target differs from the full SHA printed by the check")
-	fs.StringVar(&opts.ref, "ref", "", "build an exact commit, tag or branch from source")
-	dev := fs.Bool("dev", false, "build the newest main commit (the check prints its full SHA); the default target of a development build")
-	check := fs.Bool("check", false, "check and print the apply command without changing the host (default)")
+	all := fs.Bool("all", false, "include the release-pinned k3s and cloudflared updates")
+	apply := fs.Bool("apply", false, "refused: the install command upgrades a cluster installation")
 	velocityJar := fs.String("velocity-jar", updater.DefaultVelocityJarPath, "path to the installed Velocity jar")
-	fs.StringVar(&opts.cfgPath, "config", "/etc/felis/felis.toml", "host config for the maintenance window and pre-update backup")
-	record := fs.Bool("record", false, "store this read-only check for the panel (used by the daily timer)")
-	windowCheck := fs.Bool("window-check", false, "only check the maintenance window: exit 1 when one is set and not open now (the installer runs this before changing an installed host)")
+	cfgPath := fs.String("config", defaultSetupConfigPath, "config holding the database the check is recorded in")
+	record := fs.Bool("record", false, "store this read-only check for the panel (used by the daily CronJob)")
+	windowCheck := fs.Bool("window-check", false, "only check the maintenance window: exit 1 when one is set and not open now")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -131,45 +106,25 @@ func cmdUpdate(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if *windowCheck {
-		return runUpdateWindowCheck(fs, opts.cfgPath, stderr)
+		return runUpdateWindowCheck(fs, *cfgPath, stderr)
 	}
-	if nanoHost(nanoUnitPath, hostBootstrapDonePath) {
-		fmt.Fprintf(stderr, "felis update: this host runs Felis-nano, which the installer updates; rerun %s with FELIS_INSTALL_MODE=nano\n", legacyInstaller)
-		return 1
-	}
-	if err := opts.validate(*dev, *check, *record); err != nil {
-		fmt.Fprintf(stderr, "felis update: %v\n", err)
+	if *apply {
+		fmt.Fprintln(stderr, "felis update: "+clusterUpgradeHint)
 		return 2
 	}
-	opts.followMain(*dev, resolvedVersion())
-	opts.selected = collectSelectedUpdateTargets(flags, opts.all)
-	if len(opts.selected) == 1 && opts.selected["mc"] {
-		return handleMinecraftOnlyUpdate(opts.apply, stdout, stderr)
-	}
-	inPod := os.Getenv("KUBERNETES_SERVICE_HOST") != ""
-	if opts.apply && inPod {
-		fmt.Fprintln(stderr, "felis update: --apply updates a host installation. "+clusterUpgradeHint)
-		return 2
-	}
-	if opts.apply && os.Geteuid() != 0 {
-		fmt.Fprintln(stderr, "felis update: --apply must run as root (use sudo)")
-		return 1
+	selected := collectSelectedUpdateTargets(flags, *all)
+	if len(selected) == 1 && selected["mc"] {
+		return handleMinecraftOnlyUpdate(stdout)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if !opts.apply {
-		if code := checkUpdates(ctx, opts, *velocityJar, *record, stdout, stderr); code != 0 {
-			return code
-		}
-		if *record {
-			return 0
-		}
-		if inPod {
-			fmt.Fprintln(stdout, clusterUpgradeHint)
-			return 0
-		}
+	if code := checkUpdates(ctx, *cfgPath, selected, *velocityJar, *record, stdout, stderr); code != 0 {
+		return code
 	}
-	return runPreparedUpdate(ctx, opts, stdout, stderr)
+	if !*record {
+		fmt.Fprintln(stdout, clusterUpgradeHint)
+	}
+	return 0
 }
 
 func runUpdateWindowCheck(fs *flag.FlagSet, cfgPath string, stderr io.Writer) int {
@@ -192,11 +147,7 @@ func collectSelectedUpdateTargets(flags map[string]*bool, all bool) map[string]b
 	return selected
 }
 
-func handleMinecraftOnlyUpdate(apply bool, stdout, stderr io.Writer) int {
-	if apply {
-		fmt.Fprintln(stderr, "felis update: Minecraft is managed through each server's image, not a platform update")
-		return 2
-	}
+func handleMinecraftOnlyUpdate(stdout io.Writer) int {
 	for _, t := range updateTargets {
 		if t.selector == "mc" {
 			fmt.Fprintln(stdout, t.note)
@@ -205,53 +156,12 @@ func handleMinecraftOnlyUpdate(apply bool, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func runPreparedUpdate(ctx context.Context, opts updateOptions, stdout, stderr io.Writer) int {
-	source, err := updater.NewInstallerSource(os.Getenv("FELIS_REPO_URL"))
-	if err != nil {
-		fmt.Fprintf(stderr, "felis update: %v\n", err)
-		return 1
-	}
-	fmt.Fprintln(stdout, "Resolving the Felis target and downloading its matching installer...")
-	lookup, cancel := context.WithTimeout(ctx, updateTimeout)
-	target, err := source.Prepare(lookup, opts.release, opts.ref)
-	cancel()
-	if err != nil {
-		fmt.Fprintf(stderr, "felis update: cannot prepare an update: %v\n", err)
-		return 1
-	}
-	if opts.expectedCommit != "" && target.Revision != opts.expectedCommit {
-		fmt.Fprintf(stderr, "felis update: target moved since the check: expected %s, got %s; check again before applying\n", opts.expectedCommit, target.Revision)
-		return 1
-	}
-	syntax := exec.CommandContext(ctx, "bash", "-n")
-	syntax.Stdin, syntax.Stderr = strings.NewReader(target.Script), stderr
-	if err := syntax.Run(); err != nil {
-		fmt.Fprintf(stderr, "felis update: invalid installer: %v\n", err)
-		return 1
-	}
-	if os.Getenv("FELIS_REPO_URL") != "" {
-		opts.repoURL = source.RepoURL()
-	}
-	opts.preserveToken = os.Getenv("FELIS_GITHUB_TOKEN") != ""
-	fmt.Fprint(stdout, renderInstallPlan(target, opts))
-	if !opts.apply {
-		return 0
-	}
-	if err := applyHostUpdate(ctx, target, opts, source.RepoURL(), stdout, stderr); err != nil {
-		fmt.Fprintf(stderr, "felis update: %v\n", err)
-		return 1
-	}
-	fmt.Fprintln(stdout, "Felis binary and core components updated and verified.")
-	return 0
-}
-
-func checkUpdates(ctx context.Context, opts updateOptions, velocityJar string, record bool, stdout, stderr io.Writer) int {
+func checkUpdates(ctx context.Context, cfgPath string, selected map[string]bool, velocityJar string, record bool, stdout, stderr io.Writer) int {
 	lookup, cancel := context.WithTimeout(ctx, updateTimeout)
 	defer cancel()
 	stamp := resolvedVersion()
 	commit, dev := devBuildCommit(stamp)
-	pod := os.Getenv("KUBERNETES_SERVICE_HOST") != ""
-	topo := channelTopology(dev, pod)
+	topo := channelTopology(dev)
 	src := updater.NewRoutingSource(topo)
 	rn := &updater.Runner{Gatherer: updater.NewHostGatherer(stamp, velocityJar), Source: src, Topology: func() []updater.Spec { return topo }}
 	fmt.Fprintln(stdout, "Checking installed components and upstream versions (read-only)...")
@@ -265,17 +175,13 @@ func checkUpdates(ctx context.Context, opts updateOptions, velocityJar string, r
 		head = checkMain(lookup, commit)
 	}
 	now := time.Now()
-	if !pod {
-		win, winErr := readUpdateWindow(ctx, opts.cfgPath)
-		fmt.Fprint(stdout, renderWindowLine(win, winErr, now))
-	}
-	if dev && (len(opts.selected) == 0 || selectedCovers(opts.selected, "felis-api")) {
+	if dev && (len(selected) == 0 || selectedCovers(selected, "felis-api")) {
 		fmt.Fprint(stdout, head.render(stamp))
 	}
 	if len(topo) > 0 {
-		fmt.Fprint(stdout, renderUpdateReport(res, opts.selected))
+		fmt.Fprint(stdout, renderUpdateReport(res, selected))
 	}
-	fmt.Fprint(stdout, renderNotes(src.Notes(), opts.selected))
+	fmt.Fprint(stdout, renderNotes(src.Notes(), selected))
 	if record {
 		rep := buildStatusReport(res, src.Notes(), stamp, now)
 		if dev {
@@ -283,7 +189,7 @@ func checkUpdates(ctx context.Context, opts updateOptions, velocityJar string, r
 		}
 		rctx, rcancel := context.WithTimeout(ctx, updateWindowTimeout)
 		defer rcancel()
-		if err := recordUpdateStatus(rctx, opts.cfgPath, rep); err != nil {
+		if err := recordUpdateStatus(rctx, cfgPath, rep); err != nil {
 			fmt.Fprintf(stderr, "felis update: record the check for the panel: %v\n", err)
 			return 1
 		}
@@ -472,23 +378,6 @@ func readUpdateWindow(ctx context.Context, cfgPath string) (updates.Window, erro
 }
 
 const windowLayout = "2006-01-02 15:04 MST"
-
-// renderWindowLine is the report's first line: where now sits against the
-// maintenance window.
-func renderWindowLine(w updates.Window, err error, now time.Time) string {
-	switch {
-	case err != nil:
-		return fmt.Sprintf("Maintenance window: unknown (%v).\n", err)
-	case !w.IsSet():
-		return "Maintenance window: not set; --apply runs as soon as it is started.\n"
-	case w.Contains(now):
-		return fmt.Sprintf("Maintenance window: open now, until %s.\n", w.End.Local().Format(windowLayout))
-	case now.Before(w.Start):
-		return fmt.Sprintf("Maintenance window: opens %s, until %s. Apply is refused until it opens, unless --now starts maintenance now.\n", w.Start.Local().Format(windowLayout), w.End.Local().Format(windowLayout))
-	default:
-		return fmt.Sprintf("Maintenance window: ended %s and no longer applies; --apply runs as soon as it is started.\n", w.End.Local().Format(windowLayout))
-	}
-}
 
 // closedWindow refuses only before a set window opens; without a window, or once it has ended, any time is allowed.
 func closedWindow(w updates.Window, now time.Time) error {

@@ -208,20 +208,20 @@ func (a *API) nodeControlReady(w http.ResponseWriter, r *http.Request) bool {
 func writeNodeControlError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, nodecontrol.ErrBusy):
-		writeError(w, r, newError(409, "node_operation_busy", "a host task is already running"))
+		writeError(w, r, newError(409, "node_operation_busy", "a node task is already running"))
 	case errors.Is(err, nodecontrol.ErrNotFound):
 		writeError(w, r, newError(404, "not_found", "node task not found"))
 	default:
-		writeError(w, r, newError(503, "node_control_unavailable", "host node service is unavailable; inspect felis-node-control.service"))
+		writeError(w, r, newError(503, "node_control_unavailable", "node operations are unavailable; check the felis-api logs"))
 	}
 }
 
-// Fail closed for starts when the host service cannot report maintenance state.
+// Fail closed for starts when the node task records cannot be read.
 func NodeMaintenanceGuard(control NodeControl) func(context.Context) error {
 	return func(ctx context.Context) error {
 		tasks, err := control.List(ctx)
 		if err != nil {
-			return newError(503, "node_control_unavailable", "host node service is unavailable")
+			return newError(503, "node_control_unavailable", "node operations are unavailable")
 		}
 		for _, task := range tasks {
 			if task.State == nodecontrol.TaskStateRunning && nodecontrol.Blocking(task.Request.Action) {

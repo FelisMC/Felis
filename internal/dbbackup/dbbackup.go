@@ -810,7 +810,7 @@ func Check(dir string, maxAge time.Duration, now time.Time) (*Bundle, error) {
 	}
 	daily, ok := Newest(all, LabelDaily)
 	if !ok {
-		return nil, fmt.Errorf("no daily database backup in %s (felis-db-backup.timer writes them)", dir)
+		return nil, fmt.Errorf("no daily database backup in %s (the felis-db-backup CronJob writes them)", dir)
 	}
 	if age := now.Sub(daily.Created); age > maxAge {
 		return &daily, fmt.Errorf("newest daily database backup %s is %s old (limit %s)", daily.Name, Age(age), maxAge)

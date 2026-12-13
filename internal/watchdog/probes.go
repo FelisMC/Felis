@@ -28,18 +28,18 @@ import (
 
 // Finding durations allow transient rollouts and restarts to recover before alerting.
 const (
-	controlPlaneFor   = 5 * time.Minute
-	systemServerFor   = 10 * time.Minute
-	failedServerFor   = 5 * time.Minute
-	nodeNotReadyFor   = 5 * time.Minute
-	nodePressureFor   = 2 * time.Minute
-	postgresFor       = 3 * time.Minute
-	kubeAPIFor        = 5 * time.Minute
-	backupFor         = 10 * time.Minute
-	diskLowFor        = 15 * time.Minute
-	diskCriticalFor   = 5 * time.Minute
-	memoryLowFor      = 15 * time.Minute
-	watchdogFailedFor = 10 * time.Minute
+	controlPlaneFor = 5 * time.Minute
+	systemServerFor = 10 * time.Minute
+	failedServerFor = 5 * time.Minute
+	nodeNotReadyFor = 5 * time.Minute
+	nodePressureFor = 2 * time.Minute
+	postgresFor     = 3 * time.Minute
+	kubeAPIFor      = 5 * time.Minute
+	backupFor       = 10 * time.Minute
+	diskLowFor      = 15 * time.Minute
+	diskCriticalFor = 5 * time.Minute
+	memoryLowFor    = 15 * time.Minute
+	addressFor      = 5 * time.Minute
 
 	jobFailureWindow = 24 * time.Hour
 	// Allow the daily backup interval plus timer jitter and a margin.
@@ -356,16 +356,6 @@ func nodeFindings(n *corev1.Node) []Finding {
 	return out
 }
 
-// WatchdogFailed alerts only after repeated watchdog failures, when other checks cannot run.
-func WatchdogFailed(detail string) Finding {
-	return Finding{
-		Key: "watchdog/run", Severity: Critical, For: watchdogFailedFor,
-		Summary:   "平台巡检本身运行失败，其他检查都没有执行，出了别的问题也不会有告警：" + detail,
-		SummaryEN: "the platform watchdog itself fails, so no other check runs and nothing else is mailed: " + detail,
-		Hint:      "journalctl -u felis-node-control -n 50; sudo felis watchdog -dry-run (https://docs.felismc.com/en/operations/monitoring#watchdog-failures)",
-	}
-}
-
 func StateSetAside(aside string) Finding {
 	return Finding{
 		Key: "watchdog/state", Severity: Warning, Event: true,
@@ -395,43 +385,6 @@ func PostgresDown(err error) Finding {
 	}
 }
 
-// BackupFinding measures age from daily bundles and server-export health from the newest bundle.
-func BackupFinding(dir string, now time.Time) *Finding {
-	bundles, err := dbbackup.List(dir)
-	if err != nil {
-		return &Finding{
-			Key: "db-backup", Severity: Critical, For: backupFor,
-			Summary:   fmt.Sprintf("无法读取数据库备份目录 %s", dir),
-			SummaryEN: fmt.Sprintf("cannot read the database backup directory %s: %v", dir, err),
-			Hint:      "https://docs.felismc.com/en/operations/troubleshooting#backup-failures",
-		}
-	}
-	daily, ok := dbbackup.Newest(bundles, dbbackup.LabelDaily)
-	if ok && now.Sub(daily.Created) <= maxBackupAge {
-		return serversFinding(bundles[0])
-	}
-	f := &Finding{
-		Key: "db-backup", Severity: Critical, For: backupFor,
-		Summary:   fmt.Sprintf("%s 里没有任何控制面数据库备份", dir),
-		SummaryEN: fmt.Sprintf("no control-plane database backup in %s", dir),
-		Hint:      "journalctl -u felis-node-control -n 50; once fixed, run it now with `sudo felis db backup -label daily` (https://docs.felismc.com/en/operations/troubleshooting#database-backup-overdue)",
-	}
-	switch {
-	case ok:
-		age := roundHours(now.Sub(daily.Created))
-		f.Summary = fmt.Sprintf("最新的每日控制面数据库备份已是 %s 前（%s）", age, daily.Name)
-		f.SummaryEN = fmt.Sprintf("the newest daily control-plane database backup is %s old (%s)", age, daily.Name)
-	case len(bundles) > 0:
-		f.Summary = fmt.Sprintf("%s 里没有每日定时的控制面数据库备份", dir)
-		f.SummaryEN = fmt.Sprintf("no daily control-plane database backup in %s", dir)
-	}
-	if len(bundles) > 0 && bundles[0].Label != dbbackup.LabelDaily {
-		f.Summary += fmt.Sprintf("；更新的 %s 来自手动或其他任务，定时任务修好之前它会一天天变旧", bundles[0].Name)
-		f.SummaryEN += fmt.Sprintf("; the newer %s came from a manual run or another job and ages while the timer stays broken", bundles[0].Name)
-	}
-	return f
-}
-
 // RecordedBackupFinding measures the daily bundle's age from the status the backup Job records, for bundles on a volume this run does not mount; st is nil when none is recorded.
 func RecordedBackupFinding(st *dbbackup.Status, now time.Time) *Finding {
 	if st != nil && now.Sub(st.Daily()) <= maxBackupAge {
@@ -456,25 +409,6 @@ func RecordedBackupFinding(st *dbbackup.Status, now time.Time) *Finding {
 		f.SummaryEN = fmt.Sprintf("no daily control-plane database backup is recorded; the newest, %s, came from a manual run or another job", st.Name)
 	}
 	return f
-}
-
-// Report failed server exports; intentional -no-servers bundles are exempt.
-func serversFinding(b dbbackup.Bundle) *Finding {
-	f, err := os.Open(b.Path)
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-	m, err := dbbackup.ReadManifest(f)
-	if err != nil || m.ServersError == "" {
-		return nil
-	}
-	return &Finding{
-		Key: "db-backup-servers", Severity: Warning, For: backupFor,
-		Summary:   fmt.Sprintf("最新的控制面数据库备份 %s 缺少 MinecraftServer 对象（%s）：用它恢复能找回数据库，但集群里不会有任何服务器", b.Name, m.ServersError),
-		SummaryEN: fmt.Sprintf("the newest control-plane database backup %s lacks the MinecraftServer objects (%s): a restore from it brings back the database but no servers", b.Name, m.ServersError),
-		Hint:      "k3s kubectl get minecraftservers -A; once the cluster answers, take one now with `sudo felis db backup` (https://docs.felismc.com/en/operations/backup#database-backups)",
-	}
 }
 
 // OffsiteFinding warns when no clean sync has completed within offsite.StaleAfter.

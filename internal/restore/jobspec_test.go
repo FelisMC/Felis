@@ -183,19 +183,6 @@ func TestRestoreJobPassesLocalSHA256Flag(t *testing.T) {
 	}
 }
 
-func TestRestoreServiceAccountIsBare(t *testing.T) {
-	sa := RestoreServiceAccount(defaultNamespace, defaultServiceAccount)
-	if sa.AutomountServiceAccountToken == nil || *sa.AutomountServiceAccountToken {
-		t.Error("SA must disable token automounting")
-	}
-	if len(sa.Secrets) != 0 {
-		t.Errorf("SA must carry no secrets, got %d", len(sa.Secrets))
-	}
-	if len(sa.ImagePullSecrets) != 0 {
-		t.Errorf("SA must carry no image-pull secrets, got %d", len(sa.ImagePullSecrets))
-	}
-}
-
 func singleContainer(t *testing.T, job *batchv1.Job) corev1.Container {
 	t.Helper()
 	cs := job.Spec.Template.Spec.Containers

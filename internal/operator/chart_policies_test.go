@@ -14,7 +14,8 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-func renderChartPolicies(t *testing.T) map[string]networkingv1.NetworkPolicy {
+// RenderChartPolicies renders the chart's NetworkPolicies, each set given as a helm --set value.
+func RenderChartPolicies(t *testing.T, sets ...string) map[string]networkingv1.NetworkPolicy {
 	t.Helper()
 	helm, err := exec.LookPath("helm")
 	if err != nil {
@@ -23,7 +24,11 @@ func renderChartPolicies(t *testing.T) map[string]networkingv1.NetworkPolicy {
 		}
 		t.Skip("helm is not installed")
 	}
-	out, err := exec.Command(helm, "template", "felis", "../../charts/felis", "--namespace", "felis", "--set", "domain=example.com").Output()
+	args := []string{"template", "felis", "../../charts/felis", "--namespace", "felis", "--set", "domain=example.com"}
+	for _, s := range sets {
+		args = append(args, "--set", s)
+	}
+	out, err := exec.Command(helm, args...).Output()
 	if err != nil {
 		t.Fatalf("helm template: %v", err)
 	}
@@ -38,7 +43,7 @@ func renderChartPolicies(t *testing.T) map[string]networkingv1.NetworkPolicy {
 }
 
 func TestChartGamePoliciesSelectOperatorPods(t *testing.T) {
-	policies := renderChartPolicies(t)
+	policies := RenderChartPolicies(t)
 	user := &v1alpha1.MinecraftServer{}
 	user.Name = "survival"
 	login := &v1alpha1.MinecraftServer{}

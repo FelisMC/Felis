@@ -18,10 +18,8 @@ type action struct {
 	// Blocking actions hold server starts and world maintenance while running.
 	blocking bool
 	// confirm requires ConfirmMaintenance; confirmIf restricts that requirement to selected parameters.
-	confirm   bool
-	confirmIf func(Request) bool
-	// detached work runs outside node-control, so a restarted node-control resumes waiting for it.
-	detached        bool
+	confirm         bool
+	confirmIf       func(Request) bool
 	timeout         time.Duration
 	params, secrets []string
 	check           func(Request) error
@@ -109,7 +107,7 @@ var actions = map[string]action{
 	"converge": {timeout: 10 * time.Minute, params: []string{"userRcon"},
 		confirmIf: func(r Request) bool { return r.Params["userRcon"] == "true" },
 		check:     func(r Request) error { return boolParam(r, "userRcon") }},
-	"update": {blocking: true, confirm: true, detached: true, timeout: 90 * time.Minute, params: []string{"version", "commit", "now"},
+	"update": {blocking: true, confirm: true, timeout: 90 * time.Minute, params: []string{"version", "commit", "now"},
 		check: checkUpdate},
 	"doctor":         {timeout: 3 * time.Minute},
 	"support-bundle": {timeout: 10 * time.Minute, params: []string{"serverLogs"}, check: func(r Request) error { return boolParam(r, "serverLogs") }},
@@ -124,10 +122,6 @@ func NodeAction(name string) bool {
 		return true
 	}
 	return false
-}
-
-func detached(name string) bool {
-	return actions[name].detached
 }
 
 // Blocking treats unknown actions as holding the gate.

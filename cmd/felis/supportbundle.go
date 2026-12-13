@@ -17,7 +17,6 @@ import (
 	"regexp"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -36,9 +35,6 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-// supportBundleDir is where felis support-bundle writes unless told otherwise.
-const supportBundleDir = "/var/lib/felis/support"
-
 // redacted stands in for every value the bundle leaves out.
 const redacted = "<redacted>"
 
@@ -47,152 +43,30 @@ const redacted = "<redacted>"
 // generates is far longer.
 const minScrubLen = 8
 
-// hostSecretSources are the files on a Felis host that hold secrets; the
-// bundle reads them only to take each value out of what it collects.
-var hostSecretSources = secretSources{
-	envFiles:   []string{"/etc/felis/secrets.env", defaultOffsiteEnvFile},
-	valueFiles: []string{hostSMTPPasswordPath, hostUploadsS3AccessKeyPath, hostUploadsS3SecretKeyPath, defaultHeartbeatFile, "/opt/felis/velocity/forwarding.secret"},
-	propsFiles: []string{"/opt/felis/velocity/plugins/felis-link/felis-link.properties"},
-	tokenFiles: []string{"/var/lib/rancher/k3s/server/token", "/var/lib/rancher/k3s/server/agent-token"},
-}
-
-// podSecretSources are felis-api's environment variables that hold secrets.
-var podSecretSources = secretSources{envVars: []string{
+// secretEnvVars are felis-api's environment variables that hold secrets.
+var secretEnvVars = []string{
 	"FELIS_SERVICE_TOKEN", "FELIS_LIMBO_TOKEN", "FELIS_BUILD_TOKEN", "FELIS_OPS_TOKEN", "FELIS_FACTOR_KEY",
 	"FELIS_REGISTRY_PRUNE_TOKEN", "FELIS_REGISTRY_BUILD_TOKEN", "FELIS_UPLOADS_S3_ACCESS_KEY", "FELIS_UPLOADS_S3_SECRET_KEY", "FELIS_SMTP_PASSWORD",
-}}
-
-// Exclude configuration contents, database, worlds, and Secrets; game logs require -server-logs.
-func cmdSupportBundle(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("support-bundle", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	outDir := fs.String("o", supportBundleDir, "directory to write the bundle to (created mode 0700 when missing)")
-	logLines := fs.Int64("log-lines", 2000, "lines kept from the end of each pod log and each unit's journal")
-	since := fs.Duration("since", 48*time.Hour, "how far back each unit's journal is read")
-	serverLogs := fs.Bool("server-logs", false, "also collect the game servers' own logs, which carry player names, IP addresses and chat")
-	unitDir := fs.String("systemd-dir", systemdUnitDir, "where the installer's systemd units are")
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return 0
-		}
-		return 2
-	}
-	if os.Geteuid() != 0 {
-		fmt.Fprintln(stderr, "felis support-bundle: run as root (sudo felis support-bundle): it reads root-only logs and state")
-		return 1
-	}
-	b := hostSupportBundle(*unitDir, *logLines, *since, *serverLogs)
-	ctx, cancel := signalTimeout(5 * time.Minute)
-	defer cancel()
-	path, err := b.write(ctx, *outDir)
-	if err != nil {
-		fmt.Fprintf(stderr, "felis support-bundle: %v\n", err)
-		return 1
-	}
-	size := int64(0)
-	if st, err := os.Stat(path); err == nil {
-		size = st.Size()
-	}
-	fmt.Fprintf(stdout, "wrote %s (%s, mode 0600)\n", path, humanSize(size))
-	fmt.Fprintln(stdout, "MANIFEST.txt inside says what it holds and what was taken out. Read it through before you send it anywhere:")
-	fmt.Fprintln(stdout, "redaction finds this host's known secrets and the common ways a secret is logged, and a secret logged another way stays in.")
-	if !*serverLogs {
-		fmt.Fprintln(stdout, "Game server logs are left out; -server-logs adds them (player names, IP addresses, chat).")
-	}
-	return 0
 }
 
-func humanSize(n int64) string {
-	switch {
-	case n >= 1<<20:
-		return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20))
-	case n >= 1<<10:
-		return fmt.Sprintf("%.1f KiB", float64(n)/(1<<10))
-	}
-	return fmt.Sprintf("%d B", n)
-}
-
-// shortDuration is d as Duration.String writes it, less the zero minutes and
-// seconds after whole hours or minutes: 48h, and 90m as 1h30m.
-func shortDuration(d time.Duration) string {
-	s := d.String()
-	if strings.HasSuffix(s, "m0s") {
-		s = strings.TrimSuffix(s, "0s")
-	}
-	if strings.HasSuffix(s, "h0m") {
-		s = strings.TrimSuffix(s, "0m")
-	}
-	return s
-}
-
-// supportBundle is one collection and what it reads the host through.
+// supportBundle is one collection felis-api makes of the cluster.
 type supportBundle struct {
-	// pod collects from felis-api on a Helm install, which has no host units, journal or files to read.
-	pod     bool
-	host    string
-	now     time.Time
-	unitDir string
-	// w is how felis-watchdog.service runs the watchdog, wErr why it could
-	// not be read (w then holds the defaults).
+	host       string
+	now        time.Time
 	w          watchdogFlags
-	wErr       error
 	cfg        *config.Config // nil when cfgErr
 	cfgErr     error
-	cl         client.Client // nil when clErr
-	clErr      error
+	cl         client.Client
 	logs       func(ctx context.Context, ns, pod, container string, previous bool) ([]byte, error)
-	run        func(ctx context.Context, name string, args ...string) ([]byte, error)
 	backups    func(ctx context.Context) (map[string]time.Time, error)
 	doctor     func(ctx context.Context, out io.Writer)
-	secrets    secretSources
 	logLines   int64
-	since      time.Duration
 	serverLogs bool
-	// Host files read whole, and the directory whose listing is kept.
-	meminfo, osRelease, procVersion, stateDir string
-}
-
-func hostSupportBundle(unitDir string, logLines int64, since time.Duration, serverLogs bool) *supportBundle {
-	host, _ := os.Hostname()
-	b := &supportBundle{
-		host: host, now: time.Now(), unitDir: unitDir, run: hostCommand, secrets: hostSecretSources,
-		logLines: logLines, since: since, serverLogs: serverLogs,
-		meminfo: "/proc/meminfo", osRelease: "/etc/os-release", procVersion: "/proc/version", stateDir: "/etc/felis",
-	}
-	var found bool
-	b.w, found, b.wErr = watchdogUnitFlags(filepath.Join(unitDir, "felis-watchdog.service"))
-	if b.wErr == nil && !found {
-		b.wErr = fmt.Errorf("%s is not installed; read the watchdog's defaults", filepath.Join(unitDir, "felis-watchdog.service"))
-	}
-	if b.cfg, b.cfgErr = config.Load(b.w.cfgPath); b.cfgErr == nil {
-		cfg := b.cfg
-		b.backups = func(ctx context.Context) (map[string]time.Time, error) {
-			return newestWorldBackups(ctx, cfg.Database.URL)
-		}
-	} else {
-		b.cfg = nil
-	}
-	if b.cl, b.clErr = buildSystemServerClient(); b.clErr != nil {
-		b.cl = nil
-	} else if rc, err := hostRESTConfig(); err != nil {
-		b.clErr = err
-		b.cl = nil
-	} else if cs, err := kubernetes.NewForConfig(rc); err != nil {
-		b.clErr = err
-		b.cl = nil
-	} else {
-		b.logs = podLogReader(cs, logLines, 8<<20)
-	}
-	b.doctor = func(ctx context.Context, out io.Writer) {
-		runDoctor(ctx, doctorEnv{unitDir: unitDir, run: hostCommand, now: b.now, host: host, cronJob: podWatchdogCronJob()}, out)
-	}
-	return b
 }
 
 func podSupportBundle(cl client.Client, logs func(ctx context.Context, ns, pod, container string, previous bool) ([]byte, error), ns string, cronJob func(ctx context.Context) (*batchv1.CronJob, error), serverLogs bool) *supportBundle {
 	b := &supportBundle{
-		pod: true, host: "kubernetes", now: time.Now(), cl: cl, logs: logs, secrets: podSecretSources,
-		logLines: 2000, since: 48 * time.Hour, serverLogs: serverLogs, procVersion: "/proc/version",
+		host: "kubernetes", now: time.Now(), cl: cl, logs: logs, logLines: 2000, serverLogs: serverLogs,
 	}
 	b.w.register(flag.NewFlagSet("watchdog", flag.ContinueOnError))
 	b.w.controlNS = ns
@@ -315,10 +189,8 @@ func safeName(s string) string {
 func (b *supportBundle) collect(ctx context.Context, bw *bundleWriter) error {
 	var buf bytes.Buffer
 	cmdVersion(nil, &buf, io.Discard)
-	for _, p := range []string{b.osRelease, b.procVersion} {
-		if raw, err := os.ReadFile(p); err == nil {
-			fmt.Fprintf(&buf, "\n# %s\n%s", p, raw)
-		}
+	if raw, err := os.ReadFile("/proc/version"); err == nil {
+		fmt.Fprintf(&buf, "\n# /proc/version\n%s", raw)
 	}
 	if err := bw.plain("version.txt", buf.Bytes()); err != nil {
 		return err
@@ -330,8 +202,7 @@ func (b *supportBundle) collect(ctx context.Context, bw *bundleWriter) error {
 		fmt.Fprintf(&buf, "felis status: the configuration did not load: %v\n", b.cfgErr)
 	default:
 		printStatus(ctx, statusEnv{
-			cfg: b.cfg, w: b.w, cl: b.cl, clErr: b.clErr, backups: b.backups, run: b.run,
-			unitDir: b.unitDir, meminfo: b.meminfo, host: b.host, now: b.now, pod: b.pod,
+			cfg: b.cfg, controlNS: b.w.controlNS, cl: b.cl, backups: b.backups, host: b.host, now: b.now,
 		}, &buf)
 	}
 	if err := bw.logText("status.txt", buf.Bytes()); err != nil {
@@ -347,94 +218,10 @@ func (b *supportBundle) collect(ctx context.Context, bw *bundleWriter) error {
 			return err
 		}
 	}
-	if !b.pod {
-		if err := b.collectHost(ctx, bw); err != nil {
-			return err
-		}
-		if err := b.collectJournal(ctx, bw); err != nil {
-			return err
-		}
-	}
-	if b.cl == nil {
-		bw.failed("cluster", b.clErr)
-	} else if err := b.collectCluster(ctx, bw); err != nil {
+	if err := b.collectCluster(ctx, bw); err != nil {
 		return err
 	}
 	return bw.add("MANIFEST.txt", b.manifest(bw))
-}
-
-func (b *supportBundle) collectHost(ctx context.Context, bw *bundleWriter) error {
-	commands := []struct {
-		name string
-		argv []string
-	}{
-		{"host/systemd-units.txt", []string{"systemctl", "list-units", "--all", "--no-pager", "--plain", "felis-*", "k3s.service"}},
-		{"host/systemd-timers.txt", []string{"systemctl", "list-timers", "--all", "--no-pager", "felis-*"}},
-		{"host/df.txt", []string{"df", "-h"}},
-		{"host/addresses.txt", []string{"ip", "-brief", "address"}},
-	}
-	for _, c := range commands {
-		out, err := b.run(ctx, c.argv[0], c.argv[1:]...)
-		if err != nil && len(out) == 0 {
-			bw.failed(strings.Join(c.argv, " "), err)
-			continue
-		}
-		if err := bw.plain(c.name, out); err != nil {
-			return err
-		}
-	}
-	if raw, err := os.ReadFile(b.meminfo); err == nil {
-		if err := bw.plain("host/meminfo.txt", raw); err != nil {
-			return err
-		}
-	}
-	listing, err := dirListing(b.stateDir)
-	if err != nil {
-		bw.failed("list "+b.stateDir, err)
-		return nil
-	}
-	return bw.plain("host/etc-felis.txt", listing)
-}
-
-// dirListing names every file under dir with its mode, size and time, and
-// holds nothing of what is in them.
-func dirListing(dir string) ([]byte, error) {
-	var buf bytes.Buffer
-	tw := tabwriter.NewWriter(&buf, 0, 0, 2, ' ', 0)
-	fmt.Fprintf(tw, "# %s: names, modes, sizes and times only; no contents\n", dir)
-	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(tw, "%s\t%d\t%s\t%s\n", info.Mode(), info.Size(), info.ModTime().UTC().Format(time.RFC3339), p)
-		return nil
-	})
-	tw.Flush()
-	return buf.Bytes(), err
-}
-
-func (b *supportBundle) collectJournal(ctx context.Context, bw *bundleWriter) error {
-	units, _ := filepath.Glob(filepath.Join(b.unitDir, "felis-*.service"))
-	if _, err := os.Stat(filepath.Join(b.unitDir, "k3s.service")); err == nil {
-		units = append(units, filepath.Join(b.unitDir, "k3s.service"))
-	}
-	since := "@" + strconv.FormatInt(b.now.Add(-b.since).Unix(), 10)
-	for _, u := range units {
-		unit := filepath.Base(u)
-		out, err := b.run(ctx, "journalctl", "-u", unit, "--since", since, "-n", strconv.FormatInt(b.logLines, 10), "--no-pager", "-o", "short-iso")
-		if err != nil && len(out) == 0 {
-			bw.failed("journalctl -u "+unit, err)
-			continue
-		}
-		if err := bw.logText("journal/"+strings.TrimSuffix(unit, ".service")+".log", out); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // bundleNamespaces are the namespaces whose objects and logs the bundle
@@ -497,15 +284,6 @@ func (b *supportBundle) collectCluster(ctx context.Context, bw *bundleWriter) er
 		}
 	}
 
-	if !b.pod {
-		var all corev1.PodList
-		if err := b.cl.List(ctx, &all); err != nil {
-			bw.failed("list every pod", err)
-		} else if err := bw.plain("cluster/pods-all-namespaces.txt", podTable(all.Items, b.now)); err != nil {
-			return err
-		}
-	}
-
 	var listed []corev1.Pod
 	for _, ns := range []string{control, build, minecraft} {
 		var pods corev1.PodList
@@ -519,10 +297,7 @@ func (b *supportBundle) collectCluster(ctx context.Context, bw *bundleWriter) er
 			}
 		}
 	}
-	if b.pod {
-		return bw.plain("cluster/pods.txt", podTable(listed, b.now))
-	}
-	return nil
+	return bw.plain("cluster/pods.txt", podTable(listed, b.now))
 }
 
 // Collect current and previous log tails; initOnly excludes game logs containing player data.
@@ -709,8 +484,7 @@ func (b *supportBundle) manifest(bw *bundleWriter) []byte {
 	control, build, minecraft := b.bundleNamespaces()
 	var buf bytes.Buffer
 	fmt.Fprintf(&buf, "Felis support bundle\nhost %s, collected %s, felis %s\n\n", b.host, b.now.UTC().Format(time.RFC3339), resolvedVersion())
-	if b.pod {
-		fmt.Fprintf(&buf, `What it holds (collected by felis-api on a Helm install, which has no host files or units to read):
+	fmt.Fprintf(&buf, `What it holds:
   status.txt, doctor.txt   the cluster and the game servers, and felis doctor, at collection time
   version.txt              the release and the kernel
   config.txt               a summary of felis.toml: hostnames, namespaces, which features are on
@@ -720,21 +494,6 @@ func (b *supportBundle) manifest(bw *bundleWriter) []byte {
   cluster/                 nodes, volumes, the MinecraftServers, and the pods, workloads, services,
                            volume claims, network policies and events of %s, %s and %s
 `, b.logLines, control, build, minecraft, control, build, minecraft)
-	} else {
-		fmt.Fprintf(&buf, `What it holds:
-  status.txt, doctor.txt   felis status and felis doctor at collection time
-  version.txt              the release, the OS and the kernel
-  config.txt               a summary of felis.toml: hostnames, namespaces, which features are on
-  host/                    systemd units and timers, disk use, memory, addresses, and the names,
-                           modes, sizes and times of the files under %s (not what is in them)
-  journal/                 up to %d lines per Felis unit and k3s, from the last %s
-  logs/                    up to %d lines of each container of the pods in %s and %s, and of the
-                           init containers of the game server pods in %s; the previous run too
-                           where a container restarted
-  cluster/                 nodes, volumes, the MinecraftServers, and the pods, workloads, services,
-                           volume claims, network policies and events of %s, %s and %s
-`, b.stateDir, b.logLines, shortDuration(b.since), b.logLines, control, build, minecraft, control, build, minecraft)
-	}
 	if b.serverLogs {
 		fmt.Fprintln(&buf, "\nThe game servers' own logs are in logs/ (-server-logs): they carry player names, IP addresses and chat.")
 	} else {
@@ -751,10 +510,8 @@ Taken out:
 		for _, s := range bw.scrub.sources {
 			fmt.Fprintf(&buf, "      %s\n", s)
 		}
-	} else if b.pod {
-		fmt.Fprintln(&buf, "  - no secret was found in felis-api's environment to take values from")
 	} else {
-		fmt.Fprintln(&buf, "  - no secret file was found on this host to take values from")
+		fmt.Fprintln(&buf, "  - no secret was found in felis-api's environment to take values from")
 	}
 	fmt.Fprint(&buf, `  - passwords in URLs, private keys, Bearer and Basic credentials
   - in logs and command output, whatever follows password=, secret=, token=, api_key=,
@@ -764,9 +521,6 @@ Taken out:
 Read it through before you send it anywhere: redaction finds this host's known secrets and the
 common ways a secret is logged, and a secret logged another way stays in.
 `)
-	if b.wErr != nil {
-		fmt.Fprintf(&buf, "\nThe watchdog's settings: %v\n", b.wErr)
-	}
 	if len(bw.errs) > 0 {
 		fmt.Fprintln(&buf, "\nNot collected:")
 		for _, e := range bw.errs {
@@ -778,19 +532,10 @@ common ways a secret is logged, and a secret logged another way stays in.
 	return buf.Bytes()
 }
 
-// secretSources are files that hold secrets, by how each is laid out.
-type secretSources struct {
-	envFiles   []string // KEY=VALUE lines, every value a secret (a commented-out one too)
-	valueFiles []string // one secret, the whole file
-	propsFiles []string // key=value lines; the keys naming a token, secret, password or key hold one
-	tokenFiles []string // k3s join tokens: the whole token and its secret part after the last ':'
-	envVars    []string // environment variables, each a secret
-}
-
 // scrubber takes secrets out of what the bundle collects.
 type scrubber struct {
 	vals    []string // longest first, so a secret that contains another goes whole
-	sources []string // the files vals came from
+	sources []string // the environment variables vals came from
 }
 
 var (
@@ -798,12 +543,15 @@ var (
 	urlUserinfo   = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://[^/\s:@]*:)[^/\s@]+@`)
 	authScheme    = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}`)
 	secretAssign  = regexp.MustCompile(`(?i)((?:password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credentials?)[A-Za-z0-9_.-]*"?[ \t]*[=:][ \t]*"?)([^\s"',;&]{4,})`)
-	secretPropKey = regexp.MustCompile(`(?i)token|secret|password|key`)
 )
 
 func (b *supportBundle) scrubber() *scrubber {
 	s := &scrubber{}
-	s.readSources(b.secrets)
+	for _, name := range secretEnvVars {
+		if s.add(os.Getenv(name)) {
+			s.sources = append(s.sources, "$"+name)
+		}
+	}
 	if b.cfg != nil {
 		if u, err := url.Parse(b.cfg.Database.URL); err == nil {
 			if pw, ok := u.User.Password(); ok {
@@ -846,58 +594,6 @@ func (s *scrubber) add(v string) bool {
 	s.vals = append(s.vals, v)
 	sort.SliceStable(s.vals, func(i, j int) bool { return len(s.vals[i]) > len(s.vals[j]) })
 	return true
-}
-
-func (s *scrubber) readSources(src secretSources) {
-	read := func(p string, take func(content string) bool) {
-		raw, err := os.ReadFile(p)
-		if err != nil {
-			return
-		}
-		if take(string(raw)) {
-			s.sources = append(s.sources, p)
-		}
-	}
-	keyValues := func(content string, keep func(key string) bool) bool {
-		found := false
-		for _, line := range strings.Split(content, "\n") {
-			k, v, ok := strings.Cut(line, "=")
-			if !ok || !keep(strings.TrimSpace(k)) {
-				continue
-			}
-			v = strings.TrimSpace(v)
-			if len(v) >= 2 && (v[0] == '\'' || v[0] == '"') && v[len(v)-1] == v[0] {
-				v = v[1 : len(v)-1]
-			}
-			found = s.add(v) || found
-		}
-		return found
-	}
-	for _, p := range src.envFiles {
-		read(p, func(c string) bool { return keyValues(c, func(string) bool { return true }) })
-	}
-	for _, p := range src.propsFiles {
-		read(p, func(c string) bool { return keyValues(c, secretPropKey.MatchString) })
-	}
-	for _, p := range src.valueFiles {
-		read(p, func(c string) bool { return s.add(c) })
-	}
-	for _, p := range src.tokenFiles {
-		read(p, func(c string) bool {
-			c = strings.TrimSpace(c)
-			whole := s.add(c)
-			part := false
-			if i := strings.LastIndex(c, ":"); i >= 0 {
-				part = s.add(c[i+1:])
-			}
-			return whole || part
-		})
-	}
-	for _, name := range src.envVars {
-		if s.add(os.Getenv(name)) {
-			s.sources = append(s.sources, "$"+name)
-		}
-	}
 }
 
 // values takes every known secret value out of data.

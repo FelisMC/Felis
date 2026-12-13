@@ -285,26 +285,6 @@ func FilesJob(p JobParams) (*batchv1.Job, error) {
 	}, nil
 }
 
-func FilesResourceQuota(namespace string) *corev1.ResourceQuota {
-	return &corev1.ResourceQuota{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "felis-files-quota",
-			Namespace: namespace,
-			Labels: map[string]string{
-				LabelManagedBy: managedByValue,
-			},
-		},
-		Spec: corev1.ResourceQuotaSpec{
-			Scopes: []corev1.ResourceQuotaScope{corev1.ResourceQuotaScopeTerminating},
-			Hard: corev1.ResourceList{
-				corev1.ResourcePods:           resource.MustParse("16"),
-				corev1.ResourceRequestsCPU:    resource.MustParse("8"),
-				corev1.ResourceRequestsMemory: resource.MustParse("4Gi"),
-			},
-		},
-	}
-}
-
 func resourceLimits(cpu, mem string) (corev1.ResourceList, error) {
 	if cpu == "" {
 		cpu = defaultCPULimit

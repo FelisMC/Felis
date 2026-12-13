@@ -1,18 +1,11 @@
 package main
 
 import (
-	"context"
-	"net"
-	"os"
-	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"felis.lolicon.best/internal/config"
-	"felis.lolicon.best/internal/dbbackup"
 	"felis.lolicon.best/internal/offsite"
 	"felis.lolicon.best/internal/watchdog"
 )
@@ -122,89 +115,6 @@ type hostStorage struct {
 	Region   string `json:"region,omitempty"`
 }
 
-func (e nodeExecutor) overview(ctx context.Context) (any, error) {
-	env, err := hostStatusEnv(systemdUnitDir)
-	if err != nil {
-		return nil, err
-	}
-	v := hostOverview{
-		Host:            env.host,
-		At:              env.now.UTC(),
-		Version:         resolvedVersion(),
-		Disks:           collectHostDisks(env.w.diskPaths),
-		Units:           mergeScheduledUnits(hostUnits(ctx, env), e.scheduler),
-		Alerts:          []hostAlert{},
-		DatabaseBackups: []hostBundle{},
-	}
-	if total, avail, ok := readMeminfo(env.meminfo); ok {
-		v.Memory = &hostMemory{Total: total, Available: avail}
-	}
-	v.Proxy = probeHostProxy(ctx, env.w.proxyAddr)
-	v.Alerts, v.Ignored, v.AlertsError = collectHostAlerts(env.w)
-	if until := watchdog.QuietUntil(env.w.quietPath); until.After(env.now) {
-		v.QuietUntil = &until
-	}
-	if bundles, err := dbbackup.List(dbbackup.DefaultDir); err != nil {
-		v.DatabaseBackupsError = err.Error()
-	} else {
-		for _, b := range bundles {
-			v.DatabaseBackups = append(v.DatabaseBackups, hostBundle{Name: b.Name, Label: b.Label, Size: b.Size, Created: b.Created})
-		}
-	}
-	v.Offsite = collectHostOffsite(env.cfg.Offsite, env.w.offsiteStatus)
-	v.Settings = currentHostSettings(systemdUnitDir)
-	v.Connection = connectionOf(env.cfg, defaultReverseProxyCIDRs(nil, os.Getenv("FELIS_HOST_IP")))
-	v.Storage = storageOf(env.cfg)
-	v.RootDomain = env.cfg.Server.RootDomain
-	return v, nil
-}
-
-func collectHostDisks(paths string) []hostDisk {
-	var disks []hostDisk
-	seen := map[uint64]bool{}
-	for _, p := range splitList(paths) {
-		var st syscall.Stat_t
-		if syscall.Stat(p, &st) != nil || seen[uint64(st.Dev)] {
-			continue
-		}
-		seen[uint64(st.Dev)] = true
-		var fs syscall.Statfs_t
-		if syscall.Statfs(p, &fs) != nil || fs.Blocks == 0 {
-			continue
-		}
-		bsize := uint64(fs.Bsize)
-		disks = append(disks, hostDisk{Path: p, Total: uint64(fs.Blocks) * bsize, Available: uint64(fs.Bavail) * bsize})
-	}
-	return disks
-}
-
-func probeHostProxy(ctx context.Context, addr string) hostProxy {
-	if addr == "" {
-		return hostProxy{}
-	}
-	reachable := false
-	if conn, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "tcp", addr); err == nil {
-		conn.Close()
-		reachable = true
-	}
-	return hostProxy{Address: addr, Reachable: &reachable}
-}
-
-func collectHostAlerts(w watchdogFlags) ([]hostAlert, []string, string) {
-	var errMsg string
-	ignored, err := watchdog.LoadIgnored(w.ignorePath)
-	if err != nil {
-		errMsg = err.Error()
-	}
-	state, err := watchdog.LoadState(watchdog.NewestState(w.statePath, w.fallbackState))
-	if err != nil {
-		alerts, ignoredKeys := hostAlertsFrom(nil, ignored)
-		return alerts, ignoredKeys, err.Error()
-	}
-	alerts, ignoredKeys := hostAlertsFrom(state.Alerts, ignored)
-	return alerts, ignoredKeys, errMsg
-}
-
 // hostAlertsFrom lists the open alerts by key, and every ignored key.
 func hostAlertsFrom(open map[string]*watchdog.Alert, ignored map[string]bool) ([]hostAlert, []string) {
 	ignoredKeys := []string{}
@@ -226,116 +136,6 @@ func hostAlertsFrom(open map[string]*watchdog.Alert, ignored map[string]bool) ([
 	}
 	sort.Slice(alerts, func(i, j int) bool { return alerts[i].Key < alerts[j].Key })
 	return alerts, ignoredKeys
-}
-
-func collectHostOffsite(o config.OffsiteConfig, statusPath string) hostOffsite {
-	out := hostOffsite{Configured: o.Enabled(), Endpoint: o.Endpoint, Bucket: o.Bucket, Region: o.Region, Prefix: o.Prefix, DBKeep: o.DBKeep}
-	if _, err := offsiteKey(); err == nil {
-		out.KeyKept = true
-	}
-	if !o.Enabled() {
-		return out
-	}
-	if st, err := offsite.ReadStatus(statusPath); err != nil {
-		out.Error = err.Error()
-	} else {
-		out.Status = st
-	}
-	return out
-}
-
-// hostUnits reads the installer's long-running services and timers: whether each is
-// active and, for a timer, when it fires next and last fired.
-func hostUnits(ctx context.Context, env statusEnv) []hostUnit {
-	var units []hostUnit
-	for _, name := range append(append([]string{}, hostServices...), "cloudflared-felis.service") {
-		if _, err := os.Stat(filepath.Join(env.unitDir, name)); err != nil {
-			continue
-		}
-		units = append(units, hostUnit{Name: name, Active: unitActiveState(ctx, doctorEnv{run: env.run}, name)})
-	}
-	timers, _ := filepath.Glob(filepath.Join(env.unitDir, "felis-*.timer"))
-	sort.Strings(timers)
-	for _, path := range timers {
-		name := filepath.Base(path)
-		u := hostUnit{Name: name, Active: unitActiveState(ctx, doctorEnv{run: env.run}, name)}
-		show, _ := env.run(ctx, "systemctl", "show", "--timestamp=unix", "-p", "NextElapseUSecRealtime", "-p", "LastTriggerUSec", name)
-		for _, ln := range strings.Split(string(show), "\n") {
-			k, val, ok := strings.Cut(strings.TrimSpace(ln), "=")
-			if !ok {
-				continue
-			}
-			sec, _ := strconv.ParseInt(strings.TrimPrefix(val, "@"), 10, 64)
-			if sec <= 0 {
-				continue
-			}
-			t := time.Unix(sec, 0).UTC()
-			switch k {
-			case "NextElapseUSecRealtime":
-				u.Next = &t
-			case "LastTriggerUSec":
-				u.Last = &t
-			}
-		}
-		units = append(units, u)
-	}
-	return units
-}
-
-func mergeScheduledUnits(units []hostUnit, sched *hostScheduler) []hostUnit {
-	if sched == nil {
-		return units
-	}
-	seen := map[string]bool{}
-	for _, u := range units {
-		seen[u.Name] = true
-	}
-	for _, u := range sched.Statuses() {
-		if !seen[u.Name] {
-			units = append(units, u)
-		}
-	}
-	return units
-}
-
-// currentHostSettings reads the settings the panel can change from host-settings.env
-// (and falls back to legacy systemd units when present).
-func currentHostSettings(unitDir string) hostSettingsView {
-	var v hostSettingsView
-	if raw, err := os.ReadFile(filepath.Join(unitDir, "felis-db-backup.timer")); err == nil {
-		for _, ln := range strings.Split(string(raw), "\n") {
-			if cal, ok := strings.CutPrefix(strings.TrimSpace(ln), "OnCalendar="); ok {
-				if hm, ok := strings.CutPrefix(cal, "*-*-* "); ok && len(hm) == len("03:30:00") && strings.HasSuffix(hm, ":00") {
-					v.DBBackupTime = strings.TrimSuffix(hm, ":00")
-				}
-			}
-		}
-	}
-	if raw, err := os.ReadFile(filepath.Join(unitDir, "felis-db-backup.service")); err == nil {
-		fields := strings.Fields(string(raw))
-		for i, f := range fields {
-			if f == "-keep" && i+1 < len(fields) {
-				v.DBBackupKeep, _ = strconv.Atoi(fields[i+1])
-			}
-		}
-	}
-	if raw, err := os.ReadFile(filepath.Join(unitDir, "felis-velocity.service")); err == nil {
-		if m := unitXmx.FindStringSubmatch(string(raw)); m != nil {
-			v.VelocityXmx = m[1]
-		}
-	}
-	if vals, err := readEnvFile(hostSettingsFile); err == nil {
-		if v.DBBackupTime == "" {
-			v.DBBackupTime = parseBackupHM(vals["FELIS_DB_BACKUP_TIME"])
-		}
-		if v.DBBackupKeep == 0 {
-			v.DBBackupKeep, _ = strconv.Atoi(strings.TrimSpace(vals["FELIS_DB_BACKUP_KEEP"]))
-		}
-		if v.VelocityXmx == "" {
-			v.VelocityXmx = strings.TrimSpace(vals["FELIS_VELOCITY_XMX"])
-		}
-	}
-	return v
 }
 
 func connectionOf(cfg *config.Config, defaultProxies []string) hostConnection {

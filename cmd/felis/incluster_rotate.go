@@ -2,7 +2,12 @@ package main
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/pbkdf2"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,12 +19,14 @@ import (
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/authfactor"
+	"felis.lolicon.best/internal/maintenance"
 	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/operator"
 	"felis.lolicon.best/internal/platform"
 	"felis.lolicon.best/internal/registrygate"
 
 	"github.com/jackc/pgx/v5"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -27,7 +34,17 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-const dbPasswordSecret = "felis-db-password"
+const (
+	dbPasswordSecret   = "felis-db-password"
+	registryDeployment = "registry"
+
+	kindRegistry   = "registry"
+	kindForwarding = "forwarding"
+	kindDB         = "db"
+
+	// scramIterations is PostgreSQL's default scram_iterations.
+	scramIterations = 4096
+)
 
 // rotateCredential replaces one generated credential and restarts what reads it; felis-api itself restarts once the task ends.
 func (c *inClusterNodeControl) rotateCredential(ctx context.Context, kind string, stage func(string), out io.Writer) error {
@@ -101,7 +118,7 @@ func (c *inClusterNodeControl) rotateRegistryAuth(ctx context.Context, out io.Wr
 
 func (c *inClusterNodeControl) rotateForwardingSecret(ctx context.Context, out io.Writer) error {
 	ns := c.worldNamespace()
-	restart, held, err := tokenRotator{cl: c.cl, minecraftNS: ns, now: time.Now}.gamePods(ctx)
+	restart, held, err := gamePods(ctx, c.cl, ns, time.Now())
 	if err != nil {
 		return err
 	}
@@ -274,4 +291,89 @@ func (c *inClusterNodeControl) buildNamespace() string {
 		return c.cfg.Registry.BuildNamespace
 	}
 	return platform.DefaultBuildNamespace
+}
+
+// gamePods splits the servers' running pods into those to restart and the servers a maintenance job holds.
+func gamePods(ctx context.Context, cl client.Client, ns string, now time.Time) ([]corev1.Pod, []string, error) {
+	var pods corev1.PodList
+	if err := cl.List(ctx, &pods, client.InNamespace(ns), client.MatchingLabels{v1alpha1.LabelManagedBy: operator.ManagedByValue}); err != nil {
+		return nil, nil, fmt.Errorf("list the servers' pods: %w", err)
+	}
+	var jobs batchv1.JobList
+	if err := cl.List(ctx, &jobs, client.InNamespace(ns)); err != nil {
+		return nil, nil, fmt.Errorf("list the maintenance Jobs: %w", err)
+	}
+	var restart []corev1.Pod
+	var held []string
+	for _, p := range pods.Items {
+		if p.DeletionTimestamp != nil {
+			continue
+		}
+		server := p.Labels[v1alpha1.LabelServer]
+		var ms v1alpha1.MinecraftServer
+		if err := cl.Get(ctx, client.ObjectKey{Namespace: ns, Name: server}, &ms); client.IgnoreNotFound(err) != nil {
+			return nil, nil, fmt.Errorf("read server %s: %w", server, err)
+		}
+		if kind, ok := maintenance.Holder(server, ms.Annotations, jobs.Items, now); ok {
+			held = append(held, server+" ("+kind+")")
+			continue
+		}
+		restart = append(restart, p)
+	}
+	return restart, held, nil
+}
+
+func callerToken(name string) (naming.CallerToken, bool) {
+	for _, ct := range naming.CallerTokens {
+		if ct.Caller == name {
+			return ct, true
+		}
+	}
+	return naming.CallerToken{}, false
+}
+
+func rotationKinds() []string {
+	kinds := make([]string, 0, len(naming.CallerTokens)+3)
+	for _, ct := range naming.CallerTokens {
+		kinds = append(kinds, ct.Caller)
+	}
+	return append(kinds, kindRegistry, kindForwarding, kindDB)
+}
+
+// randomToken is 32 random bytes in hex, the shape the installer generates.
+func randomToken() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
+func withPassword(raw, password string) (string, error) {
+	u, err := neturl.Parse(raw)
+	if err != nil || u.User == nil || u.User.Username() == "" {
+		return "", errors.New("its [database] url names no role")
+	}
+	u.User = neturl.UserPassword(u.User.Username(), password)
+	return u.String(), nil
+}
+
+// scramVerifier is a SCRAM-SHA-256 verifier (RFC 5802/7677), so ALTER ROLE never carries the password.
+func scramVerifier(password string, salt []byte, iterations int) (string, error) {
+	salted, err := pbkdf2.Key(sha256.New, password, salt, iterations, sha256.Size)
+	if err != nil {
+		return "", err
+	}
+	mac := func(msg string) []byte {
+		h := hmac.New(sha256.New, salted)
+		h.Write([]byte(msg))
+		return h.Sum(nil)
+	}
+	stored := sha256.Sum256(mac("Client Key"))
+	b64 := base64.StdEncoding.EncodeToString
+	return fmt.Sprintf("SCRAM-SHA-256$%d:%s$%s:%s", iterations, b64(salt), b64(stored[:]), b64(mac("Server Key"))), nil
+}
+
+func alterRoleSQL(role, verifier string) string {
+	return "ALTER ROLE \"" + strings.ReplaceAll(role, `"`, `""`) + "\" WITH PASSWORD '" + verifier + "';\n"
 }

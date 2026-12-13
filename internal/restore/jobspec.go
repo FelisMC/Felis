@@ -189,21 +189,6 @@ func restoreJobVolumes(worldPVC, backupPVC string) []corev1.Volume {
 	}
 }
 
-// RestoreServiceAccount must remain unbound with token automount disabled; its work requires only mounted filesystem access.
-func RestoreServiceAccount(namespace, name string) *corev1.ServiceAccount {
-	return &corev1.ServiceAccount{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: namespace,
-			Labels: map[string]string{
-				LabelManagedBy: managedByValue,
-				LabelComponent: componentValue,
-			},
-		},
-		AutomountServiceAccountToken: boolPtr(false),
-	}
-}
-
 // jobRequests reserves what a world copy needs, so the job schedules beside a server on a small host; the limits still bound it.
 func jobRequests(limits corev1.ResourceList) corev1.ResourceList {
 	requests := corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m"), corev1.ResourceMemory: resource.MustParse("128Mi")}

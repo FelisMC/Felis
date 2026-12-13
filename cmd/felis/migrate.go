@@ -13,18 +13,16 @@ import (
 	"time"
 
 	"felis.lolicon.best/internal/config"
-	"felis.lolicon.best/internal/dbbackup"
 	"felis.lolicon.best/internal/store"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// Take a pre-migration bundle unless -no-backup explicitly overrides the safety check.
+// cmdMigrate applies pending migrations; the chart's felis-db-backup-pre-upgrade hook snapshots the database before it runs.
 func cmdMigrate(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("migrate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	cfgPath := fs.String("config", "/etc/felis/felis.toml", "path to felis.toml")
-	backupDir := fs.String("backup-dir", dbbackup.DefaultDir, "where the pre-migration snapshot goes")
-	noBackup := fs.Bool("no-backup", false, "apply pending migrations without snapshotting the database first")
+	fs.Bool("no-backup", true, "ignored; nano compose files pass it")
 	waitTimeout := fs.Duration("wait", 90*time.Second, "max time to wait for PostgreSQL to accept connections during startup")
 	jobsRole := fs.String("jobs-role", "", "database role the backup and reaper Jobs log in as; after migrating, its privileges are reset to the tables those Jobs use")
 	// The "up" verb precedes any flags: Go's flag.Parse stops at the first non-flag token, so the verb is pulled off the front before the rest is parsed.
@@ -57,18 +55,6 @@ func cmdMigrate(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	if !*noBackup {
-		path, err := preMigrateBackup(ctx, drv, migrations, cfg.Database, *backupDir, stderr)
-		if err != nil {
-			fmt.Fprintf(stderr, "felis migrate: pre-migration backup failed, nothing applied: %v\n", err)
-			fmt.Fprintln(stderr, "  fix the backup, or re-run with -no-backup to migrate without one")
-			return 1
-		}
-		if path != "" {
-			fmt.Fprintf(stdout, "felis migrate: database snapshot %s\n", path)
-		}
-	}
-
 	applied, err := store.Up(ctx, drv, migrations)
 	if err != nil {
 		fmt.Fprintf(stderr, "felis migrate: %v\n", err)
@@ -87,53 +73,6 @@ func cmdMigrate(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "felis migrate: role %s holds only the privileges the backup and reaper Jobs use\n", *jobsRole)
 	}
 	return 0
-}
-
-// preMigrateStateDir is the host state a pre-migrate bundle carries; tests
-// point it at a directory of their own.
-var preMigrateStateDir = dbbackup.DefaultStateDir
-
-// Back up initialized databases with pending migrations; otherwise return no bundle path.
-func preMigrateBackup(ctx context.Context, drv store.Driver, migrations []store.Migration, db config.DatabaseConfig, dir string, log io.Writer) (string, error) {
-	if err := drv.EnsureVersionTable(ctx); err != nil {
-		return "", fmt.Errorf("ensure version table: %w", err)
-	}
-	done, err := drv.AppliedVersions(ctx)
-	if err != nil {
-		return "", fmt.Errorf("read applied versions: %w", err)
-	}
-	if len(done) == 0 || !hasPending(done, migrations) {
-		return "", nil
-	}
-	tools, err := dbTools(db)
-	if err != nil {
-		return "", err
-	}
-	export := exportMinecraftServers
-	if nanoHost(nanoUnitPath, hostBootstrapDonePath) {
-		export = nil
-	}
-	path, err := dbbackup.Backup(ctx, dbbackup.BackupOptions{
-		DatabaseURL: db.URL, Tools: tools, Dir: dir, Label: dbbackup.LabelPreMigrate,
-		Keep: defaultKeep[dbbackup.LabelPreMigrate], StateDir: preMigrateStateDir,
-		Version: resolvedVersion(), ExportServers: export, Log: log, Record: true,
-	})
-	if errors.Is(err, dbbackup.ErrServersMissing) {
-		// Rolling the migration back needs the database alone. Backup logged
-		// the gap, and the panel and the watchdog show it while this is the
-		// newest bundle.
-		return path, nil
-	}
-	return path, err
-}
-
-func hasPending(done map[int]struct{}, migrations []store.Migration) bool {
-	for _, m := range migrations {
-		if _, ok := done[m.Version]; !ok {
-			return true
-		}
-	}
-	return false
 }
 
 // Reject unknown applied migrations and, unless allowPending, pending embedded migrations.

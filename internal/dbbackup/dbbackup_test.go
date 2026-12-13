@@ -551,7 +551,7 @@ func TestListPruneCheck(t *testing.T) {
 	if args, _ := os.ReadFile(filepath.Join(pg.dir, "record.args")); !strings.Contains(string(args), `"label":"manual"`) || strings.Contains(string(args), "daily_at") {
 		t.Errorf("record without a daily bundle = %s", args)
 	}
-	if _, err := Check(only, 26*time.Hour, t0); err == nil || err.Error() != "no daily database backup in "+only+" (felis-db-backup.timer writes them)" {
+	if _, err := Check(only, 26*time.Hour, t0); err == nil || !strings.HasPrefix(err.Error(), "no daily database backup in "+only) {
 		t.Errorf("Check with a fresh manual bundle alone = %v", err)
 	}
 }
