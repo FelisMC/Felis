@@ -62,7 +62,7 @@ func (a *API) handleNodeTask(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, task)
 }
 func (a *API) handleStartNodeTask(w http.ResponseWriter, r *http.Request) {
-	if !a.requireReauth(w, r, principalFromContext(r.Context())) || !a.nodeControlReady(w, r) {
+	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) || !a.nodeControlReady(w, r) {
 		return
 	}
 	if err := requireJSONContentType(r); err != nil {
@@ -77,7 +77,7 @@ func (a *API) handleStartNodeTask(w http.ResponseWriter, r *http.Request) {
 	a.startNodeTask(w, r, req)
 }
 func (a *API) handleRetryNodeTask(w http.ResponseWriter, r *http.Request) {
-	if !a.requireReauth(w, r, principalFromContext(r.Context())) || !a.nodeControlReady(w, r) {
+	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) || !a.nodeControlReady(w, r) {
 		return
 	}
 	task, err := a.NodeControl.Get(r.Context(), r.PathValue("id"))

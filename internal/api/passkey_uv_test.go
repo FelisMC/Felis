@@ -58,38 +58,6 @@ func TestPasskeyDiscoverableLoginRefusesUnverifiedUser(t *testing.T) {
 	}
 }
 
-func TestReauthByPasskeyRefusesUnverifiedUser(t *testing.T) {
-	for _, tc := range uvCases {
-		t.Run(tc.name, func(t *testing.T) {
-			f := reauthFixture(t)
-			pv := f.api.Passkey.(*fakePasskeyVerifier)
-			f.repo.passkeyCreds["row1"] = PasskeyCredential{ID: "row1", UserID: "u1", CredentialID: "cred-1",
-				UserVerified: tc.storedUV, CreatedAt: frozenNow}
-			pv.assertion = VerifiedAssertion{CredentialID: "cred-1", UserVerified: tc.assertUV, SignCount: 3}
-			if tc.assertCred != "" {
-				pv.assertion.CredentialID = tc.assertCred
-			}
-			if w := do(f.eh, "POST", "/api/v1/account/reauth/passkey/begin", "", asCookie(laptopTok)); w.Code != http.StatusOK {
-				t.Fatalf("begin = %d (%s)", w.Code, w.Body.String())
-			}
-			f.repo.audits = nil
-			w := do(f.eh, "POST", "/api/v1/account/reauth/passkey/finish", `{"assertion":{"id":"cred-1"}}`, jsonCookie(laptopTok))
-			if w.Code != http.StatusBadRequest || decodeErr(t, w) != "passkey_login_invalid" {
-				t.Fatalf("finish = %d (%s), want 400 passkey_login_invalid", w.Code, w.Body.String())
-			}
-			if !f.reauthAt(laptopTok).IsZero() {
-				t.Fatal("an unverified assertion marked the session reauthenticated")
-			}
-			if got := f.repo.passkeyCreds["row1"]; got.SignCount != 0 || got.LastUsedAt != nil {
-				t.Errorf("refusal advanced the credential: SignCount=%d LastUsedAt=%v", got.SignCount, got.LastUsedAt)
-			}
-			if n := len(f.repo.audits); n != 1 || f.repo.audits[0].Action != "auth.passkey_uv_rejected" {
-				t.Fatalf("want exactly 1 auth.passkey_uv_rejected audit, got %+v", f.repo.audits)
-			}
-		})
-	}
-}
-
 func assertUVRefused(t *testing.T, rec *httptest.ResponseRecorder, repo *fakeRepo, actor string) {
 	t.Helper()
 	if rec.Code != http.StatusBadRequest || decodeErr(t, rec) != "passkey_login_invalid" {

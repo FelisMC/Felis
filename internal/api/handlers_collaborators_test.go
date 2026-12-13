@@ -78,7 +78,7 @@ func seedCollaboratorFixture(t *testing.T, phase string, protected bool) (*API, 
 	cl.list = []ServerInfo{*cl.byName["survival"]}
 
 	ext := &switchExternal{
-		p: &Principal{UserID: "u-owner", Username: "owner", Email: "owner@example.net", Role: "owner", ViaAdminAccess: true, ReauthAt: time.Unix(1_700_000_000, 0)},
+		p: &Principal{UserID: "u-owner", Username: "owner", Email: "owner@example.net", Role: "owner", ViaAdminAccess: true},
 	}
 	a := newTestAPI(repo, cl)
 	a.External = ext
@@ -95,27 +95,17 @@ func seedCollaboratorFixture(t *testing.T, phase string, protected bool) (*API, 
 	return a, repo, cl, ext
 }
 
-func TestServerProtectionRequiresOwnerAndReauth(t *testing.T) {
+func TestServerProtectionRequiresOwner(t *testing.T) {
 	a, repo, _, ext := seedCollaboratorFixture(t, "Stopped", false)
 	h := a.ExternalHandler()
 
-	// Owner with an enrolled factor and without recent reauth is blocked.
-	repo.passkeyCreds["pk-owner"] = PasskeyCredential{ID: "pk-owner", UserID: "u-owner", CredentialID: "cred-owner"}
-	ext.set(&Principal{UserID: "u-owner", Role: "owner", ViaAdminAccess: true, ViaSession: true, EmailVerified: true}, nil)
+	ext.set(&Principal{UserID: "u-admin", Role: "admin", ViaAdminAccess: true, ViaSession: true, EmailVerified: true}, nil)
 	w := do(h, "PUT", "/api/v1/servers/survival/protection", `{"protected":true}`, jsonHeader)
-	if w.Code != http.StatusForbidden || decodeErr(t, w) != "reauth_required" {
-		t.Fatalf("owner without reauth: %d %s", w.Code, w.Body.String())
-	}
-
-	// Admin even with reauth cannot toggle server protection.
-	ext.set(&Principal{UserID: "u-admin", Role: "admin", ViaAdminAccess: true, ViaSession: true, EmailVerified: true, ReauthAt: time.Unix(1_700_000_000, 0)}, nil)
-	w = do(h, "PUT", "/api/v1/servers/survival/protection", `{"protected":true}`, jsonHeader)
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("admin protection toggle: %d %s", w.Code, w.Body.String())
 	}
 
-	// Owner with reauth succeeds and records audit.
-	ext.set(&Principal{UserID: "u-owner", Email: "owner@example.net", Role: "owner", ViaAdminAccess: true, ViaSession: true, EmailVerified: true, ReauthAt: time.Unix(1_700_000_000, 0)}, nil)
+	ext.set(&Principal{UserID: "u-owner", Email: "owner@example.net", Role: "owner", ViaAdminAccess: true, ViaSession: true, EmailVerified: true}, nil)
 	w = do(h, "PUT", "/api/v1/servers/survival/protection", `{"protected":true}`, jsonHeader)
 	if w.Code != http.StatusOK {
 		t.Fatalf("owner enable protection: %d %s", w.Code, w.Body.String())
@@ -235,7 +225,7 @@ func TestCollaboratorManagementAndRoleBoundaries(t *testing.T) {
 	}
 
 	// Owner enables protected mode; unauthorized Admin is locked out while collaborators retain their server roles.
-	ext.set(&Principal{UserID: "u-owner", Role: "owner", ViaAdminAccess: true, ReauthAt: time.Unix(1_700_000_000, 0)}, nil)
+	ext.set(&Principal{UserID: "u-owner", Role: "owner", ViaAdminAccess: true}, nil)
 	if w := do(h, "PUT", "/api/v1/servers/survival/protection", `{"protected":true}`, jsonHeader); w.Code != http.StatusOK {
 		t.Fatalf("protect: %d %s", w.Code, w.Body.String())
 	}
@@ -316,7 +306,7 @@ func TestCollaboratorManagementAndRoleBoundaries(t *testing.T) {
 	if w := do(h, "GET", "/api/v1/me", "", nil); w.Code != http.StatusOK {
 		t.Fatalf("collaborator /me in team mode: %d %s", w.Code, w.Body.String())
 	}
-	ext.set(&Principal{UserID: "u-owner", Role: "owner", ViaAdminAccess: true, ReauthAt: time.Unix(1_700_000_000, 0)}, nil)
+	ext.set(&Principal{UserID: "u-owner", Role: "owner", ViaAdminAccess: true}, nil)
 	if w := do(h, "DELETE", "/api/v1/servers/survival/collaborators/u-mgr", "", nil); w.Code != http.StatusNoContent {
 		t.Fatalf("remove collaborator: %d %s", w.Code, w.Body.String())
 	}

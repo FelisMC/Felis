@@ -39,7 +39,7 @@ func (a *API) handleSetupRedeem(w http.ResponseWriter, r *http.Request) {
 	tokenHash := hex.EncodeToString(sum[:])
 
 	// Consume the setup token and persist the session atomically so a storage failure does not invalidate the setup link.
-	sessionToken, session, err := a.mintSession(r, "", provenSignIn)
+	sessionToken, session, err := a.mintSession(r, "")
 	if err != nil {
 		writeError(w, r, err)
 		return

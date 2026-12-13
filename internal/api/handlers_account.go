@@ -146,7 +146,7 @@ type linkVerifyRequest struct {
 
 func (a *API) handleLinkVerify(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
-	if !a.requireReauth(w, r, p) {
+	if !requireNoAPIKey(w, r, p) {
 		return
 	}
 	var req linkVerifyRequest
@@ -200,7 +200,7 @@ func (a *API) handleListMyLinks(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) handleUnlinkMyAccount(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
-	if !a.requireReauth(w, r, p) {
+	if !requireNoAPIKey(w, r, p) {
 		return
 	}
 	mcUUID, err := parseMCUUID(r.PathValue("mc_uuid"))

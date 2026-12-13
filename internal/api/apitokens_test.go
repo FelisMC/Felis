@@ -115,10 +115,6 @@ func TestAdminAPIToken(t *testing.T) {
 	if w := f.withSession("POST", tokenPlayerHost, "/api/v1/account/api-tokens", adminBody(24*time.Hour), "player-session"); w.Code != http.StatusForbidden {
 		t.Fatalf("admin key for a player = %d", w.Code)
 	}
-	if w := f.withSession("POST", tokenOpHost, "/api/v1/account/api-tokens", adminBody(24*time.Hour), "owner-session"); w.Code != http.StatusForbidden || decodeErr(t, w) != "reauth_required" {
-		t.Fatalf("admin key without reauth = %d %s", w.Code, w.Body.String())
-	}
-	f.repo.sessions[hashCookie("owner-session")].reauthAt = f.api.now()
 	for _, body := range []string{`{"name":"ops","admin":true}`, adminBody(91 * 24 * time.Hour)} {
 		if w := f.withSession("POST", tokenOpHost, "/api/v1/account/api-tokens", body, "owner-session"); w.Code != http.StatusBadRequest {
 			t.Fatalf("admin key %s = %d", body, w.Code)
@@ -133,7 +129,7 @@ func TestAdminAPIToken(t *testing.T) {
 		t.Fatalf("admin key on the player console = %d", w.Code)
 	}
 	if w := f.withKey("PUT", tokenOpHost, "/api/v1/settings/api-tokens", `{"enabled":false}`, key); w.Code != http.StatusForbidden || decodeErr(t, w) != "session_required" {
-		t.Fatalf("admin key on a reauth-gated change = %d %s", w.Code, w.Body.String())
+		t.Fatalf("admin key on a session-only change = %d %s", w.Code, w.Body.String())
 	}
 
 	plain, _ := f.create(t, tokenOpHost, "owner-session", f.keyBody("read"))
@@ -142,18 +138,10 @@ func TestAdminAPIToken(t *testing.T) {
 	}
 }
 
-func TestNonAdminAPITokenRequiresReauthAndRevokesOnFactorChange(t *testing.T) {
+func TestAPITokenRevokesOnFactorChange(t *testing.T) {
 	f := newTokenFixture(t)
 	f.repo.passkeyCreds["player-key"] = PasskeyCredential{ID: "player-key", UserID: "u1", CredentialID: "c-u1", UserVerified: true}
 
-	// Creating even a regular API key without fresh reauth must return 403 reauth_required.
-	w := f.withSession("POST", tokenPlayerHost, "/api/v1/account/api-tokens", f.keyBody("ci"), "player-session")
-	if w.Code != http.StatusForbidden || decodeErr(t, w) != "reauth_required" {
-		t.Fatalf("non-admin key without reauth = %d %s, want 403 reauth_required", w.Code, w.Body.String())
-	}
-
-	// Grant fresh reauth and create key.
-	f.repo.sessions[hashCookie("player-session")].reauthAt = f.api.now()
 	key, _ := f.create(t, tokenPlayerHost, "player-session", f.keyBody("ci"))
 	if w := f.withKey("GET", tokenPlayerHost, "/api/v1/me", "", key); w.Code != http.StatusOK {
 		t.Fatalf("key before factor change = %d", w.Code)

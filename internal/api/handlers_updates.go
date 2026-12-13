@@ -40,7 +40,7 @@ func (a *API) handleGetUpdateWindow(w http.ResponseWriter, r *http.Request) {
 
 // handleSetUpdateWindow requires both valid endpoints or both null; past windows are allowed but never reopen.
 func (a *API) handleSetUpdateWindow(w http.ResponseWriter, r *http.Request) {
-	if !a.requireReauth(w, r, principalFromContext(r.Context())) {
+	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
 		return
 	}
 	if err := requireJSONContentType(r); err != nil {

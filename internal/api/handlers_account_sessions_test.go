@@ -31,7 +31,7 @@ func newSessionsFixture(t *testing.T) *sessionsFixture {
 	api.External = SessionAuth{Repo: repo, RootDomain: testRoot, Now: api.now}
 	now := api.now()
 	for tok, s := range map[string]*fakeSession{
-		laptopTok: {userID: "u1", lastSeen: now.Add(-10 * time.Minute), userAgent: "Firefox on Linux", clientIP: "203.0.113.5", reauthAt: now.Add(-time.Minute)},
+		laptopTok: {userID: "u1", lastSeen: now.Add(-10 * time.Minute), userAgent: "Firefox on Linux", clientIP: "203.0.113.5"},
 		phoneTok:  {userID: "u1", lastSeen: now.Add(-2 * time.Hour), userAgent: "Safari on iPhone", clientIP: "198.51.100.7"},
 		alexTok:   {userID: "u2", lastSeen: now.Add(-time.Minute)},
 	} {
@@ -119,18 +119,6 @@ func TestOwnerRevokingAUsersSessionsAlsoEndsTheirKeys(t *testing.T) {
 	f.eh = f.api.ExternalHandler()
 	if f.keyWorks(steveKey) || !f.keyWorks(alexKey) {
 		t.Fatalf("steve's key works=%v alex's key works=%v, want only alex's", f.keyWorks(steveKey), f.keyWorks(alexKey))
-	}
-}
-
-func TestRevokeOtherSessionsNeedsRecentReauth(t *testing.T) {
-	f := newSessionsFixture(t)
-	f.api.Mailer = &noticeMailer{}
-	w := do(f.eh, "POST", "/api/v1/account/sessions/revoke-others", "", asCookie(phoneTok))
-	if w.Code != http.StatusForbidden || decodeErr(t, w) != "reauth_required" {
-		t.Fatalf("revoke-others without reauth = %d (%s), want 403 reauth_required", w.Code, w.Body.String())
-	}
-	if f.revoked(laptopTok) {
-		t.Fatal("a session without recent reauth signed the laptop out")
 	}
 }
 

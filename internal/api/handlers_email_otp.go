@@ -137,7 +137,7 @@ func (a *API) handleEmailOTPStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	if !a.requireReauth(w, r, p) {
+	if !requireNoAPIKey(w, r, p) {
 		return
 	}
 	until, err := a.Repo.OTPLockedUntil(r.Context(), p.UserID, otpPurposeOnboard, a.now())
@@ -230,7 +230,6 @@ func (a *API) handleEmailOTPVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.audit(r, "account.email.verified", "")
-	a.markReauthQuietly(r)
 	// Changing a verified address retires sessions opened through the old address and notifies that mailbox.
 	if p.EmailVerified && !strings.EqualFold(p.Email, email) {
 		a.revokeOtherSessionsAfter(r, "email change")
@@ -354,8 +353,7 @@ func (a *API) handleSetEmail(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "a valid email is required"))
 		return
 	}
-	// Changing the address removes the current email factor, so it requires reauth.
-	if !a.requireReauth(w, r, p) {
+	if !requireNoAPIKey(w, r, p) {
 		return
 	}
 	if p.EmailVerified && staffRole(p.Role) {

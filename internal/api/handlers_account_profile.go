@@ -62,7 +62,7 @@ func (a *API) handleLookupProfile(w http.ResponseWriter, r *http.Request) {
 // handleLinkProfile assigns staff roles, not ownership proof; source mapping and target identity are determined server-side.
 func (a *API) handleLinkProfile(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
-	if !a.requireReauth(w, r, p) {
+	if !requireNoAPIKey(w, r, p) {
 		return
 	}
 	if err := requireJSONContentType(r); err != nil {

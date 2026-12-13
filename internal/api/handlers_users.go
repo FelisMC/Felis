@@ -94,7 +94,7 @@ func (a *API) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 			"role must be 'admin' or 'user', got %q", body.Role))
 		return
 	}
-	if staffRole(body.Role) && !a.requireReauth(w, r, p) {
+	if staffRole(body.Role) && !requireNoAPIKey(w, r, p) {
 		return
 	}
 
@@ -175,8 +175,7 @@ func (a *API) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 			"role must be 'admin' or 'user', got %q", *body.Role))
 		return
 	}
-	// Changing the caller's email or granting staff role requires recent reauth.
-	if ((body.Email != nil && id == p.UserID) || (body.Role != nil && staffRole(*body.Role))) && !a.requireReauth(w, r, p) {
+	if ((body.Email != nil && id == p.UserID) || (body.Role != nil && staffRole(*body.Role))) && !requireNoAPIKey(w, r, p) {
 		return
 	}
 
@@ -340,7 +339,7 @@ func (a *API) handleGetQuotas(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) handleSetQuotas(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
-	if !a.requireReauth(w, r, p) {
+	if !requireNoAPIKey(w, r, p) {
 		return
 	}
 	id := r.PathValue("id")
@@ -387,7 +386,7 @@ func (a *API) handleSetQuotas(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleClearQuotas(w http.ResponseWriter, r *http.Request) {
-	if !a.requireReauth(w, r, principalFromContext(r.Context())) {
+	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
 		return
 	}
 	id := r.PathValue("id")
@@ -485,8 +484,7 @@ func (a *API) handleUnbindUserPasskeys(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, errBadRequest)
 		return
 	}
-	// Removing the caller's passkeys requires the same reauth as self-service removal.
-	if p := principalFromContext(r.Context()); id == p.UserID && !a.requireReauth(w, r, p) {
+	if p := principalFromContext(r.Context()); id == p.UserID && !requireNoAPIKey(w, r, p) {
 		return
 	}
 

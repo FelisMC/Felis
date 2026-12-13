@@ -162,7 +162,7 @@ func (a *API) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Request)
 	}
 	p := principalFromContext(r.Context())
 	// Gate begin: finish only consumes the challenge minted here.
-	if !a.requireReauth(w, r, p) {
+	if !requireNoAPIKey(w, r, p) {
 		return
 	}
 	creds, err := a.Repo.PasskeyCredentialsForUser(r.Context(), p.UserID)
@@ -267,8 +267,6 @@ func (a *API) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Request
 		return
 	}
 	a.audit(r, "account.passkey.registered", cred.ID)
-	// Registering proves the same strength as a passkey reauth.
-	a.markReauthQuietly(r)
 	a.notifyPasskeyAdded(r, p)
 	writeJSON(w, http.StatusCreated, passkeyView(cred))
 }
@@ -313,7 +311,7 @@ func (a *API) handlePasskeyDelete(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "credential id is required"))
 		return
 	}
-	if !a.requireReauth(w, r, p) {
+	if !requireNoAPIKey(w, r, p) {
 		return
 	}
 	if err := a.Repo.DeletePasskeyCredential(r.Context(), p.UserID, id); err != nil {

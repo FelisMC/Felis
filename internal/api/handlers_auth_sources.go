@@ -225,7 +225,7 @@ func (a *API) handleGetAuthSources(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleSetAuthSources(w http.ResponseWriter, r *http.Request) {
-	if !a.requireReauth(w, r, principalFromContext(r.Context())) {
+	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
 		return
 	}
 	if a.AuthSourceSettings == nil {
@@ -287,13 +287,13 @@ func (a *API) handleSetAuthSources(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, view)
 }
 
-// handleTestAuthSource requires fresh proof because testing an unsaved URL can probe the cluster's network.
+// handleTestAuthSource refuses API keys because testing an unsaved URL can probe the cluster's network.
 func (a *API) handleTestAuthSource(w http.ResponseWriter, r *http.Request) {
 	if err := requireJSONContentType(r); err != nil {
 		writeError(w, r, err)
 		return
 	}
-	if !a.requireReauth(w, r, principalFromContext(r.Context())) {
+	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
 		return
 	}
 	var source authSourceEntry

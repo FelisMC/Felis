@@ -232,24 +232,8 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
-    Reauthed:
-      description: This session is reauthed until the returned time.
-      content:
-        application/json:
-          schema:
-            type: object
-            required: [ok, until]
-            properties:
-              ok: { type: boolean, const: true }
-              until: { type: string, format: date-time }
-    ReauthRequired:
-      description: >
-        reauth_required: this change adds, removes or moves a way into the account,
-        and the account has a passkey or a verified email, so the session must have
-        proven one of them within the last 5 minutes. Signing in by passkey, email
-        code, op-login or the setup token counts; a bind-code sign-in does not.
-        GET /api/v1/account/reauth lists the factors that can give the proof, then
-        retry the change.
+    SessionRequired:
+      description: session_required — the request used an API key; this change needs a signed-in session.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -2906,7 +2890,7 @@ paths:
     post:
       operationId: failOverNode
       tags: [admin-servers]
-      summary: Fail a lost worker over to another node (Owner, fresh reauthentication).
+      summary: Fail a lost worker over to another node (Owner).
       description: >-
         Starts a failover of every server on the node towards targetNode, each from its
         newest intact backup, and fences the node (cordon, remove its approval, taint it
@@ -4284,7 +4268,7 @@ paths:
     put:
       tags: [admin-servers]
       operationId: setServerProtection
-      summary: Toggle protected mode on a server (Owner with reauth).
+      summary: Toggle protected mode on a server (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
       security: [{ sessionCookie: [] }]
@@ -6624,7 +6608,7 @@ paths:
     post:
       x-felis-setup-allowed: true
       operationId: startNodeTask
-      summary: Execute fixed node operation (Owner, fresh reauthentication).
+      summary: Execute fixed node operation (Owner).
       description: Tasks are serialized, audited and persisted on the controller. Bootstrap credentials never cross the external API. Server starts fail closed during node operations and when the node task records cannot be read.
       tags: [account]
       x-felis-face: [external]
@@ -6673,7 +6657,7 @@ paths:
     post:
       x-felis-setup-allowed: true
       operationId: retryNodeTask
-      summary: Create a new attempt from a failed task (Owner, fresh reauthentication).
+      summary: Create a new attempt from a failed task (Owner).
       tags: [account]
       x-felis-face: [external]
       x-felis-tier: owner
@@ -6697,7 +6681,7 @@ paths:
     get:
       x-felis-setup-allowed: true
       operationId: nodeTaskArtifact
-      summary: Download the file a finished host task produced, such as a support bundle (Owner, fresh reauthentication).
+      summary: Download the file a finished host task produced, such as a support bundle (Owner).
       tags: [account]
       x-felis-face: [external]
       x-felis-tier: owner
@@ -6735,7 +6719,7 @@ paths:
   /api/v1/platform/host/quiet:
     post:
       operationId: holdAlerts
-      summary: Hold the watchdog's mail until a time within the next seven days, or lift the hold (Owner, fresh reauthentication).
+      summary: Hold the watchdog's mail until a time within the next seven days, or lift the hold (Owner).
       tags: [account]
       x-felis-face: [external]
       x-felis-tier: owner
@@ -6758,7 +6742,7 @@ paths:
   /api/v1/platform/host/ignore:
     post:
       operationId: ignoreAlert
-      summary: Ignore one watchdog check, or restore its mail (Owner, fresh reauthentication).
+      summary: Ignore one watchdog check, or restore its mail (Owner).
       description: >-
         An ignored check keeps running and stays listed, but the watchdog mails nothing
         about it and does not count it as open. A restored check that still fires goes
@@ -6787,7 +6771,7 @@ paths:
   /api/v1/platform/offsite/key:
     post:
       operationId: revealOffsiteKey
-      summary: Read the key that seals the off-site copies, to keep it somewhere other than this host (Owner, fresh reauthentication).
+      summary: Read the key that seals the off-site copies, to keep it somewhere other than this host (Owner).
       tags: [account]
       x-felis-face: [external]
       x-felis-tier: owner
@@ -6835,7 +6819,7 @@ paths:
   /api/v1/platform/audit-export:
     get:
       operationId: exportAudit
-      summary: Download the audit rows of a period as JSON lines (Owner, fresh reauthentication).
+      summary: Download the audit rows of a period as JSON lines (Owner).
       tags: [account]
       x-felis-face: [external]
       x-felis-tier: owner
@@ -6916,7 +6900,7 @@ paths:
       x-felis-setup-allowed: true
       tags: [account]
       operationId: setPlatformFeatures
-      summary: Update platform operating mode and optional components (Owner, fresh reauthentication).
+      summary: Update platform operating mode and optional components (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
       security: [{ sessionCookie: [] }]
@@ -6956,7 +6940,7 @@ paths:
     put:
       tags: [account]
       operationId: setEntryPolicy
-      summary: Save player entry policy (Owner, fresh reauthentication).
+      summary: Save player entry policy (Owner).
       description: Applies to new connections within the proxy's 15-second refresh interval and starts or stops the formal lobby server to match useLobby. Does not change online-mode, autostart authorization or existing players.
       x-felis-face: [external]
       x-felis-tier: owner
@@ -6998,7 +6982,7 @@ paths:
     put:
       tags: [account]
       operationId: setWakePolicy
-      summary: Save platform startup policy (Owner, fresh reauthentication).
+      summary: Save platform startup policy (Owner).
       description: Atomically persists an override shared by all replicas. The admission limit applies to panel, in-game and scheduled starts without restarting. It does not stop existing servers or reserve memory. Wake cooldown applies to panel and in-game wakes.
       x-felis-face: [external]
       x-felis-tier: owner
@@ -7092,7 +7076,7 @@ paths:
     put:
       tags: [account]
       operationId: setBrandingSettings
-      summary: Save the panel name, notice and footer credit (Owner, fresh reauthentication).
+      summary: Save the panel name, notice and footer credit (Owner).
       description: Applies to visitors on their next page load. The name and notice are stored without leading or trailing whitespace.
       x-felis-face: [external]
       x-felis-tier: owner
@@ -7128,7 +7112,7 @@ paths:
     put:
       tags: [account]
       operationId: setBrandingLogo
-      summary: Upload the logo (Owner, fresh reauthentication).
+      summary: Upload the logo (Owner).
       description: >-
         The body is the image itself, sent as image/png or image/webp, at most 256 KiB.
         A PNG may be at most 4096 by 4096 pixels. SVG is not accepted. The file must match
@@ -7169,7 +7153,7 @@ paths:
     delete:
       tags: [account]
       operationId: clearBrandingLogo
-      summary: Remove the logo (Owner, fresh reauthentication).
+      summary: Remove the logo (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
       security: [{ sessionCookie: [] }]
@@ -7186,7 +7170,7 @@ paths:
     put:
       tags: [account]
       operationId: setBrandingBackground
-      summary: Upload the sign-in background image (Owner, fresh reauthentication).
+      summary: Upload the sign-in background image (Owner).
       description: >-
         The body is the image itself, sent as image/png or image/webp, at most 2 MiB.
         A PNG may be at most 4096 by 4096 pixels. SVG is not accepted. The file must match
@@ -7227,7 +7211,7 @@ paths:
     delete:
       tags: [account]
       operationId: clearBrandingBackground
-      summary: Remove the sign-in background image (Owner, fresh reauthentication).
+      summary: Remove the sign-in background image (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
       security: [{ sessionCookie: [] }]
@@ -7308,7 +7292,7 @@ paths:
     put:
       tags: [account]
       operationId: setArchivePolicy
-      summary: Save the backup and audit retention (Owner, fresh reauthentication).
+      summary: Save the backup and audit retention (Owner).
       description: >-
         Overrides felis.toml's [archive] and [audit] keys for felis-api, the backup Job
         and the reaper. It takes effect within seconds on every felis-api replica and on
@@ -7352,7 +7336,7 @@ paths:
     delete:
       tags: [account]
       operationId: clearArchivePolicy
-      summary: Hand the retention back to felis.toml (Owner, fresh reauthentication).
+      summary: Hand the retention back to felis.toml (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
       security: [{ sessionCookie: [] }]
@@ -7390,7 +7374,7 @@ paths:
     put:
       tags: [account]
       operationId: setHeartbeat
-      summary: Save the watchdog heartbeat URL (Owner, fresh reauthentication).
+      summary: Save the watchdog heartbeat URL (Owner).
       description: The watchdog pings it on its next run, in preference to the host file's URL.
       x-felis-face: [external]
       x-felis-tier: owner
@@ -7422,7 +7406,7 @@ paths:
     delete:
       tags: [account]
       operationId: clearHeartbeat
-      summary: Remove the panel's heartbeat URL (Owner, fresh reauthentication).
+      summary: Remove the panel's heartbeat URL (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
       security: [{ sessionCookie: [] }]
@@ -7459,7 +7443,7 @@ paths:
     put:
       tags: [account]
       operationId: setFailoverPolicy
-      summary: Save the failover setting (Owner, fresh reauthentication).
+      summary: Save the failover setting (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
       security: [{ sessionCookie: [] }]
@@ -7509,7 +7493,7 @@ paths:
     put:
       tags: [account]
       operationId: setSelfServiceQuota
-      summary: Save the default quota (Owner, fresh reauthentication).
+      summary: Save the default quota (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
       security: [{ sessionCookie: [] }]
@@ -7568,7 +7552,7 @@ paths:
       x-felis-setup-allowed: true
       tags: [account]
       operationId: setMailSettings
-      summary: Save the mail relay (Owner, fresh reauthentication).
+      summary: Save the mail relay (Owner).
       description: >-
         Proves the relay accepts mail from the sender (a complete transaction delivering
         one self-test message to the sender) and then saves it, overriding felis.toml's
@@ -7599,7 +7583,7 @@ paths:
       x-felis-setup-allowed: true
       tags: [account]
       operationId: clearMailSettings
-      summary: Hand the mail relay back to felis.toml (Owner, fresh reauthentication).
+      summary: Hand the mail relay back to felis.toml (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
       security: [{ sessionCookie: [] }]
@@ -7619,7 +7603,7 @@ paths:
       x-felis-setup-allowed: true
       tags: [account]
       operationId: testMailSettings
-      summary: Send a test message through an unsaved relay (Owner, fresh reauthentication).
+      summary: Send a test message through an unsaved relay (Owner).
       description: >-
         Sends one message to the caller's verified address, else to the sender itself,
         and spends the install's mail budget like any other mail.
@@ -7668,7 +7652,7 @@ paths:
     put:
       tags: [account]
       operationId: setAuthSources
-      summary: Save authentication sources (Owner, fresh reauthentication).
+      summary: Save authentication sources (Owner).
       description: >-
         Atomically persists an override in platform_settings. It applies to the next
         login and role lookup on every API replica without restarting; existing
@@ -10236,7 +10220,7 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: >-
-            Not an owner (forbidden); a change to the caller's own role (self_protected); a role change on the owner account (owner_protected), which only the host's break-glass console (sudo felis break-glass) may make; or a change to the caller's own email without a reauth in the last 5 minutes (reauth_required).
+            Not an owner (forbidden); a change to the caller's own role (self_protected); a role change on the owner account (owner_protected), which only the host's break-glass console (sudo felis break-glass) may make; or a change to the caller's own email or a staff role made with an API key (session_required).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -10541,7 +10525,7 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           description: >-
-            Not an owner (forbidden); or unbinding the caller's own passkeys without a reauth in the last 5 minutes (reauth_required).
+            Not an owner (forbidden); or unbinding the caller's own passkeys with an API key (session_required).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -10729,7 +10713,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { description: Role no longer exists. }
-        '409': { description: Role already linked to another user, or reauthentication required. }
+        '409': { description: Role already linked to another user. }
         '502': { description: Source returned an invalid or mismatched profile. }
         '503': { description: Source unavailable. }
 
@@ -10797,7 +10781,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          description: Reauth or browser session required (session_required or reauth_required).
+          description: Browser session required (session_required).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -10872,7 +10856,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          description: Reauth or browser session required (session_required or reauth_required).
+          description: Browser session required (session_required).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -10893,8 +10877,7 @@ paths:
         Generates a one-time code bound to the authenticated principal and the
         supplied address, persists only its hash, and delivers it out of band. The
         code is never returned in the response. A re-request supersedes the prior
-        unconsumed code. Once the account has a passkey or a verified email, the
-        session must have reauthed within 5 minutes (403 reauth_required).
+        unconsumed code.
       x-felis-face: [external]
       x-felis-tier: app
       x-felis-setup-allowed: true
@@ -10927,7 +10910,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/ReauthRequired'
+          $ref: '#/components/responses/SessionRequired'
         '429':
           description: >-
             Resend requested before the cooldown elapsed (otp_resend_cooldown); or the
@@ -10953,8 +10936,7 @@ paths:
         new address replaces a different verified one, every other session of the
         caller is signed out: sign-in codes now go to the new address, so a session
         opened through the old one ends; the old address is mailed a notice with the
-        new one masked. A verified code also counts as a reauth for this session.
-        Too many
+        new one masked. Too many
         incorrect attempts lock the code (429 otp_locked); 10 wrong codes in 24h,
         counted across every code, lock the account's email-code door until the
         window ends (429 otp_account_locked with Retry-After). An unknown, expired,
@@ -11012,9 +10994,7 @@ paths:
         Writes the supplied address to the authenticated principal's user row and
         clears email_verified (already false for a fresh Owner). The setup bootstrap
         has no SMTP, so the Owner cannot receive an emailed code; a later Settings/SMTP
-        flow proves control of the address via /account/email/verify. Clearing a
-        verified address strips a factor, so once the account has one the session
-        must have reauthed within 5 minutes (403 reauth_required).
+        flow proves control of the address via /account/email/verify.
       x-felis-face: [external]
       x-felis-tier: app
       x-felis-setup-allowed: true
@@ -11046,7 +11026,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/ReauthRequired'
+          $ref: '#/components/responses/SessionRequired'
 
   /api/v1/account/passkey/register/begin:
     post:
@@ -11057,10 +11037,8 @@ paths:
         Mints a credential-creation challenge bound to the authenticated principal,
         stashes the server-side ceremony state under a short TTL, and returns the
         WebAuthn publicKey creation options for navigator.credentials.create(). The
-        challenge is never echoed by the client. Once the account has a passkey or a
-        verified email, the session must have reauthed within 5 minutes (403
-        reauth_required). 503 when the WebAuthn verifier is not configured on this
-        instance.
+        challenge is never echoed by the client. 503 when the WebAuthn verifier is
+        not configured on this instance.
       x-felis-face: [external]
       x-felis-tier: app
       x-felis-setup-allowed: true
@@ -11076,7 +11054,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/ReauthRequired'
+          $ref: '#/components/responses/SessionRequired'
         '503':
           description: Passkey subsystem is not configured.
           content:
@@ -11093,9 +11071,8 @@ paths:
         authenticator's attestation against the server-stashed ceremony state, and
         persists the public credential. A missing or expired ceremony is a 400; an
         attestation that fails verification is a 400; a credential already bound to any
-        account is a 409. The verified email is mailed a notice, and the ceremony
-        counts as a reauth for this session. 503 when the WebAuthn verifier is not
-        configured.
+        account is a 409. The verified email is mailed a notice. 503 when the
+        WebAuthn verifier is not configured.
       x-felis-face: [external]
       x-felis-tier: app
       x-felis-setup-allowed: true
@@ -11176,8 +11153,7 @@ paths:
         its email is unverified (409 last_passkey): it is then the account's only
         durable way in. Removing a passkey signs out every other session of the
         caller, so a session opened with that passkey ends with it, and mails the
-        verified email a notice. The session must have reauthed within 5 minutes
-        (403 reauth_required).
+        verified email a notice.
       x-felis-face: [external]
       x-felis-tier: app
       x-felis-setup-allowed: true
@@ -11194,7 +11170,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/ReauthRequired'
+          $ref: '#/components/responses/SessionRequired'
         '404':
           description: No such passkey for this caller.
           content:
@@ -11202,204 +11178,6 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         '409':
           description: last_passkey — this is the only passkey and the email is unverified.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Error' }
-
-  /api/v1/account/reauth:
-    get:
-      tags: [account]
-      operationId: reauthStatus
-      summary: Say whether a passkey or email change needs a reauth first, and how to give one.
-      description: >
-        needed is true when the account has a passkey or a verified email and this
-        session has not proven one within the last 5 minutes. until is when the
-        current proof stops counting. factors lists the ways this caller can
-        reauth, best first: passkey (an enrolled passkey), email (a player's
-        verified address), sign_in (an operator signs out and back in through
-        op-login or a passkey).
-      x-felis-face: [external]
-      x-felis-tier: app
-      x-felis-setup-allowed: true
-      security: [{ sessionCookie: [] }]
-      responses:
-        '200':
-          description: Where the caller stands.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [needed, factors]
-                properties:
-                  needed: { type: boolean }
-                  until: { type: string, format: date-time }
-                  factors:
-                    type: array
-                    items: { type: string, enum: [passkey, email, sign_in] }
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-
-  /api/v1/account/reauth/passkey/begin:
-    post:
-      tags: [account]
-      operationId: reauthPasskeyBegin
-      summary: Begin a passkey assertion that reauths this session.
-      description: >
-        Returns WebAuthn assertion request options over the caller's own passkeys,
-        bound to a fresh reauth-purpose challenge.
-      x-felis-face: [external]
-      x-felis-tier: app
-      x-felis-setup-allowed: true
-      security: [{ sessionCookie: [] }]
-      responses:
-        '200':
-          description: WebAuthn assertion request options (PublicKeyCredentialRequestOptions) for navigator.credentials.get.
-          content:
-            application/json:
-              schema: { type: object, description: Opaque WebAuthn PublicKeyCredentialRequestOptions. }
-        '400':
-          description: The caller has no enrolled passkey (no_passkey), or no browser session to mark (no_session).
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Error' }
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-
-  /api/v1/account/reauth/passkey/finish:
-    post:
-      tags: [account]
-      operationId: reauthPasskeyFinish
-      summary: Finish the passkey assertion and mark this session reauthed for 5 minutes.
-      description: >
-        Verifies the assertion against the reauth challenge with the login door's
-        user-verification and clone checks (a credential or assertion without user
-        verification, or a cloned authenticator, is 400 passkey_login_invalid).
-      x-felis-face: [external]
-      x-felis-tier: app
-      x-felis-setup-allowed: true
-      security: [{ sessionCookie: [] }]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [assertion]
-              properties:
-                assertion:
-                  type: object
-                  description: The navigator.credentials.get() PublicKeyCredential assertion.
-      responses:
-        '200':
-          $ref: '#/components/responses/Reauthed'
-        '400':
-          description: Assertion invalid, challenge stale, no user verification, or a cloned authenticator (passkey_login_invalid); no browser session (no_session).
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Error' }
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
-
-  /api/v1/account/reauth/email/start:
-    post:
-      tags: [account]
-      operationId: reauthEmailStart
-      summary: Mail a reauth code to the caller's verified address.
-      description: >
-        For players with a verified email. Operators reauth with a passkey or by
-        signing in again (403 staff_reauth).
-      x-felis-face: [external]
-      x-felis-tier: app
-      x-felis-setup-allowed: true
-      security: [{ sessionCookie: [] }]
-      responses:
-        '202':
-          description: Code minted and dispatched.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [sent, expires_at]
-                properties:
-                  sent: { type: boolean, const: true }
-                  expires_at: { type: string, format: date-time }
-        '400':
-          description: No browser session to mark (no_session).
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Error' }
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          description: Operators cannot reauth by email (staff_reauth).
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Error' }
-        '409':
-          description: The account has no verified email (no_step_up_factor).
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Error' }
-        '429':
-          description: >-
-            Resend requested before the cooldown elapsed (otp_resend_cooldown); or the
-            account's daily wrong-code budget is spent (otp_account_locked, with
-            Retry-After); or the install-wide mail budget is spent
-            (mail_rate_limited, with Retry-After).
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Error' }
-        '502':
-          $ref: '#/components/responses/MailUndeliverable'
-        '503':
-          $ref: '#/components/responses/MailUnavailable'
-
-  /api/v1/account/reauth/email/verify:
-    post:
-      tags: [account]
-      operationId: reauthEmailVerify
-      summary: Redeem the reauth code and mark this session reauthed for 5 minutes.
-      x-felis-face: [external]
-      x-felis-tier: app
-      x-felis-setup-allowed: true
-      security: [{ sessionCookie: [] }]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [code]
-              properties:
-                code: { type: string }
-      responses:
-        '200':
-          $ref: '#/components/responses/Reauthed'
-        '400':
-          description: Invalid or expired code (invalid_code), or no browser session (no_session).
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Error' }
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          description: Operators cannot reauth by email (staff_reauth).
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Error' }
-        '409':
-          description: The account has no verified email (no_step_up_factor).
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Error' }
-        '429':
-          description: >-
-            Too many incorrect attempts on this code (otp_locked), or the account's
-            daily wrong-code budget is spent (otp_account_locked, with Retry-After).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -11493,11 +11271,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          description: >
-            session_required — API keys cannot revoke browser sessions; or
-            reauth_required — signing out every other device also forgets the
-            account's trusted devices, so the session must have reauthed within
-            5 minutes.
+          description: session_required — API keys cannot revoke browser sessions.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -11571,8 +11345,7 @@ paths:
         '403':
           description: >-
             api_tokens_disabled — API keys are turned off; session_required — the
-            request used an API key; reauth_required — creating a key needs a recent
-            confirmation of identity; forbidden — only staff on the operator console
+            request used an API key; forbidden — only staff on the operator console
             create admin keys.
           content:
             application/json:
@@ -13108,26 +12881,6 @@ paths:
       responses:
         "200":
           description: TOTP enabled
-  /api/v1/account/reauth/totp:
-    post:
-      operationId: reauthTOTP
-      tags: [account]
-      summary: Confirm recent authentication using a 6-digit TOTP code
-      x-felis-face: [external]
-      x-felis-tier: app
-      x-felis-setup-allowed: true
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [code]
-              properties:
-                code: { type: string }
-      responses:
-        "200":
-          description: Reauth window refreshed
   /api/v1/account/password:
     get:
       operationId: getOwnerPasswordStatus
@@ -13169,23 +12922,3 @@ paths:
       responses:
         "200":
           description: Owner password fallback disabled
-  /api/v1/account/reauth/password:
-    post:
-      operationId: reauthPassword
-      tags: [account]
-      summary: Confirm recent authentication using Owner fallback password when enabled
-      x-felis-face: [external]
-      x-felis-tier: app
-      x-felis-setup-allowed: true
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [password]
-              properties:
-                password: { type: string }
-      responses:
-        "200":
-          description: Reauth window refreshed

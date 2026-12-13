@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 )
 
 // Principal identifies a person authenticated on the external API; service tokens do not produce one.
@@ -20,8 +19,6 @@ type Principal struct {
 	// EmailVerified=false participates in setup lockdown; passkey enrollment completes setup.
 	EmailVerified bool
 	ViaSession    bool
-	// ReauthAt is zero until the session proves an account factor.
-	ReauthAt time.Time
 	// APIKey is the displayed prefix of the API key that authenticated the request.
 	APIKey string
 }

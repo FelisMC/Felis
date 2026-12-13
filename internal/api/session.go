@@ -45,17 +45,17 @@ func hashCookie(value string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// signInProof determines whether a new session also receives a fresh reauth window.
+// signInProof determines whether the signing-in browser is remembered as a known device.
 type signInProof bool
 
 const (
 	provenSignIn signInProof = true
-	// bindCodeSignIn proves the game identity without unlocking changes to account factors.
+	// bindCodeSignIn proves only the game identity.
 	bindCodeSignIn signInProof = false
 )
 
 func (a *API) startSession(w http.ResponseWriter, r *http.Request, userID string, proof signInProof) error {
-	token, s, err := a.mintSession(r, userID, proof)
+	token, s, err := a.mintSession(r, userID)
 	if err != nil {
 		return err
 	}
@@ -70,7 +70,7 @@ func (a *API) startSession(w http.ResponseWriter, r *http.Request, userID string
 }
 
 // mintSession returns the cookie value and an unpersisted session row.
-func (a *API) mintSession(r *http.Request, userID string, proof signInProof) (string, NewSession, error) {
+func (a *API) mintSession(r *http.Request, userID string) (string, NewSession, error) {
 	token, err := newSessionToken()
 	if err != nil {
 		return "", NewSession{}, err
@@ -81,10 +81,6 @@ func (a *API) mintSession(r *http.Request, userID string, proof signInProof) (st
 	if addr := a.clientIP(r); addr.IsValid() {
 		ip = addr.String()
 	}
-	var reauth time.Time
-	if proof == provenSignIn {
-		reauth = now
-	}
 	return token, NewSession{
 		TokenHash: hashCookie(token),
 		UserID:    userID,
@@ -92,7 +88,6 @@ func (a *API) mintSession(r *http.Request, userID string, proof signInProof) (st
 		ExpiresAt: expires,
 		UserAgent: truncateUTF8(r.UserAgent(), maxSessionUserAgent),
 		ClientIP:  ip,
-		ReauthAt:  reauth,
 	}, nil
 }
 
@@ -269,7 +264,6 @@ func (s SessionAuth) Authenticate(r *http.Request) (*Principal, error) {
 		ViaAdminAccess: staffRole(u.Role) && hostIsAdminConsole(r, s.RootDomain, s.PanelHostname, s.AdminHostname) && adminEdge,
 		EmailVerified:  u.EmailVerified,
 		ViaSession:     true,
-		ReauthAt:       u.ReauthAt,
 	}, nil
 }
 

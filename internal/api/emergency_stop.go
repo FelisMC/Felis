@@ -49,7 +49,7 @@ func (k *K8sCluster) EmergencyStop(ctx context.Context, name string) error {
 }
 
 func (a *API) handleEmergencyStop(w http.ResponseWriter, r *http.Request) {
-	if !a.requireReauth(w, r, principalFromContext(r.Context())) {
+	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
 		return
 	}
 	name := r.PathValue("name")

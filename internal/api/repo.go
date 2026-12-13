@@ -203,7 +203,6 @@ type SessionedUser struct {
 	Role          string
 	EmailVerified bool
 	LastSeenAt    time.Time // as last recorded by TouchSession, up to sessionTouchEvery stale
-	ReauthAt      time.Time // last factor proof (see requireReauth); zero if never
 }
 
 // NewSession is one session to record at sign-in; TokenHash is the sha-256 of the cookie value.
@@ -214,7 +213,6 @@ type NewSession struct {
 	ExpiresAt time.Time
 	UserAgent string
 	ClientIP  string
-	ReauthAt  time.Time // zero for a bind-code sign-in
 }
 
 type OpLoginRequest struct {
@@ -407,7 +405,6 @@ type Repo interface {
 	SessionUser(ctx context.Context, tokenHash string, now time.Time) (*SessionedUser, error)
 	// TouchSession records activity at now; it never moves last_seen_at backwards, and an absent session is not an error.
 	TouchSession(ctx context.Context, tokenHash string, now time.Time) error
-	MarkSessionReauth(ctx context.Context, tokenHash string, at time.Time) error
 
 	// CreateAPIToken fills CreatedAt, or returns ErrAPITokenLimit when the user already has limit live keys.
 	CreateAPIToken(ctx context.Context, t *APIToken, hash string, limit int, now time.Time) error

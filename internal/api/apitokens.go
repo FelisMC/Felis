@@ -226,7 +226,7 @@ func (a *API) handleCreateAPIToken(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusForbidden, "forbidden", "only staff on the operator console create admin keys"))
 		return
 	}
-	if !a.requireReauth(w, r, p) {
+	if !requireNoAPIKey(w, r, p) {
 		return
 	}
 	key, prefix, hash, err := newAPIToken()
@@ -306,7 +306,7 @@ func (a *API) handleGetAPITokenSettings(w http.ResponseWriter, r *http.Request) 
 }
 
 func (a *API) handleSetAPITokenSettings(w http.ResponseWriter, r *http.Request) {
-	if !a.requireReauth(w, r, principalFromContext(r.Context())) {
+	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
 		return
 	}
 	if err := requireJSONContentType(r); err != nil {

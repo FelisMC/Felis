@@ -27,10 +27,6 @@ const (
 	factorDeviceWindow             = 10 * time.Minute
 	factorDeviceAccountMaxAttempts = 15
 	factorDeviceAccountWindow      = 24 * time.Hour
-	factorReauthMaxAttempts        = 5
-	factorReauthWindow             = 10 * time.Minute
-	factorReauthDayMaxAttempts     = 15
-	factorReauthDayWindow          = 24 * time.Hour
 	factorMaxGateKeys              = 4096
 	totpEnrollTTL                  = 10 * time.Minute
 	argonMaxConcurrent             = 4
@@ -38,9 +34,6 @@ const (
 
 	// factorAttemptRetention must cover the longest factor window above; older attempt rows are pruned.
 	factorAttemptRetention = 24 * time.Hour
-
-	reauthFactorTOTP     = "totp"
-	reauthFactorPassword = "password"
 )
 
 var argonSem = make(chan struct{}, argonMaxConcurrent)
@@ -333,7 +326,7 @@ func (a *API) handleTOTPStatus(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) handleTOTPEnrollBegin(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
-	if !a.requireReauth(w, r, p) {
+	if !requireNoAPIKey(w, r, p) {
 		return
 	}
 	key, ok := a.factorKey()
@@ -378,7 +371,7 @@ type totpCodeRequest struct {
 
 func (a *API) handleTOTPEnrollFinish(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
-	if !a.requireReauth(w, r, p) {
+	if !requireNoAPIKey(w, r, p) {
 		return
 	}
 	if err := requireJSONContentType(r); err != nil {
@@ -429,14 +422,13 @@ func (a *API) handleTOTPEnrollFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.factorFails.clear(failKey)
-	a.markReauthQuietly(r)
 	a.audit(r, "account.totp_enrolled", "")
 	writeJSON(w, http.StatusOK, map[string]any{"enabled": true})
 }
 
 func (a *API) handleTOTPDelete(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
-	if !a.requireReauth(w, r, p) {
+	if !requireNoAPIKey(w, r, p) {
 		return
 	}
 	if staffRole(p.Role) && !p.EmailVerified {
@@ -582,7 +574,7 @@ func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
 	// Clear only the bucket this caller consumed so Owner logins never refresh an external attacker's daily anonymous quota.
 	a.identFails.clear(identKey)
 	a.completeLoginFactorAttempt(r.Context(), "totp-login", u.ID, uidBucket, knownDev)
-	token, session, err := a.mintSession(r, u.ID, provenSignIn)
+	token, session, err := a.mintSession(r, u.ID)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -595,141 +587,6 @@ func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
 	a.setDeviceCookie(w, r, u.ID)
 	a.auditAccount(r, u, "auth.totp_login", "")
 	writeJSON(w, http.StatusOK, map[string]any{"user_id": u.ID, "role": u.Role})
-}
-
-func (a *API) handleReauthTOTP(w http.ResponseWriter, r *http.Request) {
-	p := principalFromContext(r.Context())
-	if !requireReauthSession(w, r, p) {
-		return
-	}
-	if err := requireJSONContentType(r); err != nil {
-		writeError(w, r, err)
-		return
-	}
-	var req totpCodeRequest
-	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, r, err)
-		return
-	}
-	if !a.canDecryptTOTP() {
-		writeError(w, r, newError(http.StatusServiceUnavailable, "totp_unavailable", "TOTP reauth is unavailable on this host"))
-		return
-	}
-	admitted, wait, err := a.reserveReauthAttempt(r.Context(), "totp-reauth", p.UserID)
-	if err != nil {
-		writeError(w, r, errAuthUnavailable)
-		return
-	}
-	if !admitted {
-		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "too many attempts; retry shortly").retryAfter(wait))
-		return
-	}
-	rec, err := a.Repo.GetTOTP(r.Context(), p.UserID)
-	if errors.Is(err, ErrNotFound) || (err == nil && rec.Pending) {
-		writeError(w, r, newError(http.StatusConflict, "no_totp", "no authenticator app enrolled"))
-		return
-	}
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	secret, err := a.decryptTOTPSecret(p.UserID, rec.SecretEnc)
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	step, valid := authfactor.VerifyTOTP(secret, req.Code, a.now())
-	if !valid {
-		writeError(w, r, newError(http.StatusUnauthorized, "invalid_totp_code", "invalid authenticator code"))
-		return
-	}
-	consumed, err := a.Repo.ConsumeTOTPStep(r.Context(), p.UserID, step)
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	if !consumed {
-		writeError(w, r, newError(http.StatusUnauthorized, "invalid_totp_code", "invalid authenticator code"))
-		return
-	}
-	a.completeReauthAttempt(r.Context(), "totp-reauth", p.UserID)
-	a.markReauth(w, r, p, reauthFactorTOTP)
-}
-
-// reserveReauthAttempt pairs the short reauth window with a daily per-account cap.
-func (a *API) reserveReauthAttempt(ctx context.Context, prefix, userID string) (bool, time.Duration, error) {
-	now := a.now()
-	admitted, wait, err := a.Repo.ReserveFactorAttempt(ctx, prefix+":"+userID, now, factorReauthWindow, factorReauthMaxAttempts)
-	if err != nil || !admitted {
-		return admitted, wait, err
-	}
-	return a.Repo.ReserveFactorAttempt(ctx, prefix+"-day:"+userID, now, factorReauthDayWindow, factorReauthDayMaxAttempts)
-}
-
-func (a *API) completeReauthAttempt(ctx context.Context, prefix, userID string) {
-	_ = a.Repo.ClearFactorAttempt(ctx, prefix+":"+userID)
-	_ = a.Repo.RefundFactorAttempt(ctx, prefix+"-day:"+userID)
-}
-
-type reauthPasswordRequest struct {
-	Password string `json:"password"`
-}
-
-func (a *API) handleReauthPassword(w http.ResponseWriter, r *http.Request) {
-	p := principalFromContext(r.Context())
-	if p.Role != "owner" {
-		writeError(w, r, newError(http.StatusForbidden, "forbidden", "owner role required"))
-		return
-	}
-	if !requireReauthSession(w, r, p) {
-		return
-	}
-	if !ownerPasswordFallbackEnabled(r.Context(), a.Repo) {
-		writeError(w, r, newError(http.StatusForbidden, "password_login_disabled", "password sign-in is disabled"))
-		return
-	}
-	if err := requireJSONContentType(r); err != nil {
-		writeError(w, r, err)
-		return
-	}
-	var req reauthPasswordRequest
-	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, r, err)
-		return
-	}
-	if req.Password == "" || len(req.Password) > authfactor.MaxPasswordBytes {
-		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid password"))
-		return
-	}
-	admitted, wait, err := a.reserveReauthAttempt(r.Context(), "pw-reauth", p.UserID)
-	if err != nil {
-		writeError(w, r, errAuthUnavailable)
-		return
-	}
-	if !admitted {
-		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "too many attempts; retry shortly").retryAfter(wait))
-		return
-	}
-	hash, err := a.Repo.GetOwnerPasswordHash(r.Context(), p.UserID)
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	if hash == "" {
-		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid password"))
-		return
-	}
-	valid, busy := verifyPasswordWithSlot(r.Context(), req.Password, hash)
-	if busy {
-		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "authentication busy; retry shortly").retryAfter(2*time.Second))
-		return
-	}
-	if !valid {
-		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid password"))
-		return
-	}
-	a.completeReauthAttempt(r.Context(), "pw-reauth", p.UserID)
-	a.markReauth(w, r, p, reauthFactorPassword)
 }
 
 func (a *API) handleOwnerPasswordStatus(w http.ResponseWriter, r *http.Request) {
@@ -753,7 +610,7 @@ func (a *API) handleOwnerPasswordSet(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusForbidden, "forbidden", "owner role required"))
 		return
 	}
-	if !a.requireReauth(w, r, p) {
+	if !requireNoAPIKey(w, r, p) {
 		return
 	}
 	if err := requireJSONContentType(r); err != nil {
@@ -789,7 +646,6 @@ func (a *API) handleOwnerPasswordSet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.revokeOtherSessionsAfter(r, "owner password enable")
-	a.markReauthQuietly(r)
 	a.audit(r, "account.owner_password_enabled", "")
 	writeJSON(w, http.StatusOK, map[string]any{"enabled": true})
 }
@@ -800,7 +656,7 @@ func (a *API) handleOwnerPasswordDisable(w http.ResponseWriter, r *http.Request)
 		writeError(w, r, newError(http.StatusForbidden, "forbidden", "owner role required"))
 		return
 	}
-	if !a.requireReauth(w, r, p) {
+	if !requireNoAPIKey(w, r, p) {
 		return
 	}
 	if !p.EmailVerified {
@@ -924,7 +780,7 @@ func (a *API) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	a.identFails.clear(identKey)
 	a.completeLoginFactorAttempt(r.Context(), "pw-login", u.ID, uidBucket, knownDev)
-	token, session, err := a.mintSession(r, u.ID, provenSignIn)
+	token, session, err := a.mintSession(r, u.ID)
 	if err != nil {
 		writeError(w, r, err)
 		return

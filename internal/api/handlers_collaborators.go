@@ -43,7 +43,7 @@ func (a *API) collaboratorTarget(w http.ResponseWriter, r *http.Request) (*Serve
 
 func (a *API) handleSetServerProtection(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
-	if !a.requireReauth(w, r, p) {
+	if !requireNoAPIKey(w, r, p) {
 		return
 	}
 	name := r.PathValue("name")

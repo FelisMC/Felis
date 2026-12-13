@@ -27,7 +27,7 @@ func (a *API) handleHostOverview(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) handleHostQuiet(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
-	if !a.requireReauth(w, r, p) || !a.nodeControlReady(w, r) {
+	if !requireNoAPIKey(w, r, p) || !a.nodeControlReady(w, r) {
 		return
 	}
 	if err := requireJSONContentType(r); err != nil {
@@ -65,7 +65,7 @@ func (a *API) handleHostQuiet(w http.ResponseWriter, r *http.Request) {
 // handleHostIgnore stops or resumes mail for one watchdog check; the check keeps running.
 func (a *API) handleHostIgnore(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
-	if !a.requireReauth(w, r, p) || !a.nodeControlReady(w, r) {
+	if !requireNoAPIKey(w, r, p) || !a.nodeControlReady(w, r) {
 		return
 	}
 	if err := requireJSONContentType(r); err != nil {
@@ -98,7 +98,7 @@ func (a *API) handleHostIgnore(w http.ResponseWriter, r *http.Request) {
 
 // handleOffsiteKey returns the decryption key, which must be retained separately from this host for recovery.
 func (a *API) handleOffsiteKey(w http.ResponseWriter, r *http.Request) {
-	if !a.requireReauth(w, r, principalFromContext(r.Context())) || !a.nodeControlReady(w, r) {
+	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) || !a.nodeControlReady(w, r) {
 		return
 	}
 	key, err := a.NodeControl.OffsiteKey(r.Context())
@@ -112,7 +112,7 @@ func (a *API) handleOffsiteKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleNodeTaskArtifact(w http.ResponseWriter, r *http.Request) {
-	if !a.requireReauth(w, r, principalFromContext(r.Context())) || !a.nodeControlReady(w, r) {
+	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) || !a.nodeControlReady(w, r) {
 		return
 	}
 	id := r.PathValue("id")
@@ -141,7 +141,7 @@ func (a *API) handleNodeTaskArtifact(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleAuditExport(w http.ResponseWriter, r *http.Request) {
-	if !a.requireReauth(w, r, principalFromContext(r.Context())) {
+	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
 		return
 	}
 	if a.AuditExport == nil {

@@ -71,7 +71,6 @@ type fakeRepo struct {
 	failSessionUser        error
 	failTouchSession       error
 	failRevokeOthers       error
-	failMarkReauth         error
 	failGetSetting         error
 	failAdminExists        error // AdminExists fails with it (a store outage)
 	failRedeemSetup        error
@@ -181,7 +180,6 @@ type fakeSession struct {
 	userAgent string
 	clientIP  string
 	touches   int
-	reauthAt  time.Time // zero = never reauthenticated
 }
 
 type fakeBackup struct {
@@ -1583,17 +1581,7 @@ func (f *fakeRepo) AdminExists(_ context.Context) (bool, error) {
 func (f *fakeRepo) CreateSession(_ context.Context, ns NewSession) error {
 	f.sessions[ns.TokenHash] = &fakeSession{
 		userID: ns.UserID, expiresAt: ns.ExpiresAt, createdAt: ns.CreatedAt, lastSeen: ns.CreatedAt,
-		userAgent: ns.UserAgent, clientIP: ns.ClientIP, reauthAt: ns.ReauthAt,
-	}
-	return nil
-}
-
-func (f *fakeRepo) MarkSessionReauth(_ context.Context, tokenHash string, at time.Time) error {
-	if f.failMarkReauth != nil {
-		return f.failMarkReauth
-	}
-	if s, ok := f.sessions[tokenHash]; ok && !s.revoked {
-		s.reauthAt = at
+		userAgent: ns.UserAgent, clientIP: ns.ClientIP,
 	}
 	return nil
 }
@@ -1717,7 +1705,7 @@ func (f *fakeRepo) SessionUser(_ context.Context, tokenHash string, now time.Tim
 	}
 	return &SessionedUser{
 		ID: u.ID, Username: u.Username, Email: u.Email, Role: u.Role,
-		EmailVerified: u.EmailVerified, LastSeenAt: s.lastSeenAt(now), ReauthAt: s.reauthAt,
+		EmailVerified: u.EmailVerified, LastSeenAt: s.lastSeenAt(now),
 	}, nil
 }
 

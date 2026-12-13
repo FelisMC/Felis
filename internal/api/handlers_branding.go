@@ -191,7 +191,7 @@ func (a *API) handleGetBranding(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleSetBranding(w http.ResponseWriter, r *http.Request) {
-	if !a.requireReauth(w, r, principalFromContext(r.Context())) {
+	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
 		return
 	}
 	if err := requireJSONContentType(r); err != nil {
@@ -237,7 +237,7 @@ func (a *API) handleSetBranding(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) handleSetBrandingImage(kind brandingImageKind) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !a.requireReauth(w, r, principalFromContext(r.Context())) {
+		if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
 			return
 		}
 		contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
@@ -277,7 +277,7 @@ func (a *API) handleSetBrandingImage(kind brandingImageKind) http.HandlerFunc {
 
 func (a *API) handleClearBrandingImage(kind brandingImageKind) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !a.requireReauth(w, r, principalFromContext(r.Context())) {
+		if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
 			return
 		}
 		if err := a.Repo.SetSetting(r.Context(), kind.key, []byte("null")); err != nil {

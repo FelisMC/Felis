@@ -12,11 +12,10 @@ func (p *PGRepo) CreateSession(ctx context.Context, s NewSession) error {
 }
 
 func insertSession(ctx context.Context, db sqlExecer, s NewSession) error {
-	reauth := sql.NullTime{Time: s.ReauthAt, Valid: !s.ReauthAt.IsZero()}
 	_, err := db.ExecContext(ctx,
-		`INSERT INTO sessions (token_hash, user_id, created_at, last_seen_at, expires_at, user_agent, client_ip, reauth_at)
-		 VALUES ($1, $2, $3, $3, $4, $5, $6, $7)`,
-		s.TokenHash, s.UserID, s.CreatedAt, s.ExpiresAt, s.UserAgent, s.ClientIP, reauth)
+		`INSERT INTO sessions (token_hash, user_id, created_at, last_seen_at, expires_at, user_agent, client_ip)
+		 VALUES ($1, $2, $3, $3, $4, $5, $6)`,
+		s.TokenHash, s.UserID, s.CreatedAt, s.ExpiresAt, s.UserAgent, s.ClientIP)
 	return err
 }
 
@@ -27,20 +26,16 @@ const sessionLive = `s.revoked_at IS NULL AND s.expires_at > $2
 
 func (p *PGRepo) SessionUser(ctx context.Context, tokenHash string, now time.Time) (*SessionedUser, error) {
 	const q = `SELECT u.id, u.username, COALESCE(u.email, ''), u.role::text, COALESCE(u.email_verified, false),
-			s.last_seen_at, s.reauth_at
+			s.last_seen_at
 		FROM sessions s JOIN users u ON u.id = s.user_id
 		WHERE s.token_hash = $1 AND ` + sessionLive
 	var u SessionedUser
-	var reauth sql.NullTime
 	switch err := p.db.QueryRowContext(ctx, q, tokenHash, now, now.Add(-staffSessionIdle)).Scan(
-		&u.ID, &u.Username, &u.Email, &u.Role, &u.EmailVerified, &u.LastSeenAt, &reauth); {
+		&u.ID, &u.Username, &u.Email, &u.Role, &u.EmailVerified, &u.LastSeenAt); {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil, ErrNotFound
 	case err != nil:
 		return nil, err
-	}
-	if reauth.Valid {
-		u.ReauthAt = reauth.Time
 	}
 	return &u, nil
 }
@@ -49,13 +44,6 @@ func (p *PGRepo) TouchSession(ctx context.Context, tokenHash string, now time.Ti
 	_, err := p.db.ExecContext(ctx,
 		`UPDATE sessions SET last_seen_at = $2 WHERE token_hash = $1 AND last_seen_at < $2`,
 		tokenHash, now)
-	return err
-}
-
-func (p *PGRepo) MarkSessionReauth(ctx context.Context, tokenHash string, at time.Time) error {
-	_, err := p.db.ExecContext(ctx,
-		`UPDATE sessions SET reauth_at = $2 WHERE token_hash = $1 AND revoked_at IS NULL`,
-		tokenHash, at)
 	return err
 }
 

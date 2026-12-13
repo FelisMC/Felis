@@ -76,7 +76,7 @@ func (a *API) handleGetFailoverPolicy(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleSetFailoverPolicy(w http.ResponseWriter, r *http.Request) {
-	if !a.requireReauth(w, r, principalFromContext(r.Context())) {
+	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
 		return
 	}
 	if err := requireJSONContentType(r); err != nil {
@@ -230,7 +230,7 @@ type FailoverResult struct {
 }
 
 func (a *API) handleFailover(w http.ResponseWriter, r *http.Request) {
-	if !a.requireReauth(w, r, principalFromContext(r.Context())) || !a.distributedReady(w, r) {
+	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) || !a.distributedReady(w, r) {
 		return
 	}
 	if err := requireJSONContentType(r); err != nil {

@@ -77,7 +77,7 @@ type API struct {
 
 	Submissions SubmissionService
 
-	// Mailer=nil disables OTP delivery and removes email as a usable login or reauth factor.
+	// Mailer=nil disables OTP delivery and removes email as a usable login factor.
 	Mailer OTPMailer
 
 	Passkey PasskeyVerifier
@@ -499,13 +499,6 @@ func (a *API) externalAPIRoutes() []apiRoute {
 		{Method: "POST", Pattern: "/api/v1/account/passkey/register/finish", SetupAllowed: true, h: a.handlePasskeyRegisterFinish},
 		{Method: "GET", Pattern: "/api/v1/account/passkey/credentials", SetupAllowed: true, h: a.handlePasskeyList},
 		{Method: "DELETE", Pattern: "/api/v1/account/passkey/credentials/{id}", SetupAllowed: true, h: a.handlePasskeyDelete},
-		{Method: "GET", Pattern: "/api/v1/account/reauth", SetupAllowed: true, h: a.handleReauthStatus},
-		{Method: "POST", Pattern: "/api/v1/account/reauth/passkey/begin", SetupAllowed: true, h: a.handleReauthPasskeyBegin},
-		{Method: "POST", Pattern: "/api/v1/account/reauth/passkey/finish", SetupAllowed: true, h: a.handleReauthPasskeyFinish},
-		{Method: "POST", Pattern: "/api/v1/account/reauth/email/start", SetupAllowed: true, h: a.handleReauthEmailStart},
-		{Method: "POST", Pattern: "/api/v1/account/reauth/email/verify", SetupAllowed: true, h: a.handleReauthEmailVerify},
-		{Method: "POST", Pattern: "/api/v1/account/reauth/totp", SetupAllowed: true, h: a.handleReauthTOTP},
-		{Method: "POST", Pattern: "/api/v1/account/reauth/password", SetupAllowed: true, h: a.handleReauthPassword},
 		{Method: "GET", Pattern: "/api/v1/account/totp", SetupAllowed: true, h: a.handleTOTPStatus},
 		{Method: "POST", Pattern: "/api/v1/account/totp/enroll/begin", SetupAllowed: true, h: a.handleTOTPEnrollBegin},
 		{Method: "POST", Pattern: "/api/v1/account/totp/enroll/finish", SetupAllowed: true, h: a.handleTOTPEnrollFinish},
@@ -624,9 +617,6 @@ var nanoRoutes = routeSet(
 	"POST /api/v1/account/email/start", "POST /api/v1/account/email/verify", "POST /api/v1/account/email",
 	"POST /api/v1/account/passkey/register/begin", "POST /api/v1/account/passkey/register/finish",
 	"GET /api/v1/account/passkey/credentials", "DELETE /api/v1/account/passkey/credentials/{id}",
-	"GET /api/v1/account/reauth", "POST /api/v1/account/reauth/passkey/begin", "POST /api/v1/account/reauth/passkey/finish",
-	"POST /api/v1/account/reauth/email/start", "POST /api/v1/account/reauth/email/verify",
-	"POST /api/v1/account/reauth/totp", "POST /api/v1/account/reauth/password",
 	"GET /api/v1/account/totp", "POST /api/v1/account/totp/enroll/begin", "POST /api/v1/account/totp/enroll/finish", "DELETE /api/v1/account/totp",
 	"GET /api/v1/account/password", "POST /api/v1/account/password", "DELETE /api/v1/account/password",
 	"GET /api/v1/account/sessions", "DELETE /api/v1/account/sessions/{hash}", "POST /api/v1/account/sessions/revoke-others",

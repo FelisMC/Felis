@@ -52,7 +52,7 @@ func (a *API) handleGetHeartbeat(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleSetHeartbeat(w http.ResponseWriter, r *http.Request) {
-	if !a.requireReauth(w, r, principalFromContext(r.Context())) {
+	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
 		return
 	}
 	if err := requireJSONContentType(r); err != nil {
@@ -76,7 +76,7 @@ func (a *API) handleSetHeartbeat(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleClearHeartbeat(w http.ResponseWriter, r *http.Request) {
-	if !a.requireReauth(w, r, principalFromContext(r.Context())) {
+	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
 		return
 	}
 	v, _, err := a.heartbeatView(r.Context())

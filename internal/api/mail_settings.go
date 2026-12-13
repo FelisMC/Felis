@@ -218,7 +218,7 @@ type relayPinger interface {
 
 // handleSetMailSettings verifies the sender before saving to avoid breaking authentication and account recovery mail.
 func (a *API) handleSetMailSettings(w http.ResponseWriter, r *http.Request) {
-	if !a.requireReauth(w, r, principalFromContext(r.Context())) || !a.mailSettingsReady(w, r) {
+	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) || !a.mailSettingsReady(w, r) {
 		return
 	}
 	s, res, body, ok := a.submittedRelay(w, r)
@@ -255,7 +255,7 @@ func (a *API) handleSetMailSettings(w http.ResponseWriter, r *http.Request) {
 
 // handleClearMailSettings stores JSON null rather than deleting the row so concurrent saves still use compare-and-set.
 func (a *API) handleClearMailSettings(w http.ResponseWriter, r *http.Request) {
-	if !a.requireReauth(w, r, principalFromContext(r.Context())) || !a.mailSettingsReady(w, r) {
+	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) || !a.mailSettingsReady(w, r) {
 		return
 	}
 	a.MailSettings.invalidate()
@@ -282,7 +282,7 @@ func (a *API) handleClearMailSettings(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) handleTestMailSettings(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
-	if !a.requireReauth(w, r, p) || !a.mailSettingsReady(w, r) {
+	if !requireNoAPIKey(w, r, p) || !a.mailSettingsReady(w, r) {
 		return
 	}
 	s, _, _, ok := a.submittedRelay(w, r)

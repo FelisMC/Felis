@@ -151,7 +151,7 @@ func (a *API) syncLobbyServer(ctx context.Context, useLobby bool) error {
 }
 
 func (a *API) handleSetEntryPolicy(w http.ResponseWriter, r *http.Request) {
-	if !a.requireReauth(w, r, principalFromContext(r.Context())) {
+	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
 		return
 	}
 	if err := requireJSONContentType(r); err != nil {

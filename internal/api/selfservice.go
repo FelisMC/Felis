@@ -122,7 +122,7 @@ func (a *API) handleGetSelfServiceQuota(w http.ResponseWriter, r *http.Request) 
 }
 
 func (a *API) handleSetSelfServiceQuota(w http.ResponseWriter, r *http.Request) {
-	if !a.requireReauth(w, r, principalFromContext(r.Context())) {
+	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
 		return
 	}
 	if err := requireJSONContentType(r); err != nil {

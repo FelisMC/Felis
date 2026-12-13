@@ -141,7 +141,7 @@ func (a *API) handleGetArchivePolicy(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleSetArchivePolicy(w http.ResponseWriter, r *http.Request) {
-	if !a.requireReauth(w, r, principalFromContext(r.Context())) || !a.archivePolicyReady(w, r) {
+	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) || !a.archivePolicyReady(w, r) {
 		return
 	}
 	if err := requireJSONContentType(r); err != nil {
@@ -164,7 +164,7 @@ func (a *API) handleSetArchivePolicy(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleClearArchivePolicy(w http.ResponseWriter, r *http.Request) {
-	if !a.requireReauth(w, r, principalFromContext(r.Context())) || !a.archivePolicyReady(w, r) {
+	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) || !a.archivePolicyReady(w, r) {
 		return
 	}
 	current, _, err := a.archivePolicyView(r.Context())
