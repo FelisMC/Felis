@@ -57,8 +57,7 @@ const (
 	helmReleaseNamespaceAnnotation = "meta.helm.sh/release-namespace"
 )
 
-// inClusterNodeControl implements api.NodeControl directly against the Kubernetes API
-// so pure containerized / Helm deployments work without a host-level felis-node-control daemon.
+// inClusterNodeControl implements api.NodeControl directly against the Kubernetes API.
 type inClusterNodeControl struct {
 	cl         client.Client
 	controlNS  string
@@ -352,7 +351,7 @@ func (c *inClusterNodeControl) loadKeptTasksLocked(ctx context.Context) {
 
 // Actions lists every action execute runs; the API refuses the rest before a task starts.
 func (c *inClusterNodeControl) Actions() []string {
-	actions := []string{"connection-configure", "storage-configure", "domain-set", "domain-check", "approve", "fence", "doctor", "support-bundle", "server-forwarding", "host-settings", "rotate-token"}
+	actions := []string{"connection-configure", "storage-configure", "domain-set", "domain-check", "approve", "fence", "unfence", "doctor", "support-bundle", "server-forwarding", "host-settings", "rotate-token"}
 	if c.cfg != nil && c.cfg.Velocity.LoginImage != "" {
 		actions = append(actions, "converge")
 	}
@@ -381,7 +380,9 @@ func (c *inClusterNodeControl) execute(ctx context.Context, req nodecontrol.Requ
 	case "approve":
 		return c.approveWorkerNode(ctx, req.Name, stage, out)
 	case "fence":
-		return c.fenceWorkerNode(ctx, req.Name, stage, out)
+		return c.fenceNode(ctx, req.Name, stage, out)
+	case "unfence":
+		return c.unfenceController(ctx, req.Name, stage, out)
 	case "converge":
 		return c.convergePlayerEntry(ctx, req, stage, out)
 	case "db-backup", "db-verify", "db-delete", "db-restore":
@@ -1010,20 +1011,28 @@ func (c *inClusterNodeControl) approveWorkerNode(ctx context.Context, nodeName s
 	return nil
 }
 
-// fenceWorkerNode takes a lost worker out of service and releases its server Pods so failover can restore them elsewhere.
-func (c *inClusterNodeControl) fenceWorkerNode(ctx context.Context, nodeName string, stage func(string), out io.Writer) error {
+// fenceNode takes a lost worker, or a lost controller of a highly available cluster, out of service and releases its server Pods so failover can restore them elsewhere.
+func (c *inClusterNodeControl) fenceNode(ctx context.Context, nodeName string, stage func(string), out io.Writer) error {
 	nodeName = strings.TrimSpace(nodeName)
 	if nodeName == "" {
 		return errors.New("node name is required")
 	}
 	stage("fence_node")
+	var nodes corev1.NodeList
+	if err := c.cl.List(ctx, &nodes); err != nil {
+		return fmt.Errorf("list cluster nodes: %w", err)
+	}
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		var node corev1.Node
 		if err := c.cl.Get(ctx, client.ObjectKey{Name: nodeName}, &node); err != nil {
 			return err
 		}
-		if placement.IsControlPlaneNode(&node) || node.Labels[placement.LabelRole] != placement.RoleWorker {
-			return errors.New("only a worker can be fenced")
+		if placement.IsControlPlaneNode(&node) {
+			if err := controllerFenceAllowed(nodeName, nodes.Items); err != nil {
+				return err
+			}
+		} else if node.Labels[placement.LabelRole] != placement.RoleWorker {
+			return errors.New("only a worker or, with controller high availability, a controller can be fenced")
 		}
 		if placement.Online(&node) {
 			return errors.New("the node is online: stop or move its servers instead of fencing it")
@@ -1051,6 +1060,53 @@ func (c *inClusterNodeControl) fenceWorkerNode(ctx context.Context, nodeName str
 		}
 		fmt.Fprintf(out, "Released pod %s.\n", p.Name)
 	}
+	return nil
+}
+
+// controllerFenceAllowed keeps the controller felis-api runs on and the last online controller in service.
+func controllerFenceAllowed(name string, nodes []corev1.Node) error {
+	if name == os.Getenv("FELIS_NODE_NAME") {
+		return errors.New("a controller cannot fence itself")
+	}
+	for i := range nodes {
+		n := &nodes[i]
+		if n.Name != name && placement.IsControlPlaneNode(n) && placement.Online(n) {
+			return nil
+		}
+	}
+	return errors.New("the last controller cannot be fenced")
+}
+
+// unfenceController returns a fenced controller that is back online to service; a fenced worker returns through approval.
+func (c *inClusterNodeControl) unfenceController(ctx context.Context, nodeName string, stage func(string), out io.Writer) error {
+	nodeName = strings.TrimSpace(nodeName)
+	if nodeName == "" {
+		return errors.New("node name is required")
+	}
+	stage("unfence")
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var node corev1.Node
+		if err := c.cl.Get(ctx, client.ObjectKey{Name: nodeName}, &node); err != nil {
+			return err
+		}
+		if !placement.IsControlPlaneNode(&node) {
+			return errors.New("a fenced worker returns through approval, which checks it again")
+		}
+		if !distributed.Fenced(&node) {
+			return errors.New("the node is not fenced")
+		}
+		if !placement.Online(&node) {
+			return errors.New("the fenced controller is still offline")
+		}
+		before := node.DeepCopy()
+		distributed.LiftFence(&node)
+		node.Spec.Unschedulable = false
+		return c.cl.Patch(ctx, &node, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
+	})
+	if err != nil {
+		return fmt.Errorf("unfence node %q: %w", nodeName, err)
+	}
+	fmt.Fprintf(out, "Node %s is back in service.\n", nodeName)
 	return nil
 }
 

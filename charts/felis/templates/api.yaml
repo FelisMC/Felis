@@ -98,6 +98,10 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: status.hostIP
+            - name: FELIS_NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
             - name: FELIS_IMAGE
               value: {{ include "felis.image" . | quote }}
             - name: FELIS_API_BASE_URL
