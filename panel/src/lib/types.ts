@@ -217,7 +217,7 @@ export interface NodeUsage {
 export interface NodeFreeMemory {
   node: string;
   bytes: number;
-  /** The node's total memory; absent from an older host service. */
+  /** The node's total memory. */
   capacity?: number;
 }
 
@@ -227,7 +227,7 @@ export interface PlatformUsage {
   history: PlatformUsagePoint[];
   nodes: NodeUsage[];
   loginFailures24h: number;
-  /** Absent when the host service does not report it. */
+  /** Absent when felis-api cannot read the nodes. */
   freeMemory?: NodeFreeMemory[];
 }
 
@@ -1030,7 +1030,7 @@ export interface UpdateStatusReport {
 }
 
 export interface UpdateReport {
-  /** Null until the host's felis-update-check.timer has recorded a check. */
+  /** Null until the felis-update-check CronJob has recorded a check. */
   report: UpdateStatusReport | null;
   /** True when there is no record or it is older than max_age_seconds. */
   stale: boolean;
@@ -1332,7 +1332,7 @@ export interface FailoverResult {
 }
 
 export type NodeLifecycleAction = "enable" | "join" | "approve" | "upgrade" | "fence" | "unfence" | "enable-ha" | "join-controller";
-/** Platform operations the panel runs on the controller host through node-control. */
+/** Platform operations the panel runs through node-control. */
 export type HostTaskAction =
   | "db-backup" | "db-verify" | "db-delete" | "db-restore"
   | "offsite-sync" | "offsite-list" | "offsite-check-key" | "offsite-take-over" | "offsite-configure" | "offsite-disable" | "restore-host"

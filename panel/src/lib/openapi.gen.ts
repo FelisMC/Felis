@@ -206,7 +206,7 @@ export interface paths {
         put?: never;
         /**
          * Fail a lost worker over to another node (Owner, fresh reauthentication).
-         * @description Starts a failover of every server on the node towards targetNode, each from its newest intact backup, and asks the host node service to fence the node (cordon, remove its approval, taint it out of service). A server already failing over keeps its failover; one without an intact backup, or that cannot start, is reported in skipped and left where it is. confirm must repeat the node's name.
+         * @description Starts a failover of every server on the node towards targetNode, each from its newest intact backup, and fences the node (cordon, remove its approval, taint it out of service). A server already failing over keeps its failover; one without an intact backup, or that cannot start, is reported in skipped and left where it is. confirm must repeat the node's name.
          */
         post: operations["failOverNode"];
         delete?: never;
@@ -1709,7 +1709,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read host node-service availability and persistent task history (Owner). */
+        /** Read node-operation availability and persistent task history (Owner). */
         get: operations["nodeTasks"];
         put?: never;
         post?: never;
@@ -1729,8 +1729,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Execute fixed host node operation (Owner, fresh reauthentication).
-         * @description Tasks are serialized, audited and persisted on the controller. The host verifies stopped workloads and SSH trust before enrollment or admission. Bootstrap credentials never cross the external API. Server starts fail closed during node operations and when the configured host service cannot report its state.
+         * Execute fixed node operation (Owner, fresh reauthentication).
+         * @description Tasks are serialized, audited and persisted on the controller. Bootstrap credentials never cross the external API. Server starts fail closed during node operations and when the node task records cannot be read.
          */
         post: operations["startNodeTask"];
         delete?: never;
@@ -2293,7 +2293,7 @@ export interface paths {
         };
         /**
          * Freshness of the newest control-plane database backup (Owner).
-         * @description What the host's felis-db-backup.timer (or a manual `felis db backup`) last recorded in platform_settings. last is null before the first backup; stale is true then, and whenever the newest daily backup (last.daily_at) is missing or older than max_age_seconds. Read-only: backups run on the host, never through the API.
+         * @description What the felis-db-backup CronJob (or a manual `felis db backup`) last recorded in platform_settings. last is null before the first backup; stale is true then, and whenever the newest daily backup (last.daily_at) is missing or older than max_age_seconds. Read-only.
          */
         get: operations["getDBBackup"];
         put?: never;
@@ -2313,7 +2313,7 @@ export interface paths {
         };
         /**
          * The newest recorded version check of every tracked component (Owner).
-         * @description What `felis update --record` last stored in platform_settings; the installer's felis-update-check.timer runs it daily on the host, where the installed versions are readable. report is null before the first check; stale is true then, and whenever the check is older than max_age_seconds. Read-only: Felis applies no update on its own.
+         * @description What `felis update --record` last stored in platform_settings; the felis-update-check CronJob runs it daily. report is null before the first check; stale is true then, and whenever the check is older than max_age_seconds. Read-only: Felis applies no update on its own.
          */
         get: operations["getUpdateReport"];
         put?: never;
@@ -4511,17 +4511,17 @@ export interface components {
                 felis_version?: string;
                 /** @description Newest applied migration at backup time. */
                 schema_version?: number;
-                /** @description Backup directory on the host. */
+                /** @description Backup directory. */
                 dir: string;
                 /** @description Why the bundle lacks the MinecraftServer objects (the cluster did not answer the export), when it does. A restore from it brings back the database but no servers. */
                 servers_error?: string;
                 /**
                  * Format: date-time
-                 * @description When the newest daily bundle (felis-db-backup.timer) in dir was written, as of this record; absent when dir held none. Equal to at when this record is a daily one.
+                 * @description When the newest daily bundle (felis-db-backup CronJob) in dir was written, as of this record; absent when dir held none. Equal to at when this record is a daily one.
                  */
                 daily_at?: string;
             } | null;
-            /** @description True when there is no record, no daily bundle, or the newest daily bundle is older than max_age_seconds. A newer manual, pre-migrate or off-site bundle leaves it as it is: the daily timer has still stopped. */
+            /** @description True when there is no record, no daily bundle, or the newest daily bundle is older than max_age_seconds. A newer manual, pre-migrate or off-site bundle leaves it as it is: the daily backups have still stopped. */
             stale: boolean;
             /**
              * Format: int64
@@ -4529,7 +4529,7 @@ export interface components {
              */
             max_age_seconds: number;
         };
-        /** @description The newest version check the host recorded (internal/api/handlers_updates.go updateReportView; the record is internal/updates StatusReport, written by `felis update --record`, which felis-update-check.timer runs daily). */
+        /** @description The newest version check the host recorded (internal/api/handlers_updates.go updateReportView; the record is internal/updates StatusReport, written by `felis update --record`, which the felis-update-check CronJob runs daily). */
         UpdateReport: {
             /** @description Null until the first check has been recorded (internal/updates StatusReport). */
             report: {
@@ -4636,7 +4636,7 @@ export interface components {
         };
         NodeControlRequest: {
             /**
-             * @description The node lifecycle actions (enable to join-controller) and the platform host tasks the panel runs on the controller host. update applies the published release in params.version, or on a development build the main commit whose full SHA is params.commit, with `felis update --apply` in its own systemd unit; params.now "true" applies it outside a set maintenance window. felis-api restarts during an update, and the task keeps running and reports its result once the panel reconnects.
+             * @description The node lifecycle actions (enable to join-controller) and the platform tasks the panel runs. update targets the published release in params.version, or on a development build the main commit whose full SHA is params.commit; params.now "true" applies it outside a set maintenance window. An action this installation does not run is refused with host_action_unsupported.
              * @enum {string}
              */
             action: "enable" | "join" | "approve" | "upgrade" | "fence" | "unfence" | "enable-ha" | "join-controller" | "db-backup" | "db-verify" | "db-delete" | "db-restore" | "offsite-sync" | "offsite-list" | "offsite-check-key" | "offsite-take-over" | "offsite-configure" | "offsite-disable" | "restore-host" | "backup-now" | "rotate-token" | "domain-check" | "domain-set" | "storage-configure" | "connection-configure" | "converge" | "doctor" | "support-bundle" | "host-settings" | "server-forwarding" | "update";
@@ -5161,14 +5161,14 @@ export interface components {
             nodes: components["schemas"]["NodeUsage"][];
             /** @description Sign-in failures recorded in the last 24 hours. */
             loginFailures24h: number;
-            /** @description Per online, schedulable node, the memory it can still promise a new server: its allocatable memory less what the pods placed on it request. Present only with include=free_memory, and omitted when the host service is absent or does not answer. */
+            /** @description Per online, schedulable node, the memory it can still promise a new server: its allocatable memory less what the pods placed on it request. Present only with include=free_memory, and omitted when felis-api cannot read the nodes. */
             freeMemory?: {
                 node: string;
                 /** Format: int64 */
                 bytes: number;
                 /**
                  * Format: int64
-                 * @description The node's total memory; absent from an older host service.
+                 * @description The node's total memory.
                  */
                 capacity?: number;
             }[];
@@ -7605,7 +7605,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Another host task is running (node_operation_busy), or this installation does not run the action (host_action_unsupported). */
+            /** @description Another node task is running (node_operation_busy), or this installation does not run the action (host_action_unsupported). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10233,7 +10233,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         available: boolean;
-                        /** @description Present when the node service runs only some actions, such as an in-cluster install; starting any other action is refused with host_action_unsupported. */
+                        /** @description Present when the installation runs only some actions; starting any other action is refused with host_action_unsupported. */
                         actions?: string[];
                         tasks: components["schemas"]["NodeControlTask"][];
                     };
@@ -10249,7 +10249,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Host node execution service is unavailable. */
+            /** @description Node operations are unavailable. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -10290,7 +10290,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Host node execution service is unavailable. */
+            /** @description Node operations are unavailable. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -10330,7 +10330,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Host node execution service is unavailable. */
+            /** @description Node operations are unavailable. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -10370,7 +10370,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Host node execution service is unavailable. */
+            /** @description Node operations are unavailable. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -10402,7 +10402,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description Host node execution service is unavailable. */
+            /** @description Node operations are unavailable. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -10431,7 +10431,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            /** @description Host node execution service is unavailable. */
+            /** @description Node operations are unavailable. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -10469,7 +10469,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            /** @description Host node execution service is unavailable. */
+            /** @description Node operations are unavailable. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -10505,7 +10505,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            /** @description Host node execution service is unavailable. */
+            /** @description Node operations are unavailable. */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -10537,7 +10537,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description Host node execution service is unavailable. */
+            /** @description Node operations are unavailable. */
             503: {
                 headers: {
                     [name: string]: unknown;

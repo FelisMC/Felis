@@ -166,7 +166,7 @@
   "auth_source_tag_retired": "This ID belongs to a deleted source and can be added again only with its original endpoint. Choose another ID.",
   "distributed_unavailable": "Distributed deployment is not configured. Configure the controller and worker nodes using the deployment runbook first.",
   "node_operation_busy": "Node maintenance is running. Server starts and additional node tasks are temporarily blocked.",
-  "node_control_unavailable": "Host node service is unavailable. Inspect felis-node-control.service on the controller.",
+  "node_control_unavailable": "Node operations are unavailable right now. Check the felis-api logs.",
   "node_not_lost": "The node is online or is not a worker. Only a lost worker can be failed over.",
   "bad_heartbeat_url": "The heartbeat URL must be a full address starting with http:// or https://.",
   "bad_image": "The file is not a valid PNG or WebP image, or a PNG is wider or higher than 4096 pixels.",

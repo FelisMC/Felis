@@ -174,7 +174,7 @@ interface MockState {
   fileExports: Record<string, { owner: string; filename: string; data: Buffer; contentType: string; expires: number; spent?: boolean }>;
 }
 
-// MockHost stands in for the node-control service; its tasks finish at once.
+// MockHost stands in for node-control; its tasks finish at once.
 interface MockHost {
   version: string;
   tasks: NodeControlTask[];
@@ -2177,18 +2177,10 @@ function mockHostOverview(state: MockState): HostOverview {
   const stamp = (d: Date) => d.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
   const h = state.host;
   return {
-    host: "felis-mock", at: new Date().toISOString(), version: `${h.version}-dev`,
-    disks: [{ path: "/var/lib", total: 120 * 2 ** 30, available: 71 * 2 ** 30 }],
-    memory: { total: 16 * 2 ** 30, available: 9 * 2 ** 30 },
-    units: [
-      { name: "k3s.service", active: "active" },
-      { name: "felis-velocity.service", active: "active" },
-      { name: "felis-node-control.service", active: "active" },
-      { name: "felis-db-backup.timer", active: "active", next: new Date(Date.now() + 6 * 3600_000).toISOString(), last: day(0.4).toISOString() },
-      { name: "felis-watchdog.timer", active: "active", next: new Date(Date.now() + 90_000).toISOString() },
-      ...(h.offsite.configured ? [{ name: "felis-offsite.timer", active: "active", next: new Date(Date.now() + 1800_000).toISOString() }] : []),
-    ],
-    proxy: { address: "127.0.0.1:25565", reachable: true },
+    host: "kubernetes", at: new Date().toISOString(), version: `${h.version}-dev`,
+    disks: [],
+    units: [],
+    proxy: {},
     alerts: [],
     ...(h.quietUntil && new Date(h.quietUntil) > new Date() ? { quietUntil: h.quietUntil } : {}),
     databaseBackups: [0.4, 1.4, 2.4].map((n, i) => ({ name: `felis-db-${stamp(day(n))}-${i === 1 ? "manual" : "daily"}.tar`, label: i === 1 ? "manual" : "daily", size: 3_482_112 - i * 4096, created: day(n).toISOString() })),
@@ -2219,10 +2211,10 @@ function runMockHostTask(state: MockState, request: NodeControlRequest, actor: s
   switch (request.action) {
     case "doctor":
       task.result = {
-        host: "felis-mock", at: now, source: "checks run as /etc/systemd/system/felis-node-control.service runs them (config /etc/felis/felis.host.toml)", critical: 0, warning: 1,
+        host: "kubernetes", at: now, source: "checks run as the felis-watchdog CronJob runs them (config /etc/felis/felis.toml)", critical: 0, warning: 1,
         areas: [
           { key: "config", title: "configuration", state: "ok" }, { key: "cluster", title: "Kubernetes cluster", state: "ok" }, { key: "postgres", title: "PostgreSQL", state: "ok" },
-          { key: "proxy", title: "game proxy", state: "ok" }, { key: "db-backup", title: "database backups", state: "ok" },
+          { key: "db-backup", title: "database backups", state: "ok" },
           { key: "offsite", title: "off-site copy", ...(h.offsite.configured ? { state: "ok" } : { state: "skipped", skipped: "not configured" }) },
           { key: "disk", title: "disk space", state: "ok" }, { key: "memory", title: "memory", state: "ok" },
           { key: "alerts", title: "alerting", state: "problem", findings: [{ key: "watchdog/heartbeat", severity: "warning", summary: "未设置外部心跳检查", summary_en: "no heartbeat URL is set: a host that goes down entirely alerts no one", hint: "set one in the panel (Platform settings → Monitoring heartbeat)" }] },
@@ -2396,7 +2388,7 @@ async function handleMockHost(ctx: SessionContext): Promise<boolean> {
       return true;
     case "POST settings/node-control/tasks": {
       const body = await readJSON<NodeControlRequest>(ctx.req);
-      if (h.tasks.some((t) => t.state === "running")) sendError(ctx.res, 409, "node_operation_busy", "a host task is already running");
+      if (h.tasks.some((t) => t.state === "running")) sendError(ctx.res, 409, "node_operation_busy", "a node task is already running");
       else sendJSON(ctx.res, 202, strip(runMockHostTask(ctx.state, body, ctx.account.id)));
       return true;
     }

@@ -1324,7 +1324,7 @@ export const api = rejectingSync({
 
   setUpdateWindow: (window: UpdateWindow) => request<UpdateWindow>("PUT", "/updates/window", window),
 
-  // Freshness of the host's control-plane database backup (felis-db-backup.timer).
+  // Freshness of the control-plane database backup (felis-db-backup CronJob).
   getDBBackup: () => request<DBBackupStatus>("GET", "/platform/db-backup"),
   getUpdateReport: () => request<UpdateReport>("GET", "/updates/report"),
 
