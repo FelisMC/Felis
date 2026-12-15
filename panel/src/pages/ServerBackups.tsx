@@ -12,9 +12,27 @@ import { awaitExport, saveDownload } from "@/lib/download";
 import { STATUS_POLL_FAST_MS, STATUS_POLL_SLOW_MS, useAsync, usePolling } from "@/lib/hooks";
 import { canManageRole, canOperateRole, ownershipPending, resolveServerAccessRole } from "@/lib/ownership";
 import { useTier } from "@/lib/tier";
+import type { BackupView } from "@/lib/types";
 import { BackupJobHistoryCard } from "./backups/BackupJobHistoryCard";
 import type { ExportTarget } from "./backups/BackupRow";
 import { BACKUP_PAGE_SIZE, BackupsTableCard, liveBackupTitle, worldExportTitle } from "./backups/BackupsTableCard";
+
+const PACK_POLL_MS = 3000;
+const PACK_UNSEEN_LIMIT = 10;
+
+class PackFailed extends Error {
+  constructor(readonly reason?: string) {
+    super(reason ?? "backup failed");
+  }
+}
+
+function exportError(t: (key: string, opts?: Record<string, unknown>) => string, target: ExportTarget, e: unknown): string {
+  if (e instanceof PackFailed) return e.reason ? t("export_failed_because", { reason: e.reason }) : t("export_failed");
+  const code = (e as { code?: string })?.code;
+  if (target.kind === "world" && code === "backup_cooldown") return t("export_world_cooldown");
+  if (target.kind === "world" && code === "not_stopped") return t("backup_requires_settled");
+  return humanizeError(e);
+}
 
 export function ServerBackups() {
   const { name = "" } = useParams();
@@ -108,14 +126,46 @@ export function ServerBackups() {
     };
   }, []);
 
+  const [packing, setPacking] = useState(false);
+
+  // packWorld takes a fresh backup and resolves with it once its Job has recorded it, so the download never holds the world.
+  async function packWorld(): Promise<BackupView | null> {
+    const [jobsBefore, latestBefore] = await Promise.all([
+      api.serverJobs(name),
+      api.listBackups({ server: name, limit: 1 }),
+    ]);
+    const known = new Set(jobsBefore.filter((j) => j.kind === "backup").map((j) => j.name));
+    const previous = latestBefore.backups[0]?.id;
+    await api.backupNow(name);
+    jobsQ.reload();
+    let unseen = 0;
+    while (alive.current) {
+      await new Promise((resolve) => setTimeout(resolve, PACK_POLL_MS));
+      const job = (await api.serverJobs(name)).find((j) => j.kind === "backup" && !known.has(j.name));
+      if (job?.state === "failed") throw new PackFailed(job.message);
+      if (job?.state === "running") continue;
+      const latest = (await api.listBackups({ server: name, limit: 1 })).backups[0];
+      if (latest && latest.id !== previous) return latest;
+      if (!job && ++unseen >= PACK_UNSEEN_LIMIT) throw new PackFailed();
+    }
+    return null;
+  }
+
   async function runExport(target: ExportTarget) {
     if (exportRun.current) return;
     exportRun.current = true;
     setExporting(target);
     setBackupMsg(null);
     try {
-      const tk =
-        target.kind === "world" ? await api.startWorldExport(name) : await api.startBackupExport(name, target.id);
+      let backupID = target.kind === "backup" ? target.id : "";
+      if (target.kind === "world") {
+        setPacking(true);
+        const packed = await packWorld();
+        if (!packed) return;
+        setPacking(false);
+        backupID = packed.id;
+      }
+      const tk = await api.startBackupExport(name, backupID);
       jobsQ.reload();
       const s = await awaitExport(tk.ticket, () => alive.current);
       if (s === null) return;
@@ -133,15 +183,12 @@ export function ServerBackups() {
       });
     } catch (e) {
       if (!alive.current) return;
-      const code = (e as { code?: string })?.code;
-      setBackupMsg({
-        kind: "error",
-        text: target.kind === "world" && code === "not_stopped" ? t("export_requires_stopped") : humanizeError(e),
-      });
+      setBackupMsg({ kind: "error", text: exportError(t, target, e) });
     } finally {
       exportRun.current = false;
       if (alive.current) {
         setExporting(null);
+        setPacking(false);
         jobsQ.reload();
       }
     }
@@ -173,8 +220,8 @@ export function ServerBackups() {
               size="sm"
               variant="outline"
               onClick={() => runExport({ kind: "world" })}
-              disabled={exporting !== null || phase !== "Stopped" || worldBusy}
-              title={worldExportTitle(t, exporting, phase, worldBusy)}
+              disabled={exporting !== null || backingUp || !backupReady || worldBusy}
+              title={worldExportTitle(t, exporting, backupReady, worldBusy)}
             >
               {exporting?.kind === "world" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
               {exporting?.kind === "world" ? t("export_preparing") : t("export_world")}
@@ -209,7 +256,7 @@ export function ServerBackups() {
             className="flex items-center gap-2 rounded-md border border-sky-500/20 bg-sky-500/10 p-3 text-sm text-sky-600 dark:text-sky-400"
           >
             <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
-            <p>{t(exporting.kind === "world" ? "export_progress_world" : "export_progress_backup")}</p>
+            <p>{t(packing ? "export_progress_world" : "export_progress_backup")}</p>
           </div>
         )}
         {backupMsg && <MessageLine kind={backupMsg.kind} message={backupMsg.text} />}

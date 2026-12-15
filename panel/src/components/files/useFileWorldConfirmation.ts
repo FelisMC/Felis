@@ -6,16 +6,42 @@ import { touchesWorld, worldDirectories } from "./worldPaths";
 
 export type FileWorldConfirmation = ReturnType<typeof useFileWorldConfirmation>;
 
+const CONFIRMED_PREFIX = "felis:files:live-world-ok:";
+
+function remembered(server: string): boolean {
+  try {
+    return localStorage.getItem(CONFIRMED_PREFIX + server) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function remember(server: string, value: boolean): void {
+  try {
+    if (value) localStorage.setItem(CONFIRMED_PREFIX + server, "1");
+    else localStorage.removeItem(CONFIRMED_PREFIX + server);
+  } catch {
+    /* storage unavailable */
+  }
+}
+
 export function useFileWorldConfirmation(server: string, owned: boolean, live: boolean) {
   const { t } = useTranslation("files");
-  const [confirmed, setConfirmedState] = useState(false);
+  const [confirmed, setConfirmedState] = useState(() => remembered(server));
   // Handlers read the ref so an action resumed right after confirming sees it.
-  const confirmedRef = useRef(false);
-  const setConfirmed = useCallback((value: boolean) => {
-    confirmedRef.current = value;
-    setConfirmedState(value);
-  }, []);
-  useEffect(() => setConfirmed(false), [server, live, setConfirmed]);
+  const confirmedRef = useRef(confirmed);
+  const setConfirmed = useCallback(
+    (value: boolean) => {
+      confirmedRef.current = value;
+      setConfirmedState(value);
+      remember(server, value);
+    },
+    [server],
+  );
+  useEffect(() => {
+    confirmedRef.current = remembered(server);
+    setConfirmedState(confirmedRef.current);
+  }, [server]);
   const [pending, setPending] = useState<(() => void) | null>(null);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- Retain observed directory names until the next server run.
   const known = useMemo(() => new Set<string>(), [server, live]);

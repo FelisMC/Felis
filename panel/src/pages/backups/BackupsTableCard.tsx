@@ -10,12 +10,12 @@ export const BACKUP_PAGE_SIZE = 20;
 export function worldExportTitle(
   t: (key: string) => string,
   exporting: { kind: string } | null,
-  phase: string,
+  backupReady: boolean,
   worldBusy: boolean,
 ): string | undefined {
   if (exporting?.kind === "backup") return t("export_another");
   if (exporting) return undefined;
-  if (phase !== "Stopped") return t("export_requires_stopped");
+  if (!backupReady) return t("backup_requires_settled");
   return t(worldBusy ? "export_world_busy" : "export_world_hint");
 }
 

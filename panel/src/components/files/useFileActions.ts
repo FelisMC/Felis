@@ -293,7 +293,6 @@ export function useFileActions({
     waitTitle,
     fileOps,
     held,
-    refreshWorldJobs: worldJobs.refresh,
     uploads,
     showConflicts,
     resetActionsOnServerChange,

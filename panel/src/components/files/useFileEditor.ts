@@ -5,7 +5,6 @@ import { imageMime } from "@/components/files/imagePreview";
 import { joinPath, SECRET_CONFIG_PATH } from "@/components/files/names";
 import { YAML_FIELDS } from "@/components/files/yamlFields";
 import { api, humanizeError } from "@/lib/api";
-import { awaitExport } from "@/lib/download";
 import { useUnsavedGuard } from "@/lib/hooks";
 import type { ServerFileEntry } from "@/lib/types";
 import { MAX_READ_BYTES, MAX_WRITE_BYTES, type FileMessage, type OpenFile } from "./serverFiles.utils";
@@ -22,7 +21,6 @@ export function useFileEditor({
   load,
   reloadWorlds,
   requireWorldConfirmation,
-  onWorldJobActivity,
   setSelected,
   setMsg,
 }: {
@@ -37,7 +35,6 @@ export function useFileEditor({
   load: (p: string, cached?: boolean) => Promise<void>;
   reloadWorlds: () => void;
   requireWorldConfirmation: (paths: readonly string[]) => void;
-  onWorldJobActivity: () => void;
   setSelected: (path: string | null) => void;
   setMsg: (msg: FileMessage | null) => void;
 }) {
@@ -45,24 +42,15 @@ export function useFileEditor({
   const [open, setOpen] = useState<OpenFile | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
   const [image, setImage] = useState<{ path: string; url: string } | null>(null);
-  const previewAbort = useRef<AbortController | null>(null);
   const openingSeq = useRef(0);
-  const alive = useRef(true);
   const [saving, setSaving] = useState(false);
   const [reloading, setReloading] = useState(false);
   const [configValid, setConfigValid] = useState(true);
   const [paperGlobalOpen, setPaperGlobalOpen] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
 
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
   useEffect(() => () => { ++openingSeq.current; }, []);
   useEffect(() => () => { if (image) URL.revokeObjectURL(image.url); }, [image]);
-  useEffect(() => () => previewAbort.current?.abort(), []);
 
   const invalidConfig = !!open && (open.path === "server.properties" || !!YAML_FIELDS[open.path]) && !configValid;
   const dirty = open !== null && open.editable && open.text !== open.original;
@@ -72,7 +60,6 @@ export function useFileEditor({
 
   function resetEditorOnServerChange() {
     setImage(null);
-    previewAbort.current?.abort();
     setOpen(null);
     setPaperGlobalOpen(false);
     setOpening(null);
@@ -86,7 +73,6 @@ export function useFileEditor({
       return;
     }
     ++openingSeq.current;
-    previewAbort.current?.abort();
     setOpening(null);
     setOpen(null);
   }
@@ -138,19 +124,12 @@ export function useFileEditor({
       const ticket = ++openingSeq.current;
       setOpening(p);
       try {
-        const tk = await api.downloadServerFile(name, p, false);
-        const result = await awaitExport(tk.ticket, () => alive.current && ticket === openingSeq.current);
-        if (!result) return;
-        if (result.state === "failed") throw new Error(t("download_failed"));
-        const controller = new AbortController();
-        previewAbort.current = controller;
-        const blob = await api.previewServerFile(tk.ticket, MAX_READ_BYTES, controller.signal);
+        const r = await api.readServerFile(name, p);
         if (ticket !== openingSeq.current) return;
-        const bytes = new Uint8Array(await blob.arrayBuffer());
+        const bytes = new Uint8Array(base64ToBytes(r.content ?? ""));
         const mime = imageMime(bytes);
         if (!mime) throw new Error(t("image_invalid"));
         setImage({ path: p, url: URL.createObjectURL(new Blob([bytes], { type: mime })) });
-        onWorldJobActivity();
       } catch (e) {
         if (ticket === openingSeq.current) setMsg({ kind: "error", text: humanizeError(e) });
       } finally {

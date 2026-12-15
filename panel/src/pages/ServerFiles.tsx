@@ -103,7 +103,6 @@ export function ServerFiles() {
     load: listing.load,
     reloadWorlds,
     requireWorldConfirmation,
-    onWorldJobActivity: actions.refreshWorldJobs,
     setSelected,
     setMsg,
   });

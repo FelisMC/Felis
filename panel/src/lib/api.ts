@@ -854,9 +854,6 @@ export const api = rejectingSync({
   startBackupExport: (name: string, id: string) =>
     request<ExportTicket>("POST", urlPath`/servers/${name}/backups/${id}/export`),
 
-  startWorldExport: (name: string) =>
-    request<ExportTicket>("POST", urlPath`/servers/${name}/world/export`),
-
   exportStatus: (ticket: string) => request<ExportStatus>("GET", urlPath`/exports/${ticket}`),
 
   exportDownloadURL: async (ticket: string) => {
@@ -1052,26 +1049,6 @@ export const api = rejectingSync({
 
   downloadServerFiles: (name: string, paths: string[]) =>
     request<ExportTicket>("POST", urlPath`/servers/${name}/files/download`, { paths }),
-
-  previewServerFile: async (ticket: string, maxBytes: number, signal?: AbortSignal) => {
-    const response = await fetchOK(urlPath`/exports/${ticket}/download`, { method: "GET", signal });
-    const reader = response.body?.getReader();
-    if (!reader) throw clientError("read_damaged");
-    const chunks: Uint8Array<ArrayBuffer>[] = [];
-    let size = 0;
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        size += value.length;
-        if (size > maxBytes) throw clientError("too_large");
-        chunks.push(new Uint8Array(value));
-      }
-      return new Blob(chunks);
-    } finally {
-      await reader.cancel();
-    }
-  },
 
   // Link codes originate in-game; the web client can only redeem them.
   linkStatus: () => request<LinkStatus>("POST", "/account/link/start"),

@@ -438,6 +438,6 @@
   "properties_field_spawn_npcs": "NPC spawning (legacy)",
   "properties_hint_spawn_npcs": "Applies through 1.21.1 and was removed in 1.21.2 without a direct equivalent game rule. Shown only when this property exists.",
   "live_world_ask_title": "The server is running. Change world files anyway?",
-  "live_world_ask_body": "A running server keeps writing to its world folder, so files changed now may be overwritten or corrupt the save. Stopping the server first is safer. Once you continue, the panel will not ask again until the server restarts.",
+  "live_world_ask_body": "A running server keeps writing to its world folder, so files changed now may be overwritten or corrupt the save. Stopping the server first is safer. Once you continue, this browser will not ask again for this server; clear the risk acknowledgement in an action dialog to be asked again.",
   "live_world_ask_confirm": "Continue anyway"
 }

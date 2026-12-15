@@ -33,15 +33,15 @@ type Exporter interface {
 }
 
 const (
-	exportMaxActive  = 2 // admitted active exports, install-wide
+	exportMaxActive  = 4 // admitted active exports, install-wide
 	exportMaxPerUser = 1
-	exportPerHour    = 6 // starts per user per hour
+	exportPerHour    = 12 // starts per user per hour
 	exportCopyBuffer = 32 << 10
 
 	// File downloads have separate limits so small config downloads do not block world exports.
-	fileExportMaxActive  = 4
-	fileExportMaxPerUser = 2
-	fileExportPerHour    = 30
+	fileExportMaxActive  = 8
+	fileExportMaxPerUser = 4
+	fileExportPerHour    = 120
 )
 
 type exportClass struct {
