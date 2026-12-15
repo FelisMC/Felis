@@ -719,7 +719,7 @@ export interface paths {
         put?: never;
         /**
          * Scale an owned game workload to zero independently of Operator and RCON.
-         * @description Owner only; fresh authentication and exact name confirmation required. A 202 acknowledges scaling, not process exit. Normal Pod termination grace is retained.
+         * @description Owner only; confirm must equal the server name, which the panel fills in after a single confirmation. A 202 acknowledges scaling, not process exit. Normal Pod termination grace is retained.
          */
         post: operations["emergencyStop"];
         delete?: never;
@@ -777,7 +777,7 @@ export interface paths {
         put?: never;
         /**
          * Give the server to an account (Owner).
-         * @description Works like a claim by that account: the wake list and the tags are cleared and the server counts towards the new owner's quota. A server that passes the quota is refused with 409 quota_exceeded unless allow_over_quota is true. Audited as server.assign with owner_from, owner_to and over_quota.
+         * @description The server keeps its settings, including tags, the wake list, startup settings and extra ports; collaborators are removed and schedules wait for the new owner to save them again. The server counts towards the new owner's quota. A server that passes the quota is refused with 409 quota_exceeded unless allow_over_quota is true. Audited as server.assign with owner_from, owner_to and over_quota.
          */
         post: operations["assignServer"];
         delete?: never;
@@ -849,7 +849,7 @@ export interface paths {
         put?: never;
         /**
          * Submit a console command during startup or running (owner-or-admin).
-         * @description Requires desiredState Running and phase Starting or Running, but not readiness. Maintenance blocks input without creating a world volume. Commands are single-line and limited to 1024 UTF-8 bytes. RCON is tried first for its reply. Only failure before command execution starts may fall back once to the running game container's stdin. The fixed attach sends one line without a TTY and without reading stdout or stderr. Commands to one server are serialized and waiting is cancelable. Once execution starts, loss of a reply or interrupted delivery returns command_outcome_unknown and never automatically sends a second command. A stdin success confirms submission, not completion; check the console log for results. An older Pod without stdin needs a normal restart. RCON passwords are never accepted or returned. op, deop and LuckPerms commands, typed directly or inside execute or return run, need manage access; an operator collaborator gets 403 permission_command_needs_manager.
+         * @description Requires desiredState Running and phase Starting or Running, but not readiness. Maintenance blocks input without creating a world volume. Commands are single-line and limited to 1024 UTF-8 bytes. RCON is tried first for its reply. Only failure before command execution starts may fall back once to the running game container's stdin. The fixed attach sends one line without a TTY and without reading stdout or stderr. Commands to one server are serialized and waiting is cancelable. Once execution starts, loss of a reply or interrupted delivery returns command_outcome_unknown and never automatically sends a second command. A stdin success confirms submission, not completion; check the console log for results. An older Pod without stdin needs a normal restart. RCON passwords are never accepted or returned. op, deop and LuckPerms commands, typed directly or inside execute or return run, need manage access; an operator collaborator gets 403 permission_command_needs_manager. A bare stop command (also /stop or minecraft:stop) is not sent to the game; it performs the same stop as POST /servers/{name}/stop and returns transport platform.
          */
         post: operations["command"];
         delete?: never;
@@ -2455,7 +2455,7 @@ export interface paths {
         put?: never;
         /**
          * Start downloading one backup (owner-or-admin plus a former-owner match).
-         * @description Starts a Job that reads the archive from the backup store and hands it to felis-api, which streams it to the browser (poll GET /exports/{ticket}, then open its download). The Job checks the archive against the sha256 recorded when it was written as it streams; a mismatch cuts the download off short of its end. On the way out config/paper-global.yml (the cluster's forwarding secret) is left out and server.properties has its rcon.password and forwarding-secrets redacted, so the download carries no Content-Length. A user gets 404 for a backup outside their scope, as their list never shows it. One export per user at a time, 2 across the install, 6 per user per hour.
+         * @description Starts a Job that reads the archive from the backup store and hands it to felis-api, which streams it to the browser (poll GET /exports/{ticket}, then open its download). The Job checks the archive against the sha256 recorded when it was written as it streams; a mismatch cuts the download off short of its end. On the way out config/paper-global.yml (the cluster's forwarding secret) is left out and server.properties has its rcon.password and forwarding-secrets redacted, so the download carries no Content-Length. A user gets 404 for a backup outside their scope, as their list never shows it. One export per user at a time, 4 across the install, 12 per user per hour.
          */
         post: operations["exportBackup"];
         delete?: never;
@@ -2475,7 +2475,7 @@ export interface paths {
         put?: never;
         /**
          * Start downloading a stopped server's world as it is now (owner-or-admin).
-         * @description Starts a Job that archives the server's data volume, read-only, and hands it to felis-api, which streams it to the browser (poll GET /exports/{ticket}, then open its download). The server must be fully stopped, and it cannot start until the download has ended or the Job's 2 hour deadline passes. The same two files are guarded as in a backup export, matched by the file itself, so a link to either under another name is guarded too. Same limits as a backup export.
+         * @description Starts a Job that archives the server's data volume, read-only, and hands it to felis-api, which streams it to the browser (poll GET /exports/{ticket}, then open its download). The server must be fully stopped, and it cannot start until the download has ended or the Job's 2 hour deadline passes. The same two files are guarded as in a backup export, matched by the file itself, so a link to either under another name is guarded too. Same limits as a backup export. The panel's Export world takes a backup (POST /servers/{name}/backup) and exports that backup instead, so the server can run or start during the download.
          */
         post: operations["exportWorld"];
         delete?: never;
@@ -2687,7 +2687,7 @@ export interface paths {
         put?: never;
         /**
          * Download a file, folder or selection from a server's world (owner-or-admin).
-         * @description An export (poll GET /exports/{ticket}, then open its download): a Job reads the file, or zips the folder, from the world volume read-only and hands it to felis-api, which streams it to the browser. A file saves under its own name with its length; a folder as NAME.zip, or a JSON paths selection as a zip, streamed without one, with symbolic links, devices and sockets left out. config/paper-global.yml, the cluster's forwarding secret, is refused as a file and left out of a folder, and server.properties goes out with its rcon.password and forwarding-secrets redacted; both are matched by the file itself, so a link to either under another name is guarded too. The server cannot start while a stopped-server download holds the maintenance lock. Two file downloads per user at a time, 4 across the install, 30 per user per hour, counted apart from world and backup exports. Audited as file.download.
+         * @description An export (poll GET /exports/{ticket}, then open its download): a Job reads the file, or zips the folder, from the world volume read-only and hands it to felis-api, which streams it to the browser. A file saves under its own name with its length; a folder as NAME.zip, or a JSON paths selection as a zip, streamed without one, with symbolic links, devices and sockets left out. config/paper-global.yml, the cluster's forwarding secret, is refused as a file and left out of a folder, and server.properties goes out with its rcon.password and forwarding-secrets redacted; both are matched by the file itself, so a link to either under another name is guarded too. The server cannot start while a stopped-server download holds the maintenance lock. Four file downloads per user at a time, 8 across the install, 120 per user per hour, counted apart from world and backup exports. The panel previews images through GET /servers/{name}/file, so previews never count here. Audited as file.download.
          */
         post: operations["downloadServerFile"];
         delete?: never;
@@ -4031,7 +4031,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Sign in with Owner high-risk fallback password (returns 403 when disabled) */
+        /** Sign in with the Owner password (403 while no Owner has set one) */
         post: operations["authPasswordLogin"];
         delete?: never;
         options?: never;
@@ -4098,10 +4098,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Return whether Owner high-risk password fallback is enabled */
+        /** Return whether the Owner has set a sign-in password */
         get: operations["getOwnerPasswordStatus"];
         put?: never;
-        /** Enable Owner high-risk strong password fallback after explicit risk acknowledgement */
+        /** Set or change the Owner sign-in password */
         post: operations["setOwnerPassword"];
         /** Wipe Owner password hash and disable password sign-in */
         delete: operations["disableOwnerPassword"];
@@ -4886,10 +4886,10 @@ export interface components {
         /** @description Why the platform stopped the server on its own; cleared once it starts again. */
         AutoStopInfo: {
             /**
-             * @description Idle after sitting empty, Crashed with restarts off, CrashLimit after too many crashes in a row, HostRestarted when set not to resume, or DiskFull after reaching the disk quota.
+             * @description Idle after sitting empty, Exited after the process ended with exit code 0 (such as /stop typed in game), Crashed with restarts off, CrashLimit after too many crashes in a row, HostRestarted when set not to resume, or DiskFull after reaching the disk quota.
              * @enum {string}
              */
-            reason: "Idle" | "Crashed" | "CrashLimit" | "HostRestarted" | "DiskFull";
+            reason: "Idle" | "Exited" | "Crashed" | "CrashLimit" | "HostRestarted" | "DiskFull";
             /** Format: date-time */
             at: string;
         };
@@ -5329,10 +5329,10 @@ export interface components {
             /** @description RCON reply; empty when a line was submitted through stdin. */
             output: string;
             /**
-             * @description stdin confirms submission only; command results remain in the console log.
+             * @description stdin confirms submission only; command results remain in the console log. platform means a stop command was performed as a normal platform stop.
              * @enum {string}
              */
-            transport: "rcon" | "stdin";
+            transport: "rcon" | "stdin" | "platform";
         };
         ExtensionMetadata: {
             /** @description Identity declared by the plugin or mod. */
@@ -5777,7 +5777,7 @@ export interface components {
             expires_at: string;
             /**
              * Format: date-time
-             * @description When the session last authenticated a request, recorded at most once a minute. A staff session idle for 30 minutes stops authenticating and leaves the list.
+             * @description When the session last authenticated a request, recorded at most once a minute. Each recorded request also moves expires_at to 12 hours later.
              */
             last_seen_at: string;
             /** @description The browser's User-Agent at sign-in (at most 256 bytes; empty when none was sent). */
@@ -16643,7 +16643,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description The context_sha256 the admin reviewed: the X-Felis-Context-Sha256 header of the context they downloaded. It must be the current context and the one this admin account downloaded most recently. */
+                    /** @description The context_sha256 the admin is approving, as shown in the submission list or the X-Felis-Context-Sha256 header of a downloaded context. It must match the current context; downloading it first is optional. */
                     expected_digest: string;
                 };
             };
@@ -16662,7 +16662,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description The submission has already been reviewed (already_reviewed), the context was uploaded again after this admin's latest download (context_changed), or this admin has never downloaded it (context_not_reviewed). */
+            /** @description The submission has already been reviewed (already_reviewed), or the context was uploaded again so expected_digest no longer matches (context_changed). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -16816,7 +16816,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Password login disabled by default */
+            /** @description No Owner has set a password (password_login_disabled) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16912,7 +16912,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Owner password fallback status */
+            /** @description Owner password status */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -16931,18 +16931,27 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    /** @description At least 12 characters and at most 128 bytes. */
                     password: string;
-                    acknowledge_risk: boolean;
                 };
             };
         };
         responses: {
-            /** @description Owner password fallback enabled */
+            /** @description Owner password set */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description The password is shorter than 12 characters or longer than 128 bytes (weak_password). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
             };
         };
     };
@@ -16955,7 +16964,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Owner password fallback disabled */
+            /** @description Owner password removed */
             200: {
                 headers: {
                     [name: string]: unknown;

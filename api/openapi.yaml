@@ -1222,8 +1222,8 @@ components:
       properties:
         reason:
           type: string
-          enum: [Idle, Crashed, CrashLimit, HostRestarted, DiskFull]
-          description: Idle after sitting empty, Crashed with restarts off, CrashLimit after too many crashes in a row, HostRestarted when set not to resume, or DiskFull after reaching the disk quota.
+          enum: [Idle, Exited, Crashed, CrashLimit, HostRestarted, DiskFull]
+          description: Idle after sitting empty, Exited after the process ended with exit code 0 (such as /stop typed in game), Crashed with restarts off, CrashLimit after too many crashes in a row, HostRestarted when set not to resume, or DiskFull after reaching the disk quota.
         at: { type: string, format: date-time }
 
     ServerEvent:
@@ -1738,7 +1738,7 @@ components:
       properties:
         name: { type: string }
         output: { type: string, description: RCON reply; empty when a line was submitted through stdin. }
-        transport: { type: string, enum: [rcon, stdin], description: 'stdin confirms submission only; command results remain in the console log.' }
+        transport: { type: string, enum: [rcon, stdin, platform], description: 'stdin confirms submission only; command results remain in the console log. platform means a stop command was performed as a normal platform stop.' }
 
     ExtensionMetadata:
       type: object
@@ -2321,8 +2321,7 @@ components:
           format: date-time
           description: >-
             When the session last authenticated a request, recorded at most once a
-            minute. A staff session idle for 30 minutes stops authenticating and
-            leaves the list.
+            minute. Each recorded request also moves expires_at to 12 hours later.
         user_agent:
           type: string
           description: The browser's User-Agent at sign-in (at most 256 bytes; empty when none was sent).
@@ -4069,7 +4068,7 @@ paths:
       tags: [servers]
       operationId: emergencyStop
       summary: Scale an owned game workload to zero independently of Operator and RCON.
-      description: Owner only; fresh authentication and exact name confirmation required. A 202 acknowledges scaling, not process exit. Normal Pod termination grace is retained.
+      description: Owner only; confirm must equal the server name, which the panel fills in after a single confirmation. A 202 acknowledges scaling, not process exit. Normal Pod termination grace is retained.
       x-felis-face: [external]
       x-felis-tier: owner
       security: [{ sessionCookie: [] }]
@@ -4225,8 +4224,10 @@ paths:
       operationId: assignServer
       summary: Give the server to an account (Owner).
       description: >
-        Works like a claim by that account: the wake list and the tags are cleared
-        and the server counts towards the new owner's quota. A server that passes
+        The server keeps its settings, including tags, the wake list, startup
+        settings and extra ports; collaborators are removed and schedules wait
+        for the new owner to save them again. The server counts towards the new
+        owner's quota. A server that passes
         the quota is refused with 409 quota_exceeded unless allow_over_quota is
         true. Audited as server.assign with owner_from, owner_to and over_quota.
       x-felis-face: [external]
@@ -4383,7 +4384,9 @@ paths:
         RCON passwords are never accepted or returned. op, deop and LuckPerms
         commands, typed directly or inside execute or return run, need manage
         access; an operator collaborator gets 403
-        permission_command_needs_manager.
+        permission_command_needs_manager. A bare stop command (also /stop or
+        minecraft:stop) is not sent to the game; it performs the same stop as
+        POST /servers/{name}/stop and returns transport platform.
       x-felis-face: [external]
       x-felis-tier: app
       security: [{ sessionCookie: [] }]
@@ -8131,7 +8134,7 @@ paths:
         (the cluster's forwarding secret) is left out and server.properties has
         its rcon.password and forwarding-secrets redacted, so the download carries no Content-Length.
         A user gets 404 for a backup outside their scope, as their list never
-        shows it. One export per user at a time, 2 across the install, 6 per
+        shows it. One export per user at a time, 4 across the install, 12 per
         user per hour.
       x-felis-face: [external]
       x-felis-tier: app
@@ -8187,7 +8190,10 @@ paths:
         stopped, and it cannot start until the download has ended or the Job's
         2 hour deadline passes. The same two files are guarded as in a backup
         export, matched by the file itself, so a link to either under another
-        name is guarded too. Same limits as a backup export.
+        name is guarded too. Same limits as a backup export. The panel's
+        Export world takes a backup (POST /servers/{name}/backup) and exports
+        that backup instead, so the server can run or start during the
+        download.
       x-felis-face: [external]
       x-felis-tier: app
       security: [{ sessionCookie: [] }]
@@ -9069,9 +9075,10 @@ paths:
         its rcon.password and forwarding-secrets redacted; both are matched by the file itself, so a
         link to either under another name is guarded too. The server cannot
         start while a stopped-server download holds the maintenance lock.
-        Two file downloads per user at a
-        time, 4 across the install, 30 per user per hour, counted apart from
-        world and backup exports. Audited as file.download.
+        Four file downloads per user at a
+        time, 8 across the install, 120 per user per hour, counted apart from
+        world and backup exports. The panel previews images through
+        GET /servers/{name}/file, so previews never count here. Audited as file.download.
       x-felis-face: [external]
       x-felis-tier: app
       security: [{ sessionCookie: [] }]
@@ -12651,9 +12658,9 @@ paths:
                 expected_digest:
                   type: string
                   description: >-
-                    The context_sha256 the admin reviewed: the X-Felis-Context-Sha256 header of
-                    the context they downloaded. It must be the current context and the one this
-                    admin account downloaded most recently.
+                    The context_sha256 the admin is approving, as shown in the submission list
+                    or the X-Felis-Context-Sha256 header of a downloaded context. It must match
+                    the current context; downloading it first is optional.
       responses:
         '200':
           description: The approved submission, with the linked build id.
@@ -12670,9 +12677,8 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           description: >-
-            The submission has already been reviewed (already_reviewed), the context was
-            uploaded again after this admin's latest download (context_changed), or this
-            admin has never downloaded it (context_not_reviewed).
+            The submission has already been reviewed (already_reviewed), or the context was
+            uploaded again so expected_digest no longer matches (context_changed).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -12811,7 +12817,7 @@ paths:
     post:
       operationId: authPasswordLogin
       tags: [auth]
-      summary: Sign in with Owner high-risk fallback password (returns 403 when disabled)
+      summary: Sign in with the Owner password (403 while no Owner has set one)
       x-felis-face: [external]
       x-felis-tier: public
       requestBody:
@@ -12828,7 +12834,7 @@ paths:
         "200":
           description: Authenticated Owner session created
         "403":
-          description: Password login disabled by default
+          description: No Owner has set a password (password_login_disabled)
   /api/v1/account/totp:
     get:
       operationId: getAccountTOTP
@@ -12885,17 +12891,17 @@ paths:
     get:
       operationId: getOwnerPasswordStatus
       tags: [account]
-      summary: Return whether Owner high-risk password fallback is enabled
+      summary: Return whether the Owner has set a sign-in password
       x-felis-face: [external]
       x-felis-tier: owner
       x-felis-setup-allowed: true
       responses:
         "200":
-          description: Owner password fallback status
+          description: Owner password status
     post:
       operationId: setOwnerPassword
       tags: [account]
-      summary: Enable Owner high-risk strong password fallback after explicit risk acknowledgement
+      summary: Set or change the Owner sign-in password
       x-felis-face: [external]
       x-felis-tier: owner
       x-felis-setup-allowed: true
@@ -12905,13 +12911,19 @@ paths:
           application/json:
             schema:
               type: object
-              required: [password, acknowledge_risk]
+              required: [password]
               properties:
-                password: { type: string }
-                acknowledge_risk: { type: boolean }
+                password:
+                  type: string
+                  description: At least 12 characters and at most 128 bytes.
       responses:
         "200":
-          description: Owner password fallback enabled
+          description: Owner password set
+        "400":
+          description: The password is shorter than 12 characters or longer than 128 bytes (weak_password).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
     delete:
       operationId: disableOwnerPassword
       tags: [account]
@@ -12921,4 +12933,4 @@ paths:
       x-felis-setup-allowed: true
       responses:
         "200":
-          description: Owner password fallback disabled
+          description: Owner password removed
