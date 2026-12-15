@@ -27,7 +27,6 @@ export function SubmissionsPage({ embedded = false }: { embedded?: boolean } = {
 
   const [approvingId, setApprovingId] = useState<string | null>(null);
   const [approvingFallback, setApprovingFallback] = useState<Submission | null>(null);
-  const [manualDigest, setManualDigest] = useState("");
   const [rejectDialogOpen, setRejectDialogOpen] = useState(false);
   const [rejectingId, setRejectingId] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState("");
@@ -100,7 +99,6 @@ export function SubmissionsPage({ embedded = false }: { embedded?: boolean } = {
   function openApproveDialog(sub: Submission) {
     setApprovingId(sub.id);
     setApprovingFallback(sub);
-    setManualDigest("");
     setActionError(null);
   }
 
@@ -113,7 +111,6 @@ export function SubmissionsPage({ embedded = false }: { embedded?: boolean } = {
       await api.approveSubmission(approvingSub.id, expectedDigest);
       setApprovingId(null);
       setApprovingFallback(null);
-      setManualDigest("");
       reload();
     } catch (err) {
       setActionError(humanizeError(err));
@@ -300,7 +297,6 @@ export function SubmissionsPage({ embedded = false }: { embedded?: boolean } = {
       <ApproveSubmissionDialog
         submission={approvingSub}
         reviewedDigest={approvingSub ? reviewedDigestOf(approvingSub) : undefined}
-        manualDigest={manualDigest}
         locale={locale}
         now={now}
         busy={!!busyId}
@@ -312,11 +308,9 @@ export function SubmissionsPage({ embedded = false }: { embedded?: boolean } = {
           if (!o) {
             setApprovingId(null);
             setApprovingFallback(null);
-            setManualDigest("");
             setActionError(null);
           }
         }}
-        onManualDigestChange={setManualDigest}
         onDownloadContext={() => {
           if (approvingSub) void handleDownloadContext(approvingSub);
         }}

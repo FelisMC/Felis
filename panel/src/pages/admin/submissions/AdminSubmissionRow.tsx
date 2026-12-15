@@ -61,14 +61,8 @@ export function AdminSubmissionRow({
   onDownloadContext,
 }: AdminSubmissionRowProps) {
   const { t } = useTranslation("admin");
-  const isStale = Boolean(reviewedDigest && sub.context_sha256 && reviewedDigest !== sub.context_sha256);
-  const approveDisabled = anyBusy || !sub.context_sha256 || isStale;
-  let approveTitle = t("approve_btn");
-  if (!sub.context_sha256) {
-    approveTitle = t("approve_needs_context");
-  } else if (isStale) {
-    approveTitle = t("context_sha256_stale", { digest: (reviewedDigest ?? "").slice(0, 12) });
-  }
+  const approveDisabled = anyBusy || !sub.context_sha256;
+  const approveTitle = sub.context_sha256 ? t("approve_btn") : t("approve_needs_context");
 
   return (
     <div className="flex flex-col">

@@ -422,10 +422,7 @@ func writeSubmitError(w http.ResponseWriter, r *http.Request, err error) {
 			"submission has already been reviewed"))
 	case errors.Is(err, submit.ErrContextChanged):
 		writeError(w, r, newError(http.StatusConflict, "context_changed",
-			"the build context was uploaded again after it was reviewed; review the new upload before approving"))
-	case errors.Is(err, submit.ErrContextNotReviewed):
-		writeError(w, r, newError(http.StatusConflict, "context_not_reviewed",
-			"download and inspect this version of the build context before approving it"))
+			"the build context was uploaded again, so expected_digest no longer matches; review the new upload before approving"))
 	case errors.Is(err, submit.ErrQuotaExceeded):
 		writeError(w, r, newError(http.StatusForbidden, "submission_quota_exceeded",
 			"submission quota reached"))

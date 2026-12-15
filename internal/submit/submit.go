@@ -35,9 +35,7 @@ var (
 	ErrUploadsUnavailable = errors.New("submit: context upload transport not configured")
 	// ErrContextChanged refuses approval after a re-upload changed the reviewed digest.
 	ErrContextChanged = errors.New("submit: the build context changed since it was reviewed")
-	// ErrContextNotReviewed refuses approval until the reviewer downloads the current context digest.
-	ErrContextNotReviewed = errors.New("submit: reviewer has not downloaded this build context")
-	ErrBlobNotFound       = errors.New("submit: context blob not found")
+	ErrBlobNotFound   = errors.New("submit: context blob not found")
 	// ErrStoreUnavailable means budget checks failed before writing; the upload can retry.
 	ErrStoreUnavailable = errors.New("submit: the uploads store did not answer")
 )
@@ -129,7 +127,7 @@ type Store interface {
 	// ListSubmissions is a full scan for budgets and retention; user-facing lists must use PageSubmissions.
 	ListSubmissions(ctx context.Context) ([]Submission, error)
 	PageSubmissions(ctx context.Context, opts ListOpts) (Page, error)
-	// ApproveSubmission compare-and-sets pending status, context digest and the reviewer's latest download; only the winner may start a build.
+	// ApproveSubmission compare-and-sets pending status and context digest; only the winner may start a build.
 	ApproveSubmission(ctx context.Context, id string, reviewer Reviewer, imageRef, digest string, at time.Time) (won bool, err error)
 	// SetContextDigest returns false if the row stopped being pending.
 	SetContextDigest(ctx context.Context, id, digest string, at time.Time) (bool, error)
@@ -672,17 +670,6 @@ func (m *Manager) Approve(ctx context.Context, id string, reviewer Reviewer, exp
 			return nil, invalidf("this context was uploaded before digests were recorded; the submitter must upload it again")
 		}
 		if sub.ContextSHA256 != expectedDigest {
-			return nil, ErrContextChanged
-		}
-		latest, err := m.Store.LatestReviewDownloads(ctx, reviewer.ID, []string{id})
-		if err != nil {
-			return nil, err
-		}
-		switch latest[id] {
-		case expectedDigest:
-		case "":
-			return nil, ErrContextNotReviewed
-		default:
 			return nil, ErrContextChanged
 		}
 	}
