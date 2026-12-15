@@ -99,7 +99,6 @@ export function RetireNotice({
 
 type Mode = "release" | "delete" | "stop" | "kill";
 
-// Require the typed server name before submitting retirement.
 /** DangerZone lists the actions that stop or remove a server, each with what it costs and its own confirmation. */
 export function DangerZone({
   name,
@@ -156,9 +155,11 @@ export function DangerZone({
           </div>
         ))}
       </div>
-      {mode === "kill" ? (
+      {mode === "kill" && (
         <KillDialog name={name} label={label} onClose={() => setMode(null)} onDone={() => { setMode(null); onChanged(); }} />
-      ) : mode && (
+      )}
+      {mode === "stop" && <EmergencyStopDialog name={name} onClose={() => setMode(null)} onDone={onChanged} />}
+      {(mode === "release" || mode === "delete") && (
         <RetireDialog name={name} label={label} mode={mode} isAdmin={isAdmin} onClose={() => setMode(null)} onDone={onChanged} />
       )}
     </section>
@@ -208,7 +209,7 @@ function RetireDialog({
 }: {
   name: string;
   label: string;
-  mode: Exclude<Mode, "kill">;
+  mode: "release" | "delete";
   isAdmin: boolean;
   onClose: () => void;
   onDone: () => void;
@@ -218,25 +219,16 @@ function RetireDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const del = mode === "delete";
-  const stopping = mode === "stop";
-  const [accepted, setAccepted] = useState(false);
 
   function setOpen(open: boolean) {
     if (!open && !busy) onClose();
   }
 
   async function confirm() {
-    if (typed !== name || busy || accepted) return;
+    if (typed !== name || busy) return;
     setBusy(true);
     setError(null);
     try {
-      if (stopping) {
-        await api.emergencyStop(name, typed);
-        setAccepted(true);
-        setBusy(false);
-        onDone();
-        return;
-      }
       await api.retireServer(name, { confirm: typed, delete: del });
       setBusy(false);
       onClose();
@@ -247,30 +239,20 @@ function RetireDialog({
     }
   }
 
-  let retireTitle = t("retire_release_title", { name: label });
-  let retireConfirmLabel = t("retire_confirm_release");
-  if (stopping) {
-    retireTitle = t("emergency_stop");
-    retireConfirmLabel = t("emergency_stop");
-  } else if (del) {
-    retireTitle = t("retire_delete_title", { name: label });
-    retireConfirmLabel = t("retire_confirm_delete");
-  }
-
   return (
     <Dialog open onOpenChange={setOpen}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>{retireTitle}</DialogTitle>
-          {stopping ? <DialogDescription>{t("emergency_stop_warning")}</DialogDescription> : <DialogDescription asChild>
+          <DialogTitle>{del ? t("retire_delete_title", { name: label }) : t("retire_release_title", { name: label })}</DialogTitle>
+          <DialogDescription asChild>
             <ul className="list-disc space-y-1 pl-5 text-left">
               <li>{t("retire_step_stop")}</li>
               <li>{del ? t("retire_step_delete") : t("retire_step_release")}</li>
               <li>{isAdmin ? t("retire_step_cancel_admin") : t("retire_step_cancel_owner")}</li>
             </ul>
-          </DialogDescription>}
+          </DialogDescription>
         </DialogHeader>
-        {accepted ? <MessageLine kind="success" message={t("emergency_stop_accepted")} /> : <div className="grid gap-2">
+        <div className="grid gap-2">
           <label htmlFor="retire-confirm" className="text-sm">
             {t("retire_confirm_label")} <code className="rounded bg-muted px-1 font-mono text-xs">{name}</code>
           </label>
@@ -285,16 +267,59 @@ function RetireDialog({
             spellCheck={false}
             className="font-mono"
           />
-        </div>}
+        </div>
         {error && <MessageLine kind="error" message={error} compact />}
-        {stopping && error && <p className="text-sm text-muted-foreground">{t("emergency_stop_unknown")}</p>}
         <ConfirmFooter
           onCancel={() => setOpen(false)}
           onConfirm={() => void confirm()}
-          disabled={typed !== name || accepted}
+          disabled={typed !== name}
+          loading={busy}
+          cancelLabel={t("access_cancel")}
+          confirmLabel={del ? t("retire_confirm_delete") : t("retire_confirm_release")}
+        />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function EmergencyStopDialog({ name, onClose, onDone }: { name: string; onClose: () => void; onDone: () => void }) {
+  const { t } = useTranslation("servers");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [accepted, setAccepted] = useState(false);
+
+  async function confirm() {
+    if (busy || accepted) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.emergencyStop(name, name);
+      setAccepted(true);
+      onDone();
+    } catch (e) {
+      setError(humanizeError(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>{t("emergency_stop")}</DialogTitle>
+          <DialogDescription>{t("emergency_stop_warning")}</DialogDescription>
+        </DialogHeader>
+        {accepted && <MessageLine kind="success" message={t("emergency_stop_accepted")} />}
+        {error && <MessageLine kind="error" message={error} compact />}
+        {error && <p className="text-sm text-muted-foreground">{t("emergency_stop_unknown")}</p>}
+        <ConfirmFooter
+          onCancel={onClose}
+          onConfirm={() => void confirm()}
+          disabled={accepted}
           loading={busy}
           cancelLabel={accepted ? t("common:close_sr") : t("access_cancel")}
-          confirmLabel={retireConfirmLabel}
+          confirmLabel={t("emergency_stop")}
         />
       </DialogContent>
     </Dialog>
