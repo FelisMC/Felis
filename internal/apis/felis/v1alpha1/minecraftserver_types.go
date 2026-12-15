@@ -416,6 +416,8 @@ const (
 	StopCrashed     = "Crashed"
 	StopCrashLimit  = "CrashLimit"
 	StopHostRestart = "HostRestarted"
+	// StopExited follows a server process that ended with exit code 0, such as /stop typed in game.
+	StopExited = "Exited"
 )
 
 type AutoStop struct {

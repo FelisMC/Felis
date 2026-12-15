@@ -71,7 +71,7 @@ func TestReclaimRestartsReaperClock(t *testing.T) {
 		t.Fatalf("seed server: %v", err)
 	}
 	first := newUser(t, "user", "reclaim-a")
-	if ok, err := repo.ClaimServer(ctx, name, first.ID, nil); err != nil || !ok {
+	if ok, err := repo.ClaimServer(ctx, name, first.ID); err != nil || !ok {
 		t.Fatalf("first claim = (%v, %v)", ok, err)
 	}
 
@@ -99,7 +99,7 @@ func TestReclaimRestartsReaperClock(t *testing.T) {
 
 	second := newUser(t, "user", "reclaim-b")
 	before := time.Now()
-	if ok, err := repo.ClaimServer(ctx, name, second.ID, nil); err != nil || !ok {
+	if ok, err := repo.ClaimServer(ctx, name, second.ID); err != nil || !ok {
 		t.Fatalf("second claim = (%v, %v)", ok, err)
 	}
 	var lastActive time.Time

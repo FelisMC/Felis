@@ -14,7 +14,7 @@ var jobsGrants = []string{
 	"GRANT SELECT (version) ON schema_migrations TO %s",
 	"GRANT SELECT, INSERT, UPDATE ON world_backups TO %s",
 	"GRANT SELECT (name, owner_id, claimed_at, last_active_at, warned_3d_at, warned_1d_at, retire_requested_at, retire_delete, deleted_at)," +
-		" UPDATE (owner_id, last_active_at, warned_3d_at, warned_1d_at, retire_requested_at, retire_delete, deleted_at) ON servers TO %s",
+		" UPDATE (owner_id, last_active_at, warned_3d_at, warned_1d_at, tags, retire_requested_at, retire_delete, deleted_at) ON servers TO %s",
 	"GRANT SELECT (server_name), DELETE ON server_allowlist, server_aliases TO %s",
 	"GRANT SELECT (server_name, enabled, run_state)," +
 		" UPDATE (enabled, next_run_at, warned_for, run_state, run_step, run_resume, run_step_at, last_result, last_detail, updated_at) ON server_schedules TO %s",

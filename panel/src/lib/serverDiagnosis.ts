@@ -96,7 +96,7 @@ export function diagnoseRecovery(data: ServerStatus): RecoveryDiagnosis | null {
   const stop = data.desiredState === "Stopped" ? data.autoStop : undefined;
   const crash = data.lastCrash;
 
-  if (stop && stop.reason !== "Idle") {
+  if (stop && stop.reason !== "Idle" && stop.reason !== "Exited") {
     if (stop.reason === "DiskFull") {
       return {
         actionKind: data.diskFull ? "files" : undefined,

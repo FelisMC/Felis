@@ -256,11 +256,11 @@ func TestOwnershipChangeStopsRunningSchedules(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "claim":
-				if claimed, err := repo.ClaimServer(ctx, name, newOwner.ID, nil); err != nil || !claimed {
+				if claimed, err := repo.ClaimServer(ctx, name, newOwner.ID); err != nil || !claimed {
 					t.Fatalf("ClaimServer = (%v, %v)", claimed, err)
 				}
 			case "assign":
-				if _, _, err := repo.AssignServer(ctx, name, newOwner.ID, res, true, nil); err != nil {
+				if _, _, err := repo.AssignServer(ctx, name, newOwner.ID, res, true); err != nil {
 					t.Fatal(err)
 				}
 			}

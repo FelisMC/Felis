@@ -23,6 +23,7 @@ export function eventText(t: T, ev: ServerEvent): string {
       return t("event_hibernated");
     case "Stopped":
       if (ev.reason === "Idle") return t("event_stopped_idle");
+      if (ev.reason === "Exited") return t("event_stopped_exited");
       if (ev.reason === "WakeFailed") return t("event_stopped_wake_failed");
       if (ev.reason === "HibernationLost") return t("event_stopped_hibernation_lost");
       if (ev.reason === "Crashed" || ev.reason === "CrashLimit") return t("event_stopped_crash");
@@ -69,7 +70,7 @@ export function RecoveryNotice({
   const when = (iso: string) => formatRelative(iso, Date.now(), i18n.language);
   const diagnosis = diagnoseRecovery(data);
 
-  if (stop && stop.reason !== "Idle") {
+  if (stop && stop.reason !== "Idle" && stop.reason !== "Exited") {
     const disk = stop.reason === "DiskFull";
     const crashed = !disk && stop.reason !== "HostRestarted";
     const at = disk ? stop.at : crash?.at ?? stop.at;

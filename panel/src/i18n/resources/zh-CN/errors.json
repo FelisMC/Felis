@@ -189,7 +189,7 @@
   "feature_disabled": "当前平台运行模式或可选组件未开启此功能。",
   "team_mode_staff_only": "当前平台处于团队运维模式，仅管理员与已授权服务器协作者可访问面板。",
   "lobby_disabled": "正式大厅服务器已在平台设置中停用。如需启用，请先在平台设置中开启独立大厅服务器。",
-  "cpu_limit_required": "当前已启用 CPU 配额，必须设置正数的 CPU 上限。",
+  "cpu_limit_required": "所属账户设有 CPU 总量配额，这台服务器需要填写具体的 CPU 上限（例如 1 或 500m），不能留空。",
   "permission_command_needs_manager": "op、deop 与 LuckPerms 权限命令需要此服务器的管理组权限。",
   "console_host_missing": "更改后将没有可用的管理控制台域名。设置面板域名时，请同时填写管理控制台域名，或先设置集群根域名。",
   "console_host_unresolved": "新的管理控制台域名无法解析。请先添加指向本机的 DNS 记录再应用此更改，否则更改后将无法访问管理控制台。",

@@ -133,13 +133,18 @@ func (a *API) handleStop(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-
-	if err := a.Cluster.SetDesiredState(r.Context(), rec.Name, v1alpha1.DesiredStopped); err != nil {
-		writeLookupError(w, r, err)
-		return
+	if a.stopServer(w, r, rec.Name) {
+		writeJSON(w, http.StatusAccepted, map[string]any{"name": rec.Name, "desiredState": "Stopped"})
 	}
-	a.audit(r, "stop", rec.Name)
-	writeJSON(w, http.StatusAccepted, map[string]any{"name": rec.Name, "desiredState": "Stopped"})
+}
+
+func (a *API) stopServer(w http.ResponseWriter, r *http.Request, name string) bool {
+	if err := a.Cluster.SetDesiredState(r.Context(), name, v1alpha1.DesiredStopped); err != nil {
+		writeLookupError(w, r, err)
+		return false
+	}
+	a.audit(r, "stop", name)
+	return true
 }
 
 func (a *API) handleClaim(w http.ResponseWriter, r *http.Request) {
@@ -183,7 +188,7 @@ func (a *API) handleClaim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	claimed, err := a.Repo.ClaimServer(r.Context(), name, p.UserID, a.clearOwnerSettings)
+	claimed, err := a.Repo.ClaimServer(r.Context(), name, p.UserID)
 	if err != nil {
 		// A concurrent claim that spent the last slot surfaces here: ClaimServer re-checks quota under the per-user lock.
 		if errors.Is(err, ErrQuotaExceeded) {
@@ -505,7 +510,7 @@ func (a *API) seedAndAssignServer(w http.ResponseWriter, r *http.Request, body c
 		return nil, true
 	}
 	// Staff choose the owner deliberately, so the owner's self-service quota does not refuse it.
-	_, over, err := a.Repo.AssignServer(r.Context(), body.Name, body.OwnerID, res, true, nil)
+	_, over, err := a.Repo.AssignServer(r.Context(), body.Name, body.OwnerID, res, true)
 	if err != nil {
 		cleanupCtx, cancel := detachedCleanupCtx(r.Context())
 		if derr := a.Repo.DiscardSeededServer(cleanupCtx, body.Name, "", time.Time{}); derr != nil {
@@ -1236,8 +1241,7 @@ func (a *API) commitServerPatch(w http.ResponseWriter, r *http.Request, rec *Ser
 		StorageMB: worldStorageMB(storage),
 	}, policy)
 	if errors.Is(err, ErrCPUQuotaRequired) {
-		writeError(w, r, newError(http.StatusBadRequest, "cpu_limit_required",
-			"a positive CPU limit is required while a CPU quota is in effect"))
+		writeError(w, r, newError(http.StatusBadRequest, "cpu_limit_required", "%v", ErrCPUQuotaRequired))
 		return false
 	}
 	if errors.Is(err, ErrQuotaExceeded) {

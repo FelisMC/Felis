@@ -253,7 +253,7 @@ func (p *PGRepo) resizeServer(ctx context.Context, name string, to ResourceSpec,
 	return prev, false, tx.Commit()
 }
 
-func (p *PGRepo) ClaimServer(ctx context.Context, name, userID string, clearOwner func(context.Context, string) error) (bool, error) {
+func (p *PGRepo) ClaimServer(ctx context.Context, name, userID string) (bool, error) {
 	tx, err := p.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
@@ -300,14 +300,9 @@ func (p *PGRepo) ClaimServer(ctx context.Context, name, userID string, clearOwne
 		1, ResourceSpec{CPUMilli: cpu, MemoryMB: mem, StorageMB: stor}) {
 		return false, ErrQuotaExceeded
 	}
-	if clearOwner != nil {
-		if err := clearOwner(ctx, name); err != nil {
-			return false, err
-		}
-	}
 
 	res, err := tx.ExecContext(ctx,
-		`UPDATE servers SET owner_id = $2, claimed_at = now(), last_active_at = now(), warned_3d_at = NULL, warned_1d_at = NULL, tags = '{}'
+		`UPDATE servers SET owner_id = $2, claimed_at = now(), last_active_at = now(), warned_3d_at = NULL, warned_1d_at = NULL
 		 WHERE name = $1 AND owner_id IS NULL AND protected = false AND deleted_at IS NULL AND retire_requested_at IS NULL`,
 		name, userID)
 	if err != nil {
@@ -319,9 +314,6 @@ func (p *PGRepo) ClaimServer(ctx context.Context, name, userID string, clearOwne
 	}
 	if n != 1 {
 		return false, nil
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM server_allowlist WHERE server_name = $1`, name); err != nil {
-		return false, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM server_collaborators WHERE server_name = $1`, name); err != nil {
 		return false, err

@@ -166,7 +166,7 @@ type Store interface {
 
 	InsertBackup(ctx context.Context, rec BackupRecord) error
 
-	// ReleaseWorld clears ownership, warnings and wake grants while preserving the server row and pending deletion.
+	// ReleaseWorld clears ownership, warnings, tags and wake grants while preserving the server row and pending deletion.
 	ReleaseWorld(ctx context.Context, name string, at time.Time, clearPorts func(string) error) error
 
 	// DeleteServerRow soft-deletes only a pending deletion, leaving a newly recreated server unchanged.

@@ -40,6 +40,11 @@ func bareCommand(token string) string {
 	return token[strings.LastIndexByte(token, ':')+1:]
 }
 
+func isStopCommand(command string) bool {
+	fields := strings.Fields(strings.ToLower(command))
+	return len(fields) == 1 && bareCommand(fields[0]) == "stop"
+}
+
 func (a *API) handleCommand(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if err := validateManagedServerName(r, name); err != nil {
@@ -74,6 +79,12 @@ func (a *API) handleCommand(w http.ResponseWriter, r *http.Request) {
 				"op, deop and LuckPerms commands need manage access to this server"))
 			return
 		}
+	}
+	if isStopCommand(command) {
+		if a.stopServer(w, r, name) {
+			writeJSON(w, http.StatusOK, ConsoleCommandResult{Name: name, Transport: "platform"})
+		}
+		return
 	}
 
 	// The transport repeats this check under its per-server lock.

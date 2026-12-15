@@ -49,7 +49,7 @@ func (r *Reconciler) gamePod(ctx context.Context, server *v1alpha1.MinecraftServ
 	return &pod, nil
 }
 
-// observeRun reports stopping when a crash or host restart stops the server.
+// observeRun reports stopping when a crash, a clean exit or a host restart stops the server.
 func (r *Reconciler) observeRun(ctx context.Context, server *v1alpha1.MinecraftServer, pod *corev1.Pod) (stopping bool, err error) {
 	if pod == nil || pod.Spec.NodeName == "" || pod.DeletionTimestamp != nil {
 		return false, nil
@@ -105,6 +105,10 @@ func (r *Reconciler) observeRun(ctx context.Context, server *v1alpha1.MinecraftS
 	if exits <= 0 {
 		return false, nil
 	}
+	if !system && exitedCleanly(game) {
+		r.event(server, corev1.EventTypeNormal, "ProcessExited", "the server process exited with code 0; stopping the server")
+		return true, r.stopFor(ctx, server, v1alpha1.StopExited)
+	}
 
 	crash := v1alpha1.CrashRecord{At: r.now()}
 	if game != nil && game.LastTerminationState.Terminated != nil {
@@ -139,6 +143,13 @@ func (r *Reconciler) observeRun(ctx context.Context, server *v1alpha1.MinecraftS
 	}
 	r.event(server, corev1.EventTypeWarning, v1alpha1.EventCrashed, msg+", stopping the server")
 	return true, r.stopFor(ctx, server, reason)
+}
+
+func exitedCleanly(game *corev1.ContainerStatus) bool {
+	if game == nil || game.LastTerminationState.Terminated == nil {
+		return false
+	}
+	return game.LastTerminationState.Terminated.ExitCode == 0
 }
 
 // stopFor records AutoStop first so a lost desiredState patch is retried.

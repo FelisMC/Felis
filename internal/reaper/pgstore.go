@@ -76,7 +76,7 @@ func (s *PGStore) InsertBackup(ctx context.Context, rec BackupRecord) error {
 	return err
 }
 
-// ReleaseWorld preserves resource sizes, clears wake grants and completes release requests while retaining pending deletions.
+// ReleaseWorld preserves resource sizes, clears the former owner's tags and wake grants, and completes release requests while retaining pending deletions.
 func (s *PGStore) ReleaseWorld(ctx context.Context, name string, at time.Time, clearPorts func(string) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -95,7 +95,7 @@ func (s *PGStore) ReleaseWorld(ctx context.Context, name string, at time.Time, c
 	}
 	const q = `WITH released AS (
 		UPDATE servers
-		SET owner_id = NULL, last_active_at = $2, warned_3d_at = NULL, warned_1d_at = NULL,
+		SET owner_id = NULL, last_active_at = $2, warned_3d_at = NULL, warned_1d_at = NULL, tags = '{}',
 		    retire_requested_at = CASE WHEN retire_delete THEN retire_requested_at END
 		WHERE name = $1 AND deleted_at IS NULL RETURNING name)
 		DELETE FROM server_allowlist WHERE server_name IN (SELECT name FROM released)`

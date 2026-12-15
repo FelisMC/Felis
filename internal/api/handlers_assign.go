@@ -112,7 +112,7 @@ func (a *API) handleAssignServer(w http.ResponseWriter, r *http.Request) {
 		writeLookupError(w, r, err)
 		return
 	}
-	previous, over, err := a.Repo.AssignServer(r.Context(), name, body.UserID, res, body.AllowOverQuota, a.clearOwnerSettings)
+	previous, over, err := a.Repo.AssignServer(r.Context(), name, body.UserID, res, body.AllowOverQuota)
 	if err != nil {
 		writeAssignError(w, r, err, over)
 		return

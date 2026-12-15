@@ -1082,7 +1082,7 @@ func (f *fakeRepo) IsProtectedAdminLink(_ context.Context, mcUUID string) (bool,
 	return false, nil
 }
 
-func (f *fakeRepo) ClaimServer(ctx context.Context, n, u string, clearOwner func(context.Context, string) error) (bool, error) {
+func (f *fakeRepo) ClaimServer(_ context.Context, n, u string) (bool, error) {
 	if rec, exists := f.byName[n]; exists && rec.Protected {
 		return false, nil
 	}
@@ -1092,11 +1092,6 @@ func (f *fakeRepo) ClaimServer(ctx context.Context, n, u string, clearOwner func
 	}
 	if ok && f.claimQuotaRefuse[n] {
 		return false, ErrQuotaExceeded // mirrors the atomic gate losing the race
-	}
-	if ok && clearOwner != nil {
-		if err := clearOwner(ctx, n); err != nil {
-			return false, err
-		}
 	}
 	if ok {
 		delete(f.collaborators, n)
@@ -1108,18 +1103,13 @@ func (f *fakeRepo) AssignPreview(_ context.Context, name, _ string, _ ResourceSp
 	return f.owners[name].OwnerID, f.assignOver, f.assignErr
 }
 
-func (f *fakeRepo) AssignServer(ctx context.Context, name, userID string, res ResourceSpec, allowOver bool, clearOwner func(context.Context, string) error) (string, []QuotaExcess, error) {
+func (f *fakeRepo) AssignServer(ctx context.Context, name, userID string, res ResourceSpec, allowOver bool) (string, []QuotaExcess, error) {
 	previous, over, err := f.AssignPreview(ctx, name, userID, res)
 	switch {
 	case err != nil:
 		return previous, nil, err
 	case len(over) > 0 && !allowOver:
 		return previous, over, ErrQuotaExceeded
-	}
-	if clearOwner != nil {
-		if err := clearOwner(ctx, name); err != nil {
-			return previous, nil, err
-		}
 	}
 	o := f.owners[name]
 	o.OwnerID = userID
@@ -2485,8 +2475,6 @@ type fakeCluster struct {
 	patched       map[string]ServerSpecPatch
 	startupSpecs  map[string]v1alpha1.MinecraftServerSpec
 	startupReads  []string
-	clearedPorts  []string
-	clearPortsErr error
 	noWorld       map[string]bool
 	ensured       []string
 	orphanWorld   map[string]bool // names with a world volume but no server
@@ -2762,10 +2750,6 @@ func (c *fakeCluster) PatchServerSpec(_ context.Context, n string, p ServerSpecP
 }
 
 func (c *fakeCluster) ClearOwnerSettings(_ context.Context, name, uid string) error {
-	c.clearedPorts = append(c.clearedPorts, name+"/"+uid)
-	if c.clearPortsErr != nil {
-		return c.clearPortsErr
-	}
 	info, ok := c.byName[name]
 	if !ok {
 		return nil

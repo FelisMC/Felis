@@ -242,7 +242,7 @@ export interface ConsoleHistoryPage {
 export interface ConsoleCommandResult {
   name: string;
   output: string;
-  transport: "rcon" | "stdin";
+  transport: "rcon" | "stdin" | "platform";
 }
 
 export interface ServerNotify {
@@ -259,7 +259,7 @@ export interface CrashInfo {
   exitCode: number;
 }
 
-export type AutoStopReason = "Idle" | "Crashed" | "CrashLimit" | "HostRestarted" | "DiskFull";
+export type AutoStopReason = "Idle" | "Exited" | "Crashed" | "CrashLimit" | "HostRestarted" | "DiskFull";
 
 export interface AutoStopInfo {
   reason: AutoStopReason;

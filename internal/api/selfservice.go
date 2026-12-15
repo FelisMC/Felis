@@ -222,8 +222,7 @@ func (a *API) seedSelfOwnedServer(w http.ResponseWriter, r *http.Request, body s
 			"creating servers is not enabled for your account; ask the platform owner for a quota"))
 		return time.Time{}, false
 	case errors.Is(err, ErrCPUQuotaRequired):
-		writeError(w, r, newError(http.StatusBadRequest, "cpu_limit_required",
-			"a positive CPU limit is required while a CPU quota is in effect"))
+		writeError(w, r, newError(http.StatusBadRequest, "cpu_limit_required", "%v", ErrCPUQuotaRequired))
 		return time.Time{}, false
 	case errors.Is(err, ErrQuotaExceeded):
 		writeError(w, r, newError(http.StatusForbidden, "quota_exceeded", "this server does not fit in your quota"))

@@ -80,7 +80,7 @@ func mailWorthy(n ServerNotify, batch []ServerEvent, i int) bool {
 		return n.Started || (n.Problems && i > 0 && isProblem(batch[i-1]))
 	case v1alpha1.EventStopped:
 		// A stop caused by a problem is already in that problem's mail.
-		return n.Stopped && !(n.Problems && ev.Reason != "" && ev.Reason != v1alpha1.StopIdle)
+		return n.Stopped && !(n.Problems && ev.Reason != "" && ev.Reason != v1alpha1.StopIdle && ev.Reason != v1alpha1.StopExited)
 	}
 	return n.Problems && isProblem(ev)
 }
@@ -208,6 +208,8 @@ func eventLine(ev ServerEvent) (zh, en string) {
 		switch ev.Reason {
 		case v1alpha1.StopIdle:
 			return "服务器无人在线，已自动停止。", "The server sat empty and stopped on its own."
+		case v1alpha1.StopExited:
+			return "服务器进程已正常退出（例如在游戏内执行了 /stop），服务器保持停止。", "The server process exited normally (for example after /stop in game), so the server stays stopped."
 		case v1alpha1.StopCrashed, v1alpha1.StopCrashLimit:
 			return "服务器在崩溃后停止。", "The server stopped after crashing."
 		case v1alpha1.StopHostRestart:

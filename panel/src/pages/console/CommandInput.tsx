@@ -48,6 +48,10 @@ export function CommandInput({ name, echo }: { name: string; echo: Echo }) {
       const res = await api.sendCommand(name, text);
       if (ticket !== generation.current) return;
       setCommand("");
+      if (res.transport === "platform") {
+        setNote({ text: t("command_stop_platform") });
+        return;
+      }
       const reply = res.transport === "rcon" ? rconLines(res.output.trim()) : "";
       if (!shown) setNote(reply ? parseFormatting(reply) : { text: t("command_sent_stdin") });
       else if (reply) for (const line of reply.split("\n")) echo(line);

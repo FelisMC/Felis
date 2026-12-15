@@ -241,7 +241,7 @@ func TestClaimServerQuotaAtomicGate(t *testing.T) {
 		wg.Add(1)
 		go func(i int, name string) {
 			defer wg.Done()
-			claimed[i], results[i] = repo.ClaimServer(ctx, name, u.ID, nil)
+			claimed[i], results[i] = repo.ClaimServer(ctx, name, u.ID)
 		}(i, name)
 	}
 	wg.Wait()
@@ -271,7 +271,7 @@ func TestClaimServerQuotaAtomicGate(t *testing.T) {
 
 	s3 := "qc-" + suffix(t)
 	seed(s3)
-	if _, err := repo.ClaimServer(ctx, s3, u.ID, nil); !errors.Is(err, api.ErrQuotaExceeded) {
+	if _, err := repo.ClaimServer(ctx, s3, u.ID); !errors.Is(err, api.ErrQuotaExceeded) {
 		t.Fatalf("third claim = %v, want ErrQuotaExceeded", err)
 	}
 
@@ -283,7 +283,7 @@ func TestClaimServerQuotaAtomicGate(t *testing.T) {
 		t.Fatalf("find the race's unclaimed row: %v", err)
 	}
 	for _, name := range []string{free1, s3} {
-		if ok, err := repo.ClaimServer(ctx, name, otherUser.ID, nil); err != nil || !ok {
+		if ok, err := repo.ClaimServer(ctx, name, otherUser.ID); err != nil || !ok {
 			t.Fatalf("quota-free claim %s = (%v, %v), want (true, nil)", name, ok, err)
 		}
 	}
@@ -302,7 +302,7 @@ func TestUpdateUnownedServerResourcesIgnoresOwned(t *testing.T) {
 	if got := cachedSize(t, name); got.CPUMilli != 2000 || got.MemoryMB != 4096 || got.StorageMB != 20480 {
 		t.Fatalf("unowned update = %+v, want 2000/4096/20480", got)
 	}
-	if claimed, err := repo.ClaimServer(ctx, name, u.ID, nil); err != nil || !claimed {
+	if claimed, err := repo.ClaimServer(ctx, name, u.ID); err != nil || !claimed {
 		t.Fatalf("ClaimServer = (%v, %v)", claimed, err)
 	}
 	if err := repo.UpdateUnownedServerResources(ctx, name, 500, 1024, 5120); err != nil {

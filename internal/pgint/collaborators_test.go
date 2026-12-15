@@ -28,10 +28,10 @@ func TestProtectedServersAndCollaboratorsPGContract(t *testing.T) {
 			t.Fatalf("SeedServer(%s): %v", n, err)
 		}
 	}
-	if _, _, err := repo.AssignServer(ctx, protSrv, formerOwner.ID, api.ResourceSpec{CPUMilli: 100, MemoryMB: 128, StorageMB: 1}, true, nil); err != nil {
+	if _, _, err := repo.AssignServer(ctx, protSrv, formerOwner.ID, api.ResourceSpec{CPUMilli: 100, MemoryMB: 128, StorageMB: 1}, true); err != nil {
 		t.Fatalf("AssignServer(prot): %v", err)
 	}
-	if _, _, err := repo.AssignServer(ctx, openSrv, opUser.ID, api.ResourceSpec{CPUMilli: 100, MemoryMB: 128, StorageMB: 1}, true, nil); err != nil {
+	if _, _, err := repo.AssignServer(ctx, openSrv, opUser.ID, api.ResourceSpec{CPUMilli: 100, MemoryMB: 128, StorageMB: 1}, true); err != nil {
 		t.Fatalf("AssignServer(open): %v", err)
 	}
 
@@ -104,7 +104,7 @@ func TestProtectedServersAndCollaboratorsPGContract(t *testing.T) {
 	}
 
 	// Unclaimed protected server cannot be claimed even with quota.
-	if ok, err := repo.ClaimServer(ctx, freeProt, mgrUser.ID, nil); err != nil || ok {
+	if ok, err := repo.ClaimServer(ctx, freeProt, mgrUser.ID); err != nil || ok {
 		t.Fatalf("ClaimServer(protected) = %v, %v; want false, nil", ok, err)
 	}
 
@@ -169,7 +169,7 @@ func TestProtectedServersAndCollaboratorsPGContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	newOwner := newUser(t, "user", "no-"+sfx)
-	if _, _, err := repo.AssignServer(ctx, protSrv, newOwner.ID, api.ResourceSpec{CPUMilli: 100, MemoryMB: 128, StorageMB: 1}, true, nil); err != nil {
+	if _, _, err := repo.AssignServer(ctx, protSrv, newOwner.ID, api.ResourceSpec{CPUMilli: 100, MemoryMB: 128, StorageMB: 1}, true); err != nil {
 		t.Fatalf("AssignServer(clear collab): %v", err)
 	}
 	if list, err := repo.ServerCollaborators(ctx, protSrv); err != nil || len(list) != 0 {
@@ -182,7 +182,7 @@ func TestProtectedServersAndCollaboratorsPGContract(t *testing.T) {
 	if err := repo.SetServerProtected(ctx, freeProt, false); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := repo.ClaimServer(ctx, freeProt, newOwner.ID, nil); err != nil || !ok {
+	if ok, err := repo.ClaimServer(ctx, freeProt, newOwner.ID); err != nil || !ok {
 		t.Fatalf("ClaimServer(unprotected) = %v, %v", ok, err)
 	}
 	if list, err := repo.ServerCollaborators(ctx, freeProt); err != nil || len(list) != 0 {

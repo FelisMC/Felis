@@ -1015,7 +1015,7 @@
   "user_quota_saved": "The quota has been saved.",
   "user_quota_cleared": "This user is now held to the default quota.",
   "assign_title": "Assign server",
-  "assign_desc": "The server is given to the selected account as if that account had claimed it: its wake list and tags are cleared, and it counts toward the new owner’s quota.",
+  "assign_desc": "The server is given to the selected account and counts toward its quota. Settings such as tags, the wake list, startup arguments and extra ports are kept; former collaborators are removed, and schedules run again only after the new owner saves them.",
   "assign_disabled_user": "A disabled account cannot own servers.",
   "assign_server_label": "Server",
   "assign_user_label": "Account",

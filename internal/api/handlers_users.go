@@ -234,20 +234,6 @@ func (a *API) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": true})
 }
 
-func (a *API) clearOwnerSettings(ctx context.Context, name string) error {
-	if a.Cluster == nil {
-		return nil
-	}
-	info, err := a.Cluster.GetServer(ctx, name)
-	if errors.Is(err, ErrNotFound) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	return a.Cluster.ClearOwnerSettings(ctx, name, info.UID)
-}
-
 func (a *API) retireDeletedUserServer(ctx context.Context, name string) error {
 	if a.Cluster == nil {
 		return nil
