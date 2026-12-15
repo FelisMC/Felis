@@ -401,10 +401,10 @@ type Repo interface {
 	UpsertOwner(ctx context.Context, id, username, email string) error
 	AdminExists(ctx context.Context) (bool, error)
 	CreateSession(ctx context.Context, s NewSession) error
-	// SessionUser requires an unrevoked, unexpired session on a live account; staff must also satisfy staffSessionIdle.
+	// SessionUser requires an unrevoked, unexpired session on a live account.
 	SessionUser(ctx context.Context, tokenHash string, now time.Time) (*SessionedUser, error)
-	// TouchSession records activity at now; it never moves last_seen_at backwards, and an absent session is not an error.
-	TouchSession(ctx context.Context, tokenHash string, now time.Time) error
+	// TouchSession records activity at now and extends a live session to expiresAt; it never moves either backwards, and an absent session is not an error.
+	TouchSession(ctx context.Context, tokenHash string, now, expiresAt time.Time) error
 
 	// CreateAPIToken fills CreatedAt, or returns ErrAPITokenLimit when the user already has limit live keys.
 	CreateAPIToken(ctx context.Context, t *APIToken, hash string, limit int, now time.Time) error

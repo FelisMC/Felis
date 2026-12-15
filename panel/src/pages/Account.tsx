@@ -202,7 +202,6 @@ export function Account() {
 
       <AccountSessionsCard
         version={sessionsVersion}
-        staff={identity !== null && identity.role !== "user"}
         onSignOut={() => void signOut()}
         signingOut={signingOut}
       />

@@ -28,14 +28,12 @@ interface Props {
   /** Bumped by the page after a change that signs other devices out on the
    *  server (removing a passkey), so the list reloads. */
   version: number;
-  /** Operator accounts: their sessions idle out, which the card says. */
-  staff: boolean;
   onSignOut: () => void;
   signingOut: boolean;
 }
 
 // The current device signs out through the ordinary session endpoint.
-export function AccountSessionsCard({ version, staff, onSignOut, signingOut }: Props) {
+export function AccountSessionsCard({ version, onSignOut, signingOut }: Props) {
   const { t, i18n } = useTranslation("account");
   const sessions = useAsync(() => api.listMySessions(), [version]);
   const [revoking, setRevoking] = useState<string | null>(null);
@@ -96,7 +94,7 @@ export function AccountSessionsCard({ version, staff, onSignOut, signingOut }: P
       <CardContent className="space-y-4 text-sm">
         <div className="space-y-1 text-muted-foreground">
           <p>{t("sessions_desc")}</p>
-          {staff && <p className="text-xs">{t("sessions_staff_idle")}</p>}
+          <p className="text-xs">{t("sessions_expiry")}</p>
         </div>
         {message && <MessageLine kind={message.kind} message={message.text} />}
         {(() => {

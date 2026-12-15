@@ -115,7 +115,7 @@ export function LoginPasswordForm({
         />
       </div>
       <InlineError message={error} />
-      <Button type="submit" variant="destructive" className="w-full" disabled={submitting || !email.trim() || !ownerPassword}>
+      <Button type="submit" className="w-full" disabled={submitting || !email.trim() || !ownerPassword}>
         {submitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
         {t("password_login_submit")}
       </Button>

@@ -49,44 +49,30 @@ func listedHashes(t *testing.T, userID string, now time.Time) []string {
 	return out
 }
 
-func TestStaffSessionsIdleOut(t *testing.T) {
+func TestSessionsRenewWithActivity(t *testing.T) {
 	ctx := context.Background()
 	now := mustNow()
-	admin := newUser(t, "admin", "idle-admin")
-	player := newUser(t, "user", "idle-player")
-	fresh := newSession(t, admin.ID, "fresh", now.Add(time.Hour))
-	stale := newSession(t, admin.ID, "stale", now.Add(time.Hour))
-	idlePlayer := newSession(t, player.ID, "player", now.Add(time.Hour))
-	setLastSeen(t, fresh, now.Add(-29*time.Minute))
-	setLastSeen(t, stale, now.Add(-31*time.Minute))
-	setLastSeen(t, idlePlayer, now.Add(-5*time.Hour))
+	admin := newUser(t, "admin", "renew-admin")
+	idle := newSession(t, admin.ID, "idle", now.Add(time.Hour))
+	active := newSession(t, admin.ID, "active", now.Add(time.Hour))
+	setLastSeen(t, idle, now.Add(-5*time.Hour))
+	setLastSeen(t, active, now.Add(-time.Minute))
 
-	su, err := repo.SessionUser(ctx, fresh, now)
-	if err != nil {
-		t.Fatalf("staff session idle 29m: %v", err)
+	if _, err := repo.SessionUser(ctx, idle, now); err != nil {
+		t.Fatalf("staff session idle 5h before its expiry: %v", err)
 	}
-	if want := now.Add(-29 * time.Minute); !sameMicro(su.LastSeenAt, want) {
-		t.Errorf("LastSeenAt = %v, want %v", su.LastSeenAt, want)
-	}
-	if _, err := repo.SessionUser(ctx, stale, now); !errors.Is(err, api.ErrNotFound) {
-		t.Fatalf("staff session idle 31m = %v, want ErrNotFound", err)
-	}
-	if _, err := repo.SessionUser(ctx, idlePlayer, now); err != nil {
-		t.Fatalf("player session idle 5h: %v", err)
-	}
-	if got := listedHashes(t, admin.ID, now); len(got) != 1 || got[0] != fresh {
-		t.Fatalf("admin's listed sessions = %v, want only %s", got, fresh)
-	}
-	if got := listedHashes(t, player.ID, now); len(got) != 1 || got[0] != idlePlayer {
-		t.Fatalf("player's listed sessions = %v, want %s", got, idlePlayer)
+	if got := listedHashes(t, admin.ID, now); len(got) != 2 {
+		t.Fatalf("admin's listed sessions = %v, want both", got)
 	}
 
-	// Activity keeps a staff session alive: a touch at 29m restarts the clock.
-	if err := repo.TouchSession(ctx, fresh, now); err != nil {
+	if err := repo.TouchSession(ctx, active, now, now.Add(12*time.Hour)); err != nil {
 		t.Fatalf("TouchSession: %v", err)
 	}
-	if _, err := repo.SessionUser(ctx, fresh, now.Add(29*time.Minute)); err != nil {
-		t.Fatalf("staff session 29m after a touch: %v", err)
+	if _, err := repo.SessionUser(ctx, active, now.Add(11*time.Hour)); err != nil {
+		t.Fatalf("session 11h after activity, past its original expiry: %v", err)
+	}
+	if _, err := repo.SessionUser(ctx, idle, now.Add(2*time.Hour)); !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("untouched session past its expiry = %v, want ErrNotFound", err)
 	}
 }
 
@@ -97,21 +83,42 @@ func TestTouchSessionNeverMovesBack(t *testing.T) {
 	hash := newSession(t, u.ID, "touch", now.Add(time.Hour))
 
 	later := now.Add(10 * time.Minute)
-	if err := repo.TouchSession(ctx, hash, later); err != nil {
+	if err := repo.TouchSession(ctx, hash, later, later.Add(12*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.TouchSession(ctx, hash, now); err != nil {
+	if err := repo.TouchSession(ctx, hash, now, now.Add(30*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	var seen time.Time
-	if err := db.QueryRow(`SELECT last_seen_at FROM sessions WHERE token_hash = $1`, hash).Scan(&seen); err != nil {
+	var seen, expires time.Time
+	if err := db.QueryRow(`SELECT last_seen_at, expires_at FROM sessions WHERE token_hash = $1`, hash).Scan(&seen, &expires); err != nil {
 		t.Fatal(err)
 	}
-	if !sameMicro(seen, later) {
-		t.Fatalf("last_seen_at = %v after touches at +10m then +0, want %v", seen, later)
+	if !sameMicro(seen, later) || !sameMicro(expires, later.Add(12*time.Hour)) {
+		t.Fatalf("after touches at +10m then +0: last_seen_at = %v, expires_at = %v; want %v, %v", seen, expires, later, later.Add(12*time.Hour))
 	}
-	if err := repo.TouchSession(ctx, "no-such-"+suffix(t), now); err != nil {
+	if err := repo.TouchSession(ctx, "no-such-"+suffix(t), now, now.Add(time.Hour)); err != nil {
 		t.Fatalf("touching an absent session: %v", err)
+	}
+}
+
+func TestTouchSessionDoesNotReviveEndedSession(t *testing.T) {
+	ctx := context.Background()
+	now := mustNow()
+	u := newUser(t, "user", "ended")
+	revoked := newSession(t, u.ID, "revoked", now.Add(time.Hour))
+	expired := newSession(t, u.ID, "expired", now.Add(-time.Minute))
+	setLastSeen(t, revoked, now.Add(-time.Hour))
+	setLastSeen(t, expired, now.Add(-time.Hour))
+	if err := repo.RevokeSession(ctx, revoked); err != nil {
+		t.Fatal(err)
+	}
+	for _, hash := range []string{revoked, expired} {
+		if err := repo.TouchSession(ctx, hash, now, now.Add(12*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repo.SessionUser(ctx, hash, now); !errors.Is(err, api.ErrNotFound) {
+			t.Fatalf("session %s after touch = %v, want ErrNotFound", hash, err)
+		}
 	}
 }
 

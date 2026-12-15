@@ -208,6 +208,11 @@ func (a *API) requireExternal(next http.Handler) http.Handler {
 			writeError(w, r, errUnauthorized)
 			return
 		}
+		if !p.SessionRenewedUntil.IsZero() {
+			if val, ok := singleSessionCookie(r); ok {
+				setSessionCookie(w, val, p.SessionRenewedUntil)
+			}
+		}
 		// Reject non-staff on the dedicated operator host even when their player session is valid.
 		if hostIsDedicatedAdminConsole(r, a.RootDomain, a.PanelHostname, a.AdminHostname) && !p.IsAdmin() {
 			writeError(w, r, errForbidden)

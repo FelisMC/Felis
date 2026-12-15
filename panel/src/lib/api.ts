@@ -492,8 +492,8 @@ export const api = rejectingSync({
   ownerPasswordStatus: () =>
     request<{ enabled: boolean }>("GET", "/account/password"),
 
-  ownerPasswordSet: (password: string, acknowledge_risk: boolean) =>
-    request<{ enabled: boolean }>("POST", "/account/password", { password, acknowledge_risk }),
+  ownerPasswordSet: (password: string) =>
+    request<{ enabled: boolean }>("POST", "/account/password", { password }),
 
   ownerPasswordDisable: () =>
     request<{ enabled: boolean }>("DELETE", "/account/password"),

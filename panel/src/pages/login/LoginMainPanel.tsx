@@ -210,11 +210,11 @@ export function LoginMainPanel({
           <Button
             type="button"
             variant="outline"
-            className="w-full justify-center gap-2 border-destructive/40 font-medium text-destructive hover:bg-destructive/10"
+            className="w-full justify-center gap-2 font-medium"
             onClick={() => onSwitchTab("password")}
             disabled={submitting}
           >
-            <KeyRound className="h-4 w-4" />
+            <KeyRound className="h-4 w-4 text-primary" />
             {t("password_login_toggle")}
           </Button>
         )}

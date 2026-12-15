@@ -600,8 +600,7 @@ func (a *API) handleOwnerPasswordStatus(w http.ResponseWriter, r *http.Request) 
 }
 
 type ownerPasswordSetRequest struct {
-	Password        string `json:"password"`
-	AcknowledgeRisk bool   `json:"acknowledge_risk"`
+	Password string `json:"password"`
 }
 
 func (a *API) handleOwnerPasswordSet(w http.ResponseWriter, r *http.Request) {
@@ -622,11 +621,7 @@ func (a *API) handleOwnerPasswordSet(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	if !req.AcknowledgeRisk {
-		writeError(w, r, newError(http.StatusBadRequest, "risk_acknowledgement_required", "explicit risk acknowledgement is required to enable password fallback"))
-		return
-	}
-	if err := authfactor.ValidateStrongPassword(req.Password, p.Username, p.Email); err != nil {
+	if err := authfactor.ValidatePassword(req.Password); err != nil {
 		writeError(w, r, newError(http.StatusBadRequest, "weak_password", "%s", err.Error()))
 		return
 	}
@@ -645,7 +640,6 @@ func (a *API) handleOwnerPasswordSet(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	a.revokeOtherSessionsAfter(r, "owner password enable")
 	a.audit(r, "account.owner_password_enabled", "")
 	writeJSON(w, http.StatusOK, map[string]any{"enabled": true})
 }
@@ -697,7 +691,7 @@ func (a *API) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusForbidden, "local_auth_disabled", "session login is disabled"))
 		return
 	}
-	// Hard default-closed gate: when Owner password fallback is not explicitly enabled, reject immediately.
+	// Reject early while no owner has set a password.
 	if !ownerPasswordFallbackEnabled(r.Context(), a.Repo) {
 		writeError(w, r, newError(http.StatusForbidden, "password_login_disabled", "password sign-in is disabled"))
 		return

@@ -1,9 +1,7 @@
 import { type FormEvent, useState } from "react";
-import { Copy, Loader2, ShieldAlert } from "lucide-react";
+import { Copy, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { InlineError } from "@/components/MessageLine";
@@ -109,122 +107,5 @@ export function TOTPEnrollPane({ onEnrolled }: { onEnrolled: () => Promise<void>
         </form>
       )}
     </div>
-  );
-}
-
-export function EmergencyPasswordPane({
-  enabled,
-  canDisable,
-  onChanged,
-}: {
-  enabled: boolean;
-  canDisable: boolean;
-  onChanged: () => Promise<void>;
-}) {
-  const { t } = useTranslation("auth");
-  const [ack, setAck] = useState(false);
-  const [password, setPassword] = useState("");
-  const [confirm, setConfirm] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function enable(e: FormEvent) {
-    e.preventDefault();
-    if (busy || !ack || password.length < 12 || password !== confirm) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await api.ownerPasswordSet(password, true);
-      setPassword("");
-      setConfirm("");
-      setAck(false);
-      await onChanged();
-    } catch (err) {
-      setError(humanizeError(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function disable() {
-    if (busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await api.ownerPasswordDisable();
-      await onChanged();
-    } catch (err) {
-      setError(humanizeError(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  if (enabled) {
-    return (
-      <div className="space-y-3 rounded-lg border border-destructive/50 bg-destructive/5 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-sm font-medium text-destructive">
-            <ShieldAlert className="h-4 w-4" aria-hidden="true" />
-            {t("setup_password_enabled_title")}
-          </div>
-          <Badge variant="destructive">{t("setup_password_high_risk")}</Badge>
-        </div>
-        <p className="text-xs leading-relaxed text-muted-foreground">{t("setup_password_enabled_desc")}</p>
-        {canDisable && (
-          <Button type="button" variant="destructive" size="sm" disabled={busy} onClick={() => void disable()}>
-            {busy && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
-            {t("setup_password_disable")}
-          </Button>
-        )}
-        <InlineError message={error} />
-      </div>
-    );
-  }
-
-  return (
-    <form onSubmit={enable} className="space-y-3.5">
-      <p className="text-xs leading-relaxed text-muted-foreground">{t("setup_password_collapsed_desc")}</p>
-      <div role="alert" className="space-y-1 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
-        <p className="font-medium">{t("setup_password_warn_1")}</p>
-        <p>{t("setup_password_warn_2")}</p>
-        <p>{t("setup_password_warn_3")}</p>
-      </div>
-      <label className="flex items-start gap-2.5 text-xs leading-relaxed text-foreground">
-        <Checkbox checked={ack} onChange={(e) => setAck(e.target.checked)} />
-        <span>{t("setup_password_ack")}</span>
-      </label>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div className="space-y-1.5">
-          <Label htmlFor="setup-owner-password">{t("setup_password_input")}</Label>
-          <Input
-            id="setup-owner-password"
-            type="password"
-            autoComplete="new-password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            disabled={busy}
-          />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="setup-owner-password-confirm">{t("setup_password_confirm")}</Label>
-          <Input
-            id="setup-owner-password-confirm"
-            type="password"
-            autoComplete="new-password"
-            value={confirm}
-            onChange={(e) => setConfirm(e.target.value)}
-            disabled={busy}
-          />
-        </div>
-      </div>
-      <p className="text-xs text-muted-foreground">{t("setup_password_policy")}</p>
-      {confirm !== "" && password !== confirm && <InlineError message={t("setup_password_mismatch")} />}
-      <InlineError message={error} />
-      <Button type="submit" variant="destructive" size="sm" disabled={busy || !ack || password.length < 12 || password !== confirm}>
-        {busy && <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />}
-        {t("setup_password_submit")}
-      </Button>
-    </form>
   );
 }

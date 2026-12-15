@@ -1676,9 +1676,6 @@ func (f *fakeRepo) liveSession(s *fakeSession, now time.Time) (*StaffUser, bool)
 		if f.seededDead(u.ID) {
 			return nil, false
 		}
-		if u.Role != "user" && !s.lastSeenAt(now).After(now.Add(-staffSessionIdle)) {
-			return nil, false
-		}
 		return u, true
 	}
 	return nil, false
@@ -1709,12 +1706,15 @@ func (f *fakeRepo) SessionUser(_ context.Context, tokenHash string, now time.Tim
 	}, nil
 }
 
-func (f *fakeRepo) TouchSession(_ context.Context, tokenHash string, now time.Time) error {
+func (f *fakeRepo) TouchSession(_ context.Context, tokenHash string, now, expiresAt time.Time) error {
 	if f.failTouchSession != nil {
 		return f.failTouchSession
 	}
-	if s, ok := f.sessions[tokenHash]; ok && s.lastSeen.Before(now) {
+	if s, ok := f.sessions[tokenHash]; ok && s.lastSeen.Before(now) && !s.revoked && s.expiresAt.After(now) {
 		s.lastSeen = now
+		if expiresAt.After(s.expiresAt) {
+			s.expiresAt = expiresAt
+		}
 		s.touches++
 	}
 	return nil

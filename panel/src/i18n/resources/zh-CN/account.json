@@ -4,7 +4,7 @@
   "subtitle": "身份验证与 Minecraft 关联。",
   "sessions_title": "已登录的设备",
   "sessions_desc": "查看当前账户已登录的浏览器会话。发现未知设备时，请撤销对应会话。",
-  "sessions_staff_idle": "运维账户会话连续 30 分钟无操作后将自动退出。",
+  "sessions_expiry": "会话在使用期间自动续期，连续 12 小时无操作后自动退出。",
   "loading_sessions": "正在加载设备…",
   "sessions_empty": "没有设备以面板会话登录。",
   "session_this_device": "本设备",
@@ -157,8 +157,8 @@
   "game_lobby_no_lobby": "玩家经登录服务完成身份验证后进入连接地址对应的服务器；服务器未运行时，按管理员设定的进入策略启动并等待、转入备用服务器或拒绝连接。",
   "game_thirdparty": "使用第三方认证源时，启动器也须配置同一个认证站。角色查询只能读取身份，进服时仍需通过该站的登录验证。",
   "staff_code_alternative": "角色查询不可用时，可使用游戏内绑定码",
-  "totp_card_title": "认证器与应急登录",
-  "totp_card_desc": "绑定离线 TOTP 认证器用于登录；若曾启用 Owner 高风险密码保底，可在此一键清除并封死。",
+  "totp_card_title": "认证器与密码",
+  "totp_card_desc": "管理用于登录的 TOTP 认证器；所有者账户还可在此设置、修改或移除登录密码。",
   "totp_remove_btn": "移除认证器",
   "totp_enabled_label": "TOTP 认证器已启用"
 }

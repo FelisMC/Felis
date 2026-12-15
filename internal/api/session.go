@@ -20,10 +20,9 @@ import (
 const (
 	// sessionCookieName is host-only to isolate operator and player sessions.
 	sessionCookieName = "__Host-felis_session"
-	sessionTTL        = 12 * time.Hour
-	// staffSessionIdle counts all authenticated requests, including background refreshes.
-	staffSessionIdle = 30 * time.Minute
-	// sessionTouchEvery bounds last_seen_at write frequency and idle-expiry precision.
+	// sessionTTL is measured from the latest activity, so a session in use keeps renewing.
+	sessionTTL = 12 * time.Hour
+	// sessionTouchEvery bounds how often activity rewrites last_seen_at, expires_at and the cookie.
 	sessionTouchEvery   = time.Minute
 	maxSessionUserAgent = 256
 )
@@ -116,7 +115,7 @@ func currentSessionHash(r *http.Request) string {
 }
 
 func setSessionCookie(w http.ResponseWriter, value string, expires time.Time) {
-	http.SetCookie(w, &http.Cookie{
+	replaceSessionCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    value,
 		Path:     "/",
@@ -127,9 +126,21 @@ func setSessionCookie(w http.ResponseWriter, value string, expires time.Time) {
 	})
 }
 
+// replaceSessionCookie drops a session cookie written earlier in the response, such as the middleware's renewal.
+func replaceSessionCookie(w http.ResponseWriter, c *http.Cookie) {
+	h := w.Header()
+	var kept []string
+	for _, v := range h.Values("Set-Cookie") {
+		if !strings.HasPrefix(v, sessionCookieName+"=") {
+			kept = append(kept, v)
+		}
+	}
+	h["Set-Cookie"] = append(kept, c.String())
+}
+
 // clearSessionCookie must match setSessionCookie's attributes to overwrite the cookie.
 func clearSessionCookie(w http.ResponseWriter) {
-	http.SetCookie(w, &http.Cookie{
+	replaceSessionCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    "",
 		Path:     "/",
@@ -249,21 +260,25 @@ func (s SessionAuth) Authenticate(r *http.Request) (*Principal, error) {
 	case err != nil:
 		return nil, fmt.Errorf("%w: %w", errAuthBackend, err)
 	}
+	var renewedUntil time.Time
 	if now.Sub(u.LastSeenAt) >= sessionTouchEvery {
-		// A failed touch can cause an early idle sign-out but does not reject this request.
-		if err := s.Repo.TouchSession(ctx, hash, now); err != nil {
+		renewedUntil = now.Add(sessionTTL)
+		// A failed touch leaves the previous expiry in place and does not reject this request.
+		if err := s.Repo.TouchSession(ctx, hash, now, renewedUntil); err != nil {
 			log.Printf("api: record session activity (request_id=%s): %v", requestIDFromContext(ctx), err)
+			renewedUntil = time.Time{}
 		}
 	}
 	adminEdge := s.AdminEdgeCheck == nil || s.AdminEdgeCheck(r)
 	return &Principal{
-		UserID:         u.ID,
-		Username:       u.Username,
-		Email:          u.Email,
-		Role:           u.Role,
-		ViaAdminAccess: staffRole(u.Role) && hostIsAdminConsole(r, s.RootDomain, s.PanelHostname, s.AdminHostname) && adminEdge,
-		EmailVerified:  u.EmailVerified,
-		ViaSession:     true,
+		UserID:              u.ID,
+		Username:            u.Username,
+		Email:               u.Email,
+		Role:                u.Role,
+		ViaAdminAccess:      staffRole(u.Role) && hostIsAdminConsole(r, s.RootDomain, s.PanelHostname, s.AdminHostname) && adminEdge,
+		EmailVerified:       u.EmailVerified,
+		ViaSession:          true,
+		SessionRenewedUntil: renewedUntil,
 	}, nil
 }
 

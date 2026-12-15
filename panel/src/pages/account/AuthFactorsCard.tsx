@@ -1,12 +1,12 @@
 import { useState, type FormEvent } from "react";
-import { CheckCircle2, Copy, Loader2, ShieldAlert, Smartphone, Trash2 } from "lucide-react";
+import { CheckCircle2, Copy, KeyRound, Loader2, Smartphone, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { InlineError } from "@/components/MessageLine";
+import { OwnerPasswordForm } from "@/components/OwnerPasswordForm";
 import { TotpQrButton } from "@/components/TotpQrButton";
 import { api, humanizeError } from "@/lib/api";
 import { useAsync } from "@/lib/hooks";
@@ -61,20 +61,6 @@ export function AuthFactorsCard({ isOwner }: { isOwner: boolean }) {
     try {
       await api.totpDelete();
       totp.reload();
-    } catch (err) {
-      setError(humanizeError(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function disablePassword() {
-    if (busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await api.ownerPasswordDisable();
-      ownerPw.reload();
     } catch (err) {
       setError(humanizeError(err));
     } finally {
@@ -164,24 +150,17 @@ export function AuthFactorsCard({ isOwner }: { isOwner: boolean }) {
 
         {renderTotpBody()}
 
-        {isOwner && ownerPw.data?.enabled && (
-          <div className="space-y-2.5 rounded-lg border border-destructive/50 bg-destructive/5 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-sm font-medium text-destructive">
-                <ShieldAlert className="h-4 w-4" aria-hidden="true" />
-                {t("auth:setup_password_enabled_title")}
-              </div>
-              <Badge variant="destructive">{t("auth:setup_password_high_risk")}</Badge>
-            </div>
-            <p className="text-xs leading-relaxed text-muted-foreground">{t("auth:setup_password_enabled_desc")}</p>
-            <Button variant="destructive" size="sm" disabled={busy} onClick={() => void disablePassword()}>
-              {busy && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
-              {t("auth:setup_password_disable")}
-            </Button>
+        <InlineError message={error} />
+
+        {isOwner && ownerPw.data && (
+          <div className="space-y-3 border-t border-border pt-4">
+            <h3 className="flex items-center gap-2 text-sm font-medium">
+              <KeyRound className="h-4 w-4 text-primary" aria-hidden="true" />
+              {t("auth:setup_password_title")}
+            </h3>
+            <OwnerPasswordForm enabled={ownerPw.data.enabled} canRemove onChanged={ownerPw.reload} />
           </div>
         )}
-
-        <InlineError message={error} />
       </CardContent>
     </Card>
   );

@@ -3009,12 +3009,8 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
       return true;
     }
     case "POST account/password": {
-      const body = await readJSON<{ password?: string; acknowledge_risk?: boolean }>(ctx.req);
-      if (!body.acknowledge_risk) {
-        sendError(ctx.res, 400, "risk_acknowledgement_required", "explicit risk acknowledgement is required");
-        return true;
-      }
-      if (!body.password || body.password.length < 12) {
+      const body = await readJSON<{ password?: string }>(ctx.req);
+      if (!body.password || Array.from(body.password).length < 12) {
         sendError(ctx.res, 400, "weak_password", "password must be at least 12 characters");
         return true;
       }

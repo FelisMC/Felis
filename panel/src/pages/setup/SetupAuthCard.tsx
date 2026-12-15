@@ -6,7 +6,8 @@ import { MessageLine } from "@/components/MessageLine";
 import type { SetupState } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { EmailVerifyStep, PasskeyStep } from "./SetupSteps";
-import { EmergencyPasswordPane, TOTPEnrollPane } from "./SetupAuthPanes";
+import { OwnerPasswordForm } from "@/components/OwnerPasswordForm";
+import { TOTPEnrollPane } from "./SetupAuthPanes";
 
 type AuthMethodId = "passkey" | "totp" | "email" | "password";
 
@@ -16,8 +17,7 @@ interface MethodTabDef {
   title: string;
   spec: string;
   badgeText: string;
-  badgeVariant: "default" | "muted" | "destructive";
-  danger?: boolean;
+  badgeVariant: "default" | "muted";
 }
 
 // Keep detail panels mounted with both hidden attribute and Tailwind hidden class so switching tabs preserves in-progress input.
@@ -103,9 +103,8 @@ export function SetupAuthCard({
       icon: KeyRound,
       title: t("setup_password_title"),
       spec: t("setup_password_short_spec"),
-      badgeText: state.has_password ? t("setup_password_high_risk") : t("setup_password_not_recommended"),
-      badgeVariant: "destructive",
-      danger: true,
+      badgeText: state.has_password ? t("setup_factor_bound") : t("setup_factor_optional"),
+      badgeVariant: state.has_password ? "default" : "muted",
     });
   }
 
@@ -122,9 +121,6 @@ export function SetupAuthCard({
         {tabs.map((item) => {
           const Icon = item.icon;
           const isActive = activeMethod === item.id;
-          const activeStyle = item.danger
-            ? "border-destructive/50 bg-destructive/5"
-            : "border-primary/50 bg-primary/5";
           return (
             <button
               key={item.id}
@@ -134,12 +130,12 @@ export function SetupAuthCard({
               onClick={() => setSelected(item.id)}
               className={cn(
                 "flex flex-col gap-1.5 rounded-lg border p-3 text-left transition-colors",
-                isActive ? activeStyle : "border-border bg-card/40 hover:bg-muted/40",
+                isActive ? "border-primary/50 bg-primary/5" : "border-border bg-card/40 hover:bg-muted/40",
               )}
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-foreground">
-                  <Icon className={cn("h-3.5 w-3.5 shrink-0", item.danger ? "text-destructive" : "text-primary")} aria-hidden="true" />
+                  <Icon className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
                   <span className="truncate">{item.title}</span>
                 </span>
                 <Badge variant={item.badgeVariant} className="shrink-0 px-1.5 py-0 text-[10px] font-normal">
@@ -196,9 +192,9 @@ export function SetupAuthCard({
 
         {showPassword && (
           <MethodPanel active={activeMethod === "password"}>
-            <EmergencyPasswordPane
+            <OwnerPasswordForm
               enabled={Boolean(state.has_password)}
-              canDisable={hasOtherFactor}
+              canRemove={hasOtherFactor}
               onChanged={onUpdated}
             />
           </MethodPanel>

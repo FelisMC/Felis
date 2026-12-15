@@ -19,10 +19,9 @@ func insertSession(ctx context.Context, db sqlExecer, s NewSession) error {
 	return err
 }
 
-// sessionLive uses $2 for now and $3 for the staff idle cutoff; disabled or deleted users never authenticate.
+// sessionLive uses $2 for now; disabled or deleted users never authenticate.
 const sessionLive = `s.revoked_at IS NULL AND s.expires_at > $2
-	AND u.disabled = false AND u.deleted_at IS NULL
-	AND (u.role = 'user' OR s.last_seen_at > $3)`
+	AND u.disabled = false AND u.deleted_at IS NULL`
 
 func (p *PGRepo) SessionUser(ctx context.Context, tokenHash string, now time.Time) (*SessionedUser, error) {
 	const q = `SELECT u.id, u.username, COALESCE(u.email, ''), u.role::text, COALESCE(u.email_verified, false),
@@ -30,7 +29,7 @@ func (p *PGRepo) SessionUser(ctx context.Context, tokenHash string, now time.Tim
 		FROM sessions s JOIN users u ON u.id = s.user_id
 		WHERE s.token_hash = $1 AND ` + sessionLive
 	var u SessionedUser
-	switch err := p.db.QueryRowContext(ctx, q, tokenHash, now, now.Add(-staffSessionIdle)).Scan(
+	switch err := p.db.QueryRowContext(ctx, q, tokenHash, now).Scan(
 		&u.ID, &u.Username, &u.Email, &u.Role, &u.EmailVerified, &u.LastSeenAt); {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil, ErrNotFound
@@ -40,10 +39,11 @@ func (p *PGRepo) SessionUser(ctx context.Context, tokenHash string, now time.Tim
 	return &u, nil
 }
 
-func (p *PGRepo) TouchSession(ctx context.Context, tokenHash string, now time.Time) error {
+func (p *PGRepo) TouchSession(ctx context.Context, tokenHash string, now, expiresAt time.Time) error {
 	_, err := p.db.ExecContext(ctx,
-		`UPDATE sessions SET last_seen_at = $2 WHERE token_hash = $1 AND last_seen_at < $2`,
-		tokenHash, now)
+		`UPDATE sessions SET last_seen_at = $2, expires_at = GREATEST(expires_at, $3)
+		 WHERE token_hash = $1 AND last_seen_at < $2 AND revoked_at IS NULL AND expires_at > $2`,
+		tokenHash, now, expiresAt)
 	return err
 }
 
@@ -97,7 +97,7 @@ func (p *PGRepo) ListUserSessions(ctx context.Context, userID string, now time.T
 		FROM sessions s JOIN users u ON u.id = s.user_id
 		WHERE s.user_id = $1 AND ` + sessionLive + `
 		ORDER BY s.last_seen_at DESC, s.created_at DESC`
-	rows, err := p.db.QueryContext(ctx, q, userID, now, now.Add(-staffSessionIdle))
+	rows, err := p.db.QueryContext(ctx, q, userID, now)
 	if err != nil {
 		return nil, err
 	}

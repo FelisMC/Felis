@@ -4,7 +4,7 @@
   "subtitle": "Identity and Minecraft linking.",
   "sessions_title": "Signed-in devices",
   "sessions_desc": "Review browser sessions signed in to the current account. Revoke any unrecognized device session.",
-  "sessions_staff_idle": "Operations account sessions expire after 30 minutes of inactivity.",
+  "sessions_expiry": "Sessions renew while in use and end after 12 hours without activity.",
   "loading_sessions": "Loading devices…",
   "sessions_empty": "No devices are signed in with a panel session.",
   "session_this_device": "This device",
@@ -158,8 +158,8 @@
   "game_lobby_no_lobby": "Players enter the server matching their connection address after authentication through the login service. When that server is offline, the entry policy set by the administrator starts it and waits, uses a fallback server, or rejects the connection.",
   "game_thirdparty": "For a third-party source, configure the same provider in your launcher. Profile lookup reads an identity; joining still requires authentication with that provider.",
   "staff_code_alternative": "Use an in-game binding code when profile lookup is unavailable",
-  "totp_card_title": "Authenticator & fallback login",
-  "totp_card_desc": "Manage your offline TOTP authenticator for sign-in. If Owner high-risk password fallback is enabled, wipe and disable it here once another factor is bound.",
+  "totp_card_title": "Authenticator and password",
+  "totp_card_desc": "Manage the TOTP authenticator used for sign-in. The owner account can also set, change or remove its sign-in password here.",
   "totp_remove_btn": "Remove authenticator",
   "totp_enabled_label": "TOTP authenticator enabled"
 }
