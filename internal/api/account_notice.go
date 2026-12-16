@@ -192,7 +192,7 @@ func (a *API) notifyMigrateRedeemed(r *http.Request, sourceUserID string, target
 
 func accountChangeNotice(zhTitle, enTitle, zhWhat, enWhat, zhUndo, enUndo string, at time.Time, ip string) (subject, body string) {
 	return renderNotice(zhTitle, enTitle, zhWhat, enWhat,
-		"请立即登录 Felis，在账户页"+zhUndo+"并退出其它设备，然后联系服务器管理员。",
+		"请立即登录 Felis，在账户页"+zhUndo+"，并退出其它设备，然后联系服务器管理员。",
 		"sign in to Felis now, "+enUndo+" and sign out other devices on the Account page, then contact the server operator.",
 		at, ip)
 }

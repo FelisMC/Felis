@@ -20,6 +20,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { PageTabs } from "@/components/PageTabs";
 import { PhaseBadge, shownPhase, startFailure } from "@/components/PhaseBadge";
 import { PowerButton } from "@/components/PowerButton";
+import { ImageLabel } from "@/components/server-config/SettingsLayout";
 import { ErrorState } from "@/components/States";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { api } from "@/lib/api";
@@ -127,7 +128,9 @@ export function LobbyPage() {
                     </span>
                   )}
                 </div>
-                <p className="break-all text-xs text-muted-foreground">{data?.image || "\u00a0"}</p>
+                <p className="break-all text-xs text-muted-foreground" title={data?.image}>
+                  {data?.image ? <ImageLabel imageRef={data.image} t={(key, opts) => t(`servers:${key}`, opts)} /> : "\u00a0"}
+                </p>
               </div>
               {data && (
                 <PowerButton

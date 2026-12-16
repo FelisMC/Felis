@@ -107,9 +107,14 @@ export function ServerSchedules() {
 
   const header = (
     <TabHeader
-      description={t("servers:schedules_link_desc")}
+      description={t("subtitle")}
       actions={
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-3">
+          {owned && list && (
+            <span className="text-xs tabular-nums text-muted-foreground">
+              {t("count", { count: list.schedules.length, limit: list.limit })}
+            </span>
+          )}
           {owned && list && (
             <Why why={full ? t("limit_reached", { limit: list.limit }) : undefined}>
               <Button size="sm" onClick={() => openCreate()} disabled={full}>
@@ -202,14 +207,6 @@ export function ServerSchedules() {
     if (!owned) return <NotYours title={t("not_yours_title")} body={t("not_yours_body")} />;
     return (
       <div className="space-y-4">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <p className="text-sm text-muted-foreground">{t("subtitle")}</p>
-          {list && (
-            <span className="text-xs tabular-nums text-muted-foreground">
-              {t("count", { count: list.schedules.length, limit: list.limit })}
-            </span>
-          )}
-        </div>
         {msg && <MessageLine kind={msg.kind} message={msg.text} />}
         {body}
       </div>

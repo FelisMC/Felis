@@ -1,4 +1,4 @@
-import { EMPTY_SOFTWARE, softwareReady, softwareRequest, type SoftwareChoice } from "@/components/SoftwarePicker";
+import { EMPTY_SOFTWARE, LOADERS, softwareReady, softwareRequest, type SoftwareChoice } from "@/components/SoftwarePicker";
 import { gibQuantity, isWholeGiB, parseGiB } from "@/components/GiBInput";
 import { api } from "@/lib/api";
 import { MAX_SERVER_TAGS, mergeTags, tagIssue } from "@/lib/tags";
@@ -88,7 +88,8 @@ export function choiceOf(s?: ServerSoftware): SoftwareChoice {
 export function softwareSummary(t: (key: string, opts?: Record<string, unknown>) => string, s: ServerSoftware): string {
   const name = t(`software_type_${s.type}`);
   if (s.type === "custom") return `${name} · ${s.jar ?? ""}`;
-  return [name, s.minecraftVersion, s.build].filter(Boolean).join(" ");
+  const build = s.build && t(LOADERS.includes(s.type) ? "software_summary_loader" : "software_summary_build", { id: s.build });
+  return [name, s.minecraftVersion, build].filter(Boolean).join(" ");
 }
 
 export function extraPortsValid(extraPorts: ServerExtraPort[]): boolean {

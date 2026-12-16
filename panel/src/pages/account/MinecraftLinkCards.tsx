@@ -197,8 +197,8 @@ export function MinecraftGuide() {
     <details className="group mt-4 border-t border-border pt-4 space-y-3">
       <summary
         className={[
-          "flex cursor-pointer list-none items-center gap-2 text-sm font-medium transition-colors",
-          "hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden",
+          "flex cursor-pointer list-none items-center gap-2 text-sm font-medium text-muted-foreground transition-colors",
+          "hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden",
         ].join(" ")}
       >
         <ChevronRight className="h-4 w-4 shrink-0 transition-transform group-open:rotate-90" />

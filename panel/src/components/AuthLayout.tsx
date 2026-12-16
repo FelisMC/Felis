@@ -58,9 +58,7 @@ export function AuthLayout({
       </div>
       <div className="relative mt-8 flex justify-center">
         <PoweredBy
-          className={
-            background ? "rounded-full bg-background/75 px-3 py-1 backdrop-blur-sm" : undefined
-          }
+          className={cn("text-xs", background && "rounded-full bg-background/75 px-3 py-1 backdrop-blur-sm")}
         />
       </div>
     </div>

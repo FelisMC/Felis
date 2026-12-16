@@ -18,7 +18,7 @@ export const SOFTWARE_TYPES: SoftwareType[] = ["paper", "purpur", "fabric", "qui
 
 /** Types that pick a build (Paper, Purpur) or a loader version on top of the game version. */
 const WITH_BUILDS: SoftwareType[] = ["paper", "purpur", "fabric", "quilt", "forge", "neoforge"];
-const LOADERS: SoftwareType[] = ["fabric", "quilt", "forge", "neoforge"];
+export const LOADERS: SoftwareType[] = ["fabric", "quilt", "forge", "neoforge"];
 const RUNTIMES = [8, 17, 21, 25] as const;
 type Runtime = (typeof RUNTIMES)[number];
 
@@ -75,6 +75,11 @@ export function SoftwarePicker({ value, onChange, idPrefix, disabled = false, ja
     const all = versions.data ?? [];
     return unstable ? all : all.filter((v) => v.stable || v.id === value.minecraftVersion);
   }, [versions.data, unstable, value.minecraftVersion]);
+
+  const newestStable = versions.data?.find((v) => v.stable)?.id;
+  useEffect(() => {
+    if (!disabled && !value.minecraftVersion && newestStable) onChange({ ...value, minecraftVersion: newestStable, build: "", java: 0 });
+  }, [disabled, newestStable, value, onChange]);
 
   // Once a version's details arrive, the build and Java it needs are filled in
   // unless the current choice still fits.

@@ -30,6 +30,8 @@ export function claimChunkReload(storage: Stamp | null, now: number): boolean {
   }
 }
 
+let reloading = false;
+
 /** reloadForNewDeploy reloads the page once per window; false means the caller
  *  must surface the error instead. */
 export function reloadForNewDeploy(): boolean {
@@ -40,6 +42,7 @@ export function reloadForNewDeploy(): boolean {
     // Storage blocked (privacy mode): no guard, no automatic reload.
   }
   if (!claimChunkReload(storage, Date.now())) return false;
+  reloading = true;
   window.location.reload();
   return true;
 }
@@ -48,7 +51,8 @@ export function reloadForNewDeploy(): boolean {
 export function lazyWithReload<T extends ComponentType<any>>(factory: () => Promise<{ default: T }>) {
   return lazy(() =>
     factory().catch((err: unknown) => {
-      if (isChunkLoadError(err) && reloadForNewDeploy()) return new Promise<{ default: T }>(() => {});
+      // A preload error swallowed for the reload leaves the module undefined, so any failure then waits for the reload.
+      if (reloading || (isChunkLoadError(err) && reloadForNewDeploy())) return new Promise<{ default: T }>(() => {});
       throw err;
     }),
   );

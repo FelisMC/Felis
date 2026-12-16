@@ -40,7 +40,7 @@ export function ServerRow({
   const { t } = useTranslation("ops");
   const address = server.subdomain ? joinAddress(server.subdomain, cfg) : "";
 
-  const cpu = cpuUsage(server.cpuMilli, server.cpu);
+  const cpu = cpuUsage(t, server.cpuMilli, server.cpu);
   const mem = memoryUsage(server.memoryBytes, server.memory);
 
   return (

@@ -46,6 +46,13 @@ export function AppShell() {
     customImages: caps.customImages,
     allowSubmissions: caps.allowSubmissions,
   });
+  // Feature-gated pages stay reachable by link, so their breadcrumb ignores the gates.
+  const crumbSections = visibleSections(isAdmin, isOwner, {
+    noLobby: !caps.lobbyEnabled,
+    nano: caps.nano,
+    customImages: true,
+    allowSubmissions: true,
+  });
   const navIndicator = useSlidingIndicator(navRef, '[aria-current="page"]', `${pathname}:${sections.length}:${Boolean(activeServer)}`, "y");
 
   useEffect(() => {
@@ -78,7 +85,7 @@ export function AppShell() {
             </Link>
             <span className="hidden h-3.5 w-px shrink-0 bg-border md:inline-block" aria-hidden="true" />
             <div className="hidden min-w-0 md:block">
-              <TopbarBreadcrumb sections={sections} activeServer={activeServer} />
+              <TopbarBreadcrumb sections={crumbSections} activeServer={activeServer} />
             </div>
           </div>
 

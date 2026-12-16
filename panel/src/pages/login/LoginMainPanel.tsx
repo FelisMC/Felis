@@ -1,5 +1,5 @@
 import type { FormEvent } from "react";
-import { Fingerprint, KeyRound, Loader2, Mail, ShieldCheck, Smartphone } from "lucide-react";
+import { Fingerprint, Gamepad2, KeyRound, Loader2, Mail, ShieldCheck, Smartphone } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -226,7 +226,7 @@ export function LoginMainPanel({
             onClick={() => onSwitchTab("bind")}
             disabled={submitting}
           >
-            <KeyRound className="h-4 w-4 text-muted-foreground" />
+            <Gamepad2 className="h-4 w-4 text-primary" />
             {t("tab_bind_btn")}
           </Button>
         )}

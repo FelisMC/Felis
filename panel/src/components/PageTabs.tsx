@@ -101,6 +101,9 @@ export function LinkTabs({ tabs, label }: { tabs: readonly LinkTab[]; label: str
   const navRef = useRef<HTMLElement>(null);
   const { pathname } = useLocation();
   const indicator = useSlidingIndicator(navRef, '[aria-current="page"]', `${pathname}:${tabs.length}`, "x");
+  useEffect(() => {
+    navRef.current?.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [pathname, tabs.length]);
   return (
     <nav ref={navRef} aria-label={label} className={ROW}>
       {indicator.ready && (

@@ -39,11 +39,17 @@ export function ServerIdentityFields({
     issue === "reserved" ? t("create_server_name_reserved", { name: value }) : t("create_server_name_invalid");
   const hintClass = (value: string, issue: ServerNameIssue | null) =>
     value && issue ? "text-xs text-destructive" : "text-xs text-muted-foreground";
-  const previewSub = subdomain || "name";
+  const previewSub = subdomain || name || "name";
   const previewHost = hostFor(previewSub, cfg);
   const subdomainHint = previewHost
     ? t("create_server_subdomain_hint", { host: previewHost })
     : t("create_server_subdomain_hint_no_domain", { sub: previewSub });
+  let preview = t(displayName.trim() ? "create_server_id_needed" : "create_server_id_pending");
+  if (name) {
+    preview = previewHost
+      ? t("create_server_address_preview", { name, host: previewHost })
+      : t("create_server_id_preview", { name });
+  }
 
   return (
     <>
@@ -58,11 +64,7 @@ export function ServerIdentityFields({
           onBlur={onTitleBlur}
         />
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-          <span className="truncate font-mono">
-            {previewHost
-              ? t("create_server_address_preview", { name: name || "name", host: previewHost })
-              : t("create_server_id_preview", { name: name || "name" })}
-          </span>
+          <span className={name ? "truncate font-mono" : "truncate"}>{preview}</span>
           <button
             type="button"
             aria-expanded={slugEditorOpen}

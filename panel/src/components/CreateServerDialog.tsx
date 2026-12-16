@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ConfirmFooter } from "@/components/ConfirmFooter";
@@ -39,11 +39,12 @@ import {
 interface Props {
   cfg: RuntimeConfig;
   onCreated: () => void;
+  onOpenChange?: (open: boolean) => void;
   self?: { quota: ServerQuota };
   triggerLabel?: string;
 }
 
-export function CreateServerDialog({ cfg, onCreated, self, triggerLabel }: Props) {
+export function CreateServerDialog({ cfg, onCreated, onOpenChange, self, triggerLabel }: Props) {
   const { t } = useTranslation("servers");
   const { features } = useFeatures();
   const teamMode = features.mode === "team";
@@ -75,6 +76,7 @@ export function CreateServerDialog({ cfg, onCreated, self, triggerLabel }: Props
   const [jarFile, setJarFile] = useState<File | null>(null);
   const [created, setCreated] = useState<string | null>(null);
   const [uploaded, setUploaded] = useState<number | null>(null);
+  useEffect(() => onOpenChange?.(open), [open, onOpenChange]);
 
   function set<K extends keyof CreateServerForm>(k: K, v: CreateServerForm[K]) {
     setForm((f) => ({ ...f, [k]: v }));
@@ -124,6 +126,7 @@ export function CreateServerDialog({ cfg, onCreated, self, triggerLabel }: Props
       if (!canUseImages && source !== "software") setSource("software");
     } else if (created) {
       reset();
+      onCreated();
     }
   }
 
@@ -170,7 +173,6 @@ export function CreateServerDialog({ cfg, onCreated, self, triggerLabel }: Props
       if (!name) {
         await createServer();
         name = form.name;
-        onCreated();
       }
       if (uploadJar && jarFile) {
         setCreated(name);
@@ -179,6 +181,7 @@ export function CreateServerDialog({ cfg, onCreated, self, triggerLabel }: Props
       }
       setOpen(false);
       reset();
+      onCreated();
     } catch (e) {
       setError(name ? t("create_server_upload_failed", { error: humanizeError(e) }) : humanizeError(e));
     } finally {

@@ -47,7 +47,7 @@ func serverExtraPorts(server *v1alpha1.MinecraftServer) ([]ServerExtraPort, bool
 			ports[i].NodePort = 0
 		}
 	}
-	return ports, !ready && (len(ports) > 0 || len(server.Status.ExtraPorts) > 0 || condition != nil)
+	return ports, !ready && (len(ports) > 0 || len(server.Status.ExtraPorts) > 0 || (condition != nil && condition.Status != metav1.ConditionTrue))
 }
 
 func (k *K8sCluster) extraPortAddresses(ctx context.Context, server *v1alpha1.MinecraftServer, info *ServerInfo) {

@@ -130,7 +130,7 @@ func (a *API) resolveSoftware(ctx context.Context, req softwareRequest) (*v1alph
 		var apiErr *apiError
 		if errors.As(err, &apiErr) && apiErr.code == "image_not_in_registry" {
 			return nil, "", newError(http.StatusServiceUnavailable, "runtime_unavailable",
-				"the Java %d runtime has not been copied into the platform registry yet; run `felis mirror-build-tools` on the host, or wait for its next scheduled run", s.Java)
+				"the Java %d runtime has not been copied into the platform registry yet; the first copy after installation takes a few minutes, and if it persists, run `felis mirror-build-tools` on the host", s.Java)
 		}
 		return nil, "", err
 	}
