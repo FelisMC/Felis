@@ -51,7 +51,7 @@ export function OnlineSection({ name, defaultOpen = true }: { name: string; defa
         const res =
           action === "kick"
             ? await api.accessKick(name, playerName)
-            : await api.accessBan(name, "ban", playerName);
+            : await api.accessBan(name, playerName, { joined: true });
         setFb({
           kind: "ok",
           ...rconReply(

@@ -96,7 +96,7 @@ export function ServerLuckPerms() {
       return (
         <NotRunning
           title={t("players_not_running_title")}
-          body={t("players_not_running_body")}
+          body={t("luckperms_not_running_body")}
           serverName={name}
           phase={serverData.phase}
           desiredState={serverData.desiredState}

@@ -14,7 +14,9 @@ import type {
   AutostartPolicy,
   IdleAction,
   BackupView,
-  BanlistResult,
+  AccessListChange,
+  AccessListResult,
+  PlayerOrigin,
   Build,
   BuildScan,
   ContextUploadProgress,
@@ -96,7 +98,6 @@ import type {
   UserDetail,
   UserView,
   WhitelistImage,
-  WhitelistResult,
   Submission,
   SubmissionListParams,
   SubmissionPage,
@@ -570,29 +571,29 @@ export const api = rejectingSync({
     return page;
   },
 
-  // Structured access operations require a running server; the backend validates command fields.
-  // The reply's output is the raw RCON text, surfaced verbatim as confirmation.
-
-  // Whitelist reads also require phase Running.
+  // Whitelist and bans are the game's own files, readable and editable while the server runs or is fully stopped.
   accessWhitelistList: (name: string) =>
-    request<WhitelistResult>("GET", urlPath`/servers/${name}/access/whitelist`),
+    request<AccessListResult>("GET", urlPath`/servers/${name}/access/whitelist`),
 
-  accessWhitelist: (name: string, action: "add" | "remove", player: string) =>
-    request<AccessResult>("POST", urlPath`/servers/${name}/access/whitelist`, {
-      action,
-      player,
-    }),
+  accessWhitelistAdd: (name: string, player: string, origin: PlayerOrigin) =>
+    request<AccessListChange>("POST", urlPath`/servers/${name}/access/whitelist`, { action: "add", player, ...origin }),
 
-  /** accessBanList reads the ban list. Like accessWhitelistList it requires a Running server, so callers gate the fetch on phase === "Running". */
+  accessWhitelistRemove: (name: string, uuid: string) =>
+    request<AccessListChange>("POST", urlPath`/servers/${name}/access/whitelist`, { action: "remove", uuid }),
+
   accessBanList: (name: string) =>
-    request<BanlistResult>("GET", urlPath`/servers/${name}/access/ban`),
+    request<AccessListResult>("GET", urlPath`/servers/${name}/access/ban`),
 
-  accessBan: (name: string, action: "ban" | "pardon", player: string) =>
-    request<AccessResult>("POST", urlPath`/servers/${name}/access/ban`, {
-      action,
-      player,
-    }),
+  accessBan: (name: string, player: string, origin: PlayerOrigin) =>
+    request<AccessListChange>("POST", urlPath`/servers/${name}/access/ban`, { action: "ban", player, ...origin }),
 
+  accessPardon: (name: string, uuid: string) =>
+    request<AccessListChange>("POST", urlPath`/servers/${name}/access/ban`, { action: "pardon", uuid }),
+
+  accessSources: (name: string) =>
+    request<{ sources: MinecraftAuthSource[] }>("GET", urlPath`/servers/${name}/access/sources`),
+
+  // Online players, kicks, and permissions go through RCON and need a running server; the backend validates command fields.
   // Player names come from RCON, while lifecycle status provides only counts.
   accessPlayers: (name: string) =>
     request<PlayersResult>("GET", urlPath`/servers/${name}/access/players`),

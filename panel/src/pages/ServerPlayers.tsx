@@ -61,11 +61,14 @@ export function ServerPlayers() {
     if (mineError) return <ErrorState error={mineError} onRetry={reloadMine} />;
     if (!owned) return <NotYours title={t("players_not_yours_title")} body={t("players_not_yours_body")} />;
     if (phase !== "Running") {
+      // A fully stopped server reads its list files at the next start, so they stay editable; mid-transition they do not.
+      const stopped = phase === "Stopped";
       return (
         <div className="space-y-4">
           <NotRunning
             title={t("players_not_running_title")}
-            body={t("players_not_running_body")}
+            body={t(stopped ? "players_stopped_body" : "players_not_running_body")}
+            note={stopped ? undefined : t("players_lists_note")}
             serverName={name}
             phase={serverData.phase}
             desiredState={serverData.desiredState}
@@ -75,6 +78,8 @@ export function ServerPlayers() {
             diskFull={serverData.diskFull}
             onWoken={reload}
           />
+          {stopped && <WhitelistSection name={name} />}
+          {stopped && <BansSection name={name} />}
           {/* The wake list is Felis's own record, so it stays manageable while the
               server sleeps, which is when it decides who may start it. */}
           <WakeListSection name={name} policy={serverData.autostartPolicy} defaultOpen />

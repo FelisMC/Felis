@@ -17,7 +17,13 @@ import { cn } from "@/lib/utils";
 // Mirror the backend's player-name charset for feedback; the backend still validates it.
 export const MC_NAME = /^[A-Za-z0-9_]{1,16}$/;
 
-export type Feedback = { kind: "ok" | "err"; msg: string; reply?: string } | null;
+export type Feedback = { kind: "ok" | "warn" | "err"; msg: string; reply?: string } | null;
+
+const FEEDBACK_TONE = {
+  ok: "text-xs text-emerald-500",
+  warn: "text-xs text-amber-500",
+  err: "text-xs text-destructive",
+} as const;
 
 /** The localized message leads; the game server's own reply follows because it may report a refusal. */
 export function rconReply(output: string | undefined, message: string): { msg: string; reply?: string } {
@@ -29,10 +35,7 @@ export function FeedbackLine({ fb }: { fb: Feedback }) {
   const { t } = useTranslation("servers");
   if (!fb) return null;
   return (
-    <p
-      role={fb.kind === "ok" ? "status" : "alert"}
-      className={fb.kind === "ok" ? "text-xs text-emerald-500" : "text-xs text-destructive"}
-    >
+    <p role={fb.kind === "err" ? "alert" : "status"} className={FEEDBACK_TONE[fb.kind]}>
       {fb.msg}
       {fb.reply && (
         <span className="mt-0.5 block break-all text-muted-foreground">{t("access_server_reply", { reply: fb.reply })}</span>
@@ -92,6 +95,7 @@ export function CollapsibleSection({
   count,
   actions,
   defaultOpen = false,
+  onOpenChange,
   children,
 }: {
   icon: ReactNode;
@@ -103,16 +107,21 @@ export function CollapsibleSection({
    *  toggle, so clicking them never folds the section. */
   actions?: ReactNode;
   defaultOpen?: boolean;
+  onOpenChange?: (open: boolean) => void;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const contentId = useId();
+  const toggle = () => {
+    setOpen(!open);
+    onOpenChange?.(!open);
+  };
   return (
     <Card className="overflow-hidden">
       <div className="flex items-center gap-2 px-3.5 py-2.5 transition-colors hover:bg-accent/30">
         <button
           type="button"
-          onClick={() => setOpen((o) => !o)}
+          onClick={toggle}
           aria-expanded={open}
           aria-controls={contentId}
           className="group flex min-w-0 flex-1 items-center gap-2 text-left"
@@ -179,14 +188,14 @@ const PAGE_SIZE = 10;
 const SEARCH_THRESHOLD = 8;
 
 // Clamp pages after removals and reset to page one when the query changes.
-export function usePagedNames(names: string[]) {
+export function usePagedNames<T = string>(names: T[], label: (item: T) => string = String) {
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
 
   const q = query.trim().toLowerCase();
   const shown = useMemo(
-    () => (q ? names.filter((n) => n.toLowerCase().includes(q)) : names),
-    [names, q],
+    () => (q ? names.filter((n) => label(n).toLowerCase().includes(q)) : names),
+    [names, q, label],
   );
   const showSearch = names.length > SEARCH_THRESHOLD;
   const pageCount = Math.max(1, Math.ceil(shown.length / PAGE_SIZE));

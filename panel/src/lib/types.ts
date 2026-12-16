@@ -359,19 +359,33 @@ export interface SelfServiceQuotaSettings {
   revision: string;
 }
 
-// Parsed player names are best-effort; raw RCON output remains authoritative.
-export interface WhitelistResult {
+export interface ListedPlayer {
+  uuid: string;
   name: string;
-  players: string[];
-  output: string;
+  reason?: string;
+  expires?: string;
 }
 
-// Parse bans at " was banned by ", since reasons may contain colons.
-export interface BanlistResult {
+export interface AccessListResult {
   name: string;
-  players: string[];
-  output: string;
+  players: ListedPlayer[];
 }
+
+/** When the game sees a list change: now, at the next start, or after a restart because the reload failed. */
+export type AccessApplied = "live" | "next_start" | "reload_failed";
+
+export interface AccessListChange {
+  name: string;
+  action: string;
+  player: { uuid: string; name: string };
+  /** False when the list already had, or already lacked, this player. */
+  changed: boolean;
+  applied: AccessApplied;
+  output?: string;
+}
+
+/** A new entry is looked up in an authentication source, or among players who have joined this server. */
+export type PlayerOrigin = { source: string } | { joined: true };
 
 // Retain can_wake=false rows so a later join cannot restore revoked wake access.
 export interface AllowlistEntry {

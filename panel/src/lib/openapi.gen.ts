@@ -903,16 +903,36 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List whitelisted players via RCON (spec §7). Owner/admin only.
-         * @description Runs "whitelist list" against the live server and returns a best-effort parse plus the raw reply. The RCON password is never accepted or returned (spec §286).
+         * List the players in the server's whitelist.json. Operate access.
+         * @description Reads whitelist.json from the world volume, so it works while the server runs or is stopped. Entries carry the UUID the game checks. A missing file is an empty list.
          */
         get: operations["accessWhitelistList"];
         put?: never;
         /**
-         * Add or remove a player from the whitelist (spec §7). Owner/admin only.
-         * @description Translates to the RCON "whitelist add|remove <player>" command. The player name is validated against the Minecraft username charset before it is built into a command. The RCON password is never accepted or returned (spec §286).
+         * Add a player to, or remove a player from, whitelist.json. Operate access.
+         * @description Adding resolves the player to the UUID the proxy forwards for that authentication source and writes {uuid, name} into whitelist.json; removing deletes the entry with the given UUID. Other entries and fields are kept. A running server then rereads the file through "whitelist reload". The whitelist only takes effect while white-list=true is set in server.properties.
          */
         post: operations["accessWhitelist"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/servers/{name}/access/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the authentication sources a whitelist or ban entry can be looked up in. Operate access.
+         * @description lookup_available is false for sources that offer no profile lookup; players from those sources can still be added once they have joined the server.
+         */
+        get: operations["accessSources"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -947,14 +967,14 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List banned players via RCON (spec §7). Owner/admin only.
-         * @description Runs "banlist" against the live server and returns a best-effort parse plus the raw reply. The RCON password is never accepted or returned (spec §286).
+         * List the players in the server's banned-players.json. Operate access.
+         * @description Reads banned-players.json from the world volume, so it works while the server runs or is stopped. A missing file is an empty list.
          */
         get: operations["accessBanList"];
         put?: never;
         /**
-         * Ban or pardon a player (spec §7). Owner/admin only.
-         * @description Translates to the RCON "ban|pardon <player>" command. Carries no reason field (a free-text reason would be an injection vector; the audit log records intent). The RCON password is never accepted or returned (§286).
+         * Ban or pardon a player by UUID. Operate access.
+         * @description Banning resolves the player the same way as adding to the whitelist; pardoning takes the UUID of the listed entry. A stopped server gets the entry written into banned-players.json. A running server keeps its ban list in memory, so the change goes through the game's own ban or pardon command, and only for a player whose name the game's usercache.json maps to exactly that UUID; otherwise the request fails with ban_needs_stop and the change has to be made while the server is stopped.
          */
         post: operations["accessBan"];
         delete?: never;
@@ -4114,6 +4134,31 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AccessPlayer: {
+            /**
+             * Format: uuid
+             * @description The UUID the proxy forwards when this player joins.
+             */
+            uuid: string;
+            name: string;
+        };
+        ListedPlayer: {
+            /** Format: uuid */
+            uuid: string;
+            name: string;
+            reason?: string;
+            /** @description The game's expiry text, such as forever or a timestamp. */
+            expires?: string;
+        };
+        /** @description Adding identifies the player by name together with either source (a configured authentication source tag, looked up live) or joined (a player this server has seen, matched in its usercache.json). Removing identifies the listed entry by uuid. */
+        AccessPlayerChange: {
+            action: string;
+            player?: string;
+            source?: string;
+            joined?: boolean;
+            /** Format: uuid */
+            uuid?: string;
+        };
         MojangAuthSourceConfig: {
             enabled: boolean;
             /** @description Zero-based priority index merged with third-party sources (0 checks Mojang first). */
@@ -6063,6 +6108,25 @@ export interface components {
                     node?: string;
                     group?: string;
                     output: string;
+                };
+            };
+        };
+        /** @description The list change was saved. applied tells when the game sees it: live (the running game reread the list or ran its own command), next_start (the server is stopped and reads the file when it starts), or reload_failed (the file is saved but the running game did not reread it; it applies on the next restart). */
+        AccessListChange: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    name: string;
+                    action: string;
+                    player: components["schemas"]["AccessPlayer"];
+                    /** @description False when the list already had, or already lacked, this player. */
+                    changed: boolean;
+                    /** @enum {string} */
+                    applied: "live" | "next_start" | "reload_failed";
+                    /** @description The game's reply when a running server banned or pardoned through its own command. */
+                    output?: string;
                 };
             };
         };
@@ -8132,16 +8196,24 @@ export interface operations {
                 content: {
                     "application/json": {
                         name: string;
-                        players: string[];
-                        output: string;
+                        players: components["schemas"]["ListedPlayer"][];
                     };
                 };
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description Server not running. */
+            /** @description The server is hibernated, starting, stopping, or busy with another world operation. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description whitelist.json is not a JSON array (access_list_invalid). */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8163,20 +8235,27 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
+                "application/json": components["schemas"]["AccessPlayerChange"] & {
                     /** @enum {string} */
-                    action: "add" | "remove";
-                    player: string;
+                    action?: "add" | "remove";
                 };
             };
         };
         responses: {
-            200: components["responses"]["AccessResult"];
+            200: components["responses"]["AccessListChange"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            /** @description Server not running. */
+            /** @description No such server, or no such player at the source (minecraft_profile_not_found) or among players who joined (joined_player_not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The server is hibernated, starting, stopping, or busy with another world operation. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8185,7 +8264,55 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            /** @description whitelist.json is not a JSON array (access_list_invalid). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The authentication source did not answer the lookup. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    accessSources: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Configured authentication sources in login order. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        sources: {
+                            tag: string;
+                            lookup_available: boolean;
+                        }[];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     accessPlayers: {
@@ -8248,16 +8375,24 @@ export interface operations {
                 content: {
                     "application/json": {
                         name: string;
-                        players: string[];
-                        output: string;
+                        players: components["schemas"]["ListedPlayer"][];
                     };
                 };
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description Server not running. */
+            /** @description The server is hibernated, starting, stopping, or busy with another world operation. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description banned-players.json is not a JSON array (access_list_invalid). */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -8279,21 +8414,46 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
+                "application/json": components["schemas"]["AccessPlayerChange"] & {
                     /** @enum {string} */
-                    action: "ban" | "pardon";
-                    player: string;
+                    action?: "ban" | "pardon";
                 };
             };
         };
         responses: {
-            200: components["responses"]["AccessResult"];
+            200: components["responses"]["AccessListChange"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            /** @description Server not running. */
+            /** @description No such server, or no such player at the source (minecraft_profile_not_found) or among players who joined (joined_player_not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The server is hibernated, starting, stopping, or busy with another world operation, or it is running and has no unambiguous record of the player (ban_needs_stop). */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description banned-players.json is not a JSON array (access_list_invalid). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The authentication source did not answer the lookup. */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

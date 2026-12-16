@@ -5032,22 +5032,24 @@ function accessFor(state: MockState, name: string): AccessState {
   return entry;
 }
 
-function whitelistOutput(players: string[]): string {
-  if (players.length === 0) return "There are no whitelisted players";
-  return `There are ${players.length} whitelisted player(s): ${players.join(", ")}`;
+// Stands in for the canonical UUID the backend resolves; stable per name so remove-by-UUID finds the row.
+function mockUUID(name: string): string {
+  let h = 2166136261;
+  let hex = "";
+  for (let round = 0; round < 4; round++) {
+    for (const ch of `${round}:${name.toLowerCase()}`) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0;
+    hex += h.toString(16).padStart(8, "0");
+  }
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+
+function listedMock(name: string): { uuid: string; name: string } {
+  return { uuid: mockUUID(name), name };
 }
 
 function listOutput(online: string[], max: number): string {
   const head = `There are ${online.length} of a max of ${max} players online:`;
   return online.length === 0 ? head : `${head} ${online.join(", ")}`;
-}
-
-// Preserve vanilla's " was banned by " delimiter, including colons and spaces in reasons.
-function banlistOutput(banned: string[]): string {
-  if (banned.length === 0) return "There are no bans.";
-  const head = `There are ${banned.length} ban(s):`;
-  const lines = banned.map((p) => `${p} was banned by Server: Banned by an operator.`);
-  return [head, ...lines].join("\n");
 }
 
 // Whitelist reads and writes both require owner/admin access and a running server.
@@ -5061,7 +5063,14 @@ function handleAccessMock(ctx: SessionContext, serverInfo: MockServer): boolean 
     sendError(ctx.res, 403, "forbidden", "server is not managed by this account");
     return true;
   }
-  if (serverInfo.phase !== "Running") {
+  const running = serverInfo.phase === "Running";
+  const stopped = serverInfo.phase === "Stopped" && serverInfo.desiredState === "Stopped";
+  if (sub === "sources" || sub === "whitelist" || sub === "ban") {
+    if (!running && !stopped) {
+      sendError(ctx.res, 409, "server_transitioning", "wait for the server to finish starting or stopping");
+      return true;
+    }
+  } else if (!running) {
     sendError(
       ctx.res,
       409,
@@ -5072,6 +5081,17 @@ function handleAccessMock(ctx: SessionContext, serverInfo: MockServer): boolean 
   }
 
   const access = accessFor(ctx.state, serverInfo.name);
+
+  if (is("GET", ctx) && sub === "sources") {
+    sendJSON(ctx.res, 200, {
+      sources: [
+        { tag: "mojang", lookup_available: true },
+        { tag: "littleskin", lookup_available: true },
+        { tag: "legacy", lookup_available: false },
+      ],
+    });
+    return true;
+  }
 
   if (is("GET", ctx) && sub === "luckperms") {
     const player = ctx.parts[6];
@@ -5089,11 +5109,7 @@ function handleAccessMock(ctx: SessionContext, serverInfo: MockServer): boolean 
   }
 
   if (is("GET", ctx) && sub === "whitelist") {
-    sendJSON(ctx.res, 200, {
-      name: serverInfo.name,
-      players: [...access.whitelist],
-      output: whitelistOutput(access.whitelist),
-    });
+    sendJSON(ctx.res, 200, { name: serverInfo.name, players: access.whitelist.map(listedMock) });
     return true;
   }
   if (is("POST", ctx) && sub === "whitelist") {
@@ -5118,8 +5134,7 @@ function handleAccessMock(ctx: SessionContext, serverInfo: MockServer): boolean 
   if (is("GET", ctx) && sub === "ban") {
     sendJSON(ctx.res, 200, {
       name: serverInfo.name,
-      players: [...access.banned],
-      output: banlistOutput(access.banned),
+      players: access.banned.map((p) => ({ ...listedMock(p), reason: "Banned by an operator.", expires: "forever" })),
     });
     return true;
   }
@@ -5271,39 +5286,46 @@ async function handleListMutation(
   access: AccessState,
   kind: "whitelist" | "ban",
 ): Promise<void> {
-  const body = await readJSON<{ action?: string; player?: string }>(ctx.req);
-  const player = body.player?.trim() ?? "";
-  if (!PLAYER_NAME.test(player)) {
-    sendError(ctx.res, 400, "bad_request", "invalid player name");
-    return;
-  }
-
+  const body = await readJSON<{ action?: string; player?: string; source?: string; joined?: boolean; uuid?: string }>(ctx.req);
   const list = kind === "whitelist" ? access.whitelist : access.banned;
   const addAction = kind === "whitelist" ? "add" : "ban";
   const removeAction = kind === "whitelist" ? "remove" : "pardon";
+  const applied = serverInfo.phase === "Running" ? "live" : "next_start";
 
   if (body.action === addAction) {
-    if (!list.includes(player)) list.push(player);
-    // A ban also removes the player from the live server, so drop them from the
-    // online roster too — the real "ban" kicks them as a side effect.
+    const player = body.player?.trim() ?? "";
+    if (!PLAYER_NAME.test(player)) {
+      sendError(ctx.res, 400, "bad_request", "invalid player name");
+      return;
+    }
+    if (!body.source === !body.joined) {
+      sendError(ctx.res, 400, "bad_request", "choose an authentication source, or joined");
+      return;
+    }
+    const seen = [...access.online, ...access.whitelist, ...access.banned].some((p) => p.toLowerCase() === player.toLowerCase());
+    if (body.joined && !seen) {
+      sendError(ctx.res, 404, "joined_player_not_found", "no player with this name has joined this server");
+      return;
+    }
+    const changed = !list.includes(player);
+    if (changed) list.push(player);
+    // The real ban kicks an online player, so the roster drops them too.
     if (kind === "ban") {
       const oi = access.online.indexOf(player);
       if (oi >= 0) access.online.splice(oi, 1);
     }
-  } else if (body.action === removeAction) {
-    const i = list.indexOf(player);
-    if (i >= 0) list.splice(i, 1);
-  } else {
-    sendError(ctx.res, 400, "bad_request", "unknown action");
+    sendJSON(ctx.res, 200, { name: serverInfo.name, action: body.action, player: listedMock(player), changed, applied });
     return;
   }
-
-  sendJSON(ctx.res, 200, {
-    name: serverInfo.name,
-    action: body.action,
-    player,
-    output: `[mock] ${body.action} ${player}`,
-  });
+  if (body.action === removeAction) {
+    const i = list.findIndex((p) => mockUUID(p) === body.uuid?.toLowerCase());
+    const player = i >= 0 ? list.splice(i, 1)[0] : "";
+    sendJSON(ctx.res, 200, {
+      name: serverInfo.name, action: body.action, player: { uuid: body.uuid ?? "", name: player }, changed: i >= 0, applied,
+    });
+    return;
+  }
+  sendError(ctx.res, 400, "bad_request", "unknown action");
 }
 
 async function handleCommandMock(

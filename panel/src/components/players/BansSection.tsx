@@ -1,67 +1,45 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Ban, Loader2, RotateCw, Undo2 } from "lucide-react";
+import { Ban, RotateCw, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { InlineConfirm } from "@/components/InlineConfirm";
 import { api, humanizeError } from "@/lib/api";
-import { useAsync } from "@/lib/hooks";
-import { cn } from "@/lib/utils";
-import {
-  CollapsibleSection,
-  FeedbackLine,
-  LoadError,
-  MC_NAME,
-  PagerFooter,
-  PlayerField,
-  rconReply,
-  SearchBox,
-  usePagedNames,
-  type Feedback,
-} from "./shared";
+import type { ListedPlayer } from "@/lib/types";
+import { AccessListBody, LIST_ROW, ListedName, PlayerEntryRow, useOpenedList, usePlayerEntry } from "./AccessListParts";
+import { changeFeedback, listedName } from "./accessLists.utils";
+import { CollapsibleSection, FeedbackLine, type Feedback } from "./shared";
 
-// Typed bans require an armed confirmation; row pardons use a lighter confirmation.
-export function BansSection({ name }: { name: string }) {
+const BANNED = { changed: "servers:access_banned", unchanged: "servers:access_ban_already" };
+const PARDONED = { changed: "servers:access_pardoned", unchanged: "servers:access_ban_absent" };
+
+// A typed ban arms a full-sentence confirmation first; a row pardon uses the lighter inline confirmation.
+export function BansSection({ name, defaultOpen = false }: { name: string; defaultOpen?: boolean }) {
   const { t } = useTranslation("servers");
-  const { data, error, loading, reload } = useAsync(() => api.accessBanList(name), [name]);
-  const [value, setValue] = useState("");
-  const [touched, setTouched] = useState(false);
-  const [armed, setArmed] = useState(false); // ban add-row: confirm shown, not yet fired
+  const list = useOpenedList(() => api.accessBanList(name), name, defaultOpen);
+  const entry = usePlayerEntry(name, list.opened);
+  const [armed, setArmed] = useState(false);
   const [banning, setBanning] = useState(false);
   const [pardoning, setPardoning] = useState<string | null>(null);
-  const [confirming, setConfirming] = useState<string | null>(null); // pardon row armed
+  const [confirming, setConfirming] = useState<string | null>(null);
   const [fb, setFb] = useState<Feedback>(null);
+  const { reload } = list;
 
-  const player = value.trim();
-  const valid = MC_NAME.test(player);
-  const invalid = touched && player.length > 0 && !valid;
-
-  const players = useMemo(() => data?.players ?? [], [data]);
-  // Retain raw RCON output when custom formats prevent parsing bans.
-  const raw = data?.output?.trim() ?? "";
-
-  const { query, onQuery, q, shown, showSearch, pageItems, pageCount, clampedPage, needFooter, setPage } =
-    usePagedNames(players);
-
-  // Enter and the Ban button only ARM the confirm — the ban never fires without the
-  // deliberate second click on the full-sentence confirmation below.
   const arm = useCallback(() => {
-    if (!valid) {
-      setTouched(true);
+    if (!entry.valid) {
+      entry.setTouched(true);
       return;
     }
     setFb(null);
     setArmed(true);
-  }, [valid]);
+  }, [entry]);
 
   const ban = useCallback(async () => {
-    if (!valid || banning) return;
+    if (!entry.valid || banning) return;
     setFb(null);
     setBanning(true);
     try {
-      const res = await api.accessBan(name, "ban", player);
-      setFb({ kind: "ok", ...rconReply(res.output, t("access_banned", { player })) });
-      setValue("");
-      setTouched(false);
+      setFb(changeFeedback(await api.accessBan(name, entry.player, entry.origin), BANNED, t));
+      entry.reset();
       setArmed(false);
       reload();
     } catch (e) {
@@ -69,15 +47,14 @@ export function BansSection({ name }: { name: string }) {
     } finally {
       setBanning(false);
     }
-  }, [name, player, valid, banning, reload, t]);
+  }, [name, entry, banning, reload, t]);
 
   const pardon = useCallback(
-    async (p: string) => {
+    async (p: ListedPlayer) => {
       setFb(null);
-      setPardoning(p);
+      setPardoning(p.uuid);
       try {
-        const res = await api.accessBan(name, "pardon", p);
-        setFb({ kind: "ok", ...rconReply(res.output, t("access_pardoned", { player: p })) });
+        setFb(changeFeedback(await api.accessPardon(name, p.uuid), PARDONED, t));
         reload();
       } catch (e) {
         setFb({ kind: "err", msg: humanizeError(e) });
@@ -89,174 +66,93 @@ export function BansSection({ name }: { name: string }) {
     [name, reload, t],
   );
 
+  const renderRow = (p: ListedPlayer, repeated: boolean) => (
+    <div key={p.uuid} className={LIST_ROW} title={p.reason}>
+      <span className="flex min-w-0 items-center gap-2">
+        <Ban className="h-3.5 w-3.5 shrink-0 text-destructive/70" />
+        <ListedName player={p} repeated={repeated} className="text-muted-foreground line-through decoration-destructive/30" />
+      </span>
+      {confirming === p.uuid ? (
+        <InlineConfirm
+          open={true}
+          confirming={pardoning !== null}
+          onConfirm={() => pardon(p)}
+          onCancel={() => setConfirming(null)}
+          confirmLabel={t("access_pardon_btn")}
+          cancelLabel={t("access_cancel")}
+          size="sm"
+          className="flex shrink-0 items-center gap-1"
+        />
+      ) : (
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7 shrink-0 gap-1 px-2 text-xs"
+          onClick={() => setConfirming(p.uuid)}
+          disabled={pardoning !== null}
+          aria-label={t("access_pardon_player", { player: listedName(p) })}
+        >
+          <Undo2 className="h-3.5 w-3.5" />
+          <span>{t("access_pardon_btn")}</span>
+        </Button>
+      )}
+    </div>
+  );
+
   return (
     <CollapsibleSection
       icon={<Ban className="h-4 w-4" />}
       title={t("access_ban_title")}
-      count={!loading && !error ? players.length : undefined}
+      count={list.data && !list.loading && !list.error ? list.data.players.length : undefined}
+      defaultOpen={defaultOpen}
+      onOpenChange={list.onOpenChange}
       actions={
-        <Button
-          variant="outline"
-          size="icon"
-          className="h-7 w-7 shrink-0 text-muted-foreground"
-          onClick={reload}
-          disabled={loading}
-          title={t("access_refresh")}
-          aria-label={t("access_refresh")}
-        >
-          <RotateCw className={loading ? "h-3.5 w-3.5 animate-spin" : "h-3.5 w-3.5"} />
-        </Button>
+        list.opened && (
+          <Button
+            variant="outline"
+            size="icon"
+            className="h-7 w-7 shrink-0 text-muted-foreground"
+            onClick={reload}
+            disabled={list.loading}
+            title={t("access_refresh")}
+            aria-label={t("access_refresh")}
+          >
+            <RotateCw className={list.loading ? "h-3.5 w-3.5 animate-spin" : "h-3.5 w-3.5"} />
+          </Button>
+        )
       }
     >
       <div className="space-y-3">
         <p className="text-xs text-muted-foreground">{t("access_ban_desc")}</p>
-
-        {/* Ban-by-name — the one action whose target isn't already on screen, so it
-            is the most guarded: the button arms a full-sentence confirm rather than
-            firing, and Enter arms it too (PlayerField.onEnter={arm}). */}
-        <div className="space-y-2">
-          <div className="flex items-center gap-2">
-            <div className="flex-1">
-              <PlayerField
-                value={value}
-                onChange={(v) => {
-                  setValue(v);
-                  setArmed(false); // editing the name disarms the confirm; confirm what is shown.
-                }}
-                onEnter={arm}
-                invalid={invalid}
-                disabled={banning}
-              />
-            </div>
-            <Button
-              size="default"
-              variant="destructive"
-              onClick={arm}
-              disabled={!valid || armed || banning}
-            >
-              <Ban className="h-3.5 w-3.5" />
-              {t("access_ban_btn")}
-            </Button>
+        <PlayerEntryRow entry={entry} disabled={banning} onEnter={arm} onEdit={() => setArmed(false)}>
+          <Button size="default" variant="destructive" onClick={arm} disabled={!entry.valid || armed || banning}>
+            <Ban className="h-3.5 w-3.5" />
+            {t("access_ban_btn")}
+          </Button>
+        </PlayerEntryRow>
+        {armed && entry.valid && (
+          <div className="flex flex-wrap items-center gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2">
+            <p className="min-w-0 flex-1 text-xs text-foreground">{t("access_ban_confirm", { player: entry.player })}</p>
+            <InlineConfirm
+              open={true}
+              confirming={banning}
+              onConfirm={ban}
+              onCancel={() => setArmed(false)}
+              confirmLabel={t("access_ban_confirm_yes")}
+              cancelLabel={t("access_cancel")}
+              size="sm"
+            />
           </div>
-          {invalid && <p className="text-xs text-destructive">{t("access_player_invalid")}</p>}
-
-          {armed && valid && (
-            <div className="flex flex-wrap items-center gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2">
-              <p className="min-w-0 flex-1 text-xs text-foreground">
-                {t("access_ban_confirm", { player })}
-              </p>
-              <InlineConfirm
-                open={true}
-                confirming={banning}
-                onConfirm={ban}
-                onCancel={() => setArmed(false)}
-                confirmLabel={t("access_ban_confirm_yes")}
-                cancelLabel={t("access_cancel")}
-                size="sm"
-              />
-            </div>
-          )}
-        </div>
-
-        {(() => {
-          if (loading && !data) {
-            return (
-              <div className="flex items-center gap-2 py-2 text-xs text-muted-foreground">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" /> {t("log_connecting")}
-              </div>
-            );
-          }
-          if (error) {
-            return <LoadError message={t("access_ban_load_error")} error={error} />;
-          }
-          if (players.length === 0) {
-            return (
-              <div className="rounded-md border border-dashed border-border bg-muted/20 px-4 py-8 text-center">
-                <p className="text-sm text-muted-foreground">{t("access_ban_empty")}</p>
-                <p className="mt-1 text-xs text-muted-foreground/80">{t("access_ban_empty_hint")}</p>
-              </div>
-            );
-          }
-          return (
-            <div className={cn("space-y-2 transition-opacity", loading && "opacity-60 pointer-events-none")}>
-              {showSearch && <SearchBox value={query} onChange={onQuery} />}
-
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                {shown.length === 0 ? (
-                  <div className="col-span-full py-6 text-center text-xs text-muted-foreground">
-                    {t("access_search_no_match", { query: query.trim() })}
-                  </div>
-                ) : (
-                  pageItems.map((p) => (
-                    <div
-                      key={p}
-                      className={cn(
-                        "flex items-center justify-between gap-3 rounded-md border border-border/80 bg-card px-3 py-2 transition-colors",
-                        "hover:border-muted-foreground/30 hover:bg-accent/40",
-                      )}
-                    >
-                      <span className="flex min-w-0 items-center gap-2">
-                        <Ban className="h-3.5 w-3.5 shrink-0 text-destructive/70" />
-                        <span className="truncate font-mono text-[13px] font-medium text-muted-foreground line-through decoration-destructive/30" title={p}>{p}</span>
-                      </span>
-                      {/* Pardon lets a player back in, so it asks once: one tap arms the
-                          row (取消 / 解封), a second confirms. Lighter than the ban-by-name
-                          confirm because a mistaken pardon is re-bannable in one tap. */}
-                      {confirming === p ? (
-                        <InlineConfirm
-                          open={true}
-                          confirming={pardoning !== null}
-                          onConfirm={() => pardon(p)}
-                          onCancel={() => setConfirming(null)}
-                          confirmLabel={t("access_pardon_btn")}
-                        cancelLabel={t("access_cancel")}
-                        size="sm"
-                        className="flex shrink-0 items-center gap-1"
-                      />
-                    ) : (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="h-7 shrink-0 px-2 text-xs gap-1"
-                        onClick={() => setConfirming(p)}
-                        disabled={pardoning !== null}
-                      >
-                        <Undo2 className="h-3.5 w-3.5" />
-                        <span>{t("access_pardon_btn")}</span>
-                      </Button>
-                    )}
-                  </div>
-                ))
-              )}
-            </div>
-
-            {needFooter && (
-              <PagerFooter
-                q={q}
-                shownCount={shown.length}
-                total={players.length}
-                pageCount={pageCount}
-                clampedPage={clampedPage}
-                onPage={setPage}
-              />
-            )}
-          </div>
-          );
-        })()}
-
-        {/* Verbatim server reply — the escape hatch when the vanilla-only parse can't
-            tokenize a plugin or localized "banlist". Collapsed by default. */}
-        {!loading && !error && raw && (
-          <details className="text-xs">
-            <summary className="cursor-pointer select-none text-muted-foreground transition-colors hover:text-foreground">
-              {t("access_ban_raw")}
-            </summary>
-            <pre className="mt-1.5 whitespace-pre-wrap break-words rounded-md border border-border bg-muted/30 p-2.5 font-mono text-foreground">
-              {raw}
-            </pre>
-          </details>
         )}
-
+        <AccessListBody
+          data={list.data}
+          error={list.error}
+          loading={list.loading}
+          loadError={t("access_ban_load_error")}
+          empty={t("access_ban_empty")}
+          emptyHint={t("access_ban_empty_hint")}
+          renderRow={renderRow}
+        />
         <FeedbackLine fb={fb} />
       </div>
     </CollapsibleSection>

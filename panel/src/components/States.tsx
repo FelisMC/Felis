@@ -195,6 +195,8 @@ export function NotYours({ title, body, linkTo = "/servers", linkLabel }: NotYou
 export interface NotRunningProps {
   title: string;
   body: string;
+  /** Shown under the body in every state, including those that replace the body. */
+  note?: string;
   serverName: string;
   phase: Phase;
   desiredState?: DesiredState;
@@ -208,6 +210,7 @@ export interface NotRunningProps {
 export function NotRunning({
   title,
   body,
+  note,
   serverName,
   phase,
   desiredState,
@@ -256,6 +259,7 @@ export function NotRunning({
       <div>
         <p className="text-[13px] font-medium">{copy.title}</p>
         <p className="mx-auto mt-1 max-w-sm text-xs text-muted-foreground">{copy.body}</p>
+        {note && <p className="mx-auto mt-1 max-w-sm text-xs text-muted-foreground">{note}</p>}
       </div>
       {!transitional && (
         <PowerButton
