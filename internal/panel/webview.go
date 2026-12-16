@@ -147,7 +147,7 @@ var webViewInterstitialTmpl = template.Must(template.New("webview").Parse(`<!DOC
 <body>
   <div class="card">
     <h1>请在系统浏览器中打开</h1>
-    <p>你正在微信 / QQ 的内置浏览器中打开本页面。<strong>通行密钥（Passkey）在内置浏览器中无法使用</strong>，请改用系统浏览器完成登录。</p>
+    <p>你正在微信 / QQ 的内置浏览器中打开本页面。<strong>Passkey 在内置浏览器中无法使用</strong>，请改用系统浏览器完成登录。</p>
     <p class="muted">复制下面的网址，粘贴到 Safari / Chrome 等系统浏览器：</p>
     <span class="url" id="u">{{.URL}}</span>
     <ol class="muted">

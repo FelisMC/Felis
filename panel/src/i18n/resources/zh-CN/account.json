@@ -1,5 +1,5 @@
 {
-  "passkey_refused": "浏览器没有创建通行密钥。如果不是你取消了操作，常见原因是证书不受信任：浏览器不允许在使用自签名证书的页面上创建通行密钥，请通过使用受信任证书的地址（反向代理或 Cloudflare Tunnel）访问面板后再试。",
+  "passkey_refused": "浏览器没有创建 Passkey。如果不是你取消了操作，常见原因是证书不受信任：浏览器不允许在使用自签名证书的页面上创建 Passkey，请通过使用受信任证书的地址（反向代理或 Cloudflare Tunnel）访问面板后再试。",
   "title": "账户",
   "subtitle": "身份验证与 Minecraft 关联。",
   "sessions_title": "已登录的设备",
@@ -69,7 +69,7 @@
   "unlink_title": "解绑此 Minecraft 账户？",
   "unlink_desc": "解绑 {{uuid}} 后，该游戏身份将无法继续登录此面板账户，且其他设备会话会被登出。",
   "unlink_confirm": "解绑",
-  "unlink_last_hint": "这是您唯一的登录方式；请先验证邮箱或添加通行密钥后再解绑。",
+  "unlink_last_hint": "这是您唯一的登录方式；请先验证邮箱或添加 Passkey 后再解绑。",
   "step1_title": "在游戏中获取绑定码",
   "step1_desc_prefix": "连接服务器，在聊天栏执行 ",
   "step1_desc_suffix": "。身份验证通过后，服务器将提供有效期约为 10 分钟的一次性绑定码。",
