@@ -1,12 +1,12 @@
 import { useTranslation } from "react-i18next";
 import { ForwardingDialog } from "@/components/ForwardingDialog";
-import { DangerZone } from "@/components/Retirement";
+import { DangerZone, RetireNotice } from "@/components/Retirement";
 import { ServerAccessCard } from "@/components/ServerAccessCard";
 import { ServerConfigForm, SettingRow, SettingsSection } from "@/components/ServerConfigForm";
 import { EmptyState } from "@/components/States";
 import { Button } from "@/components/ui/button";
 import { useFeatures } from "@/lib/features";
-import { canDeleteServer } from "@/lib/ownership";
+import { canCancelRetire, canDeleteServer } from "@/lib/ownership";
 import { useTier } from "@/lib/tier";
 import type { AutostartPolicy } from "@/lib/types";
 import { useServer } from "@/pages/ServerLayout";
@@ -75,6 +75,16 @@ export function ServerSettings() {
           isProtected={!!data.protected}
           isOwner={isOwner}
           onProtectionChanged={reload}
+        />
+      )}
+
+      {canManage && data.retiring && (
+        <RetireNotice
+          name={name}
+          retiring={data.retiring}
+          isAdmin={isAdmin}
+          canCancel={canCancelRetire(data.retiring, { isOwner, isAdmin, actualOwned, isProtected: data.protected })}
+          onChanged={reload}
         />
       )}
 

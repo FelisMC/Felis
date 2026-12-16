@@ -27,6 +27,13 @@ export function ClaimAction({
   const [busy, setBusy] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [linked, setLinked] = useState<boolean | null>(null);
+
+  function openConfirm() {
+    setConfirmOpen(true);
+    setLinked(null);
+    api.listMyLinks().then((r) => setLinked(r.links.length > 0), () => setLinked(null));
+  }
 
   async function confirmClaim() {
     setBusy(true);
@@ -48,7 +55,7 @@ export function ClaimAction({
         <button
           type="button"
           disabled={busy}
-          onClick={() => setConfirmOpen(true)}
+          onClick={openConfirm}
           className={cn(
             "rounded px-1.5 py-0.5 text-[11px] font-medium text-primary/90 transition-[color,background-color,transform] duration-150",
             "hover:bg-primary/12 hover:text-primary active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
@@ -62,7 +69,7 @@ export function ClaimAction({
           size="sm"
           variant="outline"
           disabled={busy}
-          onClick={() => setConfirmOpen(true)}
+          onClick={openConfirm}
           className="border-primary/35 text-primary hover:bg-primary/10 hover:text-primary"
         >
           <Hand /> {ts("claim")}
@@ -77,6 +84,12 @@ export function ClaimAction({
               {ts("claim_server_desc", { name: server.displayName || server.name })}
             </DialogDescription>
           </DialogHeader>
+          {linked === false && (
+            <p className="text-sm text-muted-foreground">
+              {ts("claim_needs_link")}{" "}
+              <Link to="/account" className="font-medium text-primary hover:underline">{ts("claim_go_link")}</Link>
+            </p>
+          )}
           {error && (
             <p role="alert" className="text-xs text-destructive">
               {error}
@@ -85,7 +98,7 @@ export function ClaimAction({
           <ConfirmFooter
             onCancel={() => setConfirmOpen(false)}
             onConfirm={confirmClaim}
-            disabled={busy}
+            disabled={busy || linked === false}
             loading={busy}
             cancelLabel={ts("access_cancel")}
             confirmLabel={ts("claim")}

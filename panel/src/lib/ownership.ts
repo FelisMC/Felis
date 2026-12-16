@@ -1,5 +1,5 @@
 import { AccessRoles } from "./domain";
-import type { AccessRole, MyServerView, ServerStatus } from "./types";
+import type { AccessRole, MyServerView, RetireState, ServerStatus } from "./types";
 
 export type EffectiveAccessRole = AccessRole | "none";
 
@@ -44,6 +44,15 @@ export function isReadonlyRole(role: EffectiveAccessRole): boolean {
 
 export function canDeleteServer(isOwner: boolean, isAdmin: boolean, isProtected?: boolean): boolean {
   return isOwner || (isAdmin && !isProtected);
+}
+
+/** Reports whether the caller may withdraw a pending release or deletion. */
+export function canCancelRetire(
+  retiring: RetireState,
+  who: { isOwner: boolean; isAdmin: boolean; actualOwned: boolean; isProtected?: boolean },
+): boolean {
+  if (retiring.delete) return canDeleteServer(who.isOwner, who.isAdmin, who.isProtected);
+  return !who.isProtected && (who.isOwner || who.isAdmin || who.actualOwned);
 }
 
 export function canManage(

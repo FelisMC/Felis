@@ -8,7 +8,7 @@ import { ConsoleHistory } from "@/components/ConsoleHistory";
 import { Loading } from "@/components/States";
 import { consoleStreamURL } from "@/lib/api";
 import { useConfig } from "@/lib/hooks";
-import { canDeleteServer, isReadonlyRole } from "@/lib/ownership";
+import { canCancelRetire, isReadonlyRole } from "@/lib/ownership";
 import { useTier } from "@/lib/tier";
 import { RetireNotice } from "@/components/Retirement";
 import { RecoveryNotice } from "@/components/ServerEvents";
@@ -37,12 +37,8 @@ export function ServerConsole() {
   const startupBlocked = startup?.stage === "failed" || startup?.reason === "Unschedulable";
   const hasTelemetry = !error && (data.phase === "Running" || data.cpuMilli != null || data.memoryBytes != null || data.disk != null);
   const showTelemetry = canOperate && hasTelemetry;
-  let canCancelRetire = false;
-  if (data.retiring) {
-    canCancelRetire = data.retiring.delete
-      ? canDeleteServer(isOwner, isAdmin, data.protected)
-      : !data.protected && (isOwner || isAdmin || actualOwned);
-  }
+  const canCancel = !!data.retiring &&
+    canCancelRetire(data.retiring, { isOwner, isAdmin, actualOwned, isProtected: data.protected });
 
   function renderConsolePane() {
     if (savedLogs) {
@@ -92,7 +88,7 @@ export function ServerConsole() {
     return (
       <div className="flex flex-1 flex-col gap-3.5">
         {data.retiring && (
-          <RetireNotice name={name} retiring={data.retiring} isAdmin={isAdmin} canCancel={canCancelRetire} onChanged={reload} />
+          <RetireNotice name={name} retiring={data.retiring} isAdmin={isAdmin} canCancel={canCancel} onChanged={reload} />
         )}
         {hasTelemetry && <LiveTelemetryStrip name={name} data={data} interactive={false} />}
         <Card>
@@ -114,9 +110,9 @@ export function ServerConsole() {
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3.5">
       {data.retiring && (
-        <RetireNotice name={name} retiring={data.retiring} isAdmin={isAdmin} canCancel={canCancelRetire} onChanged={reload} />
+        <RetireNotice name={name} retiring={data.retiring} isAdmin={isAdmin} canCancel={canCancel} onChanged={reload} />
       )}
-      {!error && <RecoveryNotice name={name} data={data} canManage={canManage} isOwner={isOwner} />}
+      {!error && <RecoveryNotice name={name} data={data} canManage={canManage} />}
       {showTelemetry && <LiveTelemetryStrip name={name} data={data} interactive />}
       <Card className="dark flex min-h-96 flex-1 flex-col overflow-hidden border-zinc-800 bg-[#09090b] text-zinc-50">
         <CardContent className="flex min-h-0 flex-1 flex-col bg-[#09090b] p-0">

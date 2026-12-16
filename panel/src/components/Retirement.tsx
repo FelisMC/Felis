@@ -37,7 +37,7 @@ export function RetiringBadge({ retiring, className }: { retiring: RetireState; 
   );
 }
 
-/** RetireNotice heads the console of a server with a pending retirement: what
+/** RetireNotice heads the console and settings of a server with a pending retirement: what
  *  happens at the next reclaim run, and the way back while there still is one. */
 export function RetireNotice({
   name,
