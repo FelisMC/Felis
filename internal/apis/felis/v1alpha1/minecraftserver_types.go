@@ -451,7 +451,7 @@ type CrashRecord struct {
 }
 
 const (
-	EventStarted      = "Started"
+	EventStarted       = "Started"
 	EventStopped       = "Stopped"
 	EventCrashed       = "Crashed"
 	EventHostRestarted = "HostRestarted"
