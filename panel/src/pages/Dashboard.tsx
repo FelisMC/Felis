@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Card, CardContent } from "@/components/ui/card";
@@ -27,7 +27,9 @@ export function Dashboard() {
   usePolling(servers.reload, SERVERS_POLL_MS);
   const link = useAsync(() => api.linkStatus(), []);
   const images = useAsync(() => (isAdmin && features.customImages ? api.listImages() : Promise.resolve([])), [isAdmin, features.customImages]);
-  const shouldCheckQuota = !servers.loading && servers.data?.length === 0 && !isAdmin && features.mode !== "team";
+  // Keeps the onboarding card and its dialog mounted while a create or upload is under way.
+  const [creating, setCreating] = useState(false);
+  const shouldCheckQuota = !isAdmin && features.mode !== "team" && (creating || (!servers.loading && servers.data?.length === 0));
   const quota = useAsync(() => (shouldCheckQuota ? api.myServerQuota() : Promise.resolve(null)), [shouldCheckQuota]);
 
   const { t } = useTranslation(["dashboard", "admin"]);
@@ -51,7 +53,7 @@ export function Dashboard() {
   }, [list]);
 
   const selfCreate = !isAdmin && quota.data?.canCreate ? quota.data : null;
-  const showOnboarding = !servers.error && list.length === 0 && cfg != null && (isAdmin || selfCreate !== null);
+  const showOnboarding = cfg != null && (creating || (list.length === 0 && (isAdmin || selfCreate !== null)));
   const onboarding = showOnboarding && cfg ? (
     <Card className="shrink-0">
       <CardContent className="flex flex-col items-start justify-between gap-3 py-4 sm:flex-row sm:items-center">
@@ -63,6 +65,7 @@ export function Dashboard() {
           cfg={cfg}
           self={selfCreate ? { quota: selfCreate } : undefined}
           triggerLabel={t("empty_onboarding_cta")}
+          onOpenChange={setCreating}
           onCreated={() => {
             servers.reload();
             quota.reload();
@@ -73,7 +76,7 @@ export function Dashboard() {
   ) : null;
 
   return (
-    <div className="flex flex-col gap-4 lg:min-h-0 lg:flex-1">
+    <div className="flex flex-col gap-4 lg:flex-1">
       <PageHeader
         title={t("title")}
         subtitle={isOwner ? <PlatformHealthBanner inline /> : t("subtitle")}
@@ -84,7 +87,7 @@ export function Dashboard() {
                 <Link to="/admin/updates">{t("admin:health_open")}</Link>
               </Button>
             )}
-            <Button size="sm" asChild>
+            <Button size="sm" variant={showOnboarding ? "outline" : "default"} asChild>
               <Link to="/servers">{t("go_to_servers_btn")}</Link>
             </Button>
           </>

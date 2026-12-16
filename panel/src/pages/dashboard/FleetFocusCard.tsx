@@ -22,11 +22,14 @@ export function FleetFocusCard({
   cfg,
   isAdmin,
   compact = false,
+  quietEmpty = false,
 }: {
   servers: MyServerView[];
   cfg: RuntimeConfig;
   isAdmin: boolean;
   compact?: boolean;
+  /** Set when an onboarding card above already explains how to get a first server. */
+  quietEmpty?: boolean;
 }) {
   const { t } = useTranslation(["dashboard", "ops", "servers"]);
   const attention = useMemo(() => servers.filter(isAttention), [servers]);
@@ -100,7 +103,9 @@ export function FleetFocusCard({
       <CardContent className="flex min-h-0 flex-1 flex-col p-0">
         {rows.length === 0 ? (
           <p className="px-3.5 py-6 text-center text-xs text-muted-foreground">
-            {servers.length === 0 ? t("dashboard:no_servers_hint") : t("ops:fleet_no_match_title")}
+            {servers.length === 0
+              ? t(quietEmpty ? "dashboard:fleet_flat_empty" : "dashboard:no_servers_hint")
+              : t("ops:fleet_no_match_title")}
           </p>
         ) : (
           <>
@@ -131,7 +136,7 @@ export function FleetFocusCard({
                     ? `${host}:${cfg.gamePort}`
                     : host;
                 const live = phase === "Running" || phase === "Starting" || phase === "Stopping";
-                const cpu = cpuUsage(s.cpuMilli, s.cpu);
+                const cpu = cpuUsage(t, s.cpuMilli, s.cpu);
                 const mem = memoryUsage(s.memoryBytes, s.memory);
                 const resource = cpu !== "—" || mem !== "—" ? `${cpu} · ${mem}` : "—";
                 const target = s.owned || isAdmin ? `/servers/${s.name}` : "/servers";

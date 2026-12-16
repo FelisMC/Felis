@@ -74,27 +74,19 @@ export function FleetView({
   const ownedServersCount = useMemo(() => servers.filter((s) => s.owned).length, [servers]);
   const claimableServersCount = useMemo(() => servers.filter((s) => s.claimable).length, [servers]);
 
-  const runningRatio = useMemo(
-    () => (servers.length > 0 ? Math.round((statusStats.running / servers.length) * 100) : 0),
-    [servers, statusStats.running],
-  );
-  const stoppedRatio = useMemo(
-    () => (servers.length > 0 ? Math.round((statusStats.stopped / servers.length) * 100) : 0),
-    [servers, statusStats.stopped],
-  );
-  const failedRatio = useMemo(
-    () => (servers.length > 0 ? Math.round((statusStats.failed / servers.length) * 100) : 0),
-    [servers, statusStats.failed],
-  );
+  const share = (n: number) => (servers.length > 0 ? Math.round((n / servers.length) * 100) : 0);
+  const runningRatio = share(statusStats.running);
+  const stoppedRatio = share(statusStats.stopped);
+  const failedRatio = share(statusStats.failed);
 
   const legendItems = [
-    { key: "legend_running", count: statusStats.running, ratio: runningRatio, color: PHASE_COLOR.Running, pulse: false, always: true },
-    { key: "legend_starting", count: statusStats.starting, ratio: null, color: PHASE_COLOR.Starting, pulse: true, always: true },
-    { key: "legend_stopping", count: statusStats.stopping, ratio: null, color: PHASE_COLOR.Stopping, pulse: true, always: false },
-    { key: "legend_failed", count: statusStats.failed, ratio: failedRatio, color: PHASE_COLOR.Failed, pulse: false, always: true },
-    { key: "legend_hibernated", count: statusStats.hibernated, ratio: null, color: PHASE_COLOR.Hibernated, pulse: false, always: false },
-    { key: "legend_stopped", count: statusStats.stopped, ratio: stoppedRatio, color: PHASE_COLOR.Stopped, pulse: false, always: true },
-    { key: "legend_unknown", count: statusStats.unknown, ratio: null, color: PHASE_COLOR.Unknown, pulse: false, always: false },
+    { key: "legend_running", count: statusStats.running, color: PHASE_COLOR.Running, pulse: false, always: true },
+    { key: "legend_starting", count: statusStats.starting, color: PHASE_COLOR.Starting, pulse: true, always: true },
+    { key: "legend_stopping", count: statusStats.stopping, color: PHASE_COLOR.Stopping, pulse: true, always: false },
+    { key: "legend_failed", count: statusStats.failed, color: PHASE_COLOR.Failed, pulse: false, always: true },
+    { key: "legend_hibernated", count: statusStats.hibernated, color: PHASE_COLOR.Hibernated, pulse: false, always: false },
+    { key: "legend_stopped", count: statusStats.stopped, color: PHASE_COLOR.Stopped, pulse: false, always: true },
+    { key: "legend_unknown", count: statusStats.unknown, color: PHASE_COLOR.Unknown, pulse: false, always: false },
   ].filter((item) => item.always || item.count > 0);
 
   const specs = [
@@ -134,7 +126,7 @@ export function FleetView({
           <FleetGrid servers={servers} />
         </div>
         <div className="divide-y divide-border/50 text-xs">
-          {legendItems.map(({ key, count, ratio, color, pulse }) => (
+          {legendItems.map(({ key, count, color, pulse }) => (
             <div key={key} className="flex items-center justify-between px-3.5 py-2">
               <span className="inline-flex items-center gap-2 text-muted-foreground">
                 <span
@@ -145,8 +137,8 @@ export function FleetView({
               </span>
               <span className="font-mono text-foreground tabular-nums">
                 {count}
-                {ratio !== null && servers.length > 0 && (
-                  <span className="ml-1.5 text-[10.5px] text-muted-foreground">{ratio}%</span>
+                {servers.length > 0 && (
+                  <span className="ml-1.5 inline-block w-8 text-right text-[10.5px] text-muted-foreground">{share(count)}%</span>
                 )}
               </span>
             </div>
@@ -189,7 +181,7 @@ export function FleetView({
   );
 
   return (
-    <div className="flex flex-col gap-4 lg:min-h-0 lg:flex-1">
+    <div className="flex flex-col gap-4 lg:flex-1">
       {onboarding}
       <div className="grid shrink-0 grid-cols-2 gap-4 py-0.5 sm:grid-cols-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_320px]">
         <SummaryMetric label={t("stat_servers")} value={counts.total} pct={counts.total > 0 ? 100 : 0} />
@@ -216,7 +208,7 @@ export function FleetView({
         />
       </div>
 
-      <div className="grid grid-cols-1 items-stretch gap-4 lg:min-h-[324px] lg:flex-1 lg:grid-cols-[minmax(0,1fr)_320px] lg:grid-rows-[minmax(0,1fr)]">
+      <div className="grid grid-cols-1 items-stretch gap-4 lg:min-h-[324px] lg:flex-1 lg:grid-cols-[minmax(0,1fr)_320px] lg:grid-rows-[minmax(0,1fr)] lg:[contain:size]">
         <div
           className={cn(
             "grid min-h-0 min-w-0 grid-cols-1 items-stretch gap-4",
@@ -226,7 +218,7 @@ export function FleetView({
           )}
         >
           <div className="min-h-0 min-w-0">
-            <FleetFocusCard servers={servers} cfg={cfg} isAdmin={isAdmin} compact={isOwner} />
+            <FleetFocusCard servers={servers} cfg={cfg} isAdmin={isAdmin} compact={isOwner} quietEmpty={!!onboarding} />
           </div>
           {isOwner && (
             <div className="min-h-0 min-w-0">

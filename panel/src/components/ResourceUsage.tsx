@@ -106,7 +106,7 @@ export function ResourceUsage({
     running && !error && data?.current && Date.parse(data.current.at) >= Date.now() - 45_000 ? data.current : null;
   const history = data?.history ?? [];
   const cpuLimit = cpu?.endsWith("m") ? Number(cpu.slice(0, -1)) : Number(cpu) * 1000;
-  const cpuValue = cpuUsage(current?.cpuMilli, cpu);
+  const cpuValue = cpuUsage(t, current?.cpuMilli, cpu);
   const memoryValue = memoryUsage(current?.memoryBytes, memory);
   const footnoteKey = resolveUsageFootnoteKey(running, current !== null);
 
