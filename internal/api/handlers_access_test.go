@@ -80,8 +80,8 @@ func TestAccessInjectionRejected(t *testing.T) {
 }
 
 func TestAccessOwnerGate(t *testing.T) {
-	body := `{"action":"add","player":"Steve"}`
-	path := "/api/v1/servers/survival/access/whitelist"
+	body := `{"player":"Steve"}`
+	path := "/api/v1/servers/survival/access/kick"
 
 	t.Run("owner -> 200", func(t *testing.T) {
 		api, _, _, console := mkAccess(t)

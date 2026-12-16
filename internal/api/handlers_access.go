@@ -83,51 +83,6 @@ func (a *API) issueAccessCommand(w http.ResponseWriter, r *http.Request, name, c
 	return out, true
 }
 
-type whitelistRequest struct {
-	Action string `json:"action"`
-	Player string `json:"player"`
-}
-
-func (a *API) handleAccessWhitelist(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("name")
-	var body whitelistRequest
-	if err := decodeJSON(w, r, &body); err != nil {
-		writeError(w, r, err)
-		return
-	}
-	if !mcNameRe.MatchString(body.Player) {
-		writeError(w, r, errInvalidPlayer)
-		return
-	}
-	switch body.Action {
-	case "add", "remove":
-	default:
-		writeError(w, r, errInvalidAction)
-		return
-	}
-
-	out, ok := a.issueAccessCommand(w, r, name, "whitelist "+body.Action+" "+body.Player, ActionOperate)
-	if !ok {
-		return
-	}
-	a.audit(r, "access.whitelist."+body.Action, name)
-	writeJSON(w, http.StatusOK, map[string]any{
-		"name": name, "action": body.Action, "player": body.Player, "output": out,
-	})
-}
-
-// handleAccessWhitelistList returns raw output alongside the best-effort vanilla parse.
-func (a *API) handleAccessWhitelistList(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("name")
-	out, ok := a.issueAccessCommand(w, r, name, "whitelist list", ActionOperate)
-	if !ok {
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"name": name, "players": parseWhitelistOutput(out), "output": out,
-	})
-}
-
 // handleAccessPlayers returns raw output alongside best-effort counts and player names.
 func (a *API) handleAccessPlayers(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
@@ -138,52 +93,6 @@ func (a *API) handleAccessPlayers(w http.ResponseWriter, r *http.Request) {
 	online, max, players := parseListOutput(out)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"name": name, "online": online, "max": max, "players": players, "output": out,
-	})
-}
-
-// handleAccessBanList returns raw output because plugins and localized servers may use other formats.
-func (a *API) handleAccessBanList(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("name")
-	out, ok := a.issueAccessCommand(w, r, name, "banlist", ActionOperate)
-	if !ok {
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"name": name, "players": parseBanlistOutput(out), "output": out,
-	})
-}
-
-// banRequest omits free-text reasons to prevent RCON argument injection.
-type banRequest struct {
-	Action string `json:"action"`
-	Player string `json:"player"`
-}
-
-func (a *API) handleAccessBan(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("name")
-	var body banRequest
-	if err := decodeJSON(w, r, &body); err != nil {
-		writeError(w, r, err)
-		return
-	}
-	if !mcNameRe.MatchString(body.Player) {
-		writeError(w, r, errInvalidPlayer)
-		return
-	}
-	switch body.Action {
-	case "ban", "pardon":
-	default:
-		writeError(w, r, errInvalidAction)
-		return
-	}
-
-	out, ok := a.issueAccessCommand(w, r, name, body.Action+" "+body.Player, ActionOperate)
-	if !ok {
-		return
-	}
-	a.audit(r, "access.ban."+body.Action, name)
-	writeJSON(w, http.StatusOK, map[string]any{
-		"name": name, "action": body.Action, "player": body.Player, "output": out,
 	})
 }
 
@@ -391,21 +300,6 @@ func parseLuckPermsInfo(out string) (entries []lpPermissionView, pages int) {
 	return entries, pages
 }
 
-// parseWhitelistOutput returns an empty slice for unrecognized replies; callers also return the raw output.
-func parseWhitelistOutput(out string) []string {
-	players := []string{}
-	i := strings.LastIndex(out, ":")
-	if i < 0 {
-		return players
-	}
-	for _, part := range strings.Split(out[i+1:], ",") {
-		if p := strings.TrimSpace(part); p != "" {
-			players = append(players, p)
-		}
-	}
-	return players
-}
-
 var listCountRe = regexp.MustCompile(`There are (\d+) of a max of (\d+) players online`)
 
 // parseListOutput returns zero counts and an empty slice for unrecognized replies; callers also return raw output.
@@ -423,16 +317,4 @@ func parseListOutput(out string) (online, max int, players []string) {
 		max, _ = strconv.Atoi(m[2])
 	}
 	return online, max, players
-}
-
-// banEntryRe uses name markers because RCON separators and reason colons make line or colon splitting unreliable.
-var banEntryRe = regexp.MustCompile(`([A-Za-z0-9_]{1,16}) was banned by`)
-
-// parseBanlistOutput parses player bans, not IP bans, and returns an empty slice for unrecognized replies.
-func parseBanlistOutput(out string) []string {
-	players := []string{}
-	for _, m := range banEntryRe.FindAllStringSubmatch(out, -1) {
-		players = append(players, m[1])
-	}
-	return players
 }

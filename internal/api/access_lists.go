@@ -1,0 +1,209 @@
+package api
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// The game's own list files are edited so every server software enforces entries by UUID.
+type accessFile string
+
+const (
+	whitelistFile accessFile = "whitelist.json"
+	banListFile   accessFile = "banned-players.json"
+	userCacheFile            = "usercache.json"
+)
+
+// mcDateLayout is the timestamp format of usercache.json and banned-players.json.
+const mcDateLayout = "2006-01-02 15:04:05 -0700"
+
+var errAccessListInvalid = newError(http.StatusUnprocessableEntity, "access_list_invalid",
+	"the list file is not a JSON array of players; repair it in the file editor first")
+
+type listedPlayer struct {
+	UUID    string `json:"uuid"`
+	Name    string `json:"name"`
+	Reason  string `json:"reason,omitempty"`
+	Expires string `json:"expires,omitempty"`
+}
+
+// accessList keeps every raw entry so a rewrite preserves fields and rows the panel does not show.
+type accessList struct {
+	raw []json.RawMessage
+	// players parallels raw; UUID is empty where an entry has no valid UUID.
+	players []listedPlayer
+}
+
+func parseAccessList(content []byte) (accessList, error) {
+	var l accessList
+	if len(bytes.TrimSpace(content)) == 0 {
+		return l, nil
+	}
+	if err := json.Unmarshal(content, &l.raw); err != nil {
+		return accessList{}, errAccessListInvalid
+	}
+	l.players = make([]listedPlayer, len(l.raw))
+	for i, raw := range l.raw {
+		var p listedPlayer
+		if json.Unmarshal(raw, &p) != nil {
+			continue
+		}
+		if id, err := uuid.Parse(p.UUID); err == nil {
+			p.UUID = id.String()
+			l.players[i] = p
+		}
+	}
+	return l, nil
+}
+
+func (l accessList) listed() []listedPlayer {
+	out := []listedPlayer{}
+	for _, p := range l.players {
+		if p.UUID != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func (l accessList) find(id string) (listedPlayer, bool) {
+	for _, p := range l.players {
+		if p.UUID == id {
+			return p, true
+		}
+	}
+	return listedPlayer{}, false
+}
+
+// add reports false when the UUID is already listed.
+func (l *accessList) add(entry any, p listedPlayer) bool {
+	if _, listed := l.find(p.UUID); listed {
+		return false
+	}
+	raw, err := json.Marshal(entry)
+	if err != nil {
+		return false
+	}
+	l.raw = append(l.raw, raw)
+	l.players = append(l.players, p)
+	return true
+}
+
+// remove drops every entry carrying the UUID and reports the first one.
+func (l *accessList) remove(id string) (listedPlayer, bool) {
+	var (
+		removed listedPlayer
+		found   bool
+		raw     []json.RawMessage
+		players []listedPlayer
+	)
+	for i, p := range l.players {
+		if p.UUID == id {
+			if !found {
+				removed, found = p, true
+			}
+			continue
+		}
+		raw = append(raw, l.raw[i])
+		players = append(players, p)
+	}
+	l.raw, l.players = raw, players
+	return removed, found
+}
+
+func (l accessList) encode() ([]byte, error) {
+	raw := l.raw
+	if raw == nil {
+		raw = []json.RawMessage{}
+	}
+	out, err := json.MarshalIndent(raw, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(out, '\n'), nil
+}
+
+// banEntry follows the vanilla field order so the game reads it as one of its own bans.
+type banEntry struct {
+	UUID    string `json:"uuid"`
+	Name    string `json:"name"`
+	Created string `json:"created"`
+	Source  string `json:"source"`
+	Expires string `json:"expires"`
+	Reason  string `json:"reason"`
+}
+
+func newBanEntry(p accessPlayer, now time.Time) banEntry {
+	return banEntry{
+		UUID: p.UUID, Name: p.Name, Created: now.Format(mcDateLayout),
+		Source: "Felis", Expires: "forever", Reason: "Banned by an operator.",
+	}
+}
+
+// accessPlayer is a resolved identity: the canonical UUID and the name the proxy forwards.
+type accessPlayer struct {
+	UUID string `json:"uuid"`
+	Name string `json:"name"`
+}
+
+type cachedProfile struct {
+	Name      string `json:"name"`
+	UUID      string `json:"uuid"`
+	ExpiresOn string `json:"expiresOn"`
+}
+
+// parseUserCache drops rows without a valid UUID; a damaged cache reads as empty.
+func parseUserCache(content []byte) []cachedProfile {
+	var rows []cachedProfile
+	if json.Unmarshal(content, &rows) != nil {
+		return nil
+	}
+	out := make([]cachedProfile, 0, len(rows))
+	for _, row := range rows {
+		if id, err := uuid.Parse(row.UUID); err == nil {
+			row.UUID = id.String()
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
+// joinedProfile takes the first match because the game writes its cache most recently used first.
+func joinedProfile(cache []cachedProfile, name string) (accessPlayer, bool) {
+	for _, row := range cache {
+		if strings.EqualFold(row.Name, name) && mcNameRe.MatchString(row.Name) {
+			return accessPlayer{UUID: row.UUID, Name: row.Name}, true
+		}
+	}
+	return accessPlayer{}, false
+}
+
+// commandName returns a name the running game resolves to exactly this UUID through its profile cache.
+func commandName(cache []cachedProfile, id string, now time.Time) (string, bool) {
+	name := ""
+	for _, row := range cache {
+		if row.UUID != id {
+			continue
+		}
+		expires, err := time.Parse(mcDateLayout, row.ExpiresOn)
+		if err == nil && expires.After(now) && mcNameRe.MatchString(row.Name) {
+			name = row.Name
+			break
+		}
+	}
+	if name == "" {
+		return "", false
+	}
+	// The game indexes its cache by lowercase name, so any other UUID under this name could win the lookup.
+	for _, row := range cache {
+		if strings.EqualFold(row.Name, name) && row.UUID != id {
+			return "", false
+		}
+	}
+	return name, true
+}

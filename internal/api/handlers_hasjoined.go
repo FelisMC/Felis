@@ -68,12 +68,17 @@ func normalizeHasJoinedProfile(ctx context.Context, sources []AuthSource, src Au
 		if !mcUsernameRe.MatchString(prof.Name) {
 			return uuid.UUID{}, false
 		}
-		// Rename collisions against official accounts only while Mojang login is active.
-		if hasIdentitySource(sources) && isPremiumName(ctx, prof.Name) {
-			prof.Name = prefixedName(src.Prefix, prof.Name)
-		}
+		prof.Name = gameProfileName(ctx, sources, src, prof.Name)
 	}
 	return canonical, true
+}
+
+// gameProfileName renames third-party collisions with official accounts only while Mojang login is active.
+func gameProfileName(ctx context.Context, sources []AuthSource, src AuthSource, name string) string {
+	if !src.Identity && hasIdentitySource(sources) && isPremiumName(ctx, name) {
+		return prefixedName(src.Prefix, name)
+	}
+	return name
 }
 
 // handleHasJoined accepts the tokenless sessionserver protocol; rejected sessions return 204.

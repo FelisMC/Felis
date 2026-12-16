@@ -1,0 +1,237 @@
+package api
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"testing"
+
+	"felis.lolicon.best/internal/fileedit"
+)
+
+const (
+	steveUUID = "069a79f4-44e9-4726-a5be-fca90e38aaf5"
+	alexUUID  = "853c80ef-3c37-49fd-aa49-938b674adae6"
+	// Unix 1_700_000_000 (the test clock) is 2023-11-14, so this cache row is still fresh.
+	freshExpiry = "2023-12-14 00:00:00 +0000"
+)
+
+// memFiles is a world volume whose writes compare-and-swap like the real file editor.
+type memFiles struct {
+	fakeFileEditor
+	files  map[string][]byte
+	writes int
+	// beforeWrite runs once, ahead of the first write, as another writer would.
+	beforeWrite func(files map[string][]byte)
+}
+
+func fileSum(b []byte) string {
+	s := sha256.Sum256(b)
+	return hex.EncodeToString(s[:])
+}
+
+func (m *memFiles) Read(_ context.Context, _, path string) ([]byte, string, error) {
+	b, ok := m.files[path]
+	if !ok {
+		return nil, "", fileedit.ErrNotFound
+	}
+	return append([]byte(nil), b...), fileSum(b), nil
+}
+
+// Write saves even for a caller that stopped waiting, as the real editor's job does.
+func (m *memFiles) Write(ctx context.Context, _, path string, content []byte, expect string, createOnly bool) (string, error) {
+	if hook := m.beforeWrite; hook != nil {
+		m.beforeWrite = nil
+		hook(m.files)
+	}
+	cur, exists := m.files[path]
+	if createOnly && exists {
+		return "", fileedit.ErrExists
+	}
+	if expect != "" && (!exists || fileSum(cur) != expect) {
+		return "", fileedit.ErrConflict
+	}
+	m.files[path] = append([]byte(nil), content...)
+	m.writes++
+	return fileSum(content), ctx.Err()
+}
+
+func mkStoppedAccess(t *testing.T) (*API, *fakeRepo, *memFiles) {
+	t.Helper()
+	api, repo, cl, _ := mkAccess(t)
+	cl.byName["survival"] = &ServerInfo{Name: "survival", Phase: "Stopped", DesiredState: "Stopped"}
+	files := &memFiles{files: map[string][]byte{
+		"usercache.json": []byte(`[{"name":"Steve","uuid":"` + steveUUID + `","expiresOn":"` + freshExpiry + `"}]`),
+	}}
+	api.Files = files
+	return api, repo, files
+}
+
+func listFile(t *testing.T, files *memFiles, path string) []map[string]any {
+	t.Helper()
+	var rows []map[string]any
+	if err := json.Unmarshal(files.files[path], &rows); err != nil {
+		t.Fatalf("%s is not a JSON array: %v (%q)", path, err, files.files[path])
+	}
+	return rows
+}
+
+func TestAccessListEditPermissions(t *testing.T) {
+	cases := []struct {
+		name      string
+		p         *Principal
+		role      string
+		protected bool
+		want      int
+	}{
+		{"operator collaborator", &Principal{UserID: "op1", Role: "user"}, CollabRoleOperator, false, http.StatusOK},
+		{"view-only admin on a protected server", &Principal{UserID: "ad1", Role: "admin", ViaAdminAccess: true}, "", true, http.StatusForbidden},
+		{"stranger", &Principal{UserID: "stranger", Role: "user"}, "", false, http.StatusForbidden},
+	}
+	routes := []struct{ path, body, file string }{
+		{"/api/v1/servers/survival/access/whitelist", `{"action":"add","player":"Steve","joined":true}`, "whitelist.json"},
+		{"/api/v1/servers/survival/access/ban", `{"action":"ban","player":"Steve","joined":true}`, "banned-players.json"},
+	}
+	for _, tc := range cases {
+		for _, rt := range routes {
+			t.Run(tc.name+" "+rt.file, func(t *testing.T) {
+				api, repo, files := mkStoppedAccess(t)
+				if tc.role != "" {
+					repo.collaborators["survival"] = map[string]string{tc.p.UserID: tc.role}
+				}
+				repo.byName["survival"].Protected = tc.protected
+				api.External = staticExternal{p: tc.p}
+				w := do(api.ExternalHandler(), "POST", rt.path, rt.body, nil)
+				if w.Code != tc.want {
+					t.Fatalf("code = %d body %s, want %d", w.Code, w.Body.String(), tc.want)
+				}
+				if tc.want != http.StatusOK {
+					if files.writes != 0 {
+						t.Fatalf("a refused caller changed %s", rt.file)
+					}
+					return
+				}
+				rows := listFile(t, files, rt.file)
+				if len(rows) != 1 || rows[0]["uuid"] != steveUUID || rows[0]["name"] != "Steve" {
+					t.Fatalf("%s = %v, want Steve's usercache UUID", rt.file, rows)
+				}
+			})
+		}
+	}
+}
+
+func TestWhitelistEditKeepsEntriesItDoesNotShow(t *testing.T) {
+	api, _, files := mkStoppedAccess(t)
+	api.External = staticExternal{p: accessOwner}
+	legacy := map[string]any{"name": "OldName"}
+	extra := map[string]any{"uuid": alexUUID, "name": "Alex", "note": "kept by a plugin"}
+	seed, _ := json.Marshal([]any{legacy, extra})
+	files.files["whitelist.json"] = seed
+
+	w := do(api.ExternalHandler(), "POST", "/api/v1/servers/survival/access/whitelist",
+		`{"action":"add","player":"Steve","joined":true}`, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("add: code = %d body %s", w.Code, w.Body.String())
+	}
+	want := []map[string]any{legacy, extra, {"uuid": steveUUID, "name": "Steve"}}
+	if got := listFile(t, files, "whitelist.json"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("after add whitelist.json = %v, want %v", got, want)
+	}
+
+	w = do(api.ExternalHandler(), "POST", "/api/v1/servers/survival/access/whitelist",
+		`{"action":"remove","uuid":"`+alexUUID+`"}`, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("remove: code = %d body %s", w.Code, w.Body.String())
+	}
+	want = []map[string]any{legacy, {"uuid": steveUUID, "name": "Steve"}}
+	if got := listFile(t, files, "whitelist.json"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("after remove whitelist.json = %v, want %v", got, want)
+	}
+}
+
+func TestWhitelistEditKeepsConcurrentChange(t *testing.T) {
+	for _, existing := range []bool{true, false} {
+		name := "file missing"
+		if existing {
+			name = "file present"
+		}
+		t.Run(name, func(t *testing.T) {
+			api, _, files := mkStoppedAccess(t)
+			api.External = staticExternal{p: accessOwner}
+			if existing {
+				files.files["whitelist.json"] = []byte("[]")
+			}
+			alex := map[string]any{"uuid": alexUUID, "name": "Alex"}
+			files.beforeWrite = func(fs map[string][]byte) {
+				fs["whitelist.json"], _ = json.Marshal([]any{alex})
+			}
+
+			w := do(api.ExternalHandler(), "POST", "/api/v1/servers/survival/access/whitelist",
+				`{"action":"add","player":"Steve","joined":true}`, nil)
+			if w.Code != http.StatusOK {
+				t.Fatalf("code = %d body %s", w.Code, w.Body.String())
+			}
+			want := []map[string]any{alex, {"uuid": steveUUID, "name": "Steve"}}
+			if got := listFile(t, files, "whitelist.json"); !reflect.DeepEqual(got, want) {
+				t.Fatalf("whitelist.json = %v, want the other writer's Alex kept and Steve added", got)
+			}
+		})
+	}
+}
+
+func TestWhitelistEditReachesGameAfterClientLeaves(t *testing.T) {
+	api, _, cl, console := mkAccess(t)
+	cl.byName["survival"] = &ServerInfo{Name: "survival", Phase: "Running", DesiredState: "Running", Ready: true}
+	files := &memFiles{files: map[string][]byte{
+		"usercache.json": []byte(`[{"name":"Steve","uuid":"` + steveUUID + `","expiresOn":"` + freshExpiry + `"}]`),
+	}}
+	api.Files = files
+	api.External = staticExternal{p: accessOwner}
+	ctx, leave := context.WithCancel(context.Background())
+	defer leave()
+	files.beforeWrite = func(map[string][]byte) { leave() }
+
+	r := httptest.NewRequest("POST", "/api/v1/servers/survival/access/whitelist",
+		strings.NewReader(`{"action":"add","player":"Steve","joined":true}`)).WithContext(ctx)
+	api.ExternalHandler().ServeHTTP(httptest.NewRecorder(), r)
+
+	if rows := listFile(t, files, "whitelist.json"); len(rows) != 1 || rows[0]["uuid"] != steveUUID {
+		t.Fatalf("whitelist.json = %v, want Steve saved", rows)
+	}
+	if console.gotCommand != "whitelist reload" {
+		t.Fatalf("after the save the game was sent %q, want whitelist reload", console.gotCommand)
+	}
+}
+
+func TestRunningBanRefusesAmbiguousName(t *testing.T) {
+	cases := []struct {
+		name  string
+		cache string
+	}{
+		{"no record", `[]`},
+		{"expired record", `[{"name":"Steve","uuid":"` + steveUUID + `","expiresOn":"2023-10-01 00:00:00 +0000"}]`},
+		{"name also maps to another player", `[{"name":"Steve","uuid":"` + steveUUID + `","expiresOn":"` + freshExpiry + `"},` +
+			`{"name":"steve","uuid":"` + alexUUID + `","expiresOn":"2023-01-01 00:00:00 +0000"}]`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			api, _, cl, console := mkAccess(t)
+			cl.byName["survival"] = &ServerInfo{Name: "survival", Phase: "Running", DesiredState: "Running", Ready: true}
+			api.Files = &memFiles{files: map[string][]byte{"usercache.json": []byte(tc.cache)}}
+			api.External = staticExternal{p: accessOwner}
+			w := do(api.ExternalHandler(), "POST", "/api/v1/servers/survival/access/ban",
+				`{"action":"pardon","uuid":"`+steveUUID+`"}`, nil)
+			if w.Code != http.StatusConflict || contractErrorCode(w.Body.Bytes()) != "ban_needs_stop" {
+				t.Fatalf("code = %d body %s, want 409 ban_needs_stop", w.Code, w.Body.String())
+			}
+			if console.calls != 0 {
+				t.Fatalf("the game was sent %q for a name it may resolve to someone else", console.gotCommand)
+			}
+		})
+	}
+}

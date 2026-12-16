@@ -286,8 +286,56 @@ components:
               node: { type: string }
               group: { type: string }
               output: { type: string }
+    AccessListChange:
+      description: >-
+        The list change was saved. applied tells when the game sees it: live (the running
+        game reread the list or ran its own command), next_start (the server is stopped and
+        reads the file when it starts), or reload_failed (the file is saved but the running
+        game did not reread it; it applies on the next restart).
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [name, action, player, changed, applied]
+            properties:
+              name: { type: string }
+              action: { type: string }
+              player: { $ref: '#/components/schemas/AccessPlayer' }
+              changed: { type: boolean, description: "False when the list already had, or already lacked, this player." }
+              applied: { type: string, enum: [live, next_start, reload_failed] }
+              output: { type: string, description: The game's reply when a running server banned or pardoned through its own command. }
 
   schemas:
+    AccessPlayer:
+      type: object
+      required: [uuid, name]
+      properties:
+        uuid: { type: string, format: uuid, description: The UUID the proxy forwards when this player joins. }
+        name: { type: string }
+
+    ListedPlayer:
+      type: object
+      required: [uuid, name]
+      properties:
+        uuid: { type: string, format: uuid }
+        name: { type: string }
+        reason: { type: string }
+        expires: { type: string, description: "The game's expiry text, such as forever or a timestamp." }
+
+    AccessPlayerChange:
+      type: object
+      required: [action]
+      description: >-
+        Adding identifies the player by name together with either source (a configured
+        authentication source tag, looked up live) or joined (a player this server has seen,
+        matched in its usercache.json). Removing identifies the listed entry by uuid.
+      properties:
+        action: { type: string }
+        player: { type: string, pattern: '^[A-Za-z0-9_]{1,16}$' }
+        source: { type: string }
+        joined: { type: boolean }
+        uuid: { type: string, format: uuid }
+
     MojangAuthSourceConfig:
       type: object
       additionalProperties: false
@@ -4559,11 +4607,10 @@ paths:
     get:
       tags: [access]
       operationId: accessWhitelistList
-      summary: List whitelisted players via RCON (spec §7). Owner/admin only.
+      summary: List the players in the server's whitelist.json. Operate access.
       description: >-
-        Runs "whitelist list" against the live server and returns a best-effort
-        parse plus the raw reply. The RCON password is never accepted or returned
-        (spec §286).
+        Reads whitelist.json from the world volume, so it works while the server runs or
+        is stopped. Entries carry the UUID the game checks. A missing file is an empty list.
       x-felis-face: [external]
       x-felis-tier: app
       security: [{ sessionCookie: [] }]
@@ -4576,11 +4623,10 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [name, players, output]
+                required: [name, players]
                 properties:
                   name: { type: string }
-                  players: { type: array, items: { type: string } }
-                  output: { type: string }
+                  players: { type: array, items: { $ref: '#/components/schemas/ListedPlayer' } }
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -4588,7 +4634,12 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: Server not running.
+          description: The server is hibernated, starting, stopping, or busy with another world operation.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: whitelist.json is not a JSON array (access_list_invalid).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -4597,12 +4648,13 @@ paths:
     post:
       tags: [access]
       operationId: accessWhitelist
-      summary: Add or remove a player from the whitelist (spec §7). Owner/admin only.
+      summary: Add a player to, or remove a player from, whitelist.json. Operate access.
       description: >-
-        Translates to the RCON "whitelist add|remove <player>" command. The
-        player name is validated against the Minecraft username charset before it
-        is built into a command. The RCON password is never accepted or returned
-        (spec §286).
+        Adding resolves the player to the UUID the proxy forwards for that authentication
+        source and writes {uuid, name} into whitelist.json; removing deletes the entry with
+        the given UUID. Other entries and fields are kept. A running server then rereads the
+        file through "whitelist reload". The whitelist only takes effect while
+        white-list=true is set in server.properties.
       x-felis-face: [external]
       x-felis-tier: app
       security: [{ sessionCookie: [] }]
@@ -4613,14 +4665,14 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required: [action, player]
-              properties:
-                action: { type: string, enum: [add, remove] }
-                player: { type: string }
+              allOf:
+                - { $ref: '#/components/schemas/AccessPlayerChange' }
+                - type: object
+                  properties:
+                    action: { type: string, enum: [add, remove] }
       responses:
         '200':
-          $ref: '#/components/responses/AccessResult'
+          $ref: '#/components/responses/AccessListChange'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -4628,14 +4680,64 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
-          $ref: '#/components/responses/NotFound'
+          description: No such server, or no such player at the source (minecraft_profile_not_found) or among players who joined (joined_player_not_found).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '409':
-          description: Server not running.
+          description: The server is hibernated, starting, stopping, or busy with another world operation.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: whitelist.json is not a JSON array (access_list_invalid).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '502':
+          description: The authentication source did not answer the lookup.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+
+  /api/v1/servers/{name}/access/sources:
+    get:
+      tags: [access]
+      operationId: accessSources
+      summary: List the authentication sources a whitelist or ban entry can be looked up in. Operate access.
+      description: >-
+        lookup_available is false for sources that offer no profile lookup; players from
+        those sources can still be added once they have joined the server.
+      x-felis-face: [external]
+      x-felis-tier: app
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: name, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Configured authentication sources in login order.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sources]
+                properties:
+                  sources:
+                    type: array
+                    items:
+                      type: object
+                      required: [tag, lookup_available]
+                      properties:
+                        tag: { type: string }
+                        lookup_available: { type: boolean }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   /api/v1/servers/{name}/access/players:
     get:
@@ -4684,11 +4786,10 @@ paths:
     get:
       tags: [access]
       operationId: accessBanList
-      summary: List banned players via RCON (spec §7). Owner/admin only.
+      summary: List the players in the server's banned-players.json. Operate access.
       description: >-
-        Runs "banlist" against the live server and returns a best-effort parse
-        plus the raw reply. The RCON password is never accepted or returned
-        (spec §286).
+        Reads banned-players.json from the world volume, so it works while the server runs
+        or is stopped. A missing file is an empty list.
       x-felis-face: [external]
       x-felis-tier: app
       security: [{ sessionCookie: [] }]
@@ -4701,11 +4802,10 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [name, players, output]
+                required: [name, players]
                 properties:
                   name: { type: string }
-                  players: { type: array, items: { type: string } }
-                  output: { type: string }
+                  players: { type: array, items: { $ref: '#/components/schemas/ListedPlayer' } }
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -4713,7 +4813,12 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: Server not running.
+          description: The server is hibernated, starting, stopping, or busy with another world operation.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: banned-players.json is not a JSON array (access_list_invalid).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -4722,11 +4827,14 @@ paths:
     post:
       tags: [access]
       operationId: accessBan
-      summary: Ban or pardon a player (spec §7). Owner/admin only.
+      summary: Ban or pardon a player by UUID. Operate access.
       description: >-
-        Translates to the RCON "ban|pardon <player>" command. Carries no reason
-        field (a free-text reason would be an injection vector; the audit log
-        records intent). The RCON password is never accepted or returned (§286).
+        Banning resolves the player the same way as adding to the whitelist; pardoning takes
+        the UUID of the listed entry. A stopped server gets the entry written into
+        banned-players.json. A running server keeps its ban list in memory, so the change
+        goes through the game's own ban or pardon command, and only for a player whose name
+        the game's usercache.json maps to exactly that UUID; otherwise the request fails with
+        ban_needs_stop and the change has to be made while the server is stopped.
       x-felis-face: [external]
       x-felis-tier: app
       security: [{ sessionCookie: [] }]
@@ -4737,14 +4845,14 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required: [action, player]
-              properties:
-                action: { type: string, enum: [ban, pardon] }
-                player: { type: string }
+              allOf:
+                - { $ref: '#/components/schemas/AccessPlayerChange' }
+                - type: object
+                  properties:
+                    action: { type: string, enum: [ban, pardon] }
       responses:
         '200':
-          $ref: '#/components/responses/AccessResult'
+          $ref: '#/components/responses/AccessListChange'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -4752,9 +4860,24 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
-          $ref: '#/components/responses/NotFound'
+          description: No such server, or no such player at the source (minecraft_profile_not_found) or among players who joined (joined_player_not_found).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '409':
-          description: Server not running.
+          description: >-
+            The server is hibernated, starting, stopping, or busy with another world operation,
+            or it is running and has no unambiguous record of the player (ban_needs_stop).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: banned-players.json is not a JSON array (access_list_invalid).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '502':
+          description: The authentication source did not answer the lookup.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }

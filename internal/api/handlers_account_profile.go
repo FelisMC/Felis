@@ -168,11 +168,11 @@ func decodeProfileLookupResponse(method, input string, body io.Reader) (sessionP
 	return sessionProfile{}, newError(http.StatusNotFound, "minecraft_profile_not_found", "no role matched in the selected source")
 }
 
+var errAuthSourceUnknown = newError(http.StatusBadRequest, "auth_source_unknown", "select a configured authentication source")
+
 func (a *API) lookupProfile(ctx context.Context, source, input string) (*linkedProfile, error) {
 	input = strings.TrimSpace(input)
-	id, idErr := uuid.Parse(input)
-	isUUID := idErr == nil
-	if !isUUID && !mcUsernameRe.MatchString(input) {
+	if _, err := uuid.Parse(input); err != nil && !mcUsernameRe.MatchString(input) {
 		return nil, newError(http.StatusBadRequest, "bad_request", "provide a Minecraft role name or UUID")
 	}
 	sources, err := a.currentAuthSources(ctx)
@@ -181,7 +181,17 @@ func (a *API) lookupProfile(ctx context.Context, source, input string) (*linkedP
 	}
 	src, found := findAuthSourceByTag(sources, source)
 	if !found {
-		return nil, newError(http.StatusBadRequest, "auth_source_unknown", "select a configured authentication source")
+		return nil, errAuthSourceUnknown
+	}
+	return lookupSourceProfile(ctx, src, input)
+}
+
+// lookupSourceProfile returns the same canonical UUID the proxy receives when this profile joins.
+func lookupSourceProfile(ctx context.Context, src AuthSource, input string) (*linkedProfile, error) {
+	id, idErr := uuid.Parse(input)
+	isUUID := idErr == nil
+	if !isUUID && !mcUsernameRe.MatchString(input) {
+		return nil, newError(http.StatusBadRequest, "bad_request", "provide a Minecraft role name or UUID")
 	}
 	req, err := buildProfileLookupRequest(ctx, src, input, id, isUUID)
 	if err != nil {
