@@ -260,7 +260,6 @@ export function ServerBackups() {
           </div>
         )}
         {backupMsg && <MessageLine kind={backupMsg.kind} message={backupMsg.text} />}
-        <p className="text-xs text-muted-foreground">{t("subtitle")}</p>
         <BackupsTableCard
           loading={backupsQ.loading}
           hasData={!!backupsQ.data}

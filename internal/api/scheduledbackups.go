@@ -22,7 +22,7 @@ type ScheduledCandidate struct {
 	OwnerID string
 }
 
-// ScheduleStore prioritizes worlds with no scheduled backup, then the longest waiting, and only includes worlds played since the last intact backup.
+// ScheduleStore prioritizes worlds with no scheduled backup, then the longest waiting, and only includes worlds played since both the claim and the last intact backup.
 type ScheduleStore interface {
 	ScheduledBackupCandidates(ctx context.Context, before time.Time) ([]ScheduledCandidate, error)
 }

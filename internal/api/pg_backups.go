@@ -190,6 +190,7 @@ func (p *PGRepo) ScheduledBackupCandidates(ctx context.Context, before time.Time
 		 ) pt ON true
 		 WHERE s.deleted_at IS NULL AND s.owner_id IS NOT NULL
 		   AND s.retire_requested_at IS NULL
+		   AND s.last_active_at > COALESCE(s.claimed_at, s.created_at)
 		   AND s.last_active_at > COALESCE(pt.at, '-infinity')
 		   AND COALESCE(pt.at, '-infinity') < $1
 		 ORDER BY pt.at NULLS FIRST, s.name`, before)
