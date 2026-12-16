@@ -50,17 +50,30 @@ export function eventText(t: T, ev: ServerEvent): string {
 
 const PROBLEM: ReadonlySet<ServerEvent["type"]> = new Set(["Crashed", "HostRestarted", "StartFailed", "DiskWarning", "DiskFull"]);
 
+function CrashOutput({ text }: { text: string }) {
+  const { t } = useTranslation("servers");
+  const labelId = useId();
+  return (
+    <div className="space-y-1">
+      <p id={labelId} className="text-[11px] font-medium text-foreground/80">{t("crash_last_output")}</p>
+      {/* column-reverse keeps the newest lines in view when the output overflows */}
+      <div role="region" aria-labelledby={labelId} tabIndex={0}
+        className="flex max-h-36 flex-col-reverse overflow-auto rounded-md border border-border/70 bg-background/80">
+        <pre className="whitespace-pre-wrap break-all px-2.5 py-2 font-mono text-[11px] leading-relaxed text-foreground/90">{text}</pre>
+      </div>
+    </div>
+  );
+}
+
 /** RecoveryNotice explains a platform-made stop or recent crashes of a running server. */
 export function RecoveryNotice({
   name,
   data,
   canManage = false,
-  isOwner = false,
 }: {
   name?: string;
   data: ServerStatus;
   canManage?: boolean;
-  isOwner?: boolean;
 }) {
   const { t, i18n } = useTranslation("servers");
   const titleId = useId();
@@ -69,6 +82,7 @@ export function RecoveryNotice({
   const crash = data.lastCrash;
   const when = (iso: string) => formatRelative(iso, Date.now(), i18n.language);
   const diagnosis = diagnoseRecovery(data);
+  const output = crash?.message?.trimEnd();
 
   if (stop && stop.reason !== "Idle" && stop.reason !== "Exited") {
     const disk = stop.reason === "DiskFull";
@@ -84,7 +98,7 @@ export function RecoveryNotice({
     } else if (crashed) {
       const limitReached = stop.reason === "CrashLimit";
       titleKey = limitReached ? "autostop_crash_limit_title" : "autostop_crashed_title";
-      nextKey = "autostop_crash_next";
+      nextKey = output ? "autostop_crash_next_output" : "autostop_crash_next";
       const cause = crash ? crashCause(t, crash.reason, crash.exitCode) : t("crash_cause_unknown");
       body = t(limitReached ? "autostop_crash_limit_body" : "autostop_crashed_body", {
         cause,
@@ -97,17 +111,15 @@ export function RecoveryNotice({
       <div role="status" aria-labelledby={titleId}
         className="flex shrink-0 items-start gap-2.5 rounded-lg border border-destructive/35 bg-destructive/10 px-3.5 py-2.5 text-xs">
         <PowerOff className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
-        <div className="min-w-0 flex-1 space-y-1">
+        <div className="min-w-0 flex-1 space-y-1.5">
           <div className="space-y-0.5">
             <p id={titleId} className="font-medium text-foreground">{title}</p>
             <p className="text-muted-foreground" title={formatAbsolute(at, i18n.language)}>{body}</p>
-            <p className="text-[11px] text-muted-foreground">{t(nextKey)}</p>
           </div>
+          {crashed && output && <CrashOutput text={output} />}
+          <p className="text-[11px] text-muted-foreground">{t(nextKey)}</p>
           <DiagnosisAction serverName={serverName} actionKind={diagnosis?.actionKind} canManage={canManage} />
-          <TechnicalDetails
-            entries={diagnosis?.details ?? []}
-            hostRecoveryServer={isOwner && stop.reason === "CrashLimit" ? serverName : undefined}
-          />
+          <TechnicalDetails entries={diagnosis?.details ?? []} />
         </div>
       </div>
     );
@@ -125,6 +137,7 @@ export function RecoveryNotice({
               when: when(crash.at),
             })}
           </p>
+          {output && <CrashOutput text={output} />}
           <DiagnosisAction serverName={serverName} actionKind={diagnosis?.actionKind} canManage={canManage} />
           <TechnicalDetails entries={diagnosis?.details ?? []} />
         </div>

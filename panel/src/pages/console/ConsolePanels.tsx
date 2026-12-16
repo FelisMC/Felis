@@ -44,7 +44,7 @@ function parseMemBytes(limit?: string): number | null {
 
 export function LiveTelemetryStrip({ name, data, interactive }: { name: string; data: ServerStatus; interactive: boolean }) {
   const { t } = useTranslation("servers");
-  const cpuText = cpuUsage(data.cpuMilli, data.cpu);
+  const cpuText = cpuUsage(t, data.cpuMilli, data.cpu);
   const memText = memoryUsage(data.memoryBytes, data.memory);
   const diskText = data.disk ? `${formatBytes(data.disk.usedBytes)} / ${formatBytes(data.disk.limitBytes)}` : "—";
   const playersText =
@@ -69,11 +69,13 @@ export function LiveTelemetryStrip({ name, data, interactive }: { name: string; 
       role="region"
       aria-label={t("telemetry_label")}
       className={cn(
-        "grid shrink-0 grid-cols-2 divide-y divide-border/60 overflow-hidden rounded-lg border border-border bg-card",
-        "shadow-[0_1px_2px_rgba(0,0,0,0.03)] sm:grid-cols-4 sm:divide-x sm:divide-y-0 dark:shadow-none",
+        "grid shrink-0 grid-cols-2 overflow-hidden rounded-lg border border-border bg-card",
+        "shadow-[0_1px_2px_rgba(0,0,0,0.03)] sm:grid-cols-4 dark:shadow-none",
       )}
     >
-      {cells.map(({ key, label, value, pct, accent, to }) => {
+      {cells.map(({ key, label, value, pct, accent, to }, i) => {
+        // Two columns on phones and one row of four from sm, so each cell draws only its inner edges.
+        const edges = cn("border-border/60", i >= 2 && "border-t sm:border-t-0", i % 2 === 1 && "border-l", i === 2 && "sm:border-l");
         const inner = (
           <>
             <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
@@ -92,12 +94,12 @@ export function LiveTelemetryStrip({ name, data, interactive }: { name: string; 
           <Link
             key={key}
             to={to}
-            className="block px-3.5 py-2.5 transition-colors hover:bg-accent/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className={cn("block px-3.5 py-2.5 transition-colors hover:bg-accent/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring", edges)}
           >
             {inner}
           </Link>
         ) : (
-          <div key={key} className="px-3.5 py-2.5">
+          <div key={key} className={cn("px-3.5 py-2.5", edges)}>
             {inner}
           </div>
         );
@@ -186,8 +188,9 @@ export function StartupStrip({
         />
       </div>
       {diagnosis && <p className="break-words">{t(diagnosis.summaryKey, diagnosis.params)}</p>}
-      {diagnosis?.suggestionKey && <p className="text-xs text-zinc-400">{t(diagnosis.suggestionKey)}</p>}
-      <p className="text-xs text-zinc-500">{t(startup.stage === "failed" ? "startup_failed_hint" : "startup_hint")}</p>
+      {diagnosis?.suggestionKey
+        ? <p className="text-xs text-zinc-400">{t(diagnosis.suggestionKey)}</p>
+        : <p className="text-xs text-zinc-500">{t(startup.stage === "failed" ? "startup_failed_hint" : "startup_hint")}</p>}
       {diagnosis && (
         <TechnicalDetails
           tone="console"

@@ -48,8 +48,8 @@ function classifyStartupReason(reason: string, message: string): Pick<ServerDiag
   if (reason === "OOMKilled" || /exit(?:ed with)? code 137\b/i.test(message)) {
     return { summaryKey: "diag_oom_killed", actionKind: "settings" };
   }
-  if (reason === "CrashLoopBackOff") {
-    return { summaryKey: "diag_crash_loop", suggestionKey: "diag_crash_loop_hint" };
+  if (reason === "CrashLoopBackOff" || reason === "Error") {
+    return { summaryKey: "diag_crash_loop", suggestionKey: "diag_crash_loop_hint", actionKind: "settings" };
   }
   if (reason === "CreateContainerConfigError" || reason === "RunContainerError") {
     return { summaryKey: "diag_container_config", actionKind: "settings" };
@@ -73,7 +73,6 @@ export function diagnoseStartup(startup: NonNullable<ServerStatus["startup"]>): 
   const rawLine = [reason, message].filter(Boolean).join(": ") || undefined;
   const details: TechnicalDetailEntry[] = [{ labelKey: "diag_detail_stage", value: startup.stage }];
   if (reason) details.push({ labelKey: "diag_detail_reason", value: reason });
-  if (message) details.push({ labelKey: "diag_detail_message", value: message });
 
   return { ...matched, rawLine, details };
 }

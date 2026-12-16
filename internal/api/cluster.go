@@ -88,6 +88,7 @@ type CrashInfo struct {
 	At       time.Time `json:"at"`
 	Reason   string    `json:"reason,omitempty"`
 	ExitCode int32     `json:"exitCode"`
+	Message  string    `json:"message,omitempty"`
 }
 
 type AutoStopInfo struct {

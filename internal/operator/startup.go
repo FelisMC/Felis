@@ -61,6 +61,9 @@ func deferStartupTemplate(existing, desired *appsv1.StatefulSet, felisImage stri
 		slices.Equal(previous.Command, []string{felisBinCopy, "launch", "--data", dataMountPath}) {
 		current.Command = previous.Command
 	}
+	if previous.TerminationMessagePolicy == corev1.TerminationMessageReadFile {
+		current.TerminationMessagePolicy = ""
+	}
 	projected, err := podTemplateStamp(template, felisImage)
 	return err == nil && projected == stamp, err
 }

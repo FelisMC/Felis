@@ -219,9 +219,10 @@ func buildStatefulSetWith(server *v1alpha1.MinecraftServer, replicas int32, o po
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: dataVolumeName, MountPath: dataMountPath},
 		},
-		ReadinessProbe: readinessProbe(server),
-		StartupProbe:   startupProbe(server),
-		LivenessProbe:  livenessProbe(server),
+		ReadinessProbe:           readinessProbe(server),
+		StartupProbe:             startupProbe(server),
+		LivenessProbe:            livenessProbe(server),
+		TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
 		// The root filesystem remains writable because arbitrary server images may unpack runtimes or temporary files outside /data.
 		SecurityContext: hardenedContainerSecurityContext(false),
 	}

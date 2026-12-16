@@ -113,7 +113,7 @@ func (r *Reconciler) observeRun(ctx context.Context, server *v1alpha1.MinecraftS
 	crash := v1alpha1.CrashRecord{At: r.now()}
 	if game != nil && game.LastTerminationState.Terminated != nil {
 		t := game.LastTerminationState.Terminated
-		crash.Reason, crash.ExitCode = t.Reason, t.ExitCode
+		crash.Reason, crash.ExitCode, crash.Message = t.Reason, t.ExitCode, t.Message
 		if !t.FinishedAt.IsZero() {
 			crash.At = t.FinishedAt
 		}

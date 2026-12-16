@@ -446,10 +446,12 @@ type CrashRecord struct {
 	// Reason is the container termination reason, such as OOMKilled or Error.
 	Reason   string `json:"reason,omitempty"`
 	ExitCode int32  `json:"exitCode"`
+	// Message is the process's last output before it exited, captured by the kubelet.
+	Message string `json:"message,omitempty"`
 }
 
 const (
-	EventStarted       = "Started"
+	EventStarted      = "Started"
 	EventStopped       = "Stopped"
 	EventCrashed       = "Crashed"
 	EventHostRestarted = "HostRestarted"

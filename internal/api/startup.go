@@ -27,22 +27,30 @@ func latestActivePod(pods []corev1.Pod) *corev1.Pod {
 	return latest
 }
 
+func failedExit(s *StartupStatus, container string, t *corev1.ContainerStateTerminated) {
+	s.Stage, s.Reason, s.Message = "failed", t.Reason, t.Message
+	if s.Message == "" {
+		s.Message = fmt.Sprintf("Container %s exited with code %d", container, t.ExitCode)
+	}
+}
+
 func applyContainerStartupStatus(s *StartupStatus, c corev1.ContainerStatus) {
-	if c.State.Waiting != nil {
-		switch c.State.Waiting.Reason {
+	if w := c.State.Waiting; w != nil {
+		switch w.Reason {
 		case "CrashLoopBackOff", "ImagePullBackOff", "ErrImagePull", "CreateContainerConfigError", "RunContainerError":
-			s.Stage, s.Reason, s.Message = "failed", c.State.Waiting.Reason, c.State.Waiting.Message
+			s.Stage, s.Reason, s.Message = "failed", w.Reason, w.Message
+			// During back-off the previous exit explains the failure.
+			if last := c.LastTerminationState.Terminated; w.Reason == "CrashLoopBackOff" && last != nil {
+				failedExit(s, c.Name, last)
+			}
 		default:
 			if s.Stage != "failed" {
-				s.Reason, s.Message = c.State.Waiting.Reason, c.State.Waiting.Message
+				s.Reason, s.Message = w.Reason, w.Message
 			}
 		}
 	}
-	if c.State.Terminated != nil && (c.State.Terminated.ExitCode != 0 || c.Name == serverLogContainer) {
-		s.Stage, s.Reason, s.Message = "failed", c.State.Terminated.Reason, c.State.Terminated.Message
-		if s.Message == "" {
-			s.Message = fmt.Sprintf("Container %s exited with code %d", c.Name, c.State.Terminated.ExitCode)
-		}
+	if t := c.State.Terminated; t != nil && (t.ExitCode != 0 || c.Name == serverLogContainer) {
+		failedExit(s, c.Name, t)
 	}
 	if c.Name == serverLogContainer && c.State.Running != nil && s.Stage != "failed" {
 		s.Stage = "booting"

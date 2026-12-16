@@ -105,7 +105,8 @@ func (k *K8sCluster) GetServer(ctx context.Context, name string) (*ServerInfo, e
 		if err != nil && !apierrors.IsNotFound(err) {
 			return nil, err
 		}
-		if len(pods.Items) > 0 || (err == nil && (sts.Spec.Replicas == nil || *sts.Spec.Replicas != 0)) {
+		// Stopped waits for the operator too, because world maintenance only proceeds once its status says Stopped.
+		if len(pods.Items) > 0 || (err == nil && (sts.Spec.Replicas == nil || *sts.Spec.Replicas != 0)) || ms.Status.Phase != v1alpha1.PhaseStopped {
 			info.Phase = string(v1alpha1.PhaseStopping)
 		}
 		return info, nil
@@ -816,7 +817,7 @@ func crashInfo(c *v1alpha1.CrashRecord) *CrashInfo {
 	if c == nil {
 		return nil
 	}
-	return &CrashInfo{At: c.At.Time, Reason: c.Reason, ExitCode: c.ExitCode}
+	return &CrashInfo{At: c.At.Time, Reason: c.Reason, ExitCode: c.ExitCode, Message: c.Message}
 }
 
 func autoStopInfo(a *v1alpha1.AutoStop) *AutoStopInfo {

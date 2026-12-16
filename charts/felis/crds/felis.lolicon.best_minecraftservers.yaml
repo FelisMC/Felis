@@ -531,6 +531,10 @@ spec:
                   exitCode:
                     format: int32
                     type: integer
+                  message:
+                    description: Message is the process's last output before it
+                      exited, captured by the kubelet.
+                    type: string
                   reason:
                     type: string
                 required:
