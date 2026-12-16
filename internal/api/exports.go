@@ -633,9 +633,15 @@ func (a *API) handleExportDownload(w http.ResponseWriter, r *http.Request) {
 }
 
 var (
-	errExportDigest = errors.New("the bytes the export Job sent do not match the SHA-256 it sent with them")
-	errExportLength = errors.New("the export Job sent a different number of bytes than it declared")
+	errExportDigest       = errors.New("the bytes the export Job sent do not match the SHA-256 it sent with them")
+	errExportLength       = errors.New("the export Job sent a different number of bytes than it declared")
+	errExportReceiverGone = errors.New("the browser stopped receiving")
 )
+
+// errExportAbandoned answers an export Job whose download nobody finished, which the Job treats as a clean end.
+func errExportAbandoned(format string, args ...any) error {
+	return newError(http.StatusGone, "export_abandoned", format, args...)
+}
 
 // relayExport holds the final buffer until the Job's digest trailer and declared length match, aborting on mismatch.
 func relayExport(w http.ResponseWriter, up *exportUpload) (int64, string, error) {
@@ -649,7 +655,7 @@ func relayExport(w http.ResponseWriter, up *exportUpload) (int64, string, error)
 		if k > 0 {
 			if len(held) > 0 {
 				if _, werr := out.Write(held); werr != nil {
-					return n, "", werr
+					return n, "", fmt.Errorf("%w: %w", errExportReceiverGone, werr)
 				}
 			}
 			h.Write(next[:k])
@@ -675,7 +681,7 @@ func relayExport(w http.ResponseWriter, up *exportUpload) (int64, string, error)
 	}
 	if len(held) > 0 {
 		if _, err := out.Write(held); err != nil {
-			return n, "", err
+			return n, "", fmt.Errorf("%w: %w", errExportReceiverGone, err)
 		}
 	}
 	_ = out.rc.SetWriteDeadline(time.Time{}) // clear the deadline before connection reuse
@@ -733,7 +739,7 @@ func (a *API) handleInternalExportUpload(w http.ResponseWriter, r *http.Request)
 	case <-up.claimed:
 	case <-timer.C:
 		if reg.giveUp(up, a.now()) {
-			writeError(w, r, errExportExpired())
+			writeError(w, r, errExportAbandoned("nobody opened the download within %s", exportClaimTTL))
 			return
 		}
 	case <-r.Context().Done():
@@ -741,7 +747,11 @@ func (a *API) handleInternalExportUpload(w http.ResponseWriter, r *http.Request)
 			return
 		}
 	}
-	if err := <-up.done; err != nil {
+	switch err := <-up.done; {
+	case errors.Is(err, errExportReceiverGone):
+		writeError(w, r, errExportAbandoned("%v", err))
+		return
+	case err != nil:
 		writeError(w, r, newError(http.StatusGone, "export_expired", "the download ended before the archive did: %v", err))
 		return
 	}

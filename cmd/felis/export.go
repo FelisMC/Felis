@@ -82,13 +82,20 @@ func cmdExport(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "felis export: --mode must be %s, %s or %s\n", worldexport.ModeWorld, worldexport.ModeBackup, worldexport.ModeFiles)
 		return 2
 	}
-	if err != nil {
+	switch {
+	case errors.Is(err, errExportAbandoned):
+		fmt.Fprintf(stdout, "felis export: server=%s mode=%s ended without a download: %v\n", *server, *mode, err)
+		return 0
+	case err != nil:
 		fmt.Fprintf(stderr, "felis export: %v\n", err)
 		return 1
 	}
 	fmt.Fprintf(stdout, "felis export: server=%s mode=%s downloaded\n", *server, *mode)
 	return 0
 }
+
+// errExportAbandoned means nobody finished the download, which is the user's choice and no fault of the export.
+var errExportAbandoned = errors.New("the download was abandoned")
 
 // archiveType is the content type of a world or backup export.
 const archiveType = "application/gzip"
@@ -274,10 +281,14 @@ func putExport(ctx context.Context, target, token, contentType string, body io.R
 	}
 	var e struct {
 		Error struct {
+			Code    string `json:"code"`
 			Message string `json:"message"`
 		} `json:"error"`
 	}
 	if json.NewDecoder(io.LimitReader(resp.Body, 4<<10)).Decode(&e) == nil && e.Error.Message != "" {
+		if e.Error.Code == "export_abandoned" {
+			return fmt.Errorf("%w: %s", errExportAbandoned, e.Error.Message)
+		}
 		return fmt.Errorf("felis-api answered %s: %s", resp.Status, e.Error.Message)
 	}
 	return fmt.Errorf("felis-api answered %s", resp.Status)

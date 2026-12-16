@@ -21,7 +21,6 @@ export async function awaitExport(
   }
 }
 
-// Use an attachment link so the browser streams worlds without buffering them in a Blob.
 /** saveBlob hands a file read into memory to the browser's download manager. */
 export function saveBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -29,6 +28,7 @@ export function saveBlob(blob: Blob, filename: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
+// Use an attachment link so the browser streams worlds without buffering them in a Blob.
 export function saveDownload(url: string, filename: string) {
   const a = document.createElement("a");
   a.href = url;
