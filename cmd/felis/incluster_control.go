@@ -1132,7 +1132,7 @@ func (c *inClusterNodeControl) Host(ctx context.Context) (json.RawMessage, error
 		At:              time.Now().UTC(),
 		Version:         resolvedVersion(),
 		Disks:           []hostDisk{},
-		Units:           []hostUnit{},
+		Units:           c.units(ctx),
 		Alerts:          []hostAlert{},
 		Ignored:         []string{},
 		RootDomain:      cfg.Server.RootDomain,
@@ -1159,6 +1159,43 @@ func (c *inClusterNodeControl) Host(ctx context.Context) (json.RawMessage, error
 	}
 	raw, err := json.Marshal(ov)
 	return json.RawMessage(raw), err
+}
+
+// units lists the platform's scheduled tasks; ones the chart left out are skipped.
+func (c *inClusterNodeControl) units(ctx context.Context) []hostUnit {
+	keys := []client.ObjectKey{
+		{Namespace: c.controlNS, Name: watchdogCronJobName},
+		{Namespace: c.controlNS, Name: platform.BuildToolsCronJobName},
+		{Namespace: c.controlNS, Name: c.dbCronJob},
+		{Namespace: c.controlNS, Name: c.offsiteCronJob},
+		{Namespace: c.worldNamespace(), Name: platform.SAReaper},
+	}
+	units := []hostUnit{}
+	for _, key := range keys {
+		var cj batchv1.CronJob
+		if key.Name == "" || c.cl.Get(ctx, key, &cj) != nil {
+			continue
+		}
+		units = append(units, cronJobUnit(&cj))
+	}
+	return units
+}
+
+func cronJobUnit(cj *batchv1.CronJob) hostUnit {
+	u := hostUnit{Name: cj.Name, Active: "active"}
+	scheduled, succeeded := cj.Status.LastScheduleTime, cj.Status.LastSuccessfulTime
+	if scheduled != nil {
+		u.Last = &scheduled.Time
+	}
+	switch {
+	case cj.Spec.Suspend != nil && *cj.Spec.Suspend:
+		u.Active = "inactive"
+	case len(cj.Status.Active) > 0:
+		u.Active = "activating"
+	case scheduled != nil && (succeeded == nil || succeeded.Before(scheduled)):
+		u.Active = "failed"
+	}
+	return u
 }
 
 func (c *inClusterNodeControl) watchdog() (clusterWatchdog, error) {

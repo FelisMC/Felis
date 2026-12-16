@@ -48,12 +48,11 @@ type hostMemory struct {
 	Available uint64 `json:"available"`
 }
 
+// hostUnit is a scheduled task; Active is active, activating (a run is under way), failed (the last run failed) or inactive (suspended).
 type hostUnit struct {
-	Name   string `json:"name"`
-	Active string `json:"active"`
-	// Next and Last are a timer's next and last trigger.
-	Next *time.Time `json:"next,omitempty"`
-	Last *time.Time `json:"last,omitempty"`
+	Name   string     `json:"name"`
+	Active string     `json:"active"`
+	Last   *time.Time `json:"last,omitempty"`
 }
 
 type hostProxy struct {

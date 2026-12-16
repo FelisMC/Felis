@@ -44,6 +44,8 @@ function UsageBar({ used, total, label, icon: Icon, mono = false }: { used: numb
 
 const holds = [1, 4, 24] as const;
 
+const unitBadge = { active: "success", activating: "info", failed: "destructive", inactive: "warning" } as const;
+
 export function HostStatusCard({ overview }: { overview: AsyncState<HostOverview> }) {
   const { t, i18n } = useTranslation("admin");
   const [hold, setHold] = useState<string>("4");
@@ -80,7 +82,7 @@ export function HostStatusCard({ overview }: { overview: AsyncState<HostOverview
   const summary = (a: HostAlert) => (locale.startsWith("zh") ? a.summary : a.summary_en) || a.summary_en || a.summary;
   const open = data?.alerts.filter((a) => !a.ignored) ?? [];
   const ignored = data?.ignored ?? [];
-  const failedUnits = data?.units.filter((u) => u.active !== "active") ?? [];
+  const failedUnits = data?.units.filter((u) => u.active === "failed" || u.active === "inactive") ?? [];
   return (
     <Card>
       <CardHeader className="flex-row flex-wrap items-center gap-3">
@@ -96,10 +98,12 @@ export function HostStatusCard({ overview }: { overview: AsyncState<HostOverview
         )}
         {overview.error != null && <MessageLine kind="error" message={humanizeError(overview.error)} />}
         {data && <>
-          <div className="grid gap-4 md:grid-cols-2">
-            {data.disks.map((d) => <UsageBar key={d.path} icon={HardDrive} mono label={d.path} used={d.total - d.available} total={d.total} />)}
-            {data.memory && <UsageBar icon={MemoryStick} label={t("host_memory")} used={data.memory.total - data.memory.available} total={data.memory.total} />}
-          </div>
+          {(data.disks.length > 0 || data.memory) && (
+            <div className="grid gap-4 md:grid-cols-2">
+              {data.disks.map((d) => <UsageBar key={d.path} icon={HardDrive} mono label={d.path} used={d.total - d.available} total={d.total} />)}
+              {data.memory && <UsageBar icon={MemoryStick} label={t("host_memory")} used={data.memory.total - data.memory.available} total={data.memory.total} />}
+            </div>
+          )}
 
           <section aria-label={t("host_alerts_title")} className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -191,25 +195,35 @@ export function HostStatusCard({ overview }: { overview: AsyncState<HostOverview
             )}
           </section>
 
-          <section aria-label={t("host_units_title")} className="space-y-3">
-            <h3 className="text-sm font-semibold">{failedUnits.length ? t("host_units_problem", { count: failedUnits.length }) : t("host_units_title")}</h3>
-            <ul className="grid gap-2 sm:grid-cols-2">
-              {data.units.map((u) => (
-                <li key={u.name} className="flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2">
-                  <span className="min-w-0 truncate font-mono text-xs" title={u.name}>{u.name}</span>
-                  <span className="flex shrink-0 items-center gap-2">
-                    {u.next && <span className="hidden text-[11px] text-muted-foreground lg:inline">{t("host_unit_next", { time: formatRelative(u.next, now, locale) })}</span>}
-                    <Badge variant={u.active === "active" ? "default" : "destructive"}>{t(`host_unit_${u.active}`, { defaultValue: u.active })}</Badge>
-                  </span>
-                </li>
-              ))}
-            </ul>
+          {(data.units.length > 0 || data.proxy.address) && <section aria-label={t("host_units_title")} className="space-y-3">
+            {data.units.length > 0 && <>
+              <h3 className="text-sm font-semibold">{failedUnits.length ? t("host_units_problem", { count: failedUnits.length }) : t("host_units_title")}</h3>
+              <ul className="grid gap-2 sm:grid-cols-2">
+                {data.units.map((u) => {
+                  // The off-site task still runs on schedule without a target, copying nothing.
+                  const idle = u.name === "felis-offsite" && !data.offsite.configured;
+                  return (
+                    <li key={u.name} className="flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2">
+                      <span className="min-w-0" title={u.name}>
+                        <span className="block truncate text-sm">{t(`host_unit_name_${u.name}`, { defaultValue: u.name })}</span>
+                        <span className="block truncate text-[11px] text-muted-foreground">
+                          {idle ? t("host_unit_offsite_idle") : u.last ? t("host_unit_last", { time: formatRelative(u.last, now, locale) }) : t("host_unit_never")}
+                        </span>
+                      </span>
+                      <Badge className="shrink-0" variant={idle ? "muted" : unitBadge[u.active]}>
+                        {idle ? t("offsite_state_off") : t(`host_unit_${u.active}`, { defaultValue: u.active })}
+                      </Badge>
+                    </li>
+                  );
+                })}
+              </ul>
+            </>}
             {data.proxy.address && (
               <p className="text-xs text-muted-foreground">
                 {t(data.proxy.reachable ? "host_proxy_ok" : "host_proxy_down", { address: data.proxy.address })}
               </p>
             )}
-          </section>
+          </section>}
         </>}
         {error && <MessageLine kind="error" message={error} />}
       </CardContent>
