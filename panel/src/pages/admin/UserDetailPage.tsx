@@ -62,8 +62,12 @@ export function UserDetailPage() {
               <span className="inline-flex items-center gap-1">
                 <Mail className="h-3 w-3" />
                 {user.email}
-                {user.email_verified && (
+                {user.email_verified ? (
                   <CheckCircle2 className="h-3 w-3 text-primary" />
+                ) : (
+                  <span className="text-amber-600 dark:text-amber-400" title={t("users_email_unverified_hint")}>
+                    {t("users_email_unverified")}
+                  </span>
                 )}
               </span>
             )}

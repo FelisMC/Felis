@@ -116,7 +116,11 @@ export function CreateUserDialog({ onCreated }: Props) {
               onChange={(e) => setEmail(e.target.value)}
               placeholder="user@example.com"
               className="text-sm"
+              aria-describedby="create-user-email-hint"
             />
+            <p id="create-user-email-hint" className="text-xs text-muted-foreground">
+              {t("users_create_email_hint")}
+            </p>
           </div>
 
           {/* Role */}

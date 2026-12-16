@@ -210,6 +210,11 @@ function UserRow({ user, locale, showServers }: { user: UserView; locale: string
           <div className="mt-0.5 flex items-center gap-1 text-[11px] text-muted-foreground">
             <Mail className="h-3 w-3 shrink-0 opacity-75" />
             {user.email}
+            {!user.email_verified && (
+              <span className="text-amber-600 dark:text-amber-400" title={t("users_email_unverified_hint")}>
+                {t("users_email_unverified")}
+              </span>
+            )}
           </div>
         )}
       </td>
