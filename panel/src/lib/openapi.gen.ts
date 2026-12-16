@@ -4568,18 +4568,18 @@ export interface components {
                 /** Format: int64 */
                 available: number;
             };
+            /** @description The platform's scheduled tasks. */
             units: {
+                /** @description The CronJob's name. */
                 name: string;
-                /** @description What systemctl is-active says. */
-                active: string;
                 /**
-                 * Format: date-time
-                 * @description A timer's next trigger.
+                 * @description active is healthy, activating has a run under way, failed means the last run failed, inactive is suspended.
+                 * @enum {string}
                  */
-                next?: string;
+                active: "active" | "activating" | "failed" | "inactive";
                 /**
                  * Format: date-time
-                 * @description A timer's last trigger.
+                 * @description When the task last ran.
                  */
                 last?: string;
             }[];
@@ -4882,6 +4882,8 @@ export interface components {
             reason?: string;
             /** Format: int32 */
             exitCode: number;
+            /** @description The process's last output before it exited, as captured by the kubelet (at most 4 KiB). */
+            message?: string;
         };
         /** @description Why the platform stopped the server on its own; cleared once it starts again. */
         AutoStopInfo: {
@@ -6694,7 +6696,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Nobody opened the download within 90 seconds, the browser left before the archive ended, or what arrived did not number or hash as the Job declared, so the download was cut off (export_expired). */
+            /** @description Nobody opened the download within 90 seconds or the browser left before the archive ended (export_abandoned), which the Job takes as a clean end; or what arrived did not number or hash as the Job declared, so the download was cut off (export_expired). */
             410: {
                 headers: {
                     [name: string]: unknown;
@@ -7987,7 +7989,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description The id of the last line received; resumes the stream from that second (within the hour). */
+                /** @description The id of the last line received; resumes the stream right after that line (within the hour). */
                 "Last-Event-ID"?: string;
             };
             path: {
@@ -10419,6 +10421,8 @@ export interface operations {
                 limit?: number;
                 /** @description The next_cursor of the previous page. */
                 cursor?: string;
+                /** @description Exact action name to leave out; repeat for several. */
+                exclude_action?: string[];
             };
             header?: never;
             path?: never;
@@ -16346,7 +16350,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description The id of the last line received; resumes the stream from that second (within the hour). */
+                /** @description The id of the last line received; resumes the stream right after that line (within the hour). */
                 "Last-Event-ID"?: string;
             };
             path: {

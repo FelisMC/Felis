@@ -67,9 +67,10 @@ info:
     * A JSON body over 1 MiB is `413 too_large`, except file writes, which allow
       a base64-encoded 5 MiB file plus metadata. A request body must keep arriving:
       after 30 s it has to average 16 KiB/s or the connection is closed.
-    * Event streams (the console and build logs) tag each line with `id:` (unix
-      seconds); an EventSource that reconnects with `Last-Event-ID` within the hour
-      resumes from that second instead of the tailed backlog. The server re-checks
+    * Event streams (the console and build logs) tag each line with `id:` (the
+      line's log time in unix nanoseconds); an EventSource that reconnects with
+      `Last-Event-ID` within the hour resumes right after that line instead of the
+      tailed backlog. The server re-checks
       the caller every minute and ends the stream with `event: revoked` once the
       session or the access is gone; a stream also closes after 30 minutes and on
       server shutdown, and the client simply reconnects.
@@ -817,14 +818,17 @@ components:
             available: { type: integer, format: int64 }
         units:
           type: array
+          description: The platform's scheduled tasks.
           items:
             type: object
             required: [name, active]
             properties:
-              name: { type: string }
-              active: { type: string, description: What systemctl is-active says. }
-              next: { type: string, format: date-time, description: A timer's next trigger. }
-              last: { type: string, format: date-time, description: A timer's last trigger. }
+              name: { type: string, description: The CronJob's name. }
+              active:
+                type: string
+                enum: [active, activating, failed, inactive]
+                description: active is healthy, activating has a run under way, failed means the last run failed, inactive is suspended.
+              last: { type: string, format: date-time, description: When the task last ran. }
         proxy:
           type: object
           properties:
@@ -1214,6 +1218,9 @@ components:
           type: string
           description: The container termination reason, such as OOMKilled or Error.
         exitCode: { type: integer, format: int32 }
+        message:
+          type: string
+          description: The process's last output before it exited, as captured by the kubelet (at most 4 KiB).
 
     AutoStopInfo:
       type: object
@@ -3141,7 +3148,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '410':
-          description: Nobody opened the download within 90 seconds, the browser left before the archive ended, or what arrived did not number or hash as the Job declared, so the download was cut off (export_expired).
+          description: Nobody opened the download within 90 seconds or the browser left before the archive ended (export_abandoned), which the Job takes as a clean end; or what arrived did not number or hash as the Job declared, so the download was cut off (export_expired).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -4447,7 +4454,7 @@ paths:
         - name: Last-Event-ID
           in: header
           required: false
-          description: The id of the last line received; resumes the stream from that second (within the hour).
+          description: The id of the last line received; resumes the stream right after that line (within the hour).
           schema: { type: string }
       responses:
         '200':
@@ -6810,6 +6817,7 @@ paths:
         - { name: q, in: query, required: false, schema: { type: string }, description: "Case-insensitive keyword matched against the actor, action, server name and payload text." }
         - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
         - { name: cursor, in: query, required: false, schema: { type: string }, description: The next_cursor of the previous page. }
+        - { name: exclude_action, in: query, required: false, schema: { type: array, maxItems: 20, items: { type: string } }, style: form, explode: true, description: Exact action name to leave out; repeat for several. }
       responses:
         '200':
           description: One page of audit rows.
@@ -12371,7 +12379,7 @@ paths:
         - name: Last-Event-ID
           in: header
           required: false
-          description: The id of the last line received; resumes the stream from that second (within the hour).
+          description: The id of the last line received; resumes the stream right after that line (within the hour).
           schema: { type: string }
       responses:
         '200':
