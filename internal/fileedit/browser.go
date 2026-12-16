@@ -40,7 +40,7 @@ func Browse(ctx context.Context, worldRoot, url, token string) error {
 		if err != nil {
 			return err
 		}
-		if resp.StatusCode == http.StatusNoContent {
+		if resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusGone {
 			resp.Body.Close()
 			return nil
 		}
@@ -85,6 +85,13 @@ type Browser struct {
 	BaseURL  string
 	mu       sync.Mutex
 	sessions map[string]*browseSession
+	ended    map[string]endedSession
+}
+
+// endedSession lets the worker of a closed session learn, with its own token only, that it may exit cleanly.
+type endedSession struct {
+	tokenHash [sha256.Size]byte
+	at        time.Time
 }
 
 type BrowseCommand struct {
@@ -117,9 +124,7 @@ type browseSession struct {
 
 func (b *Browser) close(s *browseSession) {
 	b.mu.Lock()
-	if b.sessions[s.key] == s {
-		delete(b.sessions, s.key)
-	}
+	b.endLocked(s)
 	b.mu.Unlock()
 	s.once.Do(func() {
 		if s.timer != nil {
@@ -156,11 +161,27 @@ func (b *Browser) session(ctx context.Context, p JobParams, start func(context.C
 		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
-		delete(b.sessions, key)
+		b.endLocked(s)
 		return nil, err
 	}
 	s.timer = time.AfterFunc(browserLifetime, func() { b.close(s) })
 	return s, nil
+}
+
+func (b *Browser) endLocked(s *browseSession) {
+	if b.sessions[s.key] == s {
+		delete(b.sessions, s.key)
+	}
+	now := time.Now()
+	for id, e := range b.ended {
+		if now.Sub(e.at) > browserLifetime {
+			delete(b.ended, id)
+		}
+	}
+	if b.ended == nil {
+		b.ended = make(map[string]endedSession)
+	}
+	b.ended[s.id] = endedSession{tokenHash: s.tokenHash, at: now}
 }
 
 func (b *Browser) Run(ctx context.Context, p JobParams, start func(context.Context, JobParams) error) ([]byte, error) {
@@ -212,9 +233,14 @@ func (b *Browser) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
+	ended, wasEnded := b.ended[id]
 	b.mu.Unlock()
 	token, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	sum := sha256.Sum256([]byte(token))
+	if s == nil && wasEnded && bearer && subtle.ConstantTimeCompare(sum[:], ended.tokenHash[:]) == 1 {
+		w.WriteHeader(http.StatusGone)
+		return
+	}
 	if s == nil || !bearer || subtle.ConstantTimeCompare(sum[:], s.tokenHash[:]) != 1 {
 		http.Error(w, "unknown browser", http.StatusNotFound)
 		return

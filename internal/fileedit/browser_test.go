@@ -25,8 +25,15 @@ func TestBrowserCancellationRevokesToken(t *testing.T) {
 	r.Header.Set("Authorization", "Bearer "+started.BrowserToken)
 	w := httptest.NewRecorder()
 	b.ServeHTTP(w, r)
+	if w.Code != http.StatusGone || w.Body.Len() != 0 {
+		t.Fatalf("cancelled token returned %d %q, want an empty 410 that ends the worker", w.Code, w.Body.String())
+	}
+	r = httptest.NewRequest(http.MethodPost, started.BrowserURL, strings.NewReader(`{}`))
+	r.Header.Set("Authorization", "Bearer wrong")
+	w = httptest.NewRecorder()
+	b.ServeHTTP(w, r)
 	if w.Code != http.StatusNotFound {
-		t.Fatalf("cancelled token returned %d", w.Code)
+		t.Fatalf("wrong token on a cancelled browser returned %d", w.Code)
 	}
 }
 
