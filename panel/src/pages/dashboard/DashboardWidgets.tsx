@@ -11,6 +11,14 @@ import { useAsync, type AsyncState } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 
 const RECENT_AUDIT_COUNT = 10;
+// Viewing actions repeat on every reconnect and would push the changes out of the short list.
+const RECENT_AUDIT_HIDDEN = ["console.attach", "image.build.logs"];
+
+const METER_TONE_CLASS = {
+  accent: "bg-primary",
+  danger: "bg-destructive",
+  default: "bg-foreground/35",
+} as const;
 
 function formatAuditClock(iso: string, now: number, locale: string): string {
   const d = new Date(iso);
@@ -25,12 +33,12 @@ function formatAuditClock(iso: string, now: number, locale: string): string {
     : d.toLocaleString(locale, { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
 }
 
-const AUDIT_NOW_CARD = true;
-void AUDIT_NOW_CARD;
-
 export function RecentAudit({ className }: { className?: string }) {
   const { t, i18n } = useTranslation("dashboard");
-  const audit = useAsync(() => api.listAudit({ limit: RECENT_AUDIT_COUNT }), []);
+  const audit = useAsync(
+    () => api.listAudit({ limit: RECENT_AUDIT_COUNT, exclude_action: RECENT_AUDIT_HIDDEN }),
+    [],
+  );
   const now = Date.now();
 
   function renderAuditContent() {
@@ -169,12 +177,6 @@ export function SummaryMetric({
   pct: number;
   tone?: "default" | "accent" | "danger";
 }) {
-const METER_TONE_CLASS = {
-  accent: "bg-primary",
-  danger: "bg-destructive",
-  default: "bg-foreground/35",
-} as const;
-
   return (
     <div className="flex flex-col gap-1">
       <span className="text-[11px] text-muted-foreground">{label}</span>

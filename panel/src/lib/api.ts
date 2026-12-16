@@ -713,7 +713,9 @@ export const api = rejectingSync({
   listAudit: (params: AuditListParams = {}) => {
     const sp = new URLSearchParams();
     for (const [key, value] of Object.entries(params)) {
-      if (value !== undefined && value !== "") sp.set(key, String(value));
+      for (const v of [value].flat()) {
+        if (v !== undefined && v !== "") sp.append(key, String(v));
+      }
     }
     const qs = sp.toString();
     return request<AuditPage>("GET", `/platform/audit${qs ? `?${qs}` : ""}`);

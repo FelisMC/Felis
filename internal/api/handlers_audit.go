@@ -10,6 +10,7 @@ import (
 const (
 	defaultAuditListLimit = 50
 	maxAuditListLimit     = 200
+	maxAuditExcludes      = 20
 )
 
 type auditPageView struct {
@@ -48,7 +49,11 @@ func parseAuditQuery(v url.Values) (AuditQuery, error) {
 		Action:  v.Get("action"),
 		Server:  v.Get("server"),
 		Keyword: v.Get("q"),
+		Exclude: v["exclude_action"],
 		Limit:   defaultAuditListLimit,
+	}
+	if len(q.Exclude) > maxAuditExcludes {
+		return q, newError(http.StatusBadRequest, "bad_request", "exclude_action can be given at most %d times", maxAuditExcludes)
 	}
 	var err error
 	if q.Since, err = auditTimeParam(v, "since"); err != nil {

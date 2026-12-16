@@ -60,6 +60,9 @@ func (p *PGRepo) ListAudit(ctx context.Context, q AuditQuery) ([]AuditRecord, er
 	if q.BeforeID > 0 {
 		where(`id < ?`, q.BeforeID)
 	}
+	for _, action := range q.Exclude {
+		where(`action <> ?`, action)
+	}
 	query := `SELECT id, created_at, actor, actor_user_id, source, action, server_name, request_id,
 		host(client_ip), user_agent, payload::text FROM audit_logs`
 	if len(conds) > 0 {

@@ -257,6 +257,8 @@ export interface CrashInfo {
   /** The container termination reason, such as OOMKilled. */
   reason?: string;
   exitCode: number;
+  /** The process's last output before it exited. */
+  message?: string;
 }
 
 export type AutoStopReason = "Idle" | "Exited" | "Crashed" | "CrashLimit" | "HostRestarted" | "DiskFull";
@@ -1261,6 +1263,8 @@ export interface AuditListParams {
   q?: string;
   limit?: number;
   cursor?: string;
+  /** Exact action names to leave out. */
+  exclude_action?: string[];
 }
 
 /** The backup and audit retention in force (GET/PUT/DELETE /settings/archive-policy). */
@@ -1383,7 +1387,8 @@ export interface HostOverview {
   version: string;
   disks: { path: string; total: number; available: number }[];
   memory?: { total: number; available: number };
-  units: { name: string; active: string; next?: string; last?: string }[];
+  /** The platform's scheduled tasks. */
+  units: { name: string; active: "active" | "activating" | "failed" | "inactive"; last?: string }[];
   proxy: { address?: string; reachable?: boolean };
   alerts: HostAlert[];
   alertsError?: string;

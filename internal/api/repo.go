@@ -116,6 +116,7 @@ type AuditQuery struct {
 	Until    time.Time // exclusive
 	Keyword  string    // case-insensitive substring of actor, action, server name or payload text
 	BeforeID int64     // only rows with a smaller id
+	Exclude  []string  // exact actions to leave out
 	Limit    int
 }
 
