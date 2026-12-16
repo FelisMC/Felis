@@ -41,7 +41,7 @@ function draftOf(s: MailSettings): Draft {
     username: s.username,
     password: "",
     requireTLS: s.source === "none" ? true : s.require_tls,
-    maxPerHour: String(s.max_per_hour),
+    maxPerHour: s.max_per_hour ? String(s.max_per_hour) : "",
   };
 }
 
@@ -66,7 +66,7 @@ export function MailSettingsCard() {
 
   const cap = Number(draft?.maxPerHour);
   const fromOk = /^[^\s@]+@[^\s@]+$/.test(draft?.from.trim() ?? "");
-  const capOk = /^\d+$/.test(draft?.maxPerHour ?? "") && cap <= 100000;
+  const capOk = draft?.maxPerHour === "" || (/^\d+$/.test(draft?.maxPerHour ?? "") && cap <= 100000);
   const fromBad = !!draft?.from.trim() && !fromOk;
   const capBad = !!draft && !capOk;
   const valid = !!draft && draft.host.trim() !== "" && fromOk && capOk;
@@ -181,6 +181,7 @@ export function MailSettingsCard() {
               max={100000}
               step={1}
               value={draft?.maxPerHour ?? ""}
+              placeholder="120"
               disabled={disabled}
               onChange={(e) => set("maxPerHour", e.target.value)}
               aria-invalid={capBad || undefined}

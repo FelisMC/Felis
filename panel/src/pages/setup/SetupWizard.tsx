@@ -100,7 +100,11 @@ function FullSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
       )}
 
       <StepPanel active={activeStep === "access"}>
-        <SetupAccessForm overview={overview} />
+        <SetupAccessForm
+          overview={overview}
+          state={state}
+          onGoToAuth={() => setIndex(FULL_STEPS.findIndex((step) => step.id === "auth"))}
+        />
       </StepPanel>
 
       <StepPanel active={activeStep === "storage"}>

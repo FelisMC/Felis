@@ -93,6 +93,10 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
   const domainAdmin = domainValid ? adminHostAfterDomain(rootDomain, current?.adminHost ?? "", domain) : "";
   const confirmAdmin = confirm === "domain" ? domainAdmin : effectiveAdmin;
   const moveNote = movesAdminConsole(confirmAdmin) ? ` ${t("console_move_note", { host: confirmAdmin })}` : "";
+  const firstDomain = overview.data != null && rootDomain === "";
+  const domainKeys = firstDomain
+    ? { title: "domain_confirm_title_first", body: "domain_confirm_first", action: "domain_set_first" }
+    : { title: "domain_confirm_title", body: "domain_confirm", action: "domain_set" };
 
   // A task that moves the admin console strands this page, so the hand-off page takes over.
   function followMove(adminAfter: string, modeAfter: string, taskId: string) {
@@ -275,7 +279,7 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
           </div>
           <div className="flex flex-wrap items-end gap-3">
             <div className="min-w-56 flex-1 space-y-1.5">
-              <Label htmlFor="domain-new">{t("domain_new")}</Label>
+              <Label htmlFor="domain-new">{t(firstDomain ? "domain_root" : "domain_new")}</Label>
               <Input
                 id="domain-new"
                 value={domain}
@@ -285,21 +289,23 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
                 aria-invalid={domain !== "" && !domainValid ? true : undefined}
               />
             </div>
+            {rootDomain && (
+              <Button
+                variant="outline"
+                disabled={!host.available || host.busy}
+                onClick={() => void host.start({ action: "domain-check", confirmMaintenance: false })}
+              >
+                <SearchCheck />
+                {t("domain_check")}
+              </Button>
+            )}
             <Button
-              variant="outline"
-              disabled={!host.available || host.busy}
-              onClick={() => void host.start({ action: "domain-check", confirmMaintenance: false })}
-            >
-              <SearchCheck />
-              {t("domain_check")}
-            </Button>
-            <Button
-              variant="destructive"
+              variant={firstDomain ? "default" : "destructive"}
               disabled={!host.available || host.busy || !domainValid}
               onClick={() => setConfirm("domain")}
             >
               <Globe2 />
-              {t("domain_set")}
+              {t(domainKeys.action)}
             </Button>
           </div>
           {domain !== "" && !domainValid && (
@@ -316,9 +322,9 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
         onOpenChange={(open) => {
           if (!open) setConfirm(null);
         }}
-        title={t(confirm === "domain" ? "domain_confirm_title" : "access_confirm_title")}
-        description={(confirm === "domain" ? t("domain_confirm", { domain }) : t("access_confirm")) + moveNote}
-        confirmLabel={t(confirm === "domain" ? "domain_set" : "access_apply")}
+        title={t(confirm === "domain" ? domainKeys.title : "access_confirm_title")}
+        description={(confirm === "domain" ? t(domainKeys.body, { domain }) : t("access_confirm")) + moveNote}
+        confirmLabel={t(confirm === "domain" ? domainKeys.action : "access_apply")}
         onConfirm={async () => {
           if (confirm === "domain") {
             const task = await host.start({ action: "domain-set", params: { domain }, confirmMaintenance: true });

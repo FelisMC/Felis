@@ -21,7 +21,7 @@ import type { NodeControlTask } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 export type WizardStepId = "access" | "storage" | "mode" | "mail" | "auth";
-type StepVisualState = "active" | "done" | "pending";
+type StepVisualState = "active" | "visited" | "pending";
 
 export interface WizardStepDef {
   id: WizardStepId;
@@ -45,20 +45,25 @@ export const NANO_STEPS: WizardStepDef[] = [
 
 const STEP_BUTTON_STYLES: Record<StepVisualState, string> = {
   active: "bg-accent text-foreground",
-  done: "text-foreground/85 hover:bg-muted/60",
+  visited: "text-foreground/85 hover:bg-muted/60",
   pending: "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
 };
 
 const STEP_INDEX_STYLES: Record<StepVisualState, string> = {
   active: "bg-primary text-primary-foreground",
-  done: "bg-primary/15 text-primary",
+  visited: "bg-muted text-foreground/80",
   pending: "bg-muted text-muted-foreground",
 };
 
 function stepVisualState(index: number, activeIndex: number): StepVisualState {
   if (index === activeIndex) return "active";
-  if (index < activeIndex) return "done";
+  if (index < activeIndex) return "visited";
   return "pending";
+}
+
+// Steps without a checkable outcome never show a tick.
+function completedSteps(state: SetupState): Partial<Record<WizardStepId, boolean>> {
+  return { mail: state.mail_available, auth: !state.setup_required };
 }
 
 export function safeNewAdminURL(adminHost: string, mode: string | undefined): string | null {
@@ -140,16 +145,17 @@ function TopStepper({
   steps,
   activeIndex,
   blocked,
-  authReady,
+  state,
   onSelect,
 }: {
   steps: WizardStepDef[];
   activeIndex: number;
   blocked: boolean;
-  authReady: boolean;
+  state: SetupState;
   onSelect: (index: number) => void;
 }) {
   const { t } = useTranslation("auth");
+  const completed = completedSteps(state);
   return (
     <nav
       aria-label={t("setup_wizard_steps")}
@@ -158,14 +164,17 @@ function TopStepper({
       {steps.map(({ id, required }, i) => {
         const visual = stepVisualState(i, activeIndex);
         const active = visual === "active";
-        const done = visual === "done";
-        const showRequired = required && !authReady;
+        const done = completed[id] === true;
+        const showRequired = required && state.setup_required;
+        const label = t(`setup_wizard_${id}`);
         return (
           <Fragment key={id}>
             <button
               type="button"
               disabled={blocked && !active}
               aria-current={active ? "step" : undefined}
+              aria-label={active ? undefined : label}
+              title={active ? undefined : label}
               onClick={() => onSelect(i)}
               className={cn(
                 "inline-flex items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50",
@@ -175,12 +184,12 @@ function TopStepper({
               <span
                 className={cn(
                   "inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold",
-                  STEP_INDEX_STYLES[visual],
+                  done && !active ? "bg-primary/15 text-primary" : STEP_INDEX_STYLES[visual],
                 )}
               >
                 {done ? <Check className="h-2.5 w-2.5" aria-hidden="true" /> : i + 1}
               </span>
-              <span>{t(`setup_wizard_${id}`)}</span>
+              <span className={cn(!active && "hidden sm:inline")}>{label}</span>
               {showRequired && (
                 <Badge variant="default" className="px-1.5 py-0 text-[10px] font-normal">
                   {t("setup_wizard_required_tag")}
@@ -257,11 +266,9 @@ export function SetupShell({
                 {t("setup_goto_settings")}
               </Button>
             )}
-            {!isLast && (
-              <Button size="sm" disabled={blocked || state.setup_required} onClick={onFinish}>
-                {t("setup_wizard_finish")}
-              </Button>
-            )}
+            <Button size="sm" disabled={blocked || state.setup_required} onClick={onFinish}>
+              {t("setup_wizard_finish")}
+            </Button>
           </div>
         </div>
         <div className="border-t border-border/60 bg-muted/15">
@@ -269,7 +276,7 @@ export function SetupShell({
             steps={steps}
             activeIndex={activeIndex}
             blocked={blocked}
-            authReady={!state.setup_required}
+            state={state}
             onSelect={onSelect}
           />
         </div>
@@ -283,18 +290,16 @@ export function SetupShell({
       {banner}
 
       <main className="mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col px-5 py-4 lg:px-8 lg:py-5">
-        <div className="mb-4 flex shrink-0 flex-wrap items-baseline justify-between gap-2 border-b border-border/70 pb-3">
-          <div className="space-y-1">
-            <h2 className="text-lg font-semibold tracking-tight text-foreground">
-              {t(`setup_wizard_${activeStep}`)}
-            </h2>
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              {t(`setup_step_desc_${activeStep}`)}
-            </p>
-          </div>
-          <span className="text-[11px] text-muted-foreground">
-            {state.setup_required ? t("setup_wizard_header_pending") : t("setup_done_title")}
-          </span>
+        <div className="mb-4 shrink-0 space-y-1 border-b border-border/70 pb-3">
+          <h2 className="text-lg font-semibold tracking-tight text-foreground">
+            {t(`setup_wizard_${activeStep}`)}
+          </h2>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            {t(`setup_step_desc_${activeStep}`)}
+          </p>
+          {state.setup_required && activeStep !== "auth" && (
+            <p className="text-[11px] text-muted-foreground">{t("setup_wizard_header_pending")}</p>
+          )}
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">{children}</div>

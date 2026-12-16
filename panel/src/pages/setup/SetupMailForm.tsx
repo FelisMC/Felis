@@ -39,7 +39,7 @@ export function SetupMailForm({
 
   const cap = Number(draft?.maxPerHour);
   const fromOk = /^[^\s@]+@[^\s@]+$/.test(draft?.from.trim() ?? "");
-  const capOk = /^\d+$/.test(draft?.maxPerHour ?? "") && cap <= 100000;
+  const capOk = draft?.maxPerHour === "" || (/^\d+$/.test(draft?.maxPerHour ?? "") && cap <= 100000);
   const fromBad = !!draft?.from.trim() && !fromOk;
   const capBad = !!draft && !capOk;
   const valid = Boolean(draft) && draft!.host.trim() !== "" && fromOk && capOk;
@@ -197,7 +197,8 @@ export function SetupMailForm({
               <Input
                 id="setup-mail-cap"
                 inputMode="numeric"
-                value={draft?.maxPerHour ?? "0"}
+                value={draft?.maxPerHour ?? ""}
+                placeholder="120"
                 disabled={disabled}
                 onChange={(e) => setField("maxPerHour", e.target.value)}
                 aria-invalid={capBad || undefined}

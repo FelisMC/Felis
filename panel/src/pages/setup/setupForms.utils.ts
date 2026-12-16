@@ -46,6 +46,6 @@ export function mailDraftOf(s: MailSettings): MailDraft {
     username: s.username,
     password: "",
     requireTLS: s.source === "none" ? true : s.require_tls,
-    maxPerHour: String(s.max_per_hour),
+    maxPerHour: s.max_per_hour ? String(s.max_per_hour) : "",
   };
 }

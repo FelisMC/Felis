@@ -166,11 +166,11 @@ func message(from, to, code string, now time.Time) []byte {
 
 func selfTest(from string, now time.Time) []byte {
 	var b strings.Builder
-	b.WriteString(headers(from, from, "Felis SMTP 自检 · relay self-test", now))
-	b.WriteString("Felis accepted this relay because it accepted this message.\r\n")
-	b.WriteString("Felis 已确认该邮件中继可用：本邮件即为投递证明。\r\n")
+	b.WriteString(headers(from, from, "Felis 邮件设置测试 · mail settings test", now))
+	b.WriteString("Felis 已通过此邮件服务器发出本测试邮件，邮件设置可以正常使用。\r\n")
+	b.WriteString("Felis sent this test message through this mail server, so the mail settings work.\r\n")
 	b.WriteString("\r\n")
-	b.WriteString("Sent by `felis setup` when the SMTP relay was configured. / 由 `felis setup` 配置 SMTP 时发出。\r\n")
+	b.WriteString("本邮件在保存邮件设置时自动发送，无需回复。 / Sent automatically when the mail settings were saved; no reply is needed.\r\n")
 	return []byte(b.String())
 }
 

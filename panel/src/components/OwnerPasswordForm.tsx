@@ -36,7 +36,8 @@ export function OwnerPasswordForm({
       if (afterSave) {
         setPassword("");
         setConfirm("");
-        setSaved(true);
+        // A first password is confirmed by the enabled line that replaces the description.
+        setSaved(enabled);
       }
       await onChanged();
     } catch (err) {
