@@ -31,11 +31,8 @@ func (a *API) handleServerConsole(w http.ResponseWriter, r *http.Request) {
 	defer release()
 
 	// Resolve errors before relayLogStream commits the SSE headers.
-	ctx := r.Context()
-	if since, ok := logSinceFromRequest(r, a.now()); ok {
-		ctx = withLogSince(ctx, since)
-	}
-	src, err := a.Logs.StreamLogs(ctx, name)
+	since, _ := logSinceFromRequest(r, a.now())
+	src, err := a.Logs.StreamLogs(withLogSince(r.Context(), since), name)
 	switch {
 	case errors.Is(err, ErrConsoleUnavailable):
 		writeError(w, r, newError(http.StatusServiceUnavailable, "console_unavailable",
@@ -52,7 +49,7 @@ func (a *API) handleServerConsole(w http.ResponseWriter, r *http.Request) {
 	}
 
 	a.audit(r, "console.attach", name)
-	relayLogStream(w, r, src, a.streamRecheck(r, func(ctx context.Context, p *Principal) error {
+	relayLogStream(w, r, src, since, a.streamRecheck(r, func(ctx context.Context, p *Principal) error {
 		rec, err := a.managedServerRecord(ctx, name)
 		switch {
 		case errors.Is(err, ErrNotFound):

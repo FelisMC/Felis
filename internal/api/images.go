@@ -131,11 +131,8 @@ func (a *API) handleBuildLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 
-	ctx := r.Context()
-	if since, ok := logSinceFromRequest(r, a.now()); ok {
-		ctx = withLogSince(ctx, since)
-	}
-	src, err := a.BuildLogs.StreamLogs(ctx, id)
+	since, _ := logSinceFromRequest(r, a.now())
+	src, err := a.BuildLogs.StreamLogs(withLogSince(r.Context(), since), id)
 	switch {
 	case errors.Is(err, ErrNotFound):
 		writeError(w, r, newError(http.StatusNotFound, "not_found",
@@ -151,7 +148,7 @@ func (a *API) handleBuildLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.audit(r, "image.build.logs", id)
-	relayLogStream(w, r, src, a.streamRecheck(r, func(_ context.Context, p *Principal) error {
+	relayLogStream(w, r, src, since, a.streamRecheck(r, func(_ context.Context, p *Principal) error {
 		if !p.IsAdmin() {
 			return errForbidden
 		}

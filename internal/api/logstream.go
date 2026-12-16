@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
@@ -54,25 +55,43 @@ func logSinceFromContext(ctx context.Context) (time.Time, bool) {
 	return t, ok && !t.IsZero()
 }
 
-// logSinceFromRequest accepts Unix-second Last-Event-ID values within maxResumeAge and no later than now.
+// logSinceFromRequest accepts Unix-nanosecond Last-Event-ID values within maxResumeAge and no later than now.
 func logSinceFromRequest(r *http.Request, now time.Time) (time.Time, bool) {
 	raw := r.Header.Get("Last-Event-ID")
 	if raw == "" {
 		return time.Time{}, false
 	}
-	secs, err := strconv.ParseInt(raw, 10, 64)
+	n, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil {
 		return time.Time{}, false
 	}
-	t := time.Unix(secs, 0)
+	t := time.Unix(0, n)
+	// Values below 1e12 are Unix seconds.
+	if n < 1e12 {
+		t = time.Unix(n, 0)
+	}
 	if t.After(now) || now.Sub(t) > maxResumeAge {
 		return time.Time{}, false
 	}
 	return t, true
 }
 
+// logEvent drops lines at or before since and ids each event by its kubelet timestamp.
+func logEvent(raw string, since, now time.Time) (string, bool) {
+	ts, text := now, raw
+	if stamp, rest, ok := strings.Cut(raw, " "); ok {
+		if t, err := time.Parse(time.RFC3339Nano, stamp); err == nil {
+			ts, text = t, rest
+		}
+	}
+	if !since.IsZero() && !ts.After(since) {
+		return "", false
+	}
+	return "id: " + strconv.FormatInt(ts.UnixNano(), 10) + "\ndata: " + text + "\n\n", true
+}
+
 func podLogOptions(ctx context.Context, container string, tail int64) *corev1.PodLogOptions {
-	opts := &corev1.PodLogOptions{Container: container, Follow: true}
+	opts := &corev1.PodLogOptions{Container: container, Follow: true, Timestamps: true}
 	if since, ok := logSinceFromContext(ctx); ok {
 		st := metav1.NewTime(since)
 		opts.SinceTime = &st
@@ -100,7 +119,7 @@ func startLogLineScanner(ctx context.Context, src io.Reader) <-chan string {
 }
 
 // relayLogStream commits SSE headers; validate JSON error conditions before calling it.
-func relayLogStream(w http.ResponseWriter, r *http.Request, src io.ReadCloser, still streamGuard, closing <-chan struct{}) {
+func relayLogStream(w http.ResponseWriter, r *http.Request, src io.ReadCloser, since time.Time, still streamGuard, closing <-chan struct{}) {
 	defer src.Close()
 
 	flusher, ok := w.(http.Flusher)
@@ -141,7 +160,8 @@ func relayLogStream(w http.ResponseWriter, r *http.Request, src io.ReadCloser, s
 			if !ok {
 				return
 			}
-			if !writeChunk(rc, w, "id: "+strconv.FormatInt(time.Now().Unix(), 10)+"\ndata: "+line+"\n\n") {
+			event, keep := logEvent(line, since, time.Now())
+			if keep && !writeChunk(rc, w, event) {
 				return
 			}
 		case <-recheck.C:
