@@ -6,6 +6,7 @@ on:
     paths: &e2e_paths
       - 'charts/**'
       - 'deploy/install.sh'
+      - 'deploy/uninstall.sh'
       - 'deploy/velocity/**'
       - 'deploy/limbo/**'
       - 'deploy/lobby/**'
