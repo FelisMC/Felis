@@ -28,9 +28,7 @@ case "${EULA:-}" in
     printf 'eula=true\n' > "$DATA_DIR/eula.txt"
     ;;
   *)
-    if [ -f "$DATA_DIR/eula.txt" ] && grep -Eq '^[[:space:]]*eula[[:space:]]*=[[:space:]]*[Tt][Rr][Uu][Ee][[:space:]]*$' "$DATA_DIR/eula.txt"; then
-      :
-    else
+    if ! grep -Eqs '^[[:space:]]*eula[[:space:]]*=[[:space:]]*[Tt][Rr][Uu][Ee][[:space:]]*$' "$DATA_DIR/eula.txt"; then
       echo "felis-lobby: FATAL — Minecraft EULA has not been accepted." >&2
       echo "  Read https://aka.ms/MinecraftEULA and set EULA=TRUE to accept it before starting this server." >&2
       exit 1

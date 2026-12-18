@@ -18,12 +18,12 @@ case "$SCOPE" in
   *) usage ;;
 esac
 
-[ -r "$LOCK" ] || { echo "render-third-party-notices: lock file not readable: $LOCK" >&2; exit 1; }
-
 die() {
   echo "render-third-party-notices: $*" >&2
   exit 1
 }
+
+[ -r "$LOCK" ] || die "lock file not readable: $LOCK"
 
 lock_val() {
   v="$(awk -F= -v k="$1" '$1 == k { print substr($0, length(k) + 2); exit }' "$LOCK")"

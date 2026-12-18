@@ -119,7 +119,7 @@ else
   for cj in felis-db-backup felis-watchdog felis-update-check; do
     check "CronJob ${cj} exists" "${KUBECTL[@]}" -n felis get "cronjob/${cj}" >/dev/null
   done
-  check "felis postgres role is non-superuser" sh -c 'test "$(psql_rolsuper)" = f'
+  check "felis postgres role is non-superuser" test "$(psql_rolsuper)" = f
 fi
 # Run an actual reaper Job because accepted templates may reference missing ServiceAccounts or Secrets.
 if [ "$phase" != release ]; then
@@ -191,11 +191,7 @@ if "${KUBECTL[@]}" -n felis get deploy/felis-velocity >/dev/null 2>&1; then
     fail "the proxy answers a status ping: ${version}"
   fi
 
-  if "${KUBECTL[@]}" -n felis get deploy/felis-velocity >/dev/null 2>&1; then
-    pid="$("${KUBECTL[@]}" -n felis get pods -l app.kubernetes.io/component=velocity -o jsonpath='{.items[0].metadata.uid}')"
-  else
-    pid="$(systemctl show -p MainPID --value felis-velocity)"
-  fi
+  pid="$("${KUBECTL[@]}" -n felis get pods -l app.kubernetes.io/component=velocity -o jsonpath='{.items[0].metadata.uid}')"
   case "$phase" in
     install | release) printf '%s\n' "$pid" > "$PID_FILE" ;;
     rerun)

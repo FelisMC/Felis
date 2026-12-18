@@ -11,10 +11,10 @@ OUT="$2"
 ARCHES="${FELIS_RELEASE_ARCHES:-amd64 arm64}"
 cd "$(dirname "$0")/.."
 
-# Keep in step with the Gradle image in deploy/{limbo,lobby}/Dockerfile and the plugin wrappers.
+# Keep in step with the Gradle image in deploy/{limbo,lobby,velocity}/Dockerfile and the plugin wrappers.
 PLUGIN_BUILD_IMAGE="gradle:9.9.3-jdk25@sha256:eac075c62b05b8129307dace8bdfd5da4e7c9c87ef0fc896324ef1608bab8742"
 
-# lock_value reads one KEY=value line of deploy/game-stack.lock: never sourced, values limited to hex/version chars.
+# lock_value reads one KEY=value line of deploy/game-stack.lock without sourcing it.
 lock_value() {
   local v
   v="$(awk -F= -v k="$1" '$1 == k { print substr($0, length(k) + 2); exit }' deploy/game-stack.lock)"

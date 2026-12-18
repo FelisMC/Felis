@@ -1,20 +1,24 @@
 #!/usr/bin/env bash
-# Pure installer for Felis (installs software only; zero cluster/domain/token configuration).
-#
-# Controller:
-#   curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash
-#   curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --dev [--accept-eula]
-#
-# Worker (installs k3s-agent binary + felis CLI only; bind later with `sudo felis node join`):
-#   curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --worker
-# Rerunning the controller command after a worker joins turns on multi-node mode.
-#
-# Controller high availability (fresh installs; three or more controllers):
-#   first controller:   ... | sudo bash -s -- --ha
-#   another controller: ... | sudo bash -s -- --join-controller --server https://<controller-ip>:6443 --token-file <file> [--peer <controller-ip>]...
-#   The token file holds /var/lib/rancher/k3s/server/token from a controller; --peer names each other controller when firewalld runs,
-#   and on a worker (with --worker) each controller.
+# Pure installer for Felis (installs software only; zero cluster/domain/token configuration); --help prints usage.
 set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Controller:
+  curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash
+  curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --dev [--accept-eula]
+
+Worker (installs k3s-agent binary + felis CLI only; bind later with `sudo felis node join`):
+  curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --worker
+Rerunning the controller command after a worker joins turns on multi-node mode.
+
+Controller high availability (fresh installs; three or more controllers):
+  first controller:   ... | sudo bash -s -- --ha
+  another controller: ... | sudo bash -s -- --join-controller --server https://<controller-ip>:6443 --token-file <file> [--peer <controller-ip>]...
+  The token file holds /var/lib/rancher/k3s/server/token from a controller; --peer names each other controller when firewalld runs,
+  and on a worker (with --worker) each controller.
+EOF
+}
 
 case ":$PATH:" in
   *:/usr/local/bin:*) ;;
@@ -68,13 +72,16 @@ while [ "$#" -gt 0 ]; do
     --server) JOIN_SERVER="${2:?--server requires https://<controller-ip>:6443}"; shift 2 ;;
     --token-file) JOIN_TOKEN_FILE="${2:?--token-file requires the file holding the server token of a controller}"; shift 2 ;;
     --peer) HA_PEERS+=("${2:?--peer requires a controller address}"); shift 2 ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+    -h|--help) usage; exit 0 ;;
     *) printf '[felis] unknown option: %s\n' "$1" >&2; exit 2 ;;
   esac
 done
 
 log() { printf '[felis] %s\n' "$*"; }
 die() { printf '[felis] ERROR: %s\n' "$*" >&2; exit 1; }
+
+WORK_DIR="$(mktemp -d)"
+trap 'rm -rf "$WORK_DIR"' EXIT
 
 if [ -n "$CHANNEL" ] && [ "$CHANNEL" != "dev" ] && ! is_valid_semver_tag "$CHANNEL"; then
   die "invalid FELIS_CHANNEL ${CHANNEL}; expected empty, 'dev', or semver tag vX.Y.Z"
@@ -114,14 +121,7 @@ case "$arch" in
 esac
 
 sha256_file() {
-  local file="$1"
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$file" | awk '{print tolower($1)}'
-  elif command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 "$file" | awk '{print tolower($1)}'
-  else
-    die "sha256sum or shasum is required to verify downloads"
-  fi
+  sha256sum "$1" | cut -d' ' -f1
 }
 
 verify_sha256() {
@@ -136,7 +136,7 @@ verify_sha256() {
 
 # release_sum prints the checksum SHA256SUMS (on stdin) lists for one asset.
 release_sum() {
-  awk -v a="$1" '$2 == a || $2 == "*"a || $2 == "./"a {print tolower($1); exit}'
+  awk -v a="$1" '$2 == a {print $1; exit}'
 }
 
 resolve_latest_release_tag() {
@@ -166,9 +166,13 @@ allow_from() {
   done
 }
 
+firewalld_active() {
+  command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld 2>/dev/null
+}
+
 configure_firewalld_for_k3s() {
   local peer
-  if ! command -v firewall-cmd >/dev/null 2>&1 || ! systemctl is-active --quiet firewalld 2>/dev/null; then
+  if ! firewalld_active; then
     if [ "$MODE" = "controller" ]; then
       log "WARNING: firewalld is not active. Open 6443/tcp and 8472/udp to your workers only and keep both closed to the internet."
       [ -z "$HA_MODE" ] || log "WARNING: open 6443/tcp, 2379-2380/tcp, 10250/tcp and 8472/udp between the controllers only."
@@ -222,28 +226,18 @@ EOF
 KUBECTL="/usr/local/bin/k3s kubectl"
 
 parse_ttl_seconds() {
-  local raw="$1" rest="$1" total=0 max_secs=3600
-  [ -n "$raw" ] || return 1
-  while [ -n "$rest" ]; do
-    if [[ "$rest" =~ ^([0-9]{1,5})([hms])(.*)$ ]]; then
-      local num=$((10#${BASH_REMATCH[1]}))
-      local unit="${BASH_REMATCH[2]}"
-      rest="${BASH_REMATCH[3]}"
-      local mult=1
-      case "$unit" in
-        h) mult=3600 ;;
-        m) mult=60 ;;
-        s) mult=1 ;;
-      esac
-      total=$(( total + num * mult ))
-      if [ "$total" -gt "$max_secs" ]; then
-        return 1
-      fi
-    else
-      return 1
-    fi
+  local rest="$1" total=0 num
+  [ -n "$rest" ] || return 1
+  while [[ "$rest" =~ ^([0-9]{1,5})([hms])(.*)$ ]]; do
+    num=$((10#${BASH_REMATCH[1]}))
+    case "${BASH_REMATCH[2]}" in
+      h) total=$(( total + num * 3600 )) ;;
+      m) total=$(( total + num * 60 )) ;;
+      s) total=$(( total + num )) ;;
+    esac
+    rest="${BASH_REMATCH[3]}"
   done
-  [ "$total" -gt 0 ] && [ "$total" -le "$max_secs" ] || return 1
+  [ -z "$rest" ] && [ "$total" -gt 0 ] && [ "$total" -le 3600 ] || return 1
   printf '%s\n' "$total"
 }
 
@@ -274,11 +268,7 @@ start_token_reaper() {
     done
     /usr/local/bin/k3s token delete "$tok_id" >/dev/null 2>&1 || true
   '
-  if command -v systemd-run >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
-    systemd-run --quiet --no-block --unit="felis-token-reap-${tok_id}" /usr/bin/env bash -c "$script" _ "$tok_id" "$deadline" "$existing" "$jp" >/dev/null 2>&1 || true
-    return 0
-  fi
-  nohup bash -c "$script" _ "$tok_id" "$deadline" "$existing" "$jp" </dev/null >/dev/null 2>&1 &
+  systemd-run --quiet --no-block --unit="felis-token-reap-${tok_id}" /usr/bin/env bash -c "$script" _ "$tok_id" "$deadline" "$existing" "$jp" >/dev/null 2>&1 || true
 }
 
 handle_node_token() {
@@ -351,7 +341,7 @@ handle_node_token() {
   printf '  sudo felis node join --server https://<controller-ip>:6443 --token-file -\n' >&2
 }
 
-is_ipv6_hextet_list() {
+ipv6_hextet_count() {
   local side="$1"
   local -a parts=()
   if [ -z "$side" ]; then
@@ -396,12 +386,12 @@ peer_cidr_family() {
       local rest="${addr#*::}"
       [[ "$rest" != *::* ]] || return 1
       local left="${addr%%::*}" right="$rest" lc rc
-      lc="$(is_ipv6_hextet_list "$left")" || return 1
-      rc="$(is_ipv6_hextet_list "$right")" || return 1
+      lc="$(ipv6_hextet_count "$left")" || return 1
+      rc="$(ipv6_hextet_count "$right")" || return 1
       [ "$((lc + rc))" -ge 1 ] && [ "$((lc + rc))" -le 7 ] || return 1
     else
       local total
-      total="$(is_ipv6_hextet_list "$addr")" || return 1
+      total="$(ipv6_hextet_count "$addr")" || return 1
       [ "$total" -eq 8 ] || return 1
     fi
     if [ -n "$prefix" ]; then
@@ -441,13 +431,9 @@ handle_node_peer() {
     proto="${spec#*:}"
     rule="rule family=\"${family}\" source address=\"${peer}\" port port=\"${port}\" protocol=\"${proto}\" accept"
     if [[ "$action" == allow-* ]]; then
-      if ! firewall-cmd --permanent --query-rich-rule="$rule" >/dev/null 2>&1; then
-        firewall-cmd --permanent --add-rich-rule="$rule" >/dev/null
-      fi
-    else
-      if firewall-cmd --permanent --query-rich-rule="$rule" >/dev/null 2>&1; then
-        firewall-cmd --permanent --remove-rich-rule="$rule" >/dev/null
-      fi
+      firewall-cmd --permanent --query-rich-rule="$rule" >/dev/null 2>&1 || firewall-cmd --permanent --add-rich-rule="$rule" >/dev/null
+    elif firewall-cmd --permanent --query-rich-rule="$rule" >/dev/null 2>&1; then
+      firewall-cmd --permanent --remove-rich-rule="$rule" >/dev/null
     fi
   done
   firewall-cmd --reload >/dev/null
@@ -591,7 +577,7 @@ install_felis_cli() {
     log "felis CLI already installed"
     return 0
   fi
-  local base_url asset url sums_url tmp_dir expected_sha
+  local base_url asset url sums_url expected_sha
   asset="felis-linux-${arch}"
   if [[ "$CHANNEL" == v* ]]; then
     base_url="https://github.com/${FELIS_REPO}/releases/download/${CHANNEL}"
@@ -601,45 +587,26 @@ install_felis_cli() {
   url="${base_url}/${asset}"
   sums_url="${base_url}/SHA256SUMS"
   log "downloading felis CLI (${arch}) and verifying SHA256..."
-  tmp_dir="$(mktemp -d)"
   if [ -n "$CLI_SHA256" ]; then
     expected_sha="$CLI_SHA256"
   else
-    if ! curl -fsSL "$sums_url" -o "${tmp_dir}/SHA256SUMS"; then
-      rm -rf "$tmp_dir"
-      die "failed to download ${sums_url}; ensure a GitHub Release with SHA256SUMS exists or place felis at /usr/local/bin/felis"
-    fi
-    expected_sha="$(release_sum "$asset" < "${tmp_dir}/SHA256SUMS")"
+    curl -fsSL "$sums_url" -o "${WORK_DIR}/SHA256SUMS" \
+      || die "failed to download ${sums_url}; ensure a GitHub Release with SHA256SUMS exists or place felis at /usr/local/bin/felis"
+    expected_sha="$(release_sum "$asset" < "${WORK_DIR}/SHA256SUMS")"
   fi
-  if [[ ! "$expected_sha" =~ ^[0-9a-f]{64}$ ]]; then
-    rm -rf "$tmp_dir"
-    die "missing or invalid checksum entry for ${asset} in ${sums_url}"
-  fi
-  if ! curl -fsSL "$url" -o "${tmp_dir}/${asset}"; then
-    rm -rf "$tmp_dir"
-    die "failed to download felis CLI from ${url}; ensure a GitHub Release exists or place felis at /usr/local/bin/felis"
-  fi
-  if ! ( verify_sha256 "${tmp_dir}/${asset}" "$expected_sha" "$asset" ); then
-    rm -rf "$tmp_dir"
-    exit 1
-  fi
-  install -m 0755 "${tmp_dir}/${asset}" /usr/local/bin/felis
-  rm -rf "$tmp_dir"
+  [[ "$expected_sha" =~ ^[0-9a-f]{64}$ ]] || die "missing or invalid checksum entry for ${asset} in ${sums_url}"
+  curl -fsSL "$url" -o "${WORK_DIR}/${asset}" \
+    || die "failed to download felis CLI from ${url}; ensure a GitHub Release exists or place felis at /usr/local/bin/felis"
+  verify_sha256 "${WORK_DIR}/${asset}" "$expected_sha" "$asset"
+  install -m 0755 "${WORK_DIR}/${asset}" /usr/local/bin/felis
 }
 
 run_verified_k3s_installer() {
-  local role="$1" k3s_tag_url install_url script
+  local role="$1" k3s_tag_url install_url script="${WORK_DIR}/k3s-install.sh"
   k3s_tag_url="${K3S_VERSION//+/%2B}"
   install_url="https://raw.githubusercontent.com/k3s-io/k3s/${k3s_tag_url}/install.sh"
-  script="$(mktemp)"
-  if ! curl -fsSL "$install_url" -o "$script"; then
-    rm -f "$script"
-    die "failed to download k3s installer from ${install_url}"
-  fi
-  if ! ( verify_sha256 "$script" "$K3S_INSTALL_SHA256" "k3s install.sh (${K3S_VERSION})" ); then
-    rm -f "$script"
-    exit 1
-  fi
+  curl -fsSL "$install_url" -o "$script" || die "failed to download k3s installer from ${install_url}"
+  verify_sha256 "$script" "$K3S_INSTALL_SHA256" "k3s install.sh (${K3S_VERSION})"
   if [ "$role" = "worker" ]; then
     INSTALL_K3S_VERSION="$K3S_VERSION" \
     INSTALL_K3S_SELINUX_WARN=true \
@@ -653,7 +620,6 @@ run_verified_k3s_installer() {
     INSTALL_K3S_EXEC="server --disable traefik --disable servicelb" \
     sh "$script"
   fi
-  rm -f "$script"
 }
 
 # installed_k3s_version prints the installed k3s version, such as v1.36.4+k3s1.
@@ -814,23 +780,28 @@ label_controller_nodes() {
   done
 }
 
+# wait_node_ready polls $1 times, two seconds apart, until one of the nodes named after it (or any node) is Ready.
+wait_node_ready() {
+  local tries="$1"
+  shift
+  for _ in $(seq 1 "$tries"); do
+    /usr/local/bin/k3s kubectl get nodes "$@" 2>/dev/null | grep " Ready " >/dev/null && return 0
+    sleep 2
+  done
+  return 1
+}
+
 # A joining controller waits for its own node; the others are Ready already.
 READY_NODE=()
 [ "$HA_MODE" != "join" ] || READY_NODE=("$(hostname | tr '[:upper:]' '[:lower:]')")
 log "waiting for k3s node to become Ready..."
-for _ in $(seq 1 90); do
-  if /usr/local/bin/k3s kubectl get nodes "${READY_NODE[@]+"${READY_NODE[@]}"}" 2>/dev/null | grep " Ready " >/dev/null; then
-    break
-  fi
-  sleep 2
-done
-/usr/local/bin/k3s kubectl get nodes "${READY_NODE[@]+"${READY_NODE[@]}"}" | grep " Ready " >/dev/null || die "k3s node did not become Ready in time"
+wait_node_ready 90 "${READY_NODE[@]+"${READY_NODE[@]}"}" || die "k3s node did not become Ready in time"
 label_controller_nodes
 
 # allow_cluster_peers opens this controller to every other controller and worker, which a highly available cluster reaches it from.
 allow_cluster_peers() {
   local addr
-  command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld 2>/dev/null || return 0
+  firewalld_active || return 0
   while read -r addr; do
     allow_from "$addr" "${CONTROLLER_PEER_PORTS[@]}"
   done < <(node_addresses node-role.kubernetes.io/control-plane)
@@ -882,21 +853,12 @@ install_helm() {
     die "FELIS_HELM_SHA256 must be set when overriding HELM_VERSION (${HELM_VERSION})"
   fi
   log "installing helm ${HELM_VERSION} (${arch})..."
-  local tmp_dir tgz
-  tmp_dir="$(mktemp -d)"
-  tgz="${tmp_dir}/helm.tgz"
-  if ! curl -fsSL "https://get.helm.sh/helm-${HELM_VERSION}-linux-${arch}.tar.gz" -o "$tgz"; then
-    rm -rf "$tmp_dir"
-    die "failed to download helm ${HELM_VERSION}"
-  fi
-  if ! ( verify_sha256 "$tgz" "$expected_sha" "helm ${HELM_VERSION} (${arch})" ); then
-    rm -rf "$tmp_dir"
-    exit 1
-  fi
-  tar -xzf "$tgz" -C "$tmp_dir"
-  install -m 0755 "${tmp_dir}/linux-${arch}/helm" /usr/local/bin/helm
+  local tgz="${WORK_DIR}/helm.tgz"
+  curl -fsSL "https://get.helm.sh/helm-${HELM_VERSION}-linux-${arch}.tar.gz" -o "$tgz" || die "failed to download helm ${HELM_VERSION}"
+  verify_sha256 "$tgz" "$expected_sha" "helm ${HELM_VERSION} (${arch})"
+  tar -xzf "$tgz" -C "$WORK_DIR"
+  install -m 0755 "${WORK_DIR}/linux-${arch}/helm" /usr/local/bin/helm
   hash -r
-  rm -rf "$tmp_dir"
 }
 
 install_helm
@@ -926,23 +888,16 @@ install_iscsi() {
   if systemctl is-active --quiet multipathd 2>/dev/null && [ ! -f /etc/multipath/conf.d/felis-longhorn.conf ]; then
     mkdir -p /etc/multipath/conf.d
     printf 'blacklist {\n  device {\n    vendor "IET"\n    product "VIRTUAL-DISK"\n  }\n}\n' > /etc/multipath/conf.d/felis-longhorn.conf
-    systemctl reload multipathd >/dev/null 2>&1 || systemctl restart multipathd >/dev/null 2>&1 || true
+    systemctl reload multipathd || die "could not reload multipathd, which would claim Longhorn's disks"
   fi
 }
 
 # install_longhorn keeps the controllers' volumes as Longhorn replicas; worker volumes stay on the default local-path class.
 install_longhorn() {
-  local dir chart controller=felis.node-restriction.kubernetes.io/role=controller
-  dir="$(mktemp -d)"
-  chart="${dir}/longhorn-${LONGHORN_VERSION}.tgz"
-  if ! curl -fsSL "https://github.com/longhorn/charts/releases/download/longhorn-${LONGHORN_VERSION}/longhorn-${LONGHORN_VERSION}.tgz" -o "$chart"; then
-    rm -rf "$dir"
-    die "failed to download the Longhorn ${LONGHORN_VERSION} chart"
-  fi
-  if ! ( verify_sha256 "$chart" "$LONGHORN_CHART_SHA256" "Longhorn chart ${LONGHORN_VERSION}" ); then
-    rm -rf "$dir"
-    exit 1
-  fi
+  local chart="${WORK_DIR}/longhorn-${LONGHORN_VERSION}.tgz" controller=felis.node-restriction.kubernetes.io/role=controller
+  curl -fsSL "https://github.com/longhorn/charts/releases/download/longhorn-${LONGHORN_VERSION}/longhorn-${LONGHORN_VERSION}.tgz" -o "$chart" \
+    || die "failed to download the Longhorn ${LONGHORN_VERSION} chart"
+  verify_sha256 "$chart" "$LONGHORN_CHART_SHA256" "Longhorn chart ${LONGHORN_VERSION}"
   log "installing Longhorn ${LONGHORN_VERSION} on the controllers..."
   if ! helm upgrade --install longhorn "$chart" --namespace longhorn-system --create-namespace \
     --set persistence.defaultClass=false \
@@ -953,10 +908,8 @@ install_longhorn() {
     --set-string "longhornDriver.nodeSelector.${controller//./\\.}" \
     --set-string "longhornUI.nodeSelector.${controller//./\\.}" \
     --wait --timeout 15m >/dev/null; then
-    rm -rf "$dir"
     die "Longhorn ${LONGHORN_VERSION} did not become ready; see 'kubectl -n longhorn-system get pods'"
   fi
-  rm -rf "$dir"
 }
 
 if ha_installed; then
@@ -980,17 +933,22 @@ recover_stuck_helm_release() {
   esac
 }
 
-# server_egress_deny_args prints Helm flags that keep game servers off every address of this host and of each node, public ones included.
-server_egress_deny_args() {
-  local i=0 addr
+# host_cidr_set_args prints one Helm --set per address on stdin, as a single-host CIDR in the list $1.
+host_cidr_set_args() {
+  local key="$1" i=0 addr
   while read -r addr; do
     case "$addr" in
       *:*) addr="${addr}/128" ;;
       *) addr="${addr}/32" ;;
     esac
-    printf '%s\n' --set "networkPolicies.serverEgressDenyCIDRs[${i}]=${addr}"
+    printf '%s\n' --set "${key}[${i}]=${addr}"
     i=$((i + 1))
-  done < <(
+  done
+}
+
+# server_egress_deny_args prints Helm flags that keep game servers off every address of this host and of each node, public ones included.
+server_egress_deny_args() {
+  host_cidr_set_args networkPolicies.serverEgressDenyCIDRs < <(
     {
       ip -o addr show scope global 2>/dev/null | awk '$3 == "inet" || $3 == "inet6" { split($4, a, "/"); print a[1] }'
       /usr/local/bin/k3s kubectl get nodes -o jsonpath='{range .items[*]}{range .status.addresses[*]}{.address}{"\n"}{end}{end}' 2>/dev/null
@@ -1000,20 +958,13 @@ server_egress_deny_args() {
 
 # distributed_args prints Helm flags that turn on multi-node mode once a worker has joined or the controllers are highly available, and let every node pull server images.
 distributed_args() {
-  local i=0 addr workers
+  local workers
   workers="$(/usr/local/bin/k3s kubectl get nodes -l '!node-role.kubernetes.io/control-plane' -o name 2>/dev/null || true)"
   [ -n "$workers" ] || ha_installed || return 0
   printf '%s\n' --set distributed.enabled=true
   ! ha_installed || printf '%s\n' --set controllerHA.enabled=true
   # A node reaches the registry Pod from its flannel address, the network address of its Pod range, or from its own address.
-  while read -r addr; do
-    case "$addr" in
-      *:*) addr="${addr}/128" ;;
-      *) addr="${addr}/32" ;;
-    esac
-    printf '%s\n' --set "networkPolicies.registryNodeCIDRs[${i}]=${addr}"
-    i=$((i + 1))
-  done < <(
+  host_cidr_set_args networkPolicies.registryNodeCIDRs < <(
     /usr/local/bin/k3s kubectl get nodes -o jsonpath='{range .items[*]}{.spec.podCIDR}{"\n"}{range .status.addresses[?(@.type=="InternalIP")]}{.address}{"\n"}{end}{end}' 2>/dev/null \
       | sed 's|/.*||' | grep -E '^([0-9]{1,3}\.){3}[0-9]{1,3}$|^[0-9A-Fa-f]*:[0-9A-Fa-f:]*$' | sort -u
   )
@@ -1042,22 +993,14 @@ run_helm() {
 deploy_chart() {
   local version="$1" release="$2" dir chart app_version
   shift 2
-  dir="$(mktemp -d)"
-  if ! helm pull "$CHART_OCI" --version "$version" -d "$dir" >/dev/null; then
-    rm -rf "$dir"
-    die "could not pull the Felis chart ${version} from ${CHART_OCI}"
-  fi
+  dir="$(mktemp -d -p "$WORK_DIR")"
+  helm pull "$CHART_OCI" --version "$version" -d "$dir" >/dev/null || die "could not pull the Felis chart ${version} from ${CHART_OCI}"
   chart="$(find "$dir" -maxdepth 1 -name '*.tgz' -print -quit)"
   app_version="$(helm show chart "$chart" | awk '$1 == "appVersion:" { gsub(/"/, "", $2); print $2; exit }')"
   if { [ -n "$release" ] && [ "$app_version" != "$release" ]; } || ! helm show values "$chart" | grep -Eq '^  digest: "?sha256:[0-9a-f]{64}"?$'; then
-    rm -rf "$dir"
     die "the chart ${version} at ${CHART_OCI} names release '${app_version}' or leaves its image unpinned; refusing to install it"
   fi
-  if ! run_helm "$chart" "$@"; then
-    rm -rf "$dir"
-    die "Helm deployment of ${chart##*/} failed; see the Helm output above"
-  fi
-  rm -rf "$dir"
+  run_helm "$chart" "$@" || die "Helm deployment of ${chart##*/} failed; see the Helm output above"
 }
 
 WORKER_INSTALL=""
@@ -1112,11 +1055,7 @@ configure_registry_mirror() {
   rm -f "$tmp"
   log "restarting k3s to load the registry mirror (registry.${NAMESPACE}.svc:5000 -> http://${ip}:5000)..."
   systemctl restart k3s
-  for _ in $(seq 1 60); do
-    /usr/local/bin/k3s kubectl get nodes 2>/dev/null | grep " Ready " >/dev/null && return 0
-    sleep 2
-  done
-  die "k3s did not come back after loading the registry mirror"
+  wait_node_ready 60 || die "k3s did not come back after loading the registry mirror"
 }
 
 configure_registry_mirror

@@ -22,11 +22,11 @@ COPY deploy/paper/entrypoint.sh /usr/local/bin/felis-entrypoint.sh
 LABEL org.opencontainers.image.source="https://github.com/FelisMC/Felis" \
       org.opencontainers.image.licenses="AGPL-3.0-only AND GPL-3.0-only"
 COPY LICENSE deploy/licenses/GPL-3.0.txt deploy/licenses/Paper-LICENSE.txt /usr/share/licenses/felis/
-COPY deploy/game-stack.lock deploy/render-third-party-notices.sh /tmp/felis-notices/
-RUN /bin/sh /tmp/felis-notices/render-third-party-notices.sh paper /usr/share/licenses/felis/THIRD_PARTY_NOTICES /tmp/felis-notices/game-stack.lock \
+RUN --mount=type=bind,source=deploy/render-third-party-notices.sh,target=/tmp/render-notices.sh \
+    --mount=type=bind,source=deploy/game-stack.lock,target=/tmp/game-stack.lock \
+    /bin/sh /tmp/render-notices.sh paper /usr/share/licenses/felis/THIRD_PARTY_NOTICES /tmp/game-stack.lock \
     && chmod 0755 /usr/share/licenses /usr/share/licenses/felis \
-    && chmod 0644 /usr/share/licenses/felis/* \
-    && rm -rf /tmp/felis-notices
+    && chmod 0644 /usr/share/licenses/felis/*
 
 # Keep runtime data on /data and the immutable image JAR under /paper, outside file-editor access.
 WORKDIR /data
@@ -38,7 +38,5 @@ USER 1000:1000
 # Keep FELIS_GAME_PORT aligned with the operator's GamePort.
 ENV FELIS_GAME_PORT=25565
 EXPOSE 25565
-# felis-entrypoint.sh writes server.properties (and eula.txt when EULA=TRUE), then execs
-# `java -jar /paper/paper.jar --nogui` from /data. Invoked via `sh` so no +x bit is
-# needed from the (Windows) build host.
+# Invoked via sh so the script needs no +x bit from the build host.
 ENTRYPOINT ["/bin/sh", "/usr/local/bin/felis-entrypoint.sh"]

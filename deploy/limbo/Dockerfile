@@ -49,11 +49,11 @@ COPY deploy/limbo/entrypoint.sh /usr/local/bin/felis-entrypoint.sh
 LABEL org.opencontainers.image.source="https://github.com/FelisMC/Felis" \
       org.opencontainers.image.licenses="AGPL-3.0-only AND Apache-2.0"
 COPY LICENSE deploy/licenses/Apache-2.0.txt /usr/share/licenses/felis/
-COPY deploy/game-stack.lock deploy/render-third-party-notices.sh /tmp/felis-notices/
-RUN /bin/sh /tmp/felis-notices/render-third-party-notices.sh login /usr/share/licenses/felis/THIRD_PARTY_NOTICES /tmp/felis-notices/game-stack.lock \
+RUN --mount=type=bind,source=deploy/render-third-party-notices.sh,target=/tmp/render-notices.sh \
+    --mount=type=bind,source=deploy/game-stack.lock,target=/tmp/game-stack.lock \
+    /bin/sh /tmp/render-notices.sh login /usr/share/licenses/felis/THIRD_PARTY_NOTICES /tmp/game-stack.lock \
     && chmod 0755 /usr/share/licenses /usr/share/licenses/felis \
-    && chmod 0644 /usr/share/licenses/felis/* \
-    && rm -rf /tmp/felis-notices
+    && chmod 0644 /usr/share/licenses/felis/*
 
 # The operator mounts the world PVC at /data. Runtime state lives there; /limbo
 # remains the immutable image seed copied into the volume by the entrypoint.

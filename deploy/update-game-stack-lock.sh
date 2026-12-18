@@ -15,32 +15,22 @@ esac
 
 log()  { printf '[lock] %s\n' "$*" >&2; }
 ok()   { printf '[ ok ] %s\n' "$*" >&2; }
-warn() { printf '[warn] %s\n' "$*" >&2; }
 die()  { printf '[fail] %s\n' "$*" >&2; exit 1; }
 
+UA="felis-game-stack-lock (+https://github.com/FelisMC/Felis)"
+
 meta_get() {
-  local url="$1" out attempt
+  local url="$1"
   local -a auth=()
   if [[ "$url" == https://api.github.com/* ]] && [ -n "${GITHUB_TOKEN:-}" ]; then
     auth=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
   fi
-  for attempt in 1 2 3; do
-    if out="$(curl -fsSL --retry 5 --retry-delay 2 \
-      -A "felis-bootstrap (+https://github.com/FelisMC/Felis)" "${auth[@]}" "$url")"; then
-      printf '%s' "$out"
-      return 0
-    fi
-    if [ "$attempt" -lt 3 ]; then
-      warn "fetching ${url} failed (attempt ${attempt}/3); retrying"
-      sleep 5
-    fi
-  done
-  return 1
+  curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -A "$UA" "${auth[@]}" "$url"
 }
 
 url_sha256() {
   local sum
-  sum="$(curl -fsSL --retry 5 --retry-delay 2 -A "felis-bootstrap (+https://github.com/FelisMC/Felis)" "$1" | sha256sum)" || return 1
+  sum="$(curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -A "$UA" "$1" | sha256sum)" || return 1
   printf '%s\n' "${sum%% *}"
 }
 
@@ -74,8 +64,7 @@ luckperms_latest_jar() {
   line="$(printf '%s' "$json" | python3 -c '
 import json, sys
 v = json.load(sys.stdin)[0]
-files = v.get("files", [])
-url = next((f.get("url", "") for f in files if f.get("primary")), files[0].get("url", "") if files else "")
+url = next((f.get("url", "") for f in v.get("files", []) if f.get("primary")), "")
 print(v.get("version_number", "").removeprefix("v").removesuffix("-bukkit"), url)
 ')" || return 1
   read -r ver url <<< "$line"
@@ -89,7 +78,7 @@ print(next((c.get("commit", "") for c in json.load(sys.stdin).get("changeLog", [
 }
 
 via_latest_release() {
-  local repo="$1" rel line tag url ref_json obj_type obj_url obj_sha sha
+  local repo="$1" rel line tag url ref_json obj_json obj_type obj_url obj_sha sha
   rel="$(meta_get "https://api.github.com/repos/ViaVersion/${repo}/releases/latest")" || return 1
   line="$(printf '%s' "$rel" | python3 -c '
 import json, sys
@@ -99,8 +88,6 @@ tag = d.get("tag_name", "")
 want = f"{repo}-{tag}.jar"
 assets = d.get("assets", [])
 url = next((a.get("browser_download_url", "") for a in assets if a.get("name") == want), "")
-if not url:
-    url = next((a.get("browser_download_url", "") for a in assets if a.get("name", "").endswith(".jar")), "")
 print(tag, url)
 ' "$repo")" || return 1
   read -r tag url <<< "$line"
@@ -187,15 +174,11 @@ VELOCITY_VERSION="$VELOCITY_LATEST_MINOR"
 read -r VELOCITY_JAR_URL VELOCITY_JAR_SHA256 VELOCITY_SOURCE_COMMIT <<< "$velocity"
 
 log "resolving the newest ViaVersion / ViaBackwards / ViaRewind releases"
-via_v="$(via_latest_release ViaVersion)" || die "could not resolve ViaVersion"
-# shellcheck disable=SC2034
-read -r VIAVERSION_VERSION VIAVERSION_SHA256 VIAVERSION_SOURCE_COMMIT <<< "$via_v"
-via_b="$(via_latest_release ViaBackwards)" || die "could not resolve ViaBackwards"
-# shellcheck disable=SC2034
-read -r VIABACKWARDS_VERSION VIABACKWARDS_SHA256 VIABACKWARDS_SOURCE_COMMIT <<< "$via_b"
-via_r="$(via_latest_release ViaRewind)" || die "could not resolve ViaRewind"
-# shellcheck disable=SC2034
-read -r VIAREWIND_VERSION VIAREWIND_SHA256 VIAREWIND_SOURCE_COMMIT <<< "$via_r"
+for via in ViaVersion ViaBackwards ViaRewind; do
+  key="${via^^}"
+  release="$(via_latest_release "$via")" || die "could not resolve ${via}"
+  read -r "${key}_VERSION" "${key}_SHA256" "${key}_SOURCE_COMMIT" <<< "$release"
+done
 
 tmp="$(mktemp)"
 notices_tmp="$(mktemp)"

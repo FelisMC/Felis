@@ -9,11 +9,11 @@ esac
 
 DATA_DIR="${DATA_DIR:-/var/lib/felis}"
 RETAIN_DIR="${DATA_DIR}/retained"
-FELIS_CLI="${FELIS_CLI:-/usr/local/bin/felis}"
-PROFILE_SCRIPT="${PROFILE_SCRIPT:-/etc/profile.d/felis.sh}"
+FELIS_CLI=/usr/local/bin/felis
+PROFILE_SCRIPT=/etc/profile.d/felis.sh
 K3S_BIN_DIR="${K3S_BIN_DIR:-/usr/local/bin}"
 K3S_STORAGE="${K3S_STORAGE:-/var/lib/rancher/k3s/storage}"
-K3S_CONFIG_DIR="${K3S_CONFIG_DIR:-/etc/rancher/k3s}"
+K3S_CONFIG_DIR=/etc/rancher/k3s
 K3S_REGISTRIES="${K3S_CONFIG_DIR}/registries.yaml"
 export KUBECONFIG="${KUBECONFIG:-/etc/rancher/k3s/k3s.yaml}"
 CONTROL_NS="${FELIS_NAMESPACE:-felis}"
@@ -278,7 +278,7 @@ remove_firewalld_rules() {
     done
     while IFS= read -r rule; do
       case "$rule" in
-        *'port="6443"'*|*'port="8472"'*)
+        *'port="6443"'*|*'port="2379-2380"'*|*'port="10250"'*|*'port="8472"'*)
           firewall-cmd --permanent --remove-rich-rule="$rule" >/dev/null
           changed=1
           ;;

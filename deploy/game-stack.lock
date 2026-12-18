@@ -1,13 +1,8 @@
-# The upstream builds this release ships. The image builds (deploy/build-release-artifacts.sh
-# and the containers workflow) download exactly these artifacts and refuse any whose sha256
-# differs, so every install of one release gets the same login gate, lobby, plain-Paper image
-# and proxy.
+# Upstream artifacts and sha256s every image build of this release downloads and verifies.
 #
-# MC_VERSION is the protocol the whole stack speaks: Limbo speaks exactly one, and Paper
-# follows it so a client that passes the login gate can also reach the lobby.
+# MC_VERSION is the one protocol Limbo speaks, and Paper follows it.
 #
-# Refresh with deploy/update-game-stack-lock.sh, which resolves upstream's newest builds and
-# hashes them. Plain KEY=value lines only; readers parse it without evaluating it.
+# Plain KEY=value lines, refreshed by deploy/update-game-stack-lock.sh and never sourced.
 MC_VERSION=26.3
 LIMBO_VERSION=2026.0.3-ALPHA
 LIMBO_JAR_URL=https://ci.loohpjames.com/job/Limbo/76/artifact/target/Limbo-2026.0.3-ALPHA-26.3.jar

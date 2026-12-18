@@ -4,6 +4,10 @@
 #   # ./felis.toml and ./certs/tls.{crt,key} must be readable by UID 65532.
 #   # Behind a host reverse proxy (Caddy/nginx), set [auth] trusted_proxies in felis.toml to your Docker bridge CIDR (e.g. "172.16.0.0/12").
 #   docker compose up -d
+
+# Pin FELIS_TAG to a release tag, optionally as tag@sha256:<digest>, in production.
+x-felis-image: &felis_image ghcr.io/felismc/felis:${FELIS_TAG:-latest}
+
 services:
   postgres:
     image: postgres:18.6-trixie@sha256:5a5a84b19854a9ffaa54082c166ff4ec27473a361e496e5ea167f298f2da9722
@@ -21,7 +25,7 @@ services:
       retries: 10
 
   migrate:
-    image: ghcr.io/felismc/felis:${FELIS_TAG:-latest}
+    image: *felis_image
     restart: "no"
     depends_on:
       postgres:
@@ -31,8 +35,7 @@ services:
       - ./felis.toml:/etc/felis/felis.toml:ro
 
   felis-nano:
-    # Pin FELIS_TAG to a release tag or @sha256 digest in production.
-    image: ghcr.io/felismc/felis:${FELIS_TAG:-latest}
+    image: *felis_image
     restart: unless-stopped
     depends_on:
       migrate:
