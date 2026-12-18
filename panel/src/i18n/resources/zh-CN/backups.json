@@ -37,7 +37,7 @@
   "expired": "已过期",
   "former_owner": "原世界所有者：{{owner}}",
   "empty_title": "暂无备份",
-  "empty_hint": "有玩家进入后，世界每天自动备份一次；也可以点击「立即备份」手动创建。",
+  "empty_hint": "有玩家进入后，世界每天自动备份一次；也可以选择「立即备份」手动创建。",
   "jobs_title": "最近操作",
   "jobs_empty": "暂无备份、恢复或导出操作记录。",
   "job_backup": "备份",

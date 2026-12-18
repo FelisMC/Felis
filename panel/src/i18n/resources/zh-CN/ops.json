@@ -8,7 +8,7 @@
   "fleet_stat_total": "服务器总数",
   "fleet_stat_running": "运行中",
   "fleet_stat_players": "在线 / 容量",
-  "fleet_stat_failed": "异常",
+  "fleet_stat_attention": "需关注",
   "fleet_distribution": "状态分布",
   "fleet_search_placeholder": "搜索名称、域名或所有者…",
   "fleet_filter_all": "全部状态",

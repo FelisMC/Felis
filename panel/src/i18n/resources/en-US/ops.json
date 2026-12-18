@@ -8,7 +8,7 @@
   "fleet_stat_total": "Total servers",
   "fleet_stat_running": "Running",
   "fleet_stat_players": "Online / capacity",
-  "fleet_stat_failed": "Failed",
+  "fleet_stat_attention": "Needs attention",
   "fleet_distribution": "Phase distribution",
   "fleet_search_placeholder": "Search name, subdomain or owner…",
   "fleet_filter_all": "All phases",
