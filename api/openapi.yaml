@@ -233,6 +233,20 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
+    NodeOperationsUnavailable:
+      description: Node operations are unavailable.
+    HostTasksUnavailable:
+      description: Host task execution is unavailable.
+    AccessPlayerNotFound:
+      description: No such server, or no such player at the source (minecraft_profile_not_found) or among players who joined (joined_player_not_found).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    AccessSourceUnavailable:
+      description: The authentication source did not answer the lookup.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
     SessionRequired:
       description: session_required — the request used an API key; this change needs a signed-in session.
       content:
@@ -314,13 +328,19 @@ components:
         name: { type: string }
 
     ListedPlayer:
+      allOf:
+        - $ref: '#/components/schemas/AccessPlayer'
+        - type: object
+          properties:
+            reason: { type: string }
+            expires: { type: string, description: "The game's expiry text, such as forever or a timestamp." }
+
+    AuthSource:
       type: object
-      required: [uuid, name]
+      required: [tag, lookup_available]
       properties:
-        uuid: { type: string, format: uuid }
-        name: { type: string }
-        reason: { type: string }
-        expires: { type: string, description: "The game's expiry text, such as forever or a timestamp." }
+        tag: { type: string }
+        lookup_available: { type: boolean }
 
     AccessPlayerChange:
       type: object
@@ -3968,7 +3988,7 @@ paths:
                     type: array
                     items: { $ref: '#/components/schemas/NodeControlTask' }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '503': { description: Host task execution is unavailable. }
+        '503': { $ref: '#/components/responses/HostTasksUnavailable' }
     post:
       tags: [account-internal]
       operationId: internalStartNodeTask
@@ -3997,7 +4017,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { description: The command line does not start this action (forbidden). }
         '409': { description: 'Another node task is running (node_operation_busy), or this installation does not run the action (host_action_unsupported).' }
-        '503': { description: Host task execution is unavailable. }
+        '503': { $ref: '#/components/responses/HostTasksUnavailable' }
 
   /api/v1/servers/{name}/wake:
     post:
@@ -4680,10 +4700,7 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
-          description: No such server, or no such player at the source (minecraft_profile_not_found) or among players who joined (joined_player_not_found).
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Error' }
+          $ref: '#/components/responses/AccessPlayerNotFound'
         '409':
           description: The server is hibernated, starting, stopping, or busy with another world operation.
           content:
@@ -4695,10 +4712,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '502':
-          description: The authentication source did not answer the lookup.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Error' }
+          $ref: '#/components/responses/AccessSourceUnavailable'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
 
@@ -4726,12 +4740,7 @@ paths:
                 properties:
                   sources:
                     type: array
-                    items:
-                      type: object
-                      required: [tag, lookup_available]
-                      properties:
-                        tag: { type: string }
-                        lookup_available: { type: boolean }
+                    items: { $ref: '#/components/schemas/AuthSource' }
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -4860,10 +4869,7 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
-          description: No such server, or no such player at the source (minecraft_profile_not_found) or among players who joined (joined_player_not_found).
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Error' }
+          $ref: '#/components/responses/AccessPlayerNotFound'
         '409':
           description: >-
             The server is hibernated, starting, stopping, or busy with another world operation,
@@ -4877,10 +4883,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '502':
-          description: The authentication source did not answer the lookup.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Error' }
+          $ref: '#/components/responses/AccessSourceUnavailable'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
 
@@ -6736,7 +6739,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { description: Another node task is running or this task cannot be retried. }
-        '503': { description: Node operations are unavailable. }
+        '503': { $ref: '#/components/responses/NodeOperationsUnavailable' }
   /api/v1/settings/node-control/tasks:
     post:
       x-felis-setup-allowed: true
@@ -6762,7 +6765,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { description: 'Another node task is running, this task cannot be retried, the update commit is not the one the last update check found (update_target_unchecked), or a domain or connection change would move the admin console off the requesting address to a hostname that is unset (console_host_missing), does not resolve (console_host_unresolved), or the caller has no sign-in factor for (console_move_needs_sign_in), or this install does not run the action (host_action_unsupported).' }
-        '503': { description: Node operations are unavailable. }
+        '503': { $ref: '#/components/responses/NodeOperationsUnavailable' }
   /api/v1/settings/node-control/tasks/{id}:
     get:
       x-felis-setup-allowed: true
@@ -6785,7 +6788,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { description: Another node task is running or this task cannot be retried. }
-        '503': { description: Node operations are unavailable. }
+        '503': { $ref: '#/components/responses/NodeOperationsUnavailable' }
   /api/v1/settings/node-control/tasks/{id}/retry:
     post:
       x-felis-setup-allowed: true
@@ -6808,7 +6811,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { description: 'Another node task is running, this task cannot be retried, or the retried domain or connection change fails the admin console move checks of startNodeTask.' }
-        '503': { description: Node operations are unavailable. }
+        '503': { $ref: '#/components/responses/NodeOperationsUnavailable' }
 
   /api/v1/settings/node-control/tasks/{id}/artifact:
     get:
@@ -6830,7 +6833,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '503': { description: Node operations are unavailable. }
+        '503': { $ref: '#/components/responses/NodeOperationsUnavailable' }
   /api/v1/platform/host:
     get:
       x-felis-setup-allowed: true
@@ -6848,7 +6851,7 @@ paths:
               schema: { $ref: '#/components/schemas/HostOverview' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '503': { description: Node operations are unavailable. }
+        '503': { $ref: '#/components/responses/NodeOperationsUnavailable' }
   /api/v1/platform/host/quiet:
     post:
       operationId: holdAlerts
@@ -6871,7 +6874,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '503': { description: Node operations are unavailable. }
+        '503': { $ref: '#/components/responses/NodeOperationsUnavailable' }
   /api/v1/platform/host/ignore:
     post:
       operationId: ignoreAlert
@@ -6900,7 +6903,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '503': { description: Node operations are unavailable. }
+        '503': { $ref: '#/components/responses/NodeOperationsUnavailable' }
   /api/v1/platform/offsite/key:
     post:
       operationId: revealOffsiteKey
@@ -6922,7 +6925,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '503': { description: Node operations are unavailable. }
+        '503': { $ref: '#/components/responses/NodeOperationsUnavailable' }
   /api/v1/platform/audit:
     get:
       operationId: listAudit
@@ -10776,12 +10779,7 @@ paths:
                 properties:
                   sources:
                     type: array
-                    items:
-                      type: object
-                      required: [tag, lookup_available]
-                      properties:
-                        tag: { type: string }
-                        lookup_available: { type: boolean }
+                    items: { $ref: '#/components/schemas/AuthSource' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
