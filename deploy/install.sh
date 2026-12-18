@@ -155,14 +155,18 @@ fi
 # Controllers of a highly available cluster reach each other on the k3s API, etcd, the kubelet and Flannel VXLAN.
 CONTROLLER_PEER_PORTS=(6443/tcp 2379-2380/tcp 10250/tcp 8472/udp)
 
+# firewall_add applies permanent firewalld --add-* options that are not in place yet.
+firewall_add() {
+  firewall-cmd --permanent "${@/--add-/--query-}" >/dev/null 2>&1 || firewall-cmd --permanent "$@" >/dev/null
+}
+
 # allow_from opens each port/protocol pair after the first argument to that address or CIDR.
 allow_from() {
-  local addr="$1" family=ipv4 spec rule
+  local addr="$1" family=ipv4 spec
   shift
   [[ "$addr" != *:* ]] || family=ipv6
   for spec in "$@"; do
-    rule="rule family=\"${family}\" source address=\"${addr}\" port port=\"${spec%/*}\" protocol=\"${spec#*/}\" accept"
-    firewall-cmd --permanent --query-rich-rule="$rule" >/dev/null 2>&1 || firewall-cmd --permanent --add-rich-rule="$rule" >/dev/null
+    firewall_add --add-rich-rule="rule family=\"${family}\" source address=\"${addr}\" port port=\"${spec%/*}\" protocol=\"${spec#*/}\" accept"
   done
 }
 
@@ -183,9 +187,11 @@ configure_firewalld_for_k3s() {
   fi
   log "configuring firewalld for k3s overlay..."
   if [ "$MODE" = "controller" ]; then
-    firewall-cmd --permanent --add-port=30443/tcp --add-port=25565/tcp >/dev/null
+    firewall_add --add-port=30443/tcp
+    firewall_add --add-port=25565/tcp
   fi
-  firewall-cmd --permanent --zone=trusted --add-source=10.42.0.0/16 --add-source=10.43.0.0/16 >/dev/null
+  firewall_add --zone=trusted --add-source=10.42.0.0/16
+  firewall_add --zone=trusted --add-source=10.43.0.0/16
   for peer in "${HA_PEERS[@]+"${HA_PEERS[@]}"}"; do
     if [ "$MODE" = "controller" ]; then
       allow_from "$peer" "${CONTROLLER_PEER_PORTS[@]}"
@@ -622,9 +628,25 @@ run_verified_k3s_installer() {
   fi
 }
 
-# installed_k3s_version prints the installed k3s version, such as v1.36.4+k3s1.
+# install_k3s_binary puts the K3S_VERSION binary in place and restarts the service $1 if it runs; the service keeps its own flags and environment.
+install_k3s_binary() {
+  local service="$1" asset=k3s base dir="${WORK_DIR}/k3s-binary"
+  [ "$arch" = amd64 ] || asset="k3s-${arch}"
+  base="https://github.com/k3s-io/k3s/releases/download/${K3S_VERSION//+/%2B}"
+  mkdir -p "$dir"
+  curl -fsSL "${base}/sha256sum-${arch}.txt" -o "${dir}/SHA256SUMS" || die "failed to download the k3s ${K3S_VERSION} checksums"
+  curl -fsSL "${base}/${asset}" -o "${dir}/${asset}" || die "failed to download k3s ${K3S_VERSION}"
+  verify_sha256 "${dir}/${asset}" "$(release_sum "$asset" < "${dir}/SHA256SUMS")" "k3s ${K3S_VERSION}"
+  install -m 0755 "${dir}/${asset}" /usr/local/bin/k3s
+  chcon -u system_u -r object_r -t container_runtime_exec_t /usr/local/bin/k3s >/dev/null 2>&1 || true
+  if systemctl is-active --quiet "$service"; then
+    systemctl restart "$service"
+  fi
+}
+
+# installed_k3s_version prints the installed k3s version, such as v1.36.4+k3s1, or nothing without a working k3s binary.
 installed_k3s_version() {
-  /usr/local/bin/k3s --version 2>/dev/null | awk '$1 == "k3s" && $2 == "version" { print $3; exit }'
+  { /usr/local/bin/k3s --version 2>/dev/null || true; } | awk '$1 == "k3s" && $2 == "version" { print $3; exit }'
 }
 
 k3s_minor() {
@@ -652,9 +674,72 @@ k3s_update_allowed() {
 controller_k3s_version() {
   local kubeconfig=/var/lib/rancher/k3s/agent/kubelet.kubeconfig
   [ -f "$kubeconfig" ] || return 0
-  /usr/local/bin/k3s kubectl --kubeconfig "$kubeconfig" --request-timeout=10s version -o json 2>/dev/null \
+  { /usr/local/bin/k3s kubectl --kubeconfig "$kubeconfig" --request-timeout=10s version -o json 2>/dev/null || true; } \
     | sed -n 's/.*"gitVersion": *"\([^"]*\)".*/\1/p' | tail -n1
 }
+
+# helm_too_old is true for Helm before 3.14, which lacks --reset-then-reuse-values.
+helm_too_old() {
+  local v major minor
+  v="$(helm version --template '{{.Version}}' 2>/dev/null || true)"
+  v="${v#v}"
+  major="${v%%.*}"
+  minor="${v#*.}"
+  minor="${minor%%.*}"
+  [[ "$major" =~ ^[0-9]+$ && "$minor" =~ ^[0-9]+$ ]] || return 0
+  [ "$major" -lt 3 ] || { [ "$major" -eq 3 ] && [ "$minor" -lt 14 ]; }
+}
+
+install_helm() {
+  if command -v helm >/dev/null 2>&1; then
+    if helm_too_old; then
+      die "$(command -v helm) is Helm $(helm version --short 2>/dev/null || echo '(unknown version)'); Felis needs Helm 3.14 or newer. Upgrade it, or remove it so this installer installs Helm ${HELM_VERSION}."
+    fi
+    return 0
+  fi
+  local expected_sha=""
+  if [ -n "${FELIS_HELM_SHA256:-}" ]; then
+    expected_sha="$FELIS_HELM_SHA256"
+  elif [ "$HELM_VERSION" = "$DEFAULT_HELM_VERSION" ]; then
+    case "$arch" in
+      amd64) expected_sha="$HELM_SHA256_AMD64" ;;
+      arm64) expected_sha="$HELM_SHA256_ARM64" ;;
+    esac
+  else
+    die "FELIS_HELM_SHA256 must be set when overriding HELM_VERSION (${HELM_VERSION})"
+  fi
+  log "installing helm ${HELM_VERSION} (${arch})..."
+  local tgz="${WORK_DIR}/helm.tgz"
+  curl -fsSL "https://get.helm.sh/helm-${HELM_VERSION}-linux-${arch}.tar.gz" -o "$tgz" || die "failed to download helm ${HELM_VERSION}"
+  verify_sha256 "$tgz" "$expected_sha" "helm ${HELM_VERSION} (${arch})"
+  tar -xzf "$tgz" -C "$WORK_DIR"
+  install -m 0755 "${WORK_DIR}/linux-${arch}/helm" /usr/local/bin/helm
+  hash -r
+}
+
+# check_ports_free stops an install that has no Felis release yet while another program listens on the panel or game port, whose connections Felis would take over.
+check_ports_free() {
+  local spec port busy holder
+  [ -z "$(/usr/local/bin/k3s kubectl -n "$NAMESPACE" get secret -l owner=helm,name=felis -o name --request-timeout=10s 2>/dev/null || true)" ] || return 0
+  command -v ss >/dev/null 2>&1 || return 0
+  for spec in 30443:panel 25565:'game proxy'; do
+    port="${spec%%:*}"
+    busy="$(ss -Hltnp "sport = :${port}" 2>/dev/null || true)"
+    [ -n "$busy" ] || continue
+    holder="$(sed -n 's/.*users:(("\([^"]*\)",pid=\([0-9]*\).*/\1 (pid \2)/p' <<< "$busy")"
+    holder="${holder%%$'\n'*}"
+    die "${holder:-another program} listens on port ${port}/tcp, where Felis serves its ${spec#*:} and would take over that program's connections; stop it or move it to another port, then rerun"
+  done
+}
+
+if [ "$MODE" = "controller" ]; then
+  ! systemctl cat k3s-agent >/dev/null 2>&1 \
+    || die "this host is a k3s worker (k3s-agent.service), which a controller cannot share; remove it first with: sudo /usr/local/bin/k3s-agent-uninstall.sh"
+  check_ports_free
+  install_helm
+elif systemctl cat k3s >/dev/null 2>&1; then
+  die "this host runs a k3s server (k3s.service), which a worker cannot share; install the worker on another host, or uninstall that k3s first"
+fi
 
 configure_firewalld_for_k3s
 
@@ -668,10 +753,7 @@ if [ "$MODE" = "worker" ]; then
     log "WARNING: the controller runs k3s ${controller}, older than ${K3S_VERSION}; k3s on this worker stays at ${have} until the controller is updated first."
   elif k3s_update_allowed "$have"; then
     log "updating k3s agent ${have} -> ${K3S_VERSION}..."
-    run_verified_k3s_installer worker
-    if systemctl is-active --quiet k3s-agent; then
-      systemctl restart k3s-agent
-    fi
+    install_k3s_binary k3s-agent
   else
     log "k3s ${have:-binary} already installed"
   fi
@@ -745,19 +827,30 @@ if [ "$HA_MODE" = "join" ]; then
   quarantine_controller_registration
 fi
 
-if [ ! -f /etc/rancher/k3s/k3s.yaml ]; then
-  log "installing k3s controller ${K3S_VERSION}..."
-  run_verified_k3s_installer controller
-else
-  follow_host_address
+# start_k3s starts a stopped k3s and enables it at boot without waiting, since its unit has no start timeout.
+start_k3s() {
+  systemctl is-active --quiet k3s && return 0
+  log "k3s is not running; starting it..."
+  systemctl enable --now --no-block k3s >/dev/null 2>&1 || die "could not start k3s; see: journalctl -u k3s -n 50"
+}
+
+if [ -f /etc/rancher/k3s/k3s.yaml ] && systemctl cat k3s >/dev/null 2>&1; then
   have="$(installed_k3s_version)"
-  if k3s_update_allowed "$have"; then
+  if [ -z "$have" ]; then
+    log "the k3s binary is missing; installing k3s ${K3S_VERSION} for the existing service..."
+    install_k3s_binary k3s
+  elif k3s_update_allowed "$have"; then
     # Running pods keep running while k3s restarts on the new version.
     log "updating k3s ${have} -> ${K3S_VERSION}..."
-    run_verified_k3s_installer controller
+    install_k3s_binary k3s
   else
-    log "k3s ${have:-(unknown version)} already installed"
+    log "k3s ${have} already installed"
   fi
+  start_k3s
+  follow_host_address
+else
+  log "installing k3s controller ${K3S_VERSION}..."
+  run_verified_k3s_installer controller
 fi
 
 install_shell_profile
@@ -791,11 +884,19 @@ wait_node_ready() {
   return 1
 }
 
+# k3s_fatal prints the last fatal error k3s logged in the past five minutes.
+k3s_fatal() {
+  { journalctl -u k3s --since -5min --no-pager -o cat 2>/dev/null || true; } | awk '/level=fatal/ { line = $0 } END { print line }'
+}
+
 # A joining controller waits for its own node; the others are Ready already.
 READY_NODE=()
 [ "$HA_MODE" != "join" ] || READY_NODE=("$(hostname | tr '[:upper:]' '[:lower:]')")
 log "waiting for k3s node to become Ready..."
-wait_node_ready 90 "${READY_NODE[@]+"${READY_NODE[@]}"}" || die "k3s node did not become Ready in time"
+if ! wait_node_ready 90 "${READY_NODE[@]+"${READY_NODE[@]}"}"; then
+  fatal="$(k3s_fatal)"
+  die "k3s node did not become Ready in time${fatal:+ (k3s: ${fatal})}; see: systemctl status k3s and journalctl -u k3s -n 50"
+fi
 label_controller_nodes
 
 # allow_cluster_peers opens this controller to every other controller and worker, which a highly available cluster reaches it from.
@@ -821,47 +922,6 @@ if ha_installed; then
 fi
 
 quarantine_controller_registration
-
-# helm_too_old is true for Helm before 3.14, which lacks --reset-then-reuse-values.
-helm_too_old() {
-  local v major minor
-  v="$(helm version --template '{{.Version}}' 2>/dev/null || true)"
-  v="${v#v}"
-  major="${v%%.*}"
-  minor="${v#*.}"
-  minor="${minor%%.*}"
-  [[ "$major" =~ ^[0-9]+$ && "$minor" =~ ^[0-9]+$ ]] || return 0
-  [ "$major" -lt 3 ] || { [ "$major" -eq 3 ] && [ "$minor" -lt 14 ]; }
-}
-
-install_helm() {
-  if command -v helm >/dev/null 2>&1; then
-    if helm_too_old; then
-      die "$(command -v helm) is Helm $(helm version --short 2>/dev/null || echo '(unknown version)'); Felis needs Helm 3.14 or newer. Upgrade it, or remove it so this installer installs Helm ${HELM_VERSION}."
-    fi
-    return 0
-  fi
-  local expected_sha=""
-  if [ -n "${FELIS_HELM_SHA256:-}" ]; then
-    expected_sha="$FELIS_HELM_SHA256"
-  elif [ "$HELM_VERSION" = "$DEFAULT_HELM_VERSION" ]; then
-    case "$arch" in
-      amd64) expected_sha="$HELM_SHA256_AMD64" ;;
-      arm64) expected_sha="$HELM_SHA256_ARM64" ;;
-    esac
-  else
-    die "FELIS_HELM_SHA256 must be set when overriding HELM_VERSION (${HELM_VERSION})"
-  fi
-  log "installing helm ${HELM_VERSION} (${arch})..."
-  local tgz="${WORK_DIR}/helm.tgz"
-  curl -fsSL "https://get.helm.sh/helm-${HELM_VERSION}-linux-${arch}.tar.gz" -o "$tgz" || die "failed to download helm ${HELM_VERSION}"
-  verify_sha256 "$tgz" "$expected_sha" "helm ${HELM_VERSION} (${arch})"
-  tar -xzf "$tgz" -C "$WORK_DIR"
-  install -m 0755 "${WORK_DIR}/linux-${arch}/helm" /usr/local/bin/helm
-  hash -r
-}
-
-install_helm
 
 # install_iscsi installs and starts the iSCSI initiator Longhorn attaches volumes with.
 install_iscsi() {
@@ -1041,14 +1101,17 @@ configure_registry_mirror() {
     log "WARNING: could not read the registry Service address; servers cannot start until ${file} mirrors registry.${NAMESPACE}.svc:5000."
     return 0
   fi
-  if [ -f "$file" ] && ! grep -q "registry\.${NAMESPACE}\.svc" "$file"; then
-    log "WARNING: ${file} has other mirrors; add registry.${NAMESPACE}.svc:5000 -> http://${ip}:5000 to it and restart k3s so servers can start."
-    return 0
-  fi
   tmp="$(mktemp)"
   printf 'mirrors:\n  "registry.%s.svc:5000":\n    endpoint:\n      - "http://%s:5000"\n' "$NAMESPACE" "$ip" > "$tmp"
   if [ -f "$file" ] && cmp -s "$tmp" "$file"; then
     rm -f "$tmp"
+    return 0
+  fi
+  # The installer's own file is exactly its four-line mirror; anything else belongs to the administrator.
+  if [ -f "$file" ] && ! { [ "$(wc -l < "$file")" = 4 ] && grep -qxF "  \"registry.${NAMESPACE}.svc:5000\":" "$file"; }; then
+    rm -f "$tmp"
+    grep -qF "\"http://${ip}:5000\"" "$file" \
+      || log "WARNING: ${file} has other mirrors; add registry.${NAMESPACE}.svc:5000 -> http://${ip}:5000 to it and restart k3s so servers can start."
     return 0
   fi
   install -m 0600 "$tmp" "$file"
