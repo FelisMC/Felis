@@ -25,10 +25,12 @@ func (r *Reconciler) nodeReachableFromServers(ctx context.Context, server *v1alp
 		return "", err
 	}
 	var nodes corev1.NodeList
-	if err := r.NodeLister.List(ctx, &nodes); apierrors.IsForbidden(err) {
-		// The single-node manifests bundle grants no cluster-scoped access, so it skips the check.
+	err := r.NodeLister.List(ctx, &nodes)
+	if apierrors.IsForbidden(err) {
+		// Without node read access, skip the check.
 		return "", nil
-	} else if err != nil {
+	}
+	if err != nil {
 		return "", err
 	}
 	for i := range nodes.Items {

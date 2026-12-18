@@ -161,7 +161,10 @@ func checkUpdates(ctx context.Context, cfgPath string, selected map[string]bool,
 	defer cancel()
 	stamp := resolvedVersion()
 	commit, dev := devBuildCommit(stamp)
-	topo := channelTopology(dev)
+	var topo []updater.Spec
+	if !dev {
+		topo = channelTopology()
+	}
 	src := updater.NewRoutingSource(topo)
 	rn := &updater.Runner{Gatherer: updater.NewHostGatherer(stamp, velocityJar), Source: src, Topology: func() []updater.Spec { return topo }}
 	fmt.Fprintln(stdout, "Checking installed components and upstream versions (read-only)...")

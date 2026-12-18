@@ -181,17 +181,16 @@ func cronJobWatchdogFlags(ctx context.Context, env doctorEnv, report *watchdog.R
 	w.register(fs)
 	defaults := fmt.Sprintf("checks run with the watchdog's defaults (config %s)", w.cfgPath)
 	cj, err := env.cronJob(ctx)
+	if apierrors.IsNotFound(err) {
+		report.Findings = append(report.Findings, cronJobFinding(
+			fmt.Sprintf("the %s CronJob is not installed: nothing checks this cluster or mails anyone when it breaks", watchdogCronJobName),
+			helmUpgradeHint(podNamespace())+" --set cronjobs.watchdog.enabled=true"))
+		return w, defaults
+	}
 	if err != nil {
-		ns := podNamespace()
-		f := watchdog.Finding{Key: "watchdog/cronjob", Severity: watchdog.Critical,
-			SummaryEN: fmt.Sprintf("cannot read the %s CronJob: %v", watchdogCronJobName, err),
-			Hint:      fmt.Sprintf("kubectl -n %s get cronjob %s", ns, watchdogCronJobName),
-		}
-		if apierrors.IsNotFound(err) {
-			f.SummaryEN = fmt.Sprintf("the %s CronJob is not installed: nothing checks this cluster or mails anyone when it breaks", watchdogCronJobName)
-			f.Hint = helmUpgradeHint(ns) + " --set cronjobs.watchdog.enabled=true"
-		}
-		report.Findings = append(report.Findings, f)
+		report.Findings = append(report.Findings, cronJobFinding(
+			fmt.Sprintf("cannot read the %s CronJob: %v", watchdogCronJobName, err),
+			fmt.Sprintf("kubectl -n %s get cronjob %s", podNamespace(), watchdogCronJobName)))
 		return w, defaults
 	}
 	var args []string
@@ -202,10 +201,9 @@ func cronJobWatchdogFlags(ctx context.Context, env doctorEnv, report *watchdog.R
 		}
 	}
 	if err := fs.Parse(args); err != nil {
-		report.Findings = append(report.Findings, watchdog.Finding{Key: "watchdog/cronjob", Severity: watchdog.Critical,
-			SummaryEN: fmt.Sprintf("cannot read the %s CronJob's settings: %v", watchdogCronJobName, err),
-			Hint:      helmUpgradeHint(cj.Namespace) + ", which rewrites the CronJob",
-		})
+		report.Findings = append(report.Findings, cronJobFinding(
+			fmt.Sprintf("cannot read the %s CronJob's settings: %v", watchdogCronJobName, err),
+			helmUpgradeHint(cj.Namespace)+", which rewrites the CronJob"))
 		return w, defaults
 	}
 	if f := watchdogCronJobFinding(cj, env.now); f != nil {
@@ -218,27 +216,28 @@ func cronJobWatchdogFlags(ctx context.Context, env doctorEnv, report *watchdog.R
 func watchdogCronJobFinding(cj *batchv1.CronJob, now time.Time) *watchdog.Finding {
 	logs := fmt.Sprintf("kubectl -n %s get jobs -l app.kubernetes.io/component=watchdog, then kubectl -n %s logs job/<the newest>", cj.Namespace, cj.Namespace)
 	if cj.Spec.Suspend != nil && *cj.Spec.Suspend {
-		return &watchdog.Finding{Key: "watchdog/cronjob", Severity: watchdog.Critical,
-			SummaryEN: fmt.Sprintf("the %s CronJob is suspended: nothing checks this cluster or mails anyone when it breaks", watchdogCronJobName),
-			Hint:      fmt.Sprintf(`kubectl -n %s patch cronjob %s -p '{"spec":{"suspend":false}}'`, cj.Namespace, watchdogCronJobName),
-		}
+		return new(cronJobFinding(
+			fmt.Sprintf("the %s CronJob is suspended: nothing checks this cluster or mails anyone when it breaks", watchdogCronJobName),
+			fmt.Sprintf(`kubectl -n %s patch cronjob %s -p '{"spec":{"suspend":false}}'`, cj.Namespace, watchdogCronJobName)))
 	}
 	scheduled, succeeded := cj.Status.LastScheduleTime, cj.Status.LastSuccessfulTime
 	switch {
 	case scheduled == nil:
 		if now.Sub(cj.CreationTimestamp.Time) > watchdogCronJobNeverRanAfter {
-			return &watchdog.Finding{Key: "watchdog/cronjob", Severity: watchdog.Critical,
-				SummaryEN: fmt.Sprintf("the %s CronJob has never run since it was created %s ago", watchdogCronJobName, now.Sub(cj.CreationTimestamp.Time).Round(time.Minute)),
-				Hint:      fmt.Sprintf("kubectl -n %s describe cronjob %s", cj.Namespace, watchdogCronJobName),
-			}
+			return new(cronJobFinding(
+				fmt.Sprintf("the %s CronJob has never run since it was created %s ago", watchdogCronJobName, now.Sub(cj.CreationTimestamp.Time).Round(time.Minute)),
+				fmt.Sprintf("kubectl -n %s describe cronjob %s", cj.Namespace, watchdogCronJobName)))
 		}
 	case (succeeded == nil || succeeded.Before(scheduled)) && now.Sub(scheduled.Time) > watchdogRunTimeout:
-		return &watchdog.Finding{Key: "watchdog/cronjob", Severity: watchdog.Critical,
-			SummaryEN: fmt.Sprintf("the %s run started at %s did not succeed: its checks and alerts are not running", watchdogCronJobName, scheduled.UTC().Format("2006-01-02 15:04 UTC")),
-			Hint:      logs,
-		}
+		return new(cronJobFinding(
+			fmt.Sprintf("the %s run started at %s did not succeed: its checks and alerts are not running", watchdogCronJobName, scheduled.UTC().Format("2006-01-02 15:04 UTC")),
+			logs))
 	}
 	return nil
+}
+
+func cronJobFinding(summary, hint string) watchdog.Finding {
+	return watchdog.Finding{Key: "watchdog/cronjob", Severity: watchdog.Critical, SummaryEN: summary, Hint: hint}
 }
 
 const (

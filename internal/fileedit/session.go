@@ -112,7 +112,11 @@ func (s *Stage) expireLocked(now time.Time) []string {
 	return files
 }
 
-func (s *Stage) reserveBegin(id, user, server, path string, size int64, avail, total uint64) ([]string, error) {
+func errTooManySessions(count int) error {
+	return fmt.Errorf("%w: finish or cancel one of your %d uploads first", ErrTooManySessions, count)
+}
+
+func (s *Stage) reserveBegin(id, user, server, path string, size int64, avail, total uint64) error {
 	_, maxUser := s.limits(total)
 	now := s.now()
 
@@ -120,20 +124,14 @@ func (s *Stage) reserveBegin(id, user, server, path string, size int64, avail, t
 	defer s.mu.Unlock()
 	count, used := s.userUsageLocked(user)
 	diskRem, _, pct := stageDiskBudget(avail, total, s.MinFree, s.reserved)
-	var stale []string
-	if count >= MaxSessionsPerUser || size > maxUser-used || size > diskRem {
-		stale = s.expireLocked(now)
-		count, used = s.userUsageLocked(user)
-		diskRem, _, pct = stageDiskBudget(avail, total, s.MinFree, s.reserved)
-	}
 	if count >= MaxSessionsPerUser {
-		return stale, fmt.Errorf("%w: finish or cancel one of your %d uploads first", ErrTooManySessions, count)
+		return errTooManySessions(count)
 	}
 	if size > maxUser-used {
-		return stale, fmt.Errorf("%w: %d of %d bytes already staged", ErrUserStageQuota, used, maxUser)
+		return errStagedBytes(used, maxUser)
 	}
 	if size > diskRem {
-		return stale, stageDiskFullErr(avail, total, s.reserved, size, pct)
+		return stageDiskFullErr(avail, total, s.reserved, size, pct)
 	}
 	if s.sessions == nil {
 		s.sessions = map[string]*session{}
@@ -143,7 +141,7 @@ func (s *Stage) reserveBegin(id, user, server, path string, size int64, avail, t
 		user: user, server: server, path: path, size: size,
 		h: sha256.New(), busy: true, created: now, touched: now,
 	}
-	return stale, nil
+	return nil
 }
 
 func (s *Stage) Begin(user, server, path string, size int64) (Session, error) {
@@ -154,25 +152,14 @@ func (s *Stage) Begin(user, server, path string, size int64) (Session, error) {
 	if err != nil {
 		return Session{}, fmt.Errorf("fileedit: generate an upload id: %w", err)
 	}
-	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
-		return Session{}, fmt.Errorf("fileedit: create the upload stage: %w", err)
-	}
-	avail, total, err := statfs(s.Dir)
+	avail, total, err := s.prepare()
 	if err != nil {
-		return Session{}, fmt.Errorf("fileedit: measure the upload stage: %w", err)
+		return Session{}, err
 	}
 	if maxSession, _ := s.limits(total); size > maxSession {
 		return Session{}, fmt.Errorf("%w: %d bytes exceeds the %d-byte limit", ErrUploadTooLarge, size, maxSession)
 	}
-	stale, err := s.reserveBegin(id, user, server, path, size, avail, total)
-	removeFiles(stale)
-	if err != nil && len(stale) > 0 {
-		if avail, total, statErr := statfs(s.Dir); statErr == nil {
-			stale, err = s.reserveBegin(id, user, server, path, size, avail, total)
-			removeFiles(stale)
-		}
-	}
-	if err != nil {
+	if err := s.reserveBegin(id, user, server, path, size, avail, total); err != nil {
 		return Session{}, err
 	}
 
@@ -203,6 +190,19 @@ func (s *Stage) lookup(user, server, id string) (*session, error) {
 	return ss, nil
 }
 
+// lookupLive requires s.mu; it drops an expired session and returns its file for removal after unlocking.
+func (s *Stage) lookupLive(user, server, id string, now time.Time) (*session, []string, error) {
+	ss, err := s.lookup(user, server, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	if sessionExpired(ss, now) {
+		s.dropLocked(id, ss)
+		return nil, []string{ss.file}, ErrNotStaged
+	}
+	return ss, nil, nil
+}
+
 func (ss *session) view(id string) Session {
 	return Session{ID: id, Path: ss.path, Size: ss.size, Received: ss.received, Parts: slices.Clone(ss.parts)}
 }
@@ -221,14 +221,7 @@ func (s *Stage) Status(user, server, id string) (Session, error) {
 func (s *Stage) Append(user, server, id string, offset int64, body io.Reader, n int64, want []byte) (Session, error) {
 	now := s.now()
 	s.mu.Lock()
-	ss, err := s.lookup(user, server, id)
-	if err == nil && sessionExpired(ss, now) {
-		file := ss.file
-		s.dropLocked(id, ss)
-		s.mu.Unlock()
-		os.Remove(file)
-		return Session{}, ErrNotStaged
-	}
+	ss, stale, err := s.lookupLive(user, server, id, now)
 	switch {
 	case err != nil:
 	case len(want) != sha256.Size:
@@ -247,6 +240,7 @@ func (s *Stage) Append(user, server, id string, offset int64, body io.Reader, n 
 			view = ss.view(id)
 		}
 		s.mu.Unlock()
+		removeFiles(stale)
 		return view, err
 	}
 	ss.busy = true
@@ -292,39 +286,33 @@ func appendPart(file string, offset int64, body io.Reader, n int64, h io.Writer)
 
 // Seal rotates the token and arms a complete session for one fetch.
 func (s *Stage) Seal(user, server, id string) (Staged, error) {
+	st, stale, err := s.seal(user, server, id)
+	removeFiles(stale)
+	return st, err
+}
+
+func (s *Stage) seal(user, server, id string) (Staged, []string, error) {
 	now := s.now()
 	s.mu.Lock()
-	ss, err := s.lookup(user, server, id)
+	defer s.mu.Unlock()
+	ss, stale, err := s.lookupLive(user, server, id, now)
 	if err != nil {
-		s.mu.Unlock()
-		return Staged{}, err
-	}
-	if sessionExpired(ss, now) {
-		file := ss.file
-		s.dropLocked(id, ss)
-		s.mu.Unlock()
-		os.Remove(file)
-		return Staged{}, ErrNotStaged
+		return Staged{}, stale, err
 	}
 	if ss.busy {
-		s.mu.Unlock()
-		return Staged{}, ErrUploadBusy
+		return Staged{}, nil, ErrUploadBusy
 	}
 	if ss.received != ss.size {
-		got, want := ss.received, ss.size
-		s.mu.Unlock()
-		return Staged{}, fmt.Errorf("%w: %d of %d bytes are here", ErrUploadIncomplete, got, want)
+		return Staged{}, nil, fmt.Errorf("%w: %d of %d bytes are here", ErrUploadIncomplete, ss.received, ss.size)
 	}
 	st, tokenHash, err := newHandle(ss.h, ss.size)
 	if err != nil {
-		s.mu.Unlock()
-		return Staged{}, err
+		return Staged{}, nil, err
 	}
 	st.ID = id
 	ss.armed, ss.tokenHash = true, tokenHash
 	ss.touched = s.now()
-	s.mu.Unlock()
-	return st, nil
+	return st, nil, nil
 }
 
 // openSession requires s.mu; ok=false means the ID is not a session.

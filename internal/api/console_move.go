@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"log"
 	"net"
 	"net/http"
 	"strings"
@@ -17,11 +18,11 @@ const consoleLookupTimeout = 5 * time.Second
 func (a *API) consoleHostsAfter(req nodecontrol.Request) (root, panel, admin string) {
 	root, panel, admin = a.RootDomain, a.PanelHostname, a.AdminHostname
 	switch req.Action {
-	case "domain-set":
+	case nodecontrol.ActionDomainSet:
 		newRoot := strings.ToLower(strings.Trim(strings.TrimSpace(req.Params["domain"]), "."))
 		panel, admin = naming.MovedConsoleHosts(root, panel, admin, newRoot)
 		root = newRoot
-	case "connection-configure":
+	case nodecontrol.ActionConnectionConfigure:
 		if h := strings.TrimSpace(req.Params["panelHost"]); h != "" {
 			panel = h
 		}
@@ -34,7 +35,7 @@ func (a *API) consoleHostsAfter(req nodecontrol.Request) (root, panel, admin str
 
 // checkConsoleMove refuses a domain or connection change that moves the admin console off the requesting origin unless the caller can reach and sign in to the new one.
 func (a *API) checkConsoleMove(r *http.Request, p *Principal, req nodecontrol.Request) error {
-	if req.Action != "domain-set" && req.Action != "connection-configure" {
+	if req.Action != nodecontrol.ActionDomainSet && req.Action != nodecontrol.ActionConnectionConfigure {
 		return nil
 	}
 	root, panel, admin := a.consoleHostsAfter(req)
@@ -53,6 +54,7 @@ func (a *API) checkConsoleMove(r *http.Request, p *Principal, req nodecontrol.Re
 	oldPanel, _ := naming.ConsoleHosts(a.RootDomain, a.PanelHostname, a.AdminHostname)
 	ok, err := a.canSignInAfterMove(r.Context(), p, newPanel == oldPanel)
 	if err != nil {
+		log.Printf("api: read sign-in factors before a console move (request_id=%s): %v", requestIDFromContext(r.Context()), err)
 		return errAuthUnavailable
 	}
 	if !ok {

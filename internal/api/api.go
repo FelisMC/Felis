@@ -208,11 +208,11 @@ func (a *API) CloseStreams() {
 }
 
 func (a *API) panelURL() string {
-	return a.consoleURL(a.PanelHostname, "console.")
+	return a.consoleURL(a.PanelHostname, naming.PanelHostPrefix)
 }
 
 func (a *API) adminURL() string {
-	return a.consoleURL(a.AdminHostname, "op.console.")
+	return a.consoleURL(a.AdminHostname, naming.AdminHostPrefix)
 }
 
 // consoleURL falls back to prefix+RootDomain for an unset host and adds PanelPort unless it is 0 or 443.
@@ -583,12 +583,20 @@ func (a *API) externalAPIRoutes() []apiRoute {
 	}
 }
 
+// apiFace names the listener a handler chain serves.
+type apiFace string
+
+const (
+	faceInternal apiFace = "internal"
+	faceExternal apiFace = "external"
+)
+
 func (a *API) InternalHandler() http.Handler {
-	return a.buildFace("internal", a.mounted(a.internalAPIRoutes()), a.requireInternal)
+	return a.buildFace(faceInternal, a.mounted(a.internalAPIRoutes()), a.requireInternal)
 }
 
 func (a *API) ExternalHandler() http.Handler {
-	return a.buildFace("external", a.mounted(a.externalAPIRoutes()), a.requireExternal)
+	return a.buildFace(faceExternal, a.mounted(a.externalAPIRoutes()), a.requireExternal)
 }
 
 // nanoRoutes is everything a Felis-nano install serves, keyed "METHOD pattern"; nothing in it reaches servers or the cluster.
@@ -657,7 +665,7 @@ func (a *API) mounted(routes []apiRoute) []apiRoute {
 	return kept
 }
 
-func (a *API) buildFace(face string, routes []apiRoute, guard func(http.Handler) http.Handler) http.Handler {
+func (a *API) buildFace(face apiFace, routes []apiRoute, guard func(http.Handler) http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	auth := http.NewServeMux()
 	for _, rt := range routes {
@@ -671,7 +679,7 @@ func (a *API) buildFace(face string, routes []apiRoute, guard func(http.Handler)
 			continue
 		}
 		h := rt.h
-		if (face == "internal") != (len(rt.Callers) > 0) {
+		if (face == faceInternal) != (len(rt.Callers) > 0) {
 			panic(fmt.Sprintf("%s route %s %s: internal routes list their callers, external ones none", face, rt.Method, rt.Pattern))
 		}
 		if len(rt.Callers) > 0 {
@@ -700,7 +708,7 @@ func (a *API) buildFace(face string, routes []apiRoute, guard func(http.Handler)
 		guarded.ServeHTTP(w, r)
 	}))
 	top := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if face == "external" && r.URL.Path != "/healthz" && !a.AdminEdgeAllowed(r) {
+		if face == faceExternal && r.URL.Path != "/healthz" && !a.AdminEdgeAllowed(r) {
 			writeError(w, r, newError(http.StatusForbidden, "access_denied",
 				"operator console requests require the configured edge access path"))
 			return
@@ -714,7 +722,7 @@ func (a *API) buildFace(face string, routes []apiRoute, guard func(http.Handler)
 	return a.baseChain(face, top)
 }
 
-func (a *API) baseChain(face string, h http.Handler) http.Handler {
+func (a *API) baseChain(face apiFace, h http.Handler) http.Handler {
 	return withRequestID(a.observe(face, withSecurityHeaders(rejectCrossSiteWrites(withBodyDeadline(withRecover(h))))))
 }
 
@@ -750,7 +758,7 @@ func (a *API) requireOnboarded(h http.HandlerFunc) http.HandlerFunc {
 		}
 		hasAlt, err := a.hasNonEmailSignInFactor(r.Context(), p.UserID, p.Role)
 		if err != nil {
-			// Treat store outages as retryable instead of falsely enforcing setup_required.
+			// Store outages are retryable.
 			log.Printf("api: %s %s: onboarding check (request_id=%s): %v",
 				r.Method, r.URL.Path, requestIDFromContext(r.Context()), err)
 			writeError(w, r, errAuthUnavailable)

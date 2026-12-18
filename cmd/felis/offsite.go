@@ -251,7 +251,7 @@ func offsiteSync(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintf(stderr, "felis offsite sync: record status: %v\n", werr)
 	}
 	code := reportRun(res, err, stdout, stderr)
-	if serr := finishStatus(true); serr != nil {
+	if serr := finishStatus(); serr != nil {
 		fmt.Fprintf(stderr, "felis offsite sync: keep the status in ConfigMap %s: %v\n", *statusCM, serr)
 		code = 1
 	}
@@ -820,7 +820,7 @@ func offsiteTakeOver(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) 
 	lease := offsite.HostLease(statusPath)
 	lease.Host = leaseHost(cfg, lease.Host)
 	code := takeOver(ctx, env.bucket, env.key, lease, statusPath, *yes, time.Now(), stdout, stderr)
-	if err := finishStatus(true); err != nil {
+	if err := finishStatus(); err != nil {
 		fmt.Fprintf(stderr, "felis offsite take-over: keep the writer id in ConfigMap %s: %v\n", *statusCM, err)
 		return 1
 	}
@@ -1031,7 +1031,7 @@ func offsiteFetchWorlds(fs *flag.FlagSet, args []string, stdout, stderr io.Write
 		return 1
 	}
 	defer drv.Close()
-	res, err := offsite.FetchWorldsTo(ctx, env.bucket, offsite.PGCatalog{DB: drv.DB()}, env.key, archives, stderr)
+	res, err := offsite.FetchWorlds(ctx, env.bucket, offsite.PGCatalog{DB: drv.DB()}, env.key, archives, stderr)
 	fmt.Fprintf(stdout, "felis offsite fetch-worlds: %d recorded archives, %d fetched into %s, %d with no copy in the bucket\n",
 		res.Present, len(res.Fetched), where, len(res.Missing))
 	for _, m := range res.Missing {

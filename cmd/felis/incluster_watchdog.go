@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"felis.lolicon.best/internal/platform"
 	"felis.lolicon.best/internal/watchdog"
 
 	corev1 "k8s.io/api/core/v1"
@@ -30,7 +31,7 @@ func updateWatchdogConfigMap(ctx context.Context, cl client.Client, ns, name str
 		err := cl.Get(ctx, client.ObjectKey{Namespace: ns, Name: name}, &cm)
 		if apierrors.IsNotFound(err) {
 			cm = corev1.ConfigMap{
-				ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name, Labels: map[string]string{"app.kubernetes.io/name": "felis"}},
+				ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name, Labels: map[string]string{platform.LabelName: "felis"}},
 				Data:       map[string]string{},
 			}
 			if err := change(cm.Data); err != nil {

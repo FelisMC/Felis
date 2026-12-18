@@ -44,16 +44,27 @@ const (
 	restoreClientWait  = 10 * time.Second
 )
 
-var dbActions = []string{"db-backup", "db-verify", "db-delete", "db-restore"}
+var dbActions = []nodecontrol.Action{nodecontrol.ActionDBBackup, nodecontrol.ActionDBVerify, nodecontrol.ActionDBDelete, nodecontrol.ActionDBRestore}
 
 // controlPlaneSelector picks the felis-api and felis-operator pods a restore waits out.
-var controlPlaneSelector, _ = labels.Parse("app.kubernetes.io/name=felis,app.kubernetes.io/component in (api,operator)")
+var controlPlaneSelector = func() labels.Selector {
+	sel, err := labels.Parse("app.kubernetes.io/name=felis,app.kubernetes.io/component in (api,operator)")
+	if err != nil {
+		panic(err)
+	}
+	return sel
+}()
 
 func dbJobName(verb, taskID string) string {
 	return "felis-db-" + verb + "-" + strings.TrimPrefix(taskID, "k8s-")
 }
 
-var dbStages = map[string]string{"db-backup": "database_backup", "db-verify": "verify", "db-delete": "delete", "db-restore": "restore_database"}
+var dbStages = map[nodecontrol.Action]string{
+	nodecontrol.ActionDBBackup:  "database_backup",
+	nodecontrol.ActionDBVerify:  "verify",
+	nodecontrol.ActionDBDelete:  "delete",
+	nodecontrol.ActionDBRestore: "restore_database",
+}
 
 func (c *inClusterNodeControl) dbTask(ctx context.Context, req nodecontrol.Request, stage func(string), out io.Writer) error {
 	task, _ := nodecontrol.CurrentTask(ctx)
@@ -63,22 +74,22 @@ func (c *inClusterNodeControl) dbTask(ctx context.Context, req nodecontrol.Reque
 		return err
 	}
 	stage(dbStages[req.Action])
-	if req.Action == "db-restore" {
+	if req.Action == nodecontrol.ActionDBRestore {
 		return c.restoreDatabase(ctx, task.ID, bundle, job, out)
 	}
-	return c.runDBJob(ctx, job, out)
+	return c.runJob(ctx, job, out)
 }
 
 // dbActionJob is the Job that runs the database action for a task.
-func (c *inClusterNodeControl) dbActionJob(ctx context.Context, action, taskID, bundle string) (*batchv1.Job, error) {
+func (c *inClusterNodeControl) dbActionJob(ctx context.Context, action nodecontrol.Action, taskID, bundle string) (*batchv1.Job, error) {
 	switch action {
-	case "db-backup":
+	case nodecontrol.ActionDBBackup:
 		return c.dbJob(ctx, dbJobName("backup", taskID), []string{"db", "backup", "-config", dbJobConfig, "-label", dbbackup.LabelManual, "-state-dir", "", "-no-servers", "-dir", dbJobDir}, "", 0)
-	case "db-verify":
+	case nodecontrol.ActionDBVerify:
 		return c.dbJob(ctx, dbJobName("verify", taskID), []string{"db", "verify", "-dir", dbJobDir, bundle}, "", 0)
-	case "db-delete":
+	case nodecontrol.ActionDBDelete:
 		return c.dbJob(ctx, dbJobName("delete", taskID), []string{"db", "delete", "-config", dbJobConfig, "-dir", dbJobDir, "-record", bundle}, "", 0)
-	case "db-restore":
+	case nodecontrol.ActionDBRestore:
 		return c.dbJob(ctx, dbJobName("restore", taskID), []string{"db", "restore-cluster", "-config", dbJobConfig, "-dir", dbJobDir, "-task", taskID, bundle}, dbRestoreAccount, 2)
 	}
 	return nil, fmt.Errorf("%s is not a database action", action)
@@ -100,13 +111,12 @@ func (c *inClusterNodeControl) cronJobRun(ctx context.Context, cronJob, name str
 	if len(pod.Containers) != 1 {
 		return nil, fmt.Errorf("the %s CronJob runs %d containers instead of one", cronJob, len(pod.Containers))
 	}
-	if args == nil {
-		args = pod.Containers[0].Args
+	if args != nil {
+		pod.Containers[0].Args = args
 	}
-	pod.Containers[0].Args = args
 	if account != "" {
 		pod.ServiceAccountName = account
-		pod.AutomountServiceAccountToken = boolPtr(true)
+		pod.AutomountServiceAccountToken = new(true)
 	}
 	ttl := int32(dbJobTTL)
 	spec.BackoffLimit, spec.TTLSecondsAfterFinished = &backoff, &ttl
@@ -116,7 +126,7 @@ func (c *inClusterNodeControl) cronJobRun(ctx context.Context, cronJob, name str
 	}, nil
 }
 
-func (c *inClusterNodeControl) runDBJob(ctx context.Context, job *batchv1.Job, out io.Writer) error {
+func (c *inClusterNodeControl) runJob(ctx context.Context, job *batchv1.Job, out io.Writer) error {
 	if err := c.cl.Create(ctx, job); err != nil {
 		return fmt.Errorf("start Job %s: %w", job.Name, err)
 	}
@@ -190,9 +200,9 @@ func (c *inClusterNodeControl) restoreDatabase(ctx context.Context, id, bundle s
 }
 
 // keptJobs name the Job of each action that records its outcome in the kept task, since it restarts felis-api.
-var keptJobs = map[string]func(id string) string{
-	"db-restore":   func(id string) string { return dbJobName("restore", id) },
-	"restore-host": rebuildJobName,
+var keptJobs = map[nodecontrol.Action]func(id string) string{
+	nodecontrol.ActionDBRestore:   func(id string) string { return dbJobName("restore", id) },
+	nodecontrol.ActionRestoreHost: rebuildJobName,
 }
 
 // awaitKeptJob takes the outcome the Job records in the kept task, or the Job's log when it records none.
@@ -213,11 +223,12 @@ func (c *inClusterNodeControl) awaitKeptJob(ctx context.Context, id, name string
 
 // resumeKept follows a restore or rebuild a replaced felis-api pod started.
 func (c *inClusterNodeControl) resumeKept(t nodecontrol.Task) {
+	defer c.release()
 	ctx, cancel := context.WithTimeout(context.Background(), nodecontrol.Timeout(t.Request.Action))
 	defer cancel()
 	var log bytes.Buffer
 	err := c.awaitKeptJob(ctx, t.ID, keptJobs[t.Request.Action](t.ID), &log)
-	c.finish(ctx, t.ID, err, log.String(), true)
+	c.finish(ctx, t.ID, err, log.String())
 }
 
 // clusterTasks are the tasks felis-api keeps in its ConfigMap, read and settled from outside felis-api.
@@ -298,32 +309,40 @@ func dbRestoreCluster(fs *flag.FlagSet, dir *string, args []string, stdout, stde
 		return 1
 	}
 	ns := podNamespace()
-	tasks := clusterTasks{cl: cl, ns: ns}
-	status := 0
 	ctx, cancel := signalTimeout(75 * time.Minute)
 	defer cancel()
-	switch t, err := tasks.get(ctx, *taskID); {
+	return runClusterTask(ctx, cl, ns, *taskID, "felis db restore-cluster", func(ctx context.Context, out io.Writer) error {
+		return restoreClusterDatabase(ctx, cl, ns, *cfgPath, resolveBundle(*dir, arg), *dir, false, out)
+	}, stdout, stderr)
+}
+
+// runClusterTask runs a panel task's Job body while the task still runs, records the outcome, and always starts the control plane again.
+func runClusterTask(ctx context.Context, cl client.Client, ns, taskID, prog string, run func(context.Context, io.Writer) error, stdout, stderr io.Writer) int {
+	tasks := clusterTasks{cl: cl, ns: ns}
+	status := 0
+	switch t, err := tasks.get(ctx, taskID); {
 	case err != nil:
-		fmt.Fprintf(stderr, "felis db restore-cluster: read task %s: %v\n", *taskID, err)
+		fmt.Fprintf(stderr, "%s: read task %s: %v\n", prog, taskID, err)
 		status = 1
 	case t.State == nodecontrol.TaskStateRunning:
 		var log bytes.Buffer
-		restoreErr := restoreClusterDatabase(ctx, cl, ns, *cfgPath, resolveBundle(*dir, arg), *dir, false, io.MultiWriter(stdout, &log))
-		if restoreErr != nil {
-			fmt.Fprintf(stderr, "felis db restore-cluster: %v\n", restoreErr)
+		out := io.MultiWriter(stdout, &log)
+		runErr := run(ctx, out)
+		if runErr != nil {
+			fmt.Fprintf(out, "%s: %v\n", prog, runErr)
 		}
 		record, cancelRecord := context.WithTimeout(context.Background(), time.Minute)
 		defer cancelRecord()
-		// A failed record leaves the task running for felis-api to settle; a retried Job would restore again.
-		if err := tasks.finish(record, *taskID, restoreErr, tail(log.String(), keptTaskLogLimit)); err != nil {
-			fmt.Fprintf(stderr, "felis db restore-cluster: record the outcome in task %s: %v\n", *taskID, err)
+		// A failed record leaves the task running for felis-api to settle; a retried Job would run again.
+		if err := tasks.finish(record, taskID, runErr, tail(log.String(), keptTaskLogLimit)); err != nil {
+			fmt.Fprintf(stderr, "%s: record the outcome in task %s: %v\n", prog, taskID, err)
 		}
 	}
 	start, cancelStart := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancelStart()
 	if err := scaleClusterControlPlane(start, cl, ns, 1, stdout); err != nil {
-		fmt.Fprintf(stderr, "felis db restore-cluster: %v\n", err)
-		status = 1
+		fmt.Fprintf(stderr, "%s: %v\n", prog, err)
+		return 1
 	}
 	return status
 }
@@ -395,7 +414,7 @@ func scaleClusterControlPlane(ctx context.Context, cl client.Client, ns string, 
 			return nil
 		}
 		if err := waitCtx(wait, 2*time.Second); err != nil {
-			return errors.New("felis-api and felis-operator did not stop within 5 minutes")
+			return fmt.Errorf("wait for felis-api and felis-operator to stop: %w", err)
 		}
 	}
 }
@@ -411,5 +430,3 @@ func tail(s string, limit int) string {
 	}
 	return "…\n" + s
 }
-
-func boolPtr(b bool) *bool { return &b }

@@ -128,7 +128,7 @@ type Store interface {
 	ListSubmissions(ctx context.Context) ([]Submission, error)
 	PageSubmissions(ctx context.Context, opts ListOpts) (Page, error)
 	// ApproveSubmission compare-and-sets pending status and context digest; only the winner may start a build.
-	ApproveSubmission(ctx context.Context, id string, reviewer Reviewer, imageRef, digest string, at time.Time) (won bool, err error)
+	ApproveSubmission(ctx context.Context, id, reviewedBy, imageRef, digest string, at time.Time) (won bool, err error)
 	// SetContextDigest returns false if the row stopped being pending.
 	SetContextDigest(ctx context.Context, id, digest string, at time.Time) (bool, error)
 	RecordReviewDownload(ctx context.Context, id, reviewerID, digest string, at time.Time) error
@@ -282,7 +282,7 @@ func auditDockerfile(id, contextRef string) string {
 		"# felis user-modpack submission %s\n"+
 			"# The executed Dockerfile is provided by the uploaded build context:\n"+
 			"#   %s\n"+
-			"# Built in the isolated felis-build sandbox and Trivy-gated (spec §16).\n",
+			"# Built in the isolated felis-build sandbox and gated by a Trivy scan.\n",
 		id, contextRef)
 }
 
@@ -692,7 +692,7 @@ func (m *Manager) Approve(ctx context.Context, id string, reviewer Reviewer, exp
 	}
 
 	now := m.now()
-	won, err := m.Store.ApproveSubmission(ctx, id, reviewer, imageRef, sub.ContextSHA256, now)
+	won, err := m.Store.ApproveSubmission(ctx, id, reviewedBy, imageRef, sub.ContextSHA256, now)
 	if err != nil {
 		return nil, err
 	}

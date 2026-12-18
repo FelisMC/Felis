@@ -84,7 +84,8 @@ func quietRoute(route string, status int) bool {
 	return false
 }
 
-func (a *API) observe(face string, next http.Handler) http.Handler {
+func (a *API) observe(f apiFace, next http.Handler) http.Handler {
+	face := string(f)
 	logger := a.AccessLog
 	if logger == nil {
 		logger = defaultAccessLog

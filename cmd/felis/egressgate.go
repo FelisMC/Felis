@@ -14,10 +14,8 @@ import (
 	"time"
 )
 
-// Vars so tests can shrink them. A dial that neither connects nor is refused
-// within egressDialTimeout counts as blocked: a policy that drops packets looks
-// exactly like that.
-var (
+// A dial that neither connects nor is refused within egressDialTimeout counts as blocked, as a policy that drops packets looks.
+const (
 	egressDialTimeout  = 500 * time.Millisecond
 	egressPollInterval = 200 * time.Millisecond
 )
@@ -77,46 +75,42 @@ func cmdEgressGate(args []string, stdout, stderr io.Writer) int {
 
 	start := time.Now()
 	for {
-		if *positive != "" {
-			allowed, err := dialWithTimeout(ctx, *positive, egressDialTimeout)
-			if err != nil {
-				if ctx.Err() != nil {
-					fmt.Fprintf(stderr, "felis egress-gate: canceled: %v\n", ctx.Err())
-					return 1
-				}
-				if time.Since(start) >= *wait {
-					fmt.Fprintln(stderr, "felis egress-gate: positive probe unavailable; refusing to start", err)
-					return 1
-				}
-				if waitErr := waitCtx(ctx, egressPollInterval); waitErr != nil {
-					fmt.Fprintf(stderr, "felis egress-gate: canceled: %v\n", waitErr)
-					return 1
-				}
-				continue
-			}
-			_ = allowed.Close()
-		}
-		openAddr, err := firstReachableProbe(ctx, deniedProbes, egressDialTimeout)
-		if err != nil {
-			fmt.Fprintf(stderr, "felis egress-gate: canceled: %v\n", err)
+		openAddr, err := egressProbe(ctx, *positive, deniedProbes)
+		late := time.Since(start) >= *wait
+		switch {
+		case ctx.Err() != nil:
+			fmt.Fprintf(stderr, "felis egress-gate: canceled: %v\n", ctx.Err())
 			return 1
-		}
-		if openAddr == "" {
+		case err == nil && openAddr == "":
 			fmt.Fprintf(stdout, "felis egress-gate: %s unreachable after %s; the egress lock is in effect\n",
 				strings.Join(deniedProbes, ", "), time.Since(start).Round(time.Millisecond))
 			return 0
-		}
-		if time.Since(start) >= *wait {
+		case late && err != nil:
+			fmt.Fprintln(stderr, "felis egress-gate: positive probe unavailable; refusing to start", err)
+			return 1
+		case late:
 			fmt.Fprintf(stderr, "felis egress-gate: %s still answers after %s: the namespace's NetworkPolicy is not enforced "+
 				"(a CNI without NetworkPolicy support, or k3s started with --disable-network-policy); refusing to start\n",
 				openAddr, *wait)
 			return 1
 		}
-		if waitErr := waitCtx(ctx, egressPollInterval); waitErr != nil {
-			fmt.Fprintf(stderr, "felis egress-gate: canceled: %v\n", waitErr)
-			return 1
+		select {
+		case <-ctx.Done():
+		case <-time.After(egressPollInterval):
 		}
 	}
+}
+
+// egressProbe is the first denied probe that still answers, or the positive probe's dial error.
+func egressProbe(ctx context.Context, positive string, denied []string) (string, error) {
+	if positive != "" {
+		conn, err := dialWithTimeout(ctx, positive, egressDialTimeout)
+		if err != nil {
+			return "", err
+		}
+		conn.Close()
+	}
+	return firstReachableProbe(ctx, denied, egressDialTimeout)
 }
 
 func dialWithTimeout(ctx context.Context, addr string, timeout time.Duration) (net.Conn, error) {

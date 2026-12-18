@@ -64,29 +64,28 @@ func (a *API) auditImageChange(r *http.Request, server, from, to string) {
 
 // accountAuditEntry builds an audit record from request metadata for deferred async writes.
 func (a *API) accountAuditEntry(r *http.Request, u *StaffUser, action, target string) AuditEntry {
-	e := AuditEntry{Actor: anonymousActor, Action: action, ServerName: target, Source: "external"}
-	if u != nil {
-		e.Actor, e.ActorUserID = u.Username, u.ID
-	}
-	e.RequestID = requestIDFromContext(r.Context())
-	if ip := a.clientIP(r); ip.IsValid() {
-		e.ClientIP = ip.String()
-	}
-	e.UserAgent = truncateUTF8(r.UserAgent(), auditUserAgentMax)
-	return e
+	return a.auditRecord(r, accountAudit(u, action, target))
 }
 
 // auditAccount uses the username because pre-session flows have not yet verified the address.
 func (a *API) auditAccount(r *http.Request, u *StaffUser, action, target string) {
+	a.auditEntry(r, accountAudit(u, action, target))
+}
+
+func accountAudit(u *StaffUser, action, target string) AuditEntry {
 	e := AuditEntry{Actor: anonymousActor, Action: action, ServerName: target}
 	if u != nil {
 		e.Actor, e.ActorUserID = u.Username, u.ID
 	}
-	a.auditEntry(r, e)
+	return e
 }
 
-// auditEntry defaults Source to external; internal callers must set it and their component actor.
 func (a *API) auditEntry(r *http.Request, e AuditEntry) {
+	a.writeAudit(r.Context(), a.auditRecord(r, e))
+}
+
+// auditRecord defaults Source to external; internal callers must set it and their component actor.
+func (a *API) auditRecord(r *http.Request, e AuditEntry) AuditEntry {
 	external := e.Source == ""
 	if external {
 		e.Source = "external"
@@ -101,7 +100,7 @@ func (a *API) auditEntry(r *http.Request, e AuditEntry) {
 		}
 		e.UserAgent = truncateUTF8(r.UserAgent(), auditUserAgentMax)
 	}
-	a.writeAudit(r.Context(), e)
+	return e
 }
 
 func (a *API) writeAudit(ctx context.Context, e AuditEntry) {

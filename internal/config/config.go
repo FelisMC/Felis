@@ -224,9 +224,12 @@ func (a AuthConfig) HasNonLoopbackTrustedProxy() bool {
 	return false
 }
 
+// TunnelAccessMarker fills access_jwt_aud when Cloudflare Tunnel serves the panel without an Access application.
+const TunnelAccessMarker = "cloudflare-tunnel"
+
 // HasExplicitAccessAUD reports a configured Cloudflare Access application audience rather than the tunnel marker.
 func (a AuthConfig) HasExplicitAccessAUD() bool {
-	return a.AccessJWTAud != "" && a.AccessJWTAud != "cloudflare-tunnel"
+	return a.AccessJWTAud != "" && a.AccessJWTAud != TunnelAccessMarker
 }
 
 func validateAccessTeamDomain(raw string) error {

@@ -15,6 +15,8 @@ import (
 	"net/netip"
 	"strings"
 	"time"
+
+	"felis.lolicon.best/internal/naming"
 )
 
 const (
@@ -186,7 +188,7 @@ func hostIsAdminConsole(r *http.Request, rootDomain, panelHostname, adminHostnam
 		if rootDomain == "" {
 			return false
 		}
-		want = "op.console." + rootDomain
+		want = naming.AdminHostPrefix + rootDomain
 	}
 	host := r.Host
 	if h, _, err := net.SplitHostPort(host); err == nil {
@@ -233,6 +235,11 @@ func (s SessionAuth) now() time.Time {
 	return time.Now()
 }
 
+func (s SessionAuth) viaAdminAccess(r *http.Request, role string) bool {
+	return staffRole(role) && hostIsAdminConsole(r, s.RootDomain, s.PanelHostname, s.AdminHostname) &&
+		(s.AdminEdgeCheck == nil || s.AdminEdgeCheck(r))
+}
+
 func (s SessionAuth) Authenticate(r *http.Request) (*Principal, error) {
 	if key, ok := bearerAPIToken(r); ok {
 		return s.authenticateAPIToken(r, key)
@@ -269,13 +276,12 @@ func (s SessionAuth) Authenticate(r *http.Request) (*Principal, error) {
 			renewedUntil = time.Time{}
 		}
 	}
-	adminEdge := s.AdminEdgeCheck == nil || s.AdminEdgeCheck(r)
 	return &Principal{
 		UserID:              u.ID,
 		Username:            u.Username,
 		Email:               u.Email,
 		Role:                u.Role,
-		ViaAdminAccess:      staffRole(u.Role) && hostIsAdminConsole(r, s.RootDomain, s.PanelHostname, s.AdminHostname) && adminEdge,
+		ViaAdminAccess:      s.viaAdminAccess(r, u.Role),
 		EmailVerified:       u.EmailVerified,
 		ViaSession:          true,
 		SessionRenewedUntil: renewedUntil,

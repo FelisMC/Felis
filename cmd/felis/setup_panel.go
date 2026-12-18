@@ -23,9 +23,9 @@ func setupPanelNodePort() int {
 }
 
 // panelLinkPort is the port panel links carry: the NodePort under direct access, none behind a reverse proxy or tunnel.
-func panelLinkPort(auth config.AuthConfig, nodePort func() int) int {
+func panelLinkPort(auth config.AuthConfig) int {
 	if auth.DirectAccess() {
-		return nodePort()
+		return setupPanelNodePort()
 	}
 	return 0
 }

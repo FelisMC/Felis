@@ -131,7 +131,7 @@ func (a *API) handleBuildLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 
-	since, _ := logSinceFromRequest(r, a.now())
+	since := logSinceFromRequest(r, a.now())
 	src, err := a.BuildLogs.StreamLogs(withLogSince(r.Context(), since), id)
 	switch {
 	case errors.Is(err, ErrNotFound):

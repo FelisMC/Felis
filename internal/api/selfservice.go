@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"log"
 	"math"
 	"net/http"
 	"strings"
@@ -332,12 +331,7 @@ func (a *API) handleSelfCreateServer(w http.ResponseWriter, r *http.Request) {
 			writeError(w, r, newError(http.StatusConflict, "already_exists", "a server named %q already exists", body.Name))
 			return
 		}
-		cleanupCtx, cancel := detachedCleanupCtx(ctx)
-		if derr := a.Repo.DiscardSeededServer(cleanupCtx, body.Name, p.UserID, seededAt); derr != nil {
-			log.Printf("api: self-created server %s refused by the cluster and its row could not be discarded (request_id=%s): %v",
-				body.Name, requestIDFromContext(ctx), derr)
-		}
-		cancel()
+		a.discardSeededServer(ctx, body.Name, p.UserID, seededAt, "was self-created but refused by the cluster")
 		writeError(w, r, err)
 		return
 	}

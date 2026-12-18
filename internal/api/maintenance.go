@@ -53,13 +53,15 @@ func (a *API) acquireWorld(w http.ResponseWriter, r *http.Request, name, kind, n
 		writeLookupError(w, r, maintenanceError(err, notStopped))
 		return nil, false
 	}
-	return func() {
-		ctx, cancel := detachedCleanupCtx(r.Context())
-		defer cancel()
-		if err := a.Cluster.ReleaseMaintenance(ctx, name); err != nil {
-			log.Printf("api: release the maintenance lock on %s: %v (it lapses after %s)", name, err, maintenance.Grace)
-		}
-	}, true
+	return func() { a.releaseMaintenance(r.Context(), name) }, true
+}
+
+func (a *API) releaseMaintenance(ctx context.Context, name string) {
+	ctx, cancel := detachedCleanupCtx(ctx)
+	defer cancel()
+	if err := a.Cluster.ReleaseMaintenance(ctx, name); err != nil {
+		log.Printf("api: release the maintenance lock on %s: %v (it lapses after %s)", name, err, maintenance.Grace)
+	}
 }
 
 type authServerKey struct{}

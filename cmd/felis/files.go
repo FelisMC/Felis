@@ -164,13 +164,7 @@ func fetchUpload(ctx context.Context, url, token string) (io.ReadCloser, error) 
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	transport := podnet.Transport()
-	transport.ResponseHeaderTimeout = 30 * time.Second
-	client := &http.Client{
-		Transport:     transport,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-	resp, err := client.Do(req)
+	resp, err := podnet.Client(30 * time.Second).Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -190,10 +184,7 @@ func reportLanded(ctx context.Context, url, token string) error {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	client := &http.Client{
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-	resp, err := client.Do(req)
+	resp, err := podnet.Client(30 * time.Second).Do(req)
 	if err != nil {
 		return err
 	}

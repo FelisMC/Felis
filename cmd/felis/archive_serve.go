@@ -52,23 +52,31 @@ func cmdArchiveServe(args []string, stdout, stderr io.Writer) int {
 		}
 	}()
 	srv := &http.Server{Addr: *addr, Handler: transport, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 2 * time.Hour, WriteTimeout: 2 * time.Hour, MaxHeaderBytes: 16 << 10}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	shutdownDone := make(chan struct{})
-	go func() {
-		defer close(shutdownDone)
-		<-ctx.Done()
-		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(shutdown)
-	}()
 	fmt.Fprintln(stdout, "archive transport listening", *addr)
-	err := srv.ListenAndServe()
-	stop()
-	<-shutdownDone
-	if err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if err := serveUntilSignal(srv, 10*time.Second); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
 	return 0
+}
+
+// serveUntilSignal serves srv until SIGINT or SIGTERM, then gives requests in flight grace to finish.
+func serveUntilSignal(srv *http.Server, grace time.Duration) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		<-ctx.Done()
+		shutdown, cancel := context.WithTimeout(context.Background(), grace)
+		defer cancel()
+		_ = srv.Shutdown(shutdown)
+	}()
+	err := srv.ListenAndServe()
+	stop()
+	<-done
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
 }

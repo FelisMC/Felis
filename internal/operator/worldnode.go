@@ -8,7 +8,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// adoptWorldNode pins a server created before multi-node mode to the node its node-local world volume is bound to.
+// adoptWorldNode pins an unpinned server to the node its node-local world volume is bound to.
 func (r *Reconciler) adoptWorldNode(ctx context.Context, server *v1alpha1.MinecraftServer) error {
 	if r.Nodes == nil || server.Spec.NodeName != "" || r.floats(server) {
 		return nil

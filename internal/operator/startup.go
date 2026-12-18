@@ -131,7 +131,7 @@ func (r *Reconciler) syncRestartStatefulSet(ctx context.Context, server *v1alpha
 			return appsv1.StatefulSet{}, err
 		}
 		if pod != nil && pod.UID == target.PodUID && pod.DeletionTimestamp == nil {
-			// Recording the attempt first keeps a write conflict from repeating the save; SIGTERM saves again anyway.
+			// Persist the attempt before saving so a conflict does not repeat the save.
 			target.StopAttempted = true
 			if err := r.persistRestartTarget(ctx, server, annotation, *target); err != nil {
 				return appsv1.StatefulSet{}, err

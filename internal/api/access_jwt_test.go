@@ -219,7 +219,7 @@ func TestCloudflaredPeerIsolationAndAdminEdgeGuard(t *testing.T) {
 	if code := call("op.console.example.com", cfPod.String()+":1234", nil); code != http.StatusForbidden {
 		t.Fatalf("AdminHostname without Access JWT = %d, want 403", code)
 	}
-	// Cloudflared pod targeting AdminHostname with valid Access JWT passes edge guard (reaches validation 400).
+	// Cloudflared pod targeting AdminHostname with valid Access JWT passes the edge guard.
 	if code := call("op.console.example.com", cfPod.String()+":1234", map[string]string{"Cf-Access-Jwt-Assertion": validJWT}); code == http.StatusForbidden {
 		t.Fatalf("AdminHostname with valid cloudflared + JWT rejected with 403")
 	}

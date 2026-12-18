@@ -87,21 +87,11 @@ func writeWorkerAgentConfig(configDir, tokenPath, nodeName, serverURL, token str
 }
 
 func isInteractiveInput(f *os.File) bool {
-	if f == nil {
-		return false
-	}
 	stat, err := f.Stat()
 	return err == nil && (stat.Mode()&os.ModeCharDevice) != 0
 }
 
-func readTrimmedLine(r io.Reader) (string, error) {
-	if r == nil {
-		return "", nil
-	}
-	br, ok := r.(*bufio.Reader)
-	if !ok {
-		br = bufio.NewReader(r)
-	}
+func readTrimmedLine(br *bufio.Reader) (string, error) {
 	line, err := br.ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
 		return "", err
@@ -109,11 +99,8 @@ func readTrimmedLine(r io.Reader) (string, error) {
 	return strings.TrimSpace(line), nil
 }
 
-// readJoinToken enforces file/stdin secret delivery and rejects argv --token.
-func readJoinToken(tokenArg, tokenFile string, stdin io.Reader, stderr io.Writer, interactive bool) (string, error) {
-	if strings.TrimSpace(tokenArg) != "" {
-		return "", errors.New("--token is disabled because command arguments expose secrets in process lists; use --token-file or stdin")
-	}
+// readJoinToken reads the join token from a file, or from stdin for "-" or no file.
+func readJoinToken(tokenFile string, stdin *bufio.Reader, stderr io.Writer, interactive bool) (string, error) {
 	var tok string
 	switch tf := strings.TrimSpace(tokenFile); {
 	case tf == "-":
@@ -129,7 +116,7 @@ func readJoinToken(tokenArg, tokenFile string, stdin io.Reader, stderr io.Writer
 		}
 		tok = strings.TrimSpace(string(raw))
 	default:
-		if interactive && stderr != nil {
+		if interactive {
 			fmt.Fprint(stderr, "Controller join token: ")
 		}
 		line, err := readTrimmedLine(stdin)
@@ -167,7 +154,7 @@ func runNativeWorkerJoin(ctx context.Context, name, server, token, tokenFile, co
 		fmt.Fprintln(stderr, "node join:", err)
 		return 2
 	}
-	tok, err := readJoinToken(token, tokenFile, reader, stderr, interactive)
+	tok, err := readJoinToken(tokenFile, reader, stderr, interactive)
 	if err != nil {
 		fmt.Fprintln(stderr, "node join:", err)
 		return 2

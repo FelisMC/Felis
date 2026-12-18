@@ -103,22 +103,17 @@ func safeForwardedScheme(raw string) string {
 // externalURL strips ua_ack and prefers a safe edge scheme from X-Forwarded-Proto.
 func externalURL(r *http.Request) string {
 	scheme := safeForwardedScheme(r.Header.Get("X-Forwarded-Proto"))
-	q := r.URL.Query()
-	q.Del("ua_ack")
-	u := url.URL{
-		Path:     safeInterstitialPath(r.URL.Path),
-		RawQuery: q.Encode(),
-	}
-	return scheme + "://" + r.Host + u.RequestURI()
+	return scheme + "://" + r.Host + interstitialURI(r, func(q url.Values) { q.Del("ua_ack") })
 }
 
 func ackURL(r *http.Request) string {
+	return interstitialURI(r, func(q url.Values) { q.Set("ua_ack", "1") })
+}
+
+func interstitialURI(r *http.Request, edit func(url.Values)) string {
 	q := r.URL.Query()
-	q.Set("ua_ack", "1")
-	u := url.URL{
-		Path:     safeInterstitialPath(r.URL.Path),
-		RawQuery: q.Encode(),
-	}
+	edit(q)
+	u := url.URL{Path: safeInterstitialPath(r.URL.Path), RawQuery: q.Encode()}
 	return u.RequestURI()
 }
 

@@ -8,6 +8,7 @@ import (
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -21,21 +22,16 @@ func (c *inClusterNodeControl) setForwarding(ctx context.Context, server string,
 		return errors.New("the login space and the lobby keep modern forwarding")
 	}
 	patch := client.MergeFrom(ms.DeepCopy())
+	done := "%s is back on modern forwarding\n"
 	if legacy {
-		if ms.Labels == nil {
-			ms.Labels = map[string]string{}
-		}
-		ms.Labels[v1alpha1.LabelForwarding] = v1alpha1.ForwardingLegacy
+		metav1.SetMetaDataLabel(&ms.ObjectMeta, v1alpha1.LabelForwarding, v1alpha1.ForwardingLegacy)
+		done = "%s now receives the player's identity BungeeCord-style; the proxy applies it at its next server-list refresh\n"
 	} else {
 		delete(ms.Labels, v1alpha1.LabelForwarding)
 	}
 	if err := c.cl.Patch(ctx, &ms, patch); err != nil {
 		return fmt.Errorf("server %s: %w", server, err)
 	}
-	if legacy {
-		fmt.Fprintf(out, "%s now receives the player's identity BungeeCord-style; the proxy applies it at its next server-list refresh\n", server)
-	} else {
-		fmt.Fprintf(out, "%s is back on modern forwarding\n", server)
-	}
+	fmt.Fprintf(out, done, server)
 	return nil
 }

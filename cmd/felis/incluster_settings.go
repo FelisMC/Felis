@@ -12,7 +12,6 @@ import (
 	"felis.lolicon.best/internal/dbbackup"
 	"felis.lolicon.best/internal/platform"
 
-	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -116,8 +115,8 @@ func (c *inClusterNodeControl) hostSettings(ctx context.Context, cfg *config.Con
 	if v.VelocityXmx != "" {
 		return v
 	}
-	if pod := proxyPodSpec(ctx, c.cl, c.controlNS); pod != nil {
-		for _, ct := range pod.Containers {
+	if _, tmpl, err := lookupWorkload(ctx, c.cl, c.controlNS, platform.VelocityName); err == nil {
+		for _, ct := range tmpl.Spec.Containers {
 			for _, e := range ct.Env {
 				if e.Name == "VELOCITY_XMX" {
 					v.VelocityXmx = e.Value
@@ -126,20 +125,6 @@ func (c *inClusterNodeControl) hostSettings(ctx context.Context, cfg *config.Con
 		}
 	}
 	return v
-}
-
-// proxyPodSpec is the game proxy's pod spec, which a DaemonSet carries under controller HA, or nil without a proxy.
-func proxyPodSpec(ctx context.Context, cl client.Client, ns string) *corev1.PodSpec {
-	key := client.ObjectKey{Namespace: ns, Name: platform.VelocityName}
-	var dep appsv1.Deployment
-	if cl.Get(ctx, key, &dep) == nil {
-		return &dep.Spec.Template.Spec
-	}
-	var ds appsv1.DaemonSet
-	if cl.Get(ctx, key, &ds) == nil {
-		return &ds.Spec.Template.Spec
-	}
-	return nil
 }
 
 // dailyScheduleTime is the HH:MM of a once-a-day cron schedule such as "30 3 * * *", and empty for any other.

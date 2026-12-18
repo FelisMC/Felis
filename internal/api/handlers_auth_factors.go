@@ -1,7 +1,6 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -213,18 +212,8 @@ func (a *API) MigrateLegacyTOTPSecrets(ctx context.Context) (int, error) {
 }
 
 func parseOwnerPasswordFallbackSetting(raw []byte) bool {
-	if len(bytes.TrimSpace(raw)) == 0 {
-		return false
-	}
 	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
-		return s == ownerPasswordFallbackEnabledVal
-	}
-	var b bool
-	if err := json.Unmarshal(raw, &b); err == nil {
-		return b
-	}
-	return false
+	return json.Unmarshal(raw, &s) == nil && s == ownerPasswordFallbackEnabledVal
 }
 
 func encodeOwnerPasswordFallbackSetting(enabled bool) []byte {
@@ -390,7 +379,7 @@ func (a *API) handleTOTPEnrollFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	failKey := "totp-enroll:" + p.UserID
 	if ok, wait := a.factorFails.reserve(failKey, a.now()); !ok {
-		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "too many attempts; retry shortly").retryAfter(wait))
+		writeError(w, r, errTooManyAttempts(wait))
 		return
 	}
 	rec, err := a.Repo.GetTOTP(r.Context(), p.UserID)
@@ -459,18 +448,22 @@ func (a *API) handleTOTPDelete(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"enabled": false})
 }
 
-// refuseUnmatchedLogin spends the identifier's quota before refusing, exactly as a wrong guess against a real account would.
-func (a *API) refuseUnmatchedLogin(w http.ResponseWriter, r *http.Request, prefix, ident string, refuse func()) {
-	admitted, wait, err := a.reserveAnonLoginAttempt(r.Context(), prefix, ident)
+var errAuthBusy = newError(http.StatusTooManyRequests, "rate_limited", "authentication busy; retry shortly").retryAfter(2 * time.Second)
+
+func errTooManyAttempts(wait time.Duration) error {
+	return newError(http.StatusTooManyRequests, "rate_limited", "too many attempts; retry shortly").retryAfter(wait)
+}
+
+// chargeUnmatchedLogin spends the identifier's quota before a refusal, exactly as a wrong guess against a real account would.
+func (a *API) chargeUnmatchedLogin(ctx context.Context, prefix, ident string) error {
+	admitted, wait, err := a.reserveAnonLoginAttempt(ctx, prefix, ident)
 	if err != nil {
-		writeError(w, r, errAuthUnavailable)
-		return
+		return errAuthUnavailable
 	}
 	if !admitted {
-		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "too many attempts; retry shortly").retryAfter(wait))
-		return
+		return errTooManyAttempts(wait)
 	}
-	refuse()
+	return nil
 }
 
 type totpLoginRequest struct {
@@ -503,14 +496,16 @@ func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	identKey := a.loginIdentGateKey(r, "totp-login", ident)
 	if ok, wait := a.identFails.reserve(identKey, a.now()); !ok {
-		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "too many attempts; retry shortly").retryAfter(wait))
+		writeError(w, r, errTooManyAttempts(wait))
 		return
 	}
 	refuse := func(reason string, u *StaffUser) {
-		a.refuseUnmatchedLogin(w, r, "totp-login", ident, func() {
-			a.authFailure(r, "totp_login", reason, u)
-			writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or authenticator code"))
-		})
+		if err := a.chargeUnmatchedLogin(r.Context(), "totp-login", ident); err != nil {
+			writeError(w, r, err)
+			return
+		}
+		a.authFailure(r, "totp_login", reason, u)
+		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or authenticator code"))
 	}
 	u, err := a.userByLoginIdentifier(r.Context(), ident)
 	if err != nil {
@@ -530,14 +525,14 @@ func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	uidBucket, knownDev, admitted, wait, err := a.reserveLoginFactorAttempt(r.Context(), r, "totp-login", ident, u.ID)
+	attempt, err := a.reserveLoginFactorAttempt(r.Context(), r, "totp-login", ident, u.ID)
 	if err != nil {
 		writeError(w, r, errAuthUnavailable)
 		return
 	}
-	if !admitted {
-		a.notifyFactorLockout(r, u, "totp")
-		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "too many attempts; retry shortly").retryAfter(wait))
+	if !attempt.admitted {
+		a.notifyFactorLockout(r, u, lockoutTOTP)
+		writeError(w, r, errTooManyAttempts(attempt.wait))
 		return
 	}
 	secret, err := a.decryptTOTPSecret(u.ID, rec.SecretEnc)
@@ -573,7 +568,7 @@ func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	// Clear only the bucket this caller consumed so Owner logins never refresh an external attacker's daily anonymous quota.
 	a.identFails.clear(identKey)
-	a.completeLoginFactorAttempt(r.Context(), "totp-login", u.ID, uidBucket, knownDev)
+	a.completeLoginFactorAttempt(r.Context(), attempt)
 	token, session, err := a.mintSession(r, u.ID)
 	if err != nil {
 		writeError(w, r, err)
@@ -627,7 +622,7 @@ func (a *API) handleOwnerPasswordSet(w http.ResponseWriter, r *http.Request) {
 	}
 	release, ok := acquireArgonSlot(r.Context())
 	if !ok {
-		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "authentication busy; retry shortly").retryAfter(2*time.Second))
+		writeError(w, r, errAuthBusy)
 		return
 	}
 	hash, err := authfactor.HashPassword(req.Password)
@@ -636,7 +631,7 @@ func (a *API) handleOwnerPasswordSet(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	if err := a.Repo.SetOwnerPasswordFallback(r.Context(), p.UserID, hash, true); err != nil {
+	if err := a.Repo.SetOwnerPasswordFallback(r.Context(), p.UserID, hash); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -672,7 +667,7 @@ func (a *API) handleOwnerPasswordDisable(w http.ResponseWriter, r *http.Request)
 			return
 		}
 	}
-	if err := a.Repo.SetOwnerPasswordFallback(r.Context(), p.UserID, "", false); err != nil {
+	if err := a.Repo.SetOwnerPasswordFallback(r.Context(), p.UserID, ""); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -691,7 +686,6 @@ func (a *API) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusForbidden, "local_auth_disabled", "session login is disabled"))
 		return
 	}
-	// Reject early while no owner has set a password.
 	if !ownerPasswordFallbackEnabled(r.Context(), a.Repo) {
 		writeError(w, r, newError(http.StatusForbidden, "password_login_disabled", "password sign-in is disabled"))
 		return
@@ -716,19 +710,21 @@ func (a *API) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	identKey := a.loginIdentGateKey(r, "pw-login", ident)
 	if ok, wait := a.identFails.reserve(identKey, a.now()); !ok {
-		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "too many attempts; retry shortly").retryAfter(wait))
+		writeError(w, r, errTooManyAttempts(wait))
 		return
 	}
 
 	refuse := func(reason string, u *StaffUser) {
-		a.refuseUnmatchedLogin(w, r, "pw-login", ident, func() {
-			if _, busy := verifyPasswordWithSlot(r.Context(), req.Password, authfactor.DummyPasswordHash); busy {
-				writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "authentication busy; retry shortly").retryAfter(2*time.Second))
-				return
-			}
-			a.authFailure(r, "password_login", reason, u)
-			writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or password"))
-		})
+		if err := a.chargeUnmatchedLogin(r.Context(), "pw-login", ident); err != nil {
+			writeError(w, r, err)
+			return
+		}
+		if _, busy := verifyPasswordWithSlot(r.Context(), req.Password, authfactor.DummyPasswordHash); busy {
+			writeError(w, r, errAuthBusy)
+			return
+		}
+		a.authFailure(r, "password_login", reason, u)
+		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or password"))
 	}
 	u, err := a.userByLoginIdentifier(r.Context(), ident)
 	if err != nil {
@@ -752,19 +748,19 @@ func (a *API) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 		refuse("bad_password", u)
 		return
 	}
-	uidBucket, knownDev, admitted, wait, err := a.reserveLoginFactorAttempt(r.Context(), r, "pw-login", ident, u.ID)
+	attempt, err := a.reserveLoginFactorAttempt(r.Context(), r, "pw-login", ident, u.ID)
 	if err != nil {
 		writeError(w, r, errAuthUnavailable)
 		return
 	}
-	if !admitted {
-		a.notifyFactorLockout(r, u, "password")
-		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "too many attempts; retry shortly").retryAfter(wait))
+	if !attempt.admitted {
+		a.notifyFactorLockout(r, u, lockoutPassword)
+		writeError(w, r, errTooManyAttempts(attempt.wait))
 		return
 	}
 	valid, busy := verifyPasswordWithSlot(r.Context(), req.Password, hash)
 	if busy {
-		writeError(w, r, newError(http.StatusTooManyRequests, "rate_limited", "authentication busy; retry shortly").retryAfter(2*time.Second))
+		writeError(w, r, errAuthBusy)
 		return
 	}
 	if !valid {
@@ -773,7 +769,7 @@ func (a *API) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.identFails.clear(identKey)
-	a.completeLoginFactorAttempt(r.Context(), "pw-login", u.ID, uidBucket, knownDev)
+	a.completeLoginFactorAttempt(r.Context(), attempt)
 	token, session, err := a.mintSession(r, u.ID)
 	if err != nil {
 		writeError(w, r, err)

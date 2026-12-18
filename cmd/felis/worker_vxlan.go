@@ -9,7 +9,7 @@ import (
 	"os/exec"
 )
 
-var firewallCmd = func(ctx context.Context, args ...string) error {
+func firewallCmd(ctx context.Context, args ...string) error {
 	return exec.CommandContext(ctx, "firewall-cmd", args...).Run()
 }
 

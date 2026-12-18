@@ -132,50 +132,37 @@ func validResizePolicy(policy ResizePolicy) error {
 	}
 }
 
-func resizeNeedsCPU(caps quotaCaps, prev, to ResourceSpec, policy ResizePolicy) (bool, error) {
-	switch policy {
-	case ResizePolicyStandard:
-		return caps.MaxCPU.Valid && to.CPUMilli <= 0 && resizeGrowsAny(prev, to), nil
-	case ResizePolicyAdmin:
-		return caps.MaxCPU.Valid && prev.CPUMilli > 0 && to.CPUMilli <= 0, nil
-	default:
-		return false, fmt.Errorf("unknown resize policy %d", policy)
+// resizeNeedsCPU expects a policy already checked by validResizePolicy.
+func resizeNeedsCPU(caps quotaCaps, prev, to ResourceSpec, policy ResizePolicy) bool {
+	if !caps.MaxCPU.Valid || to.CPUMilli > 0 {
+		return false
 	}
+	if policy == ResizePolicyAdmin {
+		return prev.CPUMilli > 0
+	}
+	return resizeGrowsAny(prev, to)
 }
 
+// authorizeLockedResize expects a policy already checked by validResizePolicy.
 func authorizeLockedResize(ctx context.Context, tx *sql.Tx, owner sql.NullString, name string, prev, to ResourceSpec, policy ResizePolicy) error {
+	admin := policy == ResizePolicyAdmin
 	if !owner.Valid {
-		switch policy {
-		case ResizePolicyAdmin:
+		if admin {
 			return nil
-		case ResizePolicyStandard:
-			return ErrQuotaExceeded
-		default:
-			return fmt.Errorf("unknown resize policy %d", policy)
 		}
+		return ErrQuotaExceeded
 	}
 	caps, err := readQuota(ctx, tx, owner.String)
 	if err != nil {
 		return err
 	}
 	if caps.Source == "" {
-		switch policy {
-		case ResizePolicyAdmin:
+		if admin || !resizeExpandsWithoutQuota(prev, to) {
 			return nil
-		case ResizePolicyStandard:
-			if resizeExpandsWithoutQuota(prev, to) {
-				return ErrQuotaExceeded
-			}
-			return nil
-		default:
-			return fmt.Errorf("unknown resize policy %d", policy)
 		}
+		return ErrQuotaExceeded
 	}
-	needCPU, err := resizeNeedsCPU(caps, prev, to, policy)
-	if err != nil {
-		return err
-	}
-	if needCPU {
+	if resizeNeedsCPU(caps, prev, to, policy) {
 		return ErrCPUQuotaRequired
 	}
 	if !resizeGrowsAny(prev, to) {

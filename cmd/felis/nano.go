@@ -122,18 +122,12 @@ func nanoAPI(cfg *config.Config, repo api.Repo, publicPort int, auditExport func
 	}
 	mailer, smtpPassword := hostMailer(cfg.SMTP, "felis nano", stderr)
 	a := &api.API{
-		Nano:             true,
-		Repo:             repo,
-		Internal:         internal,
-		FactorSecretKey:  deriveFactorSecretKey(os.Getenv("FELIS_FACTOR_KEY")),
-		LegacyFactorKeys: deriveLegacyFactorKeys(internal),
-		Mailer:           mailer,
-		External: api.SessionAuth{
-			Repo:          repo,
-			RootDomain:    cfg.Server.RootDomain,
-			PanelHostname: cfg.Auth.PanelHostname,
-			AdminHostname: cfg.Auth.AdminHostname,
-		},
+		Nano:                        true,
+		Repo:                        repo,
+		Internal:                    internal,
+		FactorSecretKey:             deriveFactorSecretKey(os.Getenv("FELIS_FACTOR_KEY")),
+		LegacyFactorKeys:            deriveLegacyFactorKeys(internal),
+		Mailer:                      mailer,
 		RootDomain:                  cfg.Server.RootDomain,
 		AdminHostname:               cfg.Auth.AdminHostname,
 		PanelHostname:               cfg.Auth.PanelHostname,
@@ -146,19 +140,10 @@ func nanoAPI(cfg *config.Config, repo api.Repo, publicPort int, auditExport func
 		MailLimit:                   api.MailRateLimit(cfg.SMTP.MaxPerHour),
 		UnauthMailLimit:             api.UnauthMailRateLimit(cfg.SMTP.MaxPerHour),
 	}
-	if cfg.Auth.AccessTeamDomain != "" && cfg.Auth.HasExplicitAccessAUD() {
-		a.AdminAccessVerifier = api.NewCloudflareAccessVerifier(cfg.Auth.AccessTeamDomain, cfg.Auth.AccessJWTAud)
-	} else if cfg.Auth.HasExplicitAccessAUD() {
-		fmt.Fprintln(stderr, "felis nano: warning: [auth] access_jwt_aud is set without [auth] access_team_domain — origin does not verify Cf-Access-Jwt-Assertion signatures")
+	wireAdminAuth(a, cfg, repo, "felis nano", stderr)
+	if err := checkTrustedProxyConfig(cfg.Auth, false, "felis nano"); err != nil {
+		fmt.Fprintln(stderr, "WARNING:", err)
 	}
-	a.External = api.SessionAuth{
-		Repo:           repo,
-		RootDomain:     cfg.Server.RootDomain,
-		PanelHostname:  cfg.Auth.PanelHostname,
-		AdminHostname:  cfg.Auth.AdminHostname,
-		AdminEdgeCheck: a.AdminEdgeAllowed,
-	}
-	_ = checkTrustedProxyConfig(cfg.Auth, false, false, stderr, "felis nano")
 	a.AuthSources = authSourcesFromConfig(cfg.AuthSources, cfg.Auth.DefaultMojang())
 	a.AuthSourceSettings = &api.AuthSourceSettings{Repo: repo, Defaults: authSourcesFromConfig(cfg.AuthSources, true), DefaultMojangDisabled: !cfg.Auth.DefaultMojang()}
 	a.MailSettings = &api.MailSettings{Repo: repo, Host: hostMailSettings(cfg.SMTP, smtpPassword), NewMailer: func(s mailsettings.Settings) api.OTPMailer { return s.SMTP() }}

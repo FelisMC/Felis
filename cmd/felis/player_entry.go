@@ -34,7 +34,7 @@ func applyGameImageEnv(v *config.VelocityConfig, getenv func(string) string) {
 	if img := getenv(envLoginImage); img != "" {
 		v.LoginImage = img
 		if v.GameVersion == "" {
-			v.GameVersion = felis.ShippedGameVersion()
+			v.GameVersion = felis.ShippedGameVersion
 		}
 	}
 	if img := getenv(envLobbyImage); img != "" {
@@ -49,7 +49,7 @@ func keepPlayerEntry(ctx context.Context, cl client.Client, cfg *config.Config, 
 	ns := podNamespace()
 	for {
 		var log strings.Builder
-		err := syncPlayerEntry(ctx, cl, cfg, ns, livePanelPort(ctx, cl, ns, cfg.Auth), &log)
+		err := syncPlayerEntry(ctx, cl, cfg, ns, &log)
 		if err == nil {
 			return
 		}
@@ -63,7 +63,7 @@ func keepPlayerEntry(ctx context.Context, cl client.Client, cfg *config.Config, 
 }
 
 // syncPlayerEntry creates or repairs the login space and lobby, moves them to the configured images and hands the proxy the console names.
-func syncPlayerEntry(ctx context.Context, cl client.Client, cfg *config.Config, controlNS string, panelPort int, out io.Writer) error {
+func syncPlayerEntry(ctx context.Context, cl client.Client, cfg *config.Config, controlNS string, out io.Writer) error {
 	if cfg.Velocity.LoginImage == "" {
 		fmt.Fprintln(out, "This install runs no proxy, so it has no login space or lobby.")
 		return nil
@@ -75,7 +75,7 @@ func syncPlayerEntry(ctx context.Context, cl client.Client, cfg *config.Config, 
 		platform.InternalAPIBaseURL(controlNS), cfg.Server.RootDomain,
 		defaultPanelHostname(cfg.Server.RootDomain, cfg.Auth.PanelHostname))
 	outcomes = append(outcomes, followSystemImages(ctx, cl, ns, images)...)
-	outcomes = append(outcomes, syncVelocityLink(ctx, cl, controlNS, velocityLink(cfg, panelPort)))
+	outcomes = append(outcomes, syncVelocityLink(ctx, cl, cfg, controlNS))
 	return writeOutcomes(out, outcomes)
 }
 
@@ -101,8 +101,8 @@ func imageRepository(ref string) string {
 // followSystemImages moves system servers still on a shipped image to the images this release ships.
 func followSystemImages(ctx context.Context, cl client.Client, ns string, images systemImages) []systemServerOutcome {
 	var out []systemServerOutcome
-	for _, s := range [][2]string{{naming.SystemLoginServer, images.login}, {naming.SystemLobbyServer, images.lobby}} {
-		name, image := s[0], s[1]
+	for _, s := range []struct{ name, image string }{{naming.SystemLoginServer, images.login}, {naming.SystemLobbyServer, images.lobby}} {
+		name, image := s.name, s.image
 		if image == "" {
 			continue
 		}
@@ -159,30 +159,41 @@ func velocityLink(cfg *config.Config, panelPort int) map[string]string {
 }
 
 // checkVelocityLink reports whether felis-velocity's console names match want.
-func checkVelocityLink(ctx context.Context, cl client.Client, ns string, want domainNames, add func(status, surface, format string, a ...any)) {
+func checkVelocityLink(ctx context.Context, cl client.Client, ns string, want domainNames, add addCheck) {
 	var cm corev1.ConfigMap
-	switch err := cl.Get(ctx, client.ObjectKey{Namespace: ns, Name: velocityLinkConfigMap}, &cm); {
-	case apierrors.IsNotFound(err):
-		add("-", "proxy", "this install runs no proxy")
-	case err != nil:
-		add("FAIL", "proxy", "%v", err)
-	case cm.Data[envRootDomain] != want.root || cm.Data[envPanelHostname] != want.panel || cm.Data[envAdminHostname] != want.admin:
-		add("FAIL", "proxy", "it has %s=%q, %s=%q: felis-api hands it the new names once it has restarted", envRootDomain, cm.Data[envRootDomain], envPanelHostname, cm.Data[envPanelHostname])
-	default:
-		add("ok", "proxy", "on the names")
+	err := cl.Get(ctx, client.ObjectKey{Namespace: ns, Name: velocityLinkConfigMap}, &cm)
+	if apierrors.IsNotFound(err) {
+		add(checkAbsent, "proxy", "this install runs no proxy")
+		return
 	}
+	if err != nil {
+		add(checkFail, "proxy", "%v", err)
+		return
+	}
+	got := domainNames{root: cm.Data[envRootDomain], panel: cm.Data[envPanelHostname], admin: cm.Data[envAdminHostname]}
+	if got != want {
+		add(checkFail, "proxy", "it has %s: felis-api hands it the new names once it has restarted", namesDetail(got))
+		return
+	}
+	add(checkOK, "proxy", "on the names")
 }
 
 // syncVelocityLink stores the proxy's environment and restarts the proxy when it changed, since Velocity reads it only at start.
-func syncVelocityLink(ctx context.Context, cl client.Client, ns string, data map[string]string) systemServerOutcome {
+func syncVelocityLink(ctx context.Context, cl client.Client, cfg *config.Config, ns string) systemServerOutcome {
 	const name = "proxy"
+	port, err := livePanelPort(ctx, cl, ns, cfg.Auth)
+	if err != nil {
+		return systemServerOutcome{name: name, err: err}
+	}
+	data := velocityLink(cfg, port)
 	var cm corev1.ConfigMap
-	err := cl.Get(ctx, client.ObjectKey{Namespace: ns, Name: velocityLinkConfigMap}, &cm)
+	err = cl.Get(ctx, client.ObjectKey{Namespace: ns, Name: velocityLinkConfigMap}, &cm)
 	switch {
 	case apierrors.IsNotFound(err):
 		cm = corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: velocityLinkConfigMap}, Data: data}
 		err = cl.Create(ctx, &cm)
 	case err != nil:
+		return systemServerOutcome{name: name, err: fmt.Errorf("read the console names: %w", err)}
 	case maps.Equal(cm.Data, data):
 		return systemServerOutcome{name: name, available: true, skipped: "already on the console names"}
 	default:
@@ -200,19 +211,30 @@ func syncVelocityLink(ctx context.Context, cl client.Client, ns string, data map
 
 // restartWorkload rolls the pods of a Deployment, or of the DaemonSet the proxy runs as under controller HA.
 func restartWorkload(ctx context.Context, cl client.Client, ns, name string) error {
+	obj, tmpl, err := lookupWorkload(ctx, cl, ns, name)
+	if err != nil {
+		return err
+	}
+	stampRestart(tmpl)
+	return cl.Update(ctx, obj)
+}
+
+// lookupWorkload finds name as a Deployment, or as the DaemonSet the proxy runs as under controller HA, with its pod template.
+func lookupWorkload(ctx context.Context, cl client.Client, ns, name string) (client.Object, *corev1.PodTemplateSpec, error) {
 	key := client.ObjectKey{Namespace: ns, Name: name}
 	var dep appsv1.Deployment
 	err := cl.Get(ctx, key, &dep)
 	if err == nil {
-		stampRestart(&dep.Spec.Template)
-		return cl.Update(ctx, &dep)
+		return &dep, &dep.Spec.Template, nil
+	}
+	if !apierrors.IsNotFound(err) {
+		return nil, nil, err
 	}
 	var ds appsv1.DaemonSet
-	if !apierrors.IsNotFound(err) || cl.Get(ctx, key, &ds) != nil {
-		return err
+	if err := cl.Get(ctx, key, &ds); err != nil {
+		return nil, nil, err
 	}
-	stampRestart(&ds.Spec.Template)
-	return cl.Update(ctx, &ds)
+	return &ds, &ds.Spec.Template, nil
 }
 
 func stampRestart(t *corev1.PodTemplateSpec) {
@@ -223,17 +245,22 @@ func stampRestart(t *corev1.PodTemplateSpec) {
 }
 
 // livePanelPort is the panel port players are sent to: the felis-api NodePort under direct access, none behind a proxy or tunnel.
-func livePanelPort(ctx context.Context, cl client.Client, ns string, auth config.AuthConfig) int {
-	return panelLinkPort(auth, func() int {
-		var svc corev1.Service
-		if err := cl.Get(ctx, client.ObjectKey{Namespace: ns, Name: platform.SAAPI}, &svc); err != nil {
-			return setupPanelNodePort()
+func livePanelPort(ctx context.Context, cl client.Client, ns string, auth config.AuthConfig) (int, error) {
+	if !auth.DirectAccess() {
+		return 0, nil
+	}
+	var svc corev1.Service
+	err := cl.Get(ctx, client.ObjectKey{Namespace: ns, Name: platform.SAAPI}, &svc)
+	if apierrors.IsNotFound(err) {
+		return setupPanelNodePort(), nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("read the felis-api Service: %w", err)
+	}
+	for _, p := range svc.Spec.Ports {
+		if p.NodePort > 0 {
+			return int(p.NodePort), nil
 		}
-		for _, p := range svc.Spec.Ports {
-			if p.NodePort > 0 {
-				return int(p.NodePort)
-			}
-		}
-		return 0
-	})
+	}
+	return 0, nil
 }

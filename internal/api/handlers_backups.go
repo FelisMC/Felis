@@ -77,40 +77,14 @@ func (a *API) handleDeleteBackup(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
 	backup, err := a.Repo.BackupByID(r.Context(), r.PathValue("id"))
 	if errors.Is(err, ErrNotFound) {
-		writeError(w, r, newError(http.StatusNotFound, "no_backup", "no matching backup exists"))
-		return
+		err = errNoBackup
 	}
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
-	rec, recErr := a.Repo.ServerByName(r.Context(), backup.ServerName)
-	if recErr != nil && !errors.Is(recErr, ErrNotFound) {
-		writeError(w, r, recErr)
-		return
-	}
-	// The former owner keeps their archive even after someone else takes the server name.
-	formerOwner := p.UserID != "" && backup.FormerOwner == p.UserID
-	if recErr == nil && !(formerOwner && rec.OwnerID != backup.FormerOwner) {
-		allowed, collabRole, cerr := a.checkServerAccess(r.Context(), p, backup.ServerName, rec, ActionManage)
-		if cerr != nil {
-			writeError(w, r, cerr)
-			return
-		}
-		if !allowed {
-			if p.IsAdmin() {
-				writeError(w, r, errForbidden)
-				return
-			}
-			writeError(w, r, newError(http.StatusNotFound, "no_backup", "no matching backup exists"))
-			return
-		}
-		if !backupAccessible(p, rec, collabRole, backup) {
-			writeError(w, r, newError(http.StatusNotFound, "no_backup", "no matching backup exists"))
-			return
-		}
-	} else if recErr != nil && !p.IsAdmin() && !formerOwner {
-		writeError(w, r, newError(http.StatusNotFound, "no_backup", "no matching backup exists"))
+	if err := a.authorizeBackupDelete(r.Context(), p, backup); err != nil {
+		writeError(w, r, err)
 		return
 	}
 	if a.JobStatus != nil {
@@ -127,8 +101,7 @@ func (a *API) handleDeleteBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := a.Repo.ExpireBackup(r.Context(), backup.ID, a.now()); err != nil {
 		if errors.Is(err, ErrNotFound) {
-			writeError(w, r, newError(http.StatusNotFound, "no_backup", "no matching backup exists"))
-			return
+			err = errNoBackup
 		}
 		writeError(w, r, err)
 		return
@@ -137,6 +110,35 @@ func (a *API) handleDeleteBackup(w http.ResponseWriter, r *http.Request) {
 	e.Payload = auditPayload(map[string]any{"backup_id": backup.ID, "former_owner": backup.FormerOwner, "size_bytes": backup.SizeBytes})
 	a.auditEntry(r, e)
 	writeJSON(w, http.StatusOK, map[string]any{"id": backup.ID, "status": "expired"})
+}
+
+// authorizeBackupDelete lets the former owner keep their archive even after someone else takes the server name.
+func (a *API) authorizeBackupDelete(ctx context.Context, p *Principal, backup *BackupRecord) error {
+	formerOwner := p.UserID != "" && backup.FormerOwner == p.UserID
+	rec, err := a.Repo.ServerByName(ctx, backup.ServerName)
+	if errors.Is(err, ErrNotFound) {
+		if p.IsAdmin() || formerOwner {
+			return nil
+		}
+		return errNoBackup
+	}
+	if err != nil {
+		return err
+	}
+	if formerOwner && rec.OwnerID != backup.FormerOwner {
+		return nil
+	}
+	allowed, collabRole, err := a.checkServerAccess(ctx, p, backup.ServerName, rec, ActionManage)
+	if err != nil {
+		return err
+	}
+	if !allowed && p.IsAdmin() {
+		return errForbidden
+	}
+	if !allowed || !backupAccessible(p, rec, collabRole, backup) {
+		return errNoBackup
+	}
+	return nil
 }
 
 // restoreMayRead includes unfinished restores and safety snapshots awaiting restoration of this backup.
@@ -160,8 +162,7 @@ func (a *API) resolveRestorableBackup(w http.ResponseWriter, r *http.Request, p 
 	if backupID != "" {
 		backup, err = a.Repo.BackupByID(r.Context(), backupID)
 		if errors.Is(err, ErrNotFound) {
-			writeError(w, r, newError(http.StatusNotFound, "no_backup", "no matching backup exists"))
-			return nil, false
+			err = errNoBackup
 		}
 		if err != nil {
 			writeError(w, r, err)

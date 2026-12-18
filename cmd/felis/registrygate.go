@@ -82,27 +82,15 @@ func cmdRegistryGate(args []string, _, stderr io.Writer) int {
 			}
 		}()
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		<-ctx.Done()
-		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(shutdown)
-		if maint != nil {
-			_ = maint.Shutdown(shutdown)
-		}
-	}()
 	log.Info("registry gate listening", "addr", *listen, "upstream", target.String(), "principals", len(tokens))
-	err = srv.ListenAndServe()
-	stop()
-	<-done
-	if maintDone != nil {
+	err = serveUntilSignal(srv, 10*time.Second)
+	if maint != nil {
+		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_ = maint.Shutdown(shutdown)
+		cancel()
 		<-maintDone
 	}
-	if err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if err != nil {
 		fmt.Fprintf(stderr, "felis registry-gate: %v\n", err)
 		return 1
 	}

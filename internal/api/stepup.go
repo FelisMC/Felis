@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strings"
 )
 
 // requireNoAPIKey refuses API keys for changes that only the signed-in account holder may make.
@@ -108,56 +107,26 @@ func (a *API) startStepUpOTP(w http.ResponseWriter, r *http.Request, p *Principa
 		writeError(w, r, err)
 		return
 	}
-	if until, err := a.Repo.OTPLockedUntil(r.Context(), p.UserID, purpose, a.now()); err != nil {
+	until, err := a.Repo.OTPLockedUntil(r.Context(), p.UserID, purpose, a.now())
+	if err != nil {
 		writeError(w, r, err)
 		return
-	} else if !until.IsZero() {
+	}
+	if !until.IsZero() {
 		writeOTPAccountLocked(w, r, until, a.now())
 		return
 	}
-	userKey := keyPrefix + "user:" + p.UserID
-	emailKey := keyPrefix + strings.ToLower(p.Email)
-	lim := a.otpLimiter()
-	userAt, ok := lim.reserve(userKey, otpResendCooldown)
+	release, ok := a.reserveOTPCooldown(keyPrefix, p.UserID, p.Email)
 	if !ok {
-		writeError(w, r, newError(http.StatusTooManyRequests, "otp_resend_cooldown",
-			"a code was sent recently; wait a moment before requesting another"))
-		return
-	}
-	emailAt, ok := lim.reserve(emailKey, otpResendCooldown)
-	if !ok {
-		lim.release(userKey, userAt)
-		writeError(w, r, newError(http.StatusTooManyRequests, "otp_resend_cooldown",
-			"a code was sent recently; wait a moment before requesting another"))
-		return
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			lim.release(emailKey, emailAt)
-			lim.release(userKey, userAt)
-		}
-	}()
-	code, err := newEmailOTP()
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	id, err := newOTPID()
-	if err != nil {
-		writeError(w, r, err)
+		writeError(w, r, errOTPResendCooldown)
 		return
 	}
 	expiresAt := a.now().Add(otpTTL)
-	if err := a.Repo.CreateEmailOTP(r.Context(), id, p.UserID, p.Email, otpCodeHash(code), purpose, expiresAt); err != nil {
+	if err := a.issueEmailOTP(r.Context(), p.UserID, p.Email, purpose, expiresAt); err != nil {
+		release()
 		writeError(w, r, err)
 		return
 	}
-	if err := a.deliverOTP(r.Context(), p.Email, code); err != nil {
-		writeError(w, r, err)
-		return
-	}
-	committed = true
 	a.audit(r, auditAction, "")
 	writeJSON(w, http.StatusAccepted, map[string]any{"sent": true, "expires_at": expiresAt.UTC()})
 }

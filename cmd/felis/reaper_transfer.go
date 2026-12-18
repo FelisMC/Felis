@@ -15,8 +15,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-const hostnameLabel = "kubernetes.io/hostname"
-
 // reaperTransfer returns the archive-service uploader the reaper archives through, or nil when it reads worlds from a mounted root.
 func reaperTransfer(cl client.Client, cfg *config.Config) (*distributed.Manager, error) {
 	image := os.Getenv("FELIS_IMAGE")
@@ -54,7 +52,7 @@ func volumeWorld(cl client.Reader, namespace string) placement.Resolver {
 		}
 		for _, host := range hosts {
 			var nodes corev1.NodeList
-			if err := cl.List(ctx, &nodes, client.MatchingLabels{hostnameLabel: host}); err != nil {
+			if err := cl.List(ctx, &nodes, client.MatchingLabels{corev1.LabelHostname: host}); err != nil {
 				return world, err
 			}
 			for i := range nodes.Items {
@@ -86,7 +84,7 @@ func volumeHosts(ctx context.Context, cl client.Reader, namespace, claim string)
 	var hosts []string
 	for _, term := range pv.Spec.NodeAffinity.Required.NodeSelectorTerms {
 		for _, e := range term.MatchExpressions {
-			if e.Key == hostnameLabel && e.Operator == corev1.NodeSelectorOpIn {
+			if e.Key == corev1.LabelHostname && e.Operator == corev1.NodeSelectorOpIn {
 				hosts = append(hosts, e.Values...)
 			}
 		}

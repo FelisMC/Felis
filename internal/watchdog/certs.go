@@ -10,6 +10,8 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+
+	"felis.lolicon.best/internal/placement"
 )
 
 const (
@@ -18,10 +20,11 @@ const (
 	certCriticalWithin = 7 * 24 * time.Hour
 	certDialTimeout    = 5 * time.Second
 
-	controlPlaneRole   = "node-role.kubernetes.io/control-plane"
 	apiServerPort      = 6443
 	defaultKubeletPort = 10250
 )
+
+type certEndpoint struct{ addr, what, whatEN string }
 
 func dialCerts(ctx context.Context, addr string) ([]*x509.Certificate, error) {
 	d := tls.Dialer{
@@ -39,18 +42,16 @@ func dialCerts(ctx context.Context, addr string) ([]*x509.Certificate, error) {
 // nodeCertFinding reports the k3s certificate nearest expiry that the node's kubelet, and on a controller its API server, present; unreachable endpoints are skipped.
 func nodeCertFinding(ctx context.Context, n *corev1.Node, now time.Time) *Finding {
 	ip := nodeInternalIP(n)
-	if ip == "" || !nodeReady(n) {
+	if ip == "" || !placement.Online(n) {
 		return nil
 	}
 	kubelet := int(n.Status.DaemonEndpoints.KubeletEndpoint.Port)
 	if kubelet == 0 {
 		kubelet = defaultKubeletPort
 	}
-	endpoints := []struct{ addr, what, whatEN string }{
-		{net.JoinHostPort(ip, strconv.Itoa(kubelet)), "kubelet", "kubelet"},
-	}
-	if _, ok := n.Labels[controlPlaneRole]; ok {
-		endpoints = append(endpoints, struct{ addr, what, whatEN string }{net.JoinHostPort(ip, strconv.Itoa(apiServerPort)), "API 服务器", "API server"})
+	endpoints := []certEndpoint{{net.JoinHostPort(ip, strconv.Itoa(kubelet)), "kubelet", "kubelet"}}
+	if _, ok := n.Labels[placement.LabelK8sControlPlane]; ok {
+		endpoints = append(endpoints, certEndpoint{net.JoinHostPort(ip, strconv.Itoa(apiServerPort)), "API 服务器", "API server"})
 	}
 	var soonest *x509.Certificate
 	var what, whatEN string
@@ -104,13 +105,4 @@ func nodeInternalIP(n *corev1.Node) string {
 		}
 	}
 	return ""
-}
-
-func nodeReady(n *corev1.Node) bool {
-	for _, c := range n.Status.Conditions {
-		if c.Type == corev1.NodeReady {
-			return c.Status == corev1.ConditionTrue
-		}
-	}
-	return false
 }

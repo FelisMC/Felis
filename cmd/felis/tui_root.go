@@ -56,7 +56,7 @@ func newRootModel(ctx context.Context, store ownerStore, rootDomain, adminHostna
 	if adminExists {
 		rm.screen = newMenuModel()
 	} else {
-		// Fresh machine: bootstrapping the first Owner is the only operation; an Operator here would be a staff account the login gate still rejects.
+		// A fresh machine can only bootstrap the first Owner.
 		rm.screen = newOwnerModel(ctx, store, osUser, adminExists)
 	}
 	return rm

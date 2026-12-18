@@ -65,26 +65,26 @@ func (v *CloudflareAccessVerifier) now() time.Time {
 }
 
 func (v *CloudflareAccessVerifier) Verify(ctx context.Context, token string) error {
-	if v == nil {
-		return errors.New("access verifier is not configured")
-	}
-	host := strings.TrimSuffix(strings.TrimSpace(v.TeamDomain), "/")
-	aud := strings.TrimSpace(v.Audience)
-	if host == "" || aud == "" {
+	if v.TeamDomain == "" || v.Audience == "" {
 		return errors.New("access team domain and audience are required")
 	}
-	expectedIssuer := "https://" + host
 	now := v.now()
-	return verifyRS256AccessJWT(token, expectedIssuer, aud, now, func(kid string) (*rsa.PublicKey, error) {
+	return verifyRS256AccessJWT(token, "https://"+v.TeamDomain, v.Audience, now, func(kid string) (*rsa.PublicKey, error) {
 		return v.lookupKey(ctx, kid, now)
 	})
 }
 
+// cacheStateLocked requires v.mu.
+func (v *CloudflareAccessVerifier) cacheStateLocked(now time.Time) (valid, cooling bool) {
+	valid = v.keys != nil && !v.fetchedAt.IsZero() && now.Sub(v.fetchedAt) < accessJWKSCacheTTL
+	cooling = !v.refreshTry.IsZero() && now.Sub(v.refreshTry) < accessJWKSRefreshCooldown
+	return valid, cooling
+}
+
 func (v *CloudflareAccessVerifier) lookupKey(ctx context.Context, kid string, now time.Time) (*rsa.PublicKey, error) {
 	v.mu.RLock()
-	cacheValid := v.keys != nil && !v.fetchedAt.IsZero() && now.Sub(v.fetchedAt) < accessJWKSCacheTTL
+	cacheValid, cooldownActive := v.cacheStateLocked(now)
 	pub := v.keys[kid]
-	cooldownActive := !v.refreshTry.IsZero() && now.Sub(v.refreshTry) < accessJWKSRefreshCooldown
 	v.mu.RUnlock()
 
 	if cacheValid && pub != nil {
@@ -110,9 +110,8 @@ func (v *CloudflareAccessVerifier) refreshKeys(ctx context.Context, kid string, 
 	defer v.fetchMu.Unlock()
 
 	v.mu.RLock()
-	cacheValid := v.keys != nil && !v.fetchedAt.IsZero() && now.Sub(v.fetchedAt) < accessJWKSCacheTTL
+	cacheValid, cooldownActive := v.cacheStateLocked(now)
 	existing := v.keys
-	cooldownActive := !v.refreshTry.IsZero() && now.Sub(v.refreshTry) < accessJWKSRefreshCooldown
 	v.mu.RUnlock()
 
 	if cacheValid && (existing[kid] != nil || cooldownActive) {
@@ -132,11 +131,7 @@ func (v *CloudflareAccessVerifier) refreshKeys(ctx context.Context, kid string, 
 }
 
 func (v *CloudflareAccessVerifier) fetchJWKS(ctx context.Context) (map[string]*rsa.PublicKey, error) {
-	endpoint := strings.TrimSpace(v.CertsURL)
-	if endpoint == "" {
-		endpoint = "https://" + strings.TrimSuffix(strings.TrimSpace(v.TeamDomain), "/") + "/cdn-cgi/access/certs"
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, v.CertsURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("build access JWKS request: %w", err)
 	}

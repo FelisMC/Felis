@@ -87,18 +87,10 @@ func writePaperGlobal(dataDir, secret string) error {
 	}
 
 	path := filepath.Join(dir, "paper-global.yml")
-	root := map[string]any{}
-	if existing, err := os.ReadFile(path); err == nil {
-		if err := yaml.Unmarshal(existing, &root); err != nil {
-			return fmt.Errorf("parse existing %s: %w", path, err)
-		}
-		if root == nil { // an empty or "null" document unmarshals to a nil map
-			root = map[string]any{}
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("read %s: %w", path, err)
+	root, err := readYAMLMap(path)
+	if err != nil {
+		return err
 	}
-
 	setVelocity(root, secret)
 	out, err := yaml.Marshal(root)
 	if err != nil {
@@ -195,20 +187,32 @@ func writeSoftwareForwarding(dataDir string, s software.Spec, secret string) (st
 	}
 }
 
+// readYAMLMap is the YAML mapping at path, empty when the file is missing or holds an empty document.
+func readYAMLMap(path string) (map[string]any, error) {
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return map[string]any{}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	var root map[string]any
+	if err := yaml.Unmarshal(raw, &root); err != nil {
+		return nil, fmt.Errorf("parse existing %s: %w", path, err)
+	}
+	if root == nil {
+		root = map[string]any{}
+	}
+	return root, nil
+}
+
 // writeLegacyPaperYML merges settings.velocity-support into paper.yml, where
 // Paper 1.13 to 1.18 keep it.
 func writeLegacyPaperYML(dataDir, secret string) error {
 	path := filepath.Join(dataDir, "paper.yml")
-	root := map[string]any{}
-	if existing, err := os.ReadFile(path); err == nil {
-		if err := yaml.Unmarshal(existing, &root); err != nil {
-			return fmt.Errorf("parse existing %s: %w", path, err)
-		}
-		if root == nil {
-			root = map[string]any{}
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("read %s: %w", path, err)
+	root, err := readYAMLMap(path)
+	if err != nil {
+		return err
 	}
 	vs := childMap(childMap(root, "settings"), "velocity-support")
 	vs["enabled"] = true

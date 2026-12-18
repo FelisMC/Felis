@@ -306,21 +306,8 @@ func cmdArtifactCache(args []string, _, stderr io.Writer) int {
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		<-ctx.Done()
-		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(shutdown)
-	}()
 	log.Info("artifact cache listening", "addr", *listen, "dir", *dir, "maxBytes", *maxBytes)
-	err := srv.ListenAndServe()
-	stop()
-	<-done
-	if err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if err := serveUntilSignal(srv, 10*time.Second); err != nil {
 		fmt.Fprintf(stderr, "felis artifact-cache: %v\n", err)
 		return 1
 	}

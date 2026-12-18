@@ -10,8 +10,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/signal"
-	"syscall"
 	"time"
 
 	"felis.lolicon.best/internal/nodecontrol"
@@ -102,6 +100,7 @@ func (p *podTasks) run(ctx context.Context, prog string, req nodecontrol.Request
 		}
 		tasks, err := p.list(ctx)
 		if err != nil {
+			fmt.Fprintf(stderr, "%s: %v\n", prog, err)
 			continue
 		}
 		for _, t := range tasks {
@@ -125,10 +124,8 @@ func runInPod(prog string, req nodecontrol.Request, stdout, stderr io.Writer) in
 		fmt.Fprintf(stderr, "%s: %v\n", prog, err)
 		return 1
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), nodecontrol.Timeout(req.Action))
+	ctx, cancel := signalTimeout(nodecontrol.Timeout(req.Action))
 	defer cancel()
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	return p.run(ctx, prog, req, stdout, stderr)
 }
 
@@ -144,13 +141,13 @@ func nodeInPod(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "approve":
 		// The request validator wants an SSH target, which approving inside the cluster never uses.
-		return runInPod("felis node approve", nodecontrol.Request{Action: "approve", Name: *name, SSHTarget: *name, ConfirmMaintenance: true}, stdout, stderr)
+		return runInPod("felis node approve", nodecontrol.Request{Action: nodecontrol.ActionApprove, Name: *name, SSHTarget: *name, ConfirmMaintenance: true}, stdout, stderr)
 	case "fence":
 		if !*yes {
 			fmt.Fprintf(stdout, "Fencing %s takes it out of service and releases the servers it held, so they can start on another node.\nNothing was changed. To apply: sudo felis node fence -yes -name %s\n", *name, *name)
 			return 0
 		}
-		return runInPod("felis node fence", nodecontrol.Request{Action: "fence", Name: *name, ConfirmMaintenance: true}, stdout, stderr)
+		return runInPod("felis node fence", nodecontrol.Request{Action: nodecontrol.ActionFence, Name: *name, ConfirmMaintenance: true}, stdout, stderr)
 	}
 	fmt.Fprintln(stderr, "felis node: this cluster offers list, token, allow-peer, revoke-peer, approve -name <node> and fence [-yes] -name <node>")
 	return 2

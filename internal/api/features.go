@@ -161,11 +161,11 @@ func (a *API) isLobbyEULAAccepted(ctx context.Context, currentUseLobby bool) (bo
 	return string(raw) == "true", nil
 }
 
-func (a *API) checkLobbyEULAOnEnable(ctx context.Context, enabling, currentUseLobby, accept bool) (bool, error) {
+func (a *API) checkLobbyEULAOnEnable(ctx context.Context, enabling, accept bool) (bool, error) {
 	if !enabling {
 		return false, nil
 	}
-	accepted, err := a.isLobbyEULAAccepted(ctx, currentUseLobby)
+	accepted, err := a.isLobbyEULAAccepted(ctx, false)
 	if err != nil || accepted {
 		return false, err
 	}
@@ -290,7 +290,7 @@ func (a *API) handleSetFeatures(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	enablingLobby := body.UseLobby != nil && !a.NoLobby && *body.UseLobby && !currentEntry.UseLobby
-	persistLobbyEULA, err := a.checkLobbyEULAOnEnable(ctx, enablingLobby, currentEntry.UseLobby, body.AcceptLobbyEULA)
+	persistLobbyEULA, err := a.checkLobbyEULAOnEnable(ctx, enablingLobby, body.AcceptLobbyEULA)
 	if err != nil {
 		writeError(w, r, err)
 		return

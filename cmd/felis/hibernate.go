@@ -68,11 +68,7 @@ func cmdHibernate(args []string, stdout, stderr io.Writer) int {
 		}
 		result = hibernate.Result{Code: code, Message: err.Error()}
 	}
-	out, err := json.Marshal(result)
-	if err != nil {
-		fmt.Fprintf(stderr, "felis hibernate: marshal result: %v\n", err)
-		return 1
-	}
+	out, _ := json.Marshal(result)
 	_ = os.WriteFile(hibernateResultPath, out, 0o644)
 	fmt.Fprintln(stdout, string(out))
 	if !result.OK {

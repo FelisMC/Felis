@@ -54,27 +54,33 @@ func parseSignedDeviceToken(raw string, key []byte) (userID, deviceID string, ok
 	return parts[1], parts[2], true
 }
 
-func (a *API) knownDeviceID(r *http.Request, userID string) (string, bool) {
-	if r == nil || userID == "" || a.Repo == nil {
-		return "", false
-	}
+// trustedDevice reads a signed device cookie whose device is still trusted.
+func (a *API) trustedDevice(r *http.Request) (userID, deviceID string, ok bool) {
 	c, err := r.Cookie(deviceCookieName)
 	if err != nil || c.Value == "" {
-		return "", false
+		return "", "", false
 	}
 	uid, devID, ok := parseSignedDeviceToken(c.Value, a.deviceCookieSigningKey())
-	if !ok || uid != userID {
-		return "", false
+	if !ok {
+		return "", "", false
 	}
-	active, err := a.Repo.IsTrustedDeviceActive(r.Context(), userID, devID, a.now())
+	active, err := a.Repo.IsTrustedDeviceActive(r.Context(), uid, devID, a.now())
 	if err != nil || !active {
+		return "", "", false
+	}
+	return uid, devID, true
+}
+
+func (a *API) knownDeviceID(r *http.Request, userID string) (string, bool) {
+	uid, devID, ok := a.trustedDevice(r)
+	if !ok || uid != userID {
 		return "", false
 	}
 	return devID, true
 }
 
 func (a *API) setDeviceCookie(w http.ResponseWriter, r *http.Request, userID string) {
-	if userID == "" || a.Repo == nil {
+	if userID == "" {
 		return
 	}
 	devID, ok := a.knownDeviceID(r, userID)
@@ -102,28 +108,9 @@ func (a *API) setDeviceCookie(w http.ResponseWriter, r *http.Request, userID str
 	})
 }
 
-func (a *API) anyKnownDeviceID(r *http.Request) (string, bool) {
-	if r == nil || a.Repo == nil {
-		return "", false
-	}
-	c, err := r.Cookie(deviceCookieName)
-	if err != nil || c.Value == "" {
-		return "", false
-	}
-	uid, devID, ok := parseSignedDeviceToken(c.Value, a.deviceCookieSigningKey())
-	if !ok {
-		return "", false
-	}
-	active, err := a.Repo.IsTrustedDeviceActive(r.Context(), uid, devID, a.now())
-	if err != nil || !active {
-		return "", false
-	}
-	return devID, true
-}
-
 func (a *API) loginIdentGateKey(r *http.Request, prefix, ident string) string {
 	low := strings.ToLower(ident)
-	if devID, ok := a.anyKnownDeviceID(r); ok {
+	if _, devID, ok := a.trustedDevice(r); ok {
 		return prefix + ":dev:" + devID + ":" + low
 	}
 	src := "unknown"
@@ -142,29 +129,40 @@ func (a *API) reserveAnonLoginAttempt(ctx context.Context, prefix, ident string)
 	return a.Repo.ReserveFactorAttempt(ctx, anonLoginBucket(prefix, ident), a.now(), factorAnonWindow, factorAnonMaxAttempts)
 }
 
-func (a *API) reserveLoginFactorAttempt(ctx context.Context, r *http.Request, prefix, ident, userID string) (bucket string, knownDevice, admitted bool, wait time.Duration, err error) {
-	now := a.now()
-	if devID, ok := a.knownDeviceID(r, userID); ok {
-		devBucket := prefix + ":dev:" + userID + ":" + devID
-		devAdmitted, devWait, devErr := a.Repo.ReserveFactorAttempt(ctx, devBucket, now, factorDeviceWindow, factorDeviceMaxAttempts)
-		if devErr != nil || !devAdmitted {
-			return "", true, devAdmitted, devWait, devErr
-		}
-		acctAdmitted, acctWait, acctErr := a.Repo.ReserveFactorAttempt(ctx, prefix+":dev-acct:"+userID, now, factorDeviceAccountWindow, factorDeviceAccountMaxAttempts)
-		if acctErr != nil || !acctAdmitted {
-			return "", true, acctAdmitted, acctWait, acctErr
-		}
-		return devBucket, true, true, 0, nil
-	}
-	anonAdmitted, anonWait, anonErr := a.reserveAnonLoginAttempt(ctx, prefix, ident)
-	return anonLoginBucket(prefix, ident), false, anonAdmitted, anonWait, anonErr
+// factorAttempt is a charged sign-in attempt; a success clears its bucket and refunds the device's account-wide charge.
+type factorAttempt struct {
+	admitted bool
+	wait     time.Duration
+	clear    string
+	refund   string
 }
 
-func (a *API) completeLoginFactorAttempt(ctx context.Context, prefix, userID, bucket string, knownDevice bool) {
-	if bucket != "" {
-		_ = a.Repo.ClearFactorAttempt(ctx, bucket)
+func (a *API) reserveLoginFactorAttempt(ctx context.Context, r *http.Request, prefix, ident, userID string) (factorAttempt, error) {
+	now := a.now()
+	if devID, ok := a.knownDeviceID(r, userID); ok {
+		devBucket, acctBucket := prefix+":dev:"+userID+":"+devID, prefix+":dev-acct:"+userID
+		admitted, wait, err := a.Repo.ReserveFactorAttempt(ctx, devBucket, now, factorDeviceWindow, factorDeviceMaxAttempts)
+		if err != nil || !admitted {
+			return factorAttempt{wait: wait}, err
+		}
+		admitted, wait, err = a.Repo.ReserveFactorAttempt(ctx, acctBucket, now, factorDeviceAccountWindow, factorDeviceAccountMaxAttempts)
+		if err != nil || !admitted {
+			return factorAttempt{wait: wait}, err
+		}
+		return factorAttempt{admitted: true, clear: devBucket, refund: acctBucket}, nil
 	}
-	if knownDevice {
-		_ = a.Repo.RefundFactorAttempt(ctx, prefix+":dev-acct:"+userID)
+	admitted, wait, err := a.reserveAnonLoginAttempt(ctx, prefix, ident)
+	return factorAttempt{admitted: admitted, wait: wait, clear: anonLoginBucket(prefix, ident)}, err
+}
+
+func (a *API) completeLoginFactorAttempt(ctx context.Context, attempt factorAttempt) {
+	if err := a.Repo.ClearFactorAttempt(ctx, attempt.clear); err != nil {
+		log.Printf("api: clear sign-in attempts %s (request_id=%s): %v", attempt.clear, requestIDFromContext(ctx), err)
+	}
+	if attempt.refund == "" {
+		return
+	}
+	if err := a.Repo.RefundFactorAttempt(ctx, attempt.refund); err != nil {
+		log.Printf("api: refund sign-in attempt %s (request_id=%s): %v", attempt.refund, requestIDFromContext(ctx), err)
 	}
 }

@@ -10,7 +10,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// The game's own list files are edited so every server software enforces entries by UUID.
+// accessFile names one of the game's own access list files.
 type accessFile string
 
 const (
@@ -81,17 +81,17 @@ func (l accessList) find(id string) (listedPlayer, bool) {
 }
 
 // add reports false when the UUID is already listed.
-func (l *accessList) add(entry any, p listedPlayer) bool {
+func (l *accessList) add(entry any, p listedPlayer) (bool, error) {
 	if _, listed := l.find(p.UUID); listed {
-		return false
+		return false, nil
 	}
 	raw, err := json.Marshal(entry)
 	if err != nil {
-		return false
+		return false, err
 	}
 	l.raw = append(l.raw, raw)
 	l.players = append(l.players, p)
-	return true
+	return true, nil
 }
 
 // remove drops every entry carrying the UUID and reports the first one.

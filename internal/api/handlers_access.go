@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -63,14 +64,16 @@ func (a *API) issueAccessCommand(w http.ResponseWriter, r *http.Request, name, c
 			"server is not running; wake it before changing access"))
 		return "", false
 	}
+	return a.runAccessCommand(r.Context(), w, r, name, command)
+}
 
+func (a *API) runAccessCommand(ctx context.Context, w http.ResponseWriter, r *http.Request, name, command string) (string, bool) {
 	if a.Console == nil {
 		writeError(w, r, newError(http.StatusServiceUnavailable, "console_unavailable",
 			"console subsystem is not configured"))
 		return "", false
 	}
-
-	out, err := a.Console.RunCommand(r.Context(), name, command)
+	out, err := a.Console.RunCommand(ctx, name, command)
 	switch {
 	case errors.Is(err, ErrConsoleUnavailable):
 		writeError(w, r, newError(http.StatusServiceUnavailable, "console_unavailable",

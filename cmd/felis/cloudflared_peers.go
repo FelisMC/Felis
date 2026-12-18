@@ -22,7 +22,6 @@ const (
 type cloudflaredPeerCache struct {
 	cl        client.Reader
 	namespace string
-	now       func() time.Time
 
 	fetchMu     sync.Mutex
 	mu          sync.Mutex
@@ -32,54 +31,22 @@ type cloudflaredPeerCache struct {
 }
 
 func newCloudflaredPeerCache(cl client.Reader, controlNS string) *cloudflaredPeerCache {
-	if controlNS == "" {
-		controlNS = platform.DefaultControlNamespace
-	}
-	return &cloudflaredPeerCache{
-		cl:        cl,
-		namespace: controlNS,
-	}
-}
-
-func (c *cloudflaredPeerCache) currentTime() time.Time {
-	if c.now != nil {
-		return c.now()
-	}
-	return time.Now()
+	return &cloudflaredPeerCache{cl: cl, namespace: controlNS}
 }
 
 func (c *cloudflaredPeerCache) Contains(addr netip.Addr) bool {
-	if c == nil || c.cl == nil || !addr.IsValid() {
+	if !addr.IsValid() {
 		return false
 	}
 	target := addr.Unmap()
-	now := c.currentTime()
-
-	c.mu.Lock()
-	ttlValid := c.peers != nil && !c.fetchedAt.IsZero() && now.Sub(c.fetchedAt) < cloudflaredPeerCacheTTL
-	_, hit := c.peers[target]
-	missCooldown := !c.lastAttempt.IsZero() && now.Sub(c.lastAttempt) < cloudflaredPeerMissCooldown
-	c.mu.Unlock()
-
-	if ttlValid && hit {
-		return true
-	}
-	if missCooldown {
-		return ttlValid && hit
+	if hit, cooling := c.lookup(target); hit || cooling {
+		return hit
 	}
 
 	c.fetchMu.Lock()
 	defer c.fetchMu.Unlock()
-
-	now = c.currentTime()
-	c.mu.Lock()
-	ttlValid = c.peers != nil && !c.fetchedAt.IsZero() && now.Sub(c.fetchedAt) < cloudflaredPeerCacheTTL
-	_, hit = c.peers[target]
-	missCooldown = !c.lastAttempt.IsZero() && now.Sub(c.lastAttempt) < cloudflaredPeerMissCooldown
-	c.mu.Unlock()
-
-	if (ttlValid && hit) || missCooldown {
-		return ttlValid && hit
+	if hit, cooling := c.lookup(target); hit || cooling {
+		return hit
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), cloudflaredPeerQueryTimeout)
@@ -93,7 +60,7 @@ func (c *cloudflaredPeerCache) Contains(addr netip.Addr) bool {
 		},
 	)
 
-	now = c.currentTime()
+	now := time.Now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.lastAttempt = now
@@ -101,14 +68,25 @@ func (c *cloudflaredPeerCache) Contains(addr netip.Addr) bool {
 		c.peers = extractRunningCloudflaredIPs(list.Items)
 		c.fetchedAt = now
 	}
-	ttlValid = c.peers != nil && !c.fetchedAt.IsZero() && now.Sub(c.fetchedAt) < cloudflaredPeerCacheTTL
-	_, hit = c.peers[target]
-	return ttlValid && hit
+	hit, _ := c.lookupLocked(target, now)
+	return hit
 }
 
-// dropManagedProxyTrustInTunnelMode clears pod-network defaults that older releases kept in Cloudflare mode, so the cloudflared peer check applies.
-func dropManagedProxyTrustInTunnelMode(auth *config.AuthConfig, inCluster bool) {
-	if auth.AccessJWTAud != "" && inCluster && isManagedDefaultTrustedProxies(auth.TrustedProxies) {
+func (c *cloudflaredPeerCache) lookup(target netip.Addr) (hit, cooling bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.lookupLocked(target, time.Now())
+}
+
+// lookupLocked reports whether target is a fresh peer and whether the last fetch is too recent to repeat.
+func (c *cloudflaredPeerCache) lookupLocked(target netip.Addr, now time.Time) (hit, cooling bool) {
+	_, known := c.peers[target]
+	return known && now.Sub(c.fetchedAt) < cloudflaredPeerCacheTTL, now.Sub(c.lastAttempt) < cloudflaredPeerMissCooldown
+}
+
+// dropManagedProxyTrustInTunnelMode clears managed pod-network trusted proxies in Cloudflare mode so the cloudflared peer check applies.
+func dropManagedProxyTrustInTunnelMode(auth *config.AuthConfig) {
+	if auth.AccessJWTAud != "" && isManagedDefaultTrustedProxies(auth.TrustedProxies) {
 		auth.TrustedProxies = []string{"127.0.0.1/32", "::1/128"}
 	}
 }
@@ -119,11 +97,8 @@ func extractRunningCloudflaredIPs(pods []corev1.Pod) map[netip.Addr]struct{} {
 		if p.DeletionTimestamp != nil || p.Status.Phase != corev1.PodRunning {
 			continue
 		}
-		if ip, err := netip.ParseAddr(strings.TrimSpace(p.Status.PodIP)); err == nil && ip.IsValid() {
-			out[ip.Unmap()] = struct{}{}
-		}
 		for _, entry := range p.Status.PodIPs {
-			if ip, err := netip.ParseAddr(strings.TrimSpace(entry.IP)); err == nil && ip.IsValid() {
+			if ip, err := netip.ParseAddr(strings.TrimSpace(entry.IP)); err == nil {
 				out[ip.Unmap()] = struct{}{}
 			}
 		}

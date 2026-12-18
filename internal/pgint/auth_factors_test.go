@@ -24,7 +24,7 @@ func TestOwnerPasswordFallbackPGAndPasskeyDelete(t *testing.T) {
 		t.Fatalf("CreatePasskeyCredential: %v", err)
 	}
 
-	if err := repo.SetOwnerPasswordFallback(ctx, o1.ID, "hash-1", true); err != nil {
+	if err := repo.SetOwnerPasswordFallback(ctx, o1.ID, "hash-1"); err != nil {
 		t.Fatalf("SetOwnerPasswordFallback(o1, enable): %v", err)
 	}
 	raw, err := repo.GetSetting(ctx, "owner_password_fallback")
@@ -39,16 +39,14 @@ func TestOwnerPasswordFallbackPGAndPasskeyDelete(t *testing.T) {
 		t.Fatalf("owner_password_fallback = %q (%v), want \"enabled\"", string(raw), err)
 	}
 
-	// Passkey deletion must query platform_settings (not settings) and allow delete while fallback password is enabled.
 	if err := repo.DeletePasskeyCredential(ctx, o1.ID, pkID); err != nil {
 		t.Fatalf("DeletePasskeyCredential with owner fallback enabled = %v, want nil", err)
 	}
 
-	// Second owner also enables fallback password; disabling o1 leaves global flag enabled and wipes o1 hash.
-	if err := repo.SetOwnerPasswordFallback(ctx, o2.ID, "hash-2", true); err != nil {
+	if err := repo.SetOwnerPasswordFallback(ctx, o2.ID, "hash-2"); err != nil {
 		t.Fatalf("SetOwnerPasswordFallback(o2, enable): %v", err)
 	}
-	if err := repo.SetOwnerPasswordFallback(ctx, o1.ID, "", false); err != nil {
+	if err := repo.SetOwnerPasswordFallback(ctx, o1.ID, ""); err != nil {
 		t.Fatalf("SetOwnerPasswordFallback(o1, disable): %v", err)
 	}
 	h1, err := repo.GetOwnerPasswordHash(ctx, o1.ID)
@@ -65,7 +63,7 @@ func TestOwnerPasswordFallbackPGAndPasskeyDelete(t *testing.T) {
 	}
 
 	// Disabling the last owner with a password clears the global setting cleanly.
-	if err := repo.SetOwnerPasswordFallback(ctx, o2.ID, "", false); err != nil {
+	if err := repo.SetOwnerPasswordFallback(ctx, o2.ID, ""); err != nil {
 		t.Fatalf("SetOwnerPasswordFallback(o2, disable): %v", err)
 	}
 	raw, err = repo.GetSetting(ctx, "owner_password_fallback")

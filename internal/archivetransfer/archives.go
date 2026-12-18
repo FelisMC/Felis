@@ -98,11 +98,7 @@ func (s *Server) putArchive(r *http.Request, name string) error {
 	if err != nil {
 		return err
 	}
-	limit := s.Limit
-	if limit <= 0 {
-		limit = DefaultLimit
-	}
-	bound := min(limit, available)
+	bound := min(sizeLimit(s.Limit), available)
 	if bound <= 0 {
 		return backup.ErrNoRoom
 	}
@@ -152,7 +148,7 @@ func (c Client) archiveRequest(ctx context.Context, method, name, want string, b
 	if want != "" {
 		req.Header.Set(SHA256Header, strings.ToLower(want))
 	}
-	hc := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	hc := &http.Client{CheckRedirect: noRedirect}
 	return hc.Do(req)
 }
 

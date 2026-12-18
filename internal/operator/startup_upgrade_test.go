@@ -26,7 +26,6 @@ func TestOperatorUpgradeKeepsRunningServerPod(t *testing.T) {
 	existing := desired.DeepCopy()
 	containers := existing.Spec.Template.Spec.Containers
 	game := &containers[slices.IndexFunc(containers, func(c corev1.Container) bool { return c.Name == containerName })]
-	// Templates stamped before the policy existed left it empty.
 	game.TerminationMessagePolicy = ""
 	stamp, err := podTemplateStamp(&existing.Spec.Template, "felis:test")
 	if err != nil {

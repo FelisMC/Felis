@@ -366,8 +366,7 @@ func (a *API) handleExportBackup(w http.ResponseWriter, r *http.Request) {
 		err = ErrNotFound
 	}
 	if errors.Is(err, ErrNotFound) {
-		writeError(w, r, newError(http.StatusNotFound, "no_backup", "no matching backup exists"))
-		return
+		err = errNoBackup
 	}
 	if err != nil {
 		writeError(w, r, err)

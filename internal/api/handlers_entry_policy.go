@@ -186,7 +186,7 @@ func (a *API) handleSetEntryPolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	enablingLobby := !a.NoLobby && body.UseLobby && !current.UseLobby
-	persistLobbyEULA, err := a.checkLobbyEULAOnEnable(r.Context(), enablingLobby, current.UseLobby, body.AcceptLobbyEULA)
+	persistLobbyEULA, err := a.checkLobbyEULAOnEnable(r.Context(), enablingLobby, body.AcceptLobbyEULA)
 	if err != nil {
 		writeError(w, r, err)
 		return

@@ -69,12 +69,7 @@ func (a *API) handleRevokeMyOtherSessions(w http.ResponseWriter, r *http.Request
 		writeError(w, r, err)
 		return
 	}
-	keepDev, _ := a.knownDeviceID(r, p.UserID)
-	if err := a.Repo.RevokeTrustedDevices(r.Context(), p.UserID, keepDev, a.now()); err != nil {
-		writeError(w, r, err)
-		return
-	}
-	if err := a.Repo.RevokeAllUserAPITokens(r.Context(), p.UserID, a.now()); err != nil {
+	if err := a.revokeOtherCredentials(r, p.UserID); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -103,13 +98,18 @@ func (a *API) revokeOtherSessionsAfter(r *http.Request, change string) {
 	if n > 0 {
 		metrics.SessionsRevokedTotal.WithLabelValues("security").Add(float64(n))
 	}
-	keepDev, _ := a.knownDeviceID(r, p.UserID)
-	if err := a.Repo.RevokeTrustedDevices(r.Context(), p.UserID, keepDev, a.now()); err != nil {
-		log.Printf("api: revoke other trusted devices after %s (request_id=%s): %v", change, requestIDFromContext(r.Context()), err)
+	if err := a.revokeOtherCredentials(r, p.UserID); err != nil {
+		log.Printf("api: revoke other devices and api tokens after %s (request_id=%s): %v", change, requestIDFromContext(r.Context()), err)
 	}
-	if err := a.Repo.RevokeAllUserAPITokens(r.Context(), p.UserID, a.now()); err != nil {
-		log.Printf("api: revoke api tokens after %s (request_id=%s): %v", change, requestIDFromContext(r.Context()), err)
-	}
+}
+
+// revokeOtherCredentials revokes every trusted device except the caller's, and every API token.
+func (a *API) revokeOtherCredentials(r *http.Request, userID string) error {
+	keepDev, _ := a.knownDeviceID(r, userID)
+	return errors.Join(
+		a.Repo.RevokeTrustedDevices(r.Context(), userID, keepDev, a.now()),
+		a.Repo.RevokeAllUserAPITokens(r.Context(), userID, a.now()),
+	)
 }
 
 func callerSessionHash(r *http.Request, p *Principal) string {

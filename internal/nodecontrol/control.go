@@ -35,7 +35,7 @@ func validNodeName(name string) bool {
 }
 
 type Request struct {
-	Action             string            `json:"action"`
+	Action             Action            `json:"action"`
 	Name               string            `json:"name,omitempty"`
 	SSHTarget          string            `json:"sshTarget,omitempty"`
 	ExternalIP         string            `json:"externalIP,omitempty"`

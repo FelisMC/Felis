@@ -22,12 +22,15 @@ import (
 // offsiteStatusConfigMap keeps a Helm install's sync record and writer id, which a pod's disk would lose.
 const offsiteStatusConfigMap = "felis-offsite-status"
 
-var offsiteStatusKeys = []string{filepath.Base(offsite.DefaultStatusFile), offsite.HostIDFile}
+var (
+	offsiteStatusKey  = filepath.Base(offsite.DefaultStatusFile)
+	offsiteStatusKeys = []string{offsiteStatusKey, offsite.HostIDFile}
+)
 
-// offsiteStatusPath is file, or with configMap named, a scratch copy of what that ConfigMap keeps; finish(true) puts what the run left back, and finish drops the copy.
-func offsiteStatusPath(file, configMap string) (string, func(save bool) error, error) {
+// offsiteStatusPath is file, or with configMap named, a scratch copy of what that ConfigMap keeps, which finish puts back.
+func offsiteStatusPath(file, configMap string) (string, func() error, error) {
 	if configMap == "" {
-		return file, func(bool) error { return nil }, nil
+		return file, func() error { return nil }, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -46,8 +49,8 @@ func offsiteStatusPath(file, configMap string) (string, func(save bool) error, e
 	return path, finish, err
 }
 
-// pullOffsiteStatus copies the ConfigMap's keys into dir; finish(true) writes what dir then holds back, creating the ConfigMap on the first run.
-func pullOffsiteStatus(ctx context.Context, cl client.Client, key client.ObjectKey, dir string) (string, func(save bool) error, error) {
+// pullOffsiteStatus copies the ConfigMap's keys into dir; finish writes what dir then holds back, creating the ConfigMap on the first run.
+func pullOffsiteStatus(ctx context.Context, cl client.Client, key client.ObjectKey, dir string) (string, func() error, error) {
 	var cm corev1.ConfigMap
 	if err := cl.Get(ctx, key, &cm); err != nil && !apierrors.IsNotFound(err) {
 		return "", nil, fmt.Errorf("read ConfigMap %s: %w", key.Name, err)
@@ -59,14 +62,11 @@ func pullOffsiteStatus(ctx context.Context, cl client.Client, key client.ObjectK
 			}
 		}
 	}
-	finish := func(save bool) error {
+	finish := func() error {
 		defer os.RemoveAll(dir)
-		if save {
-			return pushOffsiteStatus(cl, key, dir)
-		}
-		return nil
+		return pushOffsiteStatus(cl, key, dir)
 	}
-	return filepath.Join(dir, offsiteStatusKeys[0]), finish, nil
+	return filepath.Join(dir, offsiteStatusKey), finish, nil
 }
 
 func pushOffsiteStatus(cl client.Client, key client.ObjectKey, dir string) error {
@@ -110,7 +110,7 @@ func readOffsiteStatusConfigMap(ctx context.Context, cl client.Client, key clien
 	if err != nil {
 		return nil, err
 	}
-	raw := cm.Data[offsiteStatusKeys[0]]
+	raw := cm.Data[offsiteStatusKey]
 	if raw == "" {
 		return nil, nil
 	}

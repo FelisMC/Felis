@@ -107,7 +107,7 @@ func (p RconProber) Probe(ctx context.Context, addr, password string) (PlayerCou
 	return pc, nil
 }
 
-// probeFailureMessage names the kind of failure in a stable sentence, so changing error text never rewrites status.
+// probeFailureMessage names the kind of failure in a stable sentence.
 func probeFailureMessage(err error) (string, bool) {
 	var netErr net.Error
 	switch {

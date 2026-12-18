@@ -243,7 +243,7 @@ func buildStatefulSetWith(server *v1alpha1.MinecraftServer, replicas int32, o po
 	// Prepare volume ownership before forwarding config, then wait for egress policy before executing the server image.
 	initContainers := []corev1.Container{prepareDataInitContainer(felisImage)}
 	if server.Labels[v1alpha1.LabelSystemRole] != naming.SystemLoginServer {
-		initContainers = append(initContainers, forwardingInitContainer(felisImage, needsForwardingSecret(server)))
+		initContainers = append(initContainers, forwardingInitContainer(felisImage, server))
 		if server.Labels[v1alpha1.LabelSystemRole] == naming.SystemLobbyServer {
 			container.Env = append(container.Env, corev1.EnvVar{Name: "FELIS_MANAGED_FORWARDING", Value: "true"})
 		}
@@ -368,7 +368,7 @@ func applySoftware(pod *corev1.PodSpec, server *v1alpha1.MinecraftServer, o podO
 		Resources:       server.Spec.Resources,
 		SecurityContext: hardenedContainerSecurityContext(true),
 	}
-	forwarding := forwardingInitContainer(o.FelisImage, needsForwardingSecret(server))
+	forwarding := forwardingInitContainer(o.FelisImage, server)
 	forwarding.Env = append(forwarding.Env, corev1.EnvVar{Name: envSoftware, Value: spec})
 
 	var inits []corev1.Container
@@ -466,9 +466,9 @@ func forwardingSecretEnvVar() corev1.EnvVar {
 }
 
 // forwardingInitContainer merges Paper forwarding config as the game UID after prepare-data; Limbo handles its own format.
-func forwardingInitContainer(felisImage string, includeSecret bool) corev1.Container {
+func forwardingInitContainer(felisImage string, server *v1alpha1.MinecraftServer) corev1.Container {
 	var env []corev1.EnvVar
-	if includeSecret {
+	if needsForwardingSecret(server) {
 		env = append(env, forwardingSecretEnvVar())
 	}
 	return corev1.Container{

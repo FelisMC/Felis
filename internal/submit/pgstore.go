@@ -107,11 +107,11 @@ func (s *PGStore) cas(ctx context.Context, q string, args ...any) (bool, error) 
 	return n > 0, err
 }
 
-func (s *PGStore) ApproveSubmission(ctx context.Context, id string, reviewer Reviewer, imageRef, digest string, at time.Time) (bool, error) {
+func (s *PGStore) ApproveSubmission(ctx context.Context, id, reviewedBy, imageRef, digest string, at time.Time) (bool, error) {
 	const q = `UPDATE image_submissions
 		SET status = 'approved', image_ref = $2, reviewed_by = $3, reviewed_at = $4
 		WHERE id = $1 AND status = 'pending_review' AND COALESCE(context_sha256, '') = $5`
-	return s.cas(ctx, q, id, imageRef, reviewer.Name, at, digest)
+	return s.cas(ctx, q, id, imageRef, reviewedBy, at, digest)
 }
 
 func (s *PGStore) SetContextDigest(ctx context.Context, id, digest string, at time.Time) (bool, error) {

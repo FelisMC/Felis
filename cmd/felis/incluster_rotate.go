@@ -74,16 +74,13 @@ func (c *inClusterNodeControl) rotateCallerToken(ctx context.Context, ct naming.
 	if err != nil {
 		return fmt.Errorf("generate a token: %w", err)
 	}
-	namespaces := []string{c.controlNS}
-	if ns := map[string]string{"minecraft": c.worldNamespace(), "build": c.buildNamespace()}[ct.Replica]; ns != "" && ns != c.controlNS {
-		namespaces = append(namespaces, ns)
-	}
-	for _, ns := range namespaces {
-		if err := c.patchSecret(ctx, ns, ct.Secret, map[string][]byte{naming.ServiceTokenSecretKey: []byte(tok)}, out); err != nil {
-			return err
-		}
+	replicaNS := map[string]string{"minecraft": c.worldNamespace(), "build": c.buildNamespace()}[ct.Replica]
+	if err := c.patchReplicatedSecret(ctx, replicaNS, ct.Secret, map[string][]byte{naming.ServiceTokenSecretKey: []byte(tok)}, out); err != nil {
+		return err
 	}
 	switch ct.Caller {
+	case "ops":
+		// felis-api restarts once the task ends.
 	case "velocity":
 		return c.restartProxy(ctx, out)
 	case "limbo":
@@ -93,8 +90,21 @@ func (c *inClusterNodeControl) rotateCallerToken(ctx context.Context, ct naming.
 		fmt.Fprintln(out, "The login space restarts on the new token.")
 	case "build":
 		fmt.Fprintln(out, "The next build reads the new token; a build fetching its context at this moment can be started again.")
+	default:
+		return fmt.Errorf("no restart step for caller %q", ct.Caller)
 	}
 	return nil
+}
+
+// patchReplicatedSecret patches the Secret in the control namespace and in its replica namespace, if any.
+func (c *inClusterNodeControl) patchReplicatedSecret(ctx context.Context, replicaNS, name string, data map[string][]byte, out io.Writer) error {
+	if err := c.patchSecret(ctx, c.controlNS, name, data, out); err != nil {
+		return err
+	}
+	if replicaNS == "" || replicaNS == c.controlNS {
+		return nil
+	}
+	return c.patchSecret(ctx, replicaNS, name, data, out)
 }
 
 func (c *inClusterNodeControl) rotateRegistryAuth(ctx context.Context, out io.Writer) error {
@@ -126,14 +136,8 @@ func (c *inClusterNodeControl) rotateForwardingSecret(ctx context.Context, out i
 	if err != nil {
 		return fmt.Errorf("generate a secret: %w", err)
 	}
-	namespaces := []string{c.controlNS}
-	if ns != c.controlNS {
-		namespaces = append(namespaces, ns)
-	}
-	for _, n := range namespaces {
-		if err := c.patchSecret(ctx, n, naming.ForwardingSecretName, map[string][]byte{naming.ForwardingSecretKey: []byte(tok)}, out); err != nil {
-			return err
-		}
+	if err := c.patchReplicatedSecret(ctx, ns, naming.ForwardingSecretName, map[string][]byte{naming.ForwardingSecretKey: []byte(tok)}, out); err != nil {
+		return err
 	}
 	for i := range restart {
 		p := &restart[i]
@@ -158,7 +162,10 @@ func (c *inClusterNodeControl) rotateDBPassword(ctx context.Context, out io.Writ
 		return err
 	}
 	u, err := neturl.Parse(cfg.Database.URL)
-	if err != nil || u.User == nil || u.User.Username() == "" {
+	if err != nil {
+		return fmt.Errorf("[database] url in felis.toml: %w", err)
+	}
+	if u.User == nil || u.User.Username() == "" {
 		return errors.New("[database] url in felis.toml names no role")
 	}
 	role := u.User.Username()
@@ -167,10 +174,8 @@ func (c *inClusterNodeControl) rotateDBPassword(ctx context.Context, out io.Writ
 	if err != nil {
 		return fmt.Errorf("generate a password: %w", err)
 	}
-	next, err := withPassword(cfg.Database.URL, password)
-	if err != nil {
-		return err
-	}
+	u.User = neturl.UserPassword(role, password)
+	next := u.String()
 	if err := c.setRolePassword(ctx, role, password); err != nil {
 		return fmt.Errorf("set the role's password: %w", err)
 	}
@@ -224,7 +229,7 @@ func (c *inClusterNodeControl) totpUnderFactorKey(ctx context.Context) error {
 		return errors.New("felis-api has no dedicated TOTP key (Secret felis-factor-key)")
 	}
 	if c.db == nil {
-		return nil
+		return errors.New("felis-api has no database connection")
 	}
 	rows, err := c.db.QueryContext(ctx, "SELECT user_id::text, secret_enc FROM user_totp")
 	if err != nil {
@@ -347,15 +352,6 @@ func randomToken() (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(b), nil
-}
-
-func withPassword(raw, password string) (string, error) {
-	u, err := neturl.Parse(raw)
-	if err != nil || u.User == nil || u.User.Username() == "" {
-		return "", errors.New("its [database] url names no role")
-	}
-	u.User = neturl.UserPassword(u.User.Username(), password)
-	return u.String(), nil
 }
 
 // scramVerifier is a SCRAM-SHA-256 verifier (RFC 5802/7677), so ALTER ROLE never carries the password.

@@ -65,8 +65,6 @@ var controlDeployments = []struct {
 // ClusterPrefixes retain alert state when the Kubernetes API cannot be reached.
 var ClusterPrefixes = []string{"deployment/", "system-server/", "server-failed/", "job-failed/", "reaper-stale", "node/", "k3s-certs/"}
 
-const velocityName = "felis-velocity"
-
 type Cluster struct {
 	Client             client.Client
 	ControlNamespace   string
@@ -199,22 +197,26 @@ func (c Cluster) deployment(ctx context.Context, name, impact, impactEN string) 
 
 // velocityReplicas reads the game proxy, a DaemonSet under controller HA and a Deployment otherwise; a disabled proxy reads as 0 of 0.
 func (c Cluster) velocityReplicas(ctx context.Context) (available, want int32, err error) {
-	key := client.ObjectKey{Namespace: c.ControlNamespace, Name: velocityName}
+	key := client.ObjectKey{Namespace: c.ControlNamespace, Name: platform.VelocityName}
 	var d appsv1.Deployment
-	if err := c.Client.Get(ctx, key, &d); err == nil {
+	err = c.Client.Get(ctx, key, &d)
+	if err == nil {
 		want = 1
 		if d.Spec.Replicas != nil {
 			want = *d.Spec.Replicas
 		}
 		return d.Status.AvailableReplicas, want, nil
-	} else if !apierrors.IsNotFound(err) {
-		return 0, 0, fmt.Errorf("get deployment %s: %w", velocityName, err)
+	}
+	if !apierrors.IsNotFound(err) {
+		return 0, 0, fmt.Errorf("get deployment %s: %w", platform.VelocityName, err)
 	}
 	var ds appsv1.DaemonSet
-	if err := c.Client.Get(ctx, key, &ds); apierrors.IsNotFound(err) {
+	err = c.Client.Get(ctx, key, &ds)
+	if apierrors.IsNotFound(err) {
 		return 0, 0, nil
-	} else if err != nil {
-		return 0, 0, fmt.Errorf("get daemonset %s: %w", velocityName, err)
+	}
+	if err != nil {
+		return 0, 0, fmt.Errorf("get daemonset %s: %w", platform.VelocityName, err)
 	}
 	return ds.Status.NumberAvailable, ds.Status.DesiredNumberScheduled, nil
 }
@@ -224,16 +226,16 @@ func velocityFinding(ns string, available, want int32) *Finding {
 		return nil
 	}
 	f := &Finding{
-		Key: "deployment/" + velocityName, Severity: Critical, For: controlPlaneFor,
-		Summary:   fmt.Sprintf("游戏代理 %s 没有可用副本（%d/%d 可用）：玩家无法进入游戏", velocityName, available, want),
-		SummaryEN: fmt.Sprintf("the game proxy %s has no available pod (%d/%d available): no player can join", velocityName, available, want),
+		Key: "deployment/" + platform.VelocityName, Severity: Critical, For: controlPlaneFor,
+		Summary:   fmt.Sprintf("游戏代理 %s 没有可用副本（%d/%d 可用）：玩家无法进入游戏", platform.VelocityName, available, want),
+		SummaryEN: fmt.Sprintf("the game proxy %s has no available pod (%d/%d available): no player can join", platform.VelocityName, available, want),
 		Hint: fmt.Sprintf("kubectl -n %s get pods -l app.kubernetes.io/component=velocity -o wide; kubectl -n %s logs -l app.kubernetes.io/component=velocity --tail 200",
 			ns, ns),
 	}
 	if available > 0 {
 		f.Severity = Warning
-		f.Summary = fmt.Sprintf("游戏代理 %s 只有 %d/%d 个副本可用：从其余控制节点连入的玩家无法进入游戏", velocityName, available, want)
-		f.SummaryEN = fmt.Sprintf("only %d of %d game proxy %s pods are available: players who connect through the other controllers cannot join", available, want, velocityName)
+		f.Summary = fmt.Sprintf("游戏代理 %s 只有 %d/%d 个副本可用：从其余控制节点连入的玩家无法进入游戏", platform.VelocityName, available, want)
+		f.SummaryEN = fmt.Sprintf("only %d of %d game proxy %s pods are available: players who connect through the other controllers cannot join", available, want, platform.VelocityName)
 	}
 	return f
 }
@@ -385,7 +387,7 @@ func PostgresDown(err error) Finding {
 	}
 }
 
-// RecordedBackupFinding measures the daily bundle's age from the status the backup Job records, for bundles on a volume this run does not mount; st is nil when none is recorded.
+// RecordedBackupFinding measures the daily bundle's age from the recorded backup status, which is nil when none is recorded.
 func RecordedBackupFinding(st *dbbackup.Status, now time.Time) *Finding {
 	if st != nil && now.Sub(st.Daily()) <= maxBackupAge {
 		return nil

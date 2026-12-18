@@ -120,10 +120,9 @@ func cmdWatchdog(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// watchdogFlags are felis watchdog's flags; felis doctor reads them back from
-// the felis-watchdog CronJob, so it checks what the CronJob's runs check.
 const defaultIgnoreFile = "/var/lib/felis/watchdog/ignored.json"
 
+// watchdogFlags are felis watchdog's flags, which felis doctor reads back from the felis-watchdog CronJob.
 type watchdogFlags struct {
 	cfgPath, statePath, fallbackState, quietPath, ignorePath string
 	diskPaths, controlNS                                     string
@@ -209,11 +208,9 @@ func watchdogProbes(ctx context.Context, w watchdogFlags, cfg *config.Config, no
 	}
 	report.Findings = append(report.Findings, watchdog.DiskFindings(splitList(w.diskPaths))...)
 	add(watchdog.MemoryFinding("/proc/meminfo"))
-	add(watchdog.ClockFinding(clockStatus()))
+	add(watchdog.ClockFinding(watchdog.ClockStatus()))
 	return cl, owners, ownersErr
 }
-
-var clockStatus = watchdog.ClockStatus
 
 // Heartbeat failure includes undelivered alerts or unsaved state that would repeat notifications.
 func failureReport(unheard string, mailFailed bool, saveErr error, open bool, r watchdog.Report) string {

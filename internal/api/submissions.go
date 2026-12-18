@@ -41,9 +41,6 @@ type SubmissionService interface {
 }
 
 func reviewerIdentity(p *Principal) string {
-	if p == nil {
-		return ""
-	}
 	if email := strings.TrimSpace(p.Email); email != "" {
 		return email
 	}
@@ -259,9 +256,7 @@ func (a *API) handleListSubmissions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	opts := submissionListOpts(r)
-	if p := principalFromContext(r.Context()); p != nil {
-		opts.Reviewer = p.UserID
-	}
+	opts.Reviewer = principalFromContext(r.Context()).UserID
 	page, err := a.Submissions.List(r.Context(), opts)
 	if err != nil {
 		writeSubmitError(w, r, err)
@@ -477,10 +472,8 @@ func (a *API) handleAdminSubmissionContext(w http.ResponseWriter, r *http.Reques
 	if !streamSubmissionContext(w, r, rc, digest) || digest == "" || !reviewerFetched(r) {
 		return
 	}
-	if p := principalFromContext(r.Context()); p != nil && p.UserID != "" {
-		if err := a.Submissions.RecordReviewDownload(r.Context(), id, p.UserID, digest); err != nil {
-			log.Printf("api: record review download for %s (request_id=%s): %v", id, requestIDFromContext(r.Context()), err)
-		}
+	if err := a.Submissions.RecordReviewDownload(r.Context(), id, principalFromContext(r.Context()).UserID, digest); err != nil {
+		log.Printf("api: record review download for %s (request_id=%s): %v", id, requestIDFromContext(r.Context()), err)
 	}
 }
 

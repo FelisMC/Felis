@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,7 +13,6 @@ import (
 	"time"
 
 	"felis.lolicon.best/internal/config"
-	"felis.lolicon.best/internal/nodecontrol"
 	"felis.lolicon.best/internal/platform"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -43,36 +41,12 @@ func restoreHostCluster(cfgPath, taskID string, o restoreOptions, stdout, stderr
 		return 1
 	}
 	ns := podNamespace()
-	tasks := clusterTasks{cl: cl, ns: ns}
 	ctx, cancel := signalTimeout(12 * time.Hour)
 	defer cancel()
-	t, err := tasks.get(ctx, taskID)
-	if err != nil {
-		fmt.Fprintf(stderr, "felis restore-host: read task %s: %v\n", taskID, err)
-		return 1
-	}
-	if t.State == nodecontrol.TaskStateRunning {
-		var log bytes.Buffer
-		out := io.MultiWriter(stdout, &log)
+	return runClusterTask(ctx, cl, ns, taskID, "felis restore-host", func(ctx context.Context, out io.Writer) error {
 		r := &clusterRestoreRunner{exe: exe, cfg: cfg, cfgPath: cfgPath, cl: cl, ns: ns, stdout: out, stderr: out}
-		runErr := r.run(ctx, o)
-		if runErr != nil {
-			fmt.Fprintf(out, "felis restore-host: %v\n", runErr)
-		}
-		record, cancelRecord := context.WithTimeout(context.Background(), time.Minute)
-		defer cancelRecord()
-		// A failed record leaves the task running for felis-api to settle.
-		if err := tasks.finish(record, taskID, runErr, tail(log.String(), keptTaskLogLimit)); err != nil {
-			fmt.Fprintf(stderr, "felis restore-host: record the outcome in task %s: %v\n", taskID, err)
-		}
-	}
-	start, cancelStart := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancelStart()
-	if err := scaleClusterControlPlane(start, cl, ns, 1, stdout); err != nil {
-		fmt.Fprintf(stderr, "felis restore-host: %v\n", err)
-		return 1
-	}
-	return 0
+		return r.run(ctx, o)
+	}, stdout, stderr)
 }
 
 // clusterRestoreRunner carries the rebuild out from a pod, through the cluster's API and services.
@@ -161,11 +135,6 @@ func (c *clusterRestoreRunner) applyServers(ctx context.Context, list []byte) er
 			return fmt.Errorf("create server %s: %w", obj.GetName(), err)
 		}
 	}
-	return nil
-}
-
-func (c *clusterRestoreRunner) systemServers(context.Context) error {
-	fmt.Fprintln(c.stdout, "felis-api creates them as it starts")
 	return nil
 }
 

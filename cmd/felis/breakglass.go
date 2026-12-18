@@ -19,6 +19,7 @@ import (
 	"felis.lolicon.best/internal/api"
 	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/mailsettings"
+	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/platform"
 	"felis.lolicon.best/internal/store"
 
@@ -58,8 +59,8 @@ func cmdBreakGlass(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	// Host root, or exec rights into the felis-api pod, is the only authority; os.Geteuid() is -1 on non-Unix.
-	if os.Geteuid() != 0 && os.Getenv("KUBERNETES_SERVICE_HOST") == "" {
+	// Only host root or an exec into the felis-api pod may open the console.
+	if os.Geteuid() != 0 && !inClusterPod() {
 		fmt.Fprintln(stderr, "felis break-glass: refused — the break-glass emergency console must run as root (try: sudo felis break-glass)")
 		return 1
 	}
@@ -413,7 +414,7 @@ func defaultPanelHostname(rootDomain, configured string) string {
 		return h
 	}
 	if rootDomain != "" {
-		return "console." + rootDomain
+		return naming.PanelHostPrefix + rootDomain
 	}
 	return ""
 }
@@ -423,7 +424,7 @@ func defaultAdminHostname(rootDomain, configured string) string {
 		return h
 	}
 	if rootDomain != "" {
-		return "op.console." + rootDomain
+		return naming.AdminHostPrefix + rootDomain
 	}
 	return ""
 }

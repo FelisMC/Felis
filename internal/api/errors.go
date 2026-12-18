@@ -86,6 +86,7 @@ var (
 	errForbidden   = newError(http.StatusForbidden, "forbidden", "not permitted")
 	errWrongCaller = newError(http.StatusForbidden, "wrong_caller", "this token's caller may not use this route")
 	errBadRequest  = newError(http.StatusBadRequest, "bad_request", "invalid request")
+	errNoBackup    = newError(http.StatusNotFound, "no_backup", "no matching backup exists")
 )
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

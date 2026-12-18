@@ -66,10 +66,13 @@ func podMigrationManager(cfgPath string) (*distributed.Manager, error) {
 		return nil, err
 	}
 	m, err := distributionManager(cl, cfg, os.Getenv("FELIS_IMAGE"))
-	if err == nil && m == nil {
-		err = errors.New("server migration needs the distributed deployment, which this installation does not run")
+	if err != nil {
+		return nil, err
 	}
-	return m, err
+	if m == nil {
+		return nil, errors.New("server migration needs the distributed deployment, which this installation does not run")
+	}
+	return m, nil
 }
 
 func runMigrationAction(ctx context.Context, m *distributed.Manager, action, name, target, id, cfgPath string, stderr io.Writer) (distributed.Operation, int, error) {

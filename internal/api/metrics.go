@@ -43,22 +43,31 @@ type settingGetter interface {
 // RegisterDBBackupStatus exports the newest backup of each label that felis db backup recorded.
 func RegisterDBBackupStatus(settings settingGetter) error {
 	return apiRegistry.Register(metrics.DBBackupCollector(func(ctx context.Context) ([]metrics.BackupStamp, error) {
-		raw, err := settings.GetSetting(ctx, dbbackup.StatusKey)
-		if errors.Is(err, ErrNotFound) {
-			return nil, nil
-		}
-		if err != nil {
+		st, err := recordedDBBackup(ctx, settings)
+		if err != nil || st == nil {
 			return nil, err
 		}
-		var st dbbackup.Status
-		if err := json.Unmarshal(raw, &st); err != nil {
-			return nil, err
-		}
-		return backupStamps(st), nil
+		return backupStamps(*st), nil
 	}))
 }
 
-// backupStamps keeps the first entry of each label, since the status names the newest bundle and lists the rest newest first.
+// recordedDBBackup returns the status felis db backup last recorded, or nil when none has.
+func recordedDBBackup(ctx context.Context, settings settingGetter) (*dbbackup.Status, error) {
+	raw, err := settings.GetSetting(ctx, dbbackup.StatusKey)
+	if errors.Is(err, ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var st dbbackup.Status
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return nil, err
+	}
+	return &st, nil
+}
+
+// backupStamps keeps the newest entry of each label.
 func backupStamps(st dbbackup.Status) []metrics.BackupStamp {
 	seen := map[string]bool{}
 	var out []metrics.BackupStamp

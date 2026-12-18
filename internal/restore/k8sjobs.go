@@ -31,11 +31,7 @@ func (k *K8sJobs) CreateRestoreJob(ctx context.Context, p JobParams) error {
 			return fmt.Errorf("restore: remote archive token is required")
 		}
 		if p.TokenSecretName == "" {
-			name, err := randomRestoreTokenSecretName()
-			if err != nil {
-				return err
-			}
-			p.TokenSecretName = name
+			p.TokenSecretName = randomRestoreTokenSecretName()
 		}
 	}
 	job, err := RestoreJob(p)
@@ -104,12 +100,10 @@ func (k *K8sJobs) CreateRestoreJob(ctx context.Context, p JobParams) error {
 	return k.recreate(ctx, job, secret)
 }
 
-func randomRestoreTokenSecretName() (string, error) {
+func randomRestoreTokenSecretName() string {
 	var b [8]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", fmt.Errorf("restore: generate token secret name: %w", err)
-	}
-	return "restore-tok-" + hex.EncodeToString(b[:]), nil
+	_, _ = rand.Read(b[:])
+	return "restore-tok-" + hex.EncodeToString(b[:])
 }
 
 func (k *K8sJobs) ownSecret(ctx context.Context, secret *corev1.Secret, job *batchv1.Job) error {

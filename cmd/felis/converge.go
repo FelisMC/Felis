@@ -26,7 +26,7 @@ func cmdConverge(args []string, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
-	return runInPod("felis converge", nodecontrol.Request{Action: "converge", ConfirmMaintenance: true,
+	return runInPod("felis converge", nodecontrol.Request{Action: nodecontrol.ActionConverge, ConfirmMaintenance: true,
 		Params: map[string]string{"userRcon": strconv.FormatBool(*userRcon)}}, stdout, stderr)
 }
 

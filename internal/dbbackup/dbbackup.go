@@ -119,7 +119,7 @@ type Listed struct {
 	Created time.Time `json:"created"`
 }
 
-// Daily is when the newest daily bundle was taken, so a newer manual or pre-migration bundle cannot hide a stopped daily schedule.
+// Daily is when the newest daily bundle was taken.
 func (s Status) Daily() time.Time {
 	if s.Label == LabelDaily {
 		return s.At
@@ -509,7 +509,7 @@ func Backup(ctx context.Context, o BackupOptions) (string, error) {
 	if err := os.MkdirAll(o.Dir, 0o700); err != nil {
 		return "", err
 	}
-	// A mounted volume belongs to its provisioner and may refuse the chmod; every bundle is written 0600 regardless.
+	// Mounted volumes may refuse the chmod.
 	if err := os.Chmod(o.Dir, 0o700); err != nil && !errors.Is(err, fs.ErrPermission) {
 		return "", err
 	}
@@ -594,7 +594,7 @@ func listArchive(ctx context.Context, c conn, t Tools, path string) error {
 	return err
 }
 
-// record upserts st into platform_settings, setting DailyAt and Bundles from st.Dir; the JSON goes in as a psql variable over stdin because -c does not interpolate.
+// record upserts st into platform_settings with DailyAt and Bundles taken from st.Dir.
 func record(ctx context.Context, c conn, t Tools, st Status) error {
 	if all, err := List(st.Dir); err == nil {
 		if d, ok := Newest(all, LabelDaily); ok {
@@ -610,6 +610,7 @@ func record(ctx context.Context, c conn, t Tools, st Status) error {
 		return err
 	}
 	cmd := t.command(ctx, c, t.psql(), "-X", "-q", "-w", "-v", "ON_ERROR_STOP=1", "-v", "v="+string(v), "-d", t.dsn(c))
+	// psql interpolates :'v' only in script input, never in -c.
 	cmd.Stdin = strings.NewReader("INSERT INTO platform_settings (key, value) VALUES ('" + StatusKey + "', :'v'::jsonb)\n" +
 		"ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();\n")
 	_, err = run(cmd)

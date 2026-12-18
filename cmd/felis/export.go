@@ -94,7 +94,7 @@ func cmdExport(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// errExportAbandoned means nobody finished the download, which is the user's choice and no fault of the export.
+// errExportAbandoned means nobody finished the download.
 var errExportAbandoned = errors.New("the download was abandoned")
 
 // archiveType is the content type of a world or backup export.
@@ -264,12 +264,7 @@ func putExport(ctx context.Context, target, token, contentType string, body io.R
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", contentType)
-	transport := podnet.Transport()
-	transport.ResponseHeaderTimeout = 10 * time.Minute
-	client := &http.Client{
-		Transport:     transport,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
+	client := podnet.Client(10 * time.Minute)
 	defer client.CloseIdleConnections()
 	resp, err := client.Do(req)
 	if err != nil {

@@ -142,7 +142,7 @@ type FailoverPlan struct {
 }
 
 func validNode(name string) bool {
-	return nodecontrol.Request{Action: "fence", Name: name, ConfirmMaintenance: true}.Validate() == nil
+	return nodecontrol.Request{Action: nodecontrol.ActionFence, Name: name, ConfirmMaintenance: true}.Validate() == nil
 }
 
 func buildFailoverPlanBase(nodes []distributed.Node, node string) (FailoverPlan, bool) {
@@ -343,14 +343,14 @@ func (a *API) ensureFence(ctx context.Context, node, actor string) (*nodecontrol
 		return nil, err
 	}
 	for _, t := range tasks {
-		if t.State == nodecontrol.TaskStateRunning && t.Request.Action == "fence" && t.Request.Name == node {
+		if t.State == nodecontrol.TaskStateRunning && t.Request.Action == nodecontrol.ActionFence && t.Request.Name == node {
 			return nil, nil
 		}
 	}
 	if _, ok := a.fenceLimiter().reserve(node, fenceRetry); !ok {
 		return nil, nil
 	}
-	task, err := a.NodeControl.Start(ctx, nodecontrol.Request{Action: "fence", Name: node, ConfirmMaintenance: true}, actor)
+	task, err := a.NodeControl.Start(ctx, nodecontrol.Request{Action: nodecontrol.ActionFence, Name: node, ConfirmMaintenance: true}, actor)
 	if err != nil {
 		return nil, err
 	}

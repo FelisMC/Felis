@@ -36,11 +36,7 @@ func main() {
 	if err == nil && *rconAddr != "" {
 		res.RCON, err = rconList(*rconAddr, *rconPassword)
 	}
-	out, marshalErr := json.Marshal(res)
-	if marshalErr != nil {
-		fmt.Fprintln(os.Stderr, "forwardcheck: marshal result:", marshalErr)
-		os.Exit(1)
-	}
+	out, _ := json.Marshal(res)
 	fmt.Println(string(out))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "forwardcheck:", err)
@@ -98,7 +94,11 @@ func check(addr, secret, name, id string, timeout time.Duration) (Result, error)
 	}
 	c := &mcConn{rw: conn, threshold: -1}
 
-	if err := c.send(0x00, encodeLoginHandshake(proto, addr)); err != nil {
+	hs, err := encodeHandshake(proto, addr, 2)
+	if err != nil {
+		return res, err
+	}
+	if err := c.send(0x00, hs); err != nil {
 		return res, err
 	}
 	if err := c.send(0x00, encodeLoginStart(proto, name, uuid)); err != nil {
@@ -107,14 +107,22 @@ func check(addr, secret, name, id string, timeout time.Duration) (Result, error)
 	return readLoginOutcome(c, proto, secret, name, uuid, res)
 }
 
-func encodeLoginHandshake(proto int, addr string) []byte {
-	host, port, _ := net.SplitHostPort(addr)
+// encodeHandshake is the handshake to addr that moves the connection to the next state.
+func encodeHandshake(proto int, addr string, next int) ([]byte, error) {
+	host, rawPort, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	port, err := strconv.ParseUint(rawPort, 10, 16)
+	if err != nil {
+		return nil, fmt.Errorf("port of %s: %w", addr, err)
+	}
 	var hs bytes.Buffer
 	writeVarInt(&hs, proto)
 	writeString(&hs, host)
-	_ = binary.Write(&hs, binary.BigEndian, uint16(atoiPort(port)))
-	writeVarInt(&hs, 2)
-	return hs.Bytes()
+	hs.Write(binary.BigEndian.AppendUint16(nil, uint16(port)))
+	writeVarInt(&hs, next)
+	return hs.Bytes(), nil
 }
 
 func encodeLoginStart(proto int, name string, uuid [16]byte) []byte {
@@ -250,13 +258,11 @@ func statusProtocol(addr string, deadline time.Time) (int, string, error) {
 		return 0, "", err
 	}
 	c := &mcConn{rw: conn, threshold: -1}
-	host, port, _ := net.SplitHostPort(addr)
-	var hs bytes.Buffer
-	writeVarInt(&hs, -1)
-	writeString(&hs, host)
-	_ = binary.Write(&hs, binary.BigEndian, uint16(atoiPort(port)))
-	writeVarInt(&hs, 1)
-	if err := c.send(0x00, hs.Bytes()); err != nil {
+	hs, err := encodeHandshake(-1, addr, 1)
+	if err != nil {
+		return 0, "", err
+	}
+	if err := c.send(0x00, hs); err != nil {
 		return 0, "", err
 	}
 	if err := c.send(0x00, nil); err != nil {
@@ -298,12 +304,8 @@ func (c *mcConn) send(id int, payload []byte) error {
 		if len(body) >= c.threshold {
 			var z bytes.Buffer
 			zw := zlib.NewWriter(&z)
-			if _, err := zw.Write(body); err != nil {
-				return err
-			}
-			if err := zw.Close(); err != nil {
-				return err
-			}
+			zw.Write(body)
+			zw.Close()
 			writeVarInt(&inner, len(body))
 			inner.Write(z.Bytes())
 		} else {
@@ -357,10 +359,8 @@ func (c *mcConn) recv() (int, []byte, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	rest, err := io.ReadAll(r)
-	if err != nil {
-		return 0, nil, err
-	}
+	rest := make([]byte, r.Len())
+	r.Read(rest)
 	return id, rest, nil
 }
 
@@ -430,12 +430,4 @@ func parseUUID(s string) ([16]byte, error) {
 func formatUUID(u [16]byte) string {
 	h := hex.EncodeToString(u[:])
 	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
-}
-
-func atoiPort(p string) int {
-	n, err := strconv.Atoi(p)
-	if err != nil || n < 0 || n > 65535 {
-		return 25565
-	}
-	return n
 }

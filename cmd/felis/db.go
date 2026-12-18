@@ -157,11 +157,12 @@ func dbBackup(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.Wr
 		fmt.Fprint(stderr, dbUsage)
 		return 2
 	}
-	db, err := dbDatabase(*cfgPath)
+	cfg, err := config.Load(*cfgPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "felis db backup: %v\n", err)
 		return 1
 	}
+	db := cfg.Database
 	tools, err := dbTools(db)
 	if err != nil {
 		fmt.Fprintf(stderr, "felis db backup: %v\n", err)
@@ -176,7 +177,7 @@ func dbBackup(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.Wr
 		MetricsFile: *metrics, Record: true,
 	}
 	if !*noServers {
-		o.ExportServers = serverExport(dbServerNamespace(*cfgPath))
+		o.ExportServers = serverExport(cfg.K8s.Namespace)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
@@ -232,11 +233,12 @@ func dbRestore(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.W
 		fmt.Fprintln(stderr, "Scale felis-api and felis-operator to 0 first, then re-run with -yes.")
 		return 2
 	}
-	db, err := dbDatabase(*cfgPath)
+	cfg, err := config.Load(*cfgPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "felis db restore: %v\n", err)
 		return 1
 	}
+	db := cfg.Database
 	tools, err := dbTools(db)
 	if err != nil {
 		fmt.Fprintf(stderr, "felis db restore: %v\n", err)
@@ -247,7 +249,7 @@ func dbRestore(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.W
 	_, safety, err := dbbackup.Restore(ctx, dbbackup.RestoreOptions{
 		DatabaseURL: db.URL, Tools: tools, Bundle: bundle, Dir: *dir, Force: *force, SkipSafetyBackup: *noSafety,
 		Safety: dbbackup.BackupOptions{Keep: defaultKeep[dbbackup.LabelPreRestore], StateDir: *stateDir,
-			Version: resolvedVersion(), ExportServers: serverExport(dbServerNamespace(*cfgPath))},
+			Version: resolvedVersion(), ExportServers: serverExport(cfg.K8s.Namespace)},
 		Log: stderr,
 	})
 	if err != nil {
@@ -441,25 +443,24 @@ func dbCheck(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.Wri
 	return 0
 }
 
-// serverExportTries and serverExportRetry are how long a backup waits out a
-// cluster that is briefly away (an apiserver restart) before its bundle goes
-// without the MinecraftServer objects.
-const serverExportTries = 3
-
-var serverExportRetry = 10 * time.Second
-
-// dbServerNamespace is the namespace whose servers a bundle exports.
-func dbServerNamespace(cfgPath string) string {
-	if cfg, err := config.Load(cfgPath); err == nil && cfg.K8s.Namespace != "" {
-		return cfg.K8s.Namespace
-	}
-	return platform.DefaultMinecraftNamespace
-}
+// A backup waits out a cluster that is briefly away, such as an apiserver restart, before its bundle goes without the MinecraftServer objects.
+const (
+	serverExportTries = 3
+	serverExportRetry = 10 * time.Second
+)
 
 // serverExport is dbbackup's ExportServers: the MinecraftServer objects of ns, tried serverExportTries times.
 func serverExport(ns string) func(context.Context) ([]byte, error) {
 	return func(ctx context.Context) ([]byte, error) {
-		return retryServerExport(ctx, func(ctx context.Context) ([]byte, error) { return listMinecraftServers(ctx, ns) })
+		for try := 1; ; try++ {
+			out, err := listMinecraftServers(ctx, ns)
+			if err == nil {
+				return out, nil
+			}
+			if try == serverExportTries || waitCtx(ctx, serverExportRetry) != nil {
+				return nil, fmt.Errorf("%w (tried %d times)", err, try)
+			}
+		}
 	}
 }
 
@@ -480,21 +481,6 @@ func listMinecraftServers(ctx context.Context, ns string) ([]byte, error) {
 		return nil, err
 	}
 	return cleanServerList(raw)
-}
-
-func retryServerExport(ctx context.Context, get func(context.Context) ([]byte, error)) ([]byte, error) {
-	for try := 1; ; try++ {
-		out, err := get(ctx)
-		if err == nil {
-			return out, nil
-		}
-		if try == serverExportTries {
-			return nil, fmt.Errorf("%w (tried %d times)", err, try)
-		}
-		if waitErr := waitCtx(ctx, serverExportRetry); waitErr != nil {
-			return nil, fmt.Errorf("%w (tried %d times)", err, try)
-		}
-	}
 }
 
 // cleanServerList drops status and the server-assigned metadata from a
@@ -541,18 +527,23 @@ func dbDelete(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.Wr
 	if !*record {
 		return 0
 	}
-	db, err := dbDatabase(*cfgPath)
-	if err == nil {
-		var tools dbbackup.Tools
-		if tools, err = dbTools(db); err == nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-			defer cancel()
-			err = dbbackup.RecordNewest(ctx, db.URL, tools, *dir)
-		}
-	}
-	if err != nil {
+	if err := recordNewestBackup(*cfgPath, *dir); err != nil {
 		fmt.Fprintf(stderr, "felis db delete: refresh the panel's list of backups: %v\n", err)
 		return 1
 	}
 	return 0
+}
+
+func recordNewestBackup(cfgPath, dir string) error {
+	db, err := dbDatabase(cfgPath)
+	if err != nil {
+		return err
+	}
+	tools, err := dbTools(db)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	return dbbackup.RecordNewest(ctx, db.URL, tools, dir)
 }

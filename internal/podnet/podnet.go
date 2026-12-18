@@ -14,6 +14,16 @@ const (
 	redialInterval = 500 * time.Millisecond
 )
 
+// Client sends over Transport, waits headerTimeout for response headers and never follows a redirect, which would carry the token elsewhere.
+func Client(headerTimeout time.Duration) *http.Client {
+	t := Transport()
+	t.ResponseHeaderTimeout = headerTimeout
+	return &http.Client{
+		Transport:     t,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
 // Transport redials failed connections for admitWindow; a request sends nothing until its dial succeeds.
 func Transport() *http.Transport {
 	dialer := &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}

@@ -143,11 +143,8 @@ func (r *PGRepo) GetOwnerPasswordHash(ctx context.Context, userID string) (strin
 	return hash.String, nil
 }
 
-// SetOwnerPasswordFallback atomically updates the Owner's password hash and global JSONB flag in one transaction.
-func (r *PGRepo) SetOwnerPasswordFallback(ctx context.Context, userID, hash string, enabled bool) error {
-	if enabled && hash == "" {
-		return errors.New("owner password hash must be non-empty when enabling")
-	}
+// SetOwnerPasswordFallback sets the Owner's password hash, or clears it when hash is empty, and the global JSONB flag in one transaction.
+func (r *PGRepo) SetOwnerPasswordFallback(ctx context.Context, userID, hash string) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -158,7 +155,7 @@ func (r *PGRepo) SetOwnerPasswordFallback(ctx context.Context, userID, hash stri
 		return err
 	}
 	var setHash any
-	if enabled {
+	if hash != "" {
 		setHash = hash
 	}
 	res, err := tx.ExecContext(ctx, `
@@ -272,9 +269,11 @@ func (r *PGRepo) UpsertTrustedDevice(ctx context.Context, userID, deviceID strin
 	if err != nil {
 		return err
 	}
-	if n, err := res.RowsAffected(); err != nil {
+	n, err := res.RowsAffected()
+	if err != nil {
 		return err
-	} else if n == 1 {
+	}
+	if n == 1 {
 		return tx.Commit()
 	}
 	if _, err := tx.ExecContext(ctx,

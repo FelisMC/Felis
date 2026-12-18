@@ -318,11 +318,7 @@ func (f *fakeRepo) ResizeServer(_ context.Context, name string, next ResourceSpe
 		if caps.MaxCPUMilli != nil {
 			maxCPU = sql.NullInt64{Int64: int64(*caps.MaxCPUMilli), Valid: true}
 		}
-		needCPU, err := resizeNeedsCPU(quotaCaps{MaxCPU: maxCPU, Source: source}, prev, next, policy)
-		if err != nil {
-			return ResourceSpec{}, err
-		}
-		if needCPU {
+		if resizeNeedsCPU(quotaCaps{MaxCPU: maxCPU, Source: source}, prev, next, policy) {
 			return ResourceSpec{}, ErrCPUQuotaRequired
 		}
 		if resizeGrowsAny(prev, next) {
@@ -750,10 +746,7 @@ type fakeFactorAttempt struct {
 	attempts    int
 }
 
-func (f *fakeRepo) SetOwnerPasswordFallback(_ context.Context, userID, hash string, enabled bool) error {
-	if enabled && hash == "" {
-		return errors.New("owner password hash must be non-empty when enabling")
-	}
+func (f *fakeRepo) SetOwnerPasswordFallback(_ context.Context, userID, hash string) error {
 	role := ""
 	for _, u := range f.staff {
 		if u.ID == userID {
@@ -770,8 +763,8 @@ func (f *fakeRepo) SetOwnerPasswordFallback(_ context.Context, userID, hash stri
 	if f.settings == nil {
 		f.settings = make(map[string][]byte)
 	}
-	flagEnabled := enabled
-	if enabled {
+	flagEnabled := hash != ""
+	if flagEnabled {
 		f.ownerPasswords[userID] = hash
 	} else {
 		delete(f.ownerPasswords, userID)

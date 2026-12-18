@@ -18,7 +18,15 @@ const (
 	factorLockoutNoticeCooldown = time.Hour
 )
 
-func (a *API) notifyFactorLockout(r *http.Request, u *StaffUser, factor string) {
+// lockoutFactor names the sign-in factor whose failures triggered a lockout notice.
+type lockoutFactor string
+
+const (
+	lockoutTOTP     lockoutFactor = "totp"
+	lockoutPassword lockoutFactor = "password"
+)
+
+func (a *API) notifyFactorLockout(r *http.Request, u *StaffUser, factor lockoutFactor) {
 	if u == nil || !u.EmailVerified || u.Email == "" {
 		return
 	}
@@ -26,7 +34,7 @@ func (a *API) notifyFactorLockout(r *http.Request, u *StaffUser, factor string) 
 	if !ok {
 		return
 	}
-	if _, ok := a.otpLimiter().reserve("notice:factor-lockout:"+factor+":"+u.ID, factorLockoutNoticeCooldown); !ok {
+	if _, ok := a.otpLimiter().reserve("notice:factor-lockout:"+string(factor)+":"+u.ID, factorLockoutNoticeCooldown); !ok {
 		return
 	}
 	if ok, _ := a.mailGate().take(accountNoticeGateKey); !ok {
@@ -34,7 +42,7 @@ func (a *API) notifyFactorLockout(r *http.Request, u *StaffUser, factor string) 
 		return
 	}
 	zhLabel, enLabel := "动态口令（TOTP）", "authenticator code (TOTP)"
-	if factor == "password" {
+	if factor == lockoutPassword {
 		zhLabel, enLabel = "Owner 应急密码", "Owner emergency password"
 	}
 	subject, body := accountChangeNotice(

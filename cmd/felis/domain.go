@@ -60,7 +60,7 @@ func normalizeRootDomain(s string) (string, error) {
 		return "", fmt.Errorf("%q is not a bare domain: give the name alone, without a scheme, port or path", s)
 	case net.ParseIP(d) != nil:
 		return "", fmt.Errorf("%q is an IP address: the panel and the game subdomains need a DNS name (for a test install, <ip>.nip.io)", s)
-	case len("op.console.")+len(d) > 253:
+	case len(naming.AdminHostPrefix)+len(d) > 253:
 		return "", fmt.Errorf("%q is too long: op.console.<domain> must fit in 253 characters", s)
 	}
 	labels := strings.Split(d, ".")
@@ -167,13 +167,13 @@ type domainHost struct {
 func domainInPod(sub, root string, yes bool, stdout, stderr io.Writer) int {
 	switch {
 	case sub == "check":
-		return runInPod("felis domain check", nodecontrol.Request{Action: "domain-check"}, stdout, stderr)
+		return runInPod("felis domain check", nodecontrol.Request{Action: nodecontrol.ActionDomainCheck}, stdout, stderr)
 	case !yes:
 		fmt.Fprintf(stdout, "Moving the installation to %s restarts felis-api and then the game proxy, which disconnects every player. Every user signs in again, and passkeys registered for the old panel hostname stop working.\nNothing was changed. To apply: sudo felis domain set -yes %s\n", root, root)
 		return 0
 	}
 	fmt.Fprintln(stdout, "felis domain set: felis-api restarts once the change is saved, which can end this command early; run sudo felis domain check when it is back.")
-	return runInPod("felis domain set", nodecontrol.Request{Action: "domain-set", ConfirmMaintenance: true,
+	return runInPod("felis domain set", nodecontrol.Request{Action: nodecontrol.ActionDomainSet, ConfirmMaintenance: true,
 		Params: map[string]string{"domain": root}}, stdout, stderr)
 }
 
@@ -207,17 +207,30 @@ func cmdDomain(args []string, stdout, stderr io.Writer) int {
 	return domainInPod(sub, fs.Arg(0), yes, stdout, stderr)
 }
 
+// checkStatus is a domainCheck's verdict.
+type checkStatus string
+
+const (
+	checkOK     checkStatus = "ok"
+	checkFail   checkStatus = "FAIL"
+	checkWarn   checkStatus = "warn"
+	checkAbsent checkStatus = "-"
+)
+
 // domainCheck is one surface's line in `felis domain check`.
 type domainCheck struct {
-	status  string // ok, FAIL, warn, or "-" (not installed)
+	status  checkStatus
 	surface string
 	detail  string
 }
 
+// addCheck records one surface's verdict.
+type addCheck func(status checkStatus, surface, format string, a ...any)
+
 func writeDomainChecks(out io.Writer, checks []domainCheck) (failed int) {
 	for _, c := range checks {
 		fmt.Fprintf(out, "  %-4s %s: %s\n", c.status, c.surface, c.detail)
-		if c.status == "FAIL" {
+		if c.status == checkFail {
 			failed++
 		}
 	}
@@ -228,11 +241,11 @@ func namesDetail(n domainNames) string {
 	return fmt.Sprintf("root %s, panel %s, admin %s", n.root, n.panel, n.admin)
 }
 
-func recordDomainMatch(want domainNames, surface string, got domainNames, add func(status, surface, format string, a ...any)) {
+func recordDomainMatch(want domainNames, surface string, got domainNames, add addCheck) {
 	if got == want {
-		add("ok", surface, "on the names")
+		add(checkOK, surface, "on the names")
 	} else {
-		add("FAIL", surface, "has %s", namesDetail(got))
+		add(checkFail, surface, "has %s", namesDetail(got))
 	}
 }
 
@@ -244,17 +257,17 @@ func (h domainHost) configNamespaces(minecraftNS string) []string {
 	return ns
 }
 
-func (h domainHost) checkConfigSecrets(ctx context.Context, minecraftNS string, want domainNames, add func(status, surface, format string, a ...any)) {
+func (h domainHost) checkConfigSecrets(ctx context.Context, minecraftNS string, want domainNames, add addCheck) {
 	for _, ns := range h.configNamespaces(minecraftNS) {
 		surface := "Secret " + ns + "/" + platform.ConfigSecretName
 		var sec corev1.Secret
 		if err := h.cl.Get(ctx, client.ObjectKey{Namespace: ns, Name: platform.ConfigSecretName}, &sec); err != nil {
-			add("FAIL", surface, "%v", err)
+			add(checkFail, surface, "%v", err)
 			continue
 		}
 		got, err := tomlDomainNames(sec.Data[platform.ConfigSecretKey])
 		if err != nil {
-			add("FAIL", surface, "%v", err)
+			add(checkFail, surface, "%v", err)
 			continue
 		}
 		recordDomainMatch(want, surface, got, add)
@@ -284,36 +297,36 @@ func (h domainHost) loginPodState(ctx context.Context, ns string, n domainNames)
 	return envOK, ready, nil
 }
 
-func (h domainHost) checkLoginGate(ctx context.Context, minecraftNS string, want domainNames, add func(status, surface, format string, a ...any)) {
+func (h domainHost) checkLoginGate(ctx context.Context, minecraftNS string, want domainNames, add addCheck) {
 	var ms v1alpha1.MinecraftServer
 	switch err := h.cl.Get(ctx, client.ObjectKey{Namespace: minecraftNS, Name: naming.SystemLoginServer}, &ms); {
 	case apierrors.IsNotFound(err):
-		add("-", "login gate", "not installed")
+		add(checkAbsent, "login gate", "not installed")
 	case err != nil:
-		add("FAIL", "login gate", "%v", err)
+		add(checkFail, "login gate", "%v", err)
 	default:
 		env := map[string]string{}
 		for _, e := range ms.Spec.Env {
 			env[e.Name] = e.Value
 		}
 		if env[envRootDomain] != want.root || env[envPanelHostname] != want.panel {
-			add("FAIL", "login gate", "the MinecraftServer env has %s=%q, %s=%q", envRootDomain, env[envRootDomain], envPanelHostname, env[envPanelHostname])
+			add(checkFail, "login gate", "the MinecraftServer env has %s=%q, %s=%q", envRootDomain, env[envRootDomain], envPanelHostname, env[envPanelHostname])
 			return
 		}
 		switch envOK, ready, err := h.loginPodState(ctx, minecraftNS, want); {
 		case err != nil:
-			add("FAIL", "login gate", "env is right; its pod: %v", err)
+			add(checkFail, "login gate", "env is right; its pod: %v", err)
 		case !envOK:
-			add("FAIL", "login gate", "env is right but the pod still runs the old one (the operator has not restarted it yet)")
+			add(checkFail, "login gate", "env is right but the pod still runs the old one (the operator has not restarted it yet)")
 		case !ready:
-			add("warn", "login gate", "the pod has the new env and is not Ready yet")
+			add(checkWarn, "login gate", "the pod has the new env and is not Ready yet")
 		default:
-			add("ok", "login gate", "env and running pod on the names")
+			add(checkOK, "login gate", "env and running pod on the names")
 		}
 	}
 }
 
-func (h domainHost) checkDNS(ctx context.Context, want domainNames, add func(status, surface, format string, a ...any)) {
+func (h domainHost) checkDNS(ctx context.Context, want domainNames, add addCheck) {
 	hosts := []string{want.root, want.panel, want.admin, dnsProbeLabel + "." + want.root}
 	if want.root == "" {
 		hosts = slices.DeleteFunc([]string{want.panel, want.admin}, func(h string) bool { return h == "" })
@@ -337,15 +350,15 @@ func (h domainHost) checkDNS(ctx context.Context, want domainNames, add func(sta
 		}
 		// The admin name is the one a wildcard-only zone misses; say why only then.
 		note := ""
-		if slices.Contains(missing, want.admin) && !slices.Contains(missing, "*."+want.root) {
+		if want.root != "" && slices.Contains(missing, want.admin) && !slices.Contains(missing, "*."+want.root) {
 			note = fmt.Sprintf(": the *.%s wildcard does not cover %s, which needs its own record", want.root, want.admin)
 		}
-		add("warn", "DNS", "%s %s from this host%s", strings.Join(missing, ", "), verb, note)
+		add(checkWarn, "DNS", "%s %s from this host%s", strings.Join(missing, ", "), verb, note)
 		return
 	}
 	if want.root == "" {
-		add("ok", "DNS", "each name resolves: %s", strings.Join(hosts, ", "))
+		add(checkOK, "DNS", "each name resolves: %s", strings.Join(hosts, ", "))
 		return
 	}
-	add("ok", "DNS", "the root, both hostnames and *.%s resolve", want.root)
+	add(checkOK, "DNS", "the root, both hostnames and *.%s resolve", want.root)
 }

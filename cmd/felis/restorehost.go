@@ -35,7 +35,6 @@ const (
 	stepUploads       = "uploads"
 	stepDatabase      = "database"
 	stepServers       = "servers"
-	stepSystemServers = "system_servers"
 	stepWorlds        = "worlds"
 	stepRestoreWorlds = "restore_worlds"
 	stepTakeOver      = "take_over"
@@ -88,23 +87,6 @@ func (st *restoreState) save(dir string) error {
 	return os.Rename(tmp, filepath.Join(dir, restoreStateFile))
 }
 
-// restoreRunner is what the steps act through; tests replace it.
-type restoreRunner interface {
-	// felis runs this binary with args, its output going to the operator.
-	felis(ctx context.Context, args ...string) error
-	// restoreDatabase puts bundle in place of the database with felis-api and felis-operator stopped, and starts them again on the migrated schema.
-	restoreDatabase(ctx context.Context, bundle string) error
-	// applyServers creates the MinecraftServers of a List.
-	applyServers(ctx context.Context, list []byte) error
-	// systemServers creates this install's login space and lobby.
-	systemServers(ctx context.Context) error
-	// serverCount is how many servers the database holds now.
-	serverCount(ctx context.Context) (int, error)
-	// restoreWorld restores a server's newest backup and waits for it, returning the
-	// backup's id, or "" when the server has none.
-	restoreWorld(ctx context.Context, server string) (string, error)
-}
-
 type restoreOptions struct {
 	dir      string
 	bundle   string // a bundle name, or "" for the newest
@@ -113,7 +95,7 @@ type restoreOptions struct {
 }
 
 // runRestoreHost runs every step not yet done, recording each.
-func runRestoreHost(ctx context.Context, r restoreRunner, o restoreOptions, st *restoreState, stdout io.Writer) error {
+func runRestoreHost(ctx context.Context, r *clusterRestoreRunner, o restoreOptions, st *restoreState, stdout io.Writer) error {
 	step := func(name, title string, do func() error) error {
 		if st.Done[name] {
 			fmt.Fprintf(stdout, "felis restore-host: %s: done earlier\n", title)
@@ -173,12 +155,6 @@ func runRestoreHost(ctx context.Context, r restoreRunner, o restoreOptions, st *
 	}); err != nil {
 		return err
 	}
-	// The bundle leaves the system servers out, so nothing would let players in until the converge pass creates them.
-	if err := step(stepSystemServers, "creating this install's login space and lobby", func() error {
-		return r.systemServers(ctx)
-	}); err != nil {
-		return err
-	}
 	if err := step(stepWorlds, "fetching the world archives from the bucket", func() error {
 		return r.felis(ctx, "offsite", "fetch-worlds")
 	}); err != nil {
@@ -199,7 +175,7 @@ func runRestoreHost(ctx context.Context, r restoreRunner, o restoreOptions, st *
 	return nil
 }
 
-func restoreFetchDBBundle(ctx context.Context, r restoreRunner, o restoreOptions, st *restoreState) error {
+func restoreFetchDBBundle(ctx context.Context, r *clusterRestoreRunner, o restoreOptions, st *restoreState) error {
 	name := o.bundle
 	if name == "" {
 		name = "latest"
@@ -224,7 +200,7 @@ func restoreFetchDBBundle(ctx context.Context, r restoreRunner, o restoreOptions
 	return nil
 }
 
-func restoreMinecraftServers(ctx context.Context, r restoreRunner, bundle string, st *restoreState) error {
+func restoreMinecraftServers(ctx context.Context, r *clusterRestoreRunner, bundle string, st *restoreState) error {
 	raw, err := bundleEntry(bundle, "k8s/minecraftservers.json")
 	if err != nil {
 		return err
@@ -240,7 +216,7 @@ func restoreMinecraftServers(ctx context.Context, r restoreRunner, bundle string
 	return r.applyServers(ctx, list)
 }
 
-func restoreAllServerWorlds(ctx context.Context, r restoreRunner, dir string, st *restoreState, stdout io.Writer) error {
+func restoreAllServerWorlds(ctx context.Context, r *clusterRestoreRunner, dir string, st *restoreState, stdout io.Writer) error {
 	for _, name := range st.Servers {
 		if _, done := st.Restored[name]; done {
 			continue

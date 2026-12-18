@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -17,9 +18,12 @@ type worldBackupRoute struct {
 }
 
 // loopbackURL reaches a listener on addr from inside its own pod.
-func loopbackURL(addr string) string {
-	_, port, _ := net.SplitHostPort(addr)
-	return "http://" + net.JoinHostPort("127.0.0.1", port)
+func loopbackURL(addr string) (string, error) {
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "", fmt.Errorf("internal listen address %q: %w", addr, err)
+	}
+	return "http://" + net.JoinHostPort("127.0.0.1", port), nil
 }
 
 // backUpWorlds runs felis backup-now -yes for the panel, one world at a time through the internal backup route.
@@ -41,7 +45,7 @@ func (c *inClusterNodeControl) backUpWorlds(ctx context.Context, req nodecontrol
 		names = strings.Split(s, ",")
 	}
 	stage("backup")
-	if r.run(ctx, names, true, req.Params["stop"] == "true") != 0 {
+	if r.run(ctx, names, req.Params["stop"] == "true") != 0 {
 		return errors.New("not every world was backed up; the log lists each server")
 	}
 	return nil

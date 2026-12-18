@@ -13,6 +13,7 @@ import (
 	"felis.lolicon.best/internal/maintenance"
 	"felis.lolicon.best/internal/nodecontrol"
 	"felis.lolicon.best/internal/offsite"
+	"felis.lolicon.best/internal/platform"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -21,7 +22,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-var offsiteActions = []string{"offsite-sync", "offsite-list", "offsite-check-key", "offsite-take-over", "offsite-configure", "offsite-disable", "restore-host"}
+var offsiteActions = []nodecontrol.Action{
+	nodecontrol.ActionOffsiteSync, nodecontrol.ActionOffsiteList, nodecontrol.ActionOffsiteCheckKey, nodecontrol.ActionOffsiteTakeOver,
+	nodecontrol.ActionOffsiteConfigure, nodecontrol.ActionOffsiteDisable, nodecontrol.ActionRestoreHost,
+}
 
 // These match the felis-offsite CronJob's pod and the felis-api-jobs admission policy.
 const (
@@ -41,27 +45,27 @@ func rebuildJobName(taskID string) string { return offsiteJobName("rebuild", tas
 func (c *inClusterNodeControl) offsiteTask(ctx context.Context, req nodecontrol.Request, stage func(string), out io.Writer) error {
 	task, _ := nodecontrol.CurrentTask(ctx)
 	switch req.Action {
-	case "offsite-sync":
+	case nodecontrol.ActionOffsiteSync:
 		if err := c.requireOffsite(ctx); err != nil {
 			return err
 		}
 		stage("start")
 		return c.startOffsiteSync(ctx, task.ID, out)
-	case "offsite-list":
+	case nodecontrol.ActionOffsiteList:
 		return c.runOffsiteJob(ctx, "list", task.ID, out)
-	case "offsite-check-key":
+	case nodecontrol.ActionOffsiteCheckKey:
 		return c.runOffsiteJob(ctx, "check-key", task.ID, out)
-	case "offsite-take-over":
+	case nodecontrol.ActionOffsiteTakeOver:
 		stage("take_over")
 		if err := c.runOffsiteJob(ctx, "take-over", task.ID, out); err != nil {
 			return err
 		}
 		return c.startOffsiteSync(ctx, task.ID, out)
-	case "offsite-configure":
+	case nodecontrol.ActionOffsiteConfigure:
 		return c.configureOffsite(ctx, task.ID, req, stage, out)
-	case "offsite-disable":
+	case nodecontrol.ActionOffsiteDisable:
 		return c.disableOffsite(ctx, stage, out)
-	case "restore-host":
+	case nodecontrol.ActionRestoreHost:
 		return c.rebuild(ctx, task.ID, req.Params, stage, out)
 	}
 	return fmt.Errorf("%s is not an off-site action", req.Action)
@@ -90,7 +94,7 @@ func (c *inClusterNodeControl) runOffsiteJob(ctx context.Context, verb, taskID s
 	if err != nil {
 		return err
 	}
-	return c.runDBJob(ctx, job, out)
+	return c.runJob(ctx, job, out)
 }
 
 // startOffsiteSync starts a pass of the felis-offsite CronJob now unless one runs already.
@@ -118,11 +122,11 @@ func (c *inClusterNodeControl) startOffsiteSync(ctx context.Context, taskID stri
 
 func isOffsiteSync(j *batchv1.Job) bool {
 	cs := j.Spec.Template.Spec.Containers
-	return j.Spec.Template.Labels["app.kubernetes.io/component"] == "offsite" &&
+	return j.Spec.Template.Labels[platform.LabelComponent] == "offsite" &&
 		len(cs) == 1 && len(cs[0].Args) >= 2 && cs[0].Args[0] == "offsite" && cs[0].Args[1] == "sync"
 }
 
-// configureOffsite writes [offsite] and its credentials, then has the bucket checked. The key this install's copies in the bucket are sealed with is never replaced.
+// configureOffsite writes [offsite] and its credentials, keeps the sealing key, and checks the bucket.
 func (c *inClusterNodeControl) configureOffsite(ctx context.Context, taskID string, req nodecontrol.Request, stage func(string), out io.Writer) error {
 	p, s := req.Params, req.Secrets
 	stage("configure")
@@ -220,7 +224,7 @@ func (c *inClusterNodeControl) keyReplaceable(ctx context.Context, kept, given s
 	}
 	old, err := offsite.ParseKey(kept)
 	if err != nil {
-		return nil
+		return fmt.Errorf("the kept off-site key is unreadable: %w", err)
 	}
 	st, err := readOffsiteStatusConfigMap(ctx, c.cl, client.ObjectKey{Namespace: c.controlNS, Name: offsiteStatusConfigMap})
 	if err != nil {
@@ -295,9 +299,12 @@ func (c *inClusterNodeControl) OffsiteKey(ctx context.Context) (string, error) {
 
 func (c *inClusterNodeControl) offsiteOverview(ctx context.Context, o config.OffsiteConfig) hostOffsite {
 	out := hostOffsite{Configured: o.Enabled(), Endpoint: o.Endpoint, Bucket: o.Bucket, Region: o.Region, Prefix: o.Prefix, DBKeep: o.DBKeep}
-	if data, err := c.offsiteSecretData(ctx); err == nil && len(data[offsiteKeyKey]) > 0 {
-		out.KeyKept = true
+	data, err := c.offsiteSecretData(ctx)
+	if err != nil {
+		out.Error = err.Error()
+		return out
 	}
+	out.KeyKept = len(data[offsiteKeyKey]) > 0
 	if !o.Enabled() {
 		return out
 	}

@@ -24,11 +24,9 @@ func devBuildCommit(stamp string) (string, bool) {
 	return m[1], true
 }
 
-// channelTopology reads only felis-api, since the installer upgrades the rest with the chart; a development build leaves it to checkMain.
-func channelTopology(dev bool) []updater.Spec {
-	return slices.DeleteFunc(updater.Topology(), func(s updater.Spec) bool {
-		return dev || s.Name != "felis-api"
-	})
+// channelTopology is the felis-api entry of the release topology, since the installer upgrades the rest with the chart.
+func channelTopology() []updater.Spec {
+	return slices.DeleteFunc(updater.Topology(), func(s updater.Spec) bool { return s.Name != "felis-api" })
 }
 
 // mainCheck places a development build's commit against the newest commit on main.

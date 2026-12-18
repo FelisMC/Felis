@@ -31,7 +31,7 @@ func (a *API) handleServerConsole(w http.ResponseWriter, r *http.Request) {
 	defer release()
 
 	// Resolve errors before relayLogStream commits the SSE headers.
-	since, _ := logSinceFromRequest(r, a.now())
+	since := logSinceFromRequest(r, a.now())
 	src, err := a.Logs.StreamLogs(withLogSince(r.Context(), since), name)
 	switch {
 	case errors.Is(err, ErrConsoleUnavailable):

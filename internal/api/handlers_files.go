@@ -477,34 +477,47 @@ func (a *API) authorizeFileOp(w http.ResponseWriter, r *http.Request) (string, b
 			"wake or stop the server before working with its files"))
 		return "", false
 	}
-	running := info.Phase == string(v1alpha1.PhaseRunning) && info.DesiredState == string(v1alpha1.DesiredRunning)
-	if !running && !liveExperienceFile(r, name) && (info.Ready || info.DesiredState != string(v1alpha1.DesiredStopped) || info.Phase == string(v1alpha1.PhaseStarting) || info.Phase == string(v1alpha1.PhaseStopping)) {
+	if !serverIsRunning(*info) && !fullyStopped(*info) && !liveExperienceFile(r, name) {
 		writeError(w, r, newError(http.StatusConflict, "server_transitioning",
 			"wait for the server to finish starting or stopping before working with its files"))
 		return "", false
 	}
-	if err := a.Cluster.CheckFileAccess(r.Context(), name); err != nil {
-		writeLookupError(w, r, maintenanceError(err, ""))
+	if !a.openWorldFiles(w, r, name) {
 		return "", false
 	}
+	return name, true
+}
 
+// fullyStopped excludes a stopped server that is still starting or shutting down.
+func fullyStopped(info ServerInfo) bool {
+	return !info.Ready && info.DesiredState == string(v1alpha1.DesiredStopped) &&
+		info.Phase != string(v1alpha1.PhaseStarting) && info.Phase != string(v1alpha1.PhaseStopping)
+}
+
+// openWorldFiles creates the PVC before first start or after archival; the StatefulSet adopts it on start.
+func (a *API) openWorldFiles(w http.ResponseWriter, r *http.Request, name string) bool {
+	if err := a.Cluster.CheckFileAccess(r.Context(), name); err != nil {
+		writeLookupError(w, r, maintenanceError(err, ""))
+		return false
+	}
 	if a.Files == nil {
 		writeError(w, r, newError(http.StatusServiceUnavailable, "files_unavailable",
 			"the file editor is not configured"))
-		return "", false
+		return false
 	}
-
-	// Create the PVC before first start or after archival; the StatefulSet adopts it on start.
-	if exists, err := a.Cluster.WorldVolumeExists(r.Context(), name); err != nil {
+	exists, err := a.Cluster.WorldVolumeExists(r.Context(), name)
+	if err != nil {
 		writeError(w, r, err)
-		return "", false
-	} else if !exists {
-		if err := a.Cluster.EnsureWorldVolume(r.Context(), name); err != nil {
-			writeLookupError(w, r, err)
-			return "", false
-		}
+		return false
 	}
-	return name, true
+	if exists {
+		return true
+	}
+	if err := a.Cluster.EnsureWorldVolume(r.Context(), name); err != nil {
+		writeLookupError(w, r, err)
+		return false
+	}
+	return true
 }
 
 // Startup-only system-plugin settings stay editable during transitions.

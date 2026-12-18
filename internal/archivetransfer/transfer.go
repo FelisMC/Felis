@@ -35,6 +35,15 @@ const DefaultLimit int64 = 100 << 30
 
 var idRE = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
+func sizeLimit(configured int64) int64 {
+	if configured > 0 {
+		return configured
+	}
+	return DefaultLimit
+}
+
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
 // Ticket names exactly one operation, server and archive. Only A holds the signing key.
 type Ticket struct {
 	ID      string    `json:"id"`
@@ -73,10 +82,7 @@ func (c Client) Issue(server, method, ref, sum string, ttl time.Duration) (Ticke
 	if method == http.MethodPut {
 		ref = filepath.Join(c.Root, fmt.Sprintf("%s-%d.tar.gz", server, time.Now().UnixNano()))
 	}
-	limit := c.Limit
-	if limit <= 0 {
-		limit = DefaultLimit
-	}
+	limit := sizeLimit(c.Limit)
 	t := Ticket{ID: id, Server: server, Method: method, Ref: ref, SHA256: sum, Limit: limit, Expires: time.Now().Add(ttl)}
 	if err := validate(t, c.Root, limit); err != nil {
 		return Ticket{}, "", "", err
@@ -210,10 +216,7 @@ func (s *Server) handleTransfer(w http.ResponseWriter, r *http.Request) {
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(payload)
 	var t Ticket
-	limit := s.Limit
-	if limit <= 0 {
-		limit = DefaultLimit
-	}
+	limit := sizeLimit(s.Limit)
 	if err != nil || json.Unmarshal(raw, &t) != nil || validate(t, s.Root, limit) != nil || time.Now().After(t.Expires) || t.Expires.After(time.Now().Add(24*time.Hour)) || t.Method != r.Method || r.URL.Path != "/transfers/"+t.ID {
 		http.Error(w, "invalid or expired transfer", http.StatusForbidden)
 		return
@@ -400,7 +403,7 @@ func (c Client) Receipt(ctx context.Context, id string) (Receipt, error) {
 		return Receipt{}, err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Key)
-	hc := &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	hc := &http.Client{Timeout: 15 * time.Second, CheckRedirect: noRedirect}
 	resp, err := hc.Do(req)
 	if err != nil {
 		return Receipt{}, err
@@ -424,7 +427,7 @@ func Fetch(ctx context.Context, url, token, dest, want string, limit int64) erro
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	hc := &http.Client{Transport: podnet.Transport(), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	hc := &http.Client{Transport: podnet.Transport(), CheckRedirect: noRedirect}
 	resp, err := hc.Do(req)
 	if err != nil {
 		return err
@@ -465,7 +468,7 @@ func (c Client) Inspect(ctx context.Context, ref string) (Receipt, error) {
 		return Receipt{}, err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Key)
-	hc := &http.Client{Timeout: 30 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	hc := &http.Client{Timeout: 30 * time.Minute, CheckRedirect: noRedirect}
 	resp, err := hc.Do(req)
 	if err != nil {
 		return Receipt{}, err
@@ -489,7 +492,7 @@ func (c Client) Delete(ctx context.Context, ref backup.ArchiveRef) error {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Key)
-	hc := &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	hc := &http.Client{Timeout: 15 * time.Second, CheckRedirect: noRedirect}
 	resp, err := hc.Do(req)
 	if err != nil {
 		return err

@@ -9,7 +9,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/fileedit"
 	"felis.lolicon.best/internal/maintenance"
 )
@@ -46,26 +45,36 @@ var (
 
 const accessWorldBusy = "wait for the server to stop or finish starting before changing its player lists"
 
+// accessAction is the verb of a list change: add/remove on the whitelist, ban/pardon on the ban list.
+type accessAction string
+
+const (
+	accessAdd    accessAction = "add"
+	accessRemove accessAction = "remove"
+	accessBan    accessAction = "ban"
+	accessPardon accessAction = "pardon"
+)
+
 // accessListRequest identifies a new player by source and name, and a listed player by UUID.
 type accessListRequest struct {
-	Action string `json:"action"`
-	Player string `json:"player,omitempty"`
-	Source string `json:"source,omitempty"`
-	Joined bool   `json:"joined,omitempty"`
-	UUID   string `json:"uuid,omitempty"`
+	Action accessAction `json:"action"`
+	Player string       `json:"player,omitempty"`
+	Source string       `json:"source,omitempty"`
+	Joined bool         `json:"joined,omitempty"`
+	UUID   string       `json:"uuid,omitempty"`
 }
 
 // validate leaves the canonical UUID in body.UUID for removals.
-func (body *accessListRequest) validate(addAction, removeAction string) error {
+func (body *accessListRequest) validate(add, remove accessAction) error {
 	switch body.Action {
-	case addAction:
+	case add:
 		if !mcNameRe.MatchString(body.Player) {
 			return errInvalidPlayer
 		}
 		if (body.Source == "") == !body.Joined {
 			return errAccessNeedsSource
 		}
-	case removeAction:
+	case remove:
 		id, err := uuid.Parse(body.UUID)
 		if err != nil {
 			return errBadMCUUID
@@ -75,6 +84,54 @@ func (body *accessListRequest) validate(addAction, removeAction string) error {
 		return errInvalidAction
 	}
 	return nil
+}
+
+// accessEdit is a validated list change and the player it targets.
+type accessEdit struct {
+	action  accessAction
+	adding  bool
+	target  accessPlayer
+	running bool
+}
+
+// prepareAccessEdit decodes, validates and authorizes a list change and resolves the player being added.
+func (a *API) prepareAccessEdit(w http.ResponseWriter, r *http.Request, name string, add, remove accessAction) (accessEdit, bool) {
+	var body accessListRequest
+	if err := decodeJSON(w, r, &body); err != nil {
+		writeError(w, r, err)
+		return accessEdit{}, false
+	}
+	if err := body.validate(add, remove); err != nil {
+		writeError(w, r, err)
+		return accessEdit{}, false
+	}
+	running, ok := a.authorizeAccessFiles(w, r, name)
+	if !ok {
+		return accessEdit{}, false
+	}
+	edit := accessEdit{action: body.Action, adding: body.Action == add, target: accessPlayer{UUID: body.UUID}, running: running}
+	if !edit.adding {
+		return edit, true
+	}
+	target, err := a.resolveAccessPlayer(r.Context(), name, body)
+	if err != nil {
+		writeFileEditError(w, r, err)
+		return accessEdit{}, false
+	}
+	edit.target = target
+	return edit, true
+}
+
+// apply adds entry for an addition, or removes the target and takes its listed name.
+func (e *accessEdit) apply(l *accessList, entry any) (bool, error) {
+	if e.adding {
+		return l.add(entry, listedPlayer{UUID: e.target.UUID, Name: e.target.Name})
+	}
+	removed, ok := l.remove(e.target.UUID)
+	if ok {
+		e.target.Name = removed.Name
+	}
+	return ok, nil
 }
 
 func (a *API) handleAccessSources(w http.ResponseWriter, r *http.Request) {
@@ -120,27 +177,10 @@ func (a *API) serveAccessList(w http.ResponseWriter, r *http.Request, file acces
 
 func (a *API) handleAccessWhitelist(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	var body accessListRequest
-	if err := decodeJSON(w, r, &body); err != nil {
-		writeError(w, r, err)
+	edit, ok := a.prepareAccessEdit(w, r, name, accessAdd, accessRemove)
+	if !ok {
 		return
 	}
-	if err := body.validate("add", "remove"); err != nil {
-		writeError(w, r, err)
-		return
-	}
-	if _, ok := a.authorizeAccessFiles(w, r, name); !ok {
-		return
-	}
-	target := accessPlayer{UUID: body.UUID}
-	if body.Action == "add" {
-		var err error
-		if target, err = a.resolveAccessPlayer(r.Context(), name, body); err != nil {
-			writeFileEditError(w, r, err)
-			return
-		}
-	}
-
 	release, ok := a.acquireFileWorld(w, r, name, maintenance.KindFileWrite, accessWorldBusy)
 	if !ok {
 		return
@@ -148,18 +188,9 @@ func (a *API) handleAccessWhitelist(w http.ResponseWriter, r *http.Request) {
 	defer release()
 	ctx, cancel := changeContext(r)
 	defer cancel()
-	changed := false
-	_, err := a.editAccessList(ctx, name, whitelistFile, func(l *accessList) bool {
-		if body.Action == "add" {
-			changed = l.add(target, listedPlayer{UUID: target.UUID, Name: target.Name})
-			return changed
-		}
-		var removed listedPlayer
-		removed, changed = l.remove(target.UUID)
-		if changed {
-			target.Name = removed.Name
-		}
-		return changed
+	entry := edit.target
+	changed, err := a.editAccessList(ctx, name, whitelistFile, func(l *accessList) (bool, error) {
+		return edit.apply(l, entry)
 	})
 	if err != nil {
 		writeFileEditError(w, r, err)
@@ -167,16 +198,20 @@ func (a *API) handleAccessWhitelist(w http.ResponseWriter, r *http.Request) {
 	}
 
 	applied := a.reloadWhitelist(ctx, name)
-	a.auditDetail(r, "access.whitelist."+body.Action, name, map[string]any{"mc_uuid": target.UUID, "player": target.Name})
+	a.auditDetail(r, "access.whitelist."+string(edit.action), name, map[string]any{"mc_uuid": edit.target.UUID, "player": edit.target.Name})
 	writeJSON(w, http.StatusOK, map[string]any{
-		"name": name, "action": body.Action, "player": target, "changed": changed, "applied": applied,
+		"name": name, "action": edit.action, "player": edit.target, "changed": changed, "applied": applied,
 	})
 }
 
-// reloadWhitelist reports reload_failed when the file is saved but a running game did not reread it.
+// reloadWhitelist reports reload_failed when the file is saved but a running game may not have reread it.
 func (a *API) reloadWhitelist(ctx context.Context, name string) accessApplied {
 	info, err := a.Cluster.GetServer(ctx, name)
-	if err != nil || !serverIsRunning(*info) {
+	if err != nil {
+		log.Printf("access: read the state of %s after a whitelist change: %v", name, err)
+		return appliedReloadFailed
+	}
+	if !serverIsRunning(*info) {
 		return appliedNextStart
 	}
 	if a.Console == nil {
@@ -191,29 +226,12 @@ func (a *API) reloadWhitelist(ctx context.Context, name string) accessApplied {
 
 func (a *API) handleAccessBan(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	var body accessListRequest
-	if err := decodeJSON(w, r, &body); err != nil {
-		writeError(w, r, err)
-		return
-	}
-	if err := body.validate("ban", "pardon"); err != nil {
-		writeError(w, r, err)
-		return
-	}
-	running, ok := a.authorizeAccessFiles(w, r, name)
+	edit, ok := a.prepareAccessEdit(w, r, name, accessBan, accessPardon)
 	if !ok {
 		return
 	}
-	target := accessPlayer{UUID: body.UUID}
-	if body.Action == "ban" {
-		var err error
-		if target, err = a.resolveAccessPlayer(r.Context(), name, body); err != nil {
-			writeFileEditError(w, r, err)
-			return
-		}
-	}
-	if running {
-		a.banLive(w, r, name, body.Action, target)
+	if edit.running {
+		a.banLive(w, r, name, edit)
 		return
 	}
 
@@ -223,69 +241,53 @@ func (a *API) handleAccessBan(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 	// Only the held world lock keeps a stopped game from loading its bans while the file changes.
-	if info, err := a.Cluster.GetServer(r.Context(), name); err != nil || serverIsRunning(*info) {
+	info, err := a.Cluster.GetServer(r.Context(), name)
+	if err != nil {
+		writeLookupError(w, r, err)
+		return
+	}
+	if serverIsRunning(*info) {
 		writeError(w, r, errAccessServerStarted)
 		return
 	}
 	ctx, cancel := changeContext(r)
 	defer cancel()
-	changed := false
-	now := a.now()
-	_, err := a.editAccessList(ctx, name, banListFile, func(l *accessList) bool {
-		if body.Action == "ban" {
-			changed = l.add(newBanEntry(target, now), listedPlayer{UUID: target.UUID, Name: target.Name})
-			return changed
-		}
-		var removed listedPlayer
-		removed, changed = l.remove(target.UUID)
-		if changed {
-			target.Name = removed.Name
-		}
-		return changed
+	entry := newBanEntry(edit.target, a.now())
+	changed, err := a.editAccessList(ctx, name, banListFile, func(l *accessList) (bool, error) {
+		return edit.apply(l, entry)
 	})
 	if err != nil {
 		writeFileEditError(w, r, err)
 		return
 	}
-	a.auditDetail(r, "access.ban."+body.Action, name, map[string]any{"mc_uuid": target.UUID, "player": target.Name})
+	a.auditDetail(r, "access.ban."+string(edit.action), name, map[string]any{"mc_uuid": edit.target.UUID, "player": edit.target.Name})
 	writeJSON(w, http.StatusOK, map[string]any{
-		"name": name, "action": body.Action, "player": target, "changed": changed, "applied": appliedNextStart,
+		"name": name, "action": edit.action, "player": edit.target, "changed": changed, "applied": appliedNextStart,
 	})
 }
 
 // banLive goes through the game's command so its in-memory ban list and file stay one record.
-func (a *API) banLive(w http.ResponseWriter, r *http.Request, name, verb string, target accessPlayer) {
+func (a *API) banLive(w http.ResponseWriter, r *http.Request, name string, edit accessEdit) {
 	cache, err := a.readUserCache(r.Context(), name)
 	if err != nil {
 		writeFileEditError(w, r, err)
 		return
 	}
-	player, ok := commandName(cache, target.UUID, a.now())
+	player, ok := commandName(cache, edit.target.UUID, a.now())
 	if !ok {
 		writeError(w, r, errBanNeedsStop)
 		return
 	}
-	if a.Console == nil {
-		writeError(w, r, newError(http.StatusServiceUnavailable, "console_unavailable",
-			"console subsystem is not configured"))
-		return
-	}
 	ctx, cancel := changeContext(r)
 	defer cancel()
-	out, err := a.Console.RunCommand(ctx, name, verb+" "+player)
-	switch {
-	case errors.Is(err, ErrConsoleUnavailable):
-		writeError(w, r, newError(http.StatusServiceUnavailable, "console_unavailable",
-			"server console is currently unreachable; wake the server and retry"))
-		return
-	case err != nil:
-		writeLookupError(w, r, err)
+	out, ok := a.runAccessCommand(ctx, w, r, name, string(edit.action)+" "+player)
+	if !ok {
 		return
 	}
-	target.Name = player
-	a.auditDetail(r, "access.ban."+verb, name, map[string]any{"mc_uuid": target.UUID, "player": player})
+	edit.target.Name = player
+	a.auditDetail(r, "access.ban."+string(edit.action), name, map[string]any{"mc_uuid": edit.target.UUID, "player": player})
 	writeJSON(w, http.StatusOK, map[string]any{
-		"name": name, "action": verb, "player": target, "changed": true, "applied": appliedLive, "output": out,
+		"name": name, "action": edit.action, "player": edit.target, "changed": true, "applied": appliedLive, "output": out,
 	})
 }
 
@@ -308,34 +310,12 @@ func (a *API) authorizeAccessFiles(w http.ResponseWriter, r *http.Request, name 
 		return false, false
 	}
 	running = serverIsRunning(*info)
-	if !running && (info.Ready || info.DesiredState != string(v1alpha1.DesiredStopped) ||
-		info.Phase == string(v1alpha1.PhaseStarting) || info.Phase == string(v1alpha1.PhaseStopping)) {
+	if !running && !fullyStopped(*info) {
 		writeError(w, r, newError(http.StatusConflict, "server_transitioning",
 			"wait for the server to finish starting or stopping before changing its player lists"))
 		return false, false
 	}
-	if err := a.Cluster.CheckFileAccess(r.Context(), name); err != nil {
-		writeLookupError(w, r, maintenanceError(err, ""))
-		return false, false
-	}
-	if a.Files == nil {
-		writeError(w, r, newError(http.StatusServiceUnavailable, "files_unavailable",
-			"the file editor is not configured"))
-		return false, false
-	}
-	// Create the PVC before first start or after archival; the StatefulSet adopts it on start.
-	exists, err := a.Cluster.WorldVolumeExists(r.Context(), name)
-	if err != nil {
-		writeError(w, r, err)
-		return false, false
-	}
-	if !exists {
-		if err := a.Cluster.EnsureWorldVolume(r.Context(), name); err != nil {
-			writeLookupError(w, r, err)
-			return false, false
-		}
-	}
-	return running, true
+	return running, a.openWorldFiles(w, r, name)
 }
 
 func (a *API) resolveAccessPlayer(ctx context.Context, server string, body accessListRequest) (accessPlayer, error) {
@@ -389,26 +369,27 @@ func (a *API) readUserCache(ctx context.Context, server string) ([]cachedProfile
 }
 
 // editAccessList rereads and reapplies change after a lost compare-and-swap so a concurrent edit is never overwritten.
-func (a *API) editAccessList(ctx context.Context, server string, file accessFile, change func(*accessList) bool) (accessList, error) {
+func (a *API) editAccessList(ctx context.Context, server string, file accessFile, change func(*accessList) (bool, error)) (bool, error) {
 	for attempt := 1; ; attempt++ {
 		list, sum, err := a.readAccessList(ctx, server, file)
 		if err != nil {
-			return accessList{}, err
+			return false, err
 		}
-		if !change(&list) {
-			return list, nil
+		changed, err := change(&list)
+		if err != nil || !changed {
+			return false, err
 		}
 		content, err := list.encode()
 		if err != nil {
-			return accessList{}, err
+			return false, err
 		}
 		_, err = a.Files.Write(ctx, server, string(file), content, sum, sum == "")
 		if err == nil {
-			return list, nil
+			return true, nil
 		}
 		lost := errors.Is(err, fileedit.ErrConflict) || errors.Is(err, fileedit.ErrExists)
 		if !lost || attempt == accessEditAttempts {
-			return accessList{}, err
+			return false, err
 		}
 	}
 }

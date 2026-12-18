@@ -178,13 +178,19 @@ func ValidateConsoleHosts(panel, admin string) error {
 	return fmt.Errorf("the admin console hostname %s must be the player console hostname %s or a name under it, such as op.%s: passkeys belong to the player console hostname and cannot be registered or used on any other name", admin, panel, p)
 }
 
+// PanelHostPrefix and AdminHostPrefix put the default player and admin console hostnames under the root domain.
+const (
+	PanelHostPrefix = "console."
+	AdminHostPrefix = "op.console."
+)
+
 // ConsoleHosts fills unset player and admin console hostnames with their defaults under rootDomain.
 func ConsoleHosts(rootDomain, panel, admin string) (string, string) {
 	if panel == "" && rootDomain != "" {
-		panel = "console." + rootDomain
+		panel = PanelHostPrefix + rootDomain
 	}
 	if admin == "" && rootDomain != "" {
-		admin = "op.console." + rootDomain
+		admin = AdminHostPrefix + rootDomain
 	}
 	return panel, admin
 }
@@ -192,11 +198,11 @@ func ConsoleHosts(rootDomain, panel, admin string) (string, string) {
 // MovedConsoleHosts returns the console hostnames once the root domain becomes newRoot: unset and default names follow it, hand-set names stay.
 func MovedConsoleHosts(rootDomain, panel, admin, newRoot string) (string, string) {
 	panel, admin = ConsoleHosts(rootDomain, panel, admin)
-	if panel == "" || panel == "console."+rootDomain {
-		panel = "console." + newRoot
+	if panel == "" || panel == PanelHostPrefix+rootDomain {
+		panel = PanelHostPrefix + newRoot
 	}
-	if admin == "" || admin == "op.console."+rootDomain {
-		admin = "op.console." + newRoot
+	if admin == "" || admin == AdminHostPrefix+rootDomain {
+		admin = AdminHostPrefix + newRoot
 	}
 	return panel, admin
 }

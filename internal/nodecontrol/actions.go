@@ -11,7 +11,48 @@ import (
 	"strings"
 	"time"
 
+	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/naming"
+)
+
+// Action names the task a node or host operation runs.
+type Action string
+
+const (
+	ActionFence          Action = "fence"
+	ActionUnfence        Action = "unfence"
+	ActionEnableHA       Action = "enable-ha"
+	ActionJoin           Action = "join"
+	ActionApprove        Action = "approve"
+	ActionUpgrade        Action = "upgrade"
+	ActionJoinController Action = "join-controller"
+	ActionEnable         Action = "enable"
+
+	ActionDBBackup  Action = "db-backup"
+	ActionDBVerify  Action = "db-verify"
+	ActionDBDelete  Action = "db-delete"
+	ActionDBRestore Action = "db-restore"
+
+	ActionOffsiteSync      Action = "offsite-sync"
+	ActionOffsiteList      Action = "offsite-list"
+	ActionOffsiteCheckKey  Action = "offsite-check-key"
+	ActionOffsiteTakeOver  Action = "offsite-take-over"
+	ActionOffsiteConfigure Action = "offsite-configure"
+	ActionOffsiteDisable   Action = "offsite-disable"
+	ActionRestoreHost      Action = "restore-host"
+	ActionBackupNow        Action = "backup-now"
+
+	ActionRotateToken         Action = "rotate-token"
+	ActionDomainCheck         Action = "domain-check"
+	ActionDomainSet           Action = "domain-set"
+	ActionStorageConfigure    Action = "storage-configure"
+	ActionConnectionConfigure Action = "connection-configure"
+	ActionServerForwarding    Action = "server-forwarding"
+	ActionConverge            Action = "converge"
+	ActionUpdate              Action = "update"
+	ActionDoctor              Action = "doctor"
+	ActionSupportBundle       Action = "support-bundle"
+	ActionHostSettings        Action = "host-settings"
 )
 
 type action struct {
@@ -46,54 +87,54 @@ func nodeAction(check func(Request) error) action {
 	return action{blocking: true, confirm: true, timeout: 45 * time.Minute, check: check}
 }
 
-var actions = map[string]action{
-	"fence":           nodeAction(func(r Request) error { return needNodeName(r) }),
-	"unfence":         nodeAction(func(r Request) error { return needNodeName(r) }),
-	"enable-ha":       {blocking: true, confirm: true, timeout: 45 * time.Minute, params: []string{"vip", "vipInterface", "vrid"}, check: checkHA},
-	"join":            nodeAction(func(r Request) error { return needWorker(r, true) }),
-	"approve":         nodeAction(needApproval),
-	"upgrade":         nodeAction(func(r Request) error { return needWorker(r, false) }),
-	"join-controller": nodeAction(func(r Request) error { return needWorker(r, true) }),
-	"enable":          nodeAction(needFixedIP),
+var actions = map[Action]action{
+	ActionFence:          nodeAction(func(r Request) error { return needNodeName(r) }),
+	ActionUnfence:        nodeAction(func(r Request) error { return needNodeName(r) }),
+	ActionEnableHA:       {blocking: true, confirm: true, timeout: 45 * time.Minute, params: []string{"vip", "vipInterface", "vrid"}, check: checkHA},
+	ActionJoin:           nodeAction(func(r Request) error { return needWorker(r, true) }),
+	ActionApprove:        nodeAction(needApproval),
+	ActionUpgrade:        nodeAction(func(r Request) error { return needWorker(r, false) }),
+	ActionJoinController: nodeAction(func(r Request) error { return needWorker(r, true) }),
+	ActionEnable:         nodeAction(needFixedIP),
 
-	"db-backup": {timeout: 30 * time.Minute},
-	"db-verify": {timeout: 10 * time.Minute, params: []string{"bundle"}, check: needBundle},
-	"db-delete": {timeout: time.Minute, params: []string{"bundle"}, check: needBundle},
-	"db-restore": {blocking: true, confirm: true, timeout: 90 * time.Minute, params: []string{"bundle"},
+	ActionDBBackup: {timeout: 30 * time.Minute},
+	ActionDBVerify: {timeout: 10 * time.Minute, params: []string{"bundle"}, check: needBundle},
+	ActionDBDelete: {timeout: time.Minute, params: []string{"bundle"}, check: needBundle},
+	ActionDBRestore: {blocking: true, confirm: true, timeout: 90 * time.Minute, params: []string{"bundle"},
 		check: needBundle},
 
-	"offsite-sync":      {timeout: time.Minute},
-	"offsite-list":      {timeout: 5 * time.Minute},
-	"offsite-check-key": {timeout: 5 * time.Minute},
-	"offsite-take-over": {confirm: true, timeout: 5 * time.Minute},
-	"offsite-configure": {timeout: 10 * time.Minute, params: []string{"endpoint", "bucket", "region", "prefix", "dbKeep"},
+	ActionOffsiteSync:     {timeout: time.Minute},
+	ActionOffsiteList:     {timeout: 5 * time.Minute},
+	ActionOffsiteCheckKey: {timeout: 5 * time.Minute},
+	ActionOffsiteTakeOver: {confirm: true, timeout: 5 * time.Minute},
+	ActionOffsiteConfigure: {timeout: 10 * time.Minute, params: []string{"endpoint", "bucket", "region", "prefix", "dbKeep"},
 		secrets: []string{"accessKey", "secretKey", "key"}, check: checkOffsite},
-	"offsite-disable": {confirm: true, timeout: 5 * time.Minute},
-	"restore-host": {blocking: true, confirm: true, timeout: 12 * time.Hour, params: []string{"bundle", "takeOver", "force"},
+	ActionOffsiteDisable: {confirm: true, timeout: 5 * time.Minute},
+	ActionRestoreHost: {blocking: true, confirm: true, timeout: 12 * time.Hour, params: []string{"bundle", "takeOver", "force"},
 		check: checkRestoreHost},
 
-	"backup-now": {timeout: 6 * time.Hour, params: []string{"stop", "servers"},
+	ActionBackupNow: {timeout: 6 * time.Hour, params: []string{"stop", "servers"},
 		confirmIf: func(r Request) bool { return r.Params["stop"] == "true" }, check: checkBackupNow},
 
-	"rotate-token": {blocking: true, confirm: true, timeout: 30 * time.Minute, params: []string{"kind"},
+	ActionRotateToken: {blocking: true, confirm: true, timeout: 30 * time.Minute, params: []string{"kind"},
 		check: func(r Request) error { return oneOf(r.Params["kind"], rotatableKinds, "credential") }},
 
-	"domain-check": {timeout: 5 * time.Minute},
-	"domain-set": {blocking: true, confirm: true, timeout: 30 * time.Minute, params: []string{"domain"},
+	ActionDomainCheck: {timeout: 5 * time.Minute},
+	ActionDomainSet: {blocking: true, confirm: true, timeout: 30 * time.Minute, params: []string{"domain"},
 		check: func(r Request) error {
 			if d := r.Params["domain"]; len(d) > 200 || !domainPattern.MatchString(d) {
 				return errors.New("the domain must be a DNS name such as example.com")
 			}
 			return nil
 		}},
-	"storage-configure": {confirm: true, timeout: 10 * time.Minute, params: []string{"mode", "endpoint", "bucket", "region"},
+	ActionStorageConfigure: {confirm: true, timeout: 10 * time.Minute, params: []string{"mode", "endpoint", "bucket", "region"},
 		secrets: []string{"accessKey", "secretKey"}, check: checkStorage},
-	"connection-configure": {confirm: true, timeout: 10 * time.Minute,
+	ActionConnectionConfigure: {confirm: true, timeout: 10 * time.Minute,
 		params:  []string{"mode", "panelHost", "adminHost", "accessAud", "accessTeamDomain", "trustedProxies"},
 		secrets: []string{"tunnelToken"}, check: checkConnection},
 
 	// Legacy forwarding trusts identity from any reachable client, so enabling it requires confirmation.
-	"server-forwarding": {timeout: 2 * time.Minute, params: []string{"server", "legacy"},
+	ActionServerForwarding: {timeout: 2 * time.Minute, params: []string{"server", "legacy"},
 		confirmIf: func(r Request) bool { return r.Params["legacy"] == "true" },
 		check: func(r Request) error {
 			if !serverPattern.MatchString(r.Params["server"]) {
@@ -104,33 +145,33 @@ var actions = map[string]action{
 			}
 			return nil
 		}},
-	"converge": {timeout: 10 * time.Minute, params: []string{"userRcon"},
+	ActionConverge: {timeout: 10 * time.Minute, params: []string{"userRcon"},
 		confirmIf: func(r Request) bool { return r.Params["userRcon"] == "true" },
 		check:     func(r Request) error { return boolParam(r, "userRcon") }},
-	"update": {blocking: true, confirm: true, timeout: 90 * time.Minute, params: []string{"version", "commit", "now"},
+	ActionUpdate: {blocking: true, confirm: true, timeout: 90 * time.Minute, params: []string{"version", "commit", "now"},
 		check: checkUpdate},
-	"doctor":         {timeout: 3 * time.Minute},
-	"support-bundle": {timeout: 10 * time.Minute, params: []string{"serverLogs"}, check: func(r Request) error { return boolParam(r, "serverLogs") }},
-	"host-settings": {timeout: 30 * time.Minute, params: []string{"dbBackupTime", "dbBackupKeep", "velocityXmx"},
+	ActionDoctor:        {timeout: 3 * time.Minute},
+	ActionSupportBundle: {timeout: 10 * time.Minute, params: []string{"serverLogs"}, check: func(r Request) error { return boolParam(r, "serverLogs") }},
+	ActionHostSettings: {timeout: 30 * time.Minute, params: []string{"dbBackupTime", "dbBackupKeep", "velocityXmx"},
 		confirmIf: func(r Request) bool { return r.Params["velocityXmx"] != "" },
 		check:     checkHostSettings},
 }
 
-func NodeAction(name string) bool {
+func NodeAction(name Action) bool {
 	switch name {
-	case "fence", "unfence", "enable-ha", "join", "approve", "upgrade", "join-controller", "enable":
+	case ActionFence, ActionUnfence, ActionEnableHA, ActionJoin, ActionApprove, ActionUpgrade, ActionJoinController, ActionEnable:
 		return true
 	}
 	return false
 }
 
 // Blocking treats unknown actions as holding the gate.
-func Blocking(name string) bool {
+func Blocking(name Action) bool {
 	a, ok := actions[name]
 	return !ok || a.blocking
 }
 
-func Timeout(name string) time.Duration {
+func Timeout(name Action) time.Duration {
 	if a, ok := actions[name]; ok && a.timeout > 0 {
 		return a.timeout
 	}
@@ -407,7 +448,7 @@ func checkAccessApp(aud, team string) error {
 		return nil
 	case aud == "" || team == "":
 		return errors.New("set both the Access application audience tag and the team domain, or neither")
-	case !accessAudRe.MatchString(aud) || aud == "cloudflare-tunnel":
+	case !accessAudRe.MatchString(aud) || aud == config.TunnelAccessMarker:
 		return errors.New("the Access audience tag is the application's AUD value from Cloudflare Zero Trust")
 	case len(team) > 253 || !domainPattern.MatchString(team) || !strings.HasSuffix(team, ".cloudflareaccess.com"):
 		return errors.New("the team domain must look like your-team.cloudflareaccess.com")

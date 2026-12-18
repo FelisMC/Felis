@@ -208,16 +208,14 @@ func buildSystemServerClient() (client.Client, error) {
 	return client.New(cfg, client.Options{Scheme: scheme})
 }
 
-var hostKubeconfigFallback = hostBootstrapKubeconfigPath
-
 func hostRESTConfig() (*rest.Config, error) {
 	cfg, err := ctrl.GetConfig()
 	if err == nil {
 		return cfg, nil
 	}
-	cfg, err = clientcmd.BuildConfigFromFlags("", hostKubeconfigFallback)
+	cfg, err = clientcmd.BuildConfigFromFlags("", hostBootstrapKubeconfigPath)
 	if err != nil {
-		return nil, fmt.Errorf("no reachable kubeconfig (tried in-cluster/$KUBECONFIG/~/.kube and %s): %w", hostKubeconfigFallback, err)
+		return nil, fmt.Errorf("no reachable kubeconfig (tried in-cluster/$KUBECONFIG/~/.kube and %s): %w", hostBootstrapKubeconfigPath, err)
 	}
 	return cfg, nil
 }
@@ -234,9 +232,19 @@ type systemServerOutcome struct {
 }
 
 type systemServerPlan struct {
-	name  string
-	image string
-	build func(image, namespace string) (*v1alpha1.MinecraftServer, error)
+	name         string
+	image        string
+	storageClass string
+	build        func(image, namespace string) (*v1alpha1.MinecraftServer, error)
+}
+
+// desired is the server the plan builds in namespace, on its storage class when one is set.
+func (p systemServerPlan) desired(namespace string) (*v1alpha1.MinecraftServer, error) {
+	ms, err := p.build(p.image, namespace)
+	if err == nil && p.storageClass != "" {
+		ms.Spec.Storage.StorageClassName = p.storageClass
+	}
+	return ms, err
 }
 
 func systemServerPlans(images systemImages, apiBaseURL, rootDomain, panelHostname string) []systemServerPlan {
@@ -251,28 +259,14 @@ func systemServerPlans(images systemImages, apiBaseURL, rootDomain, panelHostnam
 	if images.lobbyDisabled {
 		lobbyState = v1alpha1.DesiredStopped
 	}
-	plans := []systemServerPlan{
-		{name: naming.SystemLoginServer, image: images.login, build: func(image, ns string) (*v1alpha1.MinecraftServer, error) {
+	return []systemServerPlan{
+		{name: naming.SystemLoginServer, image: images.login, storageClass: images.storageClass, build: func(image, ns string) (*v1alpha1.MinecraftServer, error) {
 			return loginSpace(image, ns, apiBaseURL, rootDomain, panelHostname, memory, lobby)
 		}},
-		{name: naming.SystemLobbyServer, image: images.lobby, build: func(image, ns string) (*v1alpha1.MinecraftServer, error) {
+		{name: naming.SystemLobbyServer, image: images.lobby, storageClass: images.storageClass, build: func(image, ns string) (*v1alpha1.MinecraftServer, error) {
 			return lobbySystemServerWithState(image, ns, lobbyState)
 		}},
 	}
-	if images.storageClass == "" {
-		return plans
-	}
-	for i := range plans {
-		build := plans[i].build
-		plans[i].build = func(image, ns string) (*v1alpha1.MinecraftServer, error) {
-			ms, err := build(image, ns)
-			if err == nil {
-				ms.Spec.Storage.StorageClassName = images.storageClass
-			}
-			return ms, err
-		}
-	}
-	return plans
 }
 
 // ensureSystemServers creates missing login and lobby servers; existing ones are never overwritten and a service with no image is skipped.
@@ -289,7 +283,7 @@ func ensureOneSystemServer(ctx context.Context, cl client.Client, namespace stri
 	if p.image == "" {
 		return systemServerOutcome{name: p.name, skipped: "image not configured"}
 	}
-	ms, err := p.build(p.image, namespace)
+	ms, err := p.desired(namespace)
 	if err != nil {
 		return systemServerOutcome{name: p.name, err: err}
 	}
@@ -407,7 +401,7 @@ func convergeSystemServers(ctx context.Context, cl client.Client, namespace stri
 			outcomes = append(outcomes, systemServerOutcome{name: p.name, skipped: "image not configured"})
 			continue
 		}
-		desired, err := p.build(p.image, namespace)
+		desired, err := p.desired(namespace)
 		if err != nil {
 			outcomes = append(outcomes, systemServerOutcome{name: p.name, err: err})
 			continue

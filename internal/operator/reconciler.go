@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -464,25 +465,16 @@ func (r *Reconciler) reconcileRunning(ctx context.Context, server *v1alpha1.Mine
 		return ctrl.Result{}, err
 	}
 	if len(missingPolicies) > 0 {
-		msg := "missing or invalid baseline NetworkPolicy: " + strings.Join(missingPolicies, ", ")
-		r.markStarting(server, "NetworkPolicyMissing", msg)
-		r.event(server, corev1.EventTypeWarning, "NetworkPolicyMissing", msg)
-		if perr := r.patchStatus(ctx, server); perr != nil {
-			return ctrl.Result{}, perr
-		}
-		return ctrl.Result{RequeueAfter: requeueSecret}, nil
+		return r.holdStart(ctx, server, "NetworkPolicyMissing",
+			"missing or invalid baseline NetworkPolicy: "+strings.Join(missingPolicies, ", "))
 	}
-	if addr, err := r.nodeReachableFromServers(ctx, server); err != nil {
+	addr, err := r.nodeReachableFromServers(ctx, server)
+	if err != nil {
 		return ctrl.Result{}, err
-	} else if addr != "" {
-		msg := "felis-server-egress lets game servers reach node address " + addr +
-			"; deny it with networkPolicies.serverEgressDenyCIDRs or narrow serverEgressAllowCIDRs"
-		r.markStarting(server, "NodeAddressReachable", msg)
-		r.event(server, corev1.EventTypeWarning, "NodeAddressReachable", msg)
-		if perr := r.patchStatus(ctx, server); perr != nil {
-			return ctrl.Result{}, perr
-		}
-		return ctrl.Result{RequeueAfter: requeueSecret}, nil
+	}
+	if addr != "" {
+		return r.holdStart(ctx, server, "NodeAddressReachable", ServerEgressPolicy+" lets game servers reach node address "+addr+
+			"; deny it with networkPolicies.serverEgressDenyCIDRs or narrow serverEgressAllowCIDRs")
 	}
 
 	endpointAddress, err := r.ensureServices(ctx, server)
@@ -558,12 +550,22 @@ func statefulSetErrorReason(err error) string {
 	return "InvalidSpec"
 }
 
+// holdStart keeps the server starting for reason, warns with msg, and retries later.
+func (r *Reconciler) holdStart(ctx context.Context, server *v1alpha1.MinecraftServer, reason, msg string) (ctrl.Result, error) {
+	r.markStarting(server, reason, msg)
+	r.event(server, corev1.EventTypeWarning, reason, msg)
+	if err := r.patchStatus(ctx, server); err != nil {
+		return ctrl.Result{}, err
+	}
+	return ctrl.Result{RequeueAfter: requeueSecret}, nil
+}
+
 func requiredBaselineNetworkPolicies(server *v1alpha1.MinecraftServer) []string {
 	req := []string{
 		"felis-default-deny-ingress",
 		"felis-allow-rcon-from-control-plane",
 		"felis-allow-game-from-velocity",
-		"felis-server-egress",
+		ServerEgressPolicy,
 	}
 	if server.Name == naming.SystemLoginServer && server.Labels[v1alpha1.LabelSystemRole] == naming.SystemLoginServer {
 		req = append(req, "felis-login-to-internal-api")
@@ -571,29 +573,18 @@ func requiredBaselineNetworkPolicies(server *v1alpha1.MinecraftServer) []string 
 	return req
 }
 
-func hasPolicyType(np *networkingv1.NetworkPolicy, want networkingv1.PolicyType) bool {
-	for _, pt := range np.Spec.PolicyTypes {
-		if pt == want {
-			return true
-		}
-	}
-	return false
-}
-
 func baselineNetworkPolicyValid(name string, np *networkingv1.NetworkPolicy) bool {
-	if np == nil {
-		return false
-	}
+	kinds := np.Spec.PolicyTypes
 	switch name {
 	case "felis-default-deny-ingress":
 		return len(np.Spec.PodSelector.MatchLabels) == 0 &&
 			len(np.Spec.PodSelector.MatchExpressions) == 0 &&
-			hasPolicyType(np, networkingv1.PolicyTypeIngress) &&
+			slices.Contains(kinds, networkingv1.PolicyTypeIngress) &&
 			len(np.Spec.Ingress) == 0
 	case "felis-allow-rcon-from-control-plane", "felis-allow-game-from-velocity":
-		return hasPolicyType(np, networkingv1.PolicyTypeIngress)
-	case "felis-server-egress", "felis-login-to-internal-api":
-		return hasPolicyType(np, networkingv1.PolicyTypeEgress)
+		return slices.Contains(kinds, networkingv1.PolicyTypeIngress)
+	case ServerEgressPolicy, "felis-login-to-internal-api":
+		return slices.Contains(kinds, networkingv1.PolicyTypeEgress)
 	default:
 		return false
 	}

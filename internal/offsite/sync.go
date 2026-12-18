@@ -481,11 +481,7 @@ type FetchResult struct {
 	Failures []string
 }
 
-func FetchWorlds(ctx context.Context, b Bucket, cat Catalog, key []byte, archiveDir string, log io.Writer) (FetchResult, error) {
-	return FetchWorldsTo(ctx, b, cat, key, DirArchives(archiveDir), log)
-}
-
-func FetchWorldsTo(ctx context.Context, b Bucket, cat Catalog, key []byte, archives Archives, log io.Writer) (FetchResult, error) {
+func FetchWorlds(ctx context.Context, b Bucket, cat Catalog, key []byte, archives Archives, log io.Writer) (FetchResult, error) {
 	var res FetchResult
 	worlds, err := cat.PresentWorlds(ctx)
 	if err != nil {

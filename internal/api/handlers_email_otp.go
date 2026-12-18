@@ -77,8 +77,12 @@ type emailOTPStartRequest struct {
 	Email string `json:"email"`
 }
 
-func (a *API) reserveOnboardOTPCooldown(userID, email string) (release func(), ok bool) {
-	userKey, emailKey := "user:"+userID, "email:"+strings.ToLower(email)
+var errOTPResendCooldown = newError(http.StatusTooManyRequests, "otp_resend_cooldown",
+	"a code was sent recently; wait a moment before requesting another")
+
+// reserveOTPCooldown namespaces the resend cooldown by keyPrefix so ceremonies do not throttle each other.
+func (a *API) reserveOTPCooldown(keyPrefix, userID, email string) (release func(), ok bool) {
+	userKey, emailKey := keyPrefix+"user:"+userID, keyPrefix+"email:"+strings.ToLower(email)
 	lim := a.otpLimiter()
 	userAt, ok := lim.reserve(userKey, otpResendCooldown)
 	if !ok {
@@ -104,7 +108,7 @@ func (a *API) reserveOnboardMail(ctx context.Context, userID string) (bool, time
 	return a.Repo.ReserveFactorAttempt(ctx, "onboard-mail-day:"+userID, now, 24*time.Hour, onboardMailDayMax)
 }
 
-func (a *API) issueOnboardEmailOTP(ctx context.Context, userID, email string, expiresAt time.Time) error {
+func (a *API) issueEmailOTP(ctx context.Context, userID, email, purpose string, expiresAt time.Time) error {
 	code, err := newEmailOTP()
 	if err != nil {
 		return err
@@ -113,7 +117,7 @@ func (a *API) issueOnboardEmailOTP(ctx context.Context, userID, email string, ex
 	if err != nil {
 		return err
 	}
-	if err := a.Repo.CreateEmailOTP(ctx, id, userID, email, otpCodeHash(code), otpPurposeOnboard, expiresAt); err != nil {
+	if err := a.Repo.CreateEmailOTP(ctx, id, userID, email, otpCodeHash(code), purpose, expiresAt); err != nil {
 		return err
 	}
 	return a.deliverOTP(ctx, email, code)
@@ -149,10 +153,9 @@ func (a *API) handleEmailOTPStart(w http.ResponseWriter, r *http.Request) {
 		writeOTPAccountLocked(w, r, until, a.now())
 		return
 	}
-	release, ok := a.reserveOnboardOTPCooldown(p.UserID, email)
+	release, ok := a.reserveOTPCooldown("", p.UserID, email)
 	if !ok {
-		writeError(w, r, newError(http.StatusTooManyRequests, "otp_resend_cooldown",
-			"a code was sent recently; wait a moment before requesting another"))
+		writeError(w, r, errOTPResendCooldown)
 		return
 	}
 	committed := false
@@ -173,7 +176,7 @@ func (a *API) handleEmailOTPStart(w http.ResponseWriter, r *http.Request) {
 	}
 
 	expiresAt := a.now().Add(otpTTL)
-	if err := a.issueOnboardEmailOTP(r.Context(), p.UserID, email, expiresAt); err != nil {
+	if err := a.issueEmailOTP(r.Context(), p.UserID, email, otpPurposeOnboard, expiresAt); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -292,9 +295,7 @@ func (a *API) enqueueUnauthOTP(r *http.Request, u *StaffUser, code, auditAction 
 		if err := mailer.SendOTP(bgCtx, email, code); err != nil {
 			metrics.MailTotal.WithLabelValues("otp", "failed").Inc()
 			log.Printf("api: %s OTP delivery failed (request_id=%s): %v", flow, reqID, err)
-			if releaseCooldown != nil {
-				releaseCooldown()
-			}
+			releaseCooldown()
 			return
 		}
 		metrics.MailTotal.WithLabelValues("otp", "sent").Inc()
@@ -303,9 +304,7 @@ func (a *API) enqueueUnauthOTP(r *http.Request, u *StaffUser, code, auditAction 
 	if !dispatched {
 		metrics.MailTotal.WithLabelValues("otp", "throttled").Inc()
 		log.Printf("api: %s OTP queue saturated (request_id=%s)", flow, reqID)
-		if releaseCooldown != nil {
-			releaseCooldown()
-		}
+		releaseCooldown()
 	}
 	return nil
 }

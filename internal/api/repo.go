@@ -380,7 +380,7 @@ type Repo interface {
 	ListAllTOTPRecords(ctx context.Context) ([]TOTPRecord, error)
 	UpdateTOTPSecretEnc(ctx context.Context, userID string, secretEnc []byte) error
 	GetOwnerPasswordHash(ctx context.Context, userID string) (string, error)
-	SetOwnerPasswordFallback(ctx context.Context, userID, hash string, enabled bool) error
+	SetOwnerPasswordFallback(ctx context.Context, userID, hash string) error
 	ReserveFactorAttempt(ctx context.Context, bucketKey string, now time.Time, window time.Duration, maxAttempts int) (bool, time.Duration, error)
 	RefundFactorAttempt(ctx context.Context, bucketKey string) error
 	ClearFactorAttempt(ctx context.Context, bucketKey string) error

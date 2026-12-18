@@ -512,16 +512,21 @@ func (a *API) seedAndAssignServer(w http.ResponseWriter, r *http.Request, body c
 	// Staff choose the owner deliberately, so the owner's self-service quota does not refuse it.
 	_, over, err := a.Repo.AssignServer(r.Context(), body.Name, body.OwnerID, res, true)
 	if err != nil {
-		cleanupCtx, cancel := detachedCleanupCtx(r.Context())
-		if derr := a.Repo.DiscardSeededServer(cleanupCtx, body.Name, "", time.Time{}); derr != nil {
-			log.Printf("api: server %s could not be given to its owner and its row could not be discarded (request_id=%s): %v",
-				body.Name, requestIDFromContext(r.Context()), derr)
-		}
-		cancel()
+		a.discardSeededServer(r.Context(), body.Name, "", time.Time{}, "could not go to its owner")
 		writeAssignError(w, r, err, over)
 		return nil, false
 	}
 	return over, true
+}
+
+// discardSeededServer drops a server row that no cluster server backs; failure only leaves the row to count against quota.
+func (a *API) discardSeededServer(ctx context.Context, name, owner string, seededAt time.Time, why string) {
+	ctx, cancel := detachedCleanupCtx(ctx)
+	defer cancel()
+	if err := a.Repo.DiscardSeededServer(ctx, name, owner, seededAt); err != nil {
+		log.Printf("api: server %s %s and its row could not be discarded (request_id=%s): %v",
+			name, why, requestIDFromContext(ctx), err)
+	}
 }
 
 func (a *API) handleCreateServer(w http.ResponseWriter, r *http.Request) {
@@ -614,12 +619,7 @@ func (a *API) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 		}
 		// An owned row with no server behind it would count against the owner's quota.
 		if body.OwnerID != "" {
-			cleanupCtx, cancel := detachedCleanupCtx(r.Context())
-			if derr := a.Repo.DiscardSeededServer(cleanupCtx, body.Name, "", time.Time{}); derr != nil {
-				log.Printf("api: server %s refused by the cluster and its owned row could not be discarded (request_id=%s): %v",
-					body.Name, requestIDFromContext(r.Context()), derr)
-			}
-			cancel()
+			a.discardSeededServer(r.Context(), body.Name, "", time.Time{}, "was refused by the cluster")
 		}
 		writeError(w, r, err)
 		return
@@ -1254,19 +1254,24 @@ func (a *API) commitServerPatch(w http.ResponseWriter, r *http.Request, rec *Ser
 		return false
 	}
 	if err := applyPatch(); err != nil {
-		// On cluster-write failure restore the cache from the cluster or, if unreadable, its previous values.
-		ctx, cancel := detachedCleanupCtx(r.Context())
-		if rerr := a.refreshServerResources(ctx, name); rerr != nil {
-			if rerr := a.Repo.UpdateServerResources(ctx, name, prev.CPUMilli, prev.MemoryMB, prev.StorageMB); rerr != nil {
-				log.Printf("api: resize of %s refused by the cluster, resource cache left at the new size (request_id=%s): %v",
-					name, requestIDFromContext(ctx), rerr)
-			}
-		}
-		cancel()
+		a.restoreResourceCache(r.Context(), name, prev)
 		writeLookupError(w, r, err)
 		return false
 	}
 	return true
+}
+
+// restoreResourceCache rereads the cluster after a refused resize, or puts back prev if the cluster is unreadable.
+func (a *API) restoreResourceCache(ctx context.Context, name string, prev ResourceSpec) {
+	ctx, cancel := detachedCleanupCtx(ctx)
+	defer cancel()
+	if a.refreshServerResources(ctx, name) == nil {
+		return
+	}
+	if err := a.Repo.UpdateServerResources(ctx, name, prev.CPUMilli, prev.MemoryMB, prev.StorageMB); err != nil {
+		log.Printf("api: resize of %s refused by the cluster, resource cache left at the new size (request_id=%s): %v",
+			name, requestIDFromContext(ctx), err)
+	}
 }
 
 func (a *API) patchServer(w http.ResponseWriter, r *http.Request, rec *ServerRecord, body patchServerRequest) {

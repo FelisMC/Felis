@@ -55,15 +55,11 @@ func logSinceFromContext(ctx context.Context) (time.Time, bool) {
 	return t, ok && !t.IsZero()
 }
 
-// logSinceFromRequest accepts Unix-nanosecond Last-Event-ID values within maxResumeAge and no later than now.
-func logSinceFromRequest(r *http.Request, now time.Time) (time.Time, bool) {
-	raw := r.Header.Get("Last-Event-ID")
-	if raw == "" {
-		return time.Time{}, false
-	}
-	n, err := strconv.ParseInt(raw, 10, 64)
+// logSinceFromRequest accepts Unix-nanosecond Last-Event-ID values within maxResumeAge and no later than now; otherwise it returns zero.
+func logSinceFromRequest(r *http.Request, now time.Time) time.Time {
+	n, err := strconv.ParseInt(r.Header.Get("Last-Event-ID"), 10, 64)
 	if err != nil {
-		return time.Time{}, false
+		return time.Time{}
 	}
 	t := time.Unix(0, n)
 	// Values below 1e12 are Unix seconds.
@@ -71,9 +67,9 @@ func logSinceFromRequest(r *http.Request, now time.Time) (time.Time, bool) {
 		t = time.Unix(n, 0)
 	}
 	if t.After(now) || now.Sub(t) > maxResumeAge {
-		return time.Time{}, false
+		return time.Time{}
 	}
-	return t, true
+	return t
 }
 
 // logEvent drops lines at or before since and ids each event by its kubelet timestamp.

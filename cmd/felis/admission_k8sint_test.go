@@ -10,6 +10,7 @@ import (
 	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/k8sint"
 	"felis.lolicon.best/internal/naming"
+	"felis.lolicon.best/internal/nodecontrol"
 	"felis.lolicon.best/internal/platform"
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
@@ -186,7 +187,7 @@ func TestAdmissionLetsTheAPIRunOnlyThePanelsDatabaseJobs(t *testing.T) {
 	c := newInClusterNodeControl(api, k8sint.Namespace(), nil)
 	c.dbCronJob = "felis-db-backup"
 	ctx := context.Background()
-	job := func(action, bundle string) *batchv1.Job {
+	job := func(action nodecontrol.Action, bundle string) *batchv1.Job {
 		t.Helper()
 		j, err := c.dbActionJob(ctx, action, "k8s-00000000000000ab", bundle)
 		if err != nil {

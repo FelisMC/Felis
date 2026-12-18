@@ -399,7 +399,7 @@ func TestFetchWorldsRestoresVolume(t *testing.T) {
 
 	fresh := t.TempDir()
 	os.WriteFile(filepath.Join(fresh, "beta-2.tar.gz"), []byte("kept"), 0o600)
-	res, err := FetchWorlds(context.Background(), b, cat, s.Key, fresh, nil)
+	res, err := FetchWorlds(context.Background(), b, cat, s.Key, DirArchives(fresh), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -490,7 +490,7 @@ func TestFetchWorldsRejectsSwappedOrTamperedDigest(t *testing.T) {
 
 	b.objs["worlds/beta-2.tar.gz.fenc"] = b.objs["worlds/alpha-1.tar.gz.fenc"]
 	fresh := t.TempDir()
-	res, err := FetchWorlds(context.Background(), b, cat, s.Key, fresh, nil)
+	res, err := FetchWorlds(context.Background(), b, cat, s.Key, DirArchives(fresh), nil)
 	if err == nil || len(res.Failures) != 1 || !strings.Contains(res.Failures[0], "beta-2.tar.gz") {
 		t.Fatalf("swapped v2 fetch = %+v, %v; want failure on beta", res, err)
 	}
@@ -502,7 +502,7 @@ func TestFetchWorldsRejectsSwappedOrTamperedDigest(t *testing.T) {
 	legacyBucket.objs["worlds/alpha-1.tar.gz.fenc"] = seal(t, alpha, s.Key)
 	legacyBucket.objs["worlds/beta-2.tar.gz.fenc"] = seal(t, alpha, s.Key)
 	legacyDir := t.TempDir()
-	res, err = FetchWorlds(context.Background(), legacyBucket, cat, s.Key, legacyDir, nil)
+	res, err = FetchWorlds(context.Background(), legacyBucket, cat, s.Key, DirArchives(legacyDir), nil)
 	if err == nil || len(res.Failures) != 1 || !strings.Contains(res.Failures[0], "catalog records") {
 		t.Fatalf("swapped v1 fetch = %+v, %v; want digest mismatch failure", res, err)
 	}

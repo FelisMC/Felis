@@ -187,32 +187,22 @@ func (s *Stage) Receive(user, server, path string, body io.Reader, size int64) (
 	if err != nil {
 		return Staged{}, nil, fmt.Errorf("fileedit: generate an upload id: %w", err)
 	}
-	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
-		return Staged{}, nil, fmt.Errorf("fileedit: create the upload stage: %w", err)
-	}
-	avail, total, err := statfs(s.Dir)
+	avail, total, err := s.prepare()
 	if err != nil {
-		return Staged{}, nil, fmt.Errorf("fileedit: measure the upload stage: %w", err)
+		return Staged{}, nil, err
 	}
 	if maxSession, _ := s.limits(total); size > maxSession {
 		return Staged{}, nil, fmt.Errorf("%w: %d bytes exceeds the %d-byte limit", ErrUploadTooLarge, size, maxSession)
 	}
-	budget, exceedErr, stale, created, err := s.reserveReceive(id, user, server, path, size, avail, total)
-	removeFiles(stale)
-	if err != nil && len(stale) > 0 {
-		if avail, total, statErr := statfs(s.Dir); statErr == nil {
-			budget, exceedErr, stale, created, err = s.reserveReceive(id, user, server, path, size, avail, total)
-			removeFiles(stale)
-		}
-	}
+	plan, err := s.reserveReceive(id, user, server, path, size, avail, total)
 	if err != nil {
 		return Staged{}, nil, err
 	}
 
-	st, file, h, err := stageToFile(s.Dir, body, size, budget, exceedErr, nil)
+	st, file, h, err := stageToFile(s.Dir, body, size, plan.budget, plan.exceedErr, nil)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.reserved -= budget
+	s.reserved -= plan.budget
 	if err != nil {
 		delete(s.sessions, id)
 		return Staged{}, nil, err
@@ -220,62 +210,82 @@ func (s *Stage) Receive(user, server, path string, body io.Reader, size int64) (
 	st.ID = id
 	s.sessions[id] = &session{
 		user: user, server: server, path: path, file: file, size: st.Size, received: st.Size, oneShot: true,
-		armed: true, tokenHash: sha256.Sum256([]byte(st.Token)), h: h, created: created, touched: s.now(),
+		armed: true, tokenHash: sha256.Sum256([]byte(st.Token)), h: h, created: plan.created, touched: s.now(),
 	}
 	return st, func() { _ = s.Drop(user, server, id) }, nil
 }
 
-func (s *Stage) reserveReceive(id, user, server, path string, size int64, avail, total uint64) (budget int64, exceedErr error, stale []string, created time.Time, err error) {
+// prepare creates the stage and reclaims expired sessions before measuring the disk.
+func (s *Stage) prepare() (avail, total uint64, err error) {
+	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+		return 0, 0, fmt.Errorf("fileedit: create the upload stage: %w", err)
+	}
+	s.Expire()
+	avail, total, err = statfs(s.Dir)
+	if err != nil {
+		return 0, 0, fmt.Errorf("fileedit: measure the upload stage: %w", err)
+	}
+	return avail, total, nil
+}
+
+// receivePlan is the staging reservation of a one-shot upload; exceedErr reports a body that outgrows budget.
+type receivePlan struct {
+	budget    int64
+	exceedErr error
+	created   time.Time
+}
+
+func (s *Stage) reserveReceive(id, user, server, path string, size int64, avail, total uint64) (receivePlan, error) {
 	_, maxUser := s.limits(total)
 	maxUnknown := positiveLimit(s.MaxUnknownLengthBytes, DefaultMaxUnknownLengthBytes)
-	created = s.now()
+	created := s.now()
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	budget, exceedErr, blocked, err := s.planReceiveLocked(user, size, maxUser, maxUnknown, avail, total)
-	if blocked {
-		// Reclaim expired sessions only under contention so background expiry tests stay deterministic.
-		stale = s.expireLocked(created)
-		budget, exceedErr, _, err = s.planReceiveLocked(user, size, maxUser, maxUnknown, avail, total)
-	}
+	plan, err := s.planReceiveLocked(user, size, maxUser, maxUnknown, avail, total)
 	if err != nil {
-		return 0, nil, stale, time.Time{}, err
+		return receivePlan{}, err
 	}
+	plan.created = created
 	if s.sessions == nil {
 		s.sessions = map[string]*session{}
 	}
-	s.reserved += budget
+	s.reserved += plan.budget
 	s.sessions[id] = &session{
-		user: user, server: server, path: path, size: budget,
+		user: user, server: server, path: path, size: plan.budget,
 		h: sha256.New(), busy: true, created: created, touched: created,
 	}
-	return budget, exceedErr, stale, created, nil
+	return plan, nil
 }
 
-func (s *Stage) planReceiveLocked(user string, size, maxUser, maxUnknown int64, avail, total uint64) (budget int64, exceedErr error, blocked bool, err error) {
+func (s *Stage) planReceiveLocked(user string, size, maxUser, maxUnknown int64, avail, total uint64) (receivePlan, error) {
 	count, used := s.userUsageLocked(user)
 	userRem := maxUser - used
 	diskRem, _, pct := stageDiskBudget(avail, total, s.MinFree, s.reserved)
 	if count >= MaxSessionsPerUser {
-		return 0, nil, true, fmt.Errorf("%w: finish or cancel one of your %d uploads first", ErrTooManySessions, count)
+		return receivePlan{}, errTooManySessions(count)
 	}
 	if size < 0 {
 		if userRem <= 0 {
-			return 0, nil, true, fmt.Errorf("%w: %d of %d bytes already staged", ErrUserStageQuota, used, maxUser)
+			return receivePlan{}, errStagedBytes(used, maxUser)
 		}
 		if diskRem <= 0 {
-			return 0, nil, true, ErrStageFull
+			return receivePlan{}, ErrStageFull
 		}
-		budget, exceedErr = unknownLengthBudget(diskRem, maxUnknown, userRem)
-		return budget, exceedErr, false, nil
+		budget, exceedErr := unknownLengthBudget(diskRem, maxUnknown, userRem)
+		return receivePlan{budget: budget, exceedErr: exceedErr}, nil
 	}
 	if size > userRem {
-		return 0, nil, true, fmt.Errorf("%w: %d of %d bytes already staged", ErrUserStageQuota, used, maxUser)
+		return receivePlan{}, errStagedBytes(used, maxUser)
 	}
 	if size > diskRem {
-		return 0, nil, true, stageDiskFullErr(avail, total, s.reserved, size, pct)
+		return receivePlan{}, stageDiskFullErr(avail, total, s.reserved, size, pct)
 	}
-	return size, ErrStageFull, false, nil
+	return receivePlan{budget: size, exceedErr: ErrStageFull}, nil
+}
+
+func errStagedBytes(used, limit int64) error {
+	return fmt.Errorf("%w: %d of %d bytes already staged", ErrUserStageQuota, used, limit)
 }
 
 func stageToFile(dir string, body io.Reader, size, budget int64, exceedErr error, want []byte) (Staged, string, hash.Hash, error) {
@@ -363,7 +373,7 @@ func (s *Stage) reserve(hold, user string, size int64) error {
 	defer s.mu.Unlock()
 	_, maxUser := s.limits(total)
 	if _, used := s.userUsageLocked(user); size > maxUser-used {
-		return fmt.Errorf("%w: %d of %d bytes already staged", ErrUserStageQuota, used, maxUser)
+		return errStagedBytes(used, maxUser)
 	}
 	diskRem, _, pct := stageDiskBudget(avail, total, s.MinFree, s.reserved)
 	if size > diskRem {

@@ -160,30 +160,27 @@ func (a *API) mailGate() *bucketSet {
 	return a.mailBuckets
 }
 
+func (a *API) unauthMailLimit() RateLimit {
+	if a.UnauthMailLimit.enabled() {
+		return a.UnauthMailLimit
+	}
+	return a.MailLimit
+}
+
 func (a *API) unauthMailGate() *bucketSet {
-	a.unauthMailOnce.Do(func() {
-		lim := a.UnauthMailLimit
-		if !lim.enabled() {
-			lim = a.MailLimit
-		}
-		a.unauthMailBuckets = newBucketSet(lim, a.now)
-	})
+	a.unauthMailOnce.Do(func() { a.unauthMailBuckets = newBucketSet(a.unauthMailLimit(), a.now) })
 	return a.unauthMailBuckets
 }
 
-// unauthSourceMailLimit gives each client network a sixth of the unauthenticated mail budget.
+// unauthSourceMailLimit is each client network's share of the unauthenticated mail budget.
 func unauthSourceMailLimit(unauth RateLimit) RateLimit {
 	return RateLimit{Burst: max(unauth.Burst/4, 2), PerMinute: unauth.PerMinute / 6}
 }
 
-// unauthSourceMailGate is spent alike for known and unknown addresses, so a network's own share reveals nothing about accounts.
+// unauthSourceMailGate must be spent alike for known and unknown addresses.
 func (a *API) unauthSourceMailGate() *bucketSet {
 	a.unauthSourceMailOnce.Do(func() {
-		lim := a.UnauthMailLimit
-		if !lim.enabled() {
-			lim = a.MailLimit
-		}
-		a.unauthSourceMailBuckets = newBucketSet(unauthSourceMailLimit(lim), a.now)
+		a.unauthSourceMailBuckets = newBucketSet(unauthSourceMailLimit(a.unauthMailLimit()), a.now)
 	})
 	return a.unauthSourceMailBuckets
 }

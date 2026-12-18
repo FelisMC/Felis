@@ -26,7 +26,7 @@ const (
 
 // IsControlPlaneNode reports whether n carries a controller or Kubernetes control-plane role label.
 func IsControlPlaneNode(n *corev1.Node) bool {
-	if n == nil || len(n.Labels) == 0 {
+	if n == nil {
 		return false
 	}
 	if n.Labels[LabelRole] == RoleController {
@@ -39,48 +39,39 @@ func IsControlPlaneNode(n *corev1.Node) bool {
 
 // ControlPlaneNodeAffinity restricts Pods to control-plane or explicitly labeled controller nodes.
 func ControlPlaneNodeAffinity() *corev1.Affinity {
-	return requiredNodeAffinity(
-		[]corev1.NodeSelectorTerm{
-			{MatchExpressions: []corev1.NodeSelectorRequirement{{
-				Key:      LabelK8sControlPlane,
-				Operator: corev1.NodeSelectorOpExists,
-			}}},
-			{MatchExpressions: []corev1.NodeSelectorRequirement{{
-				Key:      LabelRole,
-				Operator: corev1.NodeSelectorOpIn,
-				Values:   []string{RoleController},
-			}}},
-		},
-	)
+	return requiredNodeAffinity(controlPlaneTerms())
+}
+
+func controlPlaneTerms() []corev1.NodeSelectorTerm {
+	return []corev1.NodeSelectorTerm{
+		{MatchExpressions: []corev1.NodeSelectorRequirement{{
+			Key:      LabelK8sControlPlane,
+			Operator: corev1.NodeSelectorOpExists,
+		}}},
+		{MatchExpressions: []corev1.NodeSelectorRequirement{{
+			Key:      LabelRole,
+			Operator: corev1.NodeSelectorOpIn,
+			Values:   []string{RoleController},
+		}}},
+	}
 }
 
 // ApprovedExecutionNodeAffinity permits Pods only on control-plane nodes, controller nodes, or approved workers.
 func ApprovedExecutionNodeAffinity() *corev1.Affinity {
-	return requiredNodeAffinity(
-		[]corev1.NodeSelectorTerm{
-			{MatchExpressions: []corev1.NodeSelectorRequirement{{
-				Key:      LabelK8sControlPlane,
-				Operator: corev1.NodeSelectorOpExists,
-			}}},
-			{MatchExpressions: []corev1.NodeSelectorRequirement{{
+	return requiredNodeAffinity(append(controlPlaneTerms(),
+		corev1.NodeSelectorTerm{MatchExpressions: []corev1.NodeSelectorRequirement{
+			{
 				Key:      LabelRole,
 				Operator: corev1.NodeSelectorOpIn,
-				Values:   []string{RoleController},
-			}}},
-			{MatchExpressions: []corev1.NodeSelectorRequirement{
-				{
-					Key:      LabelRole,
-					Operator: corev1.NodeSelectorOpIn,
-					Values:   []string{RoleWorker},
-				},
-				{
-					Key:      LabelApproved,
-					Operator: corev1.NodeSelectorOpIn,
-					Values:   []string{"true"},
-				},
-			}},
-		},
-	)
+				Values:   []string{RoleWorker},
+			},
+			{
+				Key:      LabelApproved,
+				Operator: corev1.NodeSelectorOpIn,
+				Values:   []string{"true"},
+			},
+		}},
+	))
 }
 
 func requiredNodeAffinity(terms []corev1.NodeSelectorTerm) *corev1.Affinity {

@@ -77,22 +77,24 @@ func (m *MailSettings) effective(r resolvedMail) (*mailsettings.Settings, string
 	return nil, "none"
 }
 
-// MailRateLimit allocates 60% of the hourly cap to authenticated OTP and notice flows.
-func MailRateLimit(perHour int) RateLimit {
+func mailBudget(perHour int) (auth, unauth int) {
 	if perHour <= 0 {
 		perHour = config.DefaultMailPerHour
 	}
-	authPerHour := max(perHour*3/5, 1)
-	return RateLimit{Burst: max(authPerHour/4, 5), PerMinute: float64(authPerHour) / 60}
+	auth = max(perHour*3/5, 1)
+	return auth, max(perHour-auth, 1)
+}
+
+// MailRateLimit allocates 60% of the hourly cap to authenticated OTP and notice flows.
+func MailRateLimit(perHour int) RateLimit {
+	auth, _ := mailBudget(perHour)
+	return RateLimit{Burst: max(auth/4, 5), PerMinute: float64(auth) / 60}
 }
 
 // UnauthMailRateLimit allocates 40% of the hourly cap so anonymous login requests cannot starve authenticated mail.
 func UnauthMailRateLimit(perHour int) RateLimit {
-	if perHour <= 0 {
-		perHour = config.DefaultMailPerHour
-	}
-	unauthPerHour := max(perHour-max(perHour*3/5, 1), 1)
-	return RateLimit{Burst: max(unauthPerHour/4, 3), PerMinute: float64(unauthPerHour) / 60}
+	_, unauth := mailBudget(perHour)
+	return RateLimit{Burst: max(unauth/4, 3), PerMinute: float64(unauth) / 60}
 }
 
 func (a *API) mailer(ctx context.Context) OTPMailer {

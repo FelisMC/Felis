@@ -153,15 +153,8 @@ func clusterBackupNowRun(cl client.Client, ns string, stdout, stderr io.Writer) 
 			}
 			return backupNowStopped(ctx, cl, &ms)
 		},
-		jobs:  jobs.LatestJobs,
-		now:   time.Now,
-		sleep: sleepCtx,
+		jobs: jobs.LatestJobs,
 	}
-}
-
-// sleepCtx waits d or until ctx ends.
-func sleepCtx(ctx context.Context, d time.Duration) {
-	_ = waitCtx(ctx, d)
 }
 
 // waitCtx waits d and returns nil, or returns ctx.Err() if canceled first.
@@ -245,8 +238,7 @@ const (
 	backupNowJobAppear = time.Minute
 )
 
-// backupNowRun is backup-now over seams, so the plan and the run are tested
-// without a cluster or felis-api.
+// backupNowRun backs up the user servers of ns one at a time.
 type backupNowRun struct {
 	out, errw io.Writer
 	ns        string // where the servers and their Jobs live, for the kubectl hints
@@ -255,8 +247,6 @@ type backupNowRun struct {
 	halt      func(ctx context.Context, name string) error
 	request   func(ctx context.Context, name string) error
 	jobs      func(ctx context.Context, name string) ([]api.AsyncJob, error)
-	now       func() time.Time
-	sleep     func(ctx context.Context, d time.Duration)
 }
 
 // pickBackupNowWorlds narrows worlds to names, in the order given, or keeps them
@@ -305,7 +295,7 @@ func backupNowAction(w backupNowWorld, stop bool) string {
 	}
 }
 
-func (r *backupNowRun) run(ctx context.Context, names []string, yes, stop bool) int {
+func (r *backupNowRun) run(ctx context.Context, names []string, stop bool) int {
 	all, err := r.list(ctx)
 	if err != nil {
 		fmt.Fprintf(r.errw, "felis backup-now: list the servers: %v\n", err)
@@ -321,22 +311,13 @@ func (r *backupNowRun) run(ctx context.Context, names []string, yes, stop bool) 
 		return 0
 	}
 
-	// The stopped worlds go first, so a felis-api that cannot take a backup is
-	// found before any server is stopped for one.
+	// Stopped worlds go first so an unreachable felis-api shows before any server is stopped.
 	sort.SliceStable(worlds, func(i, j int) bool { return worlds[i].stopped && !worlds[j].stopped })
-	work := r.printPlan(worlds, stop)
-	if !yes {
-		if work == 0 {
-			fmt.Fprintln(r.out, "Nothing to back up.")
-		} else {
-			fmt.Fprintln(r.out, "Nothing changed. Run again with -yes to back them up.")
-		}
-		return 0
-	}
+	r.printPlan(worlds, stop)
 	return r.executeWorlds(ctx, worlds, stop)
 }
 
-func (r *backupNowRun) printPlan(worlds []backupNowWorld, stop bool) int {
+func (r *backupNowRun) printPlan(worlds []backupNowWorld, stop bool) {
 	width := 0
 	for _, w := range worlds {
 		width = max(width, len(w.name))
@@ -356,7 +337,6 @@ func (r *backupNowRun) printPlan(worlds []backupNowWorld, stop bool) int {
 	if stopping {
 		fmt.Fprintln(r.out, "Stopping disconnects the players on those servers, and they stay stopped afterwards.")
 	}
-	return work
 }
 
 func (r *backupNowRun) executeWorlds(ctx context.Context, worlds []backupNowWorld, stop bool) int {
@@ -434,23 +414,22 @@ func (r *backupNowRun) stopWorld(ctx context.Context, name string) (halted bool,
 	if err := r.halt(ctx, name); err != nil {
 		return false, err
 	}
-	start := r.now()
+	start := time.Now()
 	for {
 		ok, err := r.stopped(ctx, name)
 		if err != nil {
 			return true, err
 		}
 		if ok {
-			fmt.Fprintf(r.out, "  %s: stopped after %s\n", name, r.now().Sub(start).Round(time.Second))
+			fmt.Fprintf(r.out, "  %s: stopped after %s\n", name, time.Since(start).Round(time.Second))
 			return true, nil
 		}
-		if r.now().Sub(start) >= backupNowStopWait {
+		if time.Since(start) >= backupNowStopWait {
 			return true, fmt.Errorf("did not stop within %s (kubectl -n %s describe minecraftserver %s)", backupNowStopWait, r.ns, name)
 		}
-		if err := ctx.Err(); err != nil {
+		if err := waitCtx(ctx, backupNowPoll); err != nil {
 			return true, err
 		}
-		r.sleep(ctx, backupNowPoll)
 	}
 }
 
@@ -469,7 +448,7 @@ func (r *backupNowRun) backUp(ctx context.Context, name string) error {
 		return err
 	}
 	fmt.Fprintf(r.out, "  %s: backing up\n", name)
-	start := r.now()
+	start := time.Now()
 	seen := ""
 	for {
 		jobs, err := r.jobs(ctx, name)
@@ -486,10 +465,10 @@ func (r *backupNowRun) backUp(ctx context.Context, name string) error {
 		switch {
 		case job == nil && seen != "":
 			return fmt.Errorf("its backup Job %s was deleted before it finished", seen)
-		case job == nil && r.now().Sub(start) >= backupNowJobAppear:
+		case job == nil && time.Since(start) >= backupNowJobAppear:
 			return fmt.Errorf("felis-api accepted the backup, but no backup Job appeared within %s (kubectl -n %s get jobs)", backupNowJobAppear, r.ns)
 		case job != nil && job.State == "succeeded":
-			fmt.Fprintf(r.out, "  %s: archived in %s\n", name, r.now().Sub(start).Round(time.Second))
+			fmt.Fprintf(r.out, "  %s: archived in %s\n", name, time.Since(start).Round(time.Second))
 			return nil
 		case job != nil && job.State == "failed":
 			msg := job.Message
@@ -500,9 +479,8 @@ func (r *backupNowRun) backUp(ctx context.Context, name string) error {
 		case job != nil:
 			seen = job.Name
 		}
-		if err := ctx.Err(); err != nil {
+		if err := waitCtx(ctx, backupNowPoll); err != nil {
 			return err
 		}
-		r.sleep(ctx, backupNowPoll)
 	}
 }

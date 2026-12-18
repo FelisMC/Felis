@@ -162,7 +162,7 @@ func (m *Manager) uploadJob(server, claim, node, name string) (*batchv1.Job, arc
 	return job, t, secretName, token, nil
 }
 
-// pin leaves an unplaced Job to the scheduler when no controller is known, so it follows its world volume.
+// pin leaves the Job unplaced when no controller is known.
 func (m *Manager) pin(p *corev1.PodSpec, node string) {
 	if node == "" {
 		node = m.Controller
@@ -331,7 +331,7 @@ func (a *RemoteArchiver) Archive(ctx context.Context, server, pvc string) (backu
 			if err != nil {
 				return backup.Archived{}, err
 			}
-			// Its finished pod keeps the world volume from being deleted; the Job's TTL removes it if this fails.
+			// Delete the finished Job so its pod releases the world volume; the Job's TTL covers a failed delete.
 			_ = m.Client.Delete(ctx, &job, client.PropagationPolicy(metav1.DeletePropagationBackground))
 			return backup.Archived{Ref: backup.ArchiveRef(rec.Ref), Size: rec.Size, SHA256: rec.SHA256}, nil
 		}
