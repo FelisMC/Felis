@@ -532,6 +532,7 @@ func buildAPIHandler(d apiBuildDeps, stderr io.Writer) (*api.API, error) {
 		nc := newInClusterNodeControl(d.cl, platform.DefaultControlNamespace, d.cfg)
 		nc.db, nc.dbCronJob, nc.watchdogCM = d.db, os.Getenv("FELIS_DB_BACKUP_CRONJOB"), os.Getenv("FELIS_WATCHDOG_CONFIGMAP")
 		nc.offsiteCronJob = os.Getenv("FELIS_OFFSITE_CRONJOB")
+		nc.noNetworkPolicies = os.Getenv("FELIS_NETWORK_POLICIES") == "false"
 		nc.artifactDir = "/tmp/felis-support"
 		nc.podLogs = podLogReader(d.clientset, 2000, 8<<20)
 		if token := os.Getenv("FELIS_OPS_TOKEN"); d.backuper != nil && token != "" {

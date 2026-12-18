@@ -72,6 +72,8 @@ type inClusterNodeControl struct {
 	offsiteCronJob string
 	// watchdogCM names the ConfigMap the watchdog shares its alerts through; empty leaves alerts out.
 	watchdogCM string
+	// noNetworkPolicies follows the chart's networkPolicies.enabled=false and keeps felis-api's access policies out.
+	noNetworkPolicies bool
 	// worldBackup is nil when felis-api cannot back up worlds, which leaves backup-now out.
 	worldBackup *worldBackupRoute
 	artifactDir string
@@ -600,7 +602,7 @@ func (c *inClusterNodeControl) connectTunnel(ctx context.Context, params platfor
 	objs := platform.CloudflaredObjects(params)
 	stampTunnelToken(objs, tok)
 	for _, obj := range objs {
-		if err := c.upsertObject(ctx, obj); err != nil {
+		if err := c.applyObject(ctx, obj); err != nil {
 			return fmt.Errorf("apply cloudflared workload: %w", err)
 		}
 	}
@@ -629,7 +631,7 @@ var directModeLabel = map[string]string{"reverse-proxy": "Reverse-proxy", "local
 // connectDirect removes the tunnel and serves felis-api on its NodePort.
 func (c *inClusterNodeControl) connectDirect(ctx context.Context, params platform.Params, reqParams map[string]string, auth *config.AuthConfig, stage func(string), out io.Writer) error {
 	stage("update_config")
-	if err := c.upsertObject(ctx, platform.APIInternalIngressPolicy(params)); err != nil {
+	if err := c.applyObject(ctx, platform.APIInternalIngressPolicy(params)); err != nil {
 		return fmt.Errorf("apply API ingress policy: %w", err)
 	}
 	if err := c.removeCloudflared(ctx); err != nil {
@@ -673,6 +675,14 @@ func (c *inClusterNodeControl) trustReverseProxy(ctx context.Context, auth *conf
 	}
 	auth.TrustedProxies = withExtraProxies(defaultReverseProxyCIDRs(nodes.Items, os.Getenv("FELIS_HOST_IP")), extra)
 	return nil
+}
+
+// applyObject upserts obj, or removes it when it is a NetworkPolicy and network policies are off.
+func (c *inClusterNodeControl) applyObject(ctx context.Context, obj client.Object) error {
+	if _, ok := obj.(*networkingv1.NetworkPolicy); ok && c.noNetworkPolicies {
+		return c.deleteIfExists(ctx, obj)
+	}
+	return c.upsertObject(ctx, obj)
 }
 
 func (c *inClusterNodeControl) deleteIfExists(ctx context.Context, obj client.Object) error {

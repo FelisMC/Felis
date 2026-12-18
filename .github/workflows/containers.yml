@@ -26,6 +26,9 @@ jobs:
           helm lint charts/felis
           helm template felis charts/felis --namespace felis --set domain=example.com >/dev/null
           helm template felis charts/felis --namespace felis --set domain=example.com --set access.mode=cloudflare --set access.cloudflareTunnelToken=eyJhIjoiMSJ9 >/dev/null
+          off="$(helm template felis charts/felis --namespace felis --set domain=example.com --set access.mode=cloudflare --set access.cloudflareTunnelToken=eyJhIjoiMSJ9 --set networkPolicies.enabled=false)"
+          if grep -q '^kind: NetworkPolicy' <<<"$off"; then echo "networkPolicies.enabled=false still renders a NetworkPolicy"; exit 1; fi
+          grep -q 'name: FELIS_NETWORK_POLICIES' <<<"$off"
 
   ci:
     if: github.event_name == 'push'
