@@ -101,6 +101,8 @@ export function UserStrip({ compact = false }: { compact?: boolean }) {
   const { identity, refresh } = useTier();
   const { t } = useTranslation("account");
   const [signingOut, setSigningOut] = useState(false);
+  const email = identity?.email;
+  const roleLabel = identity ? t(`admin:${ROLE_LABEL_KEY[identity.role]}`) : null;
 
   async function signOut() {
     if (signingOut) return;
@@ -122,13 +124,15 @@ export function UserStrip({ compact = false }: { compact?: boolean }) {
             "transition-[color,background-color,border-color,transform] duration-150 ease-out",
             "hover:border-muted-foreground/30 hover:bg-accent/70 active:scale-[0.98]",
           )}
-          title={identity?.email ?? ""}
+          title={email}
         >
-          <span className="max-w-[160px] truncate font-medium text-foreground">
-            {identity?.email ?? <span className="text-muted-foreground/50">—</span>}
-          </span>
-          <span className="shrink-0 text-[11px] text-muted-foreground">
-            {identity ? t(`admin:${ROLE_LABEL_KEY[identity.role]}`) : <span className="text-muted-foreground/50">—</span>}
+          {email && (
+            <span className="max-w-[160px] truncate font-medium text-foreground">
+              {email}
+            </span>
+          )}
+          <span className={cn("shrink-0", email ? "text-[11px] text-muted-foreground" : "font-medium text-foreground")}>
+            {roleLabel ?? <span className="text-muted-foreground/50">—</span>}
           </span>
         </Link>
         <button
@@ -148,11 +152,13 @@ export function UserStrip({ compact = false }: { compact?: boolean }) {
   return (
     <div className="flex min-w-0 items-center gap-2 px-3 py-1.5">
       <Link to="/account" className="min-w-0 flex-1 leading-tight">
-        <div className="truncate text-xs font-medium text-foreground" title={identity?.email ?? ""}>
-          {identity?.email ?? <span className="text-muted-foreground/50">—</span>}
-        </div>
-        <div className="mt-0.5 text-[11px] text-muted-foreground">
-          {identity ? t(`admin:${ROLE_LABEL_KEY[identity.role]}`) : <span className="text-muted-foreground/50">—</span>}
+        {email && (
+          <div className="truncate text-xs font-medium text-foreground" title={email}>
+            {email}
+          </div>
+        )}
+        <div className={email ? "mt-0.5 text-[11px] text-muted-foreground" : "text-xs font-medium text-foreground"}>
+          {roleLabel ?? <span className="text-muted-foreground/50">—</span>}
         </div>
       </Link>
       <button
