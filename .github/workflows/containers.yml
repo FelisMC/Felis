@@ -74,16 +74,13 @@ jobs:
           echo "owner=${OWNER}" >> "$GITHUB_OUTPUT"
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             TAG="${GITHUB_REF_NAME}"
-            if [[ "${TAG}" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-              CHART_VER="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
-              NAMES="${TAG} latest"
-            elif [[ "${TAG}" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-([0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)$ ]]; then
-              CHART_VER="${TAG#v}"
-              NAMES="${TAG}"
-            else
+            if [[ ! "${TAG}" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
               echo "error: release tag '${TAG}' must match strict semver vX.Y.Z or vX.Y.Z-prerelease" >&2
               exit 1
             fi
+            CHART_VER="${TAG#v}"
+            NAMES="${TAG}"
+            [ -n "${BASH_REMATCH[4]}" ] || NAMES="${TAG} latest"
             VERSION="${TAG}"
           elif [[ "${GITHUB_REF}" == "refs/heads/main" ]]; then
             CHART_VER="0.0.0-main.$(date -u +%Y%m%d%H%M%S)"

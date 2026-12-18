@@ -3,7 +3,7 @@ name: e2e
 on:
   push:
     branches: [main]
-    paths:
+    paths: &e2e_paths
       - 'charts/**'
       - 'deploy/install.sh'
       - 'deploy/velocity/**'
@@ -23,25 +23,7 @@ on:
       - 'go.sum'
       - '.github/workflows/e2e.yml'
   pull_request:
-    paths:
-      - 'charts/**'
-      - 'deploy/install.sh'
-      - 'deploy/velocity/**'
-      - 'deploy/limbo/**'
-      - 'deploy/lobby/**'
-      - 'deploy/licenses/**'
-      - 'deploy/render-third-party-notices.sh'
-      - 'deploy/game-stack.lock'
-      - 'deploy/nano/**'
-      - 'deploy/e2e_nano_*.sh'
-      - 'plugins/**'
-      - 'cmd/**'
-      - 'internal/**'
-      - 'panel/**'
-      - 'Dockerfile'
-      - 'go.mod'
-      - 'go.sum'
-      - '.github/workflows/e2e.yml'
+    paths: *e2e_paths
   workflow_dispatch:
 
 permissions:
@@ -240,7 +222,7 @@ jobs:
           sudo ip6tables -P FORWARD ACCEPT || true
           curl -sfL https://get.k3s.io | sh -s - --write-kubeconfig-mode 644 --disable=traefik
           export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
-          for i in $(seq 1 60); do
+          for _ in $(seq 1 60); do
             if k3s kubectl get nodes 2>/dev/null | grep -q " Ready "; then break; fi
             sleep 2
           done
@@ -300,6 +282,7 @@ jobs:
           grep -qxF '✓  k3s certificates' <<< "$doctor_out" \
             || { echo "felis doctor must check the certificates the node's kubelet and API server present"; exit 1; }
           node_ip="$(k3s kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}' | tr ' ' '\n' | grep -m1 -E '^[0-9.]+$')"
+          echo "NODE_IP=${node_ip}" >> "$GITHUB_ENV"
           base="https://${node_ip}:30443"
           echo "panel base ${base}"
           curl -sk --retry 10 --retry-all-errors --retry-delay 3 -o /tmp/e2e-config.json -w 'GET /config.json -> %{http_code}\n' "${base}/config.json"
@@ -428,8 +411,8 @@ jobs:
             echo "felis doctor must find the game proxy Deployment available"
             exit 1
           fi
-          node_ip="$(k3s kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}' | tr ' ' '\n' | grep -m1 -E '^[0-9.]+$')"
-          for i in $(seq 1 30); do
+          node_ip="${NODE_IP}"
+          for _ in $(seq 1 30); do
             python3 -c '
           import json, socket, struct, sys
           def varint(n):
@@ -489,8 +472,8 @@ jobs:
           test "$(sql 'SHOW server_version_num' | cut -c1-2)" = 18
           test "$(fingerprint)" = "$before"
           k3s kubectl -n felis exec deploy/felis-postgres -c postgres -- sh -c 'test -s /var/lib/postgresql/data/pgdata-17-*/PG_VERSION'
-          node_ip="$(k3s kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}' | tr ' ' '\n' | grep -m1 -E '^[0-9.]+$')"
-          for i in $(seq 1 30); do
+          node_ip="${NODE_IP}"
+          for _ in $(seq 1 30); do
             code="$(curl -sk -o /dev/null -w '%{http_code}' -b /tmp/e2e-cookies.txt "https://${node_ip}:30443/api/v1/settings/node-control")"
             [ "$code" = 200 ] && break
             sleep 3
@@ -515,7 +498,7 @@ jobs:
             set -euo pipefail
             log() { echo "$*"; }
             die() { echo "$*" >&2; exit 1; }
-            for f in quarantine_controller_registration configure_registry_mirror; do
+            for f in quarantine_controller_registration wait_node_ready configure_registry_mirror; do
               eval "$(sed -n "/^${f}() {/,/^}/p" deploy/install.sh)"
             done
             quarantine_controller_registration
@@ -552,7 +535,7 @@ jobs:
           MC_VERSION: ${{ steps.lock.outputs.MC_VERSION }}
         run: |
           trap 'rm -f /tmp/e2e-body.json' EXIT
-          node_ip="$(k3s kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}' | tr ' ' '\n' | grep -m1 -E '^[0-9.]+$')"
+          node_ip="${NODE_IP}"
           base="https://${node_ip}:30443"
           call() {
             local method=POST
@@ -583,7 +566,7 @@ jobs:
           run_task() {
             call /api/v1/settings/node-control/tasks "$1"
             task="$(python3 -c 'import json; print(json.load(open("/tmp/e2e-body.json"))["id"])')"
-            for i in $(seq 1 200); do
+            for _ in $(seq 1 200); do
               curl -sk -b /tmp/e2e-cookies.txt -o /tmp/e2e-body.json "${base}/api/v1/settings/node-control/tasks/${task}"
               [ "$(python3 -c 'import json; print(json.load(open("/tmp/e2e-body.json"))["state"])')" = running ] || break
               sleep 3
@@ -621,7 +604,7 @@ jobs:
             sleep 10
           done
           # local-path removes the volume directory before the claim disappears.
-          for i in $(seq 1 60); do
+          for _ in $(seq 1 60); do
             k3s kubectl -n minecraft get pvc/world-e2e-0 >/dev/null 2>&1 || break
             sleep 2
           done
@@ -637,7 +620,7 @@ jobs:
           KUBECONFIG: /etc/rancher/k3s/k3s.yaml
         run: |
           trap 'rm -rf /tmp/e2e-cookies.txt /tmp/e2e-body.json /tmp/e2e-support.tar.gz /tmp/e2e-support' EXIT
-          node_ip="$(k3s kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}' | tr ' ' '\n' | grep -m1 -E '^[0-9.]+$')"
+          node_ip="${NODE_IP}"
           base="https://${node_ip}:30443"
           call() {
             code="$(curl -sk -b /tmp/e2e-cookies.txt -H 'Content-Type: application/json' --data "$2" -o /tmp/e2e-body.json -w '%{http_code}' "${base}$1")"
@@ -651,7 +634,7 @@ jobs:
           }
           # The node port forwards to a new felis-api pod a moment after it reports ready.
           await_panel() {
-            for i in $(seq 1 30); do
+            for _ in $(seq 1 30); do
               curl -sk --max-time 5 -o /dev/null "${base}/" && return
               sleep 2
             done
@@ -664,7 +647,7 @@ jobs:
           run_task() {
             call /api/v1/settings/node-control/tasks "$1"
             task="$(python3 -c 'import json; print(json.load(open("/tmp/e2e-body.json"))["id"])')"
-            for i in $(seq 1 300); do
+            for _ in $(seq 1 300); do
               # felis-api is away while a restore runs.
               curl -sk --max-time 10 -b /tmp/e2e-cookies.txt -o /tmp/e2e-body.json "${base}/api/v1/settings/node-control/tasks/${task}" || true
               state="$(python3 -c 'import json; print(json.load(open("/tmp/e2e-body.json")).get("state", ""))' 2>/dev/null || true)"
@@ -728,7 +711,7 @@ jobs:
           conf="$(k3s kubectl -n felis get secret felis-config -o jsonpath='{.data.felis\.toml}' | base64 -d)"
           printf '%s' "$conf" | python3 -c 'import sys, tomllib; assert tomllib.loads(sys.stdin.read())["database"]["backup_keep"] == 20'
           k3s kubectl -n felis rollout status deploy/felis-velocity --timeout=3m
-          for i in $(seq 1 40); do
+          for _ in $(seq 1 40); do
             cmd="$(k3s kubectl -n felis exec deploy/felis-velocity -c velocity -- cat /proc/1/cmdline 2>/dev/null | tr '\0' ' ' || true)"
             case "$cmd" in *-Xmx768M*) break ;; esac
             sleep 3
@@ -746,7 +729,7 @@ jobs:
             gen="$(k3s kubectl -n felis get deploy felis-api -o jsonpath='{.metadata.generation}')"
             old="$(k3s kubectl -n felis get secret "$2" -o jsonpath="{.data.$3}")"
             run_task "{\"action\":\"rotate-token\",\"confirmMaintenance\":true,\"params\":{\"kind\":\"$1\"}}"
-            for i in $(seq 1 60); do
+            for _ in $(seq 1 60); do
               [ "$(k3s kubectl -n felis get deploy felis-api -o jsonpath='{.metadata.generation}')" -gt "$gen" ] && break
               sleep 2
             done
@@ -769,8 +752,6 @@ jobs:
           await_panel
           test "$(sql "SELECT count(*) FROM audit_logs WHERE action = 'platform.host.db-verify'")" = 0
 
-          # The restored sessions table holds the confirmation from before the backup.
-          confirmed=-1000
           run_task "{\"action\":\"db-delete\",\"params\":{\"bundle\":\"${bundle}\"}}"
           get /api/v1/platform/host
           python3 -c '
@@ -829,7 +810,7 @@ jobs:
           }
           bucket s3api create-bucket --bucket felis
           await_job() {
-            for i in $(seq 1 200); do
+            for _ in $(seq 1 200); do
               st="$(k3s kubectl -n felis get job "$1" -o jsonpath='{.status.succeeded}/{.status.failed}')"
               case "$st" in 1/*) k3s kubectl -n felis logs "job/$1" --tail=40; return ;; */?*) break ;; esac
               sleep 3
@@ -951,7 +932,7 @@ jobs:
           test "$(uids)" = "$before"
           k3s kubectl -n felis exec deploy/felis-api -c api -- felis setup-link | grep -qF 'Owner account is already configured'
           for s in login lobby; do
-            for i in $(seq 1 60); do
+            for _ in $(seq 1 60); do
               k3s kubectl -n minecraft wait --for=condition=Ready pod -l "felis.lolicon.best/server=$s" --timeout=10s >/dev/null 2>&1 && continue 2
               sleep 5
             done
@@ -973,7 +954,7 @@ jobs:
           fi
           grep -qF 'distributed deployment' <<< "$out"
           node="$(k3s kubectl get nodes -o jsonpath='{.items[0].metadata.name}')"
-          node_ip="$(k3s kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}' | tr ' ' '\n' | grep -m1 -E '^[0-9.]+$')"
+          node_ip="${NODE_IP}"
           base="https://${node_ip}:30443"
           call() {
             local method=POST
@@ -1095,14 +1076,14 @@ jobs:
           # felis-api restarts once the change is saved, which can end the command before it reports.
           felis domain set -yes e2e.example || true
           test "$(root_domain)" -ge 1
-          for i in $(seq 1 60); do
+          for _ in $(seq 1 60); do
             [ "$(k3s kubectl -n felis get deploy felis-api -o jsonpath='{.metadata.generation}')" -gt "$gen" ] && break
             sleep 2
           done
           k3s kubectl -n felis rollout status deploy/felis-api --timeout=3m
-          node_ip="$(k3s kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}' | tr ' ' '\n' | grep -m1 -E '^[0-9.]+$')"
+          node_ip="${NODE_IP}"
           # The node port forwards to the new pod a moment after it reports ready.
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             sans="$(openssl s_client -connect "${node_ip}:30443" -servername console.e2e.example </dev/null 2>/dev/null | openssl x509 -noout -ext subjectAltName 2>/dev/null || true)"
             [ -n "$sans" ] && break
             sleep 2
@@ -1261,8 +1242,8 @@ jobs:
               set -euo pipefail
               log() { echo "$*" >&2; }
               die() { echo "$*" >&2; exit 1; }
-              eval "$(grep -E "^(K3S_ETCD_DIR|LONGHORN_VERSION|LONGHORN_CHART_SHA256)=" deploy/install.sh)"
-              for f in sha256_file verify_sha256 ha_installed label_controller_nodes install_iscsi install_longhorn distributed_args; do
+              eval "$(grep -E "^((K3S_ETCD_DIR|LONGHORN_VERSION|LONGHORN_CHART_SHA256|WORK_DIR)=|trap )" deploy/install.sh)"
+              for f in sha256_file verify_sha256 ha_installed label_controller_nodes install_iscsi install_longhorn host_cidr_set_args distributed_args; do
                 eval "$(sed -n "/^${f}() {/,/^}/p" deploy/install.sh)"
               done
               "$@"
