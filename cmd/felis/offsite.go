@@ -251,7 +251,7 @@ func offsiteSync(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintf(stderr, "felis offsite sync: record status: %v\n", werr)
 	}
 	code := reportRun(res, err, stdout, stderr)
-	if serr := finishStatus(); serr != nil {
+	if serr := finishStatus(true); serr != nil {
 		fmt.Fprintf(stderr, "felis offsite sync: keep the status in ConfigMap %s: %v\n", *statusCM, serr)
 		code = 1
 	}
@@ -820,7 +820,7 @@ func offsiteTakeOver(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) 
 	lease := offsite.HostLease(statusPath)
 	lease.Host = leaseHost(cfg, lease.Host)
 	code := takeOver(ctx, env.bucket, env.key, lease, statusPath, *yes, time.Now(), stdout, stderr)
-	if err := finishStatus(); err != nil {
+	if err := finishStatus(true); err != nil {
 		fmt.Fprintf(stderr, "felis offsite take-over: keep the writer id in ConfigMap %s: %v\n", *statusCM, err)
 		return 1
 	}

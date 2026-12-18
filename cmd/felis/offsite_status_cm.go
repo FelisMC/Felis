@@ -27,10 +27,10 @@ var (
 	offsiteStatusKeys = []string{offsiteStatusKey, offsite.HostIDFile}
 )
 
-// offsiteStatusPath is file, or with configMap named, a scratch copy of what that ConfigMap keeps, which finish puts back.
-func offsiteStatusPath(file, configMap string) (string, func() error, error) {
+// offsiteStatusPath is file, or with configMap named, a scratch copy of what that ConfigMap keeps; finish(true) puts what the run left back, and finish drops the copy.
+func offsiteStatusPath(file, configMap string) (string, func(save bool) error, error) {
 	if configMap == "" {
-		return file, func() error { return nil }, nil
+		return file, func(bool) error { return nil }, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -49,8 +49,8 @@ func offsiteStatusPath(file, configMap string) (string, func() error, error) {
 	return path, finish, err
 }
 
-// pullOffsiteStatus copies the ConfigMap's keys into dir; finish writes what dir then holds back, creating the ConfigMap on the first run.
-func pullOffsiteStatus(ctx context.Context, cl client.Client, key client.ObjectKey, dir string) (string, func() error, error) {
+// pullOffsiteStatus copies the ConfigMap's keys into dir; finish(true) writes what dir then holds back, creating the ConfigMap on the first run.
+func pullOffsiteStatus(ctx context.Context, cl client.Client, key client.ObjectKey, dir string) (string, func(save bool) error, error) {
 	var cm corev1.ConfigMap
 	if err := cl.Get(ctx, key, &cm); err != nil && !apierrors.IsNotFound(err) {
 		return "", nil, fmt.Errorf("read ConfigMap %s: %w", key.Name, err)
@@ -62,9 +62,12 @@ func pullOffsiteStatus(ctx context.Context, cl client.Client, key client.ObjectK
 			}
 		}
 	}
-	finish := func() error {
+	finish := func(save bool) error {
 		defer os.RemoveAll(dir)
-		return pushOffsiteStatus(cl, key, dir)
+		if save {
+			return pushOffsiteStatus(cl, key, dir)
+		}
+		return nil
 	}
 	return filepath.Join(dir, offsiteStatusKey), finish, nil
 }
