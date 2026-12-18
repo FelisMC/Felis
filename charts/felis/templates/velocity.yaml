@@ -97,11 +97,7 @@ spec:
               cpu: "2"
               memory: 1536Mi
           securityContext:
-            privileged: false
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: ["ALL"]
+            {{- include "felis.containerSecurityContext" . | nindent 12 }}
           volumeMounts:
             - name: work
               mountPath: /velocity

@@ -267,22 +267,16 @@ rules:
     verbs: ["get", "list", "patch", "delete"]
   - apiGroups: [""]
     resources: ["persistentvolumeclaims"]
-    verbs: ["get", "delete"]
+    verbs: ["get", "list", "delete"]
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["list"]
   - apiGroups: ["batch"]
     resources: ["jobs"]
-    verbs: ["list"]
-  - apiGroups: ["batch"]
-    resources: ["jobs"]
-    verbs: ["create", "get", "delete"]
+    verbs: ["list", "create", "get", "delete"]
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["create", "patch", "delete"]
-  - apiGroups: [""]
-    resources: ["persistentvolumeclaims"]
-    verbs: ["list"]
 ---
 # The reaper skips a world whose node is offline instead of waiting on an upload that cannot schedule.
 apiVersion: rbac.authorization.k8s.io/v1
@@ -601,7 +595,7 @@ rules:
     verbs: ["create"]
   - apiGroups: [""]
     resources: ["secrets"]
-    resourceNames: ["felis-config", "felis-cloudflared", "felis-uploads-s3", "felis-offsite"]
+    resourceNames: {{ include "felis.apiOwnedSecrets" . }}
     verbs: ["get", "update"]
   - apiGroups: [""]
     resources: ["secrets"]
@@ -615,7 +609,7 @@ rules:
   # The panel's credential rotation replaces these values; the felis-api-secrets policy keeps their keys and type.
   - apiGroups: [""]
     resources: ["secrets"]
-    resourceNames: ["felis-ops-token", "felis-service-token", "felis-limbo-token", "felis-build-token", "felis-forwarding-secret", "felis-registry-auth", "felis-db-password"]
+    resourceNames: {{ include "felis.apiRotatedSecrets" . }}
     verbs: ["patch"]
   - apiGroups: [""]
     resources: ["configmaps"]

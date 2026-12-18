@@ -61,11 +61,7 @@ spec:
           command: ["/usr/local/bin/felis"]
           args: ["migrate", "up", "-jobs-role", "felis_jobs"]
           securityContext:
-            privileged: false
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: ["ALL"]
+            {{- include "felis.containerSecurityContext" . | nindent 12 }}
           volumeMounts:
             - name: config
               mountPath: /etc/felis
@@ -219,11 +215,7 @@ spec:
             initialDelaySeconds: 15
             periodSeconds: 20
           securityContext:
-            privileged: false
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: ["ALL"]
+            {{- include "felis.containerSecurityContext" . | nindent 12 }}
           volumeMounts:
             - name: config
               mountPath: /etc/felis

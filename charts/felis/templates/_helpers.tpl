@@ -26,9 +26,14 @@
 {{- end -}}
 
 {{- define "felis.labels" -}}
+{{- include "felis.ownedLabels" (dict "root" . "owner" .Release.Service) -}}
+{{- end -}}
+
+{{/* felis.ownedLabels is felis.labels with the managed-by value of the given owner. */}}
+{{- define "felis.ownedLabels" -}}
 app.kubernetes.io/name: felis
-app.kubernetes.io/managed-by: {{ .Release.Service }}
-helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
+app.kubernetes.io/managed-by: {{ .owner }}
+helm.sh/chart: {{ .root.Chart.Name }}-{{ .root.Chart.Version | replace "+" "_" }}
 {{- end -}}
 
 {{- define "felis.panelHost" -}}
@@ -149,9 +154,13 @@ true
 {{- end }}
 {{- end -}}
 
+{{- define "felis.archiveURL" -}}
+{{- printf "http://felis-archive.%s.svc:8090" .Values.namespaces.minecraft -}}
+{{- end -}}
+
 {{- define "felis.archiveEnv" -}}
 - name: FELIS_ARCHIVE_URL
-  value: {{ printf "http://felis-archive.%s.svc:8090" .Values.namespaces.minecraft | quote }}
+  value: {{ include "felis.archiveURL" . | quote }}
 - name: FELIS_ARCHIVE_KEY
   valueFrom:
     secretKeyRef:
@@ -163,7 +172,7 @@ true
 {{- define "felis.offsiteSyncArgs" -}}
 {{- $args := list "offsite" "sync" "-if-configured" "-config" "/etc/felis/felis.toml" "-env-file" "" "-db-dir" "/var/backups/felis" "-state-dir" "" "-status-configmap" "felis-offsite-status" -}}
 {{- if include "felis.reaperArchives" . -}}
-{{- $args = concat $args (list "-archive-url" (printf "http://felis-archive.%s.svc:8090" .Values.namespaces.minecraft)) -}}
+{{- $args = concat $args (list "-archive-url" (include "felis.archiveURL" .)) -}}
 {{- else -}}
 {{- $args = concat $args (list "-backup-pvc" "") -}}
 {{- end -}}
@@ -216,6 +225,80 @@ true
 {{- join "\n" $parts -}}
 {{- end -}}
 
+{{/* felis.apiOwnedSecrets are the Opaque Secrets felis-api writes, as a list both RBAC and CEL read. */}}
+{{- define "felis.apiOwnedSecrets" -}}
+["felis-config", "felis-cloudflared", "felis-uploads-s3", "felis-offsite"]
+{{- end -}}
+
+{{/* felis.apiRotatedSecrets are the generated credentials whose values felis-api rotates. */}}
+{{- define "felis.apiRotatedSecrets" -}}
+["felis-ops-token", "felis-service-token", "felis-limbo-token", "felis-build-token", "felis-forwarding-secret", "felis-registry-auth", "felis-db-password"]
+{{- end -}}
+
+{{/* felis.metricsPorts maps each component that serves metrics to its port. */}}
+{{- define "felis.metricsPorts" -}}
+api: 9090
+operator: 8080
+{{- end -}}
+
+{{/* felis.dnsEgress lets a pod resolve names through the cluster DNS. */}}
+{{- define "felis.dnsEgress" -}}
+- to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          k8s-app: kube-dns
+  ports:
+    - protocol: UDP
+      port: 53
+    - protocol: TCP
+      port: 53
+{{- end -}}
+
+{{/* felis.publicInternetPeers are the public IPv4 and IPv6 internet less the addresses in the list passed in. */}}
+{{- define "felis.publicInternetPeers" -}}
+- ipBlock:
+    cidr: 0.0.0.0/0
+    except:
+      - 0.0.0.0/8
+      - 10.0.0.0/8
+      - 100.64.0.0/10
+      - 127.0.0.0/8
+      - 169.254.0.0/16
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 224.0.0.0/4
+      - 240.0.0.0/4
+      {{- range . }}
+      {{- if not (contains ":" .) }}
+      - {{ . | quote }}
+      {{- end }}
+      {{- end }}
+- ipBlock:
+    cidr: "::/0"
+    except:
+      - "::1/128"
+      - "fc00::/7"
+      - "fe80::/10"
+      - "ff00::/8"
+      {{- range . }}
+      {{- if contains ":" . }}
+      - {{ . | quote }}
+      {{- end }}
+      {{- end }}
+{{- end -}}
+
+{{/* felis.containerSecurityContext is the restricted securityContext every Felis container runs with. */}}
+{{- define "felis.containerSecurityContext" -}}
+privileged: false
+allowPrivilegeEscalation: false
+readOnlyRootFilesystem: true
+capabilities:
+  drop: ["ALL"]
+{{- end -}}
+
 {{- define "felis.dbBackupPod" -}}
 {{- $root := .root -}}
 metadata:
@@ -244,11 +327,7 @@ spec:
       command: ["/usr/local/bin/felis"]
       args: ["install-self", "--to", "/felis/bin"]
       securityContext:
-        privileged: false
-        allowPrivilegeEscalation: false
-        readOnlyRootFilesystem: true
-        capabilities:
-          drop: ["ALL"]
+        {{- include "felis.containerSecurityContext" . | nindent 8 }}
       volumeMounts:
         - name: felis-bin
           mountPath: /felis/bin
@@ -262,11 +341,7 @@ spec:
         - name: HOME
           value: /tmp
       securityContext:
-        privileged: false
-        allowPrivilegeEscalation: false
-        readOnlyRootFilesystem: true
-        capabilities:
-          drop: ["ALL"]
+        {{- include "felis.containerSecurityContext" . | nindent 8 }}
       volumeMounts:
         - name: felis-bin
           mountPath: /felis/bin

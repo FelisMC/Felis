@@ -4,8 +4,7 @@ metadata:
   name: felis-build-limits
   namespace: {{ .Values.namespaces.build }}
   labels:
-    {{- include "felis.labels" . | nindent 4 }}
-    app.kubernetes.io/managed-by: felis-build
+    {{- include "felis.ownedLabels" (dict "root" . "owner" "felis-build") | nindent 4 }}
 spec:
   limits:
     - type: Container
@@ -24,8 +23,7 @@ metadata:
   name: felis-build-quota
   namespace: {{ .Values.namespaces.build }}
   labels:
-    {{- include "felis.labels" . | nindent 4 }}
-    app.kubernetes.io/managed-by: felis-build
+    {{- include "felis.ownedLabels" (dict "root" . "owner" "felis-build") | nindent 4 }}
 spec:
   hard:
     pods: "8"
@@ -37,8 +35,7 @@ metadata:
   name: felis-files-quota
   namespace: {{ .Values.namespaces.minecraft }}
   labels:
-    {{- include "felis.labels" . | nindent 4 }}
-    app.kubernetes.io/managed-by: felis-files
+    {{- include "felis.ownedLabels" (dict "root" . "owner" "felis-files") | nindent 4 }}
 spec:
   scopes:
     - Terminating

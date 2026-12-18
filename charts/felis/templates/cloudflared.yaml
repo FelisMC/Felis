@@ -54,11 +54,7 @@ spec:
                   name: felis-cloudflared
                   key: tunnel-token
           securityContext:
-            privileged: false
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: ["ALL"]
+            {{- include "felis.containerSecurityContext" . | nindent 12 }}
           resources:
             requests:
               cpu: 25m
@@ -84,18 +80,7 @@ spec:
     - Ingress
     - Egress
   egress:
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-          podSelector:
-            matchLabels:
-              k8s-app: kube-dns
-      ports:
-        - protocol: UDP
-          port: 53
-        - protocol: TCP
-          port: 53
+    {{- include "felis.dnsEgress" . | nindent 4 }}
     - to:
         - namespaceSelector:
             matchLabels:
@@ -108,25 +93,7 @@ spec:
         - protocol: TCP
           port: 8443
     - to:
-        - ipBlock:
-            cidr: 0.0.0.0/0
-            except:
-              - 0.0.0.0/8
-              - 10.0.0.0/8
-              - 100.64.0.0/10
-              - 127.0.0.0/8
-              - 169.254.0.0/16
-              - 172.16.0.0/12
-              - 192.168.0.0/16
-              - 224.0.0.0/4
-              - 240.0.0.0/4
-        - ipBlock:
-            cidr: ::/0
-            except:
-              - ::1/128
-              - fc00::/7
-              - fe80::/10
-              - ff00::/8
+        {{- include "felis.publicInternetPeers" (list) | nindent 8 }}
       ports:
         - protocol: TCP
           port: 7844

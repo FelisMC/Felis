@@ -1,3 +1,4 @@
+{{- $maintPort := 5002 }}
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -64,11 +65,7 @@ spec:
             - name: tmp
               mountPath: /tmp
           securityContext:
-            privileged: false
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: ["ALL"]
+            {{- include "felis.containerSecurityContext" . | nindent 12 }}
           resources:
             requests:
               cpu: 50m
@@ -84,7 +81,7 @@ spec:
             - "--listen=:5000"
             - "--upstream=http://127.0.0.1:5001"
             - "--auth-dir=/etc/felis-registry-auth"
-            - "--maint-listen=127.0.0.1:5002"
+            - "--maint-listen=127.0.0.1:{{ $maintPort }}"
             - "--maint-dir=/run/felis-maint"
             - "--data-dir=/var/lib/registry"
           ports:
@@ -116,11 +113,7 @@ spec:
               mountPath: /var/lib/registry
               readOnly: true
           securityContext:
-            privileged: false
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: ["ALL"]
+            {{- include "felis.containerSecurityContext" . | nindent 12 }}
         - name: gc
           image: {{ .Values.registry.image }}
           command: ["/bin/sh", "-c"]
@@ -129,7 +122,7 @@ spec:
               {{- .Files.Get "files/registry-gc.sh" | nindent 14 }}
           env:
             - name: FELIS_GC_MAINT_PORT
-              value: "5002"
+              value: {{ $maintPort | quote }}
             - name: FELIS_GC_INTERVAL_SECONDS
               value: "86400"
           volumeMounts:
@@ -138,11 +131,7 @@ spec:
             - name: tmp
               mountPath: /tmp
           securityContext:
-            privileged: false
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: ["ALL"]
+            {{- include "felis.containerSecurityContext" . | nindent 12 }}
           resources:
             requests:
               cpu: 10m

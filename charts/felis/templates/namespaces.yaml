@@ -1,33 +1,20 @@
 {{- if .Values.namespaces.create }}
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: {{ .Values.namespaces.minecraft }}
-  annotations:
-    "helm.sh/resource-policy": keep
-  labels:
-    {{- include "felis.labels" . | nindent 4 }}
-    kubernetes.io/metadata.name: {{ .Values.namespaces.minecraft | quote }}
-    pod-security.kubernetes.io/enforce: baseline
-    pod-security.kubernetes.io/enforce-version: latest
-    pod-security.kubernetes.io/warn: baseline
-    pod-security.kubernetes.io/warn-version: latest
-    pod-security.kubernetes.io/audit: restricted
-    pod-security.kubernetes.io/audit-version: latest
+{{- range $ns := list .Values.namespaces.minecraft .Values.namespaces.build }}
 ---
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: {{ .Values.namespaces.build }}
+  name: {{ $ns }}
   annotations:
     "helm.sh/resource-policy": keep
   labels:
-    {{- include "felis.labels" . | nindent 4 }}
-    kubernetes.io/metadata.name: {{ .Values.namespaces.build | quote }}
+    {{- include "felis.labels" $ | nindent 4 }}
+    kubernetes.io/metadata.name: {{ $ns | quote }}
     pod-security.kubernetes.io/enforce: baseline
     pod-security.kubernetes.io/enforce-version: latest
     pod-security.kubernetes.io/warn: baseline
     pod-security.kubernetes.io/warn-version: latest
     pod-security.kubernetes.io/audit: restricted
     pod-security.kubernetes.io/audit-version: latest
+{{- end }}
 {{- end }}

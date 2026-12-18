@@ -87,48 +87,9 @@ spec:
   policyTypes:
     - Egress
   egress:
+    {{- include "felis.dnsEgress" . | nindent 4 }}
     - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-          podSelector:
-            matchLabels:
-              k8s-app: kube-dns
-      ports:
-        - protocol: UDP
-          port: 53
-        - protocol: TCP
-          port: 53
-    - to:
-        - ipBlock:
-            cidr: 0.0.0.0/0
-            except:
-              - 0.0.0.0/8
-              - 10.0.0.0/8
-              - 100.64.0.0/10
-              - 127.0.0.0/8
-              - 169.254.0.0/16
-              - 172.16.0.0/12
-              - 192.168.0.0/16
-              - 224.0.0.0/4
-              - 240.0.0.0/4
-              {{- range .Values.networkPolicies.serverEgressDenyCIDRs }}
-              {{- if not (contains ":" .) }}
-              - {{ . | quote }}
-              {{- end }}
-              {{- end }}
-        - ipBlock:
-            cidr: "::/0"
-            except:
-              - "::1/128"
-              - "fc00::/7"
-              - "fe80::/10"
-              - "ff00::/8"
-              {{- range .Values.networkPolicies.serverEgressDenyCIDRs }}
-              {{- if contains ":" . }}
-              - {{ . | quote }}
-              {{- end }}
-              {{- end }}
+        {{- include "felis.publicInternetPeers" .Values.networkPolicies.serverEgressDenyCIDRs | nindent 8 }}
         {{- range .Values.networkPolicies.serverEgressAllowCIDRs }}
         - ipBlock:
             cidr: {{ . | quote }}
@@ -332,18 +293,7 @@ spec:
     - Egress
   ingress: []
   egress:
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-          podSelector:
-            matchLabels:
-              k8s-app: kube-dns
-      ports:
-        - protocol: UDP
-          port: 53
-        - protocol: TCP
-          port: 53
+    {{- include "felis.dnsEgress" . | nindent 4 }}
     - to:
         - namespaceSelector:
             matchLabels:
@@ -370,7 +320,7 @@ spec:
             cidr: {{ . | quote }}
     {{- end }}
 {{- if .Values.metrics.enabled }}
-{{- range $component, $port := dict "api" 9090 "operator" 8080 }}
+{{- range $component, $port := include "felis.metricsPorts" . | fromYaml }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

@@ -6,34 +6,45 @@ trap 'exit 0' TERM
 nap() { sleep "$1" & wait $!; }
 maint="http://127.0.0.1:${FELIS_GC_MAINT_PORT}"
 stamp=/var/lib/registry/.felis-last-gc
+lease_tries=180
+
+# lease_readonly asks the gate for a read-only window every 10 seconds and gives up after lease_tries attempts.
+lease_readonly() {
+  tries=0
+  until wget -q -O /dev/null --post-data '' "$maint/readonly?lease=3600" 2>/dev/null; do
+    tries=$((tries + 1))
+    [ "$tries" -lt "$lease_tries" ] || return 1
+    nap 10
+  done
+}
+
+collect() {
+  echo "felis-gc: registry is read-only; collecting"
+  # garbage-collect fails on a registry that has not stored anything yet.
+  mkdir -p /var/lib/registry/docker/registry/v2/repositories /var/lib/registry/docker/registry/v2/blobs
+  if registry garbage-collect /etc/docker/registry/config.yml > /tmp/gc.log 2>&1; then
+    date +%s > "$stamp"
+    echo "felis-gc: done ($(grep -c 'blob eligible for deletion' /tmp/gc.log) blob(s) deleted)"
+  else
+    echo "felis-gc: garbage-collect failed:" >&2
+    # Its last line has no newline, which the container log would hold back.
+    { tail -n 20 /tmp/gc.log; echo; } >&2
+  fi
+  wget -q -O /dev/null --post-data '' "$maint/readwrite" \
+    || echo "felis-gc: could not hand the read-only window back; it lapses with its lease" >&2
+}
+
 while :; do
-  now=$(date +%s)
-  last=$(cat "$stamp" 2>/dev/null || echo 0)
+  last=$(cat "$stamp" 2>/dev/null)
   case "$last" in ''|*[!0-9]*) last=0 ;; esac
-  if [ $((now - last)) -ge "$FELIS_GC_INTERVAL_SECONDS" ]; then
-    tries=0
-    until wget -q -O /dev/null --post-data '' "$maint/readonly?lease=3600" 2>/dev/null; do
-      tries=$((tries + 1))
-      [ "$tries" -ge 180 ] && break
-      nap 10
-    done
-    if [ "$tries" -lt 180 ]; then
-      echo "felis-gc: registry is read-only; collecting"
-      # garbage-collect fails on a registry that has not stored anything yet.
-      mkdir -p /var/lib/registry/docker/registry/v2/repositories /var/lib/registry/docker/registry/v2/blobs
-      if registry garbage-collect /etc/docker/registry/config.yml > /tmp/gc.log 2>&1; then
-        date +%s > "$stamp"
-        echo "felis-gc: done ($(grep -c 'blob eligible for deletion' /tmp/gc.log) blob(s) deleted)"
-      else
-        echo "felis-gc: garbage-collect failed:" >&2
-        # Its last line has no newline, which the container log would hold back.
-        { tail -n 20 /tmp/gc.log; echo; } >&2
-      fi
-      wget -q -O /dev/null --post-data '' "$maint/readwrite" \
-        || echo "felis-gc: could not hand the read-only window back; it lapses with its lease" >&2
-    else
-      echo "felis-gc: pushes never went quiet for 30 minutes; trying again later" >&2
-    fi
+  if [ $(($(date +%s) - last)) -lt "$FELIS_GC_INTERVAL_SECONDS" ]; then
+    nap 600
+    continue
+  fi
+  if lease_readonly; then
+    collect
+  else
+    echo "felis-gc: pushes never went quiet for $((lease_tries * 10 / 60)) minutes; trying again later" >&2
   fi
   nap 600
 done

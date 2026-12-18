@@ -78,11 +78,7 @@ spec:
             {{- include "felis.distributedEnv" . | nindent 12 }}
             {{- end }}
           securityContext:
-            privileged: false
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: ["ALL"]
+            {{- include "felis.containerSecurityContext" . | nindent 12 }}
           volumeMounts:
             - name: config
               mountPath: /etc/felis

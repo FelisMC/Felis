@@ -60,8 +60,7 @@ artifacts:
   enabled: true
   storageGi: 10
 
-# The player entry: the proxy on gamePort, the login space and the lobby.
-# Empty images default to <image.repository>-velocity|-login|-lobby with the Felis image's tag; published charts pin them by digest.
+# The player entry; empty images default to <image.repository>-velocity|-login|-lobby at the Felis image's tag.
 velocity:
   enabled: true
   image: ""
@@ -124,15 +123,13 @@ metrics:
     # Labels the Prometheus ruleSelector matches, e.g. release: kube-prometheus-stack.
     labels: {}
 
-# Multi-node mode runs servers on approved worker nodes and moves worlds through the archive service; it needs backups.enabled.
-# deploy/install.sh turns it on when it finds a worker node in the cluster.
+# Multi-node mode runs servers on approved worker nodes; it needs backups.enabled.
 distributed:
   enabled: false
   # Name of the controller node; empty takes the node the control-plane pods run on.
   controllerNode: ""
 
-# Controller high availability lets any controller run the control plane and keeps its volumes, and the login and lobby worlds, as Longhorn replicas; it needs distributed.enabled.
-# deploy/install.sh --ha turns it on for a fresh install and installs Longhorn.
+# Controller HA runs the control plane on any controller with Longhorn-replicated volumes; it needs distributed.enabled.
 controllerHA:
   enabled: false
   # The replicated StorageClass this chart creates on Longhorn.

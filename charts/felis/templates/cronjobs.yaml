@@ -181,11 +181,7 @@ spec:
                       key: password
                       optional: true
               securityContext:
-                privileged: false
-                allowPrivilegeEscalation: false
-                readOnlyRootFilesystem: true
-                capabilities:
-                  drop: ["ALL"]
+                {{- include "felis.containerSecurityContext" . | nindent 16 }}
               volumeMounts:
                 - name: config
                   mountPath: /etc/felis
@@ -253,11 +249,7 @@ spec:
               command: ["/usr/local/bin/felis"]
               args: ["update", "--record", "--config", "/etc/felis/felis.toml"]
               securityContext:
-                privileged: false
-                allowPrivilegeEscalation: false
-                readOnlyRootFilesystem: true
-                capabilities:
-                  drop: ["ALL"]
+                {{- include "felis.containerSecurityContext" . | nindent 16 }}
               volumeMounts:
                 - name: config
                   mountPath: /etc/felis
@@ -320,11 +312,7 @@ spec:
                       name: felis-registry-auth
                       key: platform
               securityContext:
-                privileged: false
-                allowPrivilegeEscalation: false
-                readOnlyRootFilesystem: true
-                capabilities:
-                  drop: ["ALL"]
+                {{- include "felis.containerSecurityContext" . | nindent 16 }}
               volumeMounts:
                 - name: config
                   mountPath: /etc/felis
@@ -384,11 +372,7 @@ spec:
               command: ["/usr/local/bin/felis"]
               args: ["install-self", "--to", "/felis/bin"]
               securityContext:
-                privileged: false
-                allowPrivilegeEscalation: false
-                readOnlyRootFilesystem: true
-                capabilities:
-                  drop: ["ALL"]
+                {{- include "felis.containerSecurityContext" . | nindent 16 }}
               volumeMounts:
                 - name: felis-bin
                   mountPath: /felis/bin
@@ -422,13 +406,7 @@ spec:
                       key: key
                       optional: true
                 {{- if $archives }}
-                - name: FELIS_ARCHIVE_URL
-                  value: {{ printf "http://felis-archive.%s.svc:8090" .Values.namespaces.minecraft | quote }}
-                - name: FELIS_ARCHIVE_KEY
-                  valueFrom:
-                    secretKeyRef:
-                      name: felis-archive-key
-                      key: key
+                {{- include "felis.archiveEnv" . | nindent 16 }}
                 {{- end }}
                 # The rebuild pushes the copied user images and has the API restore each world.
                 - name: REGISTRY_PLATFORM_TOKEN
@@ -442,11 +420,7 @@ spec:
                       name: felis-ops-token
                       key: token
               securityContext:
-                privileged: false
-                allowPrivilegeEscalation: false
-                readOnlyRootFilesystem: true
-                capabilities:
-                  drop: ["ALL"]
+                {{- include "felis.containerSecurityContext" . | nindent 16 }}
               volumeMounts:
                 - name: felis-bin
                   mountPath: /felis/bin
@@ -510,7 +484,7 @@ spec:
             app.kubernetes.io/part-of: felis-control-plane
         spec:
           serviceAccountName: felis-reaper
-          automountServiceAccountToken: {{ ternary "true" "false" (eq $archives "true") }}
+          automountServiceAccountToken: {{ eq $archives "true" }}
           {{- with include "felis.controlPlanePlacement" . }}{{ . | nindent 10 }}{{- end }}
           restartPolicy: Never
           securityContext:
@@ -543,11 +517,7 @@ spec:
               args: ["--config", "/etc/felis/felis.toml", "--retention-only"]
               {{- end }}
               securityContext:
-                privileged: false
-                allowPrivilegeEscalation: false
-                readOnlyRootFilesystem: true
-                capabilities:
-                  drop: ["ALL"]
+                {{- include "felis.containerSecurityContext" . | nindent 16 }}
               volumeMounts:
                 - name: config
                   mountPath: /etc/felis
