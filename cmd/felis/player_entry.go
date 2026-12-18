@@ -75,7 +75,12 @@ func syncPlayerEntry(ctx context.Context, cl client.Client, cfg *config.Config, 
 		platform.InternalAPIBaseURL(controlNS), cfg.Server.RootDomain,
 		defaultPanelHostname(cfg.Server.RootDomain, cfg.Auth.PanelHostname))
 	outcomes = append(outcomes, followSystemImages(ctx, cl, ns, images)...)
-	outcomes = append(outcomes, syncVelocityLink(ctx, cl, cfg, controlNS))
+	port, err := livePanelPort(ctx, cl, controlNS, cfg.Auth)
+	if err != nil {
+		outcomes = append(outcomes, systemServerOutcome{name: "proxy", err: err})
+	} else {
+		outcomes = append(outcomes, syncVelocityLink(ctx, cl, controlNS, velocityLink(cfg, port)))
+	}
 	return writeOutcomes(out, outcomes)
 }
 
@@ -179,15 +184,10 @@ func checkVelocityLink(ctx context.Context, cl client.Client, ns string, want do
 }
 
 // syncVelocityLink stores the proxy's environment and restarts the proxy when it changed, since Velocity reads it only at start.
-func syncVelocityLink(ctx context.Context, cl client.Client, cfg *config.Config, ns string) systemServerOutcome {
+func syncVelocityLink(ctx context.Context, cl client.Client, ns string, data map[string]string) systemServerOutcome {
 	const name = "proxy"
-	port, err := livePanelPort(ctx, cl, ns, cfg.Auth)
-	if err != nil {
-		return systemServerOutcome{name: name, err: err}
-	}
-	data := velocityLink(cfg, port)
 	var cm corev1.ConfigMap
-	err = cl.Get(ctx, client.ObjectKey{Namespace: ns, Name: velocityLinkConfigMap}, &cm)
+	err := cl.Get(ctx, client.ObjectKey{Namespace: ns, Name: velocityLinkConfigMap}, &cm)
 	switch {
 	case apierrors.IsNotFound(err):
 		cm = corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: velocityLinkConfigMap}, Data: data}
