@@ -33,6 +33,7 @@ K3S_MODE=auto
 BACKUP=1
 ASSUME_YES=0
 RELEASE=0
+OTHERS=""
 
 log()  { printf '\033[1;36m[felis]\033[0m %s\n' "$*"; }
 ok()   { printf '\033[1;32m[ ok ]\033[0m %s\n' "$*"; }
@@ -59,11 +60,35 @@ k3s_server() { [ -x "${K3S_BIN_DIR}/k3s-uninstall.sh" ]; }
 k3s_agent() { [ -x "${K3S_BIN_DIR}/k3s-agent-uninstall.sh" ]; }
 k3s_present() { [ -x "${K3S_BIN_DIR}/k3s" ]; }
 
-# foreign_namespaces prints the namespaces that are neither k3s's own nor Felis's, one per line.
-foreign_namespaces() {
-  kube get namespaces -o 'jsonpath={range .items[*]}{.metadata.name}{"\n"}{end}' \
-    | awk -v c="$CONTROL_NS" -v g="$GAME_NS" -v b="$BUILD_NS" \
-      '$0 != "" && $0 != "default" && $0 !~ /^kube-/ && $0 != c && $0 != g && $0 != b'
+# foreign_workloads prints what the cluster holds besides k3s and Felis, one per line: other namespaces, objects in default and other Helm releases.
+foreign_workloads() {
+  local namespaces objects releases
+  namespaces="$(kube get namespaces -o 'jsonpath={range .items[*]}{.metadata.name}{"\n"}{end}')" || return 1
+  objects="$(kube -n default get deployments,statefulsets,daemonsets,cronjobs,jobs,pods,persistentvolumeclaims,services,configmaps,secrets -o name)" || return 1
+  releases="$(kube get secrets -A -l owner=helm -o 'jsonpath={range .items[*]}{.metadata.labels.name}{"\n"}{end}')" || return 1
+  awk -v c="$CONTROL_NS" -v g="$GAME_NS" -v b="$BUILD_NS" \
+    '$0 != "" && $0 != "default" && $0 !~ /^kube-/ && $0 != c && $0 != g && $0 != b { print "namespace/" $0 }' <<< "$namespaces"
+  awk '$0 != "" && $0 != "service/kubernetes" && $0 != "configmap/kube-root-ca.crt" { print "default/" $0 }' <<< "$objects"
+  awk '$0 != "" && $0 != "felis" && !seen[$0]++ { print "helm-release/" $0 }' <<< "$releases"
+}
+
+# k3s_answers succeeds once the cluster answers; a stopped k3s server gets two minutes to start and is stopped again if it does not answer.
+k3s_answers() {
+  kube get namespaces >/dev/null 2>&1 && return 0
+  k3s_server && ! systemctl is-active --quiet k3s || return 1
+  log "starting k3s, which is not running"
+  systemctl start --no-block k3s || return 1
+  for _ in $(seq 1 60); do
+    sleep 2
+    kube get namespaces >/dev/null 2>&1 && return 0
+  done
+  systemctl stop k3s || true
+  return 1
+}
+
+# k3s_fatal prints the last fatal error k3s logged in the past five minutes.
+k3s_fatal() {
+  { journalctl -u k3s --since -5min --no-pager -o cat 2>/dev/null || true; } | awk '/level=fatal/ { line = $0 } END { print line }'
 }
 
 # decide_k3s keeps k3s by default so the kept data stays usable; a purge also removes a k3s that ran only Felis.
@@ -76,22 +101,23 @@ decide_k3s() {
     [ "$K3S_MODE" = remove ] || die "this is a worker node: it cannot reach the cluster, so pass --remove-k3s"
     return 0
   fi
-  if ! kube get namespaces >/dev/null 2>&1; then
-    [ "$K3S_MODE" = remove ] || die "k3s does not answer; start it (systemctl start k3s), or pass --remove-k3s to remove it with everything in it"
+  if ! k3s_answers; then
+    local fatal
+    fatal="$(k3s_fatal)"
+    [ "$K3S_MODE" = remove ] || die "k3s does not answer${fatal:+ (k3s: ${fatal})}; see: journalctl -u k3s -n 50. Repair it, or pass --remove-k3s to remove it with everything in it"
     return 0
   fi
   if kube -n "$CONTROL_NS" get secret -l owner=helm,name=felis -o name 2>/dev/null | grep -q .; then
     RELEASE=1
   fi
+  OTHERS="$(foreign_workloads)" || die "k3s did not list what it holds; nothing was changed, rerun once it answers"
   [ "$K3S_MODE" = auto ] || return 0
   K3S_MODE=keep
   [ "$PURGE" = 1 ] || return 0
-  local others
-  others="$(foreign_namespaces)"
-  if [ -z "$others" ]; then
+  if [ -z "$OTHERS" ]; then
     K3S_MODE=remove
   else
-    log "k3s also runs namespaces Felis did not create ($(printf '%s' "$others" | tr '\n' ' ')); leaving k3s installed"
+    log "k3s also holds what Felis did not create (${OTHERS//$'\n'/ }); leaving k3s installed"
   fi
 }
 
@@ -122,7 +148,7 @@ print_plan() {
       [ "$RELEASE" = 1 ] && log "  the Helm release felis: every Felis Pod stops, and game servers shut down and save their worlds"
       if [ "$PURGE" = 1 ]; then
         log "  PURGE: the namespaces ${FELIS_NAMESPACES[*]} with every volume in them (database, database bundles,"
-        log "  registry, uploads, worlds and world archives), the ${FELIS_CRD} CRD and ${K3S_REGISTRIES}; k3s stays"
+        log "  registry, uploads, worlds and world archives), the ${FELIS_CRD} CRD and the installer's mirror in ${K3S_REGISTRIES}; k3s stays"
       else
         [ "$BACKUP" = 1 ] && [ "$RELEASE" = 1 ] && log "  after a final database bundle onto the felis-backups volume"
         log "  kept in k3s: the namespaces ${FELIS_NAMESPACES[*]}, their volumes and Secrets, the servers and the CRD;"
@@ -131,6 +157,7 @@ print_plan() {
       ;;
     remove)
       log "  k3s, with everything in it (${K3S_BIN_DIR}/k3s-uninstall.sh or k3s-agent-uninstall.sh)"
+      [ -z "$OTHERS" ] || log "  including what Felis did not create: ${OTHERS//$'\n'/ }"
       if [ "$PURGE" = 1 ]; then
         log "  PURGE: every volume and ${DATA_DIR}"
       else
@@ -229,8 +256,13 @@ purge_from_cluster() {
     || warn "a namespace is still terminating; check: k3s kubectl get namespaces"
   kube delete crd "$FELIS_CRD" --ignore-not-found >/dev/null || true
   if [ -f "$K3S_REGISTRIES" ] && grep -q "registry\.${CONTROL_NS}\.svc" "$K3S_REGISTRIES"; then
-    rm -f "$K3S_REGISTRIES"
-    systemctl restart k3s
+    # The installer's own file is exactly its four-line mirror; anything else belongs to the administrator.
+    if [ "$(wc -l < "$K3S_REGISTRIES")" = 4 ]; then
+      rm -f "$K3S_REGISTRIES"
+      systemctl restart k3s
+    else
+      warn "${K3S_REGISTRIES} also holds other mirrors and stays; remove its registry.${CONTROL_NS}.svc:5000 entry by hand"
+    fi
   fi
   ok "Felis removed from the cluster; k3s stays"
 }
