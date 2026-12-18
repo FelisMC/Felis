@@ -12,6 +12,7 @@ import { api, humanizeError } from "@/lib/api";
 import { useAsync } from "@/lib/hooks";
 import type { MailSettings, MailSettingsRequest } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { SetupOptionCard } from "./SetupOptionCard";
 import { PORTS, mailDraftOf, type MailDraft, type Port } from "./setupForms.utils";
 
 export function SetupMailForm({
@@ -42,7 +43,7 @@ export function SetupMailForm({
   const capOk = draft?.maxPerHour === "" || (/^\d+$/.test(draft?.maxPerHour ?? "") && cap <= 100000);
   const fromBad = !!draft?.from.trim() && !fromOk;
   const capBad = !!draft && !capOk;
-  const valid = Boolean(draft) && draft!.host.trim() !== "" && fromOk && capOk;
+  const valid = draft !== null && draft.host.trim() !== "" && fromOk && capOk;
   const dirty = saved !== null && draft !== null && JSON.stringify(draft) !== JSON.stringify(mailDraftOf(saved));
   const disabled = !draft || busy !== null;
 
@@ -51,8 +52,7 @@ export function SetupMailForm({
     setMessage(null);
   }
 
-  function buildRequest(): MailSettingsRequest {
-    const d = draft!;
+  function buildRequest(d: MailDraft): MailSettingsRequest {
     return {
       host: d.host.trim(),
       port: d.port,
@@ -71,10 +71,10 @@ export function SetupMailForm({
     setMessage(null);
     try {
       if (kind === "test") {
-        const res = await api.testMailSettings(buildRequest());
+        const res = await api.testMailSettings(buildRequest(draft));
         setMessage({ kind: "success", text: t("admin:mail_test_sent", { to: res.sent_to }) });
       } else {
-        const next = await (kind === "save" ? api.setMailSettings(buildRequest()) : api.clearMailSettings());
+        const next = await (kind === "save" ? api.setMailSettings(buildRequest(draft)) : api.clearMailSettings());
         setSaved(next);
         setDraft(mailDraftOf(next));
         setConfirmClear(false);
@@ -91,32 +91,18 @@ export function SetupMailForm({
   return (
     <div className="space-y-5">
       <div role="radiogroup" className="grid gap-3 md:grid-cols-2">
-        <button
-          type="button"
-          role="radio"
-          aria-checked={!skipped}
-          onClick={() => onSkipChange(false)}
-          className={cn(
-            "flex flex-col gap-1 rounded-lg border p-3.5 text-left transition-colors",
-            !skipped ? "border-primary/50 bg-primary/5" : "border-border bg-card/40 hover:bg-muted/40",
-          )}
-        >
-          <span className="text-xs font-semibold text-foreground">{t("auth:setup_mail_enable_label")}</span>
-          <span className="text-[11px] leading-relaxed text-muted-foreground">{t("auth:setup_mail_enable_desc")}</span>
-        </button>
-        <button
-          type="button"
-          role="radio"
-          aria-checked={skipped}
-          onClick={() => onSkipChange(true)}
-          className={cn(
-            "flex flex-col gap-1 rounded-lg border p-3.5 text-left transition-colors",
-            skipped ? "border-primary/50 bg-primary/5" : "border-border bg-card/40 hover:bg-muted/40",
-          )}
-        >
-          <span className="text-xs font-semibold text-foreground">{t("auth:setup_mail_skip_label")}</span>
-          <span className="text-[11px] leading-relaxed text-muted-foreground">{t("auth:setup_mail_skip_desc")}</span>
-        </button>
+        <SetupOptionCard
+          active={!skipped}
+          title={t("auth:setup_mail_enable_label")}
+          description={t("auth:setup_mail_enable_desc")}
+          onSelect={() => onSkipChange(false)}
+        />
+        <SetupOptionCard
+          active={skipped}
+          title={t("auth:setup_mail_skip_label")}
+          description={t("auth:setup_mail_skip_desc")}
+          onSelect={() => onSkipChange(true)}
+        />
       </div>
 
       {skipped ? (
@@ -230,16 +216,16 @@ export function SetupMailForm({
             <div className="flex flex-wrap items-center gap-2">
               {saved?.source === "panel" && (
                 <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={() => setConfirmClear(true)}>
-                  <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
+                  <RotateCcw />
                   {t("admin:mail_clear")}
                 </Button>
               )}
               <Button type="button" variant="outline" size="sm" disabled={disabled || !valid} onClick={() => void run("test")}>
-                {busy === "test" ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Send className="mr-1.5 h-3.5 w-3.5" />}
+                {busy === "test" ? <Loader2 className="animate-spin" /> : <Send />}
                 {t("admin:mail_test")}
               </Button>
               <Button type="button" size="sm" disabled={disabled || !valid || !dirty} onClick={() => void run("save")}>
-                {busy === "save" ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Save className="mr-1.5 h-3.5 w-3.5" />}
+                {busy === "save" ? <Loader2 className="animate-spin" /> : <Save />}
                 {t("admin:mail_save")}
               </Button>
             </div>

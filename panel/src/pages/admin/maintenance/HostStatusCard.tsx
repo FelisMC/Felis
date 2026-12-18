@@ -83,6 +83,11 @@ export function HostStatusCard({ overview }: { overview: AsyncState<HostOverview
   const open = data?.alerts.filter((a) => !a.ignored) ?? [];
   const ignored = data?.ignored ?? [];
   const failedUnits = data?.units.filter((u) => u.active === "failed" || u.active === "inactive") ?? [];
+  function unitLastRun(last: string | undefined, idle: boolean) {
+    if (idle) return t("host_unit_offsite_idle");
+    if (!last) return t("host_unit_never");
+    return t("host_unit_last", { time: formatRelative(last, now, locale) });
+  }
   return (
     <Card>
       <CardHeader className="flex-row flex-wrap items-center gap-3">
@@ -206,12 +211,10 @@ export function HostStatusCard({ overview }: { overview: AsyncState<HostOverview
                     <li key={u.name} className="flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2">
                       <span className="min-w-0" title={u.name}>
                         <span className="block truncate text-sm">{t(`host_unit_name_${u.name}`, { defaultValue: u.name })}</span>
-                        <span className="block truncate text-[11px] text-muted-foreground">
-                          {idle ? t("host_unit_offsite_idle") : u.last ? t("host_unit_last", { time: formatRelative(u.last, now, locale) }) : t("host_unit_never")}
-                        </span>
+                        <span className="block truncate text-[11px] text-muted-foreground">{unitLastRun(u.last, idle)}</span>
                       </span>
                       <Badge className="shrink-0" variant={idle ? "muted" : unitBadge[u.active]}>
-                        {idle ? t("offsite_state_off") : t(`host_unit_${u.active}`, { defaultValue: u.active })}
+                        {idle ? t("offsite_state_off") : t(`host_unit_${u.active}`)}
                       </Badge>
                     </li>
                   );

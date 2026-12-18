@@ -5,28 +5,43 @@ import { useNavigate } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { HostTaskNotice, HostTaskStatus, useHostTask } from "@/components/HostTask";
-import { MessageLine } from "@/components/MessageLine";
+import { HostTaskCard, useHostTask } from "@/components/HostTask";
 import { useUnsavedGuard } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 import {
+  ACCESS_MODES,
   adminHostAfterDomain,
   Choice,
+  consoleHosts,
   consoleMovePath,
-  DNS_NAME_RE,
-  hostnameIssue,
+  domainConfirmKeys,
   movesAdminConsole,
+  newRootDomainValid,
+  tunnelTokenValid,
+  type AccessMode,
   type HostOverviewState,
 } from "./hostConfig.shared";
 
 const ACCESS_AUD_RE = /^[A-Za-z0-9_-]{8,256}$/;
 const ACCESS_TEAM_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com$/;
 const PROXY_RE = /^[0-9A-Fa-f:.]+(\/\d{1,3})?$/;
+
+type AccessAppState = "on" | "off" | "invalid";
+
+const ACCESS_APP_TONE: Record<AccessAppState, "info" | "warning" | "destructive"> = {
+  on: "info",
+  off: "warning",
+  invalid: "destructive",
+};
+
+function accessAppState(aud: string, team: string): AccessAppState {
+  if (aud === "" && team === "") return "off";
+  return ACCESS_AUD_RE.test(aud) && ACCESS_TEAM_RE.test(team) ? "on" : "invalid";
+}
 
 const proxyEntries = (text: string) => text.split(/[\s,]+/).filter(Boolean);
 
@@ -35,7 +50,7 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
   const navigate = useNavigate();
   const host = useHostTask(["connection-configure", "domain-check", "domain-set"]);
   const current = overview.data?.connection;
-  const [mode, setMode] = useState<"local" | "reverse-proxy" | "cloudflare">("local");
+  const [mode, setMode] = useState<AccessMode>("local");
   const [panelHost, setPanelHost] = useState("");
   const [adminHost, setAdminHost] = useState("");
   const [tunnelToken, setTunnelToken] = useState("");
@@ -68,35 +83,17 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
   useUnsavedGuard(tunnelToken !== "");
 
   const rootDomain = overview.data?.rootDomain ?? "";
-  const effectivePanel = panelHost || (rootDomain && `console.${rootDomain}`);
-  const effectiveAdmin = adminHost || (rootDomain && `op.console.${rootDomain}`);
-  // Passkeys are bound to the panel hostname, so the admin console must be that name or one under it.
-  const adminSharesPasskeys =
-    !effectivePanel ||
-    !effectiveAdmin ||
-    effectiveAdmin === effectivePanel ||
-    effectiveAdmin.endsWith(`.${effectivePanel}`);
-  const panelIssue = hostnameIssue(panelHost);
-  const adminRequired = mode !== "local" || (!rootDomain && panelHost !== "");
-  const adminIssue = hostnameIssue(adminHost, adminRequired) ?? (adminSharesPasskeys ? null : "access_admin_host_passkeys");
-  const hostsValid = !panelIssue && !adminIssue;
-  const accessApp =
-    accessAud === "" && accessTeam === ""
-      ? "off"
-      : ACCESS_AUD_RE.test(accessAud) && ACCESS_TEAM_RE.test(accessTeam)
-        ? "on"
-        : "invalid";
-  const cloudflareValid =
-    mode !== "cloudflare" || (tunnelToken.length >= 20 && !/\s/.test(tunnelToken) && accessApp !== "invalid");
+  const hosts = consoleHosts(rootDomain, mode, panelHost, adminHost);
+  const { panel: effectivePanel, admin: effectiveAdmin, panelIssue, adminIssue } = hosts;
+  const accessApp = accessAppState(accessAud, accessTeam);
+  const cloudflareValid = mode !== "cloudflare" || (tunnelTokenValid(tunnelToken) && accessApp !== "invalid");
   const proxiesValid = proxyList.every((p) => PROXY_RE.test(p));
-  const domainValid = DNS_NAME_RE.test(domain) && domain !== overview.data?.rootDomain;
+  const domainValid = newRootDomainValid(domain, rootDomain);
   const domainAdmin = domainValid ? adminHostAfterDomain(rootDomain, current?.adminHost ?? "", domain) : "";
   const confirmAdmin = confirm === "domain" ? domainAdmin : effectiveAdmin;
   const moveNote = movesAdminConsole(confirmAdmin) ? ` ${t("console_move_note", { host: confirmAdmin })}` : "";
   const firstDomain = overview.data != null && rootDomain === "";
-  const domainKeys = firstDomain
-    ? { title: "domain_confirm_title_first", body: "domain_confirm_first", action: "domain_set_first" }
-    : { title: "domain_confirm_title", body: "domain_confirm", action: "domain_set" };
+  const domainKeys = domainConfirmKeys(firstDomain);
 
   // A task that moves the admin console strands this page, so the hand-off page takes over.
   function followMove(adminAfter: string, modeAfter: string, taskId: string) {
@@ -125,23 +122,20 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
   }
 
   return (
-    <Card>
-      <CardHeader className="flex-row flex-wrap items-center gap-3">
-        <CardTitle className="flex items-center gap-2">
-          <Globe2 className="h-4 w-4 text-primary" aria-hidden="true" />
-          {t("access_title")}
-        </CardTitle>
-        {current && <Badge variant="muted">{t(`access_mode_${current.mode}`)}</Badge>}
-      </CardHeader>
-      <CardContent className="space-y-5">
-        <p className="text-sm leading-relaxed text-muted-foreground">{t("access_description")}</p>
-        <HostTaskNotice otherRunning={host.otherRunning} available={host.available} loading={host.loading} />
+    <>
+      <HostTaskCard
+        icon={Globe2}
+        title={t("access_title")}
+        badge={current && <Badge variant="muted">{t(`access_mode_${current.mode}`)}</Badge>}
+        description={t("access_description")}
+        host={host}
+      >
         {overview.data && (
           <p className="text-sm">{t("access_root_domain", { domain: overview.data.rootDomain || "—" })}</p>
         )}
         <Choice
           value={mode}
-          options={["local", "reverse-proxy", "cloudflare"] as const}
+          options={ACCESS_MODES}
           onChange={setMode}
           disabled={host.busy}
           label={t("access_mode")}
@@ -184,23 +178,21 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
             )}
           </div>
           {mode === "cloudflare" && (
-            <div className="space-y-2 md:col-span-2">
-              <Label htmlFor="access-tunnel-token">{t("access_tunnel_token")}</Label>
-              <Input
-                id="access-tunnel-token"
-                type="password"
-                value={tunnelToken}
-                autoComplete="off"
-                disabled={host.busy}
-                onChange={(e) => setTunnelToken(e.target.value.trim())}
-                placeholder="eyJhIjoi..."
-                className="font-mono text-xs"
-              />
-              <p className="text-xs leading-relaxed text-muted-foreground">{t("access_tunnel_token_hint")}</p>
-            </div>
-          )}
-          {mode === "cloudflare" && (
             <>
+              <div className="space-y-2 md:col-span-2">
+                <Label htmlFor="access-tunnel-token">{t("access_tunnel_token")}</Label>
+                <Input
+                  id="access-tunnel-token"
+                  type="password"
+                  value={tunnelToken}
+                  autoComplete="off"
+                  disabled={host.busy}
+                  onChange={(e) => setTunnelToken(e.target.value.trim())}
+                  placeholder="eyJhIjoi..."
+                  className="font-mono text-xs"
+                />
+                <p className="text-xs leading-relaxed text-muted-foreground">{t("access_tunnel_token_hint")}</p>
+              </div>
               <div className="space-y-2">
                 <Label htmlFor="access-app-aud">{t("access_app_aud")}</Label>
                 <Input
@@ -226,11 +218,7 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
                   aria-describedby="access-app-status"
                 />
               </div>
-              <Callout
-                id="access-app-status"
-                tone={accessApp === "on" ? "info" : accessApp === "off" ? "warning" : "destructive"}
-                className="md:col-span-2"
-              >
+              <Callout id="access-app-status" tone={ACCESS_APP_TONE[accessApp]} className="md:col-span-2">
                 <p className="font-medium">{t(`access_app_${accessApp}_title`)}</p>
                 <p>{t(`access_app_${accessApp}_hint`, { host: effectiveAdmin || "op.console.example.com" })}</p>
               </Callout>
@@ -261,7 +249,7 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
         </div>
         <Button
           disabled={
-            !host.available || host.busy || !changed || !hostsValid || !cloudflareValid || (mode === "reverse-proxy" && !proxiesValid)
+            !host.available || host.busy || !changed || !hosts.valid || !cloudflareValid || (mode === "reverse-proxy" && !proxiesValid)
           }
           onClick={() => setConfirm("connection")}
         >
@@ -310,13 +298,11 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
           </div>
           {domain !== "" && !domainValid && (
             <p className="text-xs text-destructive">
-              {domain === overview.data?.rootDomain ? t("domain_same_error") : t("domain_invalid_error")}
+              {t(domain === rootDomain ? "domain_same_error" : "domain_invalid_error")}
             </p>
           )}
         </section>
-        {host.error && <MessageLine kind="error" message={host.error} />}
-        {host.task && <HostTaskStatus task={host.task} />}
-      </CardContent>
+      </HostTaskCard>
       <ConfirmDialog
         open={confirm !== null}
         onOpenChange={(open) => {
@@ -334,6 +320,6 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
           }
         }}
       />
-    </Card>
+    </>
   );
 }

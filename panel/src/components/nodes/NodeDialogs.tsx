@@ -6,7 +6,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { InlineConfirm } from "@/components/InlineConfirm";
 import { InlineError } from "@/components/MessageLine";
-import { api, humanizeError } from "@/lib/api";
+import { api, humanizeError, isNotFound } from "@/lib/api";
 import { useAsync, usePolling } from "@/lib/hooks";
 
 export function UnfenceController({ node, onChanged }: { node: string; onChanged: () => void }) {
@@ -64,7 +64,7 @@ export function MigrationDialog({ name, nodeName, stopped, onChanged }: {
   const progress = useAsync(async () => {
     if (!open) return null;
     try { return await api.migration(name); }
-    catch (e) { if ((e as { status?: number }).status === 404) return null; throw e; }
+    catch (e) { if (isNotFound(e)) return null; throw e; }
   }, [open, name]);
   usePolling(() => { if (open) progress.reload(); }, 3_000);
   const op = progress.data;

@@ -1,5 +1,5 @@
 import type { FormEvent } from "react";
-import { Fingerprint, Gamepad2, KeyRound, Loader2, Mail, ShieldCheck, Smartphone } from "lucide-react";
+import { Fingerprint, Gamepad2, KeyRound, Loader2, Mail, ShieldCheck, Smartphone, type LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,6 +8,20 @@ import { InlineError } from "@/components/MessageLine";
 import { cn } from "@/lib/utils";
 
 export type LoginSecondaryTab = "bind" | "op" | "totp" | "password";
+
+function OrDivider() {
+  const { t } = useTranslation("auth");
+  return (
+    <div className="relative my-2">
+      <div className="absolute inset-0 flex items-center">
+        <div className="w-full border-t border-muted" />
+      </div>
+      <div className="relative flex justify-center text-[10px] uppercase">
+        <span className="bg-card px-2 text-muted-foreground font-semibold tracking-wider">{t("or_divider")}</span>
+      </div>
+    </div>
+  );
+}
 
 export function LoginMainPanel({
   isOpHost,
@@ -54,7 +68,7 @@ export function LoginMainPanel({
     if (submitting && !otpSent) {
       return (
         <>
-          <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+          <Loader2 className="animate-spin" />
           {t("sending_otp")}
         </>
       );
@@ -62,6 +76,14 @@ export function LoginMainPanel({
     if (countdown > 0) return `${countdown}${t("resend_in")}`;
     return t("send_otp");
   }
+
+  const methods: { show: boolean; icon: LucideIcon; label: string; onClick: () => void; muted?: boolean }[] = [
+    { show: !isOpHost && passkeyEnabled, icon: Fingerprint, label: t("passkey_btn"), onClick: onPasskeyLogin },
+    { show: totpEnabled, icon: Smartphone, label: t("totp_login_toggle"), onClick: () => onSwitchTab("totp") },
+    { show: passwordEnabled, icon: KeyRound, label: t("password_login_toggle"), onClick: () => onSwitchTab("password") },
+    { show: !isOpHost && !teamMode, icon: Gamepad2, label: t("tab_bind_btn"), onClick: () => onSwitchTab("bind") },
+    { show: isOpHost && emailEnabled, icon: ShieldCheck, label: t("tab_op_btn"), onClick: () => onSwitchTab("op"), muted: true },
+  ];
 
   return (
     <div className="space-y-4">
@@ -73,20 +95,11 @@ export function LoginMainPanel({
             onClick={onPasskeyLogin}
             disabled={submitting}
           >
-            <Fingerprint className="h-4 w-4" />
+            <Fingerprint />
             {t("passkey_btn")}
           </Button>
           <p className="text-xs leading-relaxed text-muted-foreground">{t("op_methods_hint")}</p>
-          <div className="relative my-2">
-            <div className="absolute inset-0 flex items-center">
-              <div className="w-full border-t border-muted" />
-            </div>
-            <div className="relative flex justify-center text-[10px] uppercase">
-              <span className="bg-card px-2 text-muted-foreground font-semibold tracking-wider">
-                {t("or_divider")}
-              </span>
-            </div>
-          </div>
+          <OrDivider />
         </div>
       )}
 
@@ -152,12 +165,12 @@ export function LoginMainPanel({
             <Button type="submit" className="w-full" disabled={submitting || !otpCode.trim()}>
               {submitting ? (
                 <>
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  <Loader2 className="animate-spin" />
                   {t("signing_in")}
                 </>
               ) : (
                 <>
-                  <Mail className="mr-2 h-4 w-4" />
+                  <Mail />
                   {t("otp_btn")}
                 </>
               )}
@@ -166,82 +179,24 @@ export function LoginMainPanel({
         </form>
       )}
 
-      {emailEnabled && (
-        <div className="relative my-2">
-          <div className="absolute inset-0 flex items-center">
-            <div className="w-full border-t border-muted" />
-          </div>
-          <div className="relative flex justify-center text-[10px] uppercase">
-            <span className="bg-card px-2 text-muted-foreground font-semibold tracking-wider">
-              {t("or_divider")}
-            </span>
-          </div>
-        </div>
-      )}
+      {emailEnabled && <OrDivider />}
 
       {!emailEnabled && <InlineError message={error} />}
 
       <div className="space-y-2">
-        {!isOpHost && passkeyEnabled && (
+        {methods.filter((m) => m.show).map(({ icon: Icon, label, onClick, muted }) => (
           <Button
+            key={label}
             type="button"
             variant="outline"
             className="w-full justify-center gap-2 font-medium"
-            onClick={onPasskeyLogin}
+            onClick={onClick}
             disabled={submitting}
           >
-            <Fingerprint className="h-4 w-4 text-primary" />
-            {t("passkey_btn")}
+            <Icon className={muted ? "text-muted-foreground" : "text-primary"} />
+            {label}
           </Button>
-        )}
-        {totpEnabled && (
-          <Button
-            type="button"
-            variant="outline"
-            className="w-full justify-center gap-2 font-medium"
-            onClick={() => onSwitchTab("totp")}
-            disabled={submitting}
-          >
-            <Smartphone className="h-4 w-4 text-primary" />
-            {t("totp_login_toggle")}
-          </Button>
-        )}
-        {passwordEnabled && (
-          <Button
-            type="button"
-            variant="outline"
-            className="w-full justify-center gap-2 font-medium"
-            onClick={() => onSwitchTab("password")}
-            disabled={submitting}
-          >
-            <KeyRound className="h-4 w-4 text-primary" />
-            {t("password_login_toggle")}
-          </Button>
-        )}
-        {!isOpHost && !teamMode && (
-          <Button
-            type="button"
-            variant="outline"
-            className="w-full justify-center gap-2 font-medium"
-            onClick={() => onSwitchTab("bind")}
-            disabled={submitting}
-          >
-            <Gamepad2 className="h-4 w-4 text-primary" />
-            {t("tab_bind_btn")}
-          </Button>
-        )}
-        {isOpHost && emailEnabled && (
-          <Button
-            type="button"
-            variant="outline"
-            className="w-full justify-center gap-2 font-medium"
-            onClick={() => onSwitchTab("op")}
-            disabled={submitting}
-          >
-            <ShieldCheck className="h-4 w-4 text-muted-foreground" />
-            {t("tab_op_btn")}
-          </Button>
-        )}
+        ))}
       </div>
       {!isOpHost && emailEnabled && (
         <div className="pt-1 text-center">

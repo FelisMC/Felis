@@ -1,12 +1,15 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { MessageLine } from "@/components/MessageLine";
-import { useOverviewError } from "@/pages/admin/platform/HostConfigCards";
+import { overviewErrorText } from "@/pages/admin/platform/hostConfig.shared";
 import { api, type SetupState } from "@/lib/api";
 import { JobStatus } from "@/lib/domain";
 import { useAsync, useConfig, usePolling } from "@/lib/hooks";
+import { SetupAccessForm } from "./SetupAccessForm";
 import { SetupAuthCard } from "./SetupAuthCard";
-import { SetupAccessForm, SetupMailForm, SetupModeForm, SetupStorageForm } from "./SetupForms";
+import { SetupMailForm } from "./SetupMailForm";
+import { SetupModeForm } from "./SetupModeForm";
+import { SetupStorageForm } from "./SetupStorageForm";
 import {
   BlockingBanner,
   FULL_STEPS,
@@ -52,7 +55,7 @@ function FullSetupWizard({ state, onStateUpdated }: { state: SetupState; onState
   const activeStep = FULL_STEPS[index].id;
 
   const overview = useAsync(api.hostOverview, []);
-  const overviewError = useOverviewError(overview);
+  const overviewError = overviewErrorText(overview);
   const tasks = useAsync(api.nodeTasks, [], { coalesce: true });
   const taskErrStatus = (tasks.error as { status?: number } | null)?.status;
   useEffect(() => {

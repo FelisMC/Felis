@@ -4,7 +4,9 @@ import { Input } from "@/components/ui/input";
 import { formatBytes } from "@/lib/format";
 import { NODE_SEARCH_THRESHOLD, type NodeHealthCategory } from "@/lib/nodes";
 import { cn } from "@/lib/utils";
-import type { NodeFilterValue } from "./distributedNodes.utils";
+import { HEALTH_DOT_CLASS, type NodeFilterValue } from "./distributedNodes.utils";
+
+const HEALTH_ORDER: readonly NodeHealthCategory[] = ["online", "attention", "offline", "fenced"];
 
 interface NodesSummaryBarProps {
   totalNodes: number;
@@ -29,56 +31,34 @@ export function NodesSummaryBar({
 }: NodesSummaryBarProps) {
   const { t } = useTranslation(["servers"]);
 
-  const items = [
-    { value: "online", label: t("nodes_status_online"), count: counts.online, dot: "bg-primary", always: true },
-    { value: "attention", label: t("nodes_status_attention"), count: counts.attention, dot: "bg-amber-500", always: false },
-    { value: "offline", label: t("nodes_status_offline"), count: counts.offline, dot: "bg-destructive", always: false },
-    {
-      value: "fenced",
-      label: t("nodes_status_fenced"),
-      count: counts.fenced,
-      dot: "bg-muted-foreground/70",
-      always: false,
-    },
-  ] as const;
+  const shown = HEALTH_ORDER.filter((value) => value === "online" || counts[value] > 0);
+  const pill = (value: NodeFilterValue) => cn(
+    "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 transition-colors",
+    effectiveFilter === value
+      ? "border-border bg-accent font-medium text-foreground"
+      : "border-transparent hover:bg-accent hover:text-foreground",
+  );
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/65 px-4 py-2 text-xs text-muted-foreground">
       <div className="flex flex-wrap items-center gap-1">
-        <button
-          type="button"
-          aria-pressed={effectiveFilter === "all"}
-          onClick={() => onFilterChange("all")}
-          className={cn(
-            "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 transition-colors",
-            effectiveFilter === "all"
-              ? "border-border bg-accent font-medium text-foreground"
-              : "border-transparent hover:bg-accent hover:text-foreground",
-          )}
-        >
+        <button type="button" aria-pressed={effectiveFilter === "all"} onClick={() => onFilterChange("all")} className={pill("all")}>
           <span className="tabular-nums">{t("nodes_count", { count: totalNodes })}</span>
         </button>
         <span className="px-0.5 opacity-40">·</span>
-        {items
-          .filter((item) => item.always || item.count > 0)
-          .map((item) => (
-            <button
-              key={item.value}
-              type="button"
-              aria-pressed={effectiveFilter === item.value}
-              onClick={() => onFilterChange(item.value)}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 transition-colors",
-                effectiveFilter === item.value
-                  ? "border-border bg-accent font-medium text-foreground"
-                  : "border-transparent hover:bg-accent hover:text-foreground",
-              )}
-            >
-              <span className={cn("h-1.5 w-1.5 rounded-full", item.dot)} />
-              <span>{item.label}</span>
-              <span className="font-mono tabular-nums text-foreground">{item.count}</span>
-            </button>
-          ))}
+        {shown.map((value) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={effectiveFilter === value}
+            onClick={() => onFilterChange(value)}
+            className={pill(value)}
+          >
+            <span className={cn("h-1.5 w-1.5 rounded-full", HEALTH_DOT_CLASS[value])} />
+            <span>{t(`nodes_status_${value}`)}</span>
+            <span className="font-mono tabular-nums text-foreground">{counts[value]}</span>
+          </button>
+        ))}
         {clusterCapBytes > 0 && (
           <>
             <span className="px-0.5 opacity-40">·</span>

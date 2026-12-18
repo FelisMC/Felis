@@ -3,7 +3,7 @@ import { AlertCircle, AlertTriangle, CheckCircle2, Clock, Loader2, RotateCw, Upl
 import { Button } from "@/components/ui/button";
 import { formatBytes } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { UploadItem } from "./useUploads";
+import type { UploadItem, useUploads } from "./useUploads";
 
 const UPLOAD_STATUS_CLASS: Partial<Record<UploadItem["state"], string>> = {
   failed: "text-destructive",
@@ -11,21 +11,16 @@ const UPLOAD_STATUS_CLASS: Partial<Record<UploadItem["state"], string>> = {
 };
 
 interface Props {
-  items: readonly UploadItem[];
+  uploads: ReturnType<typeof useUploads>;
   /** The folder on screen: an upload headed elsewhere names its folder. */
   dir: string;
-  onReplace: (id: number) => void;
-  onRetry: (id: number) => void;
-  onRemove: (id: number) => void;
-  onReplaceAll: () => void;
-  onSkipAll: () => void;
-  onClearDone: () => void;
 }
 
 // UploadQueue shows each upload and what it waits on. A file already there asks
 // replace or skip on its own row, so a batch never overwrites anything unasked.
-export function UploadQueue({ items, dir, onReplace, onRetry, onRemove, onReplaceAll, onSkipAll, onClearDone }: Props) {
+export function UploadQueue({ uploads, dir }: Props) {
   const { t } = useTranslation("files");
+  const { items } = uploads;
   if (items.length === 0) return null;
   const done = items.filter((it) => it.state === "done").length;
   const asking = items.filter((it) => it.state === "exists").length;
@@ -38,16 +33,16 @@ export function UploadQueue({ items, dir, onReplace, onRetry, onRemove, onReplac
         <div className="ml-auto flex flex-wrap items-center gap-1">
           {asking > 1 && (
             <>
-              <Button size="sm" variant="outline" className="h-7 text-xs" onClick={onReplaceAll}>
+              <Button size="sm" variant="outline" onClick={uploads.replaceAll}>
                 {t("upload_replace_all")}
               </Button>
-              <Button size="sm" variant="outline" className="h-7 text-xs" onClick={onSkipAll}>
+              <Button size="sm" variant="outline" onClick={uploads.skipAll}>
                 {t("upload_skip_all")}
               </Button>
             </>
           )}
           {done > 0 && (
-            <Button size="sm" variant="outline" className="h-7 text-xs" onClick={onClearDone}>
+            <Button size="sm" variant="outline" onClick={uploads.clearDone}>
               {t("upload_clear_done")}
             </Button>
           )}
@@ -59,9 +54,9 @@ export function UploadQueue({ items, dir, onReplace, onRetry, onRemove, onReplac
             key={it.id}
             item={it}
             elsewhere={it.dir !== dir}
-            onReplace={() => onReplace(it.id)}
-            onRetry={() => onRetry(it.id)}
-            onRemove={() => onRemove(it.id)}
+            onReplace={() => uploads.replace(it.id)}
+            onRetry={() => uploads.retry(it.id)}
+            onRemove={() => uploads.remove(it.id)}
           />
         ))}
       </ul>
@@ -157,17 +152,17 @@ function UploadRow({
         <div className="flex shrink-0 items-center gap-1">
           {state === "exists" && (
             <>
-              <Button size="sm" variant="outline" className="h-7 text-xs" onClick={onReplace}>
+              <Button size="sm" variant="outline" onClick={onReplace}>
                 {t("upload_replace")}
               </Button>
-              <Button size="sm" variant="outline" className="h-7 text-xs" onClick={onRemove}>
+              <Button size="sm" variant="outline" onClick={onRemove}>
                 {t("upload_skip")}
               </Button>
             </>
           )}
           {state === "failed" && item.retryable && (
-            <Button size="sm" variant="outline" className="h-7 text-xs" onClick={onRetry}>
-              <RotateCw className="h-3.5 w-3.5" />
+            <Button size="sm" variant="outline" onClick={onRetry}>
+              <RotateCw />
               {t("upload_retry")}
             </Button>
           )}
@@ -175,14 +170,13 @@ function UploadRow({
               a cancel could no longer say whether the file changed. */}
           {state !== "exists" && state !== "done" && !landing && (
             <Button
-              size="sm"
+              size="icon-sm"
               variant="ghost"
-              className="h-7 w-7 p-0"
               onClick={onRemove}
               aria-label={t(state === "failed" ? "upload_dismiss" : "upload_cancel", { name: file.name })}
               title={t(state === "failed" ? "upload_dismiss" : "upload_cancel", { name: file.name })}
             >
-              <X className="h-3.5 w-3.5" />
+              <X />
             </Button>
           )}
         </div>

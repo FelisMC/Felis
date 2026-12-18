@@ -16,7 +16,7 @@ import type { Build } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { ImageBuildRow } from "./image-build/ImageBuildRow";
 import { TriggerBuildDialog } from "./image-build/TriggerBuildDialog";
-import { isActive, PAGE_SIZE, POLL_MS, SEARCH_DEBOUNCE_MS, serverQuery } from "./image-build/imageBuild.utils";
+import { BUILD_ROW_GRID, isActive, PAGE_SIZE, POLL_MS, SEARCH_DEBOUNCE_MS, serverQuery } from "./image-build/imageBuild.utils";
 
 export function ImageBuildPage({
   embedded = false,
@@ -132,8 +132,8 @@ export function ImageBuildPage({
                 )}
                 <div
                   className={cn(
-                    "hidden md:grid grid-cols-[minmax(0,1fr)_6rem_minmax(0,11rem)_5.5rem_5.5rem_10.5rem] gap-4",
-                    "px-4 py-2.5 text-[11px] font-semibold text-muted-foreground border-b select-none",
+                    "hidden px-4 py-2.5 text-[11px] font-semibold text-muted-foreground border-b select-none",
+                    BUILD_ROW_GRID,
                   )}
                 >
                   <div>{t("table_ref")}</div>

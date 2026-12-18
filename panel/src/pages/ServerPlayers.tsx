@@ -78,19 +78,19 @@ export function ServerPlayers() {
             diskFull={serverData.diskFull}
             onWoken={reload}
           />
-          {stopped && <WhitelistSection name={name} />}
-          {stopped && <BansSection name={name} />}
-          {/* The wake list is Felis's own record, so it stays manageable while the
-              server sleeps, which is when it decides who may start it. */}
+          {stopped && (
+            <>
+              <WhitelistSection name={name} />
+              <BansSection name={name} />
+            </>
+          )}
+          {/* The wake list stays manageable while the server sleeps, since that is when it decides who may start it. */}
           <WakeListSection name={name} policy={serverData.autostartPolicy} defaultOpen />
         </div>
       );
     }
     return (
       <div className="space-y-4">
-        {/* Ordered as a who-may-be-here gradient: who is on right now → who may
-            join → who may NOT, then who may wake it while it sleeps. Each
-            collapses to an index row (shared.tsx). */}
         <OnlineSection name={name} />
         <WhitelistSection name={name} />
         <BansSection name={name} />

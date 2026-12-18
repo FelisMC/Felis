@@ -10,7 +10,22 @@ import { diagnoseHibernation, diagnoseStartup, type TechnicalDetailEntry } from 
 import type { Phase, ServerHibernation, ServerStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-export { CommandInput, type Echo } from "./CommandInput";
+const STRIP_CLASS = "shrink-0 space-y-2 border-b border-zinc-800 bg-zinc-900/70 px-4 py-3 text-sm text-zinc-300";
+const STRIP_BLOCKED_CLASS = "border-l-2 border-l-amber-500";
+
+type HibernationKind = "freezing" | "frozen" | "wake_blocked" | "waking";
+
+const HIBERNATION_ICONS: Record<HibernationKind, { Icon: LucideIcon; className: string }> = {
+  freezing: { Icon: Loader2, className: "animate-spin text-primary" },
+  frozen: { Icon: Snowflake, className: "text-indigo-300" },
+  wake_blocked: { Icon: ShieldAlert, className: "text-amber-400" },
+  waking: { Icon: Loader2, className: "animate-spin text-primary" },
+};
+
+function startupHint(suggestionKey: string | undefined, failed: boolean) {
+  if (suggestionKey) return { key: suggestionKey, className: "text-zinc-400" };
+  return { key: failed ? "startup_failed_hint" : "startup_hint", className: "text-zinc-500" };
+}
 
 function parseCpuMilli(limit?: string): number | null {
   if (!limit) return null;
@@ -94,7 +109,11 @@ export function LiveTelemetryStrip({ name, data, interactive }: { name: string; 
           <Link
             key={key}
             to={to}
-            className={cn("block px-3.5 py-2.5 transition-colors hover:bg-accent/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring", edges)}
+            className={cn(
+              "block px-3.5 py-2.5 transition-colors hover:bg-accent/45",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              edges,
+            )}
           >
             {inner}
           </Link>
@@ -171,8 +190,9 @@ export function StartupStrip({
   const { t } = useTranslation("servers");
   const waited = startup.startedAt ? Math.max(0, Math.floor((Date.now() - new Date(startup.startedAt).getTime()) / 1000)) : null;
   const diagnosis = diagnoseStartup(startup);
+  const hint = startupHint(diagnosis?.suggestionKey, startup.stage === "failed");
   return (
-    <div role="status" className={cn("shrink-0 space-y-2 border-b border-zinc-800 bg-zinc-900/70 px-4 py-3 text-sm text-zinc-300", blocked && "border-l-2 border-l-amber-500")}>
+    <div role="status" className={cn(STRIP_CLASS, blocked && STRIP_BLOCKED_CLASS)}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-medium text-zinc-100">
           {blocked ? <ShieldAlert className="h-4 w-4 text-amber-400" /> : <Loader2 className="h-4 w-4 animate-spin text-primary" />}
@@ -188,9 +208,7 @@ export function StartupStrip({
         />
       </div>
       {diagnosis && <p className="break-words">{t(diagnosis.summaryKey, diagnosis.params)}</p>}
-      {diagnosis?.suggestionKey
-        ? <p className="text-xs text-zinc-400">{t(diagnosis.suggestionKey)}</p>
-        : <p className="text-xs text-zinc-500">{t(startup.stage === "failed" ? "startup_failed_hint" : "startup_hint")}</p>}
+      <p className={cn("text-xs", hint.className)}>{t(hint.key)}</p>
       {diagnosis && (
         <TechnicalDetails
           tone="console"
@@ -218,22 +236,14 @@ export function HibernationStrip({
   const diagnosis = diagnoseHibernation(hibernation);
   const blocked = !!diagnosis;
   const frozen = hibernation.stage === "Frozen" && !waking;
-  let kind: "freezing" | "frozen" | "wake_blocked" | "waking" = "waking";
+  let kind: HibernationKind = "waking";
   if (hibernation.stage === "Freezing") kind = "freezing";
   else if (frozen) kind = "frozen";
   else if (blocked) kind = "wake_blocked";
 
-  let Icon = Loader2;
-  let iconClass = "animate-spin text-primary";
-  if (blocked) {
-    Icon = ShieldAlert;
-    iconClass = "text-amber-400";
-  } else if (frozen) {
-    Icon = Snowflake;
-    iconClass = "text-indigo-300";
-  }
+  const { Icon, className: iconClass } = HIBERNATION_ICONS[blocked ? "wake_blocked" : kind];
   return (
-    <div role="status" className={cn("shrink-0 space-y-2 border-b border-zinc-800 bg-zinc-900/70 px-4 py-3 text-sm text-zinc-300", blocked && "border-l-2 border-l-amber-500")}>
+    <div role="status" className={cn(STRIP_CLASS, blocked && STRIP_BLOCKED_CLASS)}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="flex items-center gap-2 font-medium text-zinc-100">
           <Icon className={cn("h-4 w-4", iconClass)} />

@@ -3,17 +3,14 @@ import { HardDriveUpload, Loader2, Save } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { HostTaskNotice, HostTaskStatus, useHostTask } from "@/components/HostTask";
-import { MessageLine } from "@/components/MessageLine";
+import { HostTaskCard, useHostTask } from "@/components/HostTask";
 import { useUnsavedGuard } from "@/lib/hooks";
-import { Choice, type HostOverviewState } from "./hostConfig.shared";
+import { BUCKET_RE, Choice, S3_ENDPOINT_RE, type HostOverviewState } from "./hostConfig.shared";
 
-/** StorageCard chooses where build-context uploads are kept: the uploads volume on this
- *  host, or an S3-compatible bucket. Existing uploads are not moved. */
+/** StorageCard chooses where build-context uploads are kept. */
 export function StorageCard({ overview }: { overview: HostOverviewState }) {
   const { t } = useTranslation("admin");
   const host = useHostTask(["storage-configure"]);
@@ -36,31 +33,20 @@ export function StorageCard({ overview }: { overview: HostOverviewState }) {
   }, [current]);
 
   useUnsavedGuard(accessKey !== "" || secretKey !== "");
-  const endpointInvalid = mode === "s3" && endpoint !== "" && !/^https?:\/\/\S+$/.test(endpoint);
-  const bucketInvalid = mode === "s3" && bucket !== "" && !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket);
-  const s3Valid =
-    /^https?:\/\/\S+$/.test(endpoint) &&
-    /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket) &&
-    !!accessKey &&
-    !!secretKey;
+  const endpointInvalid = mode === "s3" && endpoint !== "" && !S3_ENDPOINT_RE.test(endpoint);
+  const bucketInvalid = mode === "s3" && bucket !== "" && !BUCKET_RE.test(bucket);
+  const s3Valid = S3_ENDPOINT_RE.test(endpoint) && BUCKET_RE.test(bucket) && !!accessKey && !!secretKey;
   const valid = mode === "local" ? current?.mode !== "local" : s3Valid;
 
   return (
-    <Card>
-      <CardHeader className="flex-row flex-wrap items-center gap-3">
-        <CardTitle className="flex items-center gap-2">
-          <HardDriveUpload className="h-4 w-4 text-primary" aria-hidden="true" />
-          {t("storage_title")}
-        </CardTitle>
-        {current && (
-          <Badge variant="muted">
-            {current.mode === "s3" ? `s3://${current.bucket}` : t("storage_local")}
-          </Badge>
-        )}
-      </CardHeader>
-      <CardContent className="space-y-5">
-        <p className="text-sm leading-relaxed text-muted-foreground">{t("storage_description")}</p>
-        <HostTaskNotice otherRunning={host.otherRunning} available={host.available} loading={host.loading} />
+    <>
+      <HostTaskCard
+        icon={HardDriveUpload}
+        title={t("storage_title")}
+        badge={current && <Badge variant="muted">{current.mode === "s3" ? `s3://${current.bucket}` : t("storage_local")}</Badge>}
+        description={t("storage_description")}
+        host={host}
+      >
         <Choice
           value={mode}
           options={["local", "s3"] as const}
@@ -132,9 +118,7 @@ export function StorageCard({ overview }: { overview: HostOverviewState }) {
           {host.starting ? <Loader2 className="animate-spin" /> : <Save />}
           {t("storage_apply")}
         </Button>
-        {host.error && <MessageLine kind="error" message={host.error} />}
-        {host.task && <HostTaskStatus task={host.task} />}
-      </CardContent>
+      </HostTaskCard>
       <ConfirmDialog
         open={confirming}
         onOpenChange={setConfirming}
@@ -158,6 +142,6 @@ export function StorageCard({ overview }: { overview: HostOverviewState }) {
           }
         }}
       />
-    </Card>
+    </>
   );
 }

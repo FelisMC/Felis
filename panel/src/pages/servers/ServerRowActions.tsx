@@ -12,7 +12,17 @@ import { api, humanizeError } from "@/lib/api";
 import { useCapabilities } from "@/lib/features";
 import { canOperateRole, isReadonlyRole } from "@/lib/ownership";
 import { cn } from "@/lib/utils";
-import { rowAccessRole, type UnifiedServer } from "./servers.utils";
+import { isClaimable, rowAccessRole, type UnifiedServer } from "./servers.utils";
+
+export function SystemServiceLabel({ className }: { className?: string }) {
+  const { t } = useTranslation("servers");
+  const { lobbyEnabled } = useCapabilities();
+  return (
+    <span className={className} title={t(lobbyEnabled ? "system_service_hint" : "system_service_hint_no_lobby")}>
+      {t("system_service")}
+    </span>
+  );
+}
 
 export function ClaimAction({
   server,
@@ -129,7 +139,7 @@ export function ServerActions({
   className?: string;
 }) {
   const { t: ts } = useTranslation("servers");
-  const { lobbyEnabled, isDistributed } = useCapabilities();
+  const { isDistributed } = useCapabilities();
 
   if (server.system) {
     // Staff customize system services in the dedicated lobby view.
@@ -143,12 +153,7 @@ export function ServerActions({
             </Link>
           </Button>
         ) : (
-          <span
-            className="text-sm text-muted-foreground"
-            title={ts(!lobbyEnabled ? "system_service_hint_no_lobby" : "system_service_hint")}
-          >
-            {ts("system_service")}
-          </span>
+          <SystemServiceLabel className="text-sm text-muted-foreground" />
         )}
       </div>
     );
@@ -158,7 +163,7 @@ export function ServerActions({
   const readonly = isReadonlyRole(role);
   const canOperate = canOperateRole(role);
   // Unclaimed unprotected servers expose claim to players, while authorized operators keep power controls.
-  const claimable = !teamMode && server.claimable && !server.owned && !server.protected;
+  const claimable = !teamMode && isClaimable(server);
   // In compact admin rows, Claim lives inline beside "Unclaimed" in the Owner column.
   const showClaimHere = claimable && !(compact && isAdmin);
   const showMigrate = isAdmin && isDistributed && !readonly && (!server.protected || isOwner);
@@ -201,11 +206,12 @@ export function ServerActions({
           <span aria-hidden="true" className="h-3.5 w-px shrink-0 bg-border/70" />
         )}
         {showConsole && (
-          <Link to={`/servers/${server.name}`}>
-            <Button size="sm" variant="outline" className={compact ? "h-7 px-2.5 text-xs" : undefined}>
-              {readonly ? <Eye /> : <Terminal />} {ts(readonly ? "view_status" : "console")}
-            </Button>
-          </Link>
+          <Button asChild size="sm" variant="outline">
+            <Link to={`/servers/${server.name}`}>
+              {readonly ? <Eye /> : <Terminal />}
+              {ts(readonly ? "view_status" : "console")}
+            </Link>
+          </Button>
         )}
       </div>
     </div>

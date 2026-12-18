@@ -3,20 +3,31 @@ import { AlertTriangle, CheckCircle2, CloudUpload, Copy, Eye, KeyRound, ListTree
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { HostTaskNotice, HostTaskStatus, useHostTask } from "@/components/HostTask";
+import { HostTaskCard, useHostTask } from "@/components/HostTask";
 import { MessageLine } from "@/components/MessageLine";
 import { api, humanizeError } from "@/lib/api";
 import { formatAbsolute, formatRelative } from "@/lib/format";
 import type { AsyncState } from "@/lib/hooks";
 import { useUnsavedGuard } from "@/lib/hooks";
 import type { HostOverview, OffsiteStatus } from "@/lib/types";
+import { BUCKET_RE, S3_ENDPOINT_RE } from "@/pages/admin/platform/hostConfig.shared";
 
 const blank = { endpoint: "", bucket: "", region: "", prefix: "", dbKeep: "", accessKey: "", secretKey: "", key: "" };
+
+function offsiteBadge(configured: boolean, healthy: boolean) {
+  if (!configured) return { variant: "muted", key: "offsite_state_off" } as const;
+  if (healthy) return { variant: "default", key: "offsite_state_ok" } as const;
+  return { variant: "destructive", key: "offsite_state_attention" } as const;
+}
+
+function writerNoticeKey(displaced: boolean, writerKnown: boolean) {
+  if (displaced) return "offsite_displaced";
+  return writerKnown ? "offsite_standby" : "offsite_standby_unknown";
+}
 
 export function OffsiteCard({ overview }: { overview: AsyncState<HostOverview> }) {
   const { t, i18n } = useTranslation("admin");
@@ -42,7 +53,7 @@ export function OffsiteCard({ overview }: { overview: AsyncState<HostOverview> }
   }, [offsite, editing]);
   useUnsavedGuard(editing && (form.accessKey !== "" || form.secretKey !== "" || form.key !== ""));
   const needsKeys = !offsite?.configured;
-  const valid = /^https?:\/\/\S+$/.test(form.endpoint) && /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(form.bucket)
+  const valid = S3_ENDPOINT_RE.test(form.endpoint) && BUCKET_RE.test(form.bucket)
     && (!form.dbKeep || (/^\d+$/.test(form.dbKeep) && Number(form.dbKeep) >= 1 && Number(form.dbKeep) <= 1000))
     && (needsKeys ? !!form.accessKey && !!form.secretKey : (!form.accessKey) === (!form.secretKey));
   async function save() {
@@ -78,24 +89,22 @@ export function OffsiteCard({ overview }: { overview: AsyncState<HostOverview> }
     </div>
   );
   const healthy = !!status?.last_success && !status.key_mismatch && !status.standby && !status.displaced && (!status.last_attempt || status.last_attempt <= status.last_success);
-  let offsiteBadgeVariant: "muted" | "default" | "destructive" = "destructive";
-  let offsiteBadgeKey = "offsite_state_attention";
-  if (!offsite?.configured) {
-    offsiteBadgeVariant = "muted";
-    offsiteBadgeKey = "offsite_state_off";
-  } else if (healthy) {
-    offsiteBadgeVariant = "default";
-    offsiteBadgeKey = "offsite_state_ok";
-  }
+  const badge = offsiteBadge(!!offsite?.configured, healthy);
   return (
-    <Card>
-      <CardHeader className="flex-row flex-wrap items-center gap-3">
-        <CardTitle className="flex items-center gap-2"><CloudUpload className="h-4 w-4 text-primary" aria-hidden="true" />{t("offsite_title")}</CardTitle>
-        {offsite && <Badge variant={offsiteBadgeVariant}>{t(offsiteBadgeKey)}</Badge>}
-      </CardHeader>
-      <CardContent className="space-y-5">
-        <p className="text-sm leading-relaxed text-muted-foreground">{t("offsite_description")}</p>
-        <HostTaskNotice otherRunning={host.otherRunning} available={host.available} loading={host.loading} />
+    <>
+      <HostTaskCard
+        icon={CloudUpload}
+        title={t("offsite_title")}
+        badge={offsite && <Badge variant={badge.variant}>{t(badge.key)}</Badge>}
+        description={t("offsite_description")}
+        host={host}
+        tail={host.task?.state === "succeeded" && host.task.request.action === "offsite-configure" && !offsite?.keyKept && (
+          <p className="flex items-center gap-2 text-sm text-muted-foreground">
+            <CheckCircle2 className="h-4 w-4 text-primary" />
+            {t("offsite_saved_reload")}
+          </p>
+        )}
+      >
         {offsite?.configured && !editing && (
           <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
             <div className="min-w-0">
@@ -136,7 +145,7 @@ export function OffsiteCard({ overview }: { overview: AsyncState<HostOverview> }
           <div className="space-y-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-900 dark:text-amber-200">
             <p className="flex items-start gap-2">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-              {t(status.displaced ? "offsite_displaced" : "offsite_standby", { host: status.writer?.host ?? "?" })}
+              {t(writerNoticeKey(!!status.displaced, !!status.writer), { host: status.writer?.host })}
             </p>
             <Button size="sm" variant="outline" disabled={host.busy} onClick={() => setConfirm("take-over")}>{t("offsite_take_over")}</Button>
           </div>
@@ -228,16 +237,7 @@ export function OffsiteCard({ overview }: { overview: AsyncState<HostOverview> }
             {keyError && <MessageLine kind="error" message={keyError} />}
           </section>
         )}
-
-        {host.error && <MessageLine kind="error" message={host.error} />}
-        {host.task && <HostTaskStatus task={host.task} />}
-        {host.task?.state === "succeeded" && host.task.request.action === "offsite-configure" && !offsite?.keyKept && (
-          <p className="flex items-center gap-2 text-sm text-muted-foreground">
-            <CheckCircle2 className="h-4 w-4 text-primary" />
-            {t("offsite_saved_reload")}
-          </p>
-        )}
-      </CardContent>
+      </HostTaskCard>
       <ConfirmDialog
         open={confirm !== null}
         onOpenChange={(open) => { if (!open) setConfirm(null); }}
@@ -248,7 +248,7 @@ export function OffsiteCard({ overview }: { overview: AsyncState<HostOverview> }
           if (await host.start({ action: confirm === "disable" ? "offsite-disable" : "offsite-take-over", confirmMaintenance: true })) overview.reload();
         }}
       />
-    </Card>
+    </>
   );
 }
 
@@ -265,11 +265,8 @@ export function RestoreHostCard({ overview }: { overview: AsyncState<HostOvervie
   const validBundle = !bundle || /^felis-db-[0-9]{8}T[0-9]{6}Z-[a-z][a-z-]*\.tar$/.test(bundle);
   const configured = !!overview.data?.offsite.configured;
   return (
-    <Card>
-      <CardHeader><CardTitle className="flex items-center gap-2"><Undo2 className="h-4 w-4 text-primary" aria-hidden="true" />{t("restore_host_title")}</CardTitle></CardHeader>
-      <CardContent className="space-y-5">
-        <p className="text-sm leading-relaxed text-muted-foreground">{t("restore_host_description")}</p>
-        <HostTaskNotice otherRunning={host.otherRunning} available={host.available} loading={host.loading} />
+    <>
+      <HostTaskCard icon={Undo2} title={t("restore_host_title")} description={t("restore_host_description")} host={host}>
         {!configured && overview.data && <p className="text-sm text-muted-foreground">{t("restore_host_needs_offsite")}</p>}
         <div className="grid gap-4 md:grid-cols-2">
           <div className="space-y-2 md:col-span-2">
@@ -302,9 +299,7 @@ export function RestoreHostCard({ overview }: { overview: AsyncState<HostOvervie
         <Button variant="destructive" disabled={!configured || !validBundle || host.busy} onClick={() => { setTyped(""); setOpen(true); }}>
           {host.starting ? <Loader2 className="animate-spin" /> : <Undo2 />}{t("restore_host_start")}
         </Button>
-        {host.error && <MessageLine kind="error" message={host.error} />}
-        {host.task && <HostTaskStatus task={host.task} />}
-      </CardContent>
+      </HostTaskCard>
       <ConfirmDialog
         open={open}
         onOpenChange={setOpen}
@@ -323,6 +318,6 @@ export function RestoreHostCard({ overview }: { overview: AsyncState<HostOvervie
           <Input id="restore-host-confirm" value={typed} autoComplete="off" onChange={(e) => setTyped(e.target.value)} />
         </div>
       </ConfirmDialog>
-    </Card>
+    </>
   );
 }

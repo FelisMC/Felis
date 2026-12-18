@@ -28,19 +28,21 @@ export function gibQuantity(n: number): string {
   return isWholeGiB(n) ? `${Math.round(n)}Gi` : `${Math.round(n * 1024)}Mi`;
 }
 
+const GIB_PER_QUANTITY_UNIT: Record<string, number> = {
+  gi: 1,
+  gib: 1,
+  mi: 1 / 1024,
+  mib: 1 / 1024,
+  g: 1e9 / 2 ** 30,
+  gb: 1e9 / 2 ** 30,
+  m: 1e6 / 2 ** 30,
+  mb: 1e6 / 2 ** 30,
+};
+
 export function quantityGiB(q: string | undefined): string {
   const m = /^(\d+(?:\.\d+)?)(GiB|Gi|GB|G|MiB|Mi|MB|M)$/i.exec(q?.trim() ?? "");
   if (!m) return "";
-  const n = Number(m[1]);
-  const lower = m[2].toLowerCase();
-  let gib = (n * 1e6) / 2 ** 30;
-  if (lower === "gi" || lower === "gib") {
-    gib = n;
-  } else if (lower === "mi" || lower === "mib") {
-    gib = n / 1024;
-  } else if (lower === "g" || lower === "gb") {
-    gib = (n * 1e9) / 2 ** 30;
-  }
+  const gib = Number(m[1]) * GIB_PER_QUANTITY_UNIT[m[2].toLowerCase()];
   return String(Math.round(gib * 100) / 100);
 }
 

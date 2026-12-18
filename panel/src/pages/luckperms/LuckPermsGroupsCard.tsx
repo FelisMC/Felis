@@ -27,7 +27,7 @@ export function LuckPermsGroupsCard({
   submitting: boolean;
   groupNameInput: string;
   onGroupNameInputChange: (value: string) => void;
-  onAddGroup: (groupName: string) => Promise<void> | void;
+  onAddGroup: (groupName: string) => Promise<boolean>;
   onRemoveGroup: (groupName: string) => Promise<boolean>;
 }) {
   const { t } = useTranslation("servers");
@@ -47,7 +47,10 @@ export function LuckPermsGroupsCard({
             disabled={submitting}
             aria-label={t("luckperms_remove_group", { group })}
             title={t("luckperms_remove_group", { group })}
-            className="text-muted-foreground hover:text-destructive hover:bg-muted p-0.5 rounded transition-all focus:outline-none"
+            className={cn(
+              "rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-destructive",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+            )}
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button>
@@ -100,17 +103,16 @@ export function LuckPermsGroupsCard({
               <div className="flex gap-2 w-full sm:w-auto">
                 <Button
                   size="sm"
-                  onClick={() => {
+                  onClick={async () => {
                     const val = groupNameInput.trim();
-                    if (val) {
-                      void onAddGroup(val);
+                    if (val && (await onAddGroup(val))) {
                       onGroupNameInputChange("");
                     }
                   }}
                   disabled={submitting || !groupNameInput.trim()}
-                  className="h-9 px-4 shrink-0 flex-1 sm:flex-none hover:bg-primary/90 transition-colors"
+                  className="h-9 px-4 shrink-0 flex-1 sm:flex-none"
                 >
-                  <Plus className="h-4 w-4 mr-1" />
+                  <Plus />
                   {t("luckperms_add_group_btn")}
                 </Button>
                 <Button
@@ -123,9 +125,9 @@ export function LuckPermsGroupsCard({
                     }
                   }}
                   disabled={submitting || !groupNameInput.trim()}
-                  className="h-9 px-4 shrink-0 flex-1 sm:flex-none hover:text-destructive transition-colors"
+                  className="h-9 px-4 shrink-0 flex-1 sm:flex-none hover:text-destructive"
                 >
-                  <Trash2 className="h-4 w-4 mr-1" />
+                  <Trash2 />
                   {t("luckperms_remove_group_btn")}
                 </Button>
               </div>

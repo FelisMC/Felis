@@ -16,22 +16,18 @@ import {
   DEFAULT_NOTIFY,
   evaluateServerFormState,
   evaluateTagDraft,
-  idleLabel,
   NO_TAGS,
   policyOptions,
   resolveOwnerLabel,
-  softwareSummary,
   type EditServerForm,
 } from "./server-config/config.utils";
 import { GeneralAndSoftwareSection } from "./server-config/GeneralAndSoftwareSection";
 import { NetworkAndStartupSection } from "./server-config/NetworkAndStartupSection";
 import { RuntimeSettingsSection } from "./server-config/RuntimeSettingsSection";
 import { ServerConfigFooter } from "./server-config/ServerConfigFooter";
-import { InDialog, SettingRow, SettingsSection } from "./server-config/SettingsLayout";
+import { InDialog } from "./server-config/SettingsLayout";
 import { useServerConfigSave } from "./server-config/useServerConfigSave";
 import { useStartupDraft } from "./server-config/useStartupDraft";
-
-export { idleLabel, policyOptions, softwareSummary, SettingsSection, SettingRow };
 
 export interface ServerConfigProps {
   serverName: string;

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Clock, HardDrive, UserMinus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Card } from "@/components/ui/card";
@@ -8,12 +8,12 @@ import { Pagination } from "@/components/Pagination";
 import { EmptyState, ErrorState, Loading, RefreshError } from "@/components/States";
 import { api } from "@/lib/api";
 import { formatAbsolute, formatBytes, formatRelative, isExpired } from "@/lib/format";
-import { useAsync } from "@/lib/hooks";
+import { useAsync, useStepBackOnEmptyPage } from "@/lib/hooks";
 import { useTier } from "@/lib/tier";
 import type { BackupView } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { backupReasonLabel, DeleteBackupButton } from "./backups/BackupRow";
-import { BACKUP_PAGE_SIZE } from "./backups/BackupsTableCard";
+import { BACKUP_PAGE_SIZE } from "./backups/backups.utils";
 import { RestoreControls, type RestoreTarget } from "./backups/RestoreControls";
 
 const CELL = "whitespace-nowrap md:px-3.5 md:py-2.5";
@@ -44,10 +44,7 @@ export function ArchivesPage() {
     () => (tierLoading ? Promise.resolve(null) : restoreTargets(isAdmin)),
     [tierLoading, isAdmin],
   );
-  const pageEmpty = !listQ.loading && !!listQ.data && listQ.data.backups.length === 0 && page > 1;
-  useEffect(() => {
-    if (pageEmpty) setPage((p) => Math.max(1, p - 1));
-  }, [pageEmpty]);
+  useStepBackOnEmptyPage(!listQ.loading && !!listQ.data && listQ.data.backups.length === 0 && page > 1, setPage);
 
   function handleDeleted(gone: boolean) {
     setMsg({ kind: "success", text: t(gone ? "delete_gone" : "deleted") });
@@ -129,6 +126,19 @@ function ArchiveRow({
 }) {
   const { t } = useTranslation("backups");
   const expired = isExpired(b.expires_at, now);
+
+  function renderRestore() {
+    if (b.corrupt) {
+      return (
+        <span className="px-3 py-1.5 text-xs font-medium text-destructive/70" title={t("corrupt_hint")}>
+          {t("corrupt_short")}
+        </span>
+      );
+    }
+    if (expired) return null;
+    return <RestoreControls backup={b} now={now} locale={locale} buttonVariant="outline" targets={targets} />;
+  }
+
   return (
     <tr className="flex flex-wrap items-center gap-x-4 gap-y-2 px-3.5 py-2.5 transition-colors hover:bg-accent/40 md:table-row md:p-0">
       <td className="w-full font-mono text-xs font-medium text-foreground md:w-auto md:px-3.5 md:py-2.5">{b.server_name}</td>
@@ -166,24 +176,8 @@ function ArchiveRow({
       )}
       <td className={cn(CELL, "ml-auto text-right")}>
         <div className="flex items-center justify-end gap-1">
-          {b.corrupt ? (
-            <span className="px-3 py-1.5 text-xs font-medium text-destructive/70" title={t("corrupt_hint")}>
-              {t("corrupt_short")}
-            </span>
-          ) : (
-            !expired && (
-              <RestoreControls
-                serverName=""
-                backup={b}
-                now={now}
-                locale={locale}
-                onReloadStatus={() => {}}
-                buttonVariant="outline"
-                targets={targets}
-              />
-            )
-          )}
-          <DeleteBackupButton backup={b} now={now} locale={locale} only={false} busy={false} onDeleted={onDeleted} />
+          {renderRestore()}
+          <DeleteBackupButton backup={b} now={now} locale={locale} onDeleted={onDeleted} />
         </div>
       </td>
     </tr>

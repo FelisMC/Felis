@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from "react";
-import { ChevronRight, Settings } from "lucide-react";
+import { Settings } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { cn } from "@/lib/utils";
+import { DialogTriggerCard } from "@/components/DialogTriggerCard";
 import { ServerConfigForm, type ServerConfigProps } from "@/components/ServerConfigForm";
 
 function editDescriptionKey(systemService: boolean, mode: ServerConfigProps["mode"]): string {
@@ -21,20 +21,11 @@ export function EditServerDialog({ trigger, ...props }: ServerConfigProps & { tr
     <Dialog open={open} onOpenChange={(next) => setOpenFor(next ? serverName : null)}>
       <DialogTrigger asChild>
         {trigger ?? (
-          <button
-            type="button"
-            className={cn(
-              "group flex w-full items-center gap-3 rounded-xl border border-border bg-card p-4 text-left",
-              "transition-colors hover:border-primary/40 hover:bg-accent focus:outline-none",
-            )}
-          >
-            <Settings className="h-5 w-5 shrink-0 text-primary" />
-            <div className="min-w-0 flex-1 text-left">
-              <p className="text-sm font-medium">{t("edit_server_title")}</p>
-              <p className="mt-0.5 text-xs text-muted-foreground">{t(editDescriptionKey(systemService, mode))}</p>
-            </div>
-            <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
-          </button>
+          <DialogTriggerCard
+            icon={Settings}
+            label={t("edit_server_title")}
+            description={t(editDescriptionKey(systemService, mode))}
+          />
         )}
       </DialogTrigger>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">

@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import type { PublicBranding } from "@/lib/types";
 
@@ -40,4 +41,14 @@ export function useBranding(): PublicBranding {
 
 export function useRefreshBranding(): () => void {
   return useContext(BrandingContext).refresh;
+}
+
+/** useDocumentTitle titles the tab "title · brand" and tags the document with the current language. */
+export function useDocumentTitle(title: string) {
+  const { i18n } = useTranslation();
+  const { name } = useBranding();
+  useEffect(() => {
+    document.documentElement.lang = i18n.language;
+    document.title = title === name ? name : `${title} · ${name}`;
+  }, [name, i18n.language, title]);
 }

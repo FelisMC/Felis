@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ListChecks, Loader2, Plus, RotateCw, X } from "lucide-react";
+import { ListChecks, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { InlineConfirm } from "@/components/InlineConfirm";
 import { api, humanizeError } from "@/lib/api";
@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import type { ListedPlayer } from "@/lib/types";
 import { AccessListBody, LIST_ROW, ListedName, PlayerEntryRow, useOpenedList, usePlayerEntry } from "./AccessListParts";
 import { changeFeedback, listedName } from "./accessLists.utils";
-import { CollapsibleSection, FeedbackLine, type Feedback } from "./shared";
+import { CollapsibleSection, FeedbackLine, ListRefreshButton, type Feedback } from "./shared";
 
 const ADDED = { changed: "servers:access_whitelist_added", unchanged: "servers:access_whitelist_already" };
 const REMOVED = { changed: "servers:access_whitelist_removed", unchanged: "servers:access_whitelist_absent" };
@@ -61,7 +61,6 @@ export function WhitelistSection({ name, defaultOpen = false }: { name: string; 
   const renderRow = (p: ListedPlayer, repeated: boolean) => (
     <div key={p.uuid} className={LIST_ROW}>
       <ListedName player={p} repeated={repeated} />
-      {/* One tap arms the row and a second removes it, so a stray tap never drops a player. */}
       {confirming === p.uuid ? (
         <InlineConfirm
           open={true}
@@ -95,30 +94,16 @@ export function WhitelistSection({ name, defaultOpen = false }: { name: string; 
     <CollapsibleSection
       icon={<ListChecks className="h-4 w-4" />}
       title={t("access_whitelist_title")}
-      count={list.data && !list.loading && !list.error ? list.data.players.length : undefined}
+      count={list.count}
       defaultOpen={defaultOpen}
       onOpenChange={list.onOpenChange}
-      actions={
-        list.opened && (
-          <Button
-            variant="outline"
-            size="icon"
-            className="h-7 w-7 shrink-0 text-muted-foreground"
-            onClick={reload}
-            disabled={list.loading}
-            title={t("access_refresh")}
-            aria-label={t("access_refresh")}
-          >
-            <RotateCw className={list.loading ? "h-3.5 w-3.5 animate-spin" : "h-3.5 w-3.5"} />
-          </Button>
-        )
-      }
+      actions={list.opened && <ListRefreshButton loading={list.loading} onClick={reload} />}
     >
       <div className="space-y-3">
         <p className="text-xs text-muted-foreground">{t("access_whitelist_desc")}</p>
         <PlayerEntryRow entry={entry} disabled={adding} onEnter={add}>
-          <Button size="default" onClick={add} disabled={!entry.valid || adding}>
-            {adding ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+          <Button size="default" onClick={add} loading={adding} disabled={!entry.valid}>
+            {!adding && <Plus />}
             {t("access_whitelist_add")}
           </Button>
         </PlayerEntryRow>

@@ -1,4 +1,4 @@
-import { api, clientError } from "@/lib/api";
+import { api, clientError, errorCode } from "@/lib/api";
 import { sha256Of } from "@/lib/digest";
 import { MAX_ATTEMPTS, isTransient, retryDelay, wait } from "@/lib/contextUpload";
 import type { FileOp, FileUploadSession } from "@/lib/types";
@@ -21,8 +21,6 @@ interface Remembered {
   modified: number;
   touched: number;
 }
-
-const code = (e: unknown) => (e as { code?: unknown } | null)?.code;
 
 // Storage can be missing or refuse (private window).
 function storage(): Storage | null {
@@ -85,7 +83,7 @@ export async function discardSession(server: string, path: string, id: string, s
       await api.deleteServerFileUpload(server, id);
       return;
     } catch (e) {
-      if (code(e) !== "upload_busy") return;
+      if (errorCode(e) !== "upload_busy") return;
       await sleep(retryDelay(n));
     }
   }
@@ -164,7 +162,7 @@ export async function sendInParts(server: string, path: string, file: File, opts
       onProgress?.(offset);
     } catch (e) {
       // upload_not_found (server restarted or session idle): begin a new session on the next pass.
-      if (code(e) === "upload_not_found") {
+      if (errorCode(e) === "upload_not_found") {
         id = null;
       } else if (!isTransient(e)) {
         throw e;
@@ -191,14 +189,14 @@ async function standing(
       const at = await api.getServerFileUpload(server, id);
       if (at.path === path && at.size === file.size) return at;
     } catch (e) {
-      if (code(e) !== "upload_not_found") throw e;
+      if (errorCode(e) !== "upload_not_found") throw e;
     }
   }
   let at: FileUploadSession;
   try {
     at = await api.beginServerFileUpload(server, path, file.size);
   } catch (e) {
-    const errCode = code(e);
+    const errCode = errorCode(e);
     if ((errCode !== "too_many_uploads" && errCode !== "upload_quota_exceeded") || !(await dropStale(now()))) {
       throw e;
     }
@@ -243,7 +241,7 @@ async function commit(
     try {
       return (await api.commitServerFileUpload(server, id, overwrite)).op;
     } catch (e) {
-      const c = code(e);
+      const c = errorCode(e);
       if (lost && (c === "maintenance_in_progress" || c === "upload_busy" || c === "upload_not_found")) {
         const { ops } = await api.listServerFileOps(server);
         const op = ops.find(

@@ -7,15 +7,16 @@ import { MessageLine } from "@/components/MessageLine";
 import { pendingPower, shownPhase, startFailure } from "@/components/PhaseBadge";
 import { ErrorState, Loading, NotYours, RefreshError } from "@/components/States";
 import { TabHeader } from "@/components/TabHeader";
-import { api, humanizeError } from "@/lib/api";
+import { api, errorCode, humanizeError } from "@/lib/api";
 import { awaitExport, saveDownload } from "@/lib/download";
-import { STATUS_POLL_FAST_MS, STATUS_POLL_SLOW_MS, useAsync, usePolling } from "@/lib/hooks";
+import { STATUS_POLL_FAST_MS, STATUS_POLL_SLOW_MS, useAsync, usePolling, useStepBackOnEmptyPage } from "@/lib/hooks";
 import { canManageRole, canOperateRole, ownershipPending, resolveServerAccessRole } from "@/lib/ownership";
 import { useTier } from "@/lib/tier";
 import type { BackupView } from "@/lib/types";
 import { BackupJobHistoryCard } from "./backups/BackupJobHistoryCard";
 import type { ExportTarget } from "./backups/BackupRow";
-import { BACKUP_PAGE_SIZE, BackupsTableCard, liveBackupTitle, worldExportTitle } from "./backups/BackupsTableCard";
+import { BackupsTableCard } from "./backups/BackupsTableCard";
+import { BACKUP_PAGE_SIZE, liveBackupTitle, worldExportTitle } from "./backups/backups.utils";
 
 const PACK_POLL_MS = 3000;
 const PACK_UNSEEN_LIMIT = 10;
@@ -28,7 +29,7 @@ class PackFailed extends Error {
 
 function exportError(t: (key: string, opts?: Record<string, unknown>) => string, target: ExportTarget, e: unknown): string {
   if (e instanceof PackFailed) return e.reason ? t("export_failed_because", { reason: e.reason }) : t("export_failed");
-  const code = (e as { code?: string })?.code;
+  const code = errorCode(e);
   if (target.kind === "world" && code === "backup_cooldown") return t("export_world_cooldown");
   if (target.kind === "world" && code === "not_stopped") return t("backup_requires_settled");
   return humanizeError(e);
@@ -63,11 +64,7 @@ export function ServerBackups() {
     [name, page, canOperate],
     { keepPrevious: true },
   );
-  // Deleting the last row of a later page steps back to a page that still has backups.
-  const pageEmpty = !backupsQ.loading && !!backupsQ.data && backupsQ.data.backups.length === 0 && page > 1;
-  useEffect(() => {
-    if (pageEmpty) setPage((p) => Math.max(1, p - 1));
-  }, [pageEmpty]);
+  useStepBackOnEmptyPage(!backupsQ.loading && !!backupsQ.data && backupsQ.data.backups.length === 0 && page > 1, setPage);
 
   // Job history is read only for callers allowed to operate this server.
   const jobsQ = useAsync(() => (canOperate ? api.serverJobs(name) : Promise.resolve([])), [name, canOperate]);
@@ -100,10 +97,9 @@ export function ServerBackups() {
       setBackupMsg({ kind: "success", text: t("backup_started") });
       jobsQ.reload();
     } catch (e) {
-      const code = (e as { code?: string })?.code;
       setBackupMsg({
         kind: "error",
-        text: code === "not_stopped" ? t("backup_requires_settled") : humanizeError(e),
+        text: errorCode(e) === "not_stopped" ? t("backup_requires_settled") : humanizeError(e),
       });
     } finally {
       setBackingUp(false);
@@ -221,7 +217,7 @@ export function ServerBackups() {
               variant="outline"
               onClick={() => runExport({ kind: "world" })}
               disabled={exporting !== null || backingUp || !backupReady || worldBusy}
-              title={worldExportTitle(t, exporting, backupReady, worldBusy)}
+              title={worldExportTitle(t, { exporting, backupReady, worldBusy })}
             >
               {exporting?.kind === "world" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
               {exporting?.kind === "world" ? t("export_preparing") : t("export_world")}
@@ -233,7 +229,7 @@ export function ServerBackups() {
               variant="outline"
               onClick={handleBackupNow}
               disabled={backingUp || !backupReady || worldBusy}
-              title={liveBackupTitle(t, backupReady, worldBusy, phase)}
+              title={liveBackupTitle(t, { backupReady, worldBusy, phase })}
             >
               {backingUp ? <Loader2 className="h-4 w-4 animate-spin" /> : <Archive className="h-4 w-4" />}
               {backingUp ? t("backup_in_progress") : t("backup_now")}
@@ -284,7 +280,6 @@ export function ServerBackups() {
           onDeleted={handleDeleted}
           onExport={runExport}
         />
-        {/* Keep failed backup/restore/export jobs visible with their error message. */}
         <BackupJobHistoryCard
           jobs={jobsQ.data ?? []}
           error={jobsQ.error}

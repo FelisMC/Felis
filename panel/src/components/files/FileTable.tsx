@@ -194,47 +194,43 @@ export function FileTable({
                     {e.mod_time ? formatRelative(e.mod_time, now, locale) : "—"}
                   </td>
                   <td className="px-2 py-1">
-                    {/* Action buttons stop propagation so row-level navigation is skipped. */}
                     <div className="flex items-center justify-end gap-0.5" onClick={(ev) => ev.stopPropagation()}>
                       {!e.is_dir && isArchive(e.name) && (
                         <Button
-                          size="sm"
+                          size="icon-sm"
                           variant="ghost"
-                          className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground"
                           onClick={() => onStartUnzip(e)}
                           disabled={changing}
                           aria-label={t("unzip_item", { name: e.name })}
                           title={changing ? waitTitle : t("unzip_item", { name: e.name })}
                         >
-                          {unzipping === p ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileArchive className="h-3.5 w-3.5" />}
+                          {unzipping === p ? <Loader2 className="animate-spin" /> : <FileArchive />}
                         </Button>
                       )}
                       <Button
-                        size="sm"
+                        size="icon-sm"
                         variant="ghost"
-                        className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground"
                         onClick={() => onDownload(e)}
                         disabled={p === SECRET_CONFIG_PATH || changing}
                         aria-label={t(e.is_dir ? "download_folder_item" : "download_item", { name: e.name })}
                         title={downloadTooltipTitle(t, p === SECRET_CONFIG_PATH, downloading === p, changing, waitTitle, e)}
                       >
-                        {downloading === p ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                        {downloading === p ? <Loader2 className="animate-spin" /> : <Download />}
                       </Button>
                       <Button
-                        size="sm"
+                        size="icon-sm"
                         variant="ghost"
-                        className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground"
                         onClick={() => onAskNaming({ kind: "rename", dir: parentOf(p), entry: { ...e, name: p.split("/").pop()! } })}
                         disabled={managed || changing}
                         aria-label={t("rename_item", { name: e.name })}
                         title={renameTooltipTitle(t, managed, changing, waitTitle, e.name)}
                       >
-                        <Pencil className="h-3.5 w-3.5" />
+                        <Pencil />
                       </Button>
                       <Button
-                        size="sm"
+                        size="icon-sm"
                         variant="ghost"
-                        className="h-7 w-7 p-0 text-muted-foreground hover:border-destructive/30 hover:bg-destructive/10 hover:text-destructive"
+                        className="hover:border-destructive/30 hover:bg-destructive/10 hover:text-destructive"
                         onClick={() => {
                           onSetMsg(null);
                           onRequestDelete(e);
@@ -243,7 +239,7 @@ export function FileTable({
                         aria-label={t("delete_item", { name: e.name })}
                         title={changing ? waitTitle : t("delete_item", { name: e.name })}
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <Trash2 />
                       </Button>
                       <FileMenu
                         name={e.name}

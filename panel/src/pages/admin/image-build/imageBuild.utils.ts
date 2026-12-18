@@ -7,6 +7,8 @@ export const SEARCH_DEBOUNCE_MS = 300;
 // The server caps a submission page at submit.MaxListLimit (100).
 export const SUBMISSION_PICK_LIMIT = 100;
 
+export const BUILD_ROW_GRID = "md:grid md:grid-cols-[minmax(0,1fr)_6rem_minmax(0,11rem)_5.5rem_5.5rem_10.5rem] md:gap-4";
+
 export const isActive = (b: Build): boolean => b.status === "pending" || b.status === "building";
 
 export const BUILD_STATUSES: BuildStatus[] = ["pending", "building", "succeeded", "failed", "cancelled"];
@@ -17,14 +19,6 @@ export function serverQuery(search: string, t: TFunction): string {
   const status = BUILD_STATUSES.find((s) => t(`admin:build_status_${s}`).toLowerCase() === q.toLowerCase());
   return status ?? q;
 }
-
-export const STATUS_BADGE_STYLE: Record<BuildStatus, string> = {
-  pending: "bg-amber-500/10 text-amber-500 border-amber-500/20 animate-status-breathe",
-  building: "bg-blue-500/10 text-blue-500 border-blue-500/20 animate-status-breathe",
-  succeeded: "bg-emerald-500/10 text-emerald-500 border-emerald-500/20",
-  failed: "bg-rose-500/10 text-rose-500 border-rose-500/20",
-  cancelled: "bg-zinc-500/10 text-zinc-400 border-zinc-500/20",
-};
 
 export function formatDuration(
   createdAt: string,

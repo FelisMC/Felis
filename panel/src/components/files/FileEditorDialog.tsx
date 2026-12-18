@@ -9,11 +9,12 @@ import { InlineConfirm } from "@/components/InlineConfirm";
 import { MessageLine } from "@/components/MessageLine";
 import { Loading } from "@/components/States";
 import { Button } from "@/components/ui/button";
+import { Callout } from "@/components/ui/callout";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { formatBytes } from "@/lib/format";
-import type { ServerFileEntry } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { MAX_READ_BYTES, MAX_WRITE_BYTES, type FileMessage, type OpenFile } from "./serverFiles.utils";
+import type { DownloadTarget } from "./useFileActions";
 
 const TextFileEditor = lazy(() =>
   import("@/components/files/TextFileEditor").then((m) => ({ default: m.TextFileEditor })),
@@ -72,7 +73,7 @@ export function FileEditorDialog({
   onSave: (overwrite?: boolean) => void;
   onReloadOpen: () => void;
   onValidityChange: (valid: boolean) => void;
-  onDownload: (entry: ServerFileEntry) => void;
+  onDownload: (entry: DownloadTarget) => void;
 }) {
   const { t } = useTranslation("files");
 
@@ -128,16 +129,9 @@ export function FileEditorDialog({
         <Button
           variant="outline"
           disabled={changing}
-          onClick={() =>
-            onDownload({
-              name: file.path.slice(dir.length ? dir.length + 1 : 0),
-              is_dir: false,
-              size: file.size ?? 0,
-              mod_time: "",
-            })
-          }
+          onClick={() => onDownload({ name: file.path.slice(dir.length ? dir.length + 1 : 0), is_dir: false })}
         >
-          {downloading === file.path ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+          {downloading === file.path ? <Loader2 className="animate-spin" /> : <Download />}
           {t("download_file")}
         </Button>
       </div>
@@ -160,8 +154,8 @@ export function FileEditorDialog({
           <>
             {live && open.editable && (!worldDirs || touchesWorld(open.path, worldDirs)) && worldConfirmation("editor-world-confirm")}
             {open.conflict && (
-              <div role="alert" className="grid gap-3 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
-                <div className="flex items-start gap-2 text-amber-700 dark:text-amber-300">
+              <Callout tone="warning" className="gap-3">
+                <div className="flex items-start gap-2">
                   <AlertTriangle className="mt-px h-4 w-4 shrink-0" />
                   <div>
                     <p className="text-sm font-medium">{t("conflict_title")}</p>
@@ -190,7 +184,7 @@ export function FileEditorDialog({
                     {t("conflict_overwrite")}
                   </Button>
                 </div>
-              </div>
+              </Callout>
             )}
             {open.error && <MessageLine kind="error" message={open.error} />}
             {renderEditorBody(open)}
@@ -229,7 +223,6 @@ export function FileEditorDialog({
                         saving ||
                         reloading ||
                         open.conflict ||
-                        !open.editable ||
                         !dirty ||
                         tooLarge ||
                         invalidConfig ||

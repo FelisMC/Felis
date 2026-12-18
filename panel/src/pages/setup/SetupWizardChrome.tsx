@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode, useEffect } from "react";
+import { Fragment, type ReactNode } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -14,11 +14,13 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { BrandLogo } from "@/components/BrandLogo";
 import { PoweredBy } from "@/components/PoweredBy";
+import { hostTaskLabels } from "@/components/HostTask";
 import { ConfigBanner } from "@/components/RuntimeStatus";
 import type { SetupState } from "@/lib/api";
-import { useBranding } from "@/lib/branding";
+import { useBranding, useDocumentTitle } from "@/lib/branding";
 import type { NodeControlTask } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { DNS_NAME_RE } from "@/pages/admin/platform/hostConfig.shared";
 
 export type WizardStepId = "access" | "storage" | "mode" | "mail" | "auth";
 type StepVisualState = "active" | "visited" | "pending";
@@ -27,8 +29,6 @@ export interface WizardStepDef {
   id: WizardStepId;
   required: boolean;
 }
-
-const DNS_HOST = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
 
 export const FULL_STEPS: WizardStepDef[] = [
   { id: "access", required: false },
@@ -68,8 +68,8 @@ function completedSteps(state: SetupState): Partial<Record<WizardStepId, boolean
 
 export function safeNewAdminURL(adminHost: string, mode: string | undefined): string | null {
   const host = adminHost.trim().toLowerCase();
-  const currentHost = typeof window !== "undefined" ? window.location.hostname.toLowerCase() : "";
-  if (!host || !DNS_HOST.test(host) || !currentHost || host === currentHost || mode === "local") {
+  const currentHost = window.location.hostname.toLowerCase();
+  if (!DNS_NAME_RE.test(host) || !currentHost || host === currentHost || mode === "local") {
     return null;
   }
   return `https://${host}/setup`;
@@ -111,7 +111,7 @@ export function BlockingBanner({
         {newAdminURL && (
           <Button asChild variant="outline" size="sm">
             <a href={newAdminURL} rel="noopener noreferrer">
-              <ExternalLink className="mr-1.5 h-3.5 w-3.5" />
+              <ExternalLink />
               {t("auth:setup_wizard_open_new_host", { url: newAdminURL })}
             </a>
           </Button>
@@ -122,13 +122,7 @@ export function BlockingBanner({
 
   if (!activeTask) return null;
 
-  const action = t(`admin:host_action_${activeTask.request.action}`, {
-    defaultValue: t(`admin:node_control_${activeTask.request.action}`, { defaultValue: activeTask.request.action }),
-  });
-  const stage = t(`admin:host_stage_${activeTask.stage}`, {
-    defaultValue: t(`admin:node_control_stage_${activeTask.stage}`, { defaultValue: activeTask.stage }),
-  });
-
+  const { action, stage } = hostTaskLabels(t, activeTask);
   return (
     <div
       role="status"
@@ -233,17 +227,13 @@ export function SetupShell({
   onSettings: () => void;
   children: ReactNode;
 }) {
-  const { t, i18n } = useTranslation("auth");
-  const { name, notice } = useBranding();
-  const title = t("setup_title");
+  const { t } = useTranslation("auth");
+  const { notice } = useBranding();
   const activeStep = steps[activeIndex].id;
   const isFirst = activeIndex === 0;
   const isLast = activeIndex === steps.length - 1;
-
-  useEffect(() => {
-    document.documentElement.lang = i18n.language;
-    document.title = title === name ? name : `${title} · ${name}`;
-  }, [name, i18n.language, title]);
+  const title = t("setup_title");
+  useDocumentTitle(title);
 
   return (
     <div className="flex min-h-screen flex-col bg-background lg:h-screen lg:overflow-hidden">
@@ -262,7 +252,7 @@ export function SetupShell({
           <div className="flex items-center gap-2">
             {showSettingsButton && !state.setup_required && (
               <Button variant="outline" size="sm" disabled={blocked} onClick={onSettings}>
-                <Settings2 className="mr-1.5 h-3.5 w-3.5" />
+                <Settings2 />
                 {t("setup_goto_settings")}
               </Button>
             )}
@@ -308,7 +298,7 @@ export function SetupShell({
           <div>
             {!isFirst && (
               <Button variant="outline" size="sm" disabled={blocked} onClick={onPrev}>
-                <ArrowLeft className="mr-1.5 h-3.5 w-3.5" />
+                <ArrowLeft />
                 {t("setup_wizard_prev")}
               </Button>
             )}
@@ -322,7 +312,7 @@ export function SetupShell({
             ) : (
               <Button size="sm" disabled={blocked} onClick={onNext}>
                 {t("setup_wizard_next")}
-                <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
+                <ArrowRight />
               </Button>
             )}
           </div>

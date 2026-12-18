@@ -23,12 +23,11 @@ import { PowerButton } from "@/components/PowerButton";
 import { ImageLabel } from "@/components/server-config/SettingsLayout";
 import { ErrorState } from "@/components/States";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { api } from "@/lib/api";
+import { api, isNotFound } from "@/lib/api";
 import { resolveLobbySpace } from "@/lib/capabilities";
 import { joinAddress } from "@/lib/config";
 import { useCapabilities } from "@/lib/features";
 import { STATUS_POLL_FAST_MS, useAsync, useConfig, usePolling } from "@/lib/hooks";
-import type { ApiError } from "@/lib/types";
 import { ExperienceSettings } from "./lobby/ExperienceSettingsCard";
 import { BuilderAccess, MissingSpace } from "./lobby/LobbySystemCards";
 
@@ -43,7 +42,7 @@ export function LobbyPage() {
   const [nextSpace, setNextSpace] = useState<string | null>(null);
   const status = useAsync(() => api.status(name), [name]);
   const data = status.data;
-  const missing = (status.error as Partial<ApiError> | null | undefined)?.status === 404;
+  const missing = isNotFound(status.error);
   usePolling(status.reload, missing ? null : STATUS_POLL_FAST_MS);
 
   function selectSpace(space: string) {

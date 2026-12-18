@@ -156,19 +156,17 @@ export function ScheduleTimingFields({
             <option key={z} value={z} />
           ))}
         </datalist>
-        {bad.timezone ? (
-          <FieldNote error={bad.timezone} />
-        ) : (
-          <p className="text-xs text-muted-foreground">{t("timezone_hint", { zone: browser })}</p>
-        )}
+        <FieldNote error={bad.timezone} hint={t("timezone_hint", { zone: browser })} />
         {form.timezone !== browser && (
-          <button
+          <Button
             type="button"
-            className="w-fit text-xs font-medium text-primary underline-offset-2 hover:underline"
+            variant="link"
+            size="sm"
+            className="h-auto w-fit p-0"
             onClick={() => onSetField("timezone", browser)}
           >
             {t("timezone_use_browser")}
-          </button>
+          </Button>
         )}
       </div>
     </>

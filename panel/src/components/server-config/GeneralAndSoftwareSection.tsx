@@ -8,6 +8,7 @@ import {
   type SoftwareChoice,
 } from "@/components/SoftwarePicker";
 import { Button } from "@/components/ui/button";
+import { Callout } from "@/components/ui/callout";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import {
@@ -24,6 +25,36 @@ import type { ServerSoftware, WhitelistImage } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { choiceOf, softwareSummary, type EditServerForm } from "./config.utils";
 import { ImageLabel, SettingRow, SettingsSection } from "./SettingsLayout";
+
+function imagePlaceholderKey(loading: boolean, hasImages: boolean) {
+  if (loading) return "create_server_image_loading";
+  return hasImages ? "create_server_image_choose" : "create_server_image_none";
+}
+
+function ChangeConfirm({
+  warning,
+  confirm,
+  checked,
+  onCheckedChange,
+}: {
+  warning: string;
+  confirm: string;
+  checked: boolean;
+  onCheckedChange: (checked: boolean) => void;
+}) {
+  return (
+    <Callout tone="warning">
+      <p className="flex items-start gap-1.5">
+        <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" />
+        {warning}
+      </p>
+      <label className="flex cursor-pointer items-center gap-2 font-medium text-foreground">
+        <Checkbox className="mt-0.5" checked={checked} onChange={(e) => onCheckedChange(e.target.checked)} />
+        {confirm}
+      </label>
+    </Callout>
+  );
+}
 
 export function GeneralAndSoftwareSection({
   serverName,
@@ -107,6 +138,66 @@ export function GeneralAndSoftwareSection({
   onImageConfirmedChange: (checked: boolean) => void;
 }) {
   const { t } = useTranslation("servers");
+
+  function renderSoftwareControl() {
+    if (pickingSoftware) {
+      return (
+        <div className="grid gap-3 rounded-md border border-border p-3">
+          <SoftwarePicker
+            idPrefix="es-sw"
+            value={software}
+            onChange={onSoftwareChange}
+            jarFile={jarFile}
+            onJarFile={onJarFileChange}
+            jarServer={serverName}
+          />
+          {softwareMoves && (
+            <ChangeConfirm
+              warning={t("edit_server_software_warning")}
+              confirm={t("edit_server_software_confirm")}
+              checked={softwareConfirmed}
+              onCheckedChange={onSoftwareConfirmedChange}
+            />
+          )}
+          {!currentSoftware && <EulaCheckbox checked={eula} onChange={onEulaChange} />}
+          {(currentSoftware || !admin) && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="justify-self-start"
+              onClick={() => {
+                onChangingSoftwareChange(false);
+                onSoftwareChange(choiceOf(currentSoftware));
+                if (!currentSoftware) onSourceChange("image");
+              }}
+            >
+              {t("edit_server_software_cancel")}
+            </Button>
+          )}
+        </div>
+      );
+    }
+    return (
+      <div className="flex items-center justify-between gap-3 lg:justify-end">
+        <span className="min-w-0 text-sm">
+          {currentSoftware
+            ? t("edit_server_software_current", { summary: softwareSummary(t, currentSoftware), java: currentSoftware.java })
+            : t("edit_server_software_image", { image: splitImageRef(currentImage).tag || currentImage })}
+        </span>
+        <Button
+          variant="outline"
+          size="sm"
+          className="shrink-0"
+          onClick={() => {
+            onSourceChange("software");
+            onChangingSoftwareChange(true);
+          }}
+        >
+          {t(currentSoftware ? "edit_server_software_change" : "edit_server_software_switch")}
+        </Button>
+      </div>
+    );
+  }
 
   return (
     <>
@@ -230,68 +321,7 @@ export function GeneralAndSoftwareSection({
 
         {source === "software" || !canEditImage ? (
           <SettingRow label={t("edit_server_software")} hint={t("settings_software_hint")} block={pickingSoftware}>
-            {!pickingSoftware ? (
-              <div className="flex items-center justify-between gap-3 lg:justify-end">
-                <span className="min-w-0 text-sm">
-                  {currentSoftware
-                    ? t("edit_server_software_current", { summary: softwareSummary(t, currentSoftware), java: currentSoftware.java })
-                    : t("edit_server_software_image", { image: splitImageRef(currentImage).tag || currentImage })}
-                </span>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="shrink-0"
-                  onClick={() => {
-                    onSourceChange("software");
-                    onChangingSoftwareChange(true);
-                  }}
-                >
-                  {t(currentSoftware ? "edit_server_software_change" : "edit_server_software_switch")}
-                </Button>
-              </div>
-            ) : (
-              <div className="grid gap-3 rounded-md border border-border p-3">
-                <SoftwarePicker
-                  idPrefix="es-sw"
-                  value={software}
-                  onChange={onSoftwareChange}
-                  jarFile={jarFile}
-                  onJarFile={onJarFileChange}
-                  jarServer={serverName}
-                />
-                {softwareMoves && (
-                  <div className="grid gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
-                    <p className="flex items-start gap-1.5 text-amber-700 dark:text-amber-300">
-                      <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" />
-                      {t("edit_server_software_warning")}
-                    </p>
-                    <label className="flex cursor-pointer items-center gap-2 font-medium text-foreground">
-                      <Checkbox
-                        className="mt-0.5"
-                        checked={softwareConfirmed}
-                        onChange={(e) => onSoftwareConfirmedChange(e.target.checked)}
-                      />
-                      {t("edit_server_software_confirm")}
-                    </label>
-                  </div>
-                )}
-                {!currentSoftware && <EulaCheckbox checked={eula} onChange={onEulaChange} />}
-                {(currentSoftware || !admin) && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="justify-self-start"
-                    onClick={() => {
-                      onChangingSoftwareChange(false);
-                      onSoftwareChange(choiceOf(currentSoftware));
-                      if (!currentSoftware) onSourceChange("image");
-                    }}
-                  >
-                    {t("edit_server_software_cancel")}
-                  </Button>
-                )}
-              </div>
-            )}
+            {renderSoftwareControl()}
           </SettingRow>
         ) : (
           <SettingRow
@@ -302,14 +332,7 @@ export function GeneralAndSoftwareSection({
             <div className="grid gap-2">
               <Select value={form.image} onValueChange={(v) => onSetField("image", v)}>
                 <SelectTrigger id="edit-server-image">
-                  <SelectValue
-                    placeholder={(() => {
-                      if (imagesLoading) return t("create_server_image_loading");
-                      return enabledImages.length
-                        ? t("create_server_image_choose")
-                        : t("create_server_image_none");
-                    })()}
-                  />
+                  <SelectValue placeholder={t(imagePlaceholderKey(imagesLoading, enabledImages.length > 0))} />
                 </SelectTrigger>
                 <SelectContent>
                   {form.image && !enabledImages.some((img) => img.image_ref === form.image) && (
@@ -332,20 +355,12 @@ export function GeneralAndSoftwareSection({
                 </SelectContent>
               </Select>
               {imageChanged && (
-                <div className="grid gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
-                  <p className="flex items-start gap-1.5 text-amber-700 dark:text-amber-300">
-                    <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" />
-                    {t("edit_server_image_warning")}
-                  </p>
-                  <label className="flex cursor-pointer items-center gap-2 font-medium text-foreground">
-                    <Checkbox
-                      className="mt-0.5"
-                      checked={imageConfirmed}
-                      onChange={(e) => onImageConfirmedChange(e.target.checked)}
-                    />
-                    {t("edit_server_image_confirm")}
-                  </label>
-                </div>
+                <ChangeConfirm
+                  warning={t("edit_server_image_warning")}
+                  confirm={t("edit_server_image_confirm")}
+                  checked={imageConfirmed}
+                  onCheckedChange={onImageConfirmedChange}
+                />
               )}
             </div>
           </SettingRow>

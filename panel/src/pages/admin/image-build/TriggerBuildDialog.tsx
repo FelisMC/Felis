@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { ConfirmFooter } from "@/components/ConfirmFooter";
 import { MessageLine } from "@/components/MessageLine";
 import { SearchInput } from "@/components/SearchInput";
+import { SubmissionStatusBadge } from "@/components/SubmissionStatusBadge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -22,12 +23,6 @@ import { useAsync } from "@/lib/hooks";
 import type { Submission } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { SEARCH_DEBOUNCE_MS, SUBMISSION_PICK_LIMIT } from "./imageBuild.utils";
-
-const STATUS_LABEL_KEY: Record<string, string> = {
-  pending_review: "status_pending_review",
-  approved: "status_approved",
-  rejected: "status_rejected",
-};
 
 export function TriggerBuildDialog({
   isOwner,
@@ -81,7 +76,7 @@ export function TriggerBuildDialog({
       `# felis user-modpack submission ${sub.id}\n` +
         `# The executed Dockerfile is provided by the uploaded build context:\n` +
         `#   ${sub.context_ref}\n` +
-        `# Built in the isolated felis-build sandbox and Trivy-gated (spec §16).\n`,
+        `# Built in the isolated felis-build sandbox and gated by a Trivy scan.\n`,
     );
     setBaseImage("");
   }
@@ -115,7 +110,7 @@ export function TriggerBuildDialog({
 
   function renderSubmissionOptions() {
     if (subsQ.loading && !subsQ.data) {
-      return <SelectItem value="_loading" disabled>{t("common:loading_config")}...</SelectItem>;
+      return <SelectItem value="_loading" disabled>{t("common:loading")}</SelectItem>;
     }
     if (subsQ.error && !subsQ.data) {
       return <SelectItem value="_failed" disabled>{t("build_import_submission_unavailable")}</SelectItem>;
@@ -131,27 +126,18 @@ export function TriggerBuildDialog({
       <SelectItem
         key={sub.id}
         value={sub.id}
-        className={[
+        className={cn(
           "w-full pr-4 [&>span:not(.absolute)]:flex-1",
           "[&>span:not(.absolute)]:flex [&>span:not(.absolute)]:items-center [&>span:not(.absolute)]:justify-between",
-        ].join(" ")}
+        )}
       >
         <div className="flex items-center gap-2 min-w-0">
           <span className="font-semibold truncate">{sub.display_name}</span>
-          <span className="text-[10px] text-muted-foreground font-mono bg-muted/40 px-1.5 py-0.2 rounded shrink-0">
+          <span className="text-[10px] text-muted-foreground font-mono bg-muted/40 px-1.5 rounded shrink-0">
             {sub.id}
           </span>
         </div>
-        <span
-          className={cn(
-            "text-[10px] font-semibold px-1.5 py-0.5 rounded border shrink-0",
-            sub.status === "pending_review" && "bg-amber-500/10 text-amber-500 border-amber-500/20",
-            sub.status === "approved" && "bg-emerald-500/10 text-emerald-500 border-emerald-500/20",
-            sub.status === "rejected" && "bg-rose-500/10 text-rose-500 border-rose-500/20",
-          )}
-        >
-          {t(STATUS_LABEL_KEY[sub.status] ?? "status_rejected")}
-        </span>
+        <SubmissionStatusBadge status={sub.status} />
       </SelectItem>
     ));
   }
@@ -222,7 +208,7 @@ export function TriggerBuildDialog({
               <div className="space-y-1">
                 <p className="font-bold text-amber-400">
                   {t("build_import_submission_warning_title", {
-                    status: selectedSub.status === "pending_review" ? t("status_pending_review") : t("status_rejected"),
+                    status: t(`status_${selectedSub.status}`),
                   })}
                 </p>
                 <p className="text-xs text-muted-foreground leading-normal">{t("build_import_submission_warning_desc")}</p>

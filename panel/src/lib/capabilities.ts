@@ -47,6 +47,12 @@ function resolveLobbyState(lobbyInstalled: boolean, useLobby: boolean): LobbySta
   return useLobby ? LobbyState.Enabled : LobbyState.Disabled;
 }
 
+function resolveLobbyInstalled(noLobby: boolean | undefined, featuresLoaded: boolean, available: boolean): boolean {
+  if (noLobby === true) return false;
+  if (featuresLoaded) return available;
+  return true;
+}
+
 export function resolvePlatformCapabilities(
   config: RuntimeConfig | null,
   features: PlatformFeaturesSettings,
@@ -56,12 +62,6 @@ export function resolvePlatformCapabilities(
   const configFallback = config?.fallback === true;
   const distributed = !config || configFallback ? null : config.distributed === true;
   const isDistributed = distributed === true;
-function resolveLobbyInstalled(noLobby: boolean | undefined, loaded: boolean, available: boolean): boolean {
-  if (noLobby === true) return false;
-  if (loaded) return available;
-  return true;
-}
-
   const controllerHA = config?.controllerHA === true;
   const nano = config?.nano === true;
   const lobbyInstalled = resolveLobbyInstalled(config?.noLobby, loaded, features.lobbyAvailable);
@@ -102,6 +102,11 @@ export function resolveLobbySpace(requested: string | null, caps: PlatformCapabi
 
 export function normalizeFeaturesDraft(draft: PlatformFeaturesSettings): PlatformFeaturesSettings {
   return draft.customImages ? draft : { ...draft, allowSubmissions: false };
+}
+
+export function lobbyEulaRequired(saved: PlatformFeaturesSettings | null, draft: PlatformFeaturesSettings): boolean {
+  const accepted = saved?.lobbyEulaAccepted ?? saved?.useLobby ?? false;
+  return Boolean(saved?.lobbyAvailable && draft.useLobby && !accepted);
 }
 
 export function entryWaitingHintKey(opts: {

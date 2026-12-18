@@ -3,7 +3,7 @@ import { AlertTriangle, CheckCircle2, Clock, Download, HardDrive, Loader2, Shiel
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { api } from "@/lib/api";
+import { api, errorCode } from "@/lib/api";
 import { formatBytes, formatRelative, formatAbsolute, isExpired } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { BackupView, ServerJob } from "@/lib/types";
@@ -201,15 +201,15 @@ export function DeleteBackupButton({
   backup,
   now,
   locale,
-  only,
-  busy,
+  only = false,
+  busy = false,
   onDeleted,
 }: {
   backup: BackupView;
   now: number;
   locale: string;
-  only: boolean;
-  busy: boolean;
+  only?: boolean;
+  busy?: boolean;
   onDeleted: (gone: boolean) => void;
 }) {
   const { t } = useTranslation("backups");
@@ -219,12 +219,13 @@ export function DeleteBackupButton({
   async function confirmDelete() {
     try {
       await api.deleteBackup(backup.id);
-    } catch (e: any) {
-      if (e && e.code === "no_backup") {
+    } catch (e) {
+      const code = errorCode(e);
+      if (code === "no_backup") {
         onDeleted(true);
         return;
       }
-      if (e && e.code === "restore_in_progress") throw new Error(t("delete_restore_busy"));
+      if (code === "restore_in_progress") throw new Error(t("delete_restore_busy"));
       throw e;
     }
     onDeleted(false);

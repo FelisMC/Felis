@@ -17,11 +17,11 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { api, clientError, humanizeError } from "@/lib/api";
+import { api, errorCode, humanizeError } from "@/lib/api";
 import { formatAbsolute } from "@/lib/format";
 import type { useAsync } from "@/lib/hooks";
+import { isPasskeyRefusal, requestAttestation } from "@/lib/passkey";
 import type { PasskeyCredential } from "@/lib/types";
-import { base64urlToBytes, bytesToBase64url } from "@/lib/utils";
 
 export function PasskeysCard({
   passkeys,
@@ -38,7 +38,6 @@ export function PasskeysCard({
   const [passkeyNickname, setPasskeyNickname] = useState("");
   const [registeringPasskey, setRegisteringPasskey] = useState(false);
   const [passkeyError, setPasskeyError] = useState<string | null>(null);
-  const [passkeyNotice, setPasskeyNotice] = useState<string | null>(null);
   const [registerDialogOpen, setRegisterDialogOpen] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<PasskeyCredential | null>(null);
   const [deletingPasskey, setDeletingPasskey] = useState(false);
@@ -52,7 +51,6 @@ export function PasskeysCard({
     setRegisterDialogOpen(false);
     setPasskeyNickname("");
     setPasskeyError(null);
-    setPasskeyNotice(null);
     setRegisteringPasskey(false);
   }
 
@@ -62,52 +60,18 @@ export function PasskeysCard({
     if (!name || registeringPasskey) return;
     setRegisteringPasskey(true);
     setPasskeyError(null);
-    setPasskeyNotice(null);
 
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
     try {
       const options = await api.passkeyRegisterBegin();
-      const publicKey: PublicKeyCredentialCreationOptions = {
-        ...options,
-        challenge: base64urlToBytes(options.challenge),
-        user: { ...options.user, id: base64urlToBytes(options.user.id) },
-        excludeCredentials: options.excludeCredentials?.map((cred: { id: string } & Record<string, unknown>) => ({
-          ...cred,
-          id: base64urlToBytes(cred.id),
-        })),
-      };
-
-      const credential = (await navigator.credentials.create({
-        publicKey,
-        signal: controller.signal,
-      })) as PublicKeyCredential;
-
-      if (!credential) {
-        throw clientError("passkey_no_credential");
-      }
-
-      const response = credential.response as AuthenticatorAttestationResponse;
-      const attestation = {
-        id: credential.id,
-        rawId: bytesToBase64url(credential.rawId),
-        type: credential.type,
-        response: {
-          clientDataJSON: bytesToBase64url(response.clientDataJSON),
-          attestationObject: bytesToBase64url(response.attestationObject),
-          transports: typeof response.getTransports === "function" ? response.getTransports() : [],
-        },
-      };
-
-      await api.passkeyRegisterFinish(name, attestation);
+      await api.passkeyRegisterFinish(name, await requestAttestation(options, controller.signal));
       await passkeys.reload();
       setRegisterDialogOpen(false);
       setPasskeyNickname("");
     } catch (err) {
-      const errObj = err as { name?: string };
-      const refused = errObj?.name === "NotAllowedError" || errObj?.name === "SecurityError";
-      setPasskeyError(refused ? t("passkey_refused") : humanizeError(err));
+      setPasskeyError(isPasskeyRefusal(err) ? t("passkey_refused") : humanizeError(err));
     } finally {
       setRegisteringPasskey(false);
       abortControllerRef.current = null;
@@ -125,7 +89,7 @@ export function PasskeysCard({
       await passkeys.reload();
     } catch (err) {
       void passkeys.reload();
-      if ((err as { code?: string }).code === "not_found") {
+      if (errorCode(err) === "not_found") {
         setPendingDelete(null);
       } else {
         setDeleteError(humanizeError(err));
@@ -172,7 +136,6 @@ export function PasskeysCard({
                     required
                   />
                 </div>
-                {passkeyNotice && <MessageLine kind="success" message={passkeyNotice} />}
                 <InlineError message={passkeyError} />
               </div>
               <DialogFooter>

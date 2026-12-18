@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ConfirmFooter } from "@/components/ConfirmFooter";
@@ -76,7 +76,6 @@ export function CreateServerDialog({ cfg, onCreated, onOpenChange, self, trigger
   const [jarFile, setJarFile] = useState<File | null>(null);
   const [created, setCreated] = useState<string | null>(null);
   const [uploaded, setUploaded] = useState<number | null>(null);
-  useEffect(() => onOpenChange?.(open), [open, onOpenChange]);
 
   function set<K extends keyof CreateServerForm>(k: K, v: CreateServerForm[K]) {
     setForm((f) => ({ ...f, [k]: v }));
@@ -118,6 +117,7 @@ export function CreateServerDialog({ cfg, onCreated, onOpenChange, self, trigger
   function openChange(next: boolean) {
     if (!next && submitting) return;
     setOpen(next);
+    onOpenChange?.(next);
     if (next) {
       setError(null);
       if (!policyTouched) {
@@ -180,6 +180,7 @@ export function CreateServerDialog({ cfg, onCreated, onOpenChange, self, trigger
         await uploadFile(name, software.jar.trim(), jarFile, { onProgress: setUploaded });
       }
       setOpen(false);
+      onOpenChange?.(false);
       reset();
       onCreated();
     } catch (e) {

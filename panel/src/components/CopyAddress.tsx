@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 
 const FEEDBACK_MS = 2000;
+const FEEDBACK_KEY = { copied: "address_copied", failed: "address_copy_failed" } as const;
 
 // Minecraft addresses are plain text; select them when clipboard access fails.
 export function CopyAddress({ address, className }: { address: string; className?: string }) {
@@ -39,12 +40,7 @@ export function CopyAddress({ address, className }: { address: string; className
     timer.current = window.setTimeout(() => setState("idle"), FEEDBACK_MS);
   }
 
-  let feedback = "";
-  if (state === "copied") {
-    feedback = t("address_copied");
-  } else if (state === "failed") {
-    feedback = t("address_copy_failed");
-  }
+  const feedback = state === "idle" ? "" : t(FEEDBACK_KEY[state]);
 
   // After a refused copy the whole address shows, selected, with the hint on its
   // own line; truncated, the selection would hide what the menu is about to copy.

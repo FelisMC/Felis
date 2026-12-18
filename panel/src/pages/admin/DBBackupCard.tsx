@@ -10,7 +10,7 @@ import { useAsync, useRefreshSignal } from "@/lib/hooks";
 import { formatAbsolute, formatBytes, formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { DBBackupLabel } from "@/lib/types";
-
+import { recordState } from "./hostRecord.utils";
 
 const LABEL_KEY: Record<DBBackupLabel, string> = {
   daily: "dbbackup_label_daily",
@@ -88,12 +88,7 @@ export function DBBackupCard({ onBackup, backupBusy = false, offsite, cluster = 
   // alone: it can still be restored from.
   const lastIsDaily = last?.label === "daily";
 
-  function resolveHealthState(): "loading" | "error" | "never" | "stale" | "ok" {
-    if (!data) return error ? "error" : "loading";
-    if (!last) return "never";
-    return data.stale ? "stale" : "ok";
-  }
-  const state = resolveHealthState();
+  const state = recordState(data, error, last !== null);
   const dailyAlarm = state === "stale" && !lastIsDaily;
 
   function resolveStaleTitle(): string {
@@ -130,17 +125,11 @@ export function DBBackupCard({ onBackup, backupBusy = false, offsite, cluster = 
           </Badge>
         );
       case "stale":
-        return (
-          <Badge variant="destructive" className="gap-1">
-            <AlertTriangle className="h-3 w-3" />
-            {t("dbbackup_status_stale")}
-          </Badge>
-        );
       case "never":
         return (
           <Badge variant="destructive" className="gap-1">
             <AlertTriangle className="h-3 w-3" />
-            {t("dbbackup_status_never")}
+            {t(`dbbackup_status_${state}`)}
           </Badge>
         );
       default:

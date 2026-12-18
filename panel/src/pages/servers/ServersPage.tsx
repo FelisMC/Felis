@@ -16,7 +16,7 @@ import { api, humanizeError } from "@/lib/api";
 import { RefreshContext, useAsync, useConfig, usePageRefresh, usePolling } from "@/lib/hooks";
 import { useCapabilities } from "@/lib/features";
 import { useTier } from "@/lib/tier";
-import type { FleetServer, Phase, MyServerView } from "@/lib/types";
+import type { Phase } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import {
   collectAvailableTags,
@@ -30,6 +30,7 @@ import {
   SORT_KEYS,
   SORT_LABEL,
   toUnifiedServers,
+  type ServerList,
   type SortKey,
   type UnifiedServer,
 } from "./servers.utils";
@@ -46,11 +47,13 @@ export function ServersPage() {
   const cfg = useConfig();
   const toast = useToast();
 
-  const fetchFn = useMemo<() => Promise<FleetServer[] | MyServerView[]>>(
-    () => (isAdmin ? api.fleet : api.myServers),
+  const { data, error, loading, reload } = useAsync<ServerList>(
+    () =>
+      isAdmin
+        ? api.fleet().then((servers) => ({ kind: "fleet" as const, servers }))
+        : api.myServers().then((servers) => ({ kind: "mine" as const, servers })),
     [isAdmin],
   );
-  const { data, error, loading, reload } = useAsync(fetchFn, [fetchFn]);
   const quota = useAsync(() => (isAdmin || teamMode ? Promise.resolve(null) : api.myServerQuota()), [isAdmin, teamMode]);
   const selfCreate =
     !isAdmin && quota.data && (quota.data.canCreate || quota.data.reason === "quota_full") ? quota.data : null;
@@ -109,11 +112,8 @@ export function ServersPage() {
     cards.refresh();
   };
 
-  const mineLabel = t("servers:owned_filter_mine") || "me";
-  const servers = useMemo(
-    () => toUnifiedServers(data, isAdmin, caps, mineLabel),
-    [data, isAdmin, caps, mineLabel],
-  );
+  const mineLabel = t("servers:owned_filter_mine");
+  const servers = useMemo(() => toUnifiedServers(data, caps, mineLabel), [data, caps, mineLabel]);
 
   const availableTags = useMemo(() => collectAvailableTags(servers), [servers]);
   // A tag no server carries any more drops out of the filter instead of hiding every row.
@@ -201,7 +201,7 @@ export function ServersPage() {
 
       {isAdmin && caps.isDistributed && (
         <RefreshContext.Provider value={cards.scope}>
-          <DistributedNodes servers={Array.isArray(data) ? (data as FleetServer[]) : []} />
+          <DistributedNodes servers={data?.kind === "fleet" ? data.servers : []} />
         </RefreshContext.Provider>
       )}
 

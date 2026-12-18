@@ -3,7 +3,8 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { EntryModes } from "@/lib/domain";
 import type { EntryPolicySettings } from "@/lib/types";
-import { modeChangePatch, nextRadioIndex, previewTargetLabel } from "./playerEntry.utils";
+import { cn, nextRovingIndex } from "@/lib/utils";
+import { modeChangePatch, previewTargetLabel } from "./playerEntry.utils";
 
 const MODES = [
   { value: EntryModes.Lobby, icon: DoorOpen },
@@ -37,11 +38,11 @@ export function EntryModeSelector({
       <div
         role="radiogroup"
         aria-label={t("entry_mode")}
-        className={`grid gap-3 ${effectiveNoLobby ? "sm:grid-cols-2" : "sm:grid-cols-3"}`}
+        className={cn("grid gap-3", effectiveNoLobby ? "sm:grid-cols-2" : "sm:grid-cols-3")}
         onKeyDown={(event) => {
           if (busy) return;
           const radios = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
-          const next = nextRadioIndex(event.key, radios.indexOf(event.target as HTMLButtonElement), radios.length);
+          const next = nextRovingIndex(event.key, radios.indexOf(event.target as HTMLButtonElement), radios.length);
           if (next === null) return;
           event.preventDefault();
           radios[next].focus();
@@ -59,10 +60,10 @@ export function EntryModeSelector({
               aria-checked={selected}
               variant="outline"
               disabled={busy}
-              className={[
+              className={cn(
                 "h-auto justify-start whitespace-normal px-4 py-3 text-left active:scale-100",
-                selected ? "border-primary/40 bg-primary/5 ring-1 ring-primary/20" : "",
-              ].filter(Boolean).join(" ")}
+                selected && "border-primary/40 bg-primary/5 ring-1 ring-primary/20",
+              )}
               onClick={() => {
                 if (selected) return;
                 onModeChange(modeChangePatch(mode));
@@ -82,19 +83,18 @@ export function EntryModeSelector({
         })}
       </div>
       <div
-        className={`relative flex flex-wrap items-center gap-2 rounded-lg border px-4 py-3 text-sm ${CALLOUT_FILL} ${CALLOUT_EDGE}`}
+        className={cn("relative flex flex-wrap items-center gap-2 rounded-lg border px-4 py-3 text-sm", CALLOUT_FILL, CALLOUT_EDGE)}
         aria-label={t("entry_preview")}
       >
         {modeIndex >= 0 && (
           <span
-            data-testid="entry-preview-tail"
             aria-hidden="true"
-            className={[
+            className={cn(
               "absolute -top-[7px] hidden h-3.5 w-3.5 -translate-x-1/2 rotate-45 border-l border-t",
               "transition-[left] duration-200 ease-out motion-reduce:transition-none sm:block",
               CALLOUT_FILL,
               CALLOUT_EDGE,
-            ].join(" ")}
+            )}
             style={{
               left: `calc((100% + 0.75rem) * ${modeIndex} / ${choices.length} + (100% - ${(choices.length - 1) * 0.75}rem) / ${choices.length * 2})`,
             }}

@@ -8,7 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { api, humanizeError } from "@/lib/api";
+import { api, errorCode, humanizeError } from "@/lib/api";
 import type { PatchUserRequest, UserDetail } from "@/lib/types";
 
 export function EditProfileCard({ user, onSaved, isSelf }: { user: UserDetail; onSaved: () => void; isSelf: boolean }) {
@@ -36,7 +36,7 @@ export function EditProfileCard({ user, onSaved, isSelf }: { user: UserDetail; o
       setOk(t("users_save_ok"));
       onSaved();
     } catch (e) {
-      if ((e as { code?: string })?.code === "already_exists") {
+      if (errorCode(e) === "already_exists") {
         setErr(t("users_create_validation_username_taken"));
       } else {
         setErr(humanizeError(e));
@@ -71,7 +71,6 @@ export function EditProfileCard({ user, onSaved, isSelf }: { user: UserDetail; o
             className="text-sm"
           />
         </div>
-        {/* Self and owner roles are server-protected (self_protected / owner_protected). */}
         {isSelf || user.role === "owner" ? (
           <div className="space-y-2">
             <p className="text-sm font-medium">{t("users_field_role")}</p>

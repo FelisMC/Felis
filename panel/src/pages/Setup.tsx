@@ -32,7 +32,7 @@ async function resolveSetupState(token: string | null): Promise<SetupState> {
   }
 }
 
-export function readSetupToken(hash: string, params: URLSearchParams): string | null {
+function readSetupToken(hash: string, params: URLSearchParams): string | null {
   const rawHash = hash.startsWith("#") ? hash.slice(1) : hash;
   const hashToken = rawHash ? new URLSearchParams(rawHash).get("token") : null;
   return hashToken ?? params.get("token");

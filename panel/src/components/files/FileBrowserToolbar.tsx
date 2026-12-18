@@ -130,7 +130,6 @@ export function FileBrowserToolbar({
             type="file"
             multiple
             hidden
-            data-testid="upload-input"
             onChange={(e) => {
               onAddFiles(Array.from(e.target.files ?? []));
               e.target.value = "";
@@ -151,7 +150,6 @@ export function FileBrowserToolbar({
             type="file"
             multiple
             hidden
-            data-testid="folder-upload-input"
             {...{ webkitdirectory: "", directory: "" }}
             onChange={(e) => {
               onAddFiles(Array.from(e.target.files ?? []));

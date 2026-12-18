@@ -10,13 +10,13 @@ import type {
   ServerQuota,
 } from "@/lib/types";
 
-export const MEMORY_DEFAULT_GIB = 4;
-export const MEMORY_STEP_GIB = 0.5;
-export const MIN_GAME_HOST_BYTES = 3584 * 2 ** 20;
+const MEMORY_DEFAULT_GIB = 4;
+const MEMORY_STEP_GIB = 0.5;
+const MIN_GAME_HOST_BYTES = 3584 * 2 ** 20;
 
 export type OwnerChoice = "me" | "other" | "none";
 export type ResourceIssue = "invalid" | "quota" | null;
-export type DialogDescKey =
+type DialogDescKey =
   | "self_create_desc"
   | "create_server_desc"
   | "create_server_desc_software_only";
@@ -30,17 +30,6 @@ export interface CreateServerForm {
   memory: string;
   storage: string;
   autostartPolicy: AutostartPolicy;
-}
-
-export function policyOptions(
-  t: (key: string) => string,
-  teamMode: boolean,
-): { value: AutostartPolicy; label: string }[] {
-  return [
-    { value: "ownerOnly", label: t(teamMode ? "create_server_policy_manual" : "create_server_policy_owner") },
-    { value: "public", label: t("create_server_policy_public") },
-    { value: "allowlist", label: t("create_server_policy_allowlist") },
-  ];
 }
 
 export function defaultPolicy(self: boolean, teamMode: boolean): AutostartPolicy {
@@ -64,14 +53,13 @@ export function resolveMemoryToneClass(memoryIssue: ResourceIssue, overFree: boo
   return "text-muted-foreground";
 }
 
-export interface ComputedResourceState {
+interface ComputedResourceState {
   limits: ServerQuota["limits"] | null;
   quotaUsage: ServerQuota["usage"] | undefined;
   memoryLeft: number;
   storageLeft: number;
   freeBytes: number | null;
   freeMB: number;
-  defaultMemory: number;
   memory: string;
   memoryGiB: number | null;
   storageGiB: number | null;
@@ -144,7 +132,6 @@ export function computeResourceState({
     storageLeft,
     freeBytes,
     freeMB,
-    defaultMemory,
     memory,
     memoryGiB,
     storageGiB,
@@ -189,7 +176,7 @@ export function formatSelfQuotaSummary(
   };
 }
 
-export type CreateFormBlocker =
+type CreateFormBlocker =
   | "create_blocker_name"
   | "create_blocker_software"
   | "create_blocker_eula"

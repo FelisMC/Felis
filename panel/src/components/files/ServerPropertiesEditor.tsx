@@ -2,6 +2,7 @@ import { lazy, Suspense, useLayoutEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { Loading } from "@/components/States";
+import { Callout } from "@/components/ui/callout";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -110,7 +111,7 @@ export function ServerPropertiesEditor({ server, value, original, onChange, onSa
       );
     }
     if (values === null) {
-      return <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">{t("properties_parse_error")}</p>;
+      return <Callout tone="destructive" className="p-4 text-sm">{t("properties_parse_error")}</Callout>;
     }
     return (
       <div className="max-h-[50vh] min-w-0 space-y-5 overflow-y-auto rounded-md border border-border p-3 sm:p-4">

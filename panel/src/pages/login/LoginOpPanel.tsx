@@ -63,27 +63,20 @@ export function LoginOpPanel({
         <Button type="submit" className="w-full" disabled={submitting || !opEmail.trim()}>
           {submitting ? (
             <>
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              <Loader2 className="animate-spin" />
               {t("sending_otp")}
             </>
           ) : (
             <>
-              <ShieldCheck className="mr-2 h-4 w-4" />
+              <ShieldCheck />
               {t("op_start_btn")}
             </>
           )}
         </Button>
 
-        <div className="mt-4 text-center">
-          <button
-            type="button"
-            onClick={onBack}
-            className="text-xs text-muted-foreground hover:text-primary transition-colors inline-flex items-center gap-1 font-medium"
-          >
-            <span>←</span>
-            <span>{t("back_to_login")}</span>
-          </button>
-        </div>
+        <Button type="button" variant="ghost" className="w-full" onClick={onBack}>
+          {t("back_to_login")}
+        </Button>
       </form>
     );
   }
@@ -140,12 +133,12 @@ export function LoginOpPanel({
         <Button type="button" className="w-full" disabled={submitting} onClick={() => void onStart()}>
           {submitting ? (
             <>
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              <Loader2 className="animate-spin" />
               {t("sending_otp")}
             </>
           ) : (
             <>
-              <ShieldCheck className="mr-2 h-4 w-4" />
+              <ShieldCheck />
               {t("op_request_again")}
             </>
           )}
@@ -154,28 +147,21 @@ export function LoginOpPanel({
         <Button type="submit" className="w-full" disabled={submitting || !opCode.trim() || !opApproved}>
           {submitting ? (
             <>
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              <Loader2 className="animate-spin" />
               {t("signing_in")}
             </>
           ) : (
             <>
-              <ShieldCheck className="mr-2 h-4 w-4" />
+              <ShieldCheck />
               {t("otp_btn")}
             </>
           )}
         </Button>
       )}
 
-      <div className="mt-4 text-center">
-        <button
-          type="button"
-          onClick={onRestart}
-          className="text-xs text-muted-foreground hover:text-primary transition-colors inline-flex items-center gap-1 font-medium"
-        >
-          <span>←</span>
-          <span>{t("op_restart")}</span>
-        </button>
-      </div>
+      <Button type="button" variant="ghost" className="w-full" onClick={onRestart}>
+        {t("op_restart")}
+      </Button>
     </form>
   );
 }

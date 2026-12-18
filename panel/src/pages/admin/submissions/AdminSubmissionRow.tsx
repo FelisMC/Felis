@@ -1,15 +1,6 @@
-import {
-  Check,
-  ChevronDown,
-  ChevronUp,
-  Download,
-  Loader2,
-  ShieldCheck,
-  Trash2,
-  TriangleAlert,
-  X,
-} from "lucide-react";
+import { Check, Download, Loader2, ShieldCheck, Trash2, TriangleAlert, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { ExpandToggle } from "@/components/ExpandToggle";
 import { InlineConfirm } from "@/components/InlineConfirm";
 import { SubmissionStatusBadge } from "@/components/SubmissionStatusBadge";
 import { Button } from "@/components/ui/button";
@@ -74,13 +65,14 @@ export function AdminSubmissionRow({
         onClick={onToggleExpand}
       >
         <div className="col-span-4 flex items-center gap-2 min-w-0">
-          {isExpanded ? (
-            <ChevronUp className="h-4 w-4 shrink-0 text-muted-foreground/60" />
-          ) : (
-            <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground/60" />
-          )}
+          <ExpandToggle
+            expanded={isExpanded}
+            onToggle={onToggleExpand}
+            label={sub.display_name}
+            className="text-muted-foreground/60"
+          />
           <span className="font-semibold truncate">{sub.display_name}</span>
-          <span className="text-[10px] text-muted-foreground font-mono bg-muted/40 px-1 py-0.2 rounded shrink-0">
+          <span className="text-[10px] text-muted-foreground font-mono bg-muted/40 px-1 rounded shrink-0">
             {sub.id}
           </span>
         </div>

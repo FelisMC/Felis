@@ -1,4 +1,15 @@
-import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import { loadConfig, type RuntimeConfig } from "./config";
 import { humanizeError } from "./errorMessages";
 
@@ -233,4 +244,11 @@ export function useClipboard(timeoutMs = 1500) {
   }, [timeoutMs]);
 
   return { copied, copy };
+}
+
+/** useStepBackOnEmptyPage moves a pager back one page when a page past the first comes back empty. */
+export function useStepBackOnEmptyPage(empty: boolean, setPage: Dispatch<SetStateAction<number>>): void {
+  useEffect(() => {
+    if (empty) setPage((p) => Math.max(1, p - 1));
+  }, [empty, setPage]);
 }

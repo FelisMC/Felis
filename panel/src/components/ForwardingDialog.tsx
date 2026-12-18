@@ -1,8 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { ChevronRight, Loader2, Save, Shuffle } from "lucide-react";
+import { Loader2, Save, Shuffle } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { DialogTriggerCard } from "@/components/DialogTriggerCard";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -23,20 +23,11 @@ export function ForwardingDialog({ serverName, legacy, onUpdated, trigger }: { s
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
         {trigger ?? (
-          <button
-            type="button"
-            className={cn(
-              "group flex w-full items-center gap-3 rounded-xl border border-border bg-card p-4 text-left",
-              "transition-colors hover:border-primary/40 hover:bg-accent focus:outline-none",
-            )}
-          >
-            <Shuffle className="h-5 w-5 shrink-0 text-primary" />
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-medium">{t("forwarding_title")}</p>
-              <p className="mt-0.5 text-xs text-muted-foreground">{t(legacy ? "forwarding_legacy" : "forwarding_modern")}</p>
-            </div>
-            <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
-          </button>
+          <DialogTriggerCard
+            icon={Shuffle}
+            label={t("forwarding_title")}
+            description={t(legacy ? "forwarding_legacy" : "forwarding_modern")}
+          />
         )}
       </DialogTrigger>
       <DialogContent>

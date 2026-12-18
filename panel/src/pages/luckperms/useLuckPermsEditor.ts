@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { api, humanizeError } from "@/lib/api";
-import { LP_CTX, LP_NODE, MC_NAME, type ActionHistoryItem } from "./luckperms.utils";
+import { MC_NAME } from "@/lib/naming";
+import { LP_CTX, LP_NODE, type ActionHistoryItem } from "./luckperms.utils";
 
 interface LuckPermsProfile {
   groups?: string[];
@@ -66,43 +67,17 @@ export function useLuckPermsEditor({
     }
   }
 
-  async function handleAddGroup(groupName: string) {
-    if (!selectedPlayer || submitting) return;
-    setSubmitting(true);
-    setFormFeedback(null);
-    try {
-      const res = await api.accessGroup(name, "add", selectedPlayer, groupName);
-      addHistoryItem({
-        type: "group",
-        player: selectedPlayer,
-        action: "add",
-        target: groupName,
-        status: "success",
-        output: res.output || t("luckperms_no_output"),
-      });
-      reloadLp();
-    } catch (err) {
-      setFormFeedback({ kind: "err", msg: humanizeError(err) });
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  // Returns whether the server took the removal, so the typed form can clear itself.
-  async function handleRemoveGroup(groupName: string): Promise<boolean> {
+  // Returns whether the server took the change, so the typed form can clear itself.
+  async function mutate(
+    run: () => Promise<{ output?: string }>,
+    item: Omit<ActionHistoryItem, "id" | "timestamp" | "player" | "status" | "output">,
+  ): Promise<boolean> {
     if (!selectedPlayer || submitting) return false;
     setSubmitting(true);
     setFormFeedback(null);
     try {
-      const res = await api.accessGroup(name, "remove", selectedPlayer, groupName);
-      addHistoryItem({
-        type: "group",
-        player: selectedPlayer,
-        action: "remove",
-        target: groupName,
-        status: "success",
-        output: res.output || t("luckperms_no_output"),
-      });
+      const res = await run();
+      addHistoryItem({ ...item, player: selectedPlayer, status: "success", output: res.output || t("luckperms_no_output") });
       reloadLp();
       return true;
     } catch (err) {
@@ -111,6 +86,22 @@ export function useLuckPermsEditor({
     } finally {
       setSubmitting(false);
     }
+  }
+
+  function handleAddGroup(groupName: string) {
+    return mutate(() => api.accessGroup(name, "add", selectedPlayer, groupName), {
+      type: "group",
+      action: "add",
+      target: groupName,
+    });
+  }
+
+  function handleRemoveGroup(groupName: string) {
+    return mutate(() => api.accessGroup(name, "remove", selectedPlayer, groupName), {
+      type: "group",
+      action: "remove",
+      target: groupName,
+    });
   }
 
   // Validates the node and optional world from the permission form before mutating.
@@ -143,58 +134,33 @@ export function useLuckPermsEditor({
     if (!typed) return;
     const { node, world } = typed;
     const prior = priorValue(node, world);
-
-    setSubmitting(true);
-    setFormFeedback(null);
-    try {
-      const res = await api.accessPermission(name, "set", selectedPlayer, node, permValueInput, world || undefined);
-      addHistoryItem({
+    const done = await mutate(
+      () => api.accessPermission(name, "set", selectedPlayer, node, permValueInput, world || undefined),
+      {
         type: "permission",
-        player: selectedPlayer,
         action: "set",
         target: node,
         value: permValueInput,
         world: world || undefined,
         undo: prior === undefined ? { action: "unset" } : { action: "set", value: prior },
-        status: "success",
-        output: res.output || t("luckperms_no_output"),
-      });
+      },
+    );
+    if (done) {
       setPermNodeInput("");
       setPermWorldInput("");
-      reloadLp();
-    } catch (err) {
-      setFormFeedback({ kind: "err", msg: humanizeError(err) });
-    } finally {
-      setSubmitting(false);
     }
   }
 
-  // Returns whether the server took the unset; only known prior values can be reverted.
-  async function handleRemovePermission(node: string, world?: string, value?: boolean): Promise<boolean> {
-    if (!selectedPlayer || submitting) return false;
-    setSubmitting(true);
-    setFormFeedback(null);
-    try {
-      const res = await api.accessPermission(name, "unset", selectedPlayer, node, undefined, world || undefined);
-      addHistoryItem({
-        type: "permission",
-        player: selectedPlayer,
-        action: "unset",
-        target: node,
-        value,
-        world: world || undefined,
-        undo: value === undefined ? undefined : { action: "set", value },
-        status: "success",
-        output: res.output || t("luckperms_no_output"),
-      });
-      reloadLp();
-      return true;
-    } catch (err) {
-      setFormFeedback({ kind: "err", msg: humanizeError(err) });
-      return false;
-    } finally {
-      setSubmitting(false);
-    }
+  // Only known prior values can be reverted.
+  function handleRemovePermission(node: string, world?: string, value?: boolean) {
+    return mutate(() => api.accessPermission(name, "unset", selectedPlayer, node, undefined, world || undefined), {
+      type: "permission",
+      action: "unset",
+      target: node,
+      value,
+      world: world || undefined,
+      undo: value === undefined ? undefined : { action: "set", value },
+    });
   }
 
   async function handleRemoveTypedPermission() {

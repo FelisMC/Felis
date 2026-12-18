@@ -1,13 +1,12 @@
-import { useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { ShieldCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
-import { useCapabilities } from "@/lib/features";
 import { canOperateRole, isReadonlyRole } from "@/lib/ownership";
 import { cn } from "@/lib/utils";
-import { ClaimAction } from "./ServerRowActions";
-import { isLive, rowAccessRole, type UnifiedServer } from "./servers.utils";
+import { ClaimAction, SystemServiceLabel } from "./ServerRowActions";
+import { isClaimable, isLive, rowAccessRole, type UnifiedServer } from "./servers.utils";
 
 export interface RowSelection {
   checked: boolean;
@@ -25,19 +24,8 @@ export function OwnerLabel({
   inlineClaim?: boolean;
 }) {
   const { t } = useTranslation("ops");
-  const { t: ts } = useTranslation("servers");
-  const { lobbyEnabled } = useCapabilities();
 
-  if (server.system) {
-    return (
-      <span
-        className="text-muted-foreground/70"
-        title={ts(!lobbyEnabled ? "system_service_hint_no_lobby" : "system_service_hint")}
-      >
-        {ts("system_service")}
-      </span>
-    );
-  }
+  if (server.system) return <SystemServiceLabel className="text-muted-foreground/70" />;
   if (server.owner) {
     return (
       <span className="inline-flex min-w-0 max-w-[8rem] items-center gap-1.5 xl:max-w-[11rem] min-[1400px]:max-w-[13rem] 2xl:max-w-[16rem]">
@@ -62,7 +50,7 @@ export function OwnerLabel({
   return (
     <span className="inline-flex items-center gap-1.5">
       <span className="text-muted-foreground/55">{t("fleet_unclaimed")}</span>
-      {inlineClaim && server.claimable && !server.owned && !server.protected && onChanged && (
+      {inlineClaim && isClaimable(server) && onChanged && (
         <ClaimAction server={server} onChanged={onChanged} inline />
       )}
     </span>
@@ -115,6 +103,7 @@ export function RowSelect({ server, select }: { server: UnifiedServer; select?: 
 }
 
 const INLINE_TAG_LIMIT = 2;
+const TAG_CHIP = "rounded bg-secondary/70 px-1.5 text-[10.5px] leading-4 text-muted-foreground";
 
 export function TagChips({ tags, inline = false }: { tags?: string[]; inline?: boolean }) {
   const { t } = useTranslation("servers");
@@ -127,19 +116,13 @@ export function TagChips({ tags, inline = false }: { tags?: string[]; inline?: b
         <li
           key={tag}
           title={tag}
-          className={cn(
-            "truncate rounded bg-secondary/70 px-1.5 text-[10.5px] leading-4 text-muted-foreground",
-            inline ? "max-w-[7rem]" : "max-w-full",
-          )}
+          className={cn(TAG_CHIP, "truncate", inline ? "max-w-[7rem]" : "max-w-full")}
         >
           {tag}
         </li>
       ))}
       {hidden.length > 0 && (
-        <li
-          title={hidden.join(", ")}
-          className="rounded bg-secondary/70 px-1.5 text-[10.5px] leading-4 text-muted-foreground tabular-nums"
-        >
+        <li title={hidden.join(", ")} className={cn(TAG_CHIP, "tabular-nums")}>
           +{hidden.length}
         </li>
       )}
@@ -167,19 +150,18 @@ export function ServerName({
   isAdmin: boolean;
   compactSlug?: boolean;
 }) {
-  const navigate = useNavigate();
   const label = server.displayName || server.name;
   const role = rowAccessRole(server, isAdmin);
   const clickable = !server.system && (canOperateRole(role) || isReadonlyRole(role));
   return (
     <>
       {clickable ? (
-        <span
-          onClick={() => navigate(`/servers/${server.name}`)}
-          className="cursor-pointer truncate font-medium text-foreground transition-colors hover:text-primary hover:underline"
+        <Link
+          to={`/servers/${server.name}`}
+          className="truncate font-medium text-foreground transition-colors hover:text-primary hover:underline"
         >
           {label}
-        </span>
+        </Link>
       ) : (
         <span className="truncate font-medium text-foreground">{label}</span>
       )}

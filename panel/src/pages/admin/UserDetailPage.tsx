@@ -10,13 +10,14 @@ import { Loading, ErrorState, NotFound } from "@/components/States";
 import { PageHeader } from "@/components/PageHeader";
 import { UserQuotaCard } from "@/components/UserQuotaCard";
 import { AssignServerDialog, userIdentity } from "@/components/AssignServerDialog";
-import { api } from "@/lib/api";
+import { api, isNotFound } from "@/lib/api";
 import { useFeatures } from "@/lib/features";
 import { useAsync, useConfig } from "@/lib/hooks";
 import { useTier } from "@/lib/tier";
 import { formatAbsolute } from "@/lib/format";
-import type { ApiError } from "@/lib/types";
-import { EditProfileCard, LinkedAccountsCard, SessionsCard } from "./users/UserDetailCards";
+import { EditProfileCard } from "./users/EditProfileCard";
+import { LinkedAccountsCard } from "./users/LinkedAccountsCard";
+import { SessionsCard } from "./users/SessionsCard";
 import { DangerZone } from "./users/UserDangerZone";
 
 export function UserDetailPage() {
@@ -37,7 +38,7 @@ export function UserDetailPage() {
   const showOwnership = hasServers && features.mode === "community";
 
   if (loading && !user) return <Loading />;
-  if (error && (error as Partial<ApiError>).status === 404) {
+  if (isNotFound(error)) {
     return (
       <NotFound
         title={t("user_not_found_title")}

@@ -59,7 +59,6 @@ export function TextFileEditor({ path, value, onChange, onSave, label }: {
     view.current = editor;
     editor.focus();
     return () => { editor.destroy(); view.current = null; };
-    // A file gets one editor; text and theme changes update it without losing history.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Recreate editor only on file change; text and theme update in place.
   }, [path, label]);
 

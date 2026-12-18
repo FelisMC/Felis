@@ -1,13 +1,13 @@
-import { ChevronDown, ChevronUp, Trash2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { BuildStatusBadge } from "@/components/BuildStatusBadge";
+import { ExpandToggle } from "@/components/ExpandToggle";
 import { InlineConfirm } from "@/components/InlineConfirm";
 import { SubmissionStatusBadge } from "@/components/SubmissionStatusBadge";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { formatAbsolute, formatRelative } from "@/lib/format";
 import type { Submission } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { BUILD_STATUS_I18N, BUILD_STATUS_STYLE } from "./mySubmissions.utils";
 
 export function MySubmissionRow({
   sub,
@@ -46,11 +46,12 @@ export function MySubmissionRow({
         )}
       >
         <div className="col-span-1 md:col-span-6 flex items-center gap-2 min-w-0">
-          {isExpanded ? (
-            <ChevronUp className="h-4 w-4 shrink-0 text-muted-foreground/80" />
-          ) : (
-            <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground/80" />
-          )}
+          <ExpandToggle
+            expanded={isExpanded}
+            onToggle={onToggleExpand}
+            label={sub.display_name}
+            className="text-muted-foreground/80"
+          />
           <div className="truncate flex flex-col">
             <span className="font-medium text-foreground truncate" title={sub.display_name}>
               {sub.display_name}
@@ -115,7 +116,7 @@ export function MySubmissionRow({
                   disabled={anyWithdrawing}
                   title={t("withdraw_hint")}
                 >
-                  <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                  <Trash2 />
                   {t("withdraw_btn")}
                 </Button>
               )}
@@ -144,17 +145,13 @@ export function MySubmissionRow({
             </div>
           )}
 
-          {/* Submitters rely on this panel to inspect linked build failures because build logs are admin-tier. */}
           {sub.build_id && sub.build_status && (
             <div className="pt-1 border-t border-border/20 mt-2 flex flex-col gap-1.5">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="font-semibold text-foreground">{t("table_build_status")}:</span>
-                <Badge
-                  variant="outline"
-                  className={cn("font-medium select-none pointer-events-none", BUILD_STATUS_STYLE[sub.build_status])}
-                >
-                  {t(BUILD_STATUS_I18N[sub.build_status])}
-                </Badge>
+                <BuildStatusBadge status={sub.build_status} className="pointer-events-none select-none">
+                  {t(`build_status_${sub.build_status}`)}
+                </BuildStatusBadge>
                 <code className="font-mono text-[10px] text-muted-foreground/75">{sub.build_id}</code>
               </div>
               {sub.build_status === "failed" && sub.build_error && (

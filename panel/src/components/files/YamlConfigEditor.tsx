@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useState } from "r
 import { useTranslation } from "react-i18next";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { Loading } from "@/components/States";
+import { Callout } from "@/components/ui/callout";
 import { ConfigField } from "./ConfigField";
 import { configProblem, configScalar, yamlCompatible } from "./configFields";
 import { YAML_FIELDS } from "./yamlFields";
@@ -61,7 +62,7 @@ export function YamlConfigEditor({ path, value, original, onChange, onSave, onVa
       );
     }
     if (document === null) {
-      return <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">{t("yaml_parse_error")}</p>;
+      return <Callout tone="destructive" className="p-4 text-sm">{t("yaml_parse_error")}</Callout>;
     }
     return (
       <div className="max-h-[50vh] min-w-0 space-y-4 overflow-y-auto rounded-md border border-border p-3 sm:p-4">

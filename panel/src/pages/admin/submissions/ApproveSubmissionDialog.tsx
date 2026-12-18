@@ -64,7 +64,7 @@ function DownloadNote({
         {stale && <TriangleAlert className="h-4 w-4 shrink-0 mt-0.5" />}
         <span>
           {stale
-            ? t("context_sha256_stale", { digest: (reviewedDigest ?? "").slice(0, 12) })
+            ? t("context_sha256_stale", { digest: reviewedDigest?.slice(0, 12) })
             : t("approve_dialog_download_optional")}
         </span>
       </p>

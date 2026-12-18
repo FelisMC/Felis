@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { FormattedText } from "@/components/LogConsole";
 import { InlineError } from "@/components/MessageLine";
-import { api, humanizeError } from "@/lib/api";
+import { api, errorCode, humanizeError } from "@/lib/api";
 import { loadCommandHistory, persistCommandHistory } from "@/lib/commandHistory";
 import { useTier } from "@/lib/tier";
 import { parseFormatting, rconLines, type Formatted } from "@/lib/mcformat";
@@ -22,12 +22,16 @@ export function CommandInput({ name, echo }: { name: string; echo: Echo }) {
   const inFlight = useRef(false);
   const generation = useRef(0);
   const userID = useTier().identity?.user_id ?? "";
-  const historyRef = useRef<string[]>(loadCommandHistory(userID, name));
+  const historyRef = useRef<string[]>([]);
   const cursorRef = useRef(-1);
   const draftRef = useRef("");
   const inputRef = useRef<HTMLInputElement>(null);
   const composingRef = useRef(false);
   useEffect(() => () => { generation.current += 1; inFlight.current = false; }, []);
+  useEffect(() => {
+    historyRef.current = loadCommandHistory(userID, name);
+    cursorRef.current = -1;
+  }, [userID, name]);
 
   const send = useCallback(async (text: string) => {
     if (!text || inFlight.current) return;
@@ -57,7 +61,7 @@ export function CommandInput({ name, echo }: { name: string; echo: Echo }) {
       else if (reply) for (const line of reply.split("\n")) echo(line);
     } catch (ex) {
       if (ticket !== generation.current) return;
-      setErr((ex as { code?: string }).code === "not_running" ? t("command_not_running") : humanizeError(ex));
+      setErr(errorCode(ex) === "not_running" ? t("command_not_running") : humanizeError(ex));
     } finally {
       if (ticket === generation.current) { inFlight.current = false; setSending(false); }
     }

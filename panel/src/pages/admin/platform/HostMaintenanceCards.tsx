@@ -2,19 +2,17 @@ import { useEffect, useState } from "react";
 import { Cpu, KeyRound, Loader2, Save, Wrench } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { SettingToggleRow } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { HostTaskNotice, HostTaskStatus, useHostTask } from "@/components/HostTask";
-import { MessageLine } from "@/components/MessageLine";
+import { HostTaskCard, useHostTask } from "@/components/HostTask";
 import type { HostOverviewState } from "./hostConfig.shared";
 
 const CREDENTIALS = ["ops", "velocity", "limbo", "build", "registry", "forwarding", "db"] as const;
 
-/** CredentialsCard replaces one generated credential and restarts what reads it. Each
- *  row says what the rotation interrupts. */
+/** CredentialsCard rotates one generated credential and restarts what reads it. */
 export function CredentialsCard() {
   const { t } = useTranslation("admin");
   const host = useHostTask(["rotate-token"]);
@@ -22,16 +20,8 @@ export function CredentialsCard() {
   if (host.unsupported) return null;
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <KeyRound className="h-4 w-4 text-primary" aria-hidden="true" />
-          {t("credentials_title")}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-5">
-        <p className="text-sm leading-relaxed text-muted-foreground">{t("credentials_description")}</p>
-        <HostTaskNotice otherRunning={host.otherRunning} available={host.available} loading={host.loading} />
+    <>
+      <HostTaskCard icon={KeyRound} title={t("credentials_title")} description={t("credentials_description")} host={host}>
         <ul className="divide-y divide-border rounded-lg border border-border">
           {CREDENTIALS.map((k) => (
             <li key={k} className="flex flex-wrap items-center justify-between gap-3 p-3">
@@ -45,9 +35,7 @@ export function CredentialsCard() {
             </li>
           ))}
         </ul>
-        {host.error && <MessageLine kind="error" message={host.error} />}
-        {host.task && <HostTaskStatus task={host.task} />}
-      </CardContent>
+      </HostTaskCard>
       <ConfirmDialog
         open={kind !== null}
         onOpenChange={(open) => {
@@ -60,12 +48,11 @@ export function CredentialsCard() {
           if (kind) await host.start({ action: "rotate-token", params: { kind }, confirmMaintenance: true });
         }}
       />
-    </Card>
+    </>
   );
 }
 
-/** ProxyCard sets the game proxy's heap ceiling; a change restarts the proxy, which
- *  disconnects every player. */
+/** ProxyCard sets the game proxy's heap ceiling. */
 export function ProxyCard({ overview }: { overview: HostOverviewState }) {
   const { t } = useTranslation("admin");
   const host = useHostTask(["host-settings"]);
@@ -86,16 +73,8 @@ export function ProxyCard({ overview }: { overview: HostOverviewState }) {
   if (host.unsupported) return null;
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <Cpu className="h-4 w-4 text-primary" aria-hidden="true" />
-          {t("proxy_title")}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-5">
-        <p className="text-sm leading-relaxed text-muted-foreground">{t("proxy_description")}</p>
-        <HostTaskNotice otherRunning={host.otherRunning} available={host.available} loading={host.loading} />
+    <>
+      <HostTaskCard icon={Cpu} title={t("proxy_title")} description={t("proxy_description")} host={host}>
         <div className="flex flex-wrap items-end gap-3">
           <div className="w-40 space-y-2">
             <Label htmlFor="proxy-xmx">{t("proxy_heap")}</Label>
@@ -113,9 +92,7 @@ export function ProxyCard({ overview }: { overview: HostOverviewState }) {
           </Button>
         </div>
         <p className="text-xs leading-relaxed text-muted-foreground">{t("proxy_heap_hint")}</p>
-        {host.error && <MessageLine kind="error" message={host.error} />}
-        {host.task && <HostTaskStatus task={host.task} />}
-      </CardContent>
+      </HostTaskCard>
       <ConfirmDialog
         open={confirming}
         onOpenChange={setConfirming}
@@ -131,7 +108,7 @@ export function ProxyCard({ overview }: { overview: HostOverviewState }) {
           if (started) overview.reload();
         }}
       />
-    </Card>
+    </>
   );
 }
 
@@ -145,23 +122,15 @@ export function ConvergeCard() {
   if (host.unsupported) return null;
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <Wrench className="h-4 w-4 text-primary" aria-hidden="true" />
-          {t("converge_title")}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-5">
-        <p className="text-sm leading-relaxed text-muted-foreground">{t("converge_description")}</p>
-        <HostTaskNotice otherRunning={host.otherRunning} available={host.available} loading={host.loading} />
-        <div className="flex items-start justify-between gap-4 rounded-lg border border-border p-4">
-          <div className="space-y-1">
-            <Label htmlFor="converge-rcon">{t("converge_rcon")}</Label>
-            <p className="text-xs leading-relaxed text-muted-foreground">{t("converge_rcon_hint")}</p>
-          </div>
-          <Switch id="converge-rcon" checked={rcon} disabled={host.busy} onCheckedChange={setRcon} />
-        </div>
+    <>
+      <HostTaskCard icon={Wrench} title={t("converge_title")} description={t("converge_description")} host={host}>
+        <SettingToggleRow
+          id="converge-rcon"
+          className="rounded-lg border border-border p-4"
+          label={t("converge_rcon")}
+          hint={t("converge_rcon_hint")}
+          control={<Switch id="converge-rcon" checked={rcon} disabled={host.busy} onCheckedChange={setRcon} />}
+        />
         <Button
           disabled={!host.available || host.busy}
           onClick={() => (rcon ? setConfirming(true) : void start())}
@@ -169,9 +138,7 @@ export function ConvergeCard() {
           {host.starting ? <Loader2 className="animate-spin" /> : <Wrench />}
           {t("converge_run")}
         </Button>
-        {host.error && <MessageLine kind="error" message={host.error} />}
-        {host.task && <HostTaskStatus task={host.task} />}
-      </CardContent>
+      </HostTaskCard>
       <ConfirmDialog
         open={confirming}
         onOpenChange={setConfirming}
@@ -182,6 +149,6 @@ export function ConvergeCard() {
           await start();
         }}
       />
-    </Card>
+    </>
   );
 }

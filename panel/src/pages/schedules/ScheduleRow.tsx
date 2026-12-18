@@ -2,6 +2,7 @@ import { Clock, Globe, Loader2, Megaphone, Pencil, Play, Terminal, Trash2 } from
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { formatAbsolute, formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { Schedule } from "@/lib/types";
@@ -113,8 +114,7 @@ export function ScheduleRow({
                 );
               }
               if (s.last_run_at) {
-                // A claim sets last_run_at to its start and clears the result, so
-                // this is the run in progress.
+                // A run in progress has a start time and no result yet.
                 return (
                   <span title={formatAbsolute(s.last_run_at, locale)}>
                     {t("run_started_at", { when: formatRelative(s.last_run_at, now, locale) })}
@@ -140,27 +140,12 @@ export function ScheduleRow({
 
       <div className="flex flex-wrap items-center gap-2 pl-12 sm:flex-col sm:items-end sm:pl-0">
         <Why why={why}>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={s.enabled}
+          <Switch
+            checked={s.enabled}
             aria-label={t("toggle_label", { name: title })}
             disabled={busy || toggling}
-            onClick={onToggle}
-            className={cn(
-              "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors",
-              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              "disabled:cursor-not-allowed disabled:opacity-50",
-              s.enabled ? "bg-primary" : "bg-input",
-            )}
-          >
-            <span
-              className={cn(
-                "inline-block h-4 w-4 rounded-full bg-background shadow transition-transform",
-                s.enabled ? "translate-x-[18px]" : "translate-x-0.5",
-              )}
-            />
-          </button>
+            onCheckedChange={onToggle}
+          />
         </Why>
         <div className="flex flex-wrap gap-1.5">
           <Why why={why}>

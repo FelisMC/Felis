@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { AlertTriangle, Check, Copy, KeyRound, Loader2, Plus, Trash2 } from "lucide-react";
+import { AlertTriangle, Check, Copy, KeyRound, Plus, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -266,8 +266,7 @@ function CreateTokenDialog({ canCreateAdmin, onClose }: { canCreateAdmin: boolea
               <Button type="button" variant="outline" onClick={() => onClose(false)} disabled={submitting}>
                 {t("common:cancel")}
               </Button>
-              <Button type="submit" disabled={length === 0 || tooLong || submitting}>
-                {submitting && <Loader2 className="animate-spin" />}
+              <Button type="submit" disabled={length === 0 || tooLong} loading={submitting}>
                 {t("api_token_create_submit")}
               </Button>
             </DialogFooter>

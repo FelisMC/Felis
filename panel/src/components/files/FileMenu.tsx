@@ -3,19 +3,7 @@ import { createPortal } from "react-dom";
 import { MoreHorizontal } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
-
-function resolveMenuFocusIndex(key: string, current: number, total: number): number {
-  switch (key) {
-    case "Home":
-      return 0;
-    case "End":
-      return total - 1;
-    case "ArrowDown":
-      return (current + 1 + total) % total;
-    default:
-      return (current - 1 + total) % total;
-  }
-}
+import { nextRovingIndex } from "@/lib/utils";
 
 export interface FileAction { label: string; run: () => void; disabled?: boolean }
 
@@ -54,11 +42,10 @@ export function FileMenu({ name, open, onOpenChange, actions }: {
       onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget) && e.relatedTarget !== trigger.current) onOpenChange(false); }}
       onKeyDown={(e) => {
         if (e.key === "Escape") { e.stopPropagation(); onOpenChange(false); trigger.current?.focus(); }
-        if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
-        e.preventDefault();
         const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
-        const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
-        const next = resolveMenuFocusIndex(e.key, index, buttons.length);
+        const next = nextRovingIndex(e.key, buttons.indexOf(document.activeElement as HTMLButtonElement), buttons.length, "vertical");
+        if (next === null) return;
+        e.preventDefault();
         buttons[next]?.focus();
       }}>
       {actions.map((action) => <button key={action.label} role="menuitem" type="button" disabled={action.disabled}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import i18next from "i18next";
-import { api, humanizeError } from "@/lib/api";
+import { api, errorCode, humanizeError } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
 import type { FileOpError, ServerFileEntry } from "@/lib/types";
 import { joinPath, nameTooLong, parentOf } from "./names";
@@ -147,7 +147,7 @@ export function useUploads(server: string, { onLanded, onOp, beforeUpload, hold 
           try {
             await api.mkdirServerFolder(server, dir);
           } catch (e) {
-            if ((e as { code?: string }).code !== "file_exists") throw e;
+            if (errorCode(e) !== "file_exists") throw e;
           }
           directories.current.add(dir);
         }
@@ -172,7 +172,7 @@ export function useUploads(server: string, { onLanded, onOp, beforeUpload, hold 
           if (cancelled.current === next.id) discard(next.id);
           cancelled.current = null;
           drop(next.id);
-        } else if ((e as { code?: string }).code === "file_exists") {
+        } else if (errorCode(e) === "file_exists") {
           // Someone put a file there since the listing: ask, as for one listed.
           // A file sent in parts keeps its session, so replacing it lands the
           // bytes already sent.

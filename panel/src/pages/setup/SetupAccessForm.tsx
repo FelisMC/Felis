@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
-import { ChevronRight, Globe2, KeyRound, Loader2, Save, SearchCheck } from "lucide-react";
+import { Globe2, KeyRound, Loader2, Save, SearchCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Callout } from "@/components/ui/callout";
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -11,21 +13,26 @@ import { HostTaskStatus, useHostTask } from "@/components/HostTask";
 import { MessageLine } from "@/components/MessageLine";
 import type { SetupState } from "@/lib/api";
 import { isJobFailed, isJobSucceeded } from "@/lib/domain";
-import { cn } from "@/lib/utils";
 import {
+  ACCESS_MODES,
   adminHostAfterDomain,
+  consoleHosts,
   consoleMovePath,
-  hostnameIssue,
+  domainConfirmKeys,
   movesAdminConsole,
+  newRootDomainValid,
+  tunnelTokenValid,
+  type AccessMode,
+  type HostOverviewState,
 } from "@/pages/admin/platform/hostConfig.shared";
-import { HOST_PATTERN, sharesPasskeyOrigin, type AccessMode, type OverviewQuery } from "./setupForms.utils";
+import { SetupOptionCard } from "./SetupOptionCard";
 
 export function SetupAccessForm({
   overview,
   state,
   onGoToAuth,
 }: {
-  overview: OverviewQuery;
+  overview: HostOverviewState;
   state: SetupState;
   onGoToAuth: () => void;
 }) {
@@ -49,7 +56,7 @@ export function SetupAccessForm({
 
   useEffect(() => {
     if (!conn || (hydratedConn && changed)) return;
-    setMode((conn.mode as AccessMode) || "local");
+    setMode(conn.mode);
     setPanelHost(conn.panelHost);
     setAdminHost(conn.adminHost);
     if (conn.panelHost || conn.adminHost) setHostsOpen(true);
@@ -66,19 +73,11 @@ export function SetupAccessForm({
 
   const rootDomain = overview.data?.rootDomain ?? "";
   const firstDomain = overview.data != null && rootDomain === "";
-  const domainKeys = firstDomain
-    ? { title: "admin:domain_confirm_title_first", body: "admin:domain_confirm_first", action: "admin:domain_set_first" }
-    : { title: "admin:domain_confirm_title", body: "admin:domain_confirm", action: "admin:domain_set" };
-  const fallbackPanel = rootDomain ? `console.${rootDomain}` : "";
-  const effectivePanel = panelHost || conn?.panelHost || fallbackPanel;
-  const effectiveAdmin = adminHost || (rootDomain && `op.console.${rootDomain}`);
-  const panelIssue = hostnameIssue(panelHost);
-  const adminIssue =
-    hostnameIssue(adminHost, mode !== "local" || (!rootDomain && panelHost !== "")) ??
-    (sharesPasskeyOrigin(effectivePanel, adminHost) ? null : "access_admin_host_passkeys");
-  const hostsValid = !panelIssue && !adminIssue;
-  const cloudflareValid = mode !== "cloudflare" || tunnelToken.trim() !== "";
-  const domainValid = domain !== "" && HOST_PATTERN.test(domain) && domain !== rootDomain;
+  const domainKeys = domainConfirmKeys(firstDomain);
+  const hosts = consoleHosts(rootDomain, mode, panelHost, adminHost);
+  const { panel: effectivePanel, admin: effectiveAdmin, panelIssue, adminIssue } = hosts;
+  const cloudflareValid = mode !== "cloudflare" || tunnelTokenValid(tunnelToken);
+  const domainValid = newRootDomainValid(domain, rootDomain);
   const domainAdmin = domainValid ? adminHostAfterDomain(rootDomain, conn?.adminHost ?? "", domain) : "";
   const confirmAdmin = confirm === "domain" ? domainAdmin : effectiveAdmin;
   const moveNote = movesAdminConsole(confirmAdmin) ? ` ${t("admin:console_move_note", { host: confirmAdmin })}` : "";
@@ -109,7 +108,7 @@ export function SetupAccessForm({
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-muted/40 px-3 py-2.5">
           <p className="min-w-0 flex-1 text-xs leading-relaxed text-muted-foreground">{t("auth:setup_access_sign_in_first")}</p>
           <Button type="button" variant="outline" size="sm" onClick={onGoToAuth}>
-            <KeyRound className="mr-1.5 h-3.5 w-3.5" />
+            <KeyRound />
             {t("auth:setup_wizard_jump_auth")}
           </Button>
         </div>
@@ -123,26 +122,16 @@ export function SetupAccessForm({
           )}
         </div>
         <div role="radiogroup" aria-label={t("admin:access_mode")} className="grid gap-3 md:grid-cols-3">
-          {(["local", "reverse-proxy", "cloudflare"] as const).map((opt) => {
-            const active = mode === opt;
-            return (
-              <button
-                key={opt}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                disabled={host.busy}
-                onClick={() => setMode(opt)}
-                className={cn(
-                  "flex flex-col gap-1 rounded-lg border p-2.5 text-left transition-colors disabled:opacity-50",
-                  active ? "border-primary/50 bg-primary/5" : "border-border bg-card/40 hover:bg-muted/40",
-                )}
-              >
-                <span className="text-xs font-semibold text-foreground">{t(`admin:access_mode_${opt}`)}</span>
-                <span className="text-[11px] leading-relaxed text-muted-foreground">{t(`admin:access_mode_${opt}_hint`)}</span>
-              </button>
-            );
-          })}
+          {ACCESS_MODES.map((opt) => (
+            <SetupOptionCard
+              key={opt}
+              active={mode === opt}
+              title={t(`admin:access_mode_${opt}`)}
+              description={t(`admin:access_mode_${opt}_hint`)}
+              disabled={host.busy}
+              onSelect={() => setMode(opt)}
+            />
+          ))}
         </div>
         {mode === "cloudflare" && (
           <div className="space-y-1.5">
@@ -158,20 +147,15 @@ export function SetupAccessForm({
               className="font-mono text-xs"
             />
             <p className="text-xs text-muted-foreground">{t("admin:access_tunnel_token_hint")}</p>
-            <div className="mt-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+            <Callout className="mt-2 gap-0.5 px-3 py-2">
               <p className="font-medium text-foreground">{t("admin:access_cloudflare_access_title")}</p>
-              <p className="mt-0.5">
-                {t("admin:access_cloudflare_access_hint", { host: adminHost || "op.console.example.com" })}
-              </p>
-            </div>
+              <p>{t("admin:access_cloudflare_access_hint", { host: adminHost || "op.console.example.com" })}</p>
+            </Callout>
           </div>
         )}
 
         <details open={hostsOpen} onToggle={(e) => setHostsOpen(e.currentTarget.open)} className="group space-y-2.5">
-          <summary className="flex cursor-pointer list-none items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-            <ChevronRight className="h-3.5 w-3.5 shrink-0 transition-transform group-open:rotate-90" aria-hidden="true" />
-            {t("auth:setup_access_hosts_section")}
-          </summary>
+          <DisclosureSummary size="sm">{t("auth:setup_access_hosts_section")}</DisclosureSummary>
           <p className="text-xs leading-relaxed text-muted-foreground">{t("auth:setup_access_hosts_policy")}</p>
           <div className="grid gap-4 md:grid-cols-2">
             <div className="space-y-1.5">
@@ -215,10 +199,10 @@ export function SetupAccessForm({
           <p className="text-xs text-muted-foreground">{t("auth:setup_access_restart_note")}</p>
           <Button
             size="sm"
-            disabled={!host.available || host.busy || !changed || !hostsValid || !cloudflareValid}
+            disabled={!host.available || host.busy || !changed || !hosts.valid || !cloudflareValid}
             onClick={() => setConfirm("connection")}
           >
-            {host.starting ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Save className="mr-1.5 h-3.5 w-3.5" />}
+            {host.starting ? <Loader2 className="animate-spin" /> : <Save />}
             {t("admin:access_apply")}
           </Button>
         </div>
@@ -254,7 +238,7 @@ export function SetupAccessForm({
                 if (created) setTriggeredId(created.id);
               }}
             >
-              <SearchCheck className="mr-1.5 h-3.5 w-3.5" />
+              <SearchCheck />
               {t("admin:domain_check")}
             </Button>
           )}
@@ -264,13 +248,13 @@ export function SetupAccessForm({
             disabled={!host.available || host.busy || !domainValid}
             onClick={() => setConfirm("domain")}
           >
-            <Globe2 className="mr-1.5 h-3.5 w-3.5" />
+            <Globe2 />
             {t(domainKeys.action)}
           </Button>
         </div>
         {domain !== "" && !domainValid && (
           <p className="text-xs text-destructive">
-            {domain === rootDomain ? t("admin:domain_same_error") : t("admin:domain_invalid_error")}
+            {t(domain === rootDomain ? "admin:domain_same_error" : "admin:domain_invalid_error")}
           </p>
         )}
       </section>

@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from "react";
-import { CheckCircle2, Trash2, ChevronRight, Search, Loader2 } from "lucide-react";
+import { CheckCircle2, Trash2, Search, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Loading, ErrorState } from "@/components/States";
@@ -195,15 +196,7 @@ export function MinecraftGuide() {
   const entry = entryAddress(cfg);
   return (
     <details className="group mt-4 border-t border-border pt-4 space-y-3">
-      <summary
-        className={[
-          "flex cursor-pointer list-none items-center gap-2 text-sm font-medium text-muted-foreground transition-colors",
-          "hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden",
-        ].join(" ")}
-      >
-        <ChevronRight className="h-4 w-4 shrink-0 transition-transform group-open:rotate-90" />
-        {t("game_guide")}
-      </summary>
+      <DisclosureSummary>{t("game_guide")}</DisclosureSummary>
       <p className="text-muted-foreground">
         {cfg.gameVersion ? t(gameVersionKey, { version: cfg.gameVersion }) : t("game_version_unknown")}
       </p>

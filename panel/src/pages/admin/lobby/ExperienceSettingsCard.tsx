@@ -6,6 +6,7 @@ import { InlineError, MessageLine } from "@/components/MessageLine";
 import { SUBMITTED_HOLD_MS } from "@/components/PowerButton";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { SettingToggleRow } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -251,19 +252,20 @@ export function ExperienceSettings({
               </div>
               <div className={cn("grid gap-x-6 border-t border-border/60", switches.length > 1 && "sm:grid-cols-2")}>
                 {switches.map((field) => (
-                  <label
+                  <SettingToggleRow
                     key={field.key}
-                    htmlFor={`experience-${field.key}`}
-                    className="flex min-h-12 cursor-pointer items-center justify-between gap-4 py-3 text-sm"
-                  >
-                    <span>{t(field.key)}</span>
-                    <Switch
-                      id={`experience-${field.key}`}
-                      checked={draft ? ((draft.values[field.key] ?? field.value) as boolean) : false}
-                      onCheckedChange={(value) => setValue(field.key, value)}
-                      disabled={!draft || saving || restarting}
-                    />
-                  </label>
+                    id={`experience-${field.key}`}
+                    className="py-3"
+                    label={t(field.key)}
+                    control={
+                      <Switch
+                        id={`experience-${field.key}`}
+                        checked={draft ? ((draft.values[field.key] ?? field.value) as boolean) : false}
+                        onCheckedChange={(value) => setValue(field.key, value)}
+                        disabled={!draft || saving || restarting}
+                      />
+                    }
+                  />
                 ))}
               </div>
             </CardContent>

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Loader2, Mail, RotateCcw, Save, Send } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Badge } from "@/components/ui/badge";
+import { Badge, type BadgeProps } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -15,9 +15,10 @@ import { useAsync, useRefreshSignal, useUnsavedGuard } from "@/lib/hooks";
 import type { MailSettings, MailSettingsRequest } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-const MAIL_SOURCE_VARIANT: Record<string, "warning" | "default" | "muted"> = {
+const MAIL_SOURCE_VARIANT: Record<MailSettings["source"], NonNullable<BadgeProps["variant"]>> = {
   none: "warning",
   panel: "default",
+  host: "muted",
 };
 
 const PORTS = [587, 465, 25, 2525] as const;
@@ -112,7 +113,7 @@ export function MailSettingsCard() {
       <CardHeader className="flex-row flex-wrap items-center gap-3">
         <span className="shrink-0 text-primary"><Mail className="h-4 w-4" /></span>
         <CardTitle>{t("mail_title")}</CardTitle>
-        <Badge variant={MAIL_SOURCE_VARIANT[saved?.source ?? "default"] ?? "muted"}>{t(sourceKey)}</Badge>
+        <Badge variant={saved ? MAIL_SOURCE_VARIANT[saved.source] : "muted"}>{t(sourceKey)}</Badge>
       </CardHeader>
       <CardContent className="space-y-5">
         <p className="text-sm leading-relaxed text-muted-foreground">{t("mail_description")}</p>

@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Ban, Loader2, LogOut, RotateCw, Users } from "lucide-react";
+import { Ban, Loader2, LogOut, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { InlineConfirm } from "@/components/InlineConfirm";
 import { api, humanizeError } from "@/lib/api";
 import { useAsync } from "@/lib/hooks";
-import { cn } from "@/lib/utils";
+import { LIST_ROW } from "./AccessListParts";
 import {
   CollapsibleSection,
   FeedbackLine,
+  ListRefreshButton,
   LoadError,
   PagerFooter,
   rconReply,
@@ -79,19 +80,7 @@ export function OnlineSection({ name, defaultOpen = true }: { name: string; defa
         return max > 0 ? `${online} / ${max}` : online;
       })()}
       defaultOpen={defaultOpen}
-      actions={
-        <Button
-          variant="outline"
-          size="icon"
-          className="h-7 w-7 text-muted-foreground"
-          onClick={reload}
-          disabled={loading}
-          title={t("access_refresh")}
-          aria-label={t("access_refresh")}
-        >
-          <RotateCw className={loading ? "h-3.5 w-3.5 animate-spin" : "h-3.5 w-3.5"} />
-        </Button>
-      }
+      actions={<ListRefreshButton loading={loading} onClick={reload} />}
     >
       <div className="space-y-3">
         {/* Freshness stamp — the honest counterpart to manual refresh — sits with the
@@ -145,22 +134,13 @@ export function OnlineSection({ name, defaultOpen = true }: { name: string; defa
                   </div>
                 ) : (
                   pageItems.map((p) => {
-                    // Narrow here so confirming.action is non-null inside the branch.
                     const c = confirming && confirming.player === p ? confirming : null;
                     return (
-                      <div
-                        key={p}
-                        className={cn(
-                          "flex items-center justify-between gap-3 rounded-md border border-border/80 bg-card px-3 py-2 transition-colors",
-                          "hover:border-muted-foreground/30 hover:bg-accent/40",
-                        )}
-                      >
+                      <div key={p} className={LIST_ROW}>
                         <span className="flex min-w-0 items-center gap-2">
                           <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" />
                           <span className="truncate font-mono text-[13px] font-medium text-foreground" title={p}>{p}</span>
                         </span>
-                        {/* Both kick and ban are disruptive, so each arms a one-step
-                            inline confirm before it fires (no native confirm()). */}
                         {c ? (
                           <InlineConfirm
                             open={true}

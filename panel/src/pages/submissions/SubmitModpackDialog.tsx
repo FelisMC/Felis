@@ -1,15 +1,25 @@
 import { useEffect, useRef, useState } from "react";
-import { FileText, Loader2, Upload, X } from "lucide-react";
+import { FileText, Upload, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { MessageLine } from "@/components/MessageLine";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api, humanizeError } from "@/lib/api";
 import { uploadContext } from "@/lib/contextUpload";
+import { formatBytes } from "@/lib/format";
+import { useAsync } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
-import { DEFAULT_CONTEXT_LIMIT, formatBytes } from "./mySubmissions.utils";
+import { DEFAULT_CONTEXT_LIMIT } from "./mySubmissions.utils";
+
+type SubmitStep = "create" | "upload";
+
+function submitLabelKey(step: SubmitStep | null, resuming: boolean) {
+  if (step === "create") return "submitting_create";
+  if (step === "upload") return "submitting_upload";
+  return resuming ? "resume_btn" : "submit_btn";
+}
 
 export function SubmitModpackDialog({
   open,
@@ -25,20 +35,19 @@ export function SubmitModpackDialog({
   const [file, setFile] = useState<File | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [submitStep, setSubmitStep] = useState<"create" | "upload" | null>(null);
+  const [submitStep, setSubmitStep] = useState<SubmitStep | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<{ sent: number; total: number } | null>(null);
   // Reuse incomplete submissions and matching staged bytes on upload retry.
   const [pending, setPending] = useState<{ id: string; name: string; file: File; sent: number } | null>(null);
-  const [contextLimit, setContextLimit] = useState<number | null>(null);
+  const limitsQ = useAsync(() => api.submissionLimits(), []);
   const sentRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const prevOpen = useRef(false);
-
-  useEffect(() => {
-    api.submissionLimits().then((l) => setContextLimit(l.max_context_bytes), () => undefined);
-  }, []);
+  const maxContextBytes = limitsQ.data?.max_context_bytes ?? DEFAULT_CONTEXT_LIMIT;
+  const submitName = pending ? pending.name : displayName.trim();
+  const resuming = pending !== null && file === pending.file;
 
   useEffect(() => {
     const opening = open && !prevOpen.current;
@@ -61,9 +70,8 @@ export function SubmitModpackDialog({
       setFile(null);
       return;
     }
-    const maxBytes = contextLimit ?? DEFAULT_CONTEXT_LIMIT;
-    if (selectedFile.size > maxBytes) {
-      setError(t("error_file_size", { size: formatBytes(selectedFile.size), limit: formatBytes(maxBytes) }));
+    if (selectedFile.size > maxContextBytes) {
+      setError(t("error_file_size", { size: formatBytes(selectedFile.size), limit: formatBytes(maxContextBytes) }));
       setFile(null);
       return;
     }
@@ -84,16 +92,14 @@ export function SubmitModpackDialog({
     e.preventDefault();
     e.stopPropagation();
     setDragActive(false);
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      validateAndSetFile(e.dataTransfer.files[0]);
-    }
+    const dropped = e.dataTransfer.files[0];
+    if (dropped) validateAndSetFile(dropped);
   }
 
   async function handleFormSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    const trimmedName = pending ? pending.name : displayName.trim();
-    if (!trimmedName) {
+    if (!submitName) {
       setError(t("error_name_required"));
       return;
     }
@@ -107,8 +113,8 @@ export function SubmitModpackDialog({
     try {
       if (!target) {
         setSubmitStep("create");
-        const sub = await api.createSubmission(trimmedName);
-        target = { id: sub.id, name: trimmedName, file, sent: 0 };
+        const sub = await api.createSubmission(submitName);
+        target = { id: sub.id, name: submitName, file, sent: 0 };
       }
 
       setSubmitStep("upload");
@@ -117,7 +123,7 @@ export function SubmitModpackDialog({
       const controller = new AbortController();
       abortRef.current = controller;
       await uploadContext(target.id, file, {
-        resume: pending !== null && pending.file === file,
+        resume: resuming,
         signal: controller.signal,
         onProgress: (sent, total, stored) => {
           sentRef.current = stored;
@@ -153,7 +159,7 @@ export function SubmitModpackDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t("submit_card_title")}</DialogTitle>
-          <p className="text-xs text-muted-foreground">{t("submit_card_desc")}</p>
+          <DialogDescription>{t("submit_card_desc")}</DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleFormSubmit} className="space-y-4 pt-2">
@@ -161,7 +167,7 @@ export function SubmitModpackDialog({
 
           {pending && !isSubmitting && (
             <p role="status" className="rounded-md border border-border bg-muted/40 p-2.5 text-xs text-muted-foreground">
-              {file === pending.file
+              {resuming
                 ? t("resume_hint", { name: pending.name, sent: formatBytes(pending.sent) })
                 : t("restart_hint", { name: pending.name })}
             </p>
@@ -226,7 +232,7 @@ export function SubmitModpackDialog({
                         if (fileInputRef.current) fileInputRef.current.value = "";
                       }}
                     >
-                      <X className="mr-1 h-3 w-3" />
+                      <X />
                       {t("clear_btn")}
                     </Button>
                   )}
@@ -236,7 +242,7 @@ export function SubmitModpackDialog({
                   <Upload className="h-8 w-8 text-muted-foreground/80 mb-2" />
                   <p className="text-xs font-medium text-foreground">{t("file_drag_hint")}</p>
                   <p className="text-[10px] text-muted-foreground/70 mt-1">
-                    {t("file_hint", { limit: formatBytes(contextLimit ?? DEFAULT_CONTEXT_LIMIT, 0) })}
+                    {t("file_hint", { limit: formatBytes(maxContextBytes) })}
                   </p>
                 </>
               )}
@@ -281,22 +287,9 @@ export function SubmitModpackDialog({
                 {t("common:cancel")}
               </Button>
             )}
-            <Button
-              type="submit"
-              disabled={isSubmitting || !(pending ? pending.name : displayName.trim()) || !file}
-              className="text-xs"
-            >
-              {isSubmitting ? (
-                <>
-                  <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
-                  {submitStep === "create" ? t("submitting_create") : t("submitting_upload")}
-                </>
-              ) : (
-                <>
-                  <Upload className="mr-1.5 h-4 w-4" />
-                  {pending && file === pending.file ? t("resume_btn") : t("submit_btn")}
-                </>
-              )}
+            <Button type="submit" loading={isSubmitting} disabled={!submitName || !file} className="text-xs">
+              {!isSubmitting && <Upload />}
+              {t(submitLabelKey(submitStep, resuming))}
             </Button>
           </DialogFooter>
         </form>

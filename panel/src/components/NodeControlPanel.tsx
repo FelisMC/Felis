@@ -29,6 +29,12 @@ const submitLabelKeys: Partial<Record<NodeControlRequest["action"], string>> = {
   "enable-ha": "node_control_enable-ha",
 };
 
+function defaultNodeAction(inCluster: boolean, distributed: boolean): NodeControlRequest["action"] {
+  if (inCluster) return "approve";
+  if (distributed) return "join";
+  return "enable";
+}
+
 export function NodeControlPanel({
   distributed,
   controllerHA = false,
@@ -78,7 +84,7 @@ export function NodeControlPanel({
 
   useEffect(() => {
     if (distributed === null) return;
-    setAction(inCluster ? "approve" : distributed ? "join" : "enable");
+    setAction(defaultNodeAction(inCluster, distributed));
     setConfirmed(false);
   }, [distributed, controllerHA, inCluster]);
 

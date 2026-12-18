@@ -90,7 +90,7 @@ export function MigrationCard({ userId, hasPasskey }: { userId?: string; hasPass
                     if (hasPasskey) {
                       return (
                         <Button size="sm" onClick={confirmWithPasskey} disabled={busy}>
-                          <Fingerprint className="mr-2 h-4 w-4" />
+                          <Fingerprint />
                           {busy ? t("migration_confirming") : t("migration_confirm_passkey_btn")}
                         </Button>
                       );
@@ -107,7 +107,7 @@ export function MigrationCard({ userId, hasPasskey }: { userId?: string; hasPass
                             })
                           }
                         >
-                          <Mail className="mr-2 h-4 w-4" />
+                          <Mail />
                           {busy ? t("sending_code") : t("migration_confirm_otp_btn")}
                         </Button>
                       );
@@ -119,8 +119,7 @@ export function MigrationCard({ userId, hasPasskey }: { userId?: string; hasPass
                           e.preventDefault();
                           void run(async () => {
                             await api.migrateConfirmOTPVerify(otpCode.trim());
-                            // The code is spent; a later step-up (the confirmation lapsed)
-                            // starts from a fresh one.
+                            // The code is spent, so a later step-up needs a fresh one.
                             setOtpSent(false);
                             setOtpCode("");
                             await mig.reload();

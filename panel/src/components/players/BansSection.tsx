@@ -1,18 +1,18 @@
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Ban, RotateCw, Undo2 } from "lucide-react";
+import { Ban, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Callout } from "@/components/ui/callout";
 import { InlineConfirm } from "@/components/InlineConfirm";
 import { api, humanizeError } from "@/lib/api";
 import type { ListedPlayer } from "@/lib/types";
 import { AccessListBody, LIST_ROW, ListedName, PlayerEntryRow, useOpenedList, usePlayerEntry } from "./AccessListParts";
 import { changeFeedback, listedName } from "./accessLists.utils";
-import { CollapsibleSection, FeedbackLine, type Feedback } from "./shared";
+import { CollapsibleSection, FeedbackLine, ListRefreshButton, type Feedback } from "./shared";
 
 const BANNED = { changed: "servers:access_banned", unchanged: "servers:access_ban_already" };
 const PARDONED = { changed: "servers:access_pardoned", unchanged: "servers:access_ban_absent" };
 
-// A typed ban arms a full-sentence confirmation first; a row pardon uses the lighter inline confirmation.
 export function BansSection({ name, defaultOpen = false }: { name: string; defaultOpen?: boolean }) {
   const { t } = useTranslation("servers");
   const list = useOpenedList(() => api.accessBanList(name), name, defaultOpen);
@@ -87,12 +87,12 @@ export function BansSection({ name, defaultOpen = false }: { name: string; defau
         <Button
           variant="outline"
           size="sm"
-          className="h-7 shrink-0 gap-1 px-2 text-xs"
+          className="shrink-0 gap-1 px-2"
           onClick={() => setConfirming(p.uuid)}
           disabled={pardoning !== null}
           aria-label={t("access_pardon_player", { player: listedName(p) })}
         >
-          <Undo2 className="h-3.5 w-3.5" />
+          <Undo2 />
           <span>{t("access_pardon_btn")}</span>
         </Button>
       )}
@@ -103,36 +103,22 @@ export function BansSection({ name, defaultOpen = false }: { name: string; defau
     <CollapsibleSection
       icon={<Ban className="h-4 w-4" />}
       title={t("access_ban_title")}
-      count={list.data && !list.loading && !list.error ? list.data.players.length : undefined}
+      count={list.count}
       defaultOpen={defaultOpen}
       onOpenChange={list.onOpenChange}
-      actions={
-        list.opened && (
-          <Button
-            variant="outline"
-            size="icon"
-            className="h-7 w-7 shrink-0 text-muted-foreground"
-            onClick={reload}
-            disabled={list.loading}
-            title={t("access_refresh")}
-            aria-label={t("access_refresh")}
-          >
-            <RotateCw className={list.loading ? "h-3.5 w-3.5 animate-spin" : "h-3.5 w-3.5"} />
-          </Button>
-        )
-      }
+      actions={list.opened && <ListRefreshButton loading={list.loading} onClick={reload} />}
     >
       <div className="space-y-3">
         <p className="text-xs text-muted-foreground">{t("access_ban_desc")}</p>
         <PlayerEntryRow entry={entry} disabled={banning} onEnter={arm} onEdit={() => setArmed(false)}>
           <Button size="default" variant="destructive" onClick={arm} disabled={!entry.valid || armed || banning}>
-            <Ban className="h-3.5 w-3.5" />
+            <Ban />
             {t("access_ban_btn")}
           </Button>
         </PlayerEntryRow>
         {armed && entry.valid && (
-          <div className="flex flex-wrap items-center gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2">
-            <p className="min-w-0 flex-1 text-xs text-foreground">{t("access_ban_confirm", { player: entry.player })}</p>
+          <Callout tone="destructive" className="flex flex-wrap items-center px-3 py-2">
+            <p className="min-w-0 flex-1 text-foreground">{t("access_ban_confirm", { player: entry.player })}</p>
             <InlineConfirm
               open={true}
               confirming={banning}
@@ -142,7 +128,7 @@ export function BansSection({ name, defaultOpen = false }: { name: string; defau
               cancelLabel={t("access_cancel")}
               size="sm"
             />
-          </div>
+          </Callout>
         )}
         <AccessListBody
           data={list.data}

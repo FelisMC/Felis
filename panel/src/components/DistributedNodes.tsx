@@ -167,16 +167,15 @@ export function DistributedNodes({
   const q = search.trim().toLowerCase();
   const filteredNodes = useMemo(
     () =>
-      filterDistributedNodes(
-        sortedNodes,
+      filterDistributedNodes(sortedNodes, {
         mode,
-        effectiveFilter,
+        filter: effectiveFilter,
         controller,
         buildVersion,
-        q,
+        query: q,
         serversForNode,
-        NODE_SEARCH_THRESHOLD,
-      ),
+        searchThreshold: NODE_SEARCH_THRESHOLD,
+      }),
     [sortedNodes, mode, effectiveFilter, controller, buildVersion, q, serversForNode],
   );
 

@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { MessageLine } from "@/components/MessageLine";
 import { LogRow, RCON_LIFECYCLE, RconToggle } from "@/components/LogConsole";
-import { api, humanizeError } from "@/lib/api";
+import { api, errorCode, humanizeError } from "@/lib/api";
 import { classifyLogLine } from "@/lib/logstream";
 import { parseFormatting } from "@/lib/mcformat";
 import type { ConsoleHistoryPage } from "@/lib/types";
@@ -78,7 +78,7 @@ export function ConsoleHistory({ name }: { name: string }) {
   // Keys count back from the newest line, so loading older lines keeps them stable.
   const rows = useMemo(() => lines.map((line, index) => ({ line, key: index - lines.length }))
     .filter(({ line }) => showRcon || !RCON_LIFECYCLE.test(line.text)), [lines, showRcon]);
-  const changed = (error as { code?: string } | null)?.code === "file_changed";
+  const changed = errorCode(error) === "file_changed";
 
   return (
     <section aria-label={t("log_history_title")} className="flex flex-col bg-[#09090b] text-zinc-200 lg:min-h-0 lg:flex-1">

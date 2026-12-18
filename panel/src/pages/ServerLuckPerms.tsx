@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useParams } from "react-router-dom";
 import { Shield } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { Callout } from "@/components/ui/callout";
 import { Card } from "@/components/ui/card";
 import { shownPhase, startFailure } from "@/components/PhaseBadge";
 import { Loading, ErrorState, NotYours, NotRunning, RefreshError } from "@/components/States";
@@ -176,30 +177,17 @@ export function ServerLuckPerms() {
                 </details>
               )}
 
-              {lpError && (
-                <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
-                  {humanizeError(lpError)}
-                </div>
-              )}
+              {lpError && <Callout tone="destructive">{humanizeError(lpError)}</Callout>}
 
-              {lpSilent && (
-                <div className="rounded-md border border-dashed border-border bg-muted/30 p-3 text-xs text-muted-foreground">
-                  {t("luckperms_no_reply")}
-                </div>
-              )}
+              {lpSilent && <Callout className="border-dashed">{t("luckperms_no_reply")}</Callout>}
 
               {editor.formFeedback && (
-                <div
-                  role={editor.formFeedback.kind === "ok" ? "status" : "alert"}
-                  className={cn(
-                    "p-3 rounded-md text-xs whitespace-pre-wrap break-all border transition-all animate-in fade-in duration-200",
-                    editor.formFeedback.kind === "ok"
-                      ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-400"
-                      : "bg-destructive/10 border-destructive/30 text-destructive",
-                  )}
+                <Callout
+                  tone={editor.formFeedback.kind === "ok" ? "success" : "destructive"}
+                  className="whitespace-pre-wrap break-all animate-in fade-in duration-200"
                 >
                   {editor.formFeedback.msg}
-                </div>
+                </Callout>
               )}
 
               <LuckPermsGroupsCard

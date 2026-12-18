@@ -4,6 +4,7 @@ import { Loader2 } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api } from "@/lib/api";
 import { useAsync } from "@/lib/hooks";
+import { MC_NAME } from "@/lib/naming";
 import { cn } from "@/lib/utils";
 import type { AccessListResult, ListedPlayer } from "@/lib/types";
 import {
@@ -15,7 +16,7 @@ import {
   shortUUID,
   sourceLabel,
 } from "./accessLists.utils";
-import { LoadError, MC_NAME, PagerFooter, PlayerField, SearchBox, usePagedNames } from "./shared";
+import { LoadError, PagerFooter, PlayerField, SearchBox, usePagedNames } from "./shared";
 
 /** Every list read starts a job on the world volume, so a list loads only once its section is first opened. */
 export function useOpenedList(load: () => Promise<AccessListResult>, server: string, defaultOpen: boolean) {
@@ -24,7 +25,8 @@ export function useOpenedList(load: () => Promise<AccessListResult>, server: str
   const onOpenChange = (open: boolean) => {
     if (open) setOpened(true);
   };
-  return { ...state, opened, onOpenChange };
+  const count = state.data && !state.loading && !state.error ? state.data.players.length : undefined;
+  return { ...state, opened, onOpenChange, count };
 }
 
 export function usePlayerEntry(server: string, enabled: boolean) {

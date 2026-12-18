@@ -1,6 +1,5 @@
 import type { TFunction } from "i18next";
 
-export const MC_NAME = /^[A-Za-z0-9_]{1,16}$/;
 export const LP_NODE = /^[A-Za-z0-9_.*-]{1,64}$/;
 export const LP_CTX = /^[A-Za-z0-9_-]{1,48}$/;
 

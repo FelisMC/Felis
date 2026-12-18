@@ -7,6 +7,52 @@ import { Label } from "@/components/ui/label";
 import { CopyAddress } from "@/components/CopyAddress";
 import { InlineError } from "@/components/MessageLine";
 
+function AccountField({ id, value, onChange, disabled }: {
+  id: string;
+  value: string;
+  onChange: (value: string) => void;
+  disabled: boolean;
+}) {
+  const { t } = useTranslation("auth");
+  return (
+    <div className="space-y-2">
+      <Label htmlFor={id}>{t("totp_login_identifier")}</Label>
+      <Input
+        id={id}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder="owner"
+        autoCapitalize="none"
+        autoCorrect="off"
+        spellCheck={false}
+        autoFocus
+        disabled={disabled}
+      />
+    </div>
+  );
+}
+
+function SubmitAndBack({ error, label, submitting, ready, onBack }: {
+  error: string | null;
+  label: string;
+  submitting: boolean;
+  ready: boolean;
+  onBack: () => void;
+}) {
+  const { t } = useTranslation("auth");
+  return (
+    <>
+      <InlineError message={error} />
+      <Button type="submit" className="w-full" loading={submitting} disabled={!ready}>
+        {label}
+      </Button>
+      <Button type="button" variant="ghost" className="w-full" disabled={submitting} onClick={onBack}>
+        {t("back_to_login")}
+      </Button>
+    </>
+  );
+}
+
 export function LoginTOTPForm({
   email,
   onEmailChange,
@@ -29,20 +75,7 @@ export function LoginTOTPForm({
   const { t } = useTranslation("auth");
   return (
     <form onSubmit={onSubmit} className="space-y-4">
-      <div className="space-y-2">
-        <Label htmlFor="totp-account">{t("totp_login_identifier")}</Label>
-        <Input
-          id="totp-account"
-          value={email}
-          onChange={(e) => onEmailChange(e.target.value)}
-          placeholder="owner"
-          autoCapitalize="none"
-          autoCorrect="off"
-          spellCheck={false}
-          autoFocus
-          disabled={submitting}
-        />
-      </div>
+      <AccountField id="totp-account" value={email} onChange={onEmailChange} disabled={submitting} />
       <div className="space-y-2">
         <Label htmlFor="totp-code">{t("totp_login_code")}</Label>
         <Input
@@ -55,14 +88,13 @@ export function LoginTOTPForm({
           disabled={submitting}
         />
       </div>
-      <InlineError message={error} />
-      <Button type="submit" className="w-full" disabled={submitting || !email.trim() || !totpCode.trim()}>
-        {submitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-        {t("totp_login_submit")}
-      </Button>
-      <Button type="button" variant="ghost" className="w-full" disabled={submitting} onClick={onBack}>
-        {t("back_to_login")}
-      </Button>
+      <SubmitAndBack
+        error={error}
+        label={t("totp_login_submit")}
+        submitting={submitting}
+        ready={email.trim() !== "" && totpCode.trim() !== ""}
+        onBack={onBack}
+      />
     </form>
   );
 }
@@ -89,20 +121,7 @@ export function LoginPasswordForm({
   const { t } = useTranslation("auth");
   return (
     <form onSubmit={onSubmit} className="space-y-4">
-      <div className="space-y-2">
-        <Label htmlFor="pw-account">{t("totp_login_identifier")}</Label>
-        <Input
-          id="pw-account"
-          value={email}
-          onChange={(e) => onEmailChange(e.target.value)}
-          placeholder="owner"
-          autoCapitalize="none"
-          autoCorrect="off"
-          spellCheck={false}
-          autoFocus
-          disabled={submitting}
-        />
-      </div>
+      <AccountField id="pw-account" value={email} onChange={onEmailChange} disabled={submitting} />
       <div className="space-y-2">
         <Label htmlFor="pw-secret">{t("password_login_input")}</Label>
         <Input
@@ -114,14 +133,13 @@ export function LoginPasswordForm({
           disabled={submitting}
         />
       </div>
-      <InlineError message={error} />
-      <Button type="submit" className="w-full" disabled={submitting || !email.trim() || !ownerPassword}>
-        {submitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-        {t("password_login_submit")}
-      </Button>
-      <Button type="button" variant="ghost" className="w-full" disabled={submitting} onClick={onBack}>
-        {t("back_to_login")}
-      </Button>
+      <SubmitAndBack
+        error={error}
+        label={t("password_login_submit")}
+        submitting={submitting}
+        ready={email.trim() !== "" && ownerPassword !== ""}
+        onBack={onBack}
+      />
     </form>
   );
 }
@@ -167,29 +185,13 @@ export function LoginBindForm({
       </div>
       <InlineError message={error} />
       <Button type="submit" className="w-full" disabled={submitting || !bindCode.trim()}>
-        {submitting ? (
-          <>
-            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-            {t("binding")}
-          </>
-        ) : (
-          <>
-            <KeyRound className="mr-2 h-4 w-4" />
-            {t("bind_btn")}
-          </>
-        )}
+        {submitting ? <Loader2 className="animate-spin" /> : <KeyRound />}
+        {t(submitting ? "binding" : "bind_btn")}
       </Button>
 
-      <div className="mt-4 text-center">
-        <button
-          type="button"
-          onClick={onBack}
-          className="text-xs text-muted-foreground hover:text-primary transition-colors inline-flex items-center gap-1 font-medium"
-        >
-          <span>←</span>
-          <span>{t("back_to_login")}</span>
-        </button>
-      </div>
+      <Button type="button" variant="ghost" className="w-full" disabled={submitting} onClick={onBack}>
+        {t("back_to_login")}
+      </Button>
     </form>
   );
 }

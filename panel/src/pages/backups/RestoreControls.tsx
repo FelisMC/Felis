@@ -26,7 +26,7 @@ export interface RestoreTarget {
 
 /** With `targets`, the dialog asks which server to restore into and `serverName` is only the first choice. */
 export function RestoreControls({
-  serverName,
+  serverName = "",
   backup,
   now,
   locale,
@@ -34,16 +34,16 @@ export function RestoreControls({
   buttonVariant = "destructive",
   targets,
 }: {
-  serverName: string;
+  serverName?: string;
   backup: BackupView;
   now: number;
   locale: string;
-  onReloadStatus: () => void;
+  onReloadStatus?: () => void;
   buttonVariant?: "destructive" | "outline";
   targets?: RestoreTarget[];
 }) {
   const { t } = useTranslation("backups");
-  const [picked, setTarget] = useState(serverName);
+  const [picked, setPicked] = useState(serverName);
   const target = targets && !targets.some((s) => s.name === picked) ? (targets[0]?.name ?? "") : picked;
   const [open, setOpen] = useState(false);
   // submitting is set before the first await so a double-click cannot launch two restore chains
@@ -101,7 +101,7 @@ export function RestoreControls({
     } finally {
       setSubmitting(false);
       setStep(null);
-      onReloadStatus();
+      onReloadStatus?.();
     }
   }
 
@@ -133,7 +133,7 @@ export function RestoreControls({
         <div className="space-y-1.5">
           <Label htmlFor={`restore-target-${backup.id}`}>{t("restore_target_label")}</Label>
           {targets.length > 0 ? (
-            <Select value={target} onValueChange={setTarget} disabled={submitting}>
+            <Select value={target} onValueChange={setPicked} disabled={submitting}>
               <SelectTrigger id={`restore-target-${backup.id}`}>
                 <SelectValue placeholder={t("restore_target_placeholder")} />
               </SelectTrigger>

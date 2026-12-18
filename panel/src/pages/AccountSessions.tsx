@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Loading, ErrorState } from "@/components/States";
 import { ConfirmFooter } from "@/components/ConfirmFooter";
 import { MessageLine } from "@/components/MessageLine";
-import { api, humanizeError } from "@/lib/api";
+import { api, errorCode, humanizeError } from "@/lib/api";
 import { deviceLabel, guessDevice } from "@/lib/device";
 import { formatAbsolute, formatRelative } from "@/lib/format";
 import { useAsync } from "@/lib/hooks";
@@ -56,7 +56,7 @@ export function AccountSessionsCard({ version, onSignOut, signingOut }: Props) {
       setMessage({ kind: "success", text: t("session_signed_out_device", { device }) });
     } catch (err) {
       // Already over (it expired, or another tab got there first) is what was asked.
-      if ((err as { code?: string }).code === "session_not_found") {
+      if (errorCode(err) === "session_not_found") {
         setMessage({ kind: "success", text: t("session_signed_out_device", { device }) });
       } else {
         setMessage({ kind: "error", text: humanizeError(err) });

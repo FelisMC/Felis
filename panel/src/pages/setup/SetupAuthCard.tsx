@@ -111,6 +111,21 @@ export function SetupAuthCard({
   const activeMethod: AuthMethodId = tabs.some((item) => item.id === selected) ? selected : "passkey";
   const gridCols = tabs.length === 3 ? "sm:grid-cols-3" : "sm:grid-cols-2";
 
+  function renderPasskeyMethod() {
+    if (state.has_passkey) {
+      return (
+        <p className="flex items-center gap-1.5 text-xs text-primary">
+          <CheckCircle2 className="h-3.5 w-3.5" />
+          {t("setup_passkey_bound_desc")}
+        </p>
+      );
+    }
+    if (!passkeyAvailable) {
+      return <p className="text-xs leading-relaxed text-muted-foreground">{t("setup_passkey_unavailable_desc")}</p>;
+    }
+    return <PasskeyStep onEnrolled={onUpdated} compact />;
+  }
+
   return (
     <div className="space-y-4">
       {!state.setup_required && (
@@ -150,18 +165,7 @@ export function SetupAuthCard({
 
       <div className="rounded-lg border border-border bg-card/40 p-5">
         <MethodPanel active={activeMethod === "passkey"}>
-          {state.has_passkey ? (
-            <p className="flex items-center gap-1.5 text-xs text-primary">
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              {t("setup_passkey_bound_desc")}
-            </p>
-          ) : !passkeyAvailable ? (
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              {t("setup_passkey_unavailable_desc")}
-            </p>
-          ) : (
-            <PasskeyStep onEnrolled={onUpdated} compact />
-          )}
+          {renderPasskeyMethod()}
         </MethodPanel>
 
         {showTotp && (

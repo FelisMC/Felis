@@ -4,33 +4,7 @@ import { Pagination } from "@/components/Pagination";
 import { EmptyState, ErrorState, Loading } from "@/components/States";
 import type { BackupView, ServerJob } from "@/lib/types";
 import { BackupRow, type ExportTarget } from "./BackupRow";
-
-export const BACKUP_PAGE_SIZE = 20;
-
-export function worldExportTitle(
-  t: (key: string) => string,
-  exporting: { kind: string } | null,
-  backupReady: boolean,
-  worldBusy: boolean,
-): string | undefined {
-  if (exporting?.kind === "backup") return t("export_another");
-  if (exporting) return undefined;
-  if (!backupReady) return t("backup_requires_settled");
-  return t(worldBusy ? "export_world_busy" : "export_world_hint");
-}
-
-export function liveBackupTitle(
-  t: (key: string) => string,
-  backupReady: boolean,
-  worldBusy: boolean,
-  phase: string,
-): string | undefined {
-  if (!backupReady) return t("backup_requires_settled");
-  if (worldBusy) return t("backup_world_busy");
-  if (phase === "Running") return t("backup_live_hint");
-  if (phase === "Hibernated") return t("backup_hibernated_hint");
-  return undefined;
-}
+import { BACKUP_PAGE_SIZE } from "./backups.utils";
 
 interface BackupsTableCardProps {
   loading: boolean;

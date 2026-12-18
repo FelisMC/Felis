@@ -1,9 +1,8 @@
-import { type ReactNode, useEffect } from "react";
-import { useTranslation } from "react-i18next";
+import type { ReactNode } from "react";
 import { ConfigBanner } from "@/components/RuntimeStatus";
 import { BrandLogo } from "@/components/BrandLogo";
 import { PoweredBy } from "@/components/PoweredBy";
-import { useBranding } from "@/lib/branding";
+import { useBranding, useDocumentTitle } from "@/lib/branding";
 import { cn } from "@/lib/utils";
 
 export function AuthLayout({
@@ -15,13 +14,8 @@ export function AuthLayout({
   subtitle?: string;
   children: ReactNode;
 }) {
-  const { i18n } = useTranslation("common");
-  const { name, notice, background } = useBranding();
-
-  useEffect(() => {
-    document.documentElement.lang = i18n.language;
-    document.title = title === name ? name : `${title} · ${name}`;
-  }, [name, i18n.language, title]);
+  const { notice, background } = useBranding();
+  useDocumentTitle(title);
 
   return (
     <div className="relative flex min-h-screen flex-col bg-background px-4 py-12">

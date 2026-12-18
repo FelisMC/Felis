@@ -4,9 +4,9 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { api, clientError, humanizeError } from "@/lib/api";
-import { base64urlToBytes, bytesToBase64url } from "@/lib/utils";
+import { api, humanizeError } from "@/lib/api";
 import { useConfig } from "@/lib/hooks";
+import { isPasskeyRefusal, requestAttestation } from "@/lib/passkey";
 import { InlineError } from "@/components/MessageLine";
 
 // With a mail relay, a verified email completes setup on its own, so a self-signed certificate cannot block it.
@@ -145,47 +145,10 @@ export function PasskeyStep({
     setError(null);
     try {
       const options = await api.passkeyRegisterBegin();
-      const publicKey: PublicKeyCredentialCreationOptions = {
-        ...options,
-        challenge: base64urlToBytes(options.challenge),
-        user: {
-          ...options.user,
-          id: base64urlToBytes(options.user.id),
-        },
-        excludeCredentials: options.excludeCredentials?.map((cred: { id: string; type: PublicKeyCredentialType }) => ({
-          ...cred,
-          id: base64urlToBytes(cred.id),
-        })),
-      };
-
-      const credential = (await navigator.credentials.create({
-        publicKey,
-      })) as PublicKeyCredential;
-
-      if (!credential) {
-        throw clientError("passkey_no_credential");
-      }
-
-      const response = credential.response as AuthenticatorAttestationResponse;
-      const attestation = {
-        id: credential.id,
-        rawId: bytesToBase64url(credential.rawId),
-        type: credential.type,
-        response: {
-          clientDataJSON: bytesToBase64url(response.clientDataJSON),
-          attestationObject: bytesToBase64url(response.attestationObject),
-          transports:
-            typeof response.getTransports === "function" ? response.getTransports() : [],
-        },
-      };
-
-      await api.passkeyRegisterFinish(t("setup_default_passkey_name"), attestation);
+      await api.passkeyRegisterFinish(t("setup_default_passkey_name"), await requestAttestation(options));
       await onEnrolled();
     } catch (err: unknown) {
-      // Chromium refuses passkeys on pages whose certificate it does not trust and reports it like a cancel.
-      const name = (err as { name?: string } | null)?.name;
-      const refused = name === "NotAllowedError" || name === "SecurityError";
-      setError(refused ? t(refusal) : humanizeError(err));
+      setError(isPasskeyRefusal(err) ? t(refusal) : humanizeError(err));
     } finally {
       setBusy(false);
     }

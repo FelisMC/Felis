@@ -17,6 +17,11 @@ function isAttention(s: MyServerView): boolean {
   return s.phase === "Failed" || s.phase === "Starting" || s.phase === "Stopping";
 }
 
+function emptyKey(serverCount: number, quietEmpty: boolean) {
+  if (serverCount > 0) return "ops:fleet_no_match_title";
+  return quietEmpty ? "dashboard:fleet_flat_empty" : "dashboard:no_servers_hint";
+}
+
 export function FleetFocusCard({
   servers,
   cfg,
@@ -47,7 +52,7 @@ export function FleetFocusCard({
   useEnterAnimation(listRef, tab, -4, 180, 0.5);
 
   const tabs: { key: FocusTab; label: string; count: number }[] = [
-    { key: "attention", label: t("ops:fleet_stat_failed"), count: attention.length },
+    { key: "attention", label: t("ops:fleet_stat_attention"), count: attention.length },
     { key: "running", label: t("dashboard:legend_running"), count: running.length },
     { key: "all", label: t("ops:fleet_filter_all"), count: servers.length },
   ];
@@ -103,9 +108,7 @@ export function FleetFocusCard({
       <CardContent className="flex min-h-0 flex-1 flex-col p-0">
         {rows.length === 0 ? (
           <p className="px-3.5 py-6 text-center text-xs text-muted-foreground">
-            {servers.length === 0
-              ? t(quietEmpty ? "dashboard:fleet_flat_empty" : "dashboard:no_servers_hint")
-              : t("ops:fleet_no_match_title")}
+            {t(emptyKey(servers.length, quietEmpty))}
           </p>
         ) : (
           <>

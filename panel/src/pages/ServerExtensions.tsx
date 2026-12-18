@@ -16,13 +16,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { api, humanizeError } from "@/lib/api";
+import { api, errorCode, humanizeError } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
 import { STATUS_POLL_FAST_MS, useAsync, usePolling, useUnsavedGuard } from "@/lib/hooks";
 import { canManageRole, ownershipPending, resolveServerAccessRole } from "@/lib/ownership";
 import { useTier } from "@/lib/tier";
 import type { ServerExtension } from "@/lib/types";
-import { cn } from "@/lib/utils";
 
 const LOADER_LABELS: Record<string, string> = { bukkit: "Bukkit", paper: "Paper", fabric: "Fabric", quilt: "Quilt", forge: "Forge", neoforge: "NeoForge", velocity: "Velocity" };
 
@@ -91,7 +90,7 @@ function InstalledExtensions({ name }: { name: string }) {
       setMessage({ kind: "success", text: t(entry.enabled ? "extensions_disabled_success" : "extensions_enabled_success", { filename: entry.filename }) });
       listing.reload();
     } catch (error) {
-      if ((error as { code?: string }).code === "maintenance_in_progress") jobs.refresh();
+      if (errorCode(error) === "maintenance_in_progress") jobs.refresh();
       setMessage({ kind: "error", text: humanizeError(error) });
     } finally {
       setChanging(null);
@@ -109,7 +108,7 @@ function InstalledExtensions({ name }: { name: string }) {
       setMessage({ kind: "success", text: t("extensions_deleted_success", { filename: deleting.filename }) });
       listing.reload();
     } catch (error) {
-      if ((error as { code?: string }).code === "maintenance_in_progress") jobs.refresh();
+      if (errorCode(error) === "maintenance_in_progress") jobs.refresh();
       throw error;
     } finally {
       setChanging(null);
@@ -168,7 +167,6 @@ function InstalledExtensions({ name }: { name: string }) {
                 </Button>
                 <input
                   ref={input}
-                  data-testid="extension-upload-input"
                   type="file"
                   accept=".jar"
                   multiple
@@ -196,16 +194,7 @@ function InstalledExtensions({ name }: { name: string }) {
                   {t("files:wait_for_op")}
                 </p>
               )}
-              <UploadQueue
-                items={uploads.items}
-                dir={target}
-                onReplace={uploads.replace}
-                onRetry={uploads.retry}
-                onRemove={uploads.remove}
-                onReplaceAll={uploads.replaceAll}
-                onSkipAll={uploads.skipAll}
-                onClearDone={uploads.clearDone}
-              />
+              <UploadQueue uploads={uploads} dir={target} />
               {renderListing()}
             </CardContent>
           </Card>
@@ -269,26 +258,22 @@ function InstalledExtensions({ name }: { name: string }) {
                   {entry.config_path && (
                     <Button asChild variant="outline" size="sm">
                       <Link to={`/servers/${name}/files?path=${encodeURIComponent(entry.config_path)}`}>
-                        <FolderOpen className="h-3.5 w-3.5" />{t("extensions_config")}
+                        <FolderOpen />{t("extensions_config")}
                       </Link>
                     </Button>
                   )}
-                  <Button variant="outline" size="sm" disabled={busy} onClick={() => void toggle(entry)}>
-                    {changing === entry.path && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  <Button variant="outline" size="sm" disabled={busy} loading={changing === entry.path} onClick={() => void toggle(entry)}>
                     {t(entry.enabled ? "extensions_disable" : "extensions_enable")}
                   </Button>
                   <Button
                     variant="ghost"
-                    size="icon"
-                    className={cn(
-                      "h-7 w-7 text-muted-foreground",
-                      "hover:border-destructive/30 hover:bg-destructive/10 hover:text-destructive",
-                    )}
+                    size="icon-sm"
+                    className="hover:border-destructive/30 hover:bg-destructive/10 hover:text-destructive"
                     disabled={busy}
                     onClick={() => { setMessage(null); setDeleting(entry); }}
                     aria-label={t("extensions_delete_item", { filename: entry.filename })}
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
+                    <Trash2 />
                   </Button>
                 </div>
               </article>

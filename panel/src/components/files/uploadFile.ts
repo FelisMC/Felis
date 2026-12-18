@@ -1,4 +1,4 @@
-import { api } from "@/lib/api";
+import { api, errorCode } from "@/lib/api";
 import { opErrorText } from "./opText";
 import { forgetSession, sendInParts, watchOp } from "./sessionUpload";
 import { ONE_REQUEST_BYTES } from "./useUploads";
@@ -17,7 +17,7 @@ export async function uploadFile(
       await api.mkdirServerFolder(server, dirs.slice(0, i).join("/"));
     } catch (e) {
       // A folder already there is the folder wanted.
-      if ((e as { code?: string }).code !== "file_exists") throw e;
+      if (errorCode(e) !== "file_exists") throw e;
     }
   }
   if (file.size <= ONE_REQUEST_BYTES) {

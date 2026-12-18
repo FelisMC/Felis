@@ -26,6 +26,8 @@ import {
   type NodeClusterMode,
 } from "./distributedNodes.utils";
 
+const ATTENTION_ACTION = "border-amber-500/40 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300";
+
 interface NodeListRowProps {
   node: ExecutionNode;
   mode: NodeClusterMode;
@@ -65,7 +67,7 @@ export function NodeListRow({
   const nodeBehind = isNodeBehind(n, controller, buildVersion);
   const category = nodeHealthCategory(n, nodeBehind);
   const runningCount = nodeServers.filter((s) => shownPhase(s) === "Running").length;
-  const addresses = (n.addresses ?? []).join(", ");
+  const addresses = n.addresses.join(", ");
   const versionLabel = formatNodeVersion(n.k3sVersion, n.felisVersion);
   const metaLine = [addresses, n.architecture, versionLabel].filter(Boolean).join(" · ");
 
@@ -169,10 +171,7 @@ export function NodeListRow({
               type="button"
               variant="outline"
               size="sm"
-              className={cn(
-                "h-7 border-amber-500/40 bg-amber-500/10 text-xs text-amber-700",
-                "hover:bg-amber-500/20 dark:text-amber-300",
-              )}
+              className={ATTENTION_ACTION}
               onClick={() => onSelectAction?.("approve", n.name)}
             >
               {t("nodes_action_approve")}
@@ -183,10 +182,7 @@ export function NodeListRow({
               type="button"
               variant="outline"
               size="sm"
-              className={cn(
-                "h-7 border-amber-500/40 bg-amber-500/10 text-xs text-amber-700",
-                "hover:bg-amber-500/20 dark:text-amber-300",
-              )}
+              className={ATTENTION_ACTION}
               onClick={() => onSelectAction?.("upgrade", n.name)}
             >
               {t("nodes_action_upgrade")}

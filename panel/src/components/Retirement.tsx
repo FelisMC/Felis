@@ -37,8 +37,7 @@ export function RetiringBadge({ retiring, className }: { retiring: RetireState; 
   );
 }
 
-/** RetireNotice heads the console and settings of a server with a pending retirement: what
- *  happens at the next reclaim run, and the way back while there still is one. */
+/** RetireNotice explains a pending retirement and how to cancel it. */
 export function RetireNotice({
   name,
   retiring,
@@ -293,7 +292,7 @@ function EmergencyStopDialog({ name, onClose, onDone }: { name: string; onClose:
     setBusy(true);
     setError(null);
     try {
-      await api.emergencyStop(name, name);
+      await api.emergencyStop(name);
       setAccepted(true);
       onDone();
     } catch (e) {

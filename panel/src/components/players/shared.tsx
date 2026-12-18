@@ -6,16 +6,13 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronLeft, ChevronRight, Search } from "lucide-react";
+import { ChevronLeft, ChevronRight, RotateCw, Search } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { humanizeError } from "@/lib/api";
 import { cn } from "@/lib/utils";
-
-// Mirror the backend's player-name charset for feedback; the backend still validates it.
-export const MC_NAME = /^[A-Za-z0-9_]{1,16}$/;
 
 export type Feedback = { kind: "ok" | "warn" | "err"; msg: string; reply?: string } | null;
 
@@ -85,6 +82,23 @@ export function PlayerField({
       aria-invalid={invalid}
       className={invalid ? "border-destructive focus-visible:ring-destructive" : undefined}
     />
+  );
+}
+
+export function ListRefreshButton({ loading, onClick }: { loading: boolean; onClick: () => void }) {
+  const { t } = useTranslation("servers");
+  return (
+    <Button
+      variant="outline"
+      size="icon-sm"
+      className="shrink-0 text-muted-foreground"
+      onClick={onClick}
+      disabled={loading}
+      title={t("access_refresh")}
+      aria-label={t("access_refresh")}
+    >
+      <RotateCw className={cn(loading && "animate-spin")} />
+    </Button>
   );
 }
 
@@ -274,12 +288,12 @@ export function PagerFooter({
           <Button
             variant="outline"
             size="sm"
-            className="h-7 px-2"
+            className="px-2"
             onClick={() => onPage(clampedPage - 1)}
             disabled={clampedPage === 0}
             aria-label={t("access_page_prev")}
           >
-            <ChevronLeft className="h-3.5 w-3.5" />
+            <ChevronLeft />
             <span className="hidden sm:inline">{t("access_page_prev")}</span>
           </Button>
           <span className="min-w-[4.5rem] text-center font-mono text-[11px] tabular-nums">
@@ -288,13 +302,13 @@ export function PagerFooter({
           <Button
             variant="outline"
             size="sm"
-            className="h-7 px-2"
+            className="px-2"
             onClick={() => onPage(clampedPage + 1)}
             disabled={clampedPage >= pageCount - 1}
             aria-label={t("access_page_next")}
           >
             <span className="hidden sm:inline">{t("access_page_next")}</span>
-            <ChevronRight className="h-3.5 w-3.5" />
+            <ChevronRight />
           </Button>
         </div>
       )}

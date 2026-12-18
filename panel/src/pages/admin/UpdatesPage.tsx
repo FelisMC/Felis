@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { Activity, Archive, Calendar, Clock, CloudUpload, Globe, Loader2, PackageCheck, RefreshCw, Stethoscope } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
-import { useHostSupport, useHostTask } from "@/components/HostTask";
+import { useHostTask } from "@/components/HostTask";
 import { MessageLine } from "@/components/MessageLine";
 import { StatCard } from "@/components/StatCard";
 import { PageHeader } from "@/components/PageHeader";
@@ -29,7 +29,6 @@ function toLocalDatetimeString(dateOrStr: Date | string | null | undefined): str
   if (!dateOrStr) return "";
   const d = new Date(dateOrStr);
   if (isNaN(d.getTime())) return "";
-  
   const YYYY = d.getFullYear();
   const MM = String(d.getMonth() + 1).padStart(2, "0");
   const DD = String(d.getDate()).padStart(2, "0");
@@ -333,7 +332,7 @@ export function UpdatesPage() {
   const cards = usePageRefresh();
   const overview = useAsync(api.hostOverview, []);
   const db = useHostTask(["db-backup", "db-verify", "db-delete", "db-restore"]);
-  const supports = useHostSupport();
+  const { supports } = db;
   const cluster = overview.data?.host === "kubernetes";
   const shown = tabs.filter(({ key }) => (key !== "offsite" || supports("offsite-sync")) && (key !== "diagnostics" || supports("doctor")));
   const tab: Tab = shown.some((x) => x.key === requested) ? (requested as Tab) : "status";

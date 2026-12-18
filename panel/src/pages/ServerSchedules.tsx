@@ -8,7 +8,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { MessageLine } from "@/components/MessageLine";
 import { EmptyState, ErrorState, Loading, NotYours, RefreshError } from "@/components/States";
 import { TabHeader } from "@/components/TabHeader";
-import { api, humanizeError } from "@/lib/api";
+import { api, errorCode, humanizeError } from "@/lib/api";
 import { useAsync, usePolling, STATUS_POLL_FAST_MS, STATUS_POLL_SLOW_MS } from "@/lib/hooks";
 import { useTier } from "@/lib/tier";
 import { canManageRole, ownershipPending, resolveServerAccessRole } from "@/lib/ownership";
@@ -131,7 +131,7 @@ export function ServerSchedules() {
   let body: React.ReactNode;
   if (listQ.error && !list) {
     body =
-      (listQ.error as { code?: string }).code === "schedules_unavailable" ? (
+      errorCode(listQ.error) === "schedules_unavailable" ? (
         <Card>
           <CardContent className="flex flex-col items-center gap-2 py-12 text-center">
             <CalendarClock className="h-7 w-7 text-muted-foreground" />

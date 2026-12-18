@@ -14,7 +14,8 @@ import { RetireNotice } from "@/components/Retirement";
 import { RecoveryNotice } from "@/components/ServerEvents";
 import type { LogWriter } from "@/lib/logstream";
 import { useServer } from "@/pages/ServerLayout";
-import { CommandInput, FailedStartNotice, HibernationStrip, LiveTelemetryStrip, NotStreaming, StartupStrip, type Echo } from "./console/ConsolePanels";
+import { CommandInput, type Echo } from "./console/CommandInput";
+import { FailedStartNotice, HibernationStrip, LiveTelemetryStrip, NotStreaming, StartupStrip } from "./console/ConsolePanels";
 
 export function ServerConsole() {
   const { name, data, error, accessRole, canOperate, canManage, actualOwned, reload } = useServer();
@@ -37,8 +38,15 @@ export function ServerConsole() {
   const startupBlocked = startup?.stage === "failed" || startup?.reason === "Unschedulable";
   const hasTelemetry = !error && (data.phase === "Running" || data.cpuMilli != null || data.memoryBytes != null || data.disk != null);
   const showTelemetry = canOperate && hasTelemetry;
-  const canCancel = !!data.retiring &&
-    canCancelRetire(data.retiring, { isOwner, isAdmin, actualOwned, isProtected: data.protected });
+  const retireNotice = data.retiring && (
+    <RetireNotice
+      name={name}
+      retiring={data.retiring}
+      isAdmin={isAdmin}
+      canCancel={canCancelRetire(data.retiring, { isOwner, isAdmin, actualOwned, isProtected: data.protected })}
+      onChanged={reload}
+    />
+  );
 
   function renderConsolePane() {
     if (savedLogs) {
@@ -87,9 +95,7 @@ export function ServerConsole() {
   if (isReadonlyRole(accessRole) || (!!data.protected && !canOperate)) {
     return (
       <div className="flex flex-1 flex-col gap-3.5">
-        {data.retiring && (
-          <RetireNotice name={name} retiring={data.retiring} isAdmin={isAdmin} canCancel={canCancel} onChanged={reload} />
-        )}
+        {retireNotice}
         {hasTelemetry && <LiveTelemetryStrip name={name} data={data} interactive={false} />}
         <Card>
           <CardContent className="flex flex-col items-start gap-3 py-6 sm:flex-row sm:items-center sm:justify-between">
@@ -109,9 +115,7 @@ export function ServerConsole() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3.5">
-      {data.retiring && (
-        <RetireNotice name={name} retiring={data.retiring} isAdmin={isAdmin} canCancel={canCancel} onChanged={reload} />
-      )}
+      {retireNotice}
       {!error && <RecoveryNotice name={name} data={data} canManage={canManage} />}
       {showTelemetry && <LiveTelemetryStrip name={name} data={data} interactive />}
       <Card className="dark flex min-h-96 flex-1 flex-col overflow-hidden border-zinc-800 bg-[#09090b] text-zinc-50">

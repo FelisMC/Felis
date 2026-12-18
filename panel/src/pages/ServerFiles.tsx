@@ -29,7 +29,6 @@ import { canManageRole, ownershipPending, resolveServerAccessRole } from "@/lib/
 import { useTier } from "@/lib/tier";
 import { cn } from "@/lib/utils";
 
-/** World changes on a running server need an explicit acknowledgement. */
 export function ServerFiles() {
   const { name = "" } = useParams();
   const [params] = useSearchParams();
@@ -137,8 +136,8 @@ export function ServerFiles() {
     if (value && entries.length > 500) setMsg({ kind: "error", text: t("selection_limit") });
   }
 
-  if (statusQ.loading && !statusQ.data) return <><Loading /></>;
-  if (statusQ.error && !statusQ.data) return <><ErrorState error={statusQ.error} onRetry={statusQ.reload} /></>;
+  if (statusQ.loading && !statusQ.data) return <Loading />;
+  if (statusQ.error && !statusQ.data) return <ErrorState error={statusQ.error} onRetry={statusQ.reload} />;
   if (!statusQ.data) return null;
   const statusData = statusQ.data;
   const header = <TabHeader description={t("servers:files_link_desc")} />;
@@ -228,16 +227,7 @@ export function ServerFiles() {
             onRefresh={() => { void listing.load(listing.dir); actions.fileOps.refresh(); reloadWorlds(); }}
           />
           <FileOps ops={actions.fileOps.ops} error={actions.fileOps.error} onDismiss={actions.fileOps.dismiss} onConflicts={actions.showConflicts} />
-          <UploadQueue
-            items={actions.uploads.items}
-            dir={listing.dir}
-            onReplace={actions.uploads.replace}
-            onRetry={actions.uploads.retry}
-            onRemove={actions.uploads.remove}
-            onReplaceAll={actions.uploads.replaceAll}
-            onSkipAll={actions.uploads.skipAll}
-            onClearDone={actions.uploads.clearDone}
-          />
+          <UploadQueue uploads={actions.uploads} dir={listing.dir} />
           <FileTable
             dir={listing.dir}
             entries={listing.entries}

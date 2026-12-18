@@ -36,14 +36,6 @@ export function applyLobbyAvailability(draft: EntryPolicySettings, useLobby: boo
   };
 }
 
-export function nextRadioIndex(key: string, current: number, total: number): number | null {
-  if (key === "Home") return 0;
-  if (key === "End") return total - 1;
-  if (key === "ArrowLeft" || key === "ArrowUp") return (current - 1 + total) % total;
-  if (key === "ArrowRight" || key === "ArrowDown") return (current + 1) % total;
-  return null;
-}
-
 export function modeChangePatch(mode: EntryPolicySettings["mode"]): Partial<EntryPolicySettings> {
   if (mode === EntryModes.Lobby) {
     return { mode, defaultServer: "" };

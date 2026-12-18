@@ -1,5 +1,5 @@
 import { type FormEvent, useState } from "react";
-import { Copy, Loader2 } from "lucide-react";
+import { Copy } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -65,8 +65,7 @@ export function TOTPEnrollPane({ onEnrolled }: { onEnrolled: () => Promise<void>
       {!pending ? (
         <div className="space-y-2">
           <InlineError message={error} />
-          <Button type="button" variant="outline" disabled={busy} onClick={() => void begin()}>
-            {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+          <Button type="button" variant="outline" loading={busy} onClick={() => void begin()}>
             {t("setup_totp_begin")}
           </Button>
         </div>
@@ -80,7 +79,7 @@ export function TOTPEnrollPane({ onEnrolled }: { onEnrolled: () => Promise<void>
               </code>
               <TotpQrButton uri={pending.otpauth_uri} secret={pending.secret} />
               <Button type="button" variant="outline" size="sm" onClick={() => void copySecret()}>
-                <Copy className="mr-1 h-3.5 w-3.5" />
+                <Copy />
                 {copied ? t("setup_totp_copied") : t("setup_totp_copy")}
               </Button>
             </div>
@@ -98,8 +97,7 @@ export function TOTPEnrollPane({ onEnrolled }: { onEnrolled: () => Promise<void>
                 disabled={busy}
               />
             </div>
-            <Button type="submit" disabled={busy || !code.trim()}>
-              {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            <Button type="submit" loading={busy} disabled={!code.trim()}>
               {t("setup_totp_verify")}
             </Button>
           </div>

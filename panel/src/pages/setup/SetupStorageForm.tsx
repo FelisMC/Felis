@@ -8,10 +8,11 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useHostTask } from "@/components/HostTask";
 import { MessageLine } from "@/components/MessageLine";
 import { isJobFailed, isJobSucceeded } from "@/lib/domain";
-import { cn } from "@/lib/utils";
-import { BUCKET_PATTERN, S3_URL_PATTERN, type OverviewQuery, type StorageMode } from "./setupForms.utils";
+import { BUCKET_RE, S3_ENDPOINT_RE, type HostOverviewState } from "@/pages/admin/platform/hostConfig.shared";
+import { SetupOptionCard } from "./SetupOptionCard";
+import type { StorageMode } from "./setupForms.utils";
 
-export function SetupStorageForm({ overview }: { overview: OverviewQuery }) {
+export function SetupStorageForm({ overview }: { overview: HostOverviewState }) {
   const { t } = useTranslation(["auth", "admin"]);
   const host = useHostTask(["storage-configure"]);
   const current = overview.data?.storage;
@@ -37,7 +38,7 @@ export function SetupStorageForm({ overview }: { overview: OverviewQuery }) {
 
   useEffect(() => {
     if (!current || (hydratedStorage && changed)) return;
-    setMode((current.mode as StorageMode) || "local");
+    setMode(current.mode);
     setEndpoint(current.endpoint ?? "");
     setBucket(current.bucket ?? "");
     setRegion(current.region ?? "");
@@ -51,12 +52,12 @@ export function SetupStorageForm({ overview }: { overview: OverviewQuery }) {
     }
   }, [triggeredId, host.task?.id, host.task?.state, reloadOverview]);
 
-  const endpointInvalid = mode === "s3" && endpoint.trim() !== "" && !S3_URL_PATTERN.test(endpoint.trim());
-  const bucketInvalid = mode === "s3" && bucket.trim() !== "" && !BUCKET_PATTERN.test(bucket.trim());
+  const endpointInvalid = mode === "s3" && endpoint.trim() !== "" && !S3_ENDPOINT_RE.test(endpoint.trim());
+  const bucketInvalid = mode === "s3" && bucket.trim() !== "" && !BUCKET_RE.test(bucket.trim());
   const s3Ready =
     mode === "local" ||
-    (S3_URL_PATTERN.test(endpoint.trim()) &&
-      BUCKET_PATTERN.test(bucket.trim()) &&
+    (S3_ENDPOINT_RE.test(endpoint.trim()) &&
+      BUCKET_RE.test(bucket.trim()) &&
       accessKey.trim() !== "" &&
       secretKey.trim() !== "");
 
@@ -84,31 +85,17 @@ export function SetupStorageForm({ overview }: { overview: OverviewQuery }) {
       </p>
 
       <div role="radiogroup" aria-label={t("admin:storage_title")} className="grid gap-3 md:grid-cols-2">
-        {(["local", "s3"] as const).map((opt) => {
-          const active = mode === opt;
-          return (
-            <button
-              key={opt}
-              type="button"
-              role="radio"
-              aria-checked={active}
-              disabled={host.busy}
-              onClick={() => setMode(opt)}
-              className={cn(
-                "flex flex-col gap-1.5 rounded-lg border p-4 text-left transition-colors disabled:opacity-50",
-                active ? "border-primary/50 bg-primary/5" : "border-border bg-card/40 hover:bg-muted/40",
-              )}
-            >
-              <span className="flex items-center gap-2 text-xs font-semibold text-foreground">
-                <HardDrive className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                {t(`admin:storage_${opt}`)}
-              </span>
-              <span className="text-[11px] leading-relaxed text-muted-foreground">
-                {t(`auth:setup_storage_${opt}_desc`)}
-              </span>
-            </button>
-          );
-        })}
+        {(["local", "s3"] as const).map((opt) => (
+          <SetupOptionCard
+            key={opt}
+            active={mode === opt}
+            icon={HardDrive}
+            title={t(`admin:storage_${opt}`)}
+            description={t(`auth:setup_storage_${opt}_desc`)}
+            disabled={host.busy}
+            onSelect={() => setMode(opt)}
+          />
+        ))}
       </div>
 
       {mode === "s3" && (
@@ -173,7 +160,7 @@ export function SetupStorageForm({ overview }: { overview: OverviewQuery }) {
 
       <div className="flex justify-end border-t border-border/70 pt-4">
         <Button size="sm" disabled={!host.available || host.busy || !changed || !s3Ready} onClick={() => setConfirmOpen(true)}>
-          {host.starting ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Save className="mr-1.5 h-3.5 w-3.5" />}
+          {host.starting ? <Loader2 className="animate-spin" /> : <Save />}
           {t("admin:storage_apply")}
         </Button>
       </div>

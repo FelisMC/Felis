@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import { BackLink } from "@/components/BackLink";
 import { CopyAddress } from "@/components/CopyAddress";
-import { softwareSummary } from "@/components/ServerConfigForm";
+import { softwareSummary } from "@/components/server-config/config.utils";
 import { MessageLine } from "@/components/MessageLine";
 import { PageHeader } from "@/components/PageHeader";
 import { LinkTabs, type LinkTab } from "@/components/PageTabs";
@@ -250,7 +250,7 @@ export function ServerLayout() {
     }
     if (startupBlocked) {
       return (
-        <Badge variant="outline" className="border-amber-500/30 text-amber-600 dark:text-amber-400">
+        <Badge variant="warning">
           {t(startup?.stage === "failed" ? "startup_problem" : "startup_waiting_resources")}
         </Badge>
       );

@@ -1,6 +1,6 @@
 import { EMPTY_SOFTWARE, LOADERS, softwareReady, softwareRequest, type SoftwareChoice } from "@/components/SoftwarePicker";
 import { gibQuantity, isWholeGiB, parseGiB } from "@/components/GiBInput";
-import { api } from "@/lib/api";
+import type { api } from "@/lib/api";
 import { MAX_SERVER_TAGS, mergeTags, tagIssue } from "@/lib/tags";
 import type {
   AutostartPolicy,

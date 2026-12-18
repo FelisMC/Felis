@@ -14,6 +14,11 @@ import { cn } from "@/lib/utils";
 
 export type CheckStatus = { kind: "success" | "error"; text: string };
 
+const TITLE_TOGGLE_CLASS = cn(
+  "h-auto w-full justify-start gap-2 whitespace-normal border-0 bg-transparent p-0",
+  "text-left text-sm font-semibold text-foreground hover:border-0 hover:bg-transparent active:scale-100",
+);
+
 export function MojangSourceCard({
   index,
   total,
@@ -39,10 +44,7 @@ export function MojangSourceCard({
         <CardTitle className="min-w-0 flex-1">
           <Button
             variant="ghost"
-            className={[
-              "h-auto w-full justify-start gap-2 whitespace-normal border-0 bg-transparent p-0",
-              "text-left text-sm font-semibold text-foreground hover:border-0 hover:bg-transparent active:scale-100",
-            ].join(" ")}
+            className={TITLE_TOGGLE_CLASS}
             aria-expanded={expanded}
             aria-controls="source-fields-mojang"
             aria-label={t(expanded ? "collapse" : "expand", { name: t("builtin_title") })}
@@ -152,10 +154,7 @@ export function CustomSourceCard({
         <CardTitle className="min-w-0 flex-1">
           <Button
             variant="ghost"
-            className={[
-              "h-auto w-full justify-start gap-2 whitespace-normal border-0 bg-transparent p-0",
-              "text-left text-sm font-semibold text-foreground hover:border-0 hover:bg-transparent active:scale-100",
-            ].join(" ")}
+            className={TITLE_TOGGLE_CLASS}
             aria-expanded={expanded}
             aria-controls={`source-fields-${fieldIndex}`}
             aria-label={t(expanded ? "collapse" : "expand", { name: source.tag || t("new_source") })}

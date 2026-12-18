@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { MessageLine } from "@/components/MessageLine";
-import { api, humanizeError } from "@/lib/api";
+import { api, errorCode, humanizeError } from "@/lib/api";
 import { formatAbsolute, formatRelative } from "@/lib/format";
 import { useAsync } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
@@ -38,7 +38,7 @@ function ScanView({ buildId }: { buildId: string }) {
     return <p className="mt-3 text-[11px] text-muted-foreground">{t("scan_loading")}</p>;
   }
   if (scan === null && error) {
-    if ((error as { code?: string }).code === "scan_not_found") {
+    if (errorCode(error) === "scan_not_found") {
       return (
         <p className="mt-3 rounded-md border border-dashed border-border px-3 py-2 text-[11px] text-muted-foreground">
           {t("scan_none")}

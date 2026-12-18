@@ -22,8 +22,8 @@ dropHistory(local());
 export function loadCommandHistory(userID: string, name: string): string[] {
   if (!userID) return [];
   try {
-    const raw = sessionStorage.getItem(commandHistoryKey(userID, name));
-    return raw ? JSON.parse(raw) : [];
+    const parsed: unknown = JSON.parse(sessionStorage.getItem(commandHistoryKey(userID, name)) ?? "[]");
+    return Array.isArray(parsed) ? parsed.filter((cmd): cmd is string => typeof cmd === "string") : [];
   } catch {
     return [];
   }

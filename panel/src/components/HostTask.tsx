@@ -1,19 +1,37 @@
-import { useState } from "react";
-import { Download, ExternalLink, Loader2, RefreshCw } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { Download, ExternalLink, Loader2, RefreshCw, type LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { MessageLine } from "@/components/MessageLine";
-import { api, humanizeError } from "@/lib/api";
+import type { TFunction } from "i18next";
+import { api, humanizeError, isNotFound } from "@/lib/api";
 import { isJobFailed, isJobSucceeded, JobStatus } from "@/lib/domain";
 import { saveBlob } from "@/lib/download";
 import { useAsync, usePolling, useRefreshSignal } from "@/lib/hooks";
-import type { ApiError, HostTaskAction, NodeControlRequest, NodeControlTask } from "@/lib/types";
+import type { HostTaskAction, NodeControlRequest, NodeControlTask } from "@/lib/types";
 
-function taskBadgeVariant(state: NodeControlTask["state"]): "destructive" | "default" | "muted" {
+export function taskBadgeVariant(state: string): "destructive" | "default" | "muted" {
   if (isJobFailed(state)) return "destructive";
   if (isJobSucceeded(state)) return "default";
   return "muted";
+}
+
+/** hostTaskLabels names a task's action and stage, falling back to the node-control copy. */
+export function hostTaskLabels(t: TFunction, task: NodeControlTask) {
+  const { action } = task.request;
+  return {
+    action: t(`admin:host_action_${action}`, { defaultValue: t(`admin:node_control_${action}`, { defaultValue: action }) }),
+    stage: t(`admin:host_stage_${task.stage}`, {
+      defaultValue: t(`admin:node_control_stage_${task.stage}`, { defaultValue: task.stage }),
+    }),
+  };
+}
+
+// An install that lists no actions runs every one.
+function supportsFrom(offered: NodeControlRequest["action"][] | undefined) {
+  return (action: HostTaskAction) => !offered || offered.includes(action);
 }
 
 // Any active task makes the host busy.
@@ -22,12 +40,12 @@ export function useHostTask(actions: HostTaskAction[]) {
   const [chosen, setChosen] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const offered = list.data?.actions;
-  const unsupported = !!offered && actions.some((a) => !offered.includes(a));
+  const supports = supportsFrom(list.data?.actions);
+  const unsupported = actions.some((a) => !supports(a));
   const latest = list.data?.tasks.find((t) => (actions as string[]).includes(t.request.action));
   const id = chosen ?? latest?.id ?? null;
   const detail = useAsync(() => (id ? api.nodeTask(id) : Promise.resolve(null)), [id], { coalesce: true });
-  const gone = (detail.error as Partial<ApiError> | null)?.status === 404;
+  const gone = isNotFound(detail.error);
   const task = gone ? null : detail.data;
   const running = task?.state === JobStatus.Running;
   const otherRunning = !!list.data?.tasks.some((t) => t.state === JobStatus.Running && t.id !== id);
@@ -71,6 +89,7 @@ export function useHostTask(actions: HostTaskAction[]) {
     starting,
     error,
     start,
+    supports,
   };
 }
 
@@ -83,7 +102,7 @@ export function HostTaskStatus({ task, onRetry, retryDisabled }: { task: NodeCon
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const login = task.state === JobStatus.Running ? cloudflareLogin.exec(task.log ?? "")?.[0] : undefined;
-  const stage = t(`host_stage_${task.stage}`, { defaultValue: t(`node_control_stage_${task.stage}`, { defaultValue: task.stage }) });
+  const labels = hostTaskLabels(t, task);
   async function download() {
     setDownloading(true);
     setDownloadError(null);
@@ -103,8 +122,8 @@ export function HostTaskStatus({ task, onRetry, retryDisabled }: { task: NodeCon
           {task.state === JobStatus.Running && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
           {t(`node_control_state_${task.state}`)}
         </Badge>
-        <span className="text-sm font-medium">{t(`host_action_${task.request.action}`, { defaultValue: t(`node_control_${task.request.action}`) })}</span>
-        <span className="text-sm text-muted-foreground">{stage}</span>
+        <span className="text-sm font-medium">{labels.action}</span>
+        <span className="text-sm text-muted-foreground">{labels.stage}</span>
       </div>
       <p className="text-xs text-muted-foreground">
         {t("node_control_started", { time: new Date(task.startedAt).toLocaleString() })}
@@ -145,8 +164,7 @@ export function HostTaskStatus({ task, onRetry, retryDisabled }: { task: NodeCon
 /** useHostSupport answers whether this install runs a host action, counting it as runnable until the list arrives. */
 export function useHostSupport() {
   const list = useAsync(api.nodeTasks, [], { coalesce: true });
-  const offered = list.data?.actions;
-  return (action: HostTaskAction) => !offered || offered.includes(action);
+  return supportsFrom(list.data?.actions);
 }
 
 /** HostTaskNotice is the line a card shows while the host runs another task. */
@@ -163,4 +181,37 @@ export function HostTaskNotice({ otherRunning, available, loading }: { otherRunn
   if (!available) return <p role="status" className="text-sm text-muted-foreground">{t("node_control_unavailable")}</p>;
   if (otherRunning) return <p role="status" className="text-sm text-muted-foreground">{t("host_task_other_running")}</p>;
   return null;
+}
+
+type HostTaskState = Pick<ReturnType<typeof useHostTask>, "otherRunning" | "available" | "loading" | "error" | "task">;
+
+/** HostTaskCard is the shell of a card that runs a host task; tail renders after the task status. */
+export function HostTaskCard({ icon: Icon, title, badge, description, host, children, tail }: {
+  icon: LucideIcon;
+  title: string;
+  badge?: ReactNode;
+  description: string;
+  host: HostTaskState;
+  children?: ReactNode;
+  tail?: ReactNode;
+}) {
+  return (
+    <Card>
+      <CardHeader className="flex-row flex-wrap items-center gap-3">
+        <CardTitle className="flex items-center gap-2">
+          <Icon className="h-4 w-4 text-primary" aria-hidden="true" />
+          {title}
+        </CardTitle>
+        {badge}
+      </CardHeader>
+      <CardContent className="space-y-5">
+        <p className="text-sm leading-relaxed text-muted-foreground">{description}</p>
+        <HostTaskNotice otherRunning={host.otherRunning} available={host.available} loading={host.loading} />
+        {children}
+        {host.error && <MessageLine kind="error" message={host.error} />}
+        {host.task && <HostTaskStatus task={host.task} />}
+        {tail}
+      </CardContent>
+    </Card>
+  );
 }

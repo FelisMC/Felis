@@ -96,28 +96,31 @@ export function nodeCanFailOver(node: ExecutionNode, effectiveHA: boolean): bool
   return !node.ready && (node.role === "worker" || (node.role === "controller" && effectiveHA));
 }
 
+export interface NodeFilterOptions {
+  mode: NodeClusterMode;
+  filter: NodeFilterValue;
+  controller: ExecutionNode | undefined;
+  buildVersion: string | undefined;
+  query: string;
+  serversForNode: (nodeName: string) => FleetServer[];
+  searchThreshold: number;
+}
+
 export function filterDistributedNodes(
-  sortedNodes: ExecutionNode[],
-  mode: NodeClusterMode,
-  effectiveFilter: NodeFilterValue,
-  controller: ExecutionNode | undefined,
-  buildVersion: string | undefined,
-  query: string,
-  serversForNode: (nodeName: string) => FleetServer[],
-  searchThreshold: number,
+  nodes: ExecutionNode[],
+  { mode, filter, controller, buildVersion, query, serversForNode, searchThreshold }: NodeFilterOptions,
 ): ExecutionNode[] {
-  return sortedNodes.filter((n) => {
-    if (mode === "distributed" && effectiveFilter !== "all") {
-      if (nodeHealthCategory(n, isNodeBehind(n, controller, buildVersion)) !== effectiveFilter) return false;
-    }
-    if (mode === "distributed" && sortedNodes.length > searchThreshold && query) {
-      const hitNode =
-        n.name.toLowerCase().includes(query) || (n.addresses ?? []).some((a) => a.toLowerCase().includes(query));
-      if (hitNode) return true;
-      return serversForNode(n.name).some(
+  if (mode !== "distributed") return nodes;
+  const searching = query !== "" && nodes.length > searchThreshold;
+  return nodes.filter((n) => {
+    if (filter !== "all" && nodeHealthCategory(n, isNodeBehind(n, controller, buildVersion)) !== filter) return false;
+    if (!searching) return true;
+    const hitNode = n.name.toLowerCase().includes(query) || n.addresses.some((a) => a.toLowerCase().includes(query));
+    return (
+      hitNode ||
+      serversForNode(n.name).some(
         (s) => s.name.toLowerCase().includes(query) || (s.displayName?.toLowerCase().includes(query) ?? false),
-      );
-    }
-    return true;
+      )
+    );
   });
 }

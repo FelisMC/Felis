@@ -8,7 +8,7 @@ import { useFileOps } from "@/components/files/useFileOps";
 import { useUploads } from "@/components/files/useUploads";
 import type { useFileWorldConfirmation } from "@/components/files/useFileWorldConfirmation";
 import { useWorldJobs } from "@/components/files/useWorldJobs";
-import { api, humanizeError } from "@/lib/api";
+import { api, errorCode, humanizeError } from "@/lib/api";
 import { awaitExport, saveDownload } from "@/lib/download";
 import { useUnsavedGuard } from "@/lib/hooks";
 import type { FileOp, ServerFileEntry } from "@/lib/types";
@@ -21,6 +21,8 @@ import {
   type FileMessage,
   type FileTask,
 } from "./serverFiles.utils";
+
+export type DownloadTarget = Pick<ServerFileEntry, "name" | "is_dir">;
 
 export function useFileActions({
   name,
@@ -160,7 +162,7 @@ export function useFileActions({
   }
 
   function heldElsewhere(e: unknown) {
-    if ((e as { code?: string }).code === "maintenance_in_progress") worldJobs.refresh();
+    if (errorCode(e) === "maintenance_in_progress") worldJobs.refresh();
   }
 
   async function unzip(p: string, overwrite: boolean) {
@@ -249,7 +251,7 @@ export function useFileActions({
     setMsg({ kind: "success", text: t(op === "copy" ? "copied_selection" : "cut_selection", { count: paths.length }) });
   }
 
-  async function download(entry?: ServerFileEntry) {
+  async function download(entry?: DownloadTarget) {
     const p = entry ? joinPath(dir, entry.name) : "*";
     setMsg(null);
     setDownloading(p);
@@ -270,7 +272,7 @@ export function useFileActions({
       heldElsewhere(e);
       setMsg({
         kind: "error",
-        text: (e as { code?: string }).code === "export_busy"
+        text: errorCode(e) === "export_busy"
           ? t("download_busy")
           : t("download_failed_because", { reason: humanizeError(e) }),
       });

@@ -6,11 +6,11 @@ import { Switch } from "@/components/ui/switch";
 import { MessageLine } from "@/components/MessageLine";
 import { EulaCheckbox } from "@/components/SoftwarePicker";
 import { api, humanizeError } from "@/lib/api";
-import { normalizeFeaturesDraft } from "@/lib/capabilities";
+import { lobbyEulaRequired, normalizeFeaturesDraft } from "@/lib/capabilities";
 import { useFeatures } from "@/lib/features";
 import { useAsync } from "@/lib/hooks";
 import type { PlatformFeaturesSettings } from "@/lib/types";
-import { cn } from "@/lib/utils";
+import { SetupOptionCard } from "./SetupOptionCard";
 import { INITIAL_FEATURES } from "./setupForms.utils";
 
 export function SetupModeForm() {
@@ -36,8 +36,8 @@ export function SetupModeForm() {
       draft.useLobby !== saved.useLobby ||
       draft.customImages !== saved.customImages ||
       draft.allowSubmissions !== saved.allowSubmissions);
-  const lobbyEulaAccepted = saved?.lobbyEulaAccepted ?? saved?.useLobby ?? false;
-  const needsLobbyEula = Boolean(saved?.lobbyAvailable && draft.useLobby && !lobbyEulaAccepted);
+  const needsLobbyEula = lobbyEulaRequired(saved, draft);
+  const eulaBlocked = needsLobbyEula && !lobbyEula;
   const busy = query.loading || saving || !saved;
 
   function patch(update: Partial<PlatformFeaturesSettings>) {
@@ -47,7 +47,7 @@ export function SetupModeForm() {
   }
 
   async function save() {
-    if (!saved || !dirty || busy || (needsLobbyEula && !lobbyEula)) return;
+    if (!saved || !dirty || busy || eulaBlocked) return;
     const normalized = normalizeFeaturesDraft(draft);
     setSaving(true);
     setMessage(null);
@@ -82,31 +82,17 @@ export function SetupModeForm() {
             { value: "team" as const, icon: Shield },
             { value: "community" as const, icon: Users },
           ] as const
-        ).map(({ value, icon: Icon }) => {
-          const active = draft.mode === value;
-          return (
-            <button
-              key={value}
-              type="button"
-              role="radio"
-              aria-checked={active}
-              disabled={busy}
-              onClick={() => patch({ mode: value })}
-              className={cn(
-                "flex flex-col gap-1.5 rounded-lg border p-4 text-left transition-colors disabled:opacity-50",
-                active ? "border-primary/50 bg-primary/5" : "border-border bg-card/40 hover:bg-muted/40",
-              )}
-            >
-              <span className="flex items-center gap-2 text-xs font-semibold text-foreground">
-                <Icon className="h-4 w-4 text-primary" aria-hidden="true" />
-                {t(`admin:features_mode_${value}`)}
-              </span>
-              <span className="text-xs leading-relaxed text-muted-foreground">
-                {t(`admin:features_mode_${value}_hint`)}
-              </span>
-            </button>
-          );
-        })}
+        ).map(({ value, icon }) => (
+          <SetupOptionCard
+            key={value}
+            active={draft.mode === value}
+            icon={icon}
+            title={t(`admin:features_mode_${value}`)}
+            description={t(`admin:features_mode_${value}_hint`)}
+            disabled={busy}
+            onSelect={() => patch({ mode: value })}
+          />
+        ))}
       </div>
 
       <section className="space-y-2.5 border-t border-border/70 pt-3.5">
@@ -160,8 +146,8 @@ export function SetupModeForm() {
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 pt-4">
         <p className="text-xs text-muted-foreground">{t("auth:setup_mode_policy_note")}</p>
-        <Button size="sm" disabled={busy || !dirty || (needsLobbyEula && !lobbyEula)} onClick={() => void save()}>
-          {saving ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Save className="mr-1.5 h-3.5 w-3.5" />}
+        <Button size="sm" disabled={busy || !dirty || eulaBlocked} onClick={() => void save()}>
+          {saving ? <Loader2 className="animate-spin" /> : <Save />}
           {t("admin:features_save")}
         </Button>
       </div>

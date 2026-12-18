@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlarmClock, Loader2, RotateCw } from "lucide-react";
+import { AlarmClock, Loader2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { api, humanizeError } from "@/lib/api";
@@ -8,7 +8,16 @@ import { formatAbsolute, formatRelative } from "@/lib/format";
 import { useAsync } from "@/lib/hooks";
 import type { AllowlistEntry, AutostartPolicy } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { CollapsibleSection, FeedbackLine, LoadError, PagerFooter, SearchBox, usePagedNames, type Feedback } from "./shared";
+import {
+  CollapsibleSection,
+  FeedbackLine,
+  ListRefreshButton,
+  LoadError,
+  PagerFooter,
+  SearchBox,
+  usePagedNames,
+  type Feedback,
+} from "./shared";
 
 // Retain revoked wake rows so joining again cannot restore permission; edits work while stopped.
 export function WakeListSection({
@@ -67,19 +76,7 @@ export function WakeListSection({
       title={t("wake_list_title")}
       count={!loading && !error ? entries.length : undefined}
       defaultOpen={defaultOpen}
-      actions={
-        <Button
-          variant="outline"
-          size="icon"
-          className="h-7 w-7 shrink-0 text-muted-foreground"
-          onClick={reload}
-          disabled={loading}
-          title={t("access_refresh")}
-          aria-label={t("access_refresh")}
-        >
-          <RotateCw className={loading ? "h-3.5 w-3.5 animate-spin" : "h-3.5 w-3.5"} />
-        </Button>
-      }
+      actions={<ListRefreshButton loading={loading} onClick={reload} />}
     >
       <div className="space-y-3">
         <p className="text-xs text-muted-foreground">{t("wake_list_desc")}</p>

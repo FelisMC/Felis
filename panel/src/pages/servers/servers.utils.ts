@@ -77,6 +77,10 @@ export interface UnifiedServer {
 
 export const labelOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
+export function isClaimable(server: UnifiedServer): boolean {
+  return Boolean(server.claimable && !server.owned && !server.protected);
+}
+
 export function isLive(phase: Phase): boolean {
   return phase === ServerPhase.Running || phase === ServerPhase.Starting || phase === ServerPhase.Stopping;
 }
@@ -158,31 +162,36 @@ function toBaseServer(
   };
 }
 
+export type ServerList =
+  | { kind: "fleet"; servers: FleetServer[] }
+  | { kind: "mine"; servers: MyServerView[] };
+
+function fromFleet(s: FleetServer): UnifiedServer {
+  return {
+    ...toBaseServer(s, s.phase, s.ready),
+    nodeName: s.nodeName,
+    owner: s.owner,
+    endpointAddress: s.endpointAddress,
+    ownerUnknown: s.ownerUnknown,
+    system: s.system,
+  };
+}
+
+function fromMine(s: MyServerView, mineLabel: string): UnifiedServer {
+  return {
+    ...toBaseServer(s, s.phase ?? ServerPhase.Unknown, s.phase === ServerPhase.Running),
+    owner: s.owned ? mineLabel : undefined,
+  };
+}
+
 export function toUnifiedServers(
-  data: FleetServer[] | MyServerView[] | null | undefined,
-  isAdmin: boolean,
+  list: ServerList | null,
   caps: PlatformCapabilities,
   mineLabel: string,
 ): UnifiedServer[] {
-  if (!data) return [];
-  if (isAdmin) {
-    return (data as FleetServer[])
-      .filter((s) => !isDisabledLobbyServer(s.name, caps))
-      .map((s) => ({
-        ...toBaseServer(s, s.phase, s.ready),
-        nodeName: s.nodeName,
-        owner: s.owner,
-        endpointAddress: s.endpointAddress,
-        ownerUnknown: s.ownerUnknown,
-        system: s.system,
-      }));
-  }
-  return (data as MyServerView[])
-    .filter((s) => !isDisabledLobbyServer(s.name, caps))
-    .map((s) => ({
-      ...toBaseServer(s, s.phase ?? "Unknown", s.phase === "Running"),
-      owner: s.owned ? mineLabel : undefined,
-    }));
+  if (!list) return [];
+  const servers = list.kind === "fleet" ? list.servers.map(fromFleet) : list.servers.map((s) => fromMine(s, mineLabel));
+  return servers.filter((s) => !isDisabledLobbyServer(s.name, caps));
 }
 
 export function collectAvailableTags(servers: UnifiedServer[]): TagOption[] {
@@ -222,11 +231,9 @@ export function computeFleetStats(servers: UnifiedServer[]): FleetStats {
   let playersOnline = 0;
   let playersMax = 0;
   for (const s of servers) {
-    const phase = shownPhase(s);
-    if (counts[phase] !== undefined) counts[phase]++;
-    else counts.Unknown++;
-    playersOnline += s.playersOnline ?? 0;
-    playersMax += s.playersMax ?? 0;
+    counts[shownPhase(s)]++;
+    playersOnline += s.playersOnline;
+    playersMax += s.playersMax;
   }
   return { counts, playersOnline, playersMax, total: servers.length };
 }
@@ -247,7 +254,7 @@ export function filterAndSortServers(
   const scored: { s: UnifiedServer; score: number }[] = [];
   for (const s of servers) {
     if (!rowOk(s)) continue;
-    const score = matchScore([s.name, s.displayName ?? "", s.subdomain ?? "", s.owner ?? ""], terms);
+    const score = matchScore([s.name, s.displayName ?? "", s.subdomain, s.owner ?? ""], terms);
     if (score >= 0) scored.push({ s, score });
   }
   // A search leads with the best match; the picked order ranks equal matches.

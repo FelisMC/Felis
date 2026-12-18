@@ -1,5 +1,6 @@
 import { AlertCircle, ChevronDown, Terminal, XCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { BuildStatusBadge } from "@/components/BuildStatusBadge";
 import { LogConsole } from "@/components/LogConsole";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -7,7 +8,7 @@ import { formatAbsolute, formatRelative } from "@/lib/format";
 import type { Build } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { BuildScanPanel } from "../BuildScanPanel";
-import { formatDuration, isActive, STATUS_BADGE_STYLE } from "./imageBuild.utils";
+import { BUILD_ROW_GRID, formatDuration, isActive } from "./imageBuild.utils";
 
 export function ImageBuildRow({
   build,
@@ -39,12 +40,7 @@ export function ImageBuildRow({
 
   return (
     <li className={cn("px-4 py-3 text-xs transition-colors", logsOpen ? "bg-primary/5" : "hover:bg-accent/40")}>
-      <div
-        className={cn(
-          "flex flex-wrap items-center gap-x-3 gap-y-2",
-          "md:grid md:grid-cols-[minmax(0,1fr)_6rem_minmax(0,11rem)_5.5rem_5.5rem_10.5rem] md:gap-4",
-        )}
-      >
+      <div className={cn("flex flex-wrap items-center gap-x-3 gap-y-2", BUILD_ROW_GRID)}>
         <div className="flex w-full min-w-0 flex-col gap-0.5 md:w-auto">
           <span className="font-mono font-medium text-foreground select-all truncate" title={imageTitle}>
             {build.image_ref}
@@ -59,16 +55,13 @@ export function ImageBuildRow({
         </div>
 
         <div className="md:flex md:justify-center">
-          <Badge
-            variant="outline"
+          <BuildStatusBadge
+            status={build.status}
             title={build.status === "pending" ? t("build_queued_hint") : undefined}
-            className={cn(
-              "text-[10px] py-0.5 font-semibold uppercase tracking-wider w-[80px] justify-center px-0 shrink-0",
-              STATUS_BADGE_STYLE[build.status],
-            )}
+            className="w-[80px] shrink-0 justify-center px-0 py-0.5 text-[10px] font-semibold uppercase tracking-wider"
           >
             {t(`build_status_${build.status}`)}
-          </Badge>
+          </BuildStatusBadge>
         </div>
 
         <div className="flex min-w-0 flex-1 items-center text-muted-foreground" title={build.requested_by}>

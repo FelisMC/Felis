@@ -1,7 +1,7 @@
 import { useEffect, useRef, type KeyboardEvent } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import type { LucideIcon } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn, nextRovingIndex } from "@/lib/utils";
 import { useScrollToTop } from "@/components/MainScroll";
 import { useSlidingIndicator } from "@/lib/motion";
 
@@ -29,25 +29,10 @@ export function PageTabs<K extends string>({ tabs, value, onChange, label, idPre
     toTop();
   }, [value, toTop]);
 
-  function resolveTabMoveIndex(key: string, current: number): number {
-    switch (key) {
-      case "Home":
-        return 0;
-      case "End":
-        return tabs.length - 1;
-      case "ArrowLeft":
-        return (current - 1 + tabs.length) % tabs.length;
-      case "ArrowRight":
-        return (current + 1) % tabs.length;
-      default:
-        return -1;
-    }
-  }
-
   function move(event: KeyboardEvent<HTMLDivElement>) {
     const current = tabs.findIndex((tab) => tab.key === value);
-    const next = resolveTabMoveIndex(event.key, current);
-    if (next < 0) return;
+    const next = nextRovingIndex(event.key, current, tabs.length, "horizontal");
+    if (next === null) return;
     event.preventDefault();
     event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')[next]?.focus();
     onChange(tabs[next].key);
@@ -102,7 +87,7 @@ export function LinkTabs({ tabs, label }: { tabs: readonly LinkTab[]; label: str
   const { pathname } = useLocation();
   const indicator = useSlidingIndicator(navRef, '[aria-current="page"]', `${pathname}:${tabs.length}`, "x");
   useEffect(() => {
-    navRef.current?.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    navRef.current?.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [pathname, tabs.length]);
   return (
     <nav ref={navRef} aria-label={label} className={ROW}>

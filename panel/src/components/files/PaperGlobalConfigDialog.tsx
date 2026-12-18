@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { InlineConfirm } from "@/components/InlineConfirm";
 import { MessageLine } from "@/components/MessageLine";
-import { api, humanizeError } from "@/lib/api";
+import { api, errorCode, humanizeError } from "@/lib/api";
 import { useUnsavedGuard } from "@/lib/hooks";
 import type { PaperGlobalConfig, PaperGlobalValues } from "@/lib/types";
 import { ConfigField } from "./ConfigField";
@@ -98,7 +98,7 @@ export function PaperGlobalConfigDialog({ name, onClose, onSaved, disabled = fal
       if (ticket === generation.current) onSaved();
     } catch (reason) {
       if (ticket !== generation.current) return;
-      if ((reason as { code?: string }).code === "file_changed") setConflict(true);
+      if (errorCode(reason) === "file_changed") setConflict(true);
       else setError(reason);
     } finally {
       if (ticket === generation.current) { inFlight.current = false; setBusy(null); }

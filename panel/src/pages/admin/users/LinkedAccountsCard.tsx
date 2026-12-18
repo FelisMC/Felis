@@ -13,6 +13,8 @@ import { api, humanizeError } from "@/lib/api";
 import { formatAbsolute } from "@/lib/format";
 import type { UserDetail } from "@/lib/types";
 
+type LinkSource = "mojang" | "thirdparty";
+
 export function LinkedAccountsCard({ user, onChanged }: { user: UserDetail; onChanged: () => void }) {
   const { t, i18n } = useTranslation("admin");
   const sourceLabel = (source: string) =>
@@ -22,7 +24,7 @@ export function LinkedAccountsCard({ user, onChanged }: { user: UserDetail; onCh
   const [unlinkDlg, setUnlinkDlg] = useState<string | null>(null);
   const [showAdd, setShowAdd] = useState(false);
   const [newUUID, setNewUUID] = useState("");
-  const [newSource, setNewSource] = useState("mojang");
+  const [newSource, setNewSource] = useState<LinkSource>("mojang");
   const [adding, setAdding] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -66,8 +68,8 @@ export function LinkedAccountsCard({ user, onChanged }: { user: UserDetail; onCh
           <CardTitle>
             {t("users_linked_accounts")} ({accounts.length})
           </CardTitle>
-          <Button variant="outline" size="sm" className="gap-1 text-xs" onClick={() => setShowAdd(!showAdd)}>
-            <Link className="h-3.5 w-3.5" />
+          <Button variant="outline" size="sm" onClick={() => setShowAdd(!showAdd)}>
+            <Link />
             {showAdd ? t("common:cancel") : t("users_link_add")}
           </Button>
         </CardHeader>
@@ -76,7 +78,7 @@ export function LinkedAccountsCard({ user, onChanged }: { user: UserDetail; onCh
             <form onSubmit={handleAdd} className="space-y-3 rounded-md border border-border/50 bg-muted/20 p-3">
               <div className="flex gap-2">
                 <div className="flex-1 space-y-2">
-                  <Label htmlFor="user-detail-uuid">Minecraft UUID</Label>
+                  <Label htmlFor="user-detail-uuid">{t("users_link_uuid")}</Label>
                   <Input
                     id="user-detail-uuid"
                     value={newUUID}
@@ -87,7 +89,7 @@ export function LinkedAccountsCard({ user, onChanged }: { user: UserDetail; onCh
                 </div>
                 <div className="w-28 space-y-2">
                   <Label htmlFor="user-detail-link-source">{t("users_link_source")}</Label>
-                  <Select value={newSource} onValueChange={setNewSource}>
+                  <Select value={newSource} onValueChange={(v) => setNewSource(v as LinkSource)}>
                     <SelectTrigger id="user-detail-link-source">
                       <SelectValue />
                     </SelectTrigger>
@@ -99,8 +101,8 @@ export function LinkedAccountsCard({ user, onChanged }: { user: UserDetail; onCh
                 </div>
               </div>
               <InlineError message={err} className="text-xs" />
-              <Button type="submit" disabled={adding || !newUUID.trim()}>
-                {adding ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Link className="h-3.5 w-3.5" />}
+              <Button type="submit" loading={adding} disabled={!newUUID.trim()}>
+                {!adding && <Link />}
                 {t("users_link_confirm")}
               </Button>
             </form>
@@ -123,18 +125,14 @@ export function LinkedAccountsCard({ user, onChanged }: { user: UserDetail; onCh
                   </div>
                   <Button
                     variant="outline"
-                    size="sm"
-                    className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive shrink-0 mr-0.5"
+                    size="icon-sm"
+                    className="mr-0.5 shrink-0 text-muted-foreground hover:text-destructive"
                     disabled={unlinking === acc.mc_uuid}
                     onClick={() => setUnlinkDlg(acc.mc_uuid)}
                     aria-label={t("users_unlink_tooltip")}
                     title={t("users_unlink_tooltip")}
                   >
-                    {unlinking === acc.mc_uuid ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Unlink className="h-3.5 w-3.5" />
-                    )}
+                    {unlinking === acc.mc_uuid ? <Loader2 className="animate-spin" /> : <Unlink />}
                   </Button>
                 </div>
               ))}

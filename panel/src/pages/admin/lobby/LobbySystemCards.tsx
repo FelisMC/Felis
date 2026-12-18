@@ -9,6 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api, humanizeError } from "@/lib/api";
+import { MC_NAME } from "@/lib/naming";
 import { useTier } from "@/lib/tier";
 
 export function BuilderAccess({ ready }: { ready: boolean }) {
@@ -31,7 +32,7 @@ export function BuilderAccess({ ready }: { ready: boolean }) {
     }
   }
 
-  const invalidPlayer = !/^[A-Za-z0-9_]{1,16}$/.test(player.trim());
+  const invalidPlayer = !MC_NAME.test(player.trim());
   return (
     <Card className="overflow-hidden">
       <CardHeader>
@@ -84,7 +85,7 @@ function OwnerMissingHint() {
   return t(supports("converge") ? "missing_hint_owner" : "missing_hint_cluster");
 }
 
-export function CreateSystemServers({ onCreated }: { onCreated: () => void }) {
+function CreateSystemServers({ onCreated }: { onCreated: () => void }) {
   const { t } = useTranslation("lobby");
   const host = useHostTask(["converge"]);
   const done = host.task?.state === "succeeded" ? host.task.id : null;

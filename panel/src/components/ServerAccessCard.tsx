@@ -142,9 +142,10 @@ export function ServerAccessCard({
     if (query.error && !query.data) return <ErrorState error={query.error} onRetry={query.reload} />;
     return (
       <>
-        {!hasCandidates ? (
-          collaborators.length === 0 && <p className="text-xs text-muted-foreground">{t("collaborator_no_candidates")}</p>
-        ) : <div className="grid gap-2 sm:grid-cols-[1fr_1fr_9rem_auto]">
+        {!hasCandidates && collaborators.length === 0 && (
+          <p className="text-xs text-muted-foreground">{t("collaborator_no_candidates")}</p>
+        )}
+        {hasCandidates && <div className="grid gap-2 sm:grid-cols-[1fr_1fr_9rem_auto]">
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -188,9 +189,8 @@ export function ServerAccessCard({
           </Button>
         </div>}
 
-        {collaborators.length === 0 ? (
-          hasCandidates && <p className="text-xs text-muted-foreground">{t("collaborator_empty")}</p>
-        ) : (
+        {collaborators.length === 0 && hasCandidates && <p className="text-xs text-muted-foreground">{t("collaborator_empty")}</p>}
+        {collaborators.length > 0 && (
           <ul className="divide-y divide-border rounded-lg border border-border">
             {collaborators.map((c) => {
               const rowBusy = busyKey === c.user_id;

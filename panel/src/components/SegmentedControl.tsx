@@ -1,5 +1,5 @@
 import { useRef, type KeyboardEvent } from "react";
-import { cn } from "@/lib/utils";
+import { cn, nextRovingIndex } from "@/lib/utils";
 import { useSlidingIndicator } from "@/lib/motion";
 
 export interface Segment<K extends string> {
@@ -18,27 +18,10 @@ export function SegmentedControl<K extends string>({ segments, value, onChange, 
   const groupRef = useRef<HTMLDivElement>(null);
   const indicator = useSlidingIndicator(groupRef, '[aria-checked="true"]', `${value}:${segments.length}`, "x");
 
-  function resolveSegmentIndex(key: string, current: number): number {
-    switch (key) {
-      case "Home":
-        return 0;
-      case "End":
-        return segments.length - 1;
-      case "ArrowLeft":
-      case "ArrowUp":
-        return (current - 1 + segments.length) % segments.length;
-      case "ArrowRight":
-      case "ArrowDown":
-        return (current + 1) % segments.length;
-      default:
-        return -1;
-    }
-  }
-
   function move(event: KeyboardEvent<HTMLDivElement>) {
     const current = segments.findIndex((segment) => segment.key === value);
-    const next = resolveSegmentIndex(event.key, current);
-    if (next < 0) return;
+    const next = nextRovingIndex(event.key, current, segments.length);
+    if (next === null) return;
     event.preventDefault();
     event.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')[next]?.focus();
     onChange(segments[next].key);

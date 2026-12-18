@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { ChevronRight, Link2, UserRound } from "lucide-react";
+import { Link2, UserRound } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ConfirmFooter } from "@/components/ConfirmFooter";
 import { MessageLine } from "@/components/MessageLine";
@@ -7,10 +7,10 @@ import { PageHeader } from "@/components/PageHeader";
 import { ErrorState, Loading } from "@/components/States";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { api, humanizeError } from "@/lib/api";
 import { useAsync, useConfig } from "@/lib/hooks";
 import { useTier } from "@/lib/tier";
-import { cn } from "@/lib/utils";
 import { AccountAPITokensCard } from "@/pages/AccountAPITokens";
 import { AccountSessionsCard } from "@/pages/AccountSessions";
 import { AuthFactorsCard } from "./account/AuthFactorsCard";
@@ -142,16 +142,7 @@ export function Account() {
           })()}
           {identity?.is_admin && !linked && (
             <details className="group mt-4 space-y-3">
-              <summary
-                className={cn(
-                  "flex cursor-pointer list-none items-center gap-2 text-sm font-medium text-muted-foreground",
-                  "transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  "[&::-webkit-details-marker]:hidden",
-                )}
-              >
-                <ChevronRight className="h-4 w-4 shrink-0 transition-transform group-open:rotate-90" />
-                {t("staff_code_alternative")}
-              </summary>
+              <DisclosureSummary>{t("staff_code_alternative")}</DisclosureSummary>
               {codeForm}
             </details>
           )}

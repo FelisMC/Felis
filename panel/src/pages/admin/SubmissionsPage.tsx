@@ -10,9 +10,9 @@ import { cn } from "@/lib/utils";
 import { MessageLine } from "@/components/MessageLine";
 import { Loading, ErrorState, EmptyState } from "@/components/States";
 import { Pagination } from "@/components/Pagination";
-import { api, humanizeError } from "@/lib/api";
+import { api, errorCode, humanizeError } from "@/lib/api";
 import { useAsync } from "@/lib/hooks";
-import type { ApiError, Submission, SubmissionStatus } from "@/lib/types";
+import type { Submission, SubmissionStatus } from "@/lib/types";
 import { AdminSubmissionRow } from "./submissions/AdminSubmissionRow";
 import { ApproveSubmissionDialog } from "./submissions/ApproveSubmissionDialog";
 import { RejectSubmissionDialog } from "./submissions/RejectSubmissionDialog";
@@ -25,8 +25,7 @@ export function SubmissionsPage({ embedded = false }: { embedded?: boolean } = {
   const locale = i18n.language;
   const now = Date.now();
 
-  const [approvingId, setApprovingId] = useState<string | null>(null);
-  const [approvingFallback, setApprovingFallback] = useState<Submission | null>(null);
+  const [approving, setApproving] = useState<Submission | null>(null);
   const [rejectDialogOpen, setRejectDialogOpen] = useState(false);
   const [rejectingId, setRejectingId] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState("");
@@ -37,7 +36,6 @@ export function SubmissionsPage({ embedded = false }: { embedded?: boolean } = {
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   // Session-only map of digests explicitly downloaded by the reviewer in this view.
   const [reviewedDigests, setReviewedDigests] = useState<Record<string, string>>({});
-  // Delete arms the row before firing because deletion also reclaims uploaded build context.
   const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
 
   const [search, setSearch] = useState("");
@@ -69,10 +67,10 @@ export function SubmissionsPage({ embedded = false }: { embedded?: boolean } = {
   );
   const { data, error, loading, reload } = useAsync(listSubmissions, [listSubmissions], { keepPrevious: true });
   const submissions = useMemo<Submission[]>(() => data?.submissions ?? [], [data]);
-  const approvingSub = useMemo(() => {
-    if (!approvingId) return null;
-    return submissions.find((s) => s.id === approvingId) ?? approvingFallback;
-  }, [approvingId, approvingFallback, submissions]);
+  const approvingSub = useMemo(
+    () => approving && (submissions.find((s) => s.id === approving.id) ?? approving),
+    [approving, submissions],
+  );
   const matching = data?.total ?? 0;
 
   // Stat cards and filter counts always reflect the full queue regardless of active filter.
@@ -97,8 +95,7 @@ export function SubmissionsPage({ embedded = false }: { embedded?: boolean } = {
   }
 
   function openApproveDialog(sub: Submission) {
-    setApprovingId(sub.id);
-    setApprovingFallback(sub);
+    setApproving(sub);
     setActionError(null);
   }
 
@@ -109,13 +106,12 @@ export function SubmissionsPage({ embedded = false }: { embedded?: boolean } = {
     setActionError(null);
     try {
       await api.approveSubmission(approvingSub.id, expectedDigest);
-      setApprovingId(null);
-      setApprovingFallback(null);
+      setApproving(null);
       reload();
     } catch (err) {
       setActionError(humanizeError(err));
       // Discard stale local download digest when a newer upload replaced the context.
-      if ((err as Partial<ApiError>).code === "context_changed") {
+      if (errorCode(err) === "context_changed") {
         setReviewedDigests(({ [approvingSub.id]: _stale, ...rest }) => rest);
         reload();
       }
@@ -306,8 +302,7 @@ export function SubmissionsPage({ embedded = false }: { embedded?: boolean } = {
         error={approvingSub ? actionError : null}
         onOpenChange={(o) => {
           if (!o) {
-            setApprovingId(null);
-            setApprovingFallback(null);
+            setApproving(null);
             setActionError(null);
           }
         }}

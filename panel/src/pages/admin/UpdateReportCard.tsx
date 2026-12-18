@@ -9,6 +9,7 @@ import { formatAbsolute, formatRelative, shortCommit } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { UpdateComponent, UpdateComponentState } from "@/lib/types";
 import { CopyCommand } from "./DBBackupCard";
+import { recordState } from "./hostRecord.utils";
 
 // Read host-recorded update checks; available updates require explicit application.
 
@@ -40,27 +41,14 @@ export function UpdateReportCard({ cluster = false }: { cluster?: boolean }) {
   const available = report?.components.filter((c) => c.state === "available") ?? [];
   const selectors = [...new Set(available.map((c) => c.selector).filter((s): s is string => !!s))];
 
-  function resolveReportState(): "loading" | "error" | "never" | "stale" | "ok" {
-    if (!data) return error ? "error" : "loading";
-    if (!report) return "never";
-    return data.stale ? "stale" : "ok";
-  }
-  const state = resolveReportState();
+  const state = recordState(data, error, report !== null);
 
   const badge = (() => {
-    if (state === "never") {
+    if (state === "never" || state === "stale") {
       return (
         <Badge variant="destructive" className="gap-1">
           <AlertTriangle className="h-3 w-3" />
-          {t("versions_status_never")}
-        </Badge>
-      );
-    }
-    if (state === "stale") {
-      return (
-        <Badge variant="destructive" className="gap-1">
-          <AlertTriangle className="h-3 w-3" />
-          {t("versions_status_stale")}
+          {t(`versions_status_${state}`)}
         </Badge>
       );
     }

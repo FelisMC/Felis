@@ -1,4 +1,3 @@
-import { Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ConfirmFooter } from "@/components/ConfirmFooter";
 import { InlineError } from "@/components/MessageLine";
@@ -85,8 +84,7 @@ export function ServerConfigFooter({
               <Button type="button" variant="outline" disabled={submitting} onClick={onDiscard}>
                 {t("settings_discard")}
               </Button>
-              <Button type="button" disabled={!canSubmit} onClick={onSubmit}>
-                {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+              <Button type="button" disabled={!canSubmit} loading={submitting} onClick={onSubmit}>
                 {t("edit_server_submit")}
               </Button>
             </div>

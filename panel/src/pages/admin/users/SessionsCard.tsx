@@ -7,7 +7,7 @@ import { ErrorState, Loading } from "@/components/States";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { api, humanizeError } from "@/lib/api";
+import { api, errorCode, humanizeError } from "@/lib/api";
 import { deviceLabel } from "@/lib/device";
 import { formatAbsolute, formatRelative } from "@/lib/format";
 import { useAsync } from "@/lib/hooks";
@@ -39,7 +39,7 @@ export function SessionsCard({ userId, onChanged }: { userId: string; onChanged:
       onChanged();
     } catch (e) {
       // Session already expired or ended concurrently, so closing and reloading removes the stale entry.
-      if ((e as { code?: string }).code === "session_not_found") {
+      if (errorCode(e) === "session_not_found") {
         setRevokeOneDlg(null);
         reload();
       } else {
@@ -122,8 +122,8 @@ export function SessionsCard({ userId, onChanged }: { userId: string; onChanged:
                       </div>
                       <Button
                         variant="outline"
-                        size="sm"
-                        className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive shrink-0 ml-2 mr-0.5"
+                        size="icon-sm"
+                        className="ml-2 mr-0.5 shrink-0 text-muted-foreground hover:text-destructive"
                         disabled={revoking === s.token_hash}
                         onClick={() => {
                           setErr(null);
@@ -132,11 +132,7 @@ export function SessionsCard({ userId, onChanged }: { userId: string; onChanged:
                         aria-label={t("users_session_revoke_device", { device })}
                         title={t("users_session_revoke_device", { device })}
                       >
-                        {revoking === s.token_hash ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <X className="h-3.5 w-3.5" />
-                        )}
+                        {revoking === s.token_hash ? <Loader2 className="animate-spin" /> : <X />}
                       </Button>
                     </div>
                   );

@@ -4,7 +4,7 @@ import { BINARY_EXTENSION, base64ToBytes, bytesToBase64, decodeText } from "@/co
 import { imageMime } from "@/components/files/imagePreview";
 import { joinPath, SECRET_CONFIG_PATH } from "@/components/files/names";
 import { YAML_FIELDS } from "@/components/files/yamlFields";
-import { api, humanizeError } from "@/lib/api";
+import { api, errorCode, humanizeError } from "@/lib/api";
 import { useUnsavedGuard } from "@/lib/hooks";
 import type { ServerFileEntry } from "@/lib/types";
 import { MAX_READ_BYTES, MAX_WRITE_BYTES, type FileMessage, type OpenFile } from "./serverFiles.utils";
@@ -149,7 +149,6 @@ export function useFileEditor({
     }
     const ticket = ++openingSeq.current;
     setOpening(p);
-    setMsg(null);
     try {
       await readInto(p, ticket);
     } catch (e) {
@@ -190,7 +189,7 @@ export function useFileEditor({
       void load(dir);
       if (open.path === "server.properties") reloadWorlds();
     } catch (e) {
-      if ((e as { code?: string }).code === "file_changed") {
+      if (errorCode(e) === "file_changed") {
         setOpen({ ...open, conflict: true, error: null });
       } else {
         setOpen({ ...open, error: humanizeError(e) });
