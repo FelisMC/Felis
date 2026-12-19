@@ -361,6 +361,26 @@ type failoverState struct {
 	once     sync.Once
 	fences   *cooldownLimiter
 	replicas *cooldownLimiter
+	mu       sync.Mutex
+	lostSeen map[string]time.Time
+}
+
+// watchLost reports how long this API has watched each node stay lost, on the monotonic clock so a stepped wall clock cannot shorten the wait.
+func (a *API) watchLost(lost map[string]time.Time) map[string]time.Duration {
+	a.failover.mu.Lock()
+	defer a.failover.mu.Unlock()
+	now := a.now()
+	seen := make(map[string]time.Time, len(lost))
+	watched := make(map[string]time.Duration, len(lost))
+	for node := range lost {
+		first, ok := a.failover.lostSeen[node]
+		if !ok {
+			first = now
+		}
+		seen[node], watched[node] = first, now.Sub(first)
+	}
+	a.failover.lostSeen = seen
+	return watched
 }
 
 func (a *API) fenceLimiter() *cooldownLimiter {
@@ -406,6 +426,8 @@ func (a *API) FailoverTick(ctx context.Context) error {
 		if err := a.autoFailover(ctx, policy.FailoverPolicy); err != nil {
 			errs = append(errs, err)
 		}
+	} else {
+		a.watchLost(nil)
 	}
 	if policy.ReplicaMinutes > 0 {
 		if err := a.startReplica(ctx, time.Duration(policy.ReplicaMinutes)*time.Minute); err != nil {
@@ -418,11 +440,16 @@ func (a *API) FailoverTick(ctx context.Context) error {
 // autoFailover leaves failed server failovers for manual intervention to avoid automatic retry loops.
 func (a *API) autoFailover(ctx context.Context, policy FailoverPolicy) error {
 	lost, controllerUp, err := a.Distribution.LostNodes(ctx)
-	if err != nil || !controllerUp || len(lost) != 1 {
+	if err != nil {
 		return err
 	}
+	watched := a.watchLost(lost)
+	if !controllerUp || len(lost) != 1 {
+		return nil
+	}
+	wait := time.Duration(policy.AfterMinutes) * time.Minute
 	for node, since := range lost {
-		if since.IsZero() || a.now().Sub(since) < time.Duration(policy.AfterMinutes)*time.Minute {
+		if watched[node] < wait || (!since.IsZero() && a.now().Sub(since) < wait) {
 			return nil
 		}
 		placed, err := a.Distribution.ServersOn(ctx, node)
