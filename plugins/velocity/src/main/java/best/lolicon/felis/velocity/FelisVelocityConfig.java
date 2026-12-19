@@ -11,7 +11,7 @@ import java.util.Locale;
 import java.util.Properties;
 import java.util.function.Consumer;
 
-// Keep login and lobby distinct; missing root-domain disables routing without disabling account linking.
+// Keep login and lobby distinct; without a root-domain every player enters through the entry policy's default.
 final class FelisVelocityConfig {
     static final String ENV_ROOT_DOMAIN = "FELIS_ROOT_DOMAIN";
     static final String ENV_LOGIN = "FELIS_LOGIN_SERVER";
@@ -33,7 +33,7 @@ final class FelisVelocityConfig {
 
     private final Path file;
     private final LinkConfig linkConfig;
-    private final String rootDomain;  // null → routing disabled
+    private final String rootDomain;  // null → no subdomain routing
     private final String loginServer;
     private final String lobbyServer;
     private final String panelHostname;  // null → fall back to console.<root>
@@ -82,13 +82,9 @@ final class FelisVelocityConfig {
         return linkConfig;
     }
 
-    /** rootDomain is the deployment zone, or null when routing should stay disabled. */
+    /** rootDomain is the deployment zone, or null on an install reached by its address, where no host routes to a server. */
     String rootDomain() {
         return rootDomain;
-    }
-
-    boolean routingEnabled() {
-        return rootDomain != null;
     }
 
     /** loginServer is the only server a fresh connection may enter. */

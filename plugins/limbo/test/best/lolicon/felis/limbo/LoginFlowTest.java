@@ -384,7 +384,7 @@ public final class LoginFlowTest {
 
         assertEq("panel host wins", "panel.example.test", GateConfig.panelHost(" panel.example.test ", "example.test"));
         assertEq("console.<root> without it", "console.example.test", GateConfig.panelHost(" ", "example.test"));
-        assertEq("neither: login stays off", null, GateConfig.panelHost(null, ""));
+        assertEq("neither: the link comes from felis-api", null, GateConfig.panelHost(null, ""));
         assertEq("lobby default", "lobby", GateConfig.lobby(null));
         assertEq("lobby set", "hub", GateConfig.lobby(" hub "));
         assertEq("lobby set to nothing: none", "", GateConfig.lobby(" "));

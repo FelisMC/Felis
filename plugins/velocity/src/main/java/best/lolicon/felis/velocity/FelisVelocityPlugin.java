@@ -43,7 +43,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
-/** Velocity side of Felis: /link, /felis, /invite and subdomain routing; routing needs online mode and a root-domain. */
+/** Velocity side of Felis: /link, /felis, /invite and routing; routing needs online mode, and subdomains need a root-domain. */
 @Plugin(
         id = "felis-link",
         name = "Felis Velocity",
@@ -126,13 +126,6 @@ public final class FelisVelocityPlugin {
                     + "this proxy keeps its own servers and routing.");
             return;
         }
-        if (!config.routingEnabled()) {
-            logger.warn("Felis routing DISABLED: no root-domain configured. Add 'root-domain=' to "
-                    + "felis-link.properties (or set " + FelisVelocityConfig.ENV_ROOT_DOMAIN + ") to enable "
-                    + "host-based routing. /link remains available.");
-            return;
-        }
-
         this.apiClient = new FelisApiClient(config.linkConfig());
         this.registry = new ServerRegistry(proxy, logger, config.rootDomain());
         this.serverList = new ServerListSource(apiClient::listServers, dataDirectory.resolve(SERVER_LIST_FILE));
@@ -477,8 +470,8 @@ public final class FelisVelocityPlugin {
         }
         if (!routingActive) {
             source.sendMessage(Component.text(
-                    zh ? "  routing: 已禁用" + (onlineMode ? "（未设置 root-domain）" : "（离线模式）")
-                       : "  routing: disabled" + (onlineMode ? " (no root-domain set)" : " (offline mode)"),
+                    zh ? (onlineMode ? "  routing: 未就绪，见代理日志" : "  routing: 已禁用（离线模式）")
+                       : (onlineMode ? "  routing: not ready; see the proxy log" : "  routing: disabled (offline mode)"),
                     NamedTextColor.YELLOW));
             source.sendMessage(Component.text(
                     zh ? "  /felis help 查看命令" : "  /felis help for commands", NamedTextColor.GRAY));

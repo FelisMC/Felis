@@ -70,7 +70,7 @@ final class LoginFlow {
     private final Gate gate;
     private final FelisApiClient api;
     private final LinkClient link;
-    private final String consoleUrl;
+    private final String consoleUrl; // null on an install reached by its address
     private final long timeoutMillis;
     private final boolean hasLobby;
     private final LongSupplier clock;
@@ -170,8 +170,8 @@ final class LoginFlow {
                     + "; the code is still sent in chat");
         }
         seat.chat("§e[Felis] 绑定码 / Code: §6" + code.code());
-        seat.chat("§e[Felis] 用系统浏览器打开 §b" + url + " §e完成登录（勿用微信/QQ内置浏览器）。");
-        seat.chat("§7Open " + url + " in your system browser (not WeChat/QQ) to finish.");
+        seat.chat("§e[Felis] 用系统浏览器打开 " + (url == null ? "Felis 面板" : "§b" + url + " §e") + "完成登录（勿用微信/QQ内置浏览器）。");
+        seat.chat("§7Open " + (url == null ? "the Felis panel" : url) + " in your system browser (not WeChat/QQ) to finish.");
 
         long deadline = clock.getAsLong() + timeoutMillis;
         track(id, gate.runTimerAsync(() -> pollOnce(id, deadline), POLL_PERIOD_TICKS, POLL_PERIOD_TICKS));

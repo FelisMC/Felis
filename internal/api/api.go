@@ -93,6 +93,9 @@ type API struct {
 	// PanelPort goes into panel URLs when the console is not served on 443; zero leaves it out.
 	PanelPort int
 
+	// HostAddress is the node address console URLs use when neither a hostname nor RootDomain is set.
+	HostAddress string
+
 	// LookupHost resolves a console hostname before the admin console moves there; nil uses the system resolver.
 	LookupHost func(ctx context.Context, host string) ([]string, error)
 
@@ -215,10 +218,13 @@ func (a *API) adminURL() string {
 	return a.consoleURL(a.AdminHostname, naming.AdminHostPrefix)
 }
 
-// consoleURL falls back to prefix+RootDomain for an unset host and adds PanelPort unless it is 0 or 443.
+// consoleURL falls back to prefix+RootDomain, then HostAddress, for an unset host and adds PanelPort unless it is 0 or 443.
 func (a *API) consoleURL(host, prefix string) string {
 	if host == "" && a.RootDomain != "" {
 		host = prefix + a.RootDomain
+	}
+	if host == "" {
+		host = a.HostAddress
 	}
 	if host == "" {
 		return ""

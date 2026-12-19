@@ -33,7 +33,7 @@ final class ServerRegistry {
     ServerRegistry(ProxyServer proxy, Logger log, String rootDomain) {
         this.proxy = proxy;
         this.log = log;
-        this.rootDomain = rootDomain.toLowerCase(Locale.ROOT);
+        this.rootDomain = rootDomain == null ? null : rootDomain.toLowerCase(Locale.ROOT);
     }
 
     /** refresh reconciles registrations against a freshly fetched server list. */
@@ -103,7 +103,7 @@ final class ServerRegistry {
 
     /** resolveByHost maps {@code subdomain.<root_domain>} to its current view. */
     Optional<ServerView> resolveByHost(String host) {
-        if (host == null) {
+        if (host == null || rootDomain == null) {
             return Optional.empty();
         }
         String h = host.toLowerCase(Locale.ROOT);

@@ -89,25 +89,20 @@ public final class FelisLimboPlugin extends LimboPlugin implements Listener {
         }
         experience = ExperienceConfig.loadOrDefaults(ExperienceConfig.PATH, msg -> LOG.warning("FelisLimbo: " + msg));
         String panelHost = GateConfig.panelHost(System.getenv("FELIS_PANEL_HOSTNAME"), System.getenv("FELIS_ROOT_DOMAIN"));
-        if (panelHost == null) {
-            LOG.warning("FelisLimbo: neither FELIS_PANEL_HOSTNAME nor FELIS_ROOT_DOMAIN set — cannot build the console login link");
-            logLoginOff();
-            return;
-        }
-        String consoleUrl = "https://" + panelHost;
+        String consoleUrl = panelHost == null ? null : "https://" + panelHost;
         String lobby = GateConfig.lobby(System.getenv("FELIS_LOBBY_SERVER"));
         long timeoutMillis = GateConfig.loginTimeoutSeconds(System.getenv("FELIS_LOGIN_TIMEOUT_SECONDS") != null
                 ? System.getenv("FELIS_LOGIN_TIMEOUT_SECONDS")
                 : Long.toString(experience.number("loginTimeoutSeconds", GateConfig.DEFAULT_TIMEOUT_SECONDS))) * 1000L;
         this.flow = new LoginFlow(new LimboGate(), new FelisApiClient(cfg), new LinkClient(cfg),
                 consoleUrl, timeoutMillis, !lobby.isEmpty(), System::currentTimeMillis, LOG);
-        LOG.info("FelisLimbo: login flow ON — console=" + consoleUrl
+        LOG.info("FelisLimbo: login flow ON — console=" + (consoleUrl == null ? "from felis-api" : consoleUrl)
                 + ", lobby=" + (lobby.isEmpty() ? "none" : lobby) + ", window=" + (timeoutMillis / 1000) + "s");
     }
 
     private static void logLoginOff() {
-        LOG.warning("FelisLimbo: login flow OFF (missing FELIS_API_BASE_URL/FELIS_SERVICE_TOKEN "
-                + "or FELIS_ROOT_DOMAIN) — serving readiness only; this gate will NOT authenticate players");
+        LOG.warning("FelisLimbo: login flow OFF (missing FELIS_API_BASE_URL/FELIS_SERVICE_TOKEN) "
+                + "— serving readiness only; this gate will NOT authenticate players");
     }
 
     @EventHandler

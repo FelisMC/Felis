@@ -32,9 +32,10 @@ final class LoginBook {
         Component page = Component.text(settings.text("bookHeading", "Felis 登录 / Login") + "\n\n")
                 .append(Component.text("绑定码 / Code:\n"))
                 .append(Component.text(code + "\n\n").color(NamedTextColor.GOLD))
-                .append(Component.text(settings.text("bookAction", "▶ 点此打开登录页\n▶ Open login page") + "\n")
-                        .color(NamedTextColor.AQUA)
-                        .clickEvent(ClickEvent.openUrl(url)))
+                .append(url == null ? Component.empty()
+                        : Component.text(settings.text("bookAction", "▶ 点此打开登录页\n▶ Open login page") + "\n")
+                                .color(NamedTextColor.AQUA)
+                                .clickEvent(ClickEvent.openUrl(url)))
                 .append(Component.text("\n" + settings.text("bookHelp", "在系统浏览器中完成。\nUse your SYSTEM browser —\nnot WeChat / QQ (passkey\nwon't work there)."))
                         .color(NamedTextColor.GRAY));
         return Book.book(Component.text(settings.text("bookTitle", "Felis Login")),

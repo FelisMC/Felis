@@ -41,7 +41,7 @@ final class GateConfig {
         return DEFAULT_TIMEOUT_SECONDS;
     }
 
-    /** Returns FELIS_PANEL_HOSTNAME, else console.&lt;root domain&gt;, else null (login flow stays off). */
+    /** Returns FELIS_PANEL_HOSTNAME, else console.&lt;root domain&gt;, else null (the link comes from felis-api). */
     static String panelHost(String panelHostname, String rootDomain) {
         String host = trimmed(panelHostname);
         if (host != null) {

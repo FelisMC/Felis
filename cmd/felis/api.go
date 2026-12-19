@@ -489,6 +489,7 @@ func buildAPIHandler(d apiBuildDeps, stderr io.Writer) (*api.API, error) {
 		AdminHostname:           cfg.Auth.AdminHostname,
 		PanelHostname:           cfg.Auth.PanelHostname,
 		PanelPort:               panelLinkPort(cfg.Auth),
+		HostAddress:             os.Getenv("FELIS_HOST_IP"),
 		WakeCooldown:            30 * time.Second,
 		BackupCooldown:          d.rcfg.ManualCooldown,
 		BackupStoreCap:          d.rcfg.MaxLocalBytes,
