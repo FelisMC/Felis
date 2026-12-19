@@ -317,20 +317,51 @@ func cmdArtifactCache(args []string, _, stderr io.Writer) int {
 // vanillaMaxTickTime is the game's default watchdog limit in milliseconds.
 const vanillaMaxTickTime = "60000"
 
-// writeWatchdog turns the game's hang watchdog off for a server that hibernates, since a long freeze looks like a hang to it, and back on when it no longer does.
+// savedMaxTickTime holds the owner's max-tick-time while hibernation keeps the watchdog off.
+var savedMaxTickTime = filepath.FromSlash(software.ManagedDir + "/max-tick-time")
+
+// writeWatchdog turns the game's hang watchdog off for a server that hibernates, since a long freeze looks like a hang to it, and restores the owner's value when it no longer does.
 func writeWatchdog(dataDir string, off bool) error {
 	path := filepath.Join(dataDir, "server.properties")
 	content, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("read %s: %w", path, err)
 	}
-	switch {
-	case off:
-		content = upsertProperty(content, "max-tick-time", "-1")
-	case strings.Contains("\n"+string(content), "\nmax-tick-time=-1"):
-		content = upsertProperty(content, "max-tick-time", vanillaMaxTickTime)
-	default:
+	saved := filepath.Join(dataDir, savedMaxTickTime)
+	current, set := propertyValue(content, "max-tick-time")
+	if off {
+		if current == "-1" {
+			return nil
+		}
+		if !set {
+			current = vanillaMaxTickTime
+		}
+		if err := writeFileMode(saved, []byte(current)); err != nil {
+			return err
+		}
+		return writeFileMode(path, upsertProperty(content, "max-tick-time", "-1"))
+	}
+	prior, err := os.ReadFile(saved)
+	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	return writeFileMode(path, content)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", saved, err)
+	}
+	if current == "-1" {
+		if err := writeFileMode(path, upsertProperty(content, "max-tick-time", strings.TrimSpace(string(prior)))); err != nil {
+			return err
+		}
+	}
+	return os.Remove(saved)
+}
+
+// propertyValue is the last value server.properties gives key, as the game reads it.
+func propertyValue(content []byte, key string) (value string, set bool) {
+	for _, line := range strings.Split(string(content), "\n") {
+		if v, ok := strings.CutPrefix(line, key+"="); ok {
+			value, set = strings.TrimSpace(v), true
+		}
+	}
+	return value, set
 }
