@@ -374,6 +374,48 @@ func TestInternalRestoreScopesBackupsToCurrentOwner(t *testing.T) {
 	}
 }
 
+func TestLongerRetentionKeepsExistingBackupsLonger(t *testing.T) {
+	ctx := context.Background()
+	sfx := suffix(t)
+	created := time.Now().UTC().Truncate(time.Second).Add(-24 * time.Hour)
+	seed := func(id, reason string, keep time.Duration) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx,
+			`INSERT INTO world_backups (id, server_name, backup_ref, size_bytes, reason, status, created_at, expires_at)
+			 VALUES ($1, $2, $3, 1, $4, 'present', $5, $6)`,
+			id, "keep-"+sfx, "/archives/"+id+".tar.gz", reason, created, created.Add(keep)); err != nil {
+			t.Fatalf("seed %s: %v", id, err)
+		}
+	}
+	released, manual := "bk-rel-"+sfx, "bk-man-"+sfx
+	seed(released, reaper.ReasonReleased, 30*reaper.Day)
+	seed(manual, "manual", 30*reaper.Day)
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(context.Background(), `DELETE FROM world_backups WHERE id IN ($1, $2)`, released, manual)
+	})
+
+	if err := repo.ExtendBackupRetention(ctx, map[string]time.Duration{
+		reaper.ReasonReleased: 365 * reaper.Day,
+		"manual":              7 * reaper.Day,
+	}); err != nil {
+		t.Fatalf("ExtendBackupRetention: %v", err)
+	}
+	expiry := func(id string) time.Time {
+		t.Helper()
+		var at time.Time
+		if err := db.QueryRowContext(ctx, `SELECT expires_at FROM world_backups WHERE id = $1`, id).Scan(&at); err != nil {
+			t.Fatalf("read %s: %v", id, err)
+		}
+		return at.UTC()
+	}
+	if got, want := expiry(released), created.Add(365*reaper.Day); !got.Equal(want) {
+		t.Fatalf("released archive expires %s, want %s after the retention was raised", got, want)
+	}
+	if got, want := expiry(manual), created.Add(30*reaper.Day); !got.Equal(want) {
+		t.Fatalf("manual backup expires %s, want %s: shorter retention must not cut a kept backup short", got, want)
+	}
+}
+
 func TestBackupEvictionPrefersHeaviestOwner(t *testing.T) {
 	ctx := context.Background()
 	st := reaper.NewPGStore(db)

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"felis.lolicon.best/internal/archivepolicy"
+	"felis.lolicon.best/internal/backupjob"
 	"felis.lolicon.best/internal/reaper"
 )
 
@@ -187,6 +188,7 @@ func (a *API) writeArchivePolicy(w http.ResponseWriter, r *http.Request, revisio
 		return
 	}
 	raw := []byte("null")
+	rc := a.ArchivePolicy.Host
 	if p != nil {
 		var err error
 		raw, err = json.Marshal(p)
@@ -194,6 +196,18 @@ func (a *API) writeArchivePolicy(w http.ResponseWriter, r *http.Request, revisio
 			writeError(w, r, err)
 			return
 		}
+		p.Apply(&rc)
+	}
+	// Longer retention also covers backups already kept; shorter retention applies to new ones only.
+	if err := a.Repo.ExtendBackupRetention(r.Context(), map[string]time.Duration{
+		"manual":                   rc.ManualRetention,
+		backupjob.ReasonPreRestore: rc.ManualRetention,
+		backupjob.ReasonScheduled:  rc.ScheduledRetention,
+		reaper.ReasonInactive:      rc.Retention,
+		reaper.ReasonReleased:      rc.Retention,
+	}); err != nil {
+		writeError(w, r, err)
+		return
 	}
 	if err := a.Repo.CompareAndSetSetting(r.Context(), archivepolicy.Key, expected, raw); err != nil {
 		writeError(w, r, err)

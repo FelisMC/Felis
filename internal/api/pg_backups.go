@@ -147,6 +147,18 @@ func (p *PGRepo) ExpireBackup(ctx context.Context, id string, at time.Time) erro
 	return nil
 }
 
+func (p *PGRepo) ExtendBackupRetention(ctx context.Context, byReason map[string]time.Duration) error {
+	for reason, keep := range byReason {
+		if _, err := p.db.ExecContext(ctx,
+			`UPDATE world_backups SET expires_at = created_at + make_interval(secs => $2)
+			 WHERE status = 'present' AND reason = $1 AND expires_at < created_at + make_interval(secs => $2)`,
+			reason, keep.Seconds()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (p *PGRepo) LastBackupRequest(ctx context.Context, serverName string, since time.Time) (time.Time, error) {
 	var at sql.NullTime
 	err := p.db.QueryRowContext(ctx,

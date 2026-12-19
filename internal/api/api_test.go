@@ -1523,6 +1523,8 @@ func (f *fakeRepo) ExpireBackup(_ context.Context, id string, at time.Time) erro
 	return ErrNotFound
 }
 
+func (f *fakeRepo) ExtendBackupRetention(context.Context, map[string]time.Duration) error { return nil }
+
 func (f *fakeRepo) UserByUsername(_ context.Context, username string) (*StaffUser, error) {
 	if u, ok := f.staff[username]; ok {
 		cp := *u

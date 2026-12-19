@@ -315,6 +315,8 @@ type Repo interface {
 	BackupByID(ctx context.Context, id string) (*BackupRecord, error)
 	// ExpireBackup removes restore and budget eligibility immediately; retention and offsite sync clean up archive bytes later.
 	ExpireBackup(ctx context.Context, id string, at time.Time) error
+	// ExtendBackupRetention moves kept backups' expiry out to the given retention by reason; it never brings one closer.
+	ExtendBackupRetention(ctx context.Context, byReason map[string]time.Duration) error
 	// LastBackupRequest returns zero when no manual backup was accepted at or after since.
 	LastBackupRequest(ctx context.Context, serverName string, since time.Time) (time.Time, error)
 	BackupStoreBytes(ctx context.Context) (int64, error)

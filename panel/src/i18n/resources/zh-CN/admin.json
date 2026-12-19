@@ -557,7 +557,7 @@
   "retention_clear": "恢复为安装时设置",
   "retention_clear_confirm": "恢复后改用 felis.toml 中的 [archive] 与 [audit] 设置，此处保存的数值将被丢弃。",
   "retention_unsaved": "有未保存的更改。",
-  "retention_live": "保存后立即生效。",
+  "retention_live": "保存后立即生效。延长保留天数时，现有备份与归档的保留期一并延长；缩短保留天数只影响之后创建的备份。",
   "retention_save": "保存保留设置",
   "failover_save": "保存故障切换设置",
   "heartbeat_title": "监控心跳",

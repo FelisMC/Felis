@@ -561,7 +561,7 @@
   "retention_clear": "Restore install-time settings",
   "retention_clear_confirm": "felis.toml's [archive] and [audit] settings apply again, and the values saved here are discarded.",
   "retention_unsaved": "There are unsaved changes.",
-  "retention_live": "Changes take effect when saved.",
+  "retention_live": "Changes take effect when saved. A longer retention also extends backups and archives already kept; a shorter retention applies only to backups created afterwards.",
   "retention_save": "Save retention settings",
   "failover_save": "Save failover setting",
   "heartbeat_title": "Monitoring heartbeat",
