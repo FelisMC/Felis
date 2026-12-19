@@ -115,7 +115,7 @@ func (a *API) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	a.audit(r, "user.create", u.ID)
+	a.auditDetail(r, "user.create", u.ID, map[string]any{"username": u.Username, "role": u.Role})
 	writeJSON(w, http.StatusCreated, u)
 }
 
@@ -161,13 +161,16 @@ func (a *API) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	before, err := a.Repo.UserDetail(r.Context(), id)
+	if err != nil {
+		writeLookupError(w, r, err)
+		return
+	}
 	// Only local break-glass recovery may demote the owner; profile edits remain allowed.
-	if body.Role != nil && !isOwnerRole(*body.Role) {
-		if d, err := a.Repo.UserDetail(r.Context(), id); err == nil && isOwnerRole(d.Role) {
-			writeError(w, r, newError(http.StatusForbidden, codeOwnerProtected,
-				"the owner account's role cannot be changed from the panel"))
-			return
-		}
+	if body.Role != nil && !isOwnerRole(*body.Role) && isOwnerRole(before.Role) {
+		writeError(w, r, newError(http.StatusForbidden, codeOwnerProtected,
+			"the owner account's role cannot be changed from the panel"))
+		return
 	}
 
 	if body.Username != nil {
@@ -200,7 +203,17 @@ func (a *API) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	a.audit(r, "user.patch", id)
+	change := map[string]any{}
+	if body.Username != nil {
+		change["username_from"], change["username_to"] = before.Username, u.Username
+	}
+	if body.Email != nil {
+		change["email_changed"] = true
+	}
+	if body.Role != nil {
+		change["role_from"], change["role_to"] = before.Role, u.Role
+	}
+	a.auditDetail(r, "user.patch", id, change)
 	writeJSON(w, http.StatusOK, u)
 }
 
@@ -373,7 +386,10 @@ func (a *API) handleSetQuotas(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	a.audit(r, "user.set_quotas", id)
+	a.auditDetail(r, "user.set_quotas", id, map[string]any{
+		"max_servers": body.MaxServers, "max_cpu_milli": body.MaxCPUMilli,
+		"max_memory_mb": body.MaxMemoryMB, "max_storage_gb": body.MaxStorageGB,
+	})
 	writeJSON(w, http.StatusOK, v)
 }
 
@@ -562,7 +578,7 @@ func (a *API) handleUnlinkAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	a.audit(r, "user.unlink_account", userID)
+	a.auditDetail(r, "user.unlink_account", userID, map[string]any{"mc_uuid": mcUUID})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "mc_uuid": mcUUID})
 }
 
@@ -613,7 +629,7 @@ func (a *API) handleLinkAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	a.audit(r, "user.link_account", userID)
+	a.auditDetail(r, "user.link_account", userID, map[string]any{"mc_uuid": mcUUID, "auth_source": body.AuthSource})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":          true,
 		"mc_uuid":     mcUUID,
