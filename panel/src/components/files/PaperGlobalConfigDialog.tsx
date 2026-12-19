@@ -136,7 +136,7 @@ export function PaperGlobalConfigDialog({ name, onClose, onSaved, disabled = fal
           );
         }
         if (!config) {
-          return <Button variant="outline" disabled={disabled} onClick={() => void read()}>{t("common:retry")}</Button>;
+          return <Button variant="outline" disabled={disabled} onClick={() => void read()}>{t("common:try_again")}</Button>;
         }
         return (
           <div className="max-h-[50vh] min-w-0 space-y-4 overflow-y-auto rounded-md border border-border p-3 sm:p-4">

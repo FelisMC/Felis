@@ -131,6 +131,15 @@ export function knownZone(zone: string): boolean {
   }
 }
 
+// canonicalZone spells a zone as the IANA database does, since the API matches zone names case-sensitively.
+export function canonicalZone(zone: string): string {
+  try {
+    return new Intl.DateTimeFormat("en-US", { timeZone: zone.trim() }).resolvedOptions().timeZone;
+  } catch {
+    return zone;
+  }
+}
+
 // wallAsUTC reads the clock of `zone` at an instant as if it were UTC.
 export function wallAsUTC(at: number, zone: string): number {
   const parts = new Intl.DateTimeFormat("en-US", {
@@ -231,7 +240,7 @@ export function toInput(f: Form): ScheduleInput {
     every_minutes: f.mode === "interval" ? f.every : 0,
     minute_of_day: f.mode === "daily" ? h * 60 + m : 0,
     weekdays: once ? ALL_DAYS : f.weekdays,
-    timezone: f.timezone,
+    timezone: canonicalZone(f.timezone),
     run_once_at: at === null ? null : new Date(at).toISOString(),
     max_runs: once ? 0 : Number(f.maxRuns || 0),
     warn_minutes: f.warn,
