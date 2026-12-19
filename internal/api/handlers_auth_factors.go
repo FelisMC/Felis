@@ -421,24 +421,14 @@ func (a *API) handleTOTPDelete(w http.ResponseWriter, r *http.Request) {
 	if !requireNoAPIKey(w, r, p) {
 		return
 	}
-	if staffRole(p.Role) && !p.EmailVerified {
-		creds, err := a.Repo.PasskeyCredentialsForUser(r.Context(), p.UserID)
-		if err != nil {
-			writeError(w, r, err)
-			return
-		}
-		hasAlt := hasVerifiedPasskey(creds)
-		if !hasAlt {
-			hasAlt, err = a.userHasOwnerPassword(r.Context(), p.UserID, p.Role)
-			if err != nil {
-				writeError(w, r, err)
-				return
-			}
-		}
-		if !hasAlt {
-			writeError(w, r, newError(http.StatusConflict, "last_auth_factor", "add another sign-in method before removing your authenticator app"))
-			return
-		}
+	hasAlt, err := a.signsInWithoutTOTP(r.Context(), p)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if !hasAlt {
+		writeError(w, r, newError(http.StatusConflict, "last_auth_factor", "add another sign-in method before removing your authenticator app"))
+		return
 	}
 	if err := a.Repo.DeleteTOTP(r.Context(), p.UserID); err != nil {
 		writeError(w, r, err)
@@ -447,6 +437,23 @@ func (a *API) handleTOTPDelete(w http.ResponseWriter, r *http.Request) {
 	a.revokeOtherSessionsAfter(r, "totp removal")
 	a.audit(r, "account.totp_removed", "")
 	writeJSON(w, http.StatusOK, map[string]any{"enabled": false})
+}
+
+// signsInWithoutTOTP reports whether a sign-in method that works on this host remains once the authenticator app is gone.
+func (a *API) signsInWithoutTOTP(ctx context.Context, p *Principal) (bool, error) {
+	if p.EmailVerified && a.mailer(ctx) != nil {
+		return true, nil
+	}
+	if a.Passkey != nil {
+		creds, err := a.Repo.PasskeyCredentialsForUser(ctx, p.UserID)
+		if err != nil || hasVerifiedPasskey(creds) {
+			return err == nil, err
+		}
+	}
+	if staffRole(p.Role) {
+		return a.userHasOwnerPassword(ctx, p.UserID, p.Role)
+	}
+	return a.Repo.IsLinked(ctx, p.UserID)
 }
 
 var errAuthBusy = newError(http.StatusTooManyRequests, "rate_limited", "authentication busy; retry shortly").retryAfter(2 * time.Second)

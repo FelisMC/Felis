@@ -161,5 +161,7 @@
   "totp_card_title": "Authenticator and password",
   "totp_card_desc": "Manage the TOTP authenticator used for sign-in. The owner account can also set, change or remove its sign-in password here.",
   "totp_remove_btn": "Remove authenticator",
+  "totp_remove_title": "Remove TOTP authenticator",
+  "totp_remove_desc": "Authenticator codes will no longer sign in to this account, and sessions on other devices are signed out. Removal requires another sign-in method that still works.",
   "totp_enabled_label": "TOTP authenticator enabled"
 }

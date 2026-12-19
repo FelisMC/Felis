@@ -160,5 +160,7 @@
   "totp_card_title": "认证器与密码",
   "totp_card_desc": "管理用于登录的 TOTP 认证器；所有者账户还可在此设置、修改或移除登录密码。",
   "totp_remove_btn": "移除认证器",
+  "totp_remove_title": "移除 TOTP 认证器",
+  "totp_remove_desc": "移除后将无法再用认证器验证码登录，其他设备上的会话也会退出。仅当账户仍有其他可用的登录方式时才能移除。",
   "totp_enabled_label": "TOTP 认证器已启用"
 }

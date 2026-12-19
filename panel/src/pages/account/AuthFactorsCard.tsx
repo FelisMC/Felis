@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { InlineError } from "@/components/MessageLine";
 import { OwnerPasswordForm } from "@/components/OwnerPasswordForm";
 import { TotpQrButton } from "@/components/TotpQrButton";
@@ -20,6 +21,7 @@ export function AuthFactorsCard({ isOwner }: { isOwner: boolean }) {
   const [code, setCode] = useState("");
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function beginEnroll() {
@@ -55,17 +57,8 @@ export function AuthFactorsCard({ isOwner }: { isOwner: boolean }) {
   }
 
   async function removeTOTP() {
-    if (busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await api.totpDelete();
-      totp.reload();
-    } catch (err) {
-      setError(humanizeError(err));
-    } finally {
-      setBusy(false);
-    }
+    await api.totpDelete();
+    totp.reload();
   }
 
   async function copySecret() {
@@ -87,10 +80,18 @@ export function AuthFactorsCard({ isOwner }: { isOwner: boolean }) {
             <CheckCircle2 className="h-4 w-4 text-primary" />
             {t("account:totp_enabled_label")}
           </div>
-          <Button variant="outline" size="sm" disabled={busy} onClick={() => void removeTOTP()}>
+          <Button variant="outline" size="sm" disabled={busy} onClick={() => setConfirmRemove(true)}>
             <Trash2 className="mr-1.5 h-3.5 w-3.5" />
             {t("account:totp_remove_btn")}
           </Button>
+          <ConfirmDialog
+            open={confirmRemove}
+            onOpenChange={setConfirmRemove}
+            title={t("account:totp_remove_title")}
+            description={t("account:totp_remove_desc")}
+            confirmLabel={t("account:totp_remove_btn")}
+            onConfirm={removeTOTP}
+          />
         </div>
       );
     }
