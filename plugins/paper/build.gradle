@@ -13,11 +13,21 @@ java {
 }
 
 repositories {
-    mavenCentral()
-    maven {
-        name = 'papermc'
-        url = 'https://repo.papermc.io/repository/maven-public/'
+    // Maven Central is never asked for Paper's own artifacts, so its rate limit cannot fail their lookup.
+    exclusiveContent {
+        forRepository {
+            maven {
+                name = 'papermc'
+                url = 'https://repo.papermc.io/repository/maven-public/'
+            }
+        }
+        filter {
+            includeGroup 'io.papermc.paper'
+            includeGroup 'com.mojang'
+            includeGroup 'net.md-5'
+        }
     }
+    mavenCentral()
 }
 
 dependencies {

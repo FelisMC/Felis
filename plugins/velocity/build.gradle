@@ -17,11 +17,17 @@ java {
 }
 
 repositories {
-    mavenCentral()
-    maven {
-        name = 'papermc'
-        url = 'https://repo.papermc.io/repository/maven-public/'
+    // Maven Central is never asked for Velocity artifacts, so its rate limit cannot fail their lookup.
+    exclusiveContent {
+        forRepository {
+            maven {
+                name = 'papermc'
+                url = 'https://repo.papermc.io/repository/maven-public/'
+            }
+        }
+        filter { includeGroup 'com.velocitypowered' }
     }
+    mavenCentral()
 }
 
 dependencies {

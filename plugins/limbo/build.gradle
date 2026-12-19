@@ -8,11 +8,17 @@ version = '0.1.0'
 // Emits Java 17 bytecode (options.release below); building needs a JDK >= 21 to read Limbo's class-file major 65.
 
 repositories {
-    mavenCentral()
-    maven {
-        name = 'loohp'
-        url = 'https://repo.loohpjames.com/repository'
+    // Maven Central is never asked for Limbo, so its rate limit cannot fail its lookup.
+    exclusiveContent {
+        forRepository {
+            maven {
+                name = 'loohp'
+                url = 'https://repo.loohpjames.com/repository'
+            }
+        }
+        filter { includeGroup 'com.loohp' }
     }
+    mavenCentral()
 }
 
 // The shared link core is a source include, so it compiles into this jar with nothing to shade.
