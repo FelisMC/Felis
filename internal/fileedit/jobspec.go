@@ -49,6 +49,7 @@ type JobParams struct {
 	UploadSize   int64
 	UploadSHA256 string
 	Overwrite    bool
+	StorageLeft  *int64
 	// Async marks uploads or unzips whose completion is read later through Ops.
 	Async        bool
 	WorldPVC     string
@@ -170,6 +171,9 @@ func buildFilesJobArgs(p JobParams) []string {
 		if p.Overwrite {
 			args = append(args, "--overwrite")
 		}
+	}
+	if p.StorageLeft != nil {
+		args = append(args, "--storage-left", strconv.FormatInt(max(*p.StorageLeft, 0), 10))
 	}
 	return args
 }

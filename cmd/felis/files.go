@@ -34,6 +34,7 @@ func cmdFiles(args []string, stdout, stderr io.Writer) int {
 	size := fs.Int64("size", -1, "upload only: the byte count the fetched file must have")
 	sum := fs.String("sha256", "", "write and upload: the SHA-256 (hex) the content or the fetched file must have")
 	overwrite := fs.Bool("overwrite", false, "upload and unzip: replace files already there")
+	storageLeft := fs.Int64("storage-left", -1, "upload, unzip and copy: bytes the server's storage allotment has left (negative = unknown)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -55,6 +56,9 @@ func cmdFiles(args []string, stdout, stderr io.Writer) int {
 	limitHeapToCgroup()
 	req := fileedit.Request{
 		Op: *op, Path: *path, To: *to, Query: *query, Cursor: *cursor, Paths: selected, Expect: *expect, CreateOnly: *createOnly, Overwrite: *overwrite,
+	}
+	if *storageLeft >= 0 {
+		req.StorageLeft = storageLeft
 	}
 	stop, code := attachFileRequestPayload(&req, *sourceURL, *sum, *size, stderr)
 	if stop != nil {

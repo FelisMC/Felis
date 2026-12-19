@@ -160,7 +160,7 @@ func cmdAPI(args []string, stdout, stderr io.Writer) int {
 		worldResolver = distribution.Resolve
 	}
 	restorer, backuper, exporter := newAPIWorldServices(cl, clientset, cfg, felisImage, backupPVC, worldResolver, distribution, stderr)
-	files, diskFiles, fileStage, fileBrowser := newAPIFileEditor(clientset, cfg, felisImage, worldResolver, stderr)
+	files, diskFiles, fileStage, fileBrowser := newAPIFileEditor(clientset, cfg, felisImage, worldResolver, storageLeft(cl, cfg.K8s.Namespace), stderr)
 
 	repo := api.NewPGRepo(drv.DB())
 	if err := api.RegisterStorePool(drv.DB()); err != nil {
@@ -352,14 +352,31 @@ func newAPIWorldServices(cl client.Client, clientset *kubernetes.Clientset, cfg 
 	return restorer, backuper, exporter
 }
 
-func newAPIFileEditor(clientset *kubernetes.Clientset, cfg *config.Config, felisImage string, worldResolver func(context.Context, string) (placement.World, error), stderr io.Writer) (api.FileEditor, *fileedit.Editor, *fileedit.Stage, *fileedit.Browser) {
+// storageLeft is a server's storage allotment minus its last disk scan, nil before the first scan.
+func storageLeft(cl client.Client, namespace string) func(context.Context, string) *int64 {
+	return func(ctx context.Context, name string) *int64 {
+		var ms v1alpha1.MinecraftServer
+		if cl.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &ms) != nil {
+			return nil
+		}
+		sample, ok := v1alpha1.ServerDiskSample(&ms)
+		limit := v1alpha1.DiskQuotaBytes(&ms)
+		if !ok || limit <= 0 {
+			return nil
+		}
+		left := limit - sample.UsedBytes
+		return &left
+	}
+}
+
+func newAPIFileEditor(clientset *kubernetes.Clientset, cfg *config.Config, felisImage string, worldResolver func(context.Context, string) (placement.World, error), storageLeft func(context.Context, string) *int64, stderr io.Writer) (api.FileEditor, *fileedit.Editor, *fileedit.Stage, *fileedit.Browser) {
 	// The file editor needs only FELIS_IMAGE; the upload stage starts empty because a previous process's staged files are orphaned.
 	if felisImage == "" {
 		fmt.Fprintln(stderr, "felis api: file editor disabled (needs FELIS_IMAGE) — file endpoints return 503")
 		return nil, nil, nil, nil
 	}
 	fcfg := fileEditConfig(cfg, felisImage)
-	fcfg.ResolveWorld = worldResolver
+	fcfg.ResolveWorld, fcfg.StorageLeft = worldResolver, storageLeft
 	fileBrowser := &fileedit.Browser{BaseURL: internalAPIBaseURL()}
 	runner := fileedit.NewK8sRunner(clientset)
 	runner.Browser = fileBrowser

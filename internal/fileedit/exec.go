@@ -45,6 +45,11 @@ func mutates(op string) bool {
 	return op != OpList && op != OpRead && op != OpSearch && op != OpExtensions && op != OpPaperGlobalRead && op != OpLogTail && op != OpDiskUsage
 }
 
+// growsWorld marks the operations whose size is checked against the free space before anything is written.
+func growsWorld(op string) bool {
+	return op == OpUpload || op == OpUnzip || op == OpCopy
+}
+
 func validOp(op string) bool {
 	switch op {
 	case OpList, OpRead, OpWrite, OpMkdir, OpDelete, OpRename, OpUpload, OpUnzip, OpSearch, OpCopy, OpMove, OpZip, OpExtensions, OpPaperGlobalRead, OpPaperGlobalPatch, OpLogTail, OpDiskUsage:
@@ -140,6 +145,8 @@ type Request struct {
 	CreateOnly    bool
 	Upload        *Upload
 	Overwrite     bool
+	// StorageLeft is what the server's storage allotment has left, nil when unknown.
+	StorageLeft *int64
 	// Progress runs frequently from the copy loop; the caller must throttle updates.
 	Progress func(done, total int64)
 }
@@ -200,13 +207,13 @@ func Execute(root string, req Request) (Result, error) {
 		if req.Upload == nil {
 			return Result{}, errors.New("an upload needs a source")
 		}
-		return upload(r, root, path, *req.Upload, req.Overwrite, req.Progress)
+		return upload(r, root, path, *req.Upload, req.Overwrite, req.StorageLeft, req.Progress)
 	case OpCopy, OpMove:
 		return transfer(r, root, req), nil
 	case OpZip:
 		return packZip(r, root, req), nil
 	case OpUnzip:
-		return unzip(r, root, path, req.Overwrite, req.Progress), nil
+		return unzip(r, root, path, req.Overwrite, req.StorageLeft, req.Progress), nil
 	default:
 		return Result{}, fmt.Errorf("unknown op %q", req.Op)
 	}
@@ -464,14 +471,14 @@ func syncDir(r *os.Root, dir string) {
 }
 
 // upload checks available space before fetching and requires the full replacement size free beside the existing file.
-func upload(r *os.Root, rootPath, name string, u Upload, overwrite bool, progress func(done, total int64)) (Result, error) {
+func upload(r *os.Root, rootPath, name string, u Upload, overwrite bool, storageLeft *int64, progress func(done, total int64)) (Result, error) {
 	target, mode, res := landingTarget(r, name, overwrite)
 	if res.Code != "" {
 		return res, nil
 	}
-	if avail, _, err := statfs(rootPath); err == nil && uint64(u.Size) > avail {
-		return Result{Code: CodeNoSpace, Need: u.Size, Avail: int64(min(avail, math.MaxInt64)), Error: fmt.Sprintf(
-			"%s is %d bytes and the server's volume has %d free; nothing was changed", name, u.Size, avail)}, nil
+	if free, ok := spaceLeft(rootPath, storageLeft); ok && u.Size > free {
+		return Result{Code: CodeNoSpace, Need: u.Size, Avail: free, Error: fmt.Sprintf(
+			"%s is %d bytes and the server has %d free; nothing was changed", name, u.Size, free)}, nil
 	}
 	res, err := land(r, name, target, mode, func(w io.Writer) error {
 		body, err := u.Open()
@@ -591,6 +598,17 @@ func guardMove(r *os.Root, from string, info fs.FileInfo) Result {
 		}
 	}
 	return Result{}
+}
+
+// spaceLeft is the smaller of the volume's free bytes and the storage allotment's remainder; ok is false when neither is known.
+func spaceLeft(rootPath string, storageLeft *int64) (free int64, ok bool) {
+	if storageLeft != nil {
+		free, ok = max(*storageLeft, 0), true
+	}
+	if avail, _, err := statfs(rootPath); err == nil && (!ok || avail < uint64(free)) {
+		free, ok = int64(min(avail, math.MaxInt64)), true
+	}
+	return free, ok
 }
 
 func writeFailure(err error, name string) Result {

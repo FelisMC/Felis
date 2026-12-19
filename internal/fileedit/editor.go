@@ -41,7 +41,9 @@ type Runner interface {
 type Config struct {
 	StageWrite   func(content []byte) (UploadSource, func(), error)
 	ResolveWorld placement.Resolver
-	Namespace    string
+	// StorageLeft is what the server's storage allotment has left, nil when unknown.
+	StorageLeft func(ctx context.Context, server string) *int64
+	Namespace   string
 	// ServiceAccount needs filesystem access only and no Kubernetes RBAC grants.
 	ServiceAccount string
 	Image          string
@@ -136,6 +138,9 @@ func (e *Editor) List(ctx context.Context, server, path string) (Listing, error)
 	}
 	if res.Entries == nil {
 		res.Entries = []Entry{}
+	}
+	if left := e.storageLeft(ctx, server); left != nil && (res.Avail < 0 || *left < res.Avail) {
+		res.Avail = max(*left, 0)
 	}
 	return Listing{Entries: res.Entries, Truncated: res.Truncated, Free: res.Avail}, nil
 }
@@ -266,6 +271,13 @@ func (e *Editor) Upload(ctx context.Context, server, path string, src UploadSour
 	return err
 }
 
+func (e *Editor) storageLeft(ctx context.Context, server string) *int64 {
+	if e.Config.StorageLeft == nil {
+		return nil
+	}
+	return e.Config.StorageLeft(ctx, server)
+}
+
 // Reject oversized writes before Job creation so etcd's object limit cannot turn a client error into an opaque backend failure.
 func (e *Editor) run(ctx context.Context, server string, p JobParams) (Result, error) {
 	if p.Op == OpWrite && len(p.Content) > MaxWriteBytes {
@@ -288,6 +300,9 @@ func (e *Editor) run(ctx context.Context, server string, p JobParams) (Result, e
 			return Result{}, err
 		}
 		p.WorldPVC, p.NodeName = world.Claim, world.Node
+	}
+	if growsWorld(p.Op) {
+		p.StorageLeft = e.storageLeft(ctx, server)
 	}
 
 	// Bound the API wait independently; the Job deadline handles cluster cleanup after a caller timeout.
@@ -388,6 +403,9 @@ func (e *Editor) start(ctx context.Context, server string, p JobParams) (OpState
 			return OpState{}, err
 		}
 		p.WorldPVC, p.NodeName = world.Claim, world.Node
+	}
+	if growsWorld(p.Op) {
+		p.StorageLeft = e.storageLeft(ctx, server)
 	}
 	p.Async = true
 	p.Deadline, p.TTLAfterFinished, p.CPULimit = cfg.AsyncDeadline, cfg.AsyncTTL, cfg.AsyncCPULimit

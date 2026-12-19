@@ -203,7 +203,7 @@ func transfer(r *os.Root, rootPath string, req Request) Result {
 		return res
 	}
 	if req.Op == OpCopy {
-		return applyPlan(r, rootPath, dest, p, req.Overwrite, req.Progress)
+		return applyPlan(r, rootPath, dest, p, req.Overwrite, req.StorageLeft, req.Progress)
 	}
 	return moveSelected(r, dest, names, p, req.Overwrite, req.Progress)
 }

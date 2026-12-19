@@ -42,7 +42,7 @@ const unzipEntryOverhead = 4096
 const unzipTempPrefix = ".felis-unzip-"
 
 // unzip stages and verifies before journaled renames; failures roll back, but termination during placement may leave a partial application.
-func unzip(r *os.Root, rootPath, name string, overwrite bool, progress func(done, total int64)) Result {
+func unzip(r *os.Root, rootPath, name string, overwrite bool, storageLeft *int64, progress func(done, total int64)) Result {
 	name = path.Clean(name)
 	f, err := r.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if err != nil {
@@ -68,10 +68,10 @@ func unzip(r *os.Root, rootPath, name string, overwrite bool, progress func(done
 		return res
 	}
 
-	return applyPlan(r, rootPath, path.Dir(name), p, overwrite, progress)
+	return applyPlan(r, rootPath, path.Dir(name), p, overwrite, storageLeft, progress)
 }
 
-func applyPlan(r *os.Root, rootPath, dest string, p unzipPlan, overwrite bool, progress func(done, total int64)) Result {
+func applyPlan(r *os.Root, rootPath, dest string, p unzipPlan, overwrite bool, storageLeft *int64, progress func(done, total int64)) Result {
 	present, replaced, res := checkTargets(r, dest, p)
 	if res.Code != "" {
 		return res
@@ -87,13 +87,9 @@ func applyPlan(r *os.Root, rootPath, dest string, p unzipPlan, overwrite bool, p
 		return Result{Code: CodeArchiveInvalid, Error: "source size is too large"}
 	}
 	need := p.bytes + overhead
-	if avail, _, err := statfs(rootPath); err == nil && uint64(need) > avail {
-		free := int64(math.MaxInt64)
-		if avail < math.MaxInt64 {
-			free = int64(avail)
-		}
+	if free, ok := spaceLeft(rootPath, storageLeft); ok && need > free {
 		return Result{Code: CodeNoSpace, Need: need, Avail: free, Error: fmt.Sprintf(
-			"the operation needs %d bytes and the server's volume has %d free; nothing was changed", need, free)}
+			"the operation needs %d bytes and the server has %d free; nothing was changed", need, free)}
 	}
 
 	var suffix [6]byte

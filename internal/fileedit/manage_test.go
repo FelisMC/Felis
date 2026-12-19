@@ -456,6 +456,18 @@ func TestUpload(t *testing.T) {
 		}
 	})
 
+	t.Run("more than the storage allotment has left is no_space though the volume has room", func(t *testing.T) {
+		root, _ := worldRoot(t)
+		stubStatfs(t, 1<<40, 1<<41)
+		src := &fakeSource{body: jar}
+		left := int64(len(jar)) - 1
+		res, err := Execute(root, Request{Op: OpUpload, Path: "big.jar", Upload: whole(src), StorageLeft: &left})
+		if err != nil || res.Code != CodeNoSpace || res.Avail != left || src.opened != 0 {
+			t.Fatalf("result = %+v, %v, opened %d; want no_space with avail %d and nothing fetched", res, err, src.opened, left)
+		}
+		assertAbsent(t, filepath.Join(root, "big.jar"))
+	})
+
 	// Uploads in parts are bounded by the volume alone, not MaxUploadBytes.
 	t.Run("past the single-request limit is fetched", func(t *testing.T) {
 		root, _ := worldRoot(t)
