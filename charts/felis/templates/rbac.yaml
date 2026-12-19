@@ -626,7 +626,7 @@ rules:
     resources: ["configmaps"]
     resourceNames: ["felis-offsite-status"]
     verbs: ["get"]
-  # Database and off-site tasks run as Jobs of the felis-db-backup and felis-offsite CronJobs' pods; the felis-api-jobs policy admits only those.
+  # Database and off-site tasks and the build-tools copy run as Jobs of their CronJobs' pods; the felis-api-jobs policy admits only those.
   - apiGroups: ["batch"]
     resources: ["jobs"]
     verbs: ["create", "get"]
