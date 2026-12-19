@@ -280,7 +280,7 @@ spec:
           !(has(c.securityContext.runAsUser) && c.securityContext.runAsUser == 0) &&
           !has(c.envFrom) && (!has(c.env) || c.env.all(e, !has(e.valueFrom) ||
             (variables.offsite && has(e.valueFrom.secretKeyRef) &&
-             e.valueFrom.secretKeyRef.name in ['felis-offsite', 'felis-archive-key', 'felis-registry-auth', 'felis-ops-token']))))
+             e.valueFrom.secretKeyRef.name in ['felis-offsite', 'felis-archive-key', 'felis-registry-auth', 'felis-ops-token', 'felis-factor-key']))))
       message: "felis-api's database and off-site Jobs run unprivileged, mount only scratch space, felis-config, felis-backups and, off-site, felis-uploads, and read only the off-site Jobs' own Secrets."
     - expression: >-
         has(variables.pod.initContainers) && size(variables.pod.initContainers) == 1 &&

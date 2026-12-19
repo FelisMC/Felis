@@ -434,7 +434,7 @@ func offsiteSnapshot(db config.DatabaseConfig, ns, dir, stateDir string, log io.
 		path, err := dbbackup.Backup(ctx, dbbackup.BackupOptions{
 			DatabaseURL: db.URL, Tools: tools, Dir: dir, Label: dbbackup.LabelOffsite,
 			Keep: defaultKeep[dbbackup.LabelOffsite], StateDir: stateDir, Version: resolvedVersion(),
-			ExportServers: serverExport(ns), RequireServers: true, Log: log,
+			ExportServers: serverExport(ns), RequireServers: true, FactorKey: os.Getenv("FELIS_FACTOR_KEY"), Log: log,
 		})
 		if err == nil {
 			fmt.Fprintf(log, "felis offsite: took database bundle %s, which lists the archives just copied\n", filepath.Base(path))

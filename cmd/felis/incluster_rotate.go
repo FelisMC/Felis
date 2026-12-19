@@ -222,7 +222,7 @@ func connectDB(ctx context.Context, url string) error {
 	return conn.Close(ctx)
 }
 
-// totpUnderFactorKey refuses while a TOTP secret is still sealed with a key derived from the ops or proxy token.
+// totpUnderFactorKey refuses while a TOTP secret still opens only with a key derived from the ops or proxy token.
 func (c *inClusterNodeControl) totpUnderFactorKey(ctx context.Context) error {
 	key := deriveFactorSecretKey(os.Getenv("FELIS_FACTOR_KEY"))
 	if key == nil {
@@ -231,6 +231,11 @@ func (c *inClusterNodeControl) totpUnderFactorKey(ctx context.Context) error {
 	if c.db == nil {
 		return errors.New("felis-api has no database connection")
 	}
+	tokens, err := internalCallerTokens(os.Getenv)
+	if err != nil {
+		return err
+	}
+	legacy := deriveLegacyFactorKeys(tokens)
 	rows, err := c.db.QueryContext(ctx, "SELECT user_id::text, secret_enc FROM user_totp")
 	if err != nil {
 		return fmt.Errorf("read the TOTP secrets: %w", err)
@@ -242,8 +247,13 @@ func (c *inClusterNodeControl) totpUnderFactorKey(ctx context.Context) error {
 		if err := rows.Scan(&uid, &blob); err != nil {
 			return fmt.Errorf("read the TOTP secrets: %w", err)
 		}
-		if _, err := authfactor.DecryptSecret(key, uid, blob); err != nil {
-			return fmt.Errorf("user %s's TOTP secret still uses the old key: restart felis-api so it moves the secret, then rotate again", uid)
+		if _, err := authfactor.DecryptSecret(key, uid, blob); err == nil {
+			continue
+		}
+		for _, k := range legacy {
+			if _, err := authfactor.DecryptSecret(k, uid, blob); err == nil {
+				return fmt.Errorf("user %s's TOTP secret still uses the old key: restart felis-api so it moves the secret, then rotate again", uid)
+			}
 		}
 	}
 	return rows.Err()

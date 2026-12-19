@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,10 +14,14 @@ import (
 	"time"
 
 	"felis.lolicon.best/internal/config"
+	"felis.lolicon.best/internal/dbbackup"
 	"felis.lolicon.best/internal/platform"
 
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -111,6 +116,9 @@ func (c *clusterRestoreRunner) offsiteFlags(verb string) (flags []string, skip s
 
 func (c *clusterRestoreRunner) restoreDatabase(ctx context.Context, bundle string) error {
 	err := restoreClusterDatabase(ctx, c.cl, c.ns, c.cfgPath, bundle, filepath.Dir(bundle), true, c.stdout)
+	if err == nil {
+		err = c.restoreFactorKey(ctx, bundle)
+	}
 	if serr := scaleClusterControlPlane(ctx, c.cl, c.ns, 1, c.stdout); err == nil {
 		err = serr
 	}
@@ -119,6 +127,28 @@ func (c *clusterRestoreRunner) restoreDatabase(ctx context.Context, bundle strin
 	}
 	fmt.Fprintln(c.stdout, "felis-api brings the schema up to date as it starts")
 	return waitDeploymentReady(ctx, c.cl, c.ns, platform.SAAPI, 10*time.Minute)
+}
+
+// restoreFactorKey puts back the key the bundle's TOTP secrets are sealed with, before felis-api starts on them.
+func (c *clusterRestoreRunner) restoreFactorKey(ctx context.Context, bundle string) error {
+	key, err := bundleEntry(bundle, dbbackup.FactorKeyEntry)
+	if errors.Is(err, fs.ErrNotExist) {
+		fmt.Fprintln(c.stdout, "the bundle holds no TOTP key, so users with an authenticator app sign in another way and enroll the app again")
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	body, err := json.Marshal(map[string]any{"data": map[string][]byte{"key": key}})
+	if err != nil {
+		return err
+	}
+	sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: c.ns, Name: "felis-factor-key"}}
+	if err := c.cl.Patch(ctx, sec, client.RawPatch(types.MergePatchType, body)); err != nil {
+		return fmt.Errorf("put the TOTP key back in Secret felis-factor-key: %w", err)
+	}
+	fmt.Fprintln(c.stdout, "Secret felis-factor-key holds the old host's TOTP key again")
+	return nil
 }
 
 func (c *clusterRestoreRunner) applyServers(ctx context.Context, list []byte) error {

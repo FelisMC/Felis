@@ -38,6 +38,9 @@ const (
 	stateEntry    = "state"
 	serversEntry  = "k8s/minecraftservers.json"
 
+	// FactorKeyEntry holds the key the TOTP secrets in the dump are sealed with.
+	FactorKeyEntry = "k8s/felis-factor-key"
+
 	bundlePrefix = "felis-db-"
 	bundleExt    = ".tar"
 	sumExt       = ".sha256"
@@ -82,6 +85,8 @@ type BackupOptions struct {
 	ExportServers func(ctx context.Context) ([]byte, error)
 	// RequireServers fails the backup before writing a bundle when ExportServers fails.
 	RequireServers bool
+	// FactorKey, when set, travels in the bundle so another host can open the TOTP secrets.
+	FactorKey string
 	// MetricsFile, when set, is rewritten after a successful backup with node-exporter textfile metrics.
 	MetricsFile string
 	// Record stores a summary under StatusKey in platform_settings; a failure to record is logged, not fatal.
@@ -458,6 +463,9 @@ func collectBackupMembers(ctx context.Context, o BackupOptions, dump string, m *
 		} else {
 			members = append(members, bytesMember(serversEntry, data))
 		}
+	}
+	if o.FactorKey != "" {
+		members = append(members, bytesMember(FactorKeyEntry, []byte(o.FactorKey)))
 	}
 	for _, mb := range members {
 		m.Files = append(m.Files, mb.entry)

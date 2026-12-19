@@ -202,11 +202,8 @@ func cmdAPI(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	if migrated, err := a.MigrateLegacyTOTPSecrets(ctx); err != nil {
-		fmt.Fprintf(stderr, "felis api: totp factor key migration failed: %v\n", err)
+	if !reportTOTPMigration(ctx, a, "felis api", stderr) {
 		return 1
-	} else if migrated > 0 {
-		fmt.Fprintf(stderr, "felis api: re-encrypted %d legacy TOTP secret(s) onto dedicated factor key\n", migrated)
 	}
 
 	externalHandler := a.WrapAdminEdgeGuard(panel.Handler(a.ExternalHandler(), cfg.Server.RootDomain,
@@ -728,6 +725,22 @@ func deriveFactorSecretKey(explicit string) []byte {
 		}
 	}
 	return nil
+}
+
+// reportTOTPMigration moves legacy TOTP secrets onto the factor key and names the users whose secrets no key opens.
+func reportTOTPMigration(ctx context.Context, a *api.API, prog string, stderr io.Writer) bool {
+	migrated, unreadable, err := a.MigrateLegacyTOTPSecrets(ctx)
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: totp factor key migration failed: %v\n", prog, err)
+		return false
+	}
+	if migrated > 0 {
+		fmt.Fprintf(stderr, "%s: re-encrypted %d legacy TOTP secret(s) onto dedicated factor key\n", prog, migrated)
+	}
+	if len(unreadable) > 0 {
+		fmt.Fprintf(stderr, "%s: the TOTP secrets of user(s) %s do not open with this host's factor key; they sign in another way and enroll their authenticator app again\n", prog, strings.Join(unreadable, ", "))
+	}
+	return true
 }
 
 // deriveLegacyFactorKeys returns read-only decryption keys derived from legacy service tokens

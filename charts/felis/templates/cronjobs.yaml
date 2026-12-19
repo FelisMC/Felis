@@ -405,6 +405,12 @@ spec:
                       name: felis-offsite
                       key: key
                       optional: true
+                # The database bundle carries this key so a rebuilt host opens the TOTP secrets.
+                - name: FELIS_FACTOR_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: felis-factor-key
+                      key: key
                 {{- if $archives }}
                 {{- include "felis.archiveEnv" . | nindent 16 }}
                 {{- end }}

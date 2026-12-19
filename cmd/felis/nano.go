@@ -70,11 +70,8 @@ func cmdNano(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "felis nano:", err)
 		return 1
 	}
-	if migrated, err := a.MigrateLegacyTOTPSecrets(ctx); err != nil {
-		fmt.Fprintf(stderr, "felis nano: totp factor key migration failed: %v\n", err)
+	if !reportTOTPMigration(ctx, a, "felis nano", stderr) {
 		return 1
-	} else if migrated > 0 {
-		fmt.Fprintf(stderr, "felis nano: re-encrypted %d legacy TOTP secret(s) onto dedicated factor key\n", migrated)
 	}
 	archive := &api.ArchivePolicy{Repo: api.NewPGRepo(drv.DB()), HostAudit: logAuditRetention(cfg, stdout)}
 	go retention.Loop(ctx, drv.DB(), func(ctx context.Context) retention.Policy {

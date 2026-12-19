@@ -170,45 +170,40 @@ func (a *API) decryptTOTPSecret(userID string, blob []byte) (string, error) {
 	return "", lastErr
 }
 
-// MigrateLegacyTOTPSecrets re-encrypts any TOTP rows still wrapped under legacy service-token keys onto the dedicated FactorSecretKey.
-func (a *API) MigrateLegacyTOTPSecrets(ctx context.Context) (int, error) {
-	if len(a.FactorSecretKey) != 32 || len(a.LegacyFactorKeys) == 0 || a.Repo == nil {
-		return 0, nil
+// MigrateLegacyTOTPSecrets re-encrypts TOTP rows still wrapped under legacy service-token keys onto FactorSecretKey and lists the users whose rows no key opens.
+func (a *API) MigrateLegacyTOTPSecrets(ctx context.Context) (migrated int, unreadable []string, err error) {
+	if len(a.FactorSecretKey) != 32 || a.Repo == nil {
+		return 0, nil, nil
 	}
 	records, err := a.Repo.ListAllTOTPRecords(ctx)
 	if err != nil {
-		return 0, fmt.Errorf("list totp records: %w", err)
+		return 0, nil, fmt.Errorf("list totp records: %w", err)
 	}
-	migrated := 0
 	for _, rec := range records {
 		if _, err := authfactor.DecryptSecret(a.FactorSecretKey, rec.UserID, rec.SecretEnc); err == nil {
 			continue
 		}
-		var plain string
-		var decrypted bool
-		for _, lk := range a.LegacyFactorKeys {
-			if len(lk) != 32 {
-				continue
-			}
-			if s, err := authfactor.DecryptSecret(lk, rec.UserID, rec.SecretEnc); err == nil {
-				plain = s
-				decrypted = true
-				break
-			}
-		}
-		if !decrypted {
-			return migrated, fmt.Errorf("totp record for user %s cannot be decrypted with primary or legacy factor keys", rec.UserID)
+		plain, err := a.decryptTOTPSecret(rec.UserID, rec.SecretEnc)
+		if err != nil {
+			unreadable = append(unreadable, rec.UserID)
+			continue
 		}
 		reenc, err := authfactor.EncryptSecret(a.FactorSecretKey, rec.UserID, plain)
 		if err != nil {
-			return migrated, fmt.Errorf("re-encrypt totp record for user %s: %w", rec.UserID, err)
+			return migrated, unreadable, fmt.Errorf("re-encrypt totp record for user %s: %w", rec.UserID, err)
 		}
 		if err := a.Repo.UpdateTOTPSecretEnc(ctx, rec.UserID, reenc); err != nil {
-			return migrated, fmt.Errorf("save migrated totp record for user %s: %w", rec.UserID, err)
+			return migrated, unreadable, fmt.Errorf("save migrated totp record for user %s: %w", rec.UserID, err)
 		}
 		migrated++
 	}
-	return migrated, nil
+	return migrated, unreadable, nil
+}
+
+// opensTOTP reports whether a key this host holds opens the stored secret; one sealed under another host's key is no usable authenticator.
+func (a *API) opensTOTP(userID string, blob []byte) bool {
+	_, err := a.decryptTOTPSecret(userID, blob)
+	return err == nil
 }
 
 func parseOwnerPasswordFallbackSetting(raw []byte) bool {
@@ -241,7 +236,7 @@ func (a *API) userHasConfirmedTOTP(ctx context.Context, userID string) (bool, er
 	if err != nil {
 		return false, err
 	}
-	return !rec.Pending, nil
+	return !rec.Pending && a.opensTOTP(userID, rec.SecretEnc), nil
 }
 
 func (a *API) userHasOwnerPassword(ctx context.Context, userID, role string) (bool, error) {
@@ -308,7 +303,7 @@ func (a *API) handleTOTPStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"enabled":      !rec.Pending,
+		"enabled":      !rec.Pending && a.opensTOTP(p.UserID, rec.SecretEnc),
 		"confirmed_at": rec.ConfirmedAt,
 	})
 }
@@ -332,6 +327,12 @@ func (a *API) handleTOTPEnrollBegin(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, r, err)
 		return
+	}
+	if rec, err := a.Repo.GetTOTP(r.Context(), p.UserID); err == nil && !rec.Pending && !a.opensTOTP(p.UserID, rec.SecretEnc) {
+		if err := a.Repo.DeleteTOTP(r.Context(), p.UserID); err != nil {
+			writeError(w, r, err)
+			return
+		}
 	}
 	if err := a.Repo.UpsertPendingTOTP(r.Context(), p.UserID, enc, a.now()); err != nil {
 		if errors.Is(err, ErrTOTPAlreadyEnabled) {
@@ -537,7 +538,8 @@ func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	secret, err := a.decryptTOTPSecret(u.ID, rec.SecretEnc)
 	if err != nil {
-		writeError(w, r, err)
+		a.authFailure(r, "totp_login", "totp_unreadable", u)
+		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or authenticator code"))
 		return
 	}
 	step, valid := authfactor.VerifyTOTP(secret, req.Code, a.now())

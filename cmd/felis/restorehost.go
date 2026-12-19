@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -202,6 +203,9 @@ func restoreFetchDBBundle(ctx context.Context, r *clusterRestoreRunner, o restor
 
 func restoreMinecraftServers(ctx context.Context, r *clusterRestoreRunner, bundle string, st *restoreState) error {
 	raw, err := bundleEntry(bundle, "k8s/minecraftservers.json")
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%w; the servers come from the newest bundle `felis offsite list` shows without that gap (felis restore-host -bundle <name>)", err)
+	}
 	if err != nil {
 		return err
 	}
@@ -267,7 +271,7 @@ func bundleEntry(bundle, name string) ([]byte, error) {
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
-			return nil, fmt.Errorf("%s holds no %s; the servers come from the newest bundle `felis offsite list` shows without that gap (felis restore-host -bundle <name>)", filepath.Base(bundle), name)
+			return nil, fmt.Errorf("%s holds no %s: %w", filepath.Base(bundle), name, fs.ErrNotExist)
 		}
 		if err != nil {
 			return nil, err
