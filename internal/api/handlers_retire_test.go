@@ -119,6 +119,16 @@ func TestRetireRequest(t *testing.T) {
 				cl.orphanWorld = map[string]bool{"survival": true}
 			},
 			http.StatusConflict, "world_volume_orphaned"},
+		{"players enter through this server", retireAdmin, `{"confirm":"survival","delete":true}`,
+			func(repo *fakeRepo, _ *fakeCluster) {
+				repo.settings[entryPolicyKey] = []byte(`{"useLobby":false,"mode":"direct","defaultServer":"survival","offlineAction":"wake","waitingSpace":"login"}`)
+			},
+			http.StatusConflict, "entry_target"},
+		{"players fall back to this server", retireAdmin, `{"confirm":"survival","delete":true}`,
+			func(repo *fakeRepo, _ *fakeCluster) {
+				repo.settings[entryPolicyKey] = []byte(`{"useLobby":false,"mode":"domain","offlineAction":"fallback","fallbackServer":"survival","waitingSpace":"login"}`)
+			},
+			http.StatusConflict, "entry_target"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, repo, cl := retireAPI(tc.p)

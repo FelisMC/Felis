@@ -61,6 +61,9 @@ func (a *API) handleRetire(w http.ResponseWriter, r *http.Request) {
 			"type the server's name to confirm"))
 		return
 	}
+	if req.Delete && !a.entryDoesNotTarget(w, r, rec.Name) {
+		return
+	}
 
 	info, err := a.Cluster.GetServer(r.Context(), rec.Name)
 	switch {

@@ -122,6 +122,20 @@ func (a *API) readEntryPolicyForMode(ctx context.Context, teamMode bool) (entryP
 	return view, raw, nil
 }
 
+func (a *API) entryDoesNotTarget(w http.ResponseWriter, r *http.Request, name string) bool {
+	view, _, err := a.readEntryPolicy(r.Context())
+	if err != nil {
+		writeError(w, r, err)
+		return false
+	}
+	if view.DefaultServer == name || view.FallbackServer == name {
+		writeError(w, r, newError(http.StatusConflict, "entry_target",
+			"the player entry policy sends players to this server; choose another server there first"))
+		return false
+	}
+	return true
+}
+
 func (a *API) handleGetEntryPolicy(w http.ResponseWriter, r *http.Request) {
 	view, _, err := a.readEntryPolicy(r.Context())
 	if err != nil {
@@ -173,6 +187,13 @@ func (a *API) handleSetEntryPolicy(w http.ResponseWriter, r *http.Request) {
 		}
 		if _, err := a.Cluster.GetServer(r.Context(), name); err != nil {
 			writeLookupError(w, r, err)
+			return
+		}
+		if rec, err := a.Repo.ServerByName(r.Context(), name); err != nil {
+			writeLookupError(w, r, err)
+			return
+		} else if rec.Retire != nil && rec.Retire.Delete {
+			writeError(w, r, newError(http.StatusConflict, "entry_target_retiring", "%s is being deleted; choose another server", name))
 			return
 		}
 	}
