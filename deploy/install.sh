@@ -766,10 +766,52 @@ if [ "$MODE" = "worker" ]; then
   exit 0
 fi
 
+NODE_NAME_FILE=/etc/rancher/k3s/config.yaml.d/05-node-name.yaml
+
+# controller_node_name prints the name this controller's k3s node runs under.
+controller_node_name() {
+  local name
+  name="$(awk -F'"' '/^node-name:/ { print $2; exit }' "$NODE_NAME_FILE" 2>/dev/null || true)"
+  printf '%s\n' "${name:-$(hostname | tr '[:upper:]' '[:lower:]')}"
+}
+
+# pin_node_name fixes the k3s node name at $1, so renaming the host later does not register a second node, unless the k3s settings already name it.
+pin_node_name() {
+  local tmp
+  [ ! -f "$NODE_NAME_FILE" ] || return 0
+  if grep -qsE '^node-name:' /etc/rancher/k3s/config.yaml /etc/rancher/k3s/config.yaml.d/*.yaml \
+    || grep -qsE -- '--node-name|K3S_NODE_NAME' /etc/systemd/system/k3s.service /etc/systemd/system/k3s.service.env; then
+    return 0
+  fi
+  mkdir -p "$(dirname "$NODE_NAME_FILE")"
+  tmp="$(mktemp)"
+  printf 'node-name: "%s"\n' "$1" > "$tmp"
+  install -m 0600 "$tmp" "$NODE_NAME_FILE"
+  rm -f "$tmp"
+}
+
+# reclaim_renamed_node pins a single controller renamed before the pin existed back to its first node, where its volumes are bound, and removes the node the new name registered.
+reclaim_renamed_node() {
+  local current first
+  [ ! -f "$NODE_NAME_FILE" ] || return 0
+  current="$(hostname | tr '[:upper:]' '[:lower:]')"
+  if ha_installed; then
+    pin_node_name "$current"
+    return 0
+  fi
+  first="$($KUBECTL get nodes -l node-role.kubernetes.io/control-plane --sort-by=.metadata.creationTimestamp -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
+  pin_node_name "${first:-$current}"
+  [ -n "$first" ] && [ "$first" != "$current" ] && [ -f "$NODE_NAME_FILE" ] || return 0
+  log "k3s registered this host as ${first}, and the host is now named ${current}; restarting k3s as ${first}, where its volumes are..."
+  systemctl restart k3s
+  wait_node_ready 90 "$first" || die "k3s node ${first} did not become Ready after the restart; see: journalctl -u k3s -n 50"
+  $KUBECTL delete node "$current" --wait=false >/dev/null 2>&1 || true
+}
+
 # follow_host_address restarts k3s when this node still carries an address the host no longer holds, so it registers the current one.
 follow_host_address() {
   local node registered held a
-  node="$(hostname | tr '[:upper:]' '[:lower:]')"
+  node="$(controller_node_name)"
   registered="$(/usr/local/bin/k3s kubectl get node "$node" -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}' 2>/dev/null || true)"
   held="$(ip -o addr show 2>/dev/null | awk '{ split($4, a, "/"); print a[1] }')"
   for a in $registered; do
@@ -849,6 +891,7 @@ if [ -f /etc/rancher/k3s/k3s.yaml ] && systemctl cat k3s >/dev/null 2>&1; then
   start_k3s
   follow_host_address
 else
+  pin_node_name "$(hostname | tr '[:upper:]' '[:lower:]')"
   log "installing k3s controller ${K3S_VERSION}..."
   run_verified_k3s_installer controller
 fi
@@ -891,12 +934,13 @@ k3s_fatal() {
 
 # A joining controller waits for its own node; the others are Ready already.
 READY_NODE=()
-[ "$HA_MODE" != "join" ] || READY_NODE=("$(hostname | tr '[:upper:]' '[:lower:]')")
+[ "$HA_MODE" != "join" ] || READY_NODE=("$(controller_node_name)")
 log "waiting for k3s node to become Ready..."
 if ! wait_node_ready 90 "${READY_NODE[@]+"${READY_NODE[@]}"}"; then
   fatal="$(k3s_fatal)"
   die "k3s node did not become Ready in time${fatal:+ (k3s: ${fatal})}; see: systemctl status k3s and journalctl -u k3s -n 50"
 fi
+reclaim_renamed_node
 label_controller_nodes
 
 # allow_cluster_peers opens this controller to every other controller and worker, which a highly available cluster reaches it from.
