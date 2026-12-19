@@ -499,7 +499,7 @@ func (r *Reconciler) reconcileRunning(ctx context.Context, server *v1alpha1.Mine
 	if err := controllerutil.SetControllerReference(server, desired, r.Scheme); err != nil {
 		return ctrl.Result{}, err
 	}
-	if err := r.applyStatefulSet(ctx, desired); err != nil {
+	if err := r.applyStatefulSet(ctx, desired, pod != nil && pod.DeletionTimestamp == nil && podReady(pod)); err != nil {
 		return ctrl.Result{}, err
 	}
 
@@ -952,8 +952,8 @@ func (r *Reconciler) rconPassword(ctx context.Context, server *v1alpha1.Minecraf
 	return string(b), nil
 }
 
-// While running, startup settings and platform defaults wait for the next start.
-func (r *Reconciler) applyStatefulSet(ctx context.Context, desired *appsv1.StatefulSet) error {
+// A serving pod keeps its template until the next start unless its RCON password was reprovisioned.
+func (r *Reconciler) applyStatefulSet(ctx context.Context, desired *appsv1.StatefulSet, serving bool) error {
 	stamp, err := podTemplateStamp(&desired.Spec.Template, r.FelisImage)
 	if err != nil {
 		return err
@@ -974,17 +974,9 @@ func (r *Reconciler) applyStatefulSet(ctx context.Context, desired *appsv1.State
 	running := existing.Spec.Replicas != nil && *existing.Spec.Replicas > 0
 	existing.Labels = desired.Labels
 	existing.Spec.Replicas = desired.Spec.Replicas
-	if running {
-		deferred := existing.Annotations[PodTemplateAnnotation] == stamp
-		if !deferred {
-			deferred, err = deferStartupTemplate(&existing, desired, r.FelisImage)
-			if err != nil {
-				return err
-			}
-		}
-		if deferred {
-			return r.Update(ctx, &existing)
-		}
+	sameRcon := existing.Spec.Template.Annotations[RconSecretAnnotation] == desired.Spec.Template.Annotations[RconSecretAnnotation]
+	if running && (existing.Annotations[PodTemplateAnnotation] == stamp || serving && sameRcon) {
+		return r.Update(ctx, &existing)
 	}
 	existing.Spec.Template = desired.Spec.Template
 	if existing.Annotations == nil {

@@ -273,7 +273,7 @@
   "edit_startup_env_value": "环境变量 {{number}} 值",
   "edit_startup_env_add": "添加环境变量",
   "edit_startup_env_remove": "移除环境变量 {{number}}",
-  "edit_startup_restart_hint": "服务器正在运行或启动。保存启动设置不会自动重启，需要重启服务器后才能应用。",
+  "edit_startup_restart_hint": "服务器正在运行，保存后不会重启。内存、CPU、服务端、镜像、空闲处理方式和启动设置的修改将在下次启动或重启后生效。",
   "edit_server_image_build": "构建 {{id}}",
   "edit_server_image_pinned_hint": "服务器已固定至构建 {{id}}。镜像标签指向其他构建时不会自动更新；更换镜像配置后才会使用新构建。",
   "edit_server_image_warning": "保存后将使用镜像标签当前指向的构建，重新选择同一标签也将采用其最新构建。Minecraft 版本变更可能在下次启动时升级世界；升级后的区块不支持旧版本。",

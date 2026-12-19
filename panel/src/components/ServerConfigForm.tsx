@@ -354,7 +354,15 @@ export function ServerConfigForm({
 
         <ServerConfigFooter
           inDialog={inDialog}
-          launchChanged={drafts.launchChanged}
+          appliesAtRestart={
+            drafts.launchChanged ||
+            state.memoryChanged ||
+            state.cpu !== currentCpu ||
+            state.softwareChanged ||
+            !!state.jarUpload ||
+            state.imageChanged ||
+            form.idleAction !== currentIdleAction
+          }
           currentPhase={currentPhase}
           uploaded={uploaded}
           jarUploadSize={state.jarUpload?.size ?? null}

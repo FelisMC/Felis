@@ -6,9 +6,11 @@ import { formatBytes } from "@/lib/format";
 import type { Phase } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
+const KEEPS_POD: ReadonlySet<Phase | undefined> = new Set(["Running", "Hibernating", "Hibernated"]);
+
 export function ServerConfigFooter({
   inDialog,
-  launchChanged,
+  appliesAtRestart,
   currentPhase,
   uploaded,
   jarUploadSize,
@@ -21,7 +23,7 @@ export function ServerConfigFooter({
   onSubmit,
 }: {
   inDialog: boolean;
-  launchChanged: boolean;
+  appliesAtRestart: boolean;
   currentPhase?: Phase;
   uploaded: number | null;
   jarUploadSize: number | null;
@@ -34,7 +36,7 @@ export function ServerConfigFooter({
   onSubmit: () => void;
 }) {
   const { t } = useTranslation("servers");
-  const showRestartHint = launchChanged && (currentPhase === "Starting" || currentPhase === "Running");
+  const showRestartHint = appliesAtRestart && KEEPS_POD.has(currentPhase);
   const showUploadProgress = uploaded !== null && jarUploadSize !== null;
 
   return (

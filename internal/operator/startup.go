@@ -4,13 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"reflect"
-	"slices"
 	"strings"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/placement"
-	"felis.lolicon.best/internal/software"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -39,43 +36,6 @@ func (r *Reconciler) desiredStatefulSet(server *v1alpha1.MinecraftServer, passwo
 		desired.Spec.Template.Annotations[RconSecretAnnotation] = passwordStamp
 	}
 	return desired, nil
-}
-
-func deferStartupTemplate(existing, desired *appsv1.StatefulSet, felisImage string) (bool, error) {
-	stamp := existing.Annotations[PodTemplateAnnotation]
-	if stamp == "" {
-		return false, nil
-	}
-	old := slices.IndexFunc(existing.Spec.Template.Spec.Containers, func(c corev1.Container) bool { return c.Name == containerName })
-	template := desired.Spec.Template.DeepCopy()
-	next := slices.IndexFunc(template.Spec.Containers, func(c corev1.Container) bool { return c.Name == containerName })
-	if old < 0 || next < 0 {
-		return false, nil
-	}
-	previous, current := &existing.Spec.Template.Spec.Containers[old], &template.Spec.Containers[next]
-	if !reflect.DeepEqual(platformStartupEnv(previous.Env), platformStartupEnv(current.Env)) {
-		return false, nil
-	}
-	current.Args, current.Env = previous.Args, previous.Env
-	if slices.Equal(current.Command, []string{felisBinCopy, "launch", "--data", dataMountPath, "--"}) &&
-		slices.Equal(previous.Command, []string{felisBinCopy, "launch", "--data", dataMountPath}) {
-		current.Command = previous.Command
-	}
-	if previous.TerminationMessagePolicy == corev1.TerminationMessageReadFile {
-		current.TerminationMessagePolicy = ""
-	}
-	projected, err := podTemplateStamp(template, felisImage)
-	return err == nil && projected == stamp, err
-}
-
-func platformStartupEnv(env []corev1.EnvVar) []corev1.EnvVar {
-	var out []corev1.EnvVar
-	for _, entry := range env {
-		if entry.Name != "JAVA_FLAGS" && software.IsReservedEnv(entry.Name) {
-			out = append(out, entry)
-		}
-	}
-	return out
 }
 
 type restartTarget struct {

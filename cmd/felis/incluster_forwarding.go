@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 
@@ -22,16 +23,21 @@ func (c *inClusterNodeControl) setForwarding(ctx context.Context, server string,
 		return errors.New("the login space and the lobby keep modern forwarding")
 	}
 	patch := client.MergeFrom(ms.DeepCopy())
-	done := "%s is back on modern forwarding\n"
+	done := "%s is back on modern forwarding"
 	if legacy {
 		metav1.SetMetaDataLabel(&ms.ObjectMeta, v1alpha1.LabelForwarding, v1alpha1.ForwardingLegacy)
-		done = "%s now receives the player's identity BungeeCord-style; the proxy applies it at its next server-list refresh\n"
+		done = "%s now receives the player's identity BungeeCord-style; the proxy applies it at its next server-list refresh"
 	} else {
 		delete(ms.Labels, v1alpha1.LabelForwarding)
+	}
+	// A running server keeps its launch settings until a restart, so the switch asks for one.
+	if ms.Spec.DesiredState == v1alpha1.DesiredRunning && ms.Status.Phase == v1alpha1.PhaseRunning && ms.Annotations[v1alpha1.AnnotationRestart] == "" {
+		metav1.SetMetaDataAnnotation(&ms.ObjectMeta, v1alpha1.AnnotationRestart, time.Now().UTC().Format(time.RFC3339Nano))
+		done += "; the server restarts to apply it"
 	}
 	if err := c.cl.Patch(ctx, &ms, patch); err != nil {
 		return fmt.Errorf("server %s: %w", server, err)
 	}
-	fmt.Fprintf(out, done, server)
+	fmt.Fprintf(out, done+"\n", server)
 	return nil
 }

@@ -274,7 +274,7 @@
   "edit_startup_env_value": "Variable {{number}} value",
   "edit_startup_env_add": "Add environment variable",
   "edit_startup_env_remove": "Remove environment variable {{number}}",
-  "edit_startup_restart_hint": "The server is running or starting. Saving these startup settings does not restart it; restart the server to apply them.",
+  "edit_startup_restart_hint": "The server is running, and saving does not restart it. Changes to memory, CPU, server software, the image, the idle action and startup settings take effect at the next start or restart.",
   "edit_server_image_build": "build {{id}}",
   "edit_server_image_pinned_hint": "The server is pinned to build {{id}}. Changes to the image tag do not update this server automatically. A new build is used only after the image configuration is changed.",
   "edit_server_image_warning": "Saving selects the build currently referenced by the image tag. Selecting the same tag again also selects its latest build. A Minecraft version change may upgrade the world on the next startup. Upgraded chunks are not compatible with older versions.",
