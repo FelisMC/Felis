@@ -327,6 +327,42 @@ func TestMigrateConfirmOTPRequiresVerifiedEmailAndUserCooldown(t *testing.T) {
 	}
 }
 
+func TestMigrateConfirmFallsBackToEmailWhenPasskeysAreOff(t *testing.T) {
+	const uuid = "77777777-7777-7777-7777-777777777777"
+	src := &Principal{UserID: "u1", Email: "old@example.net", EmailVerified: true, Role: "user"}
+
+	repo := newFakeRepo()
+	repo.seedUser(UserView{ID: "u1", Username: "old", Email: "old@example.net", EmailVerified: true, Role: "user"})
+	repo.links[uuid] = "u1"
+	repo.passkeyCreds["row1"] = PasskeyCredential{ID: "row1", UserID: "u1", CredentialID: "cred-1", PublicKey: "k", UserVerified: true, CreatedAt: frozenNow}
+
+	mk, mailer, _ := migrateEnv(repo)
+	withPasskeys := mk(src)
+	if w := startMigrate(t, withPasskeys.InternalHandler(), uuid); w.Code != http.StatusCreated {
+		t.Fatalf("start: %d (%s)", w.Code, w.Body.String())
+	}
+	w := do(withPasskeys.ExternalHandler(), "POST", "/api/v1/account/migrate/confirm/otp/start", "", jsonHeader)
+	if w.Code != http.StatusConflict || decodeErr(t, w) != "passkey_required" {
+		t.Fatalf("otp start with passkeys on: code = %d body %s, want 409 passkey_required", w.Code, w.Body.String())
+	}
+	if mailer.calls != 0 {
+		t.Fatalf("mailer calls while a passkey can confirm = %d, want 0", mailer.calls)
+	}
+
+	noPasskeys := mk(src)
+	noPasskeys.Passkey = nil
+	eh := noPasskeys.ExternalHandler()
+	if w := do(eh, "POST", "/api/v1/account/migrate/confirm/otp/start", "", jsonHeader); w.Code != http.StatusAccepted {
+		t.Fatalf("otp start with passkeys off: code = %d body %s, want 202", w.Code, w.Body.String())
+	}
+	if w := do(eh, "POST", "/api/v1/account/migrate/confirm/otp/verify", `{"code":"`+mailer.code+`"}`, jsonHeader); w.Code != http.StatusOK {
+		t.Fatalf("otp verify with passkeys off: code = %d body %s, want 200", w.Code, w.Body.String())
+	}
+	if b := do(eh, "GET", "/api/v1/account/migrate", "", nil); acctBody(t, b)["confirm_factor"] != "email_otp" {
+		t.Fatalf("status after confirm = %s, want confirm_factor email_otp", b.Body.String())
+	}
+}
+
 func TestMigrationStageFailsClosedOnUnknownState(t *testing.T) {
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	got := migrationStage(&MigrationView{State: "bogus"}, "sess", now)

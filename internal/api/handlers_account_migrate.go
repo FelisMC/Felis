@@ -160,7 +160,11 @@ func requireMigrationSession(w http.ResponseWriter, r *http.Request, p *Principa
 	return true
 }
 
-func (a *API) userHasPasskey(ctx context.Context, userID string) (bool, error) {
+// passkeyMustConfirm reports an enrolled passkey on a host whose passkey verifier is running.
+func (a *API) passkeyMustConfirm(ctx context.Context, userID string) (bool, error) {
+	if a.Passkey == nil {
+		return false, nil
+	}
 	creds, err := a.Repo.PasskeyCredentialsForUser(ctx, userID)
 	if err != nil {
 		return false, err
@@ -168,7 +172,7 @@ func (a *API) userHasPasskey(ctx context.Context, userID string) (bool, error) {
 	return len(creds) > 0, nil
 }
 
-// handleMigrateConfirmOTPStart refuses email when a passkey is enrolled to prevent factor downgrade.
+// handleMigrateConfirmOTPStart refuses email while a usable passkey is enrolled to prevent factor downgrade.
 func (a *API) handleMigrateConfirmOTPStart(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
 	if !requireMigrationSession(w, r, p) {
@@ -177,12 +181,12 @@ func (a *API) handleMigrateConfirmOTPStart(w http.ResponseWriter, r *http.Reques
 	if _, ok := a.requireInitiatedMigration(w, r, p.UserID); !ok {
 		return
 	}
-	hasPk, err := a.userHasPasskey(r.Context(), p.UserID)
+	needPk, err := a.passkeyMustConfirm(r.Context(), p.UserID)
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
-	if hasPk {
+	if needPk {
 		writeError(w, r, newError(http.StatusConflict, "passkey_required",
 			"this account has a passkey; confirm the migration with your passkey"))
 		return
@@ -214,12 +218,12 @@ func (a *API) handleMigrateConfirmOTPVerify(w http.ResponseWriter, r *http.Reque
 	if _, ok := a.requireInitiatedMigration(w, r, p.UserID); !ok {
 		return
 	}
-	hasPk, err := a.userHasPasskey(r.Context(), p.UserID)
+	needPk, err := a.passkeyMustConfirm(r.Context(), p.UserID)
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
-	if hasPk {
+	if needPk {
 		writeError(w, r, newError(http.StatusConflict, "passkey_required",
 			"this account has a passkey; confirm the migration with your passkey"))
 		return
