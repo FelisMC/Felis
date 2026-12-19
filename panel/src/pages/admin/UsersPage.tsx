@@ -86,6 +86,11 @@ export function UsersPage() {
     setPage(0);
   };
 
+  const openCreated = (id: string) => {
+    reload();
+    navigate(`/admin/users/${id}`, { state: { offerSetupLink: true } });
+  };
+
   const totalPages = data ? Math.max(1, Math.ceil(data.total / pageSize)) : 1;
 
   return (
@@ -94,7 +99,7 @@ export function UsersPage() {
         icon={Users}
         title={t("users_title")}
         subtitle={t("users_subtitle")}
-        actions={<CreateUserDialog onCreated={(id) => { reload(); navigate(`/admin/users/${id}`); }} />}
+        actions={<CreateUserDialog onCreated={openCreated} />}
       />
 
       {showOwnership && <SelfServiceQuotaCard collapsible />}
@@ -144,12 +149,7 @@ export function UsersPage() {
               title={t("users_empty_title")}
               hint={t("users_empty_hint")}
             >
-              <CreateUserDialog
-                onCreated={(id) => {
-                  reload();
-                  navigate(`/admin/users/${id}`);
-                }}
-              />
+              <CreateUserDialog onCreated={openCreated} />
             </EmptyState>
           );
         }

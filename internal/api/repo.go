@@ -423,6 +423,8 @@ type Repo interface {
 	// RevokeOtherUserSessions revokes every live session of userID except keepTokenHash (all when empty) and returns the count.
 	RevokeOtherUserSessions(ctx context.Context, userID, keepTokenHash string) (int, error)
 
+	// CreateSetupToken replaces userID's earlier one-time sign-in links with the one stored by tokenHash.
+	CreateSetupToken(ctx context.Context, tokenHash, userID string, expiresAt time.Time) error
 	// RedeemSetupToken atomically spends the token and creates its user's session, ignoring s.UserID; failure leaves the token usable.
 	RedeemSetupToken(ctx context.Context, tokenHash string, now time.Time, s NewSession) (userID string, err error)
 

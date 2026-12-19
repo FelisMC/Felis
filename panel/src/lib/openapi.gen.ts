@@ -3126,6 +3126,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/users/{id}/setup-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mint a one-time link that signs a user in to add a sign-in method (owner only).
+         * @description The link is valid for 24 hours and opens the operator console for staff and the player console for users. A staff account without a sign-in method enrolls one before it reaches the rest of the panel. url is empty when no console hostname is configured; the panel then joins token to its own address.
+         */
+        post: operations["createUserSetupLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/users/{id}/links": {
         parameters: {
             query?: never;
@@ -14689,6 +14709,61 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             /** @description Not an owner (forbidden); or unbinding the caller's own passkeys with an API key (session_required). */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    createUserSetupLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The link was minted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        token: string;
+                        url: string;
+                        /** Format: date-time */
+                        expires_at: string;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description Not an owner (forbidden), or an API key (session_required). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such user. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The account is the Owner (owner_setup_on_host) or is disabled or deleted (user_inactive). */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

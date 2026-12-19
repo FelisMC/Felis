@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { useLocation, useParams, useNavigate } from "react-router-dom";
 import { RoleBadge } from "@/components/RoleBadge";
 import { UserStatusBadge } from "@/components/UserStatusBadge";
-import { UserRound, Mail, Calendar, CheckCircle2, Server } from "lucide-react";
+import { UserRound, Mail, Calendar, CheckCircle2, Server, KeyRound } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { BackLink } from "@/components/BackLink";
 import { Button } from "@/components/ui/button";
@@ -19,10 +19,12 @@ import { EditProfileCard } from "./users/EditProfileCard";
 import { LinkedAccountsCard } from "./users/LinkedAccountsCard";
 import { SessionsCard } from "./users/SessionsCard";
 import { DangerZone } from "./users/UserDangerZone";
+import { SetupLinkDialog } from "./users/SetupLinkDialog";
 
 export function UserDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
   const { t, i18n } = useTranslation("admin");
   const locale = i18n.language;
   const { identity } = useTier();
@@ -32,6 +34,7 @@ export function UserDetailPage() {
     [id],
   );
   const [assigning, setAssigning] = useState(false);
+  const [linking, setLinking] = useState(() => (location.state as { offerSetupLink?: boolean } | null)?.offerSetupLink === true);
   const config = useConfig();
   const { features } = useFeatures();
   const hasServers = config !== null && !config.nano;
@@ -89,6 +92,12 @@ export function UserDetailPage() {
                 </Button>
               </span>
             )}
+            {user.role !== "owner" && !user.disabled && (
+              <Button variant="outline" size="sm" className="gap-1.5" onClick={() => setLinking(true)}>
+                <KeyRound className="h-3.5 w-3.5" />
+                {t("users_setup_link_action")}
+              </Button>
+            )}
             <UserStatusBadge disabled={user.disabled} />
             <RoleBadge role={user.role} />
           </div>
@@ -107,6 +116,16 @@ export function UserDetailPage() {
 
       {/* Danger zone */}
       <DangerZone user={user} isSelf={identity?.user_id === id} onChanged={reload} navigate={navigate} />
+
+      <SetupLinkDialog
+        userId={user.id}
+        username={user.username}
+        open={linking && user.role !== "owner" && !user.disabled}
+        onOpenChange={(v) => {
+          setLinking(v);
+          if (!v && location.state) navigate(location.pathname, { replace: true });
+        }}
+      />
 
       {showOwnership && (
         <AssignServerDialog

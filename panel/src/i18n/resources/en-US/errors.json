@@ -208,6 +208,8 @@
   "weak_password": "The password must be at least 12 characters and at most 128 bytes.",
   "user_verification_required": "Registering a passkey requires verification on the device (fingerprint, face or PIN).",
   "session_required": "This action must be performed from a signed-in browser.",
+  "owner_setup_on_host": "The Owner's sign-in link is created on the host with sudo felis setup-link -new-link.",
+  "user_inactive": "The account is disabled or deleted, so no sign-in link can be created.",
   "setup_required": "Finish setting up the owner's sign-in methods before this action.",
   "cross_site": "A change request from another site was refused. Make the change from the panel itself.",
   "access_denied": "The admin console is only available through its configured access path.",

@@ -1311,6 +1311,10 @@ export const api = rejectingSync({
   unbindUserPasskeys: (id: string) =>
     request<{ ok: boolean }>("DELETE", urlPath`/users/${id}/passkeys`),
 
+  // url is empty when no console hostname is configured.
+  createUserSetupLink: (id: string) =>
+    request<{ token: string; url: string; expires_at: string }>("POST", urlPath`/users/${id}/setup-link`),
+
   linkAccount: (id: string, mcUuid: string, authSource?: string) =>
     request<{ ok: boolean; mc_uuid: string; auth_source: string }>(
       "POST",

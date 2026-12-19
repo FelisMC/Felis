@@ -389,10 +389,20 @@ func (p *PGRepo) RedeemSetupToken(ctx context.Context, tokenHash string, now tim
 	return userID, nil
 }
 
-// CreateSetupToken stores only the hash; initial setup uses CompleteOwnerSetup to create owner, auth setting and token atomically.
+// CreateSetupToken replaces the user's earlier setup links with one stored by hash; initial setup uses CompleteOwnerSetup.
 func (p *PGRepo) CreateSetupToken(ctx context.Context, tokenHash, userID string, expiresAt time.Time) error {
-	_, err := p.db.ExecContext(ctx,
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	if _, err := tx.ExecContext(ctx, `DELETE FROM setup_tokens WHERE user_id = $1`, userID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO setup_tokens (token_hash, user_id, expires_at) VALUES ($1, $2, $3)`,
-		tokenHash, userID, expiresAt)
-	return err
+		tokenHash, userID, expiresAt); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

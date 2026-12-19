@@ -10671,6 +10671,53 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
 
+  /api/v1/users/{id}/setup-link:
+    post:
+      tags: [users]
+      operationId: createUserSetupLink
+      summary: Mint a one-time link that signs a user in to add a sign-in method (owner only).
+      description: >-
+        The link is valid for 24 hours and opens the operator console for staff and the
+        player console for users. A staff account without a sign-in method enrolls one
+        before it reaches the rest of the panel. url is empty when no console hostname
+        is configured; the panel then joins token to its own address.
+      x-felis-face: [external]
+      x-felis-tier: owner
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: The link was minted.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, url, expires_at]
+                properties:
+                  token: { type: string }
+                  url: { type: string }
+                  expires_at: { type: string, format: date-time }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Not an owner (forbidden), or an API key (session_required).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: No such user.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: >-
+            The account is the Owner (owner_setup_on_host) or is disabled or deleted
+            (user_inactive).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
   /api/v1/users/{id}/links:
     post:
       tags: [users]

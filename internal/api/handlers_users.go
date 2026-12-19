@@ -2,11 +2,17 @@ package api
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"math"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/metrics"
@@ -481,6 +487,54 @@ func (a *API) handleUnbindUserPasskeys(w http.ResponseWriter, r *http.Request) {
 
 	a.audit(r, "user.unbind_passkeys", id)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+const userSetupLinkTTL = 24 * time.Hour
+
+// handleUserSetupLink mints a one-time link that signs the user in to add a sign-in method; the Owner's own comes from the host.
+func (a *API) handleUserSetupLink(w http.ResponseWriter, r *http.Request) {
+	if !requireSessionForUserControl(w, r, principalFromContext(r.Context())) {
+		return
+	}
+	d, err := a.Repo.UserDetail(r.Context(), r.PathValue("id"))
+	if errors.Is(err, ErrNotFound) {
+		writeError(w, r, newError(http.StatusNotFound, "not_found", "user not found"))
+		return
+	}
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if isOwnerRole(d.Role) {
+		writeError(w, r, newError(http.StatusConflict, "owner_setup_on_host", "the Owner's setup link is minted on the host with felis setup-link -new-link"))
+		return
+	}
+	if d.Disabled || d.DeletedAt != nil {
+		writeError(w, r, newError(http.StatusConflict, "user_inactive", "the account is disabled or deleted"))
+		return
+	}
+	var b [32]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	token := base64.RawURLEncoding.EncodeToString(b[:])
+	sum := sha256.Sum256([]byte(token))
+	expires := a.now().Add(userSetupLinkTTL)
+	if err := a.Repo.CreateSetupToken(r.Context(), hex.EncodeToString(sum[:]), d.ID, expires); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	base := a.panelURL()
+	if staffRole(d.Role) {
+		base = a.adminURL()
+	}
+	link := ""
+	if base != "" {
+		link = base + "/setup#" + url.Values{"token": {token}}.Encode()
+	}
+	a.audit(r, "user.setup_link", d.ID)
+	writeJSON(w, http.StatusOK, map[string]any{"token": token, "url": link, "expires_at": expires})
 }
 
 func (a *API) handleUnlinkAccount(w http.ResponseWriter, r *http.Request) {

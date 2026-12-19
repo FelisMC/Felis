@@ -2420,6 +2420,16 @@ func (f *fakeRepo) ApproveOpLogin(_ context.Context, id, approverUserID string, 
 	return nil
 }
 
+func (f *fakeRepo) CreateSetupToken(_ context.Context, tokenHash, userID string, expiresAt time.Time) error {
+	for h, st := range f.setupTokens {
+		if st.UserID == userID {
+			delete(f.setupTokens, h)
+		}
+	}
+	f.setupTokens[tokenHash] = fakeSetupToken{TokenHash: tokenHash, UserID: userID, ExpiresAt: expiresAt}
+	return nil
+}
+
 // RedeemSetupToken returns ErrNotFound for an absent, spent or expired token; failRedeemSetup fails it outright.
 func (f *fakeRepo) RedeemSetupToken(ctx context.Context, tokenHash string, now time.Time, s NewSession) (string, error) {
 	if f.failRedeemSetup != nil {
