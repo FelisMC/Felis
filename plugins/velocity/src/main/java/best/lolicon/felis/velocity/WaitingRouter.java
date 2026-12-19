@@ -328,7 +328,8 @@ public final class WaitingRouter {
                     .filter(server -> !server.name().equalsIgnoreCase(loginServer));
             if (host.isPresent()) return host;
         }
-        return Optional.ofNullable(registry.view(policy.defaultServer()));
+        ServerView fallback = registry.view(policy.defaultServer());
+        return Optional.ofNullable(fallback != null || !usesLobby(policy) ? fallback : registry.view(lobbyServer));
     }
 
     private void chooseAuthenticated(PlayerChooseInitialServerEvent event, EntryPolicy policy) {
