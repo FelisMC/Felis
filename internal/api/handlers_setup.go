@@ -75,7 +75,7 @@ func (a *API) handleSetupRedeem(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, errTeamModeOnly)
 		return
 	}
-	a.clearAnonLoginAttempts(r.Context(), u)
+	a.clearLoginLockouts(r, u)
 
 	view, err := a.buildSetupStatusView(r, u)
 	if err != nil {

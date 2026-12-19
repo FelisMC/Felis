@@ -167,14 +167,15 @@ func (a *API) completeLoginFactorAttempt(ctx context.Context, attempt factorAtte
 	}
 }
 
-// clearAnonLoginAttempts lifts the new-browser lockout on the account's identifiers once it has signed in through a setup link.
-func (a *API) clearAnonLoginAttempts(ctx context.Context, u *StaffUser) {
+// clearLoginLockouts lifts the account's new-browser lockout, and the redeeming network's, once it has signed in through a setup link.
+func (a *API) clearLoginLockouts(r *http.Request, u *StaffUser) {
 	for _, prefix := range []string{"totp-login", "pw-login"} {
 		for _, ident := range []string{u.Username, u.Email} {
 			if ident == "" {
 				continue
 			}
-			a.completeLoginFactorAttempt(ctx, factorAttempt{clear: anonLoginBucket(prefix, ident)})
+			a.identFails.clear(a.loginIdentGateKey(r, prefix, ident))
+			a.completeLoginFactorAttempt(r.Context(), factorAttempt{clear: anonLoginBucket(prefix, ident)})
 		}
 	}
 }

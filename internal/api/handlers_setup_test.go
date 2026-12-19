@@ -1,9 +1,16 @@
 package api
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
+
+	"felis.lolicon.best/internal/authfactor"
 )
 
 // errCode returns the error.code of a JSON error body, or "" if body is not one (a
@@ -80,5 +87,51 @@ func TestTeamModeSignInLinkOnlyForAccountsItAdmits(t *testing.T) {
 	}
 	if live != 1 {
 		t.Fatalf("u-helper has %d live sessions, want only the one from the admitted redeem", live)
+	}
+}
+
+func TestSignInLinkLiftsTheLockoutOnTheNetworkThatRedeemsIt(t *testing.T) {
+	repo := newFakeRepo()
+	repo.settings[LocalAuthEnabledKey] = []byte("true")
+	repo.staff["helper"] = &StaffUser{ID: "u-helper", Username: "helper", Role: "user"}
+	a := newTestAPI(repo, newFakeCluster())
+	a.FactorSecretKey = bytes.Repeat([]byte{7}, 32)
+	secret, err := authfactor.GenerateTOTPSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc, err := authfactor.EncryptSecret(a.FactorSecretKey, "u-helper", secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo.totps = map[string]TOTPRecord{"u-helper": {UserID: "u-helper", SecretEnc: enc, LastUsedStep: -1}}
+	good, err := authfactor.TOTPCode(secret, a.now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrong := []byte(good)
+	wrong[0] = '0' + (wrong[0]-'0'+1)%10
+	h := a.ExternalHandler()
+	login := func(code string) *httptest.ResponseRecorder {
+		return do(h, "POST", "/api/v1/auth/totp/login", `{"email":"helper","code":"`+code+`"}`, jsonHeader)
+	}
+
+	for range factorMaxFailures {
+		login(string(wrong))
+	}
+	if w := login(good); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("login after %d wrong codes = %d (%s), want 429", factorMaxFailures, w.Code, w.Body.String())
+	}
+
+	const token = "link-for-helper"
+	sum := sha256.Sum256([]byte(token))
+	if err := repo.CreateSetupToken(t.Context(), hex.EncodeToString(sum[:]), "u-helper", a.now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if w := do(h, "POST", "/api/v1/auth/setup/redeem", `{"token":"`+token+`"}`, jsonHeader); w.Code != http.StatusOK {
+		t.Fatalf("redeem = %d (%s), want 200", w.Code, w.Body.String())
+	}
+	if w := login(good); w.Code != http.StatusOK {
+		t.Fatalf("login in a new browser on the same network after the link = %d (%s), want 200", w.Code, w.Body.String())
 	}
 }
