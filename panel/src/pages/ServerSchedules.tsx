@@ -47,7 +47,7 @@ export function ServerSchedules() {
     setEditor({ editing: null, form: newForm(over) });
   }
 
-  // The switch resaves the whole schedule with `enabled` flipped, and a one-time task whose moment has passed opens the editor instead.
+  // The switch resaves the schedule as listed with `enabled` flipped, refused if it changed since; a one-time task whose moment has passed opens the editor instead.
   async function toggle(s: Schedule) {
     if (!s.enabled && s.run_once_at && Date.parse(s.run_once_at) <= Date.now()) {
       setMsg(null);
@@ -57,14 +57,18 @@ export function ServerSchedules() {
     setToggling(s.id);
     setMsg(null);
     try {
-      const input = { ...toInput({ ...fromSchedule(s), enabled: !s.enabled }), run_once_at: s.run_once_at };
+      const input = {
+        ...toInput({ ...fromSchedule(s), enabled: !s.enabled }),
+        run_once_at: s.run_once_at,
+        updated_at: s.updated_at,
+      };
       await api.updateSchedule(name, s.id, input);
       setMsg({ kind: "success", text: t(s.enabled ? "toggled_off" : "toggled_on", { name: titleOf(s, t) }) });
-      listQ.reload();
     } catch (e) {
       setMsg({ kind: "error", text: humanizeError(e) });
     } finally {
       setToggling(null);
+      listQ.reload();
     }
   }
 
@@ -224,7 +228,10 @@ export function ServerSchedules() {
           serverName={name}
           editing={editor.editing}
           initial={editor.form}
-          onClose={() => setEditor(null)}
+          onClose={() => {
+            setEditor(null);
+            listQ.reload();
+          }}
           onSaved={(s) => {
             setMsg({ kind: "success", text: t(editor.editing ? "saved" : "created", { name: titleOf(s, t) }) });
             setEditor(null);

@@ -4314,6 +4314,7 @@ function mockSchedule(ctx: SessionContext, server: string, id: number, input: Sc
     last_detail: prev?.last_detail ?? "",
     created_by: prev?.created_by ?? `user:${ctx.account.id}`,
     created_at: prev?.created_at ?? new Date().toISOString(),
+    updated_at: new Date().toISOString(),
   };
 }
 
@@ -4349,7 +4350,12 @@ async function handleSchedulesMock(ctx: SessionContext, serverInfo: MockServer):
   }
   if (ctx.parts.length !== 6) return false;
   if (is("PUT", ctx)) {
-    list[index] = mockSchedule(ctx, serverInfo.name, current.id, await readJSON<ScheduleInput>(ctx.req), current);
+    const input = await readJSON<ScheduleInput>(ctx.req);
+    if (input.updated_at !== undefined && input.updated_at !== current.updated_at) {
+      sendError(ctx.res, 409, "schedule_changed", "this schedule changed since it was loaded; reload it and try again");
+      return true;
+    }
+    list[index] = mockSchedule(ctx, serverInfo.name, current.id, input, current);
     sendJSON(ctx.res, 200, list[index]);
     return true;
   }

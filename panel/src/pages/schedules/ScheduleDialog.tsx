@@ -133,7 +133,7 @@ export function ScheduleDialog({
       const input = toInput(form);
       onSaved(
         editing
-          ? await api.updateSchedule(serverName, editing.id, input)
+          ? await api.updateSchedule(serverName, editing.id, { ...input, updated_at: editing.updated_at })
           : await api.createSchedule(serverName, input),
       );
     } catch (e) {
