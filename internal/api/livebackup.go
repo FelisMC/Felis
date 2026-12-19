@@ -63,6 +63,7 @@ func (a *API) startLiveBackup(ctx context.Context, name, formerOwner, reason str
 	reply, err := a.Console.RunCommand(off, name, "save-off")
 	cancel()
 	if err != nil {
+		log.Printf("api: live backup of %s: save-off failed: %v", name, err)
 		thaw(true)
 		return errLiveBackupConsole
 	}
@@ -71,6 +72,7 @@ func (a *API) startLiveBackup(ctx context.Context, name, formerOwner, reason str
 	_, err = a.Console.RunCommand(flush, name, "save-all flush")
 	cancel()
 	if err != nil {
+		log.Printf("api: live backup of %s: save-all flush failed: %v", name, err)
 		thaw(wasOff)
 		return errLiveBackupConsole
 	}

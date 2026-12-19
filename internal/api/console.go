@@ -69,7 +69,7 @@ func NewK8sConsole(c client.Client, cs kubernetes.Interface, config *rest.Config
 	return k
 }
 
-// RunCommand hides dial, authentication and Secret errors behind ErrConsoleUnavailable.
+// RunCommand reports dial, authentication and Secret errors as ErrConsoleUnavailable, keeping the cause for logs.
 func (k *K8sConsole) RunCommand(ctx context.Context, name, command string) (string, error) {
 	ms, err := k.consoleServer(ctx, name)
 	if err != nil {
@@ -82,7 +82,7 @@ func (k *K8sConsole) RunCommand(ctx context.Context, name, command string) (stri
 		return err
 	})
 	if err != nil {
-		return "", ErrConsoleUnavailable
+		return "", fmt.Errorf("%w: %v", ErrConsoleUnavailable, err)
 	}
 	return out, nil
 }
