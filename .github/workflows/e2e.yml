@@ -806,6 +806,8 @@ jobs:
           k3s kubectl -n e2e-s3 wait --for=condition=Ready pod/s3 --timeout=3m \
             || { k3s kubectl -n e2e-s3 describe pod/s3; k3s kubectl -n e2e-s3 logs pod/s3 --tail=40; exit 1; }
           s3="http://$(k3s kubectl -n e2e-s3 get service s3 -o jsonpath='{.spec.clusterIP}'):7070"
+          # The Service starts forwarding a moment after the pod turns Ready.
+          curl -s -o /dev/null --retry 30 --retry-delay 2 --retry-connrefused --connect-timeout 5 "$s3"
           bucket() {
             AWS_ACCESS_KEY_ID=e2e-access AWS_SECRET_ACCESS_KEY=e2e-secret-key aws --endpoint-url "$s3" --region us-east-1 "$@"
           }
