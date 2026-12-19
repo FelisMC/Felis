@@ -47,16 +47,18 @@ func (p *PGRepo) ServerCollaborators(ctx context.Context, name string) ([]Collab
 	return out, rows.Err()
 }
 
-func (p *PGRepo) CollaboratorCandidates(ctx context.Context, limit int) ([]CollaboratorCandidate, error) {
+func (p *PGRepo) CollaboratorCandidates(ctx context.Context, server, query string, limit int) ([]CollaboratorCandidate, error) {
 	if limit <= 0 {
 		limit = 100
 	}
-	const q = `SELECT id, username, COALESCE(email, ''), role::text
-		FROM users
-		WHERE deleted_at IS NULL AND NOT disabled AND role <> 'owner'
-		ORDER BY (role = 'admin') DESC, username ASC
-		LIMIT $1`
-	rows, err := p.db.QueryContext(ctx, q, limit)
+	const q = `SELECT u.id, u.username, COALESCE(u.email, ''), u.role::text
+		FROM users u
+		WHERE u.deleted_at IS NULL AND NOT u.disabled AND u.role <> 'owner'
+		  AND (u.username ILIKE $2 OR u.email ILIKE $2)
+		  AND NOT EXISTS (SELECT 1 FROM server_collaborators sc WHERE sc.server_name = $1 AND sc.user_id = u.id)
+		ORDER BY (u.role = 'admin') DESC, u.username ASC
+		LIMIT $3`
+	rows, err := p.db.QueryContext(ctx, q, server, "%"+likeEscaper.Replace(query)+"%", limit)
 	if err != nil {
 		return nil, err
 	}

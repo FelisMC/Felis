@@ -304,7 +304,8 @@ type Repo interface {
 	BackupsForUser(ctx context.Context, userID string, opts BackupListOpts) ([]BackupView, int, error)
 	SetServerProtected(ctx context.Context, name string, protected bool) error
 	ServerCollaborators(ctx context.Context, name string) ([]CollaboratorRecord, error)
-	CollaboratorCandidates(ctx context.Context, limit int) ([]CollaboratorCandidate, error)
+	// CollaboratorCandidates lists active non-Owner accounts not yet on server whose username or email contains query.
+	CollaboratorCandidates(ctx context.Context, server, query string, limit int) ([]CollaboratorCandidate, error)
 	UserCollaboratorRole(ctx context.Context, name, userID string) (string, error)
 	UserCollaboratorRoles(ctx context.Context, userID string) (map[string]string, error)
 	HasAnyCollaboratorAccess(ctx context.Context, userID string) (bool, error)

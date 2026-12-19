@@ -2475,7 +2475,7 @@ components:
 
     ServerCollaboratorsResponse:
       type: object
-      required: [server, protected, collaborators, candidates]
+      required: [server, protected, collaborators, candidates, more_candidates]
       properties:
         server: { type: string }
         protected: { type: boolean }
@@ -2484,7 +2484,11 @@ components:
           items: { $ref: '#/components/schemas/ServerCollaborator' }
         candidates:
           type: array
+          description: Up to 50 active accounts that are not yet collaborators, admins first.
           items: { $ref: '#/components/schemas/CollaboratorCandidate' }
+        more_candidates:
+          type: boolean
+          description: Whether further accounts match beyond the listed candidates.
 
     APIToken:
       type: object
@@ -4388,6 +4392,7 @@ paths:
       security: [{ sessionCookie: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
+        - { name: query, in: query, required: false, schema: { type: string }, description: Case-insensitive part of a candidate's username or email }
       responses:
         '200':
           description: Current collaborators and candidate users.

@@ -65,7 +65,7 @@ func TestProtectedServersAndCollaboratorsPGContract(t *testing.T) {
 	if err != nil || len(list) != 2 {
 		t.Fatalf("ServerCollaborators = %+v, %v; want 2", list, err)
 	}
-	cands, err := repo.CollaboratorCandidates(ctx, 200)
+	cands, err := repo.CollaboratorCandidates(ctx, protSrv, "", 200)
 	if err != nil {
 		t.Fatalf("CollaboratorCandidates: %v", err)
 	}
@@ -73,6 +73,20 @@ func TestProtectedServersAndCollaboratorsPGContract(t *testing.T) {
 		if c.ID == owner.ID || c.Role == "owner" {
 			t.Fatalf("CollaboratorCandidates leaked owner account: %+v", c)
 		}
+	}
+	matched, err := repo.CollaboratorCandidates(ctx, protSrv, sfx, 200)
+	if err != nil {
+		t.Fatalf("CollaboratorCandidates(query): %v", err)
+	}
+	got := map[string]bool{}
+	for _, c := range matched {
+		got[c.ID] = true
+	}
+	if !got[admin.ID] || !got[formerOwner.ID] || got[opUser.ID] || got[mgrUser.ID] || got[owner.ID] || len(got) != 2 {
+		t.Fatalf("CollaboratorCandidates(%q) = %+v; want only the unassigned admin and former owner", sfx, matched)
+	}
+	if literal, err := repo.CollaboratorCandidates(ctx, protSrv, "pa_"+sfx, 200); err != nil || len(literal) != 0 {
+		t.Fatalf("CollaboratorCandidates(pa_) = %+v, %v; an underscore must match only itself", literal, err)
 	}
 
 	if ok, err := repo.HasAnyCollaboratorAccess(ctx, admin.ID); err != nil || ok {

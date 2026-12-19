@@ -1362,11 +1362,16 @@ func (f *fakeRepo) ServerCollaborators(_ context.Context, name string) ([]Collab
 	return out, nil
 }
 
-func (f *fakeRepo) CollaboratorCandidates(_ context.Context, limit int) ([]CollaboratorCandidate, error) {
+func (f *fakeRepo) CollaboratorCandidates(_ context.Context, server, query string, limit int) ([]CollaboratorCandidate, error) {
 	if limit <= 0 {
 		limit = 100
 	}
+	f.collabMu.RLock()
 	seen := map[string]bool{}
+	for uid := range f.collaborators[server] {
+		seen[uid] = true
+	}
+	f.collabMu.RUnlock()
 	var out []CollaboratorCandidate
 	for _, su := range f.seededUsers {
 		if su.view.Disabled || su.view.Role == "owner" || seen[su.view.ID] {
@@ -1386,6 +1391,10 @@ func (f *fakeRepo) CollaboratorCandidates(_ context.Context, limit int) ([]Colla
 			ID: u.ID, Username: u.Username, Email: u.Email, Role: u.Role,
 		})
 	}
+	needle := strings.ToLower(query)
+	out = slices.DeleteFunc(out, func(c CollaboratorCandidate) bool {
+		return !strings.Contains(strings.ToLower(c.Username), needle) && !strings.Contains(strings.ToLower(c.Email), needle)
+	})
 	sort.Slice(out, func(i, j int) bool { return out[i].Username < out[j].Username })
 	if len(out) > limit {
 		out = out[:limit]

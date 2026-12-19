@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"felis.lolicon.best/internal/naming"
 )
@@ -15,11 +16,14 @@ type setCollaboratorRequest struct {
 	Role string `json:"role"`
 }
 
+const collaboratorCandidatesShown = 50
+
 type collaboratorsView struct {
-	Server        string                  `json:"server"`
-	Protected     bool                    `json:"protected"`
-	Collaborators []CollaboratorRecord    `json:"collaborators"`
-	Candidates    []CollaboratorCandidate `json:"candidates"`
+	Server         string                  `json:"server"`
+	Protected      bool                    `json:"protected"`
+	Collaborators  []CollaboratorRecord    `json:"collaborators"`
+	Candidates     []CollaboratorCandidate `json:"candidates"`
+	MoreCandidates bool                    `json:"more_candidates"`
 }
 
 func (a *API) collaboratorTarget(w http.ResponseWriter, r *http.Request) (*ServerRecord, bool) {
@@ -81,19 +85,25 @@ func (a *API) handleListCollaborators(w http.ResponseWriter, r *http.Request) {
 	if list == nil {
 		list = []CollaboratorRecord{}
 	}
-	candidates, err := a.Repo.CollaboratorCandidates(r.Context(), 200)
+	query := strings.TrimSpace(r.URL.Query().Get("query"))
+	candidates, err := a.Repo.CollaboratorCandidates(r.Context(), rec.Name, query, collaboratorCandidatesShown+1)
 	if err != nil {
 		writeError(w, r, err)
 		return
+	}
+	more := len(candidates) > collaboratorCandidatesShown
+	if more {
+		candidates = candidates[:collaboratorCandidatesShown]
 	}
 	if candidates == nil {
 		candidates = []CollaboratorCandidate{}
 	}
 	writeJSON(w, http.StatusOK, collaboratorsView{
-		Server:        rec.Name,
-		Protected:     rec.Protected,
-		Collaborators: list,
-		Candidates:    candidates,
+		Server:         rec.Name,
+		Protected:      rec.Protected,
+		Collaborators:  list,
+		Candidates:     candidates,
+		MoreCandidates: more,
 	})
 }
 

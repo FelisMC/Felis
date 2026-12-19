@@ -5917,7 +5917,10 @@ export interface components {
             server: string;
             protected: boolean;
             collaborators: components["schemas"]["ServerCollaborator"][];
+            /** @description Up to 50 active accounts that are not yet collaborators, admins first. */
             candidates: components["schemas"]["CollaboratorCandidate"][];
+            /** @description Whether further accounts match beyond the listed candidates. */
+            more_candidates: boolean;
         };
         /** @description One live personal API key as its owner sees it. The key itself is returned only once, in the response that creates it. */
         APIToken: {
@@ -7945,7 +7948,10 @@ export interface operations {
     };
     listServerCollaborators: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Case-insensitive part of a candidate's username or email */
+                query?: string;
+            };
             header?: never;
             path: {
                 name: string;
