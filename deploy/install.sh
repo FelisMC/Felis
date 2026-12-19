@@ -790,22 +790,27 @@ pin_node_name() {
   rm -f "$tmp"
 }
 
-# reclaim_renamed_node pins a single controller renamed before the pin existed back to its first node, where its volumes are bound, and removes the node the new name registered.
+# reclaim_renamed_node pins a single controller to its first node, where its volumes are bound, and restarts k3s there if a rename made it run as another node.
 reclaim_renamed_node() {
-  local current first
-  [ ! -f "$NODE_NAME_FILE" ] || return 0
+  local current first pinned running
   current="$(hostname | tr '[:upper:]' '[:lower:]')"
   if ha_installed; then
     pin_node_name "$current"
     return 0
   fi
-  first="$(/usr/local/bin/k3s kubectl get nodes -l node-role.kubernetes.io/control-plane --sort-by=.metadata.creationTimestamp -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
-  pin_node_name "${first:-$current}"
-  [ -n "$first" ] && [ "$first" != "$current" ] && [ -f "$NODE_NAME_FILE" ] || return 0
-  log "k3s registered this host as ${first}, and the host is now named ${current}; restarting k3s as ${first}, where its volumes are..."
+  if [ ! -f "$NODE_NAME_FILE" ]; then
+    first="$(/usr/local/bin/k3s kubectl get nodes -l node-role.kubernetes.io/control-plane --sort-by=.metadata.creationTimestamp -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
+    pin_node_name "${first:-$current}"
+  fi
+  [ -f "$NODE_NAME_FILE" ] || return 0
+  pinned="$(sed -n 's/^node-name: "\(.*\)"$/\1/p' "$NODE_NAME_FILE")"
+  running="$(/usr/local/bin/k3s kubectl --kubeconfig /var/lib/rancher/k3s/agent/kubelet.kubeconfig auth whoami -o jsonpath='{.status.userInfo.username}' 2>/dev/null || true)"
+  running="${running#system:node:}"
+  [ -n "$pinned" ] && [ -n "$running" ] && [ "$pinned" != "$running" ] || return 0
+  log "k3s runs this host as ${running}, but its volumes are on ${pinned}; restarting k3s as ${pinned}..."
   systemctl restart k3s
-  wait_node_ready 90 "$first" || die "k3s node ${first} did not become Ready after the restart; see: journalctl -u k3s -n 50"
-  /usr/local/bin/k3s kubectl delete node "$current" --wait=false >/dev/null 2>&1 || true
+  wait_node_ready 90 "$pinned" || die "k3s node ${pinned} did not become Ready after the restart; see: journalctl -u k3s -n 50"
+  /usr/local/bin/k3s kubectl delete node "$running" --wait=false >/dev/null 2>&1 || true
 }
 
 # follow_host_address restarts k3s when this node still carries an address the host no longer holds, so it registers the current one.
