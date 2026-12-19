@@ -925,6 +925,9 @@ jobs:
           # The listing happens after the copied snapshot, so the rebuild takes its audit entry away.
           run_task '{"action":"offsite-list"}'
           test "$(sql "SELECT count(*) FROM audit_logs WHERE action = 'platform.host.offsite-list'")" -ge 1
+          # A rebuilt host starts with a TOTP key of its own until the rebuild puts back the one the secrets are sealed with.
+          factor_key="$(k3s kubectl -n felis get secret felis-factor-key -o jsonpath='{.data.key}')"
+          k3s kubectl -n felis patch secret felis-factor-key --type merge -p "{\"stringData\":{\"key\":\"$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')\"}}"
           run_task '{"action":"restore-host","confirmMaintenance":true}'
           k3s kubectl -n felis logs "job/felis-offsite-rebuild-${task#k8s-}" --tail=60 || true
           for d in felis-api felis-operator; do
@@ -933,6 +936,8 @@ jobs:
           done
           await_panel
           test "$(sql "SELECT count(*) FROM audit_logs WHERE action = 'platform.host.offsite-list'")" = 0
+          test "$(k3s kubectl -n felis get secret felis-factor-key -o jsonpath='{.data.key}')" = "$factor_key" \
+            || { echo "a rebuild must bring back the TOTP key of the host the bundle came from"; exit 1; }
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
