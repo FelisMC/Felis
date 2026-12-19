@@ -75,6 +75,23 @@ X-Forwarded-For
 {{- end -}}
 {{- end -}}
 
+{{/* felis.missingStringData writes only the keys the live Secret lacks, so no revision carries values felis-api may rotate later. */}}
+{{- define "felis.missingStringData" -}}
+{{- $live := lookup "v1" "Secret" (index . 0) (index . 1) -}}
+{{- $have := dict -}}
+{{- if and $live $live.data -}}{{- $have = $live.data -}}{{- end -}}
+{{- $missing := dict -}}
+{{- range $k, $v := index . 2 -}}
+{{- if not (hasKey $have $k) -}}{{- $_ := set $missing $k $v -}}{{- end -}}
+{{- end -}}
+{{- if $missing }}
+stringData:
+{{- range $k, $v := $missing }}
+  {{ $k }}: {{ $v | quote }}
+{{- end }}
+{{- end -}}
+{{- end -}}
+
 {{/* The panel owns felis.toml after the first install, so upgrades keep the live copy. */}}
 {{- define "felis.liveConfigToml" -}}
 {{- $live := lookup "v1" "Secret" .Release.Namespace "felis-config" -}}

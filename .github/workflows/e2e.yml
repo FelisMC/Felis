@@ -901,8 +901,14 @@ jobs:
           has_marker || { echo "an upgrade must keep felis.toml as the panel saved it"; exit 1; }
           test "$(k3s kubectl -n felis get cronjob felis-db-backup -o jsonpath='{.spec.schedule}')" = "30 3 * * *" \
             || { echo "an upgrade must keep the backup time set in the panel"; exit 1; }
+          # Stands in for a credential the panel rotates after revision $good.
+          password="$(k3s kubectl -n felis get secret felis-db-password -o jsonpath='{.data.password}')"
+          k3s kubectl -n felis patch secret felis-db-password --type merge -p '{"stringData":{"password":"e2e-rotated"}}'
           helm rollback felis "$good" -n felis
           has_marker || { echo "a rollback must keep felis.toml as the panel saved it"; exit 1; }
+          test "$(k3s kubectl -n felis get secret felis-db-password -o jsonpath='{.data.password}' | base64 -d)" = e2e-rotated \
+            || { echo "a rollback must keep credentials rotated in the panel"; exit 1; }
+          k3s kubectl -n felis patch secret felis-db-password --type merge -p "{\"data\":{\"password\":\"${password}\"}}"
 
       - name: Uninstall and reinstall on the kept data
         env:
