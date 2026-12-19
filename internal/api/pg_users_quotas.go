@@ -450,6 +450,7 @@ func (p *PGRepo) DeleteUser(ctx context.Context, userID, _ string, clearPorts fu
 		`UPDATE api_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
 		`UPDATE trusted_devices SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
 		`DELETE FROM webauthn_credentials WHERE user_id = $1`,
+		`DELETE FROM user_totp WHERE user_id = $1`,
 		`DELETE FROM account_links WHERE user_id = $1`,
 		`DELETE FROM server_collaborators WHERE user_id = $1`,
 		`UPDATE users SET disabled = true, deleted_at = now(), email_verified = false WHERE id = $1`,
