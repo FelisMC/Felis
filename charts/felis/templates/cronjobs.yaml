@@ -42,11 +42,19 @@ spec:
 {{- if .Values.cronjobs.dbBackup.enabled }}
 {{- $schedule := .Values.cronjobs.dbBackup.schedule }}
 {{- $fromPanel := false }}
-{{- /* A time set in the panel outlives upgrades. */}}
+{{- /* A time set in the panel is kept from felis-host-settings, or else from the CronJob it was set on. */}}
+{{- with lookup "v1" "ConfigMap" .Release.Namespace "felis-host-settings" }}
+{{- with dig "data" "dbBackupSchedule" "" . }}
+{{- $schedule = . }}
+{{- $fromPanel = true }}
+{{- end }}
+{{- end }}
+{{- if not $fromPanel }}
 {{- with lookup "batch/v1" "CronJob" .Release.Namespace "felis-db-backup" }}
 {{- if eq (dig "metadata" "annotations" "felis.lolicon.best/schedule-from-panel" "" .) "true" }}
 {{- $schedule = .spec.schedule }}
 {{- $fromPanel = true }}
+{{- end }}
 {{- end }}
 {{- end }}
 apiVersion: batch/v1

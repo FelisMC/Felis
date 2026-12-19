@@ -21,9 +21,10 @@ import (
 )
 
 const (
-	// hostSettingsConfigMap holds the proxy heap set in the panel; the proxy reads it as FELIS_PANEL_XMX.
-	hostSettingsConfigMap = "felis-host-settings"
-	hostSettingsXmxKey    = "velocityXmx"
+	// hostSettingsConfigMap holds the proxy heap and database backup schedule set in the panel; the proxy reads the heap as FELIS_PANEL_XMX and the chart renders the schedule.
+	hostSettingsConfigMap   = "felis-host-settings"
+	hostSettingsXmxKey      = "velocityXmx"
+	hostSettingsScheduleKey = "dbBackupSchedule"
 	// panelScheduleAnnotation marks a database backup schedule set in the panel, which the chart keeps on upgrade.
 	panelScheduleAnnotation = "felis.lolicon.best/schedule-from-panel"
 )
@@ -64,12 +65,16 @@ func (c *inClusterNodeControl) setBackupTime(ctx context.Context, hm string) err
 	h, m, _ := strings.Cut(hm, ":")
 	hour, _ := strconv.Atoi(h)
 	minute, _ := strconv.Atoi(m)
+	schedule := fmt.Sprintf("%d %d * * *", minute, hour)
+	if err := c.setHostSetting(ctx, hostSettingsScheduleKey, schedule); err != nil {
+		return err
+	}
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		var cj batchv1.CronJob
 		if err := c.cl.Get(ctx, client.ObjectKey{Namespace: c.controlNS, Name: c.dbCronJob}, &cj); err != nil {
 			return err
 		}
-		cj.Spec.Schedule = fmt.Sprintf("%d %d * * *", minute, hour)
+		cj.Spec.Schedule = schedule
 		if cj.Annotations == nil {
 			cj.Annotations = map[string]string{}
 		}
@@ -79,26 +84,30 @@ func (c *inClusterNodeControl) setBackupTime(ctx context.Context, hm string) err
 }
 
 func (c *inClusterNodeControl) setProxyHeap(ctx context.Context, xmx string) error {
+	if err := c.setHostSetting(ctx, hostSettingsXmxKey, xmx); err != nil {
+		return err
+	}
+	return c.restartWorkload(ctx, platform.VelocityName)
+}
+
+func (c *inClusterNodeControl) setHostSetting(ctx context.Context, key, value string) error {
 	var cm corev1.ConfigMap
 	err := c.cl.Get(ctx, client.ObjectKey{Namespace: c.controlNS, Name: hostSettingsConfigMap}, &cm)
 	switch {
 	case apierrors.IsNotFound(err):
 		cm = corev1.ConfigMap{
 			ObjectMeta: metav1.ObjectMeta{Namespace: c.controlNS, Name: hostSettingsConfigMap},
-			Data:       map[string]string{hostSettingsXmxKey: xmx},
+			Data:       map[string]string{key: value},
 		}
-		err = c.cl.Create(ctx, &cm)
-	case err == nil:
-		if cm.Data == nil {
-			cm.Data = map[string]string{}
-		}
-		cm.Data[hostSettingsXmxKey] = xmx
-		err = c.cl.Update(ctx, &cm)
-	}
-	if err != nil {
+		return c.cl.Create(ctx, &cm)
+	case err != nil:
 		return err
 	}
-	return c.restartWorkload(ctx, platform.VelocityName)
+	if cm.Data == nil {
+		cm.Data = map[string]string{}
+	}
+	cm.Data[key] = value
+	return c.cl.Update(ctx, &cm)
 }
 
 // hostSettings is what the panel shows as the current host settings.

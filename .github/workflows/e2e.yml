@@ -939,6 +939,8 @@ jobs:
             k3s kubectl -n felis rollout status "deploy/$d" --timeout=3m
           done
           test "$(uids)" = "$before"
+          test "$(k3s kubectl -n felis get cronjob felis-db-backup -o jsonpath='{.spec.schedule}')" = "30 3 * * *" \
+            || { echo "a reinstall must keep the backup time set in the panel"; exit 1; }
           k3s kubectl -n felis exec deploy/felis-api -c api -- felis setup-link | grep -qF 'Owner account is already configured'
           for s in login lobby; do
             for _ in $(seq 1 60); do
