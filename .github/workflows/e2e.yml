@@ -505,6 +505,20 @@ jobs:
             quarantine_controller_registration
             configure_registry_mirror
           '
+          # A controller installed before the node-name pin gets one on its next upgrade, naming the node it already runs as.
+          sudo bash -c '
+            set -euo pipefail
+            log() { echo "$*"; }
+            die() { echo "$*" >&2; exit 1; }
+            eval "$(grep -E "^(K3S_ETCD_DIR|NODE_NAME_FILE)=" deploy/install.sh)"
+            for f in ha_installed pin_node_name wait_node_ready reclaim_renamed_node; do
+              eval "$(sed -n "/^${f}() {/,/^}/p" deploy/install.sh)"
+            done
+            node="$(k3s kubectl get nodes -o jsonpath="{.items[0].metadata.name}")"
+            rm -f "$NODE_NAME_FILE"
+            reclaim_renamed_node
+            grep -qxF "node-name: \"${node}\"" "$NODE_NAME_FILE"
+          '
           k3s kubectl -n felis rollout status deploy/felis-api --timeout=3m
           sudo k3s crictl pull registry.felis.svc:5000/mirror/eclipse-temurin:21-jre
           test -z "$(k3s kubectl get nodes -o jsonpath='{.items[*].spec.taints}')"

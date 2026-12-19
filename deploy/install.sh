@@ -799,13 +799,13 @@ reclaim_renamed_node() {
     pin_node_name "$current"
     return 0
   fi
-  first="$($KUBECTL get nodes -l node-role.kubernetes.io/control-plane --sort-by=.metadata.creationTimestamp -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
+  first="$(/usr/local/bin/k3s kubectl get nodes -l node-role.kubernetes.io/control-plane --sort-by=.metadata.creationTimestamp -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
   pin_node_name "${first:-$current}"
   [ -n "$first" ] && [ "$first" != "$current" ] && [ -f "$NODE_NAME_FILE" ] || return 0
   log "k3s registered this host as ${first}, and the host is now named ${current}; restarting k3s as ${first}, where its volumes are..."
   systemctl restart k3s
   wait_node_ready 90 "$first" || die "k3s node ${first} did not become Ready after the restart; see: journalctl -u k3s -n 50"
-  $KUBECTL delete node "$current" --wait=false >/dev/null 2>&1 || true
+  /usr/local/bin/k3s kubectl delete node "$current" --wait=false >/dev/null 2>&1 || true
 }
 
 # follow_host_address restarts k3s when this node still carries an address the host no longer holds, so it registers the current one.
