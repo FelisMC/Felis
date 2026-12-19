@@ -476,3 +476,41 @@ func TestUnlinkedPlayerCannotReenterViaBindCode(t *testing.T) {
 		t.Fatalf("legacy unlinked UUID gained %d account_links rows, want 0", linkedCount)
 	}
 }
+
+func TestUnlinkCountsAnAuthenticatorReachableByUsername(t *testing.T) {
+	ctx := context.Background()
+	t0 := mustNow().Truncate(time.Second)
+	withTOTP := func(userID string) {
+		t.Helper()
+		if err := repo.UpsertPendingTOTP(ctx, userID, []byte("sealed"), t0); err != nil {
+			t.Fatalf("UpsertPendingTOTP: %v", err)
+		}
+		if err := repo.ConfirmTOTP(ctx, userID, 1, t0); err != nil {
+			t.Fatalf("ConfirmTOTP: %v", err)
+		}
+	}
+
+	named := newUser(t, "user", "pgint-unl")
+	namedUUID := testUUID(t)
+	if err := repo.LinkAccount(ctx, named.ID, namedUUID, "mojang"); err != nil {
+		t.Fatalf("LinkAccount: %v", err)
+	}
+	withTOTP(named.ID)
+	if err := repo.UnlinkOwnAccount(ctx, named.ID, namedUUID); err != nil {
+		t.Fatalf("unlink with an authenticator under a kept username = %v, want nil", err)
+	}
+
+	playerUUID := testUUID(t)
+	code := "T1" + strings.ToUpper(suffix(t)[:6])
+	if err := repo.CreateLinkCode(ctx, code, playerUUID, "mojang", t0.Add(10*time.Minute)); err != nil {
+		t.Fatalf("CreateLinkCode: %v", err)
+	}
+	playerID, _, _, err := repo.RedeemPlayerBindCode(ctx, "pgint-unl-p-"+suffix(t), code, t0)
+	if err != nil {
+		t.Fatalf("RedeemPlayerBindCode: %v", err)
+	}
+	withTOTP(playerID)
+	if err := repo.UnlinkOwnAccount(ctx, playerID, playerUUID); !errors.Is(err, api.ErrLastLoginMethod) {
+		t.Fatalf("unlink whose username is the UUID = %v, want ErrLastLoginMethod", err)
+	}
+}

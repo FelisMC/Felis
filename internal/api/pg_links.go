@@ -251,18 +251,18 @@ func (p *PGRepo) UnlinkOwnAccount(ctx context.Context, userID, mcUUID string) er
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var role string
+	var role, username string
 	var emailVerified bool
 	switch err := tx.QueryRowContext(ctx,
-		`SELECT role::text, email_verified FROM users WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
-		userID).Scan(&role, &emailVerified); {
+		`SELECT role::text, username, email_verified FROM users WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
+		userID).Scan(&role, &username, &emailVerified); {
 	case errors.Is(err, sql.ErrNoRows):
 		return ErrNotFound
 	case err != nil:
 		return err
 	}
 
-	var mine, totalLinks, passkeys int
+	var mine, totalLinks, otherMethods int
 	if err := tx.QueryRowContext(ctx,
 		`SELECT count(*) FILTER (WHERE mc_uuid = $2), count(*) FROM account_links WHERE user_id = $1`,
 		userID, mcUUID).Scan(&mine, &totalLinks); err != nil {
@@ -272,11 +272,14 @@ func (p *PGRepo) UnlinkOwnAccount(ctx context.Context, userID, mcUUID string) er
 		return ErrNotFound
 	}
 	if PlatformRole(role) == RoleUser && totalLinks == 1 && !emailVerified {
+		// An authenticator signs in by username, which the unlink renames when it is the player's UUID.
 		if err := tx.QueryRowContext(ctx,
-			`SELECT count(*) FROM webauthn_credentials WHERE user_id = $1`, userID).Scan(&passkeys); err != nil {
+			`SELECT (SELECT count(*) FROM webauthn_credentials WHERE user_id = $1)
+			      + (SELECT count(*) FROM user_totp WHERE user_id = $1 AND NOT pending AND $2)`,
+			userID, username != mcUUID).Scan(&otherMethods); err != nil {
 			return err
 		}
-		if passkeys == 0 {
+		if otherMethods == 0 {
 			return ErrLastLoginMethod
 		}
 	}
