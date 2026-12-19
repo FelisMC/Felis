@@ -166,6 +166,10 @@ func planEntries(walk archiveWalk) (unzipPlan, Result) {
 		if entry.archive && (name == "__MACOSX" || strings.HasPrefix(name, "__MACOSX/")) {
 			return Result{}
 		}
+		if InternalPath(name) {
+			return Result{Code: CodeArchiveUnsafe, Entry: raw, Error: fmt.Sprintf(
+				"%s uses a name Felis reserves for its own file operations", raw)}
+		}
 		mode := entry.mode
 		isDir := mode.IsDir() || strings.HasSuffix(raw, "/")
 		switch {

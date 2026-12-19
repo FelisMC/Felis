@@ -129,7 +129,7 @@
   "op_volume_full": "Insufficient world volume space: {{need}} required, {{avail}} available. This operation did not modify files.",
   "archive_invalid": "The archive is damaged or is not a supported ZIP, TAR, TAR.GZ or TGZ archive. This operation did not modify files.",
   "archive_invalid_entry": "The size or checksum of archive entry {{entry}} does not match. This operation did not modify files.",
-  "archive_unsafe": "Archive entry {{entry}} contains an out-of-directory path or a device file. The entire archive was rejected without extraction.",
+  "archive_unsafe": "Archive entry {{entry}} contains an out-of-directory path, a device file or a name reserved by the platform. The entire archive was rejected without extraction.",
   "archive_symlink": "Archive entry {{entry}} is a symbolic or hard link. The entire archive was rejected without extraction.",
   "type_conflict": "Entry {{entry}} conflicts with an existing entry of the same name because one is a file and the other is a folder. Rename or delete the existing {{entry}} before extraction.",
   "job_failed": "The background task ended without a failure reason. Refresh the file list to verify the result before retrying.",

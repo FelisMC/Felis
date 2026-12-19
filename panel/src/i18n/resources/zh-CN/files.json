@@ -126,7 +126,7 @@
   "op_volume_full": "世界卷空间不足：需要 {{need}}，可用 {{avail}}。本次操作未修改文件。",
   "archive_invalid": "归档已损坏或不属于支持的 ZIP、TAR、TAR.GZ、TGZ 格式。此次操作未修改文件。",
   "archive_invalid_entry": "压缩包条目 {{entry}} 的大小或校验和不匹配。本次操作未修改文件。",
-  "archive_unsafe": "压缩包条目 {{entry}} 包含越界路径或设备文件，整个压缩包未解压。",
+  "archive_unsafe": "压缩包条目 {{entry}} 包含越界路径、设备文件或平台保留的名称，整个压缩包未解压。",
   "archive_symlink": "压缩包条目 {{entry}} 为符号链接或硬链接，整个压缩包未解压。",
   "type_conflict": "条目 {{entry}} 与当前目录中的同名项存在文件与文件夹类型冲突，无法直接覆盖。请先重命名或删除现有的 {{entry}}，再执行解压。",
   "job_failed": "后台任务已结束，未提供失败原因。请刷新文件列表确认操作结果后重试。",
