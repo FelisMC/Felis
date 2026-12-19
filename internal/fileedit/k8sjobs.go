@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -108,7 +109,7 @@ func (k *K8sRunner) Run(ctx context.Context, p JobParams) ([]byte, error) {
 	}
 	job, err := k.createJob(ctx, p)
 	if err != nil {
-		return nil, err
+		return nil, notStarted(p.Op, err)
 	}
 	finished := false
 	defer func() {
@@ -119,7 +120,15 @@ func (k *K8sRunner) Run(ctx context.Context, p JobParams) ([]byte, error) {
 
 	pod, err := k.awaitPod(ctx, p)
 	if err != nil {
-		return nil, err
+		// A write that never started must not run later, after the caller has been told it failed.
+		if !mutates(p.Op) || !k.jobRan(p) {
+			k.deleteJob(p.Namespace, job.Name)
+		}
+		return nil, notStarted(p.Op, err)
+	}
+	if p.Op == OpDiskUsage && !containerRan(pod) {
+		k.deleteJob(p.Namespace, job.Name)
+		return nil, notStarted(p.Op, fmt.Errorf("fileedit: pod %s failed before the scan ran: %s", pod.Name, pod.Status.Reason))
 	}
 	if mutates(p.Op) {
 		// The Job controller marks the Job complete only later, and until then the next write sees the world as held.
@@ -165,11 +174,13 @@ func (k *K8sRunner) awaitPod(ctx context.Context, p JobParams) (*corev1.Pod, err
 		if pod := findReadyOrTerminalPod(pods.Items, p.Op); pod != nil {
 			return pod, nil
 		}
+		if unschedulable(pods.Items) {
+			return nil, ErrNoRoom
+		}
 
 		select {
 		case <-ticker.C:
 		case <-ctx.Done():
-			// Leave timed-out Jobs to their deadline and TTL; the API cannot delete them.
 			return nil, fmt.Errorf("fileedit: timed out waiting for the file job to finish: %w", ctx.Err())
 		}
 	}
@@ -188,6 +199,47 @@ func findReadyOrTerminalPod(pods []corev1.Pod, op string) *corev1.Pod {
 		}
 	}
 	return nil
+}
+
+// containerRan reports whether the files container got as far as running; a pod its node rejected or that failed to start never does.
+func containerRan(pod *corev1.Pod) bool {
+	for _, c := range pod.Status.ContainerStatuses {
+		if c.Name == containerName {
+			return c.State.Running != nil || c.State.Terminated != nil && c.State.Terminated.Reason != "StartError"
+		}
+	}
+	return false
+}
+
+// jobRan answers yes when it cannot tell, so a write that may be under way is never deleted.
+func (k *K8sRunner) jobRan(p JobParams) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	pods, err := k.cs.CoreV1().Pods(p.Namespace).List(ctx, metav1.ListOptions{LabelSelector: LabelOpID + "=" + p.OpID})
+	if err != nil {
+		return true
+	}
+	return slices.ContainsFunc(pods.Items, func(pod corev1.Pod) bool {
+		return containerRan(&pod) || pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed
+	})
+}
+
+func notStarted(op string, err error) error {
+	if op != OpDiskUsage {
+		return err
+	}
+	return fmt.Errorf("%w: %w", ErrScanNotStarted, err)
+}
+
+func unschedulable(pods []corev1.Pod) bool {
+	for i := range pods {
+		for _, c := range pods[i].Status.Conditions {
+			if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionFalse && c.Reason == corev1.PodReasonUnschedulable {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func fileJobContainerStarted(statuses []corev1.ContainerStatus) bool {
@@ -263,6 +315,22 @@ func jobUnfinished(job batchv1.Job) bool {
 	return !terminal || job.Status.Active > 0 || job.Status.Terminating != nil && *job.Status.Terminating > 0
 }
 
+// scanHoldsSlot frees the slot once the Job controller has ended a scan, even while its Pod still terminates on a lost node.
+func scanHoldsSlot(job batchv1.Job) bool {
+	if job.Status.Active > 0 {
+		return true
+	}
+	for _, c := range job.Status.Conditions {
+		switch c.Type {
+		case batchv1.JobComplete, batchv1.JobFailed, batchv1.JobFailureTarget, batchv1.JobSuccessCriteriaMet:
+			if c.Status == corev1.ConditionTrue {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func (k *K8sRunner) checkAsyncJobs(ctx context.Context, namespace, server string) error {
 	maxPerServer := k.MaxAsyncPerServer
 	if maxPerServer <= 0 {
@@ -312,7 +380,7 @@ func (k *K8sRunner) checkDiskUsageJobs(ctx context.Context, namespace string) er
 		}
 		unfinished := false
 		for _, job := range jobs.Items {
-			if jobUnfinished(job) {
+			if scanHoldsSlot(job) {
 				unfinished = true
 				break
 			}

@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"time"
 
 	"felis.lolicon.best/internal/api"
+	"felis.lolicon.best/internal/fileedit"
 )
 
 const diskSampleInterval = time.Minute
@@ -56,7 +58,7 @@ func collectDiskUsage(ctx context.Context, cluster diskUsageCluster, files diskU
 			used, err = files.DiskUsage(sample, server.Name)
 			if err == nil && sample.Err() == nil {
 				err = cluster.PublishDiskUsage(sample, target, used, time.Now().UTC())
-			} else if ctx.Err() == nil {
+			} else if ctx.Err() == nil && !errors.Is(err, fileedit.ErrScanNotStarted) {
 				record, recordCancel := context.WithTimeout(ctx, 10*time.Second)
 				if rerr := cluster.RecordDiskUsageFailure(record, target, time.Now().UTC()); rerr != nil {
 					fmt.Fprintf(stderr, "felis api: record disk sampling failure for %s: %v\n", server.Name, rerr)

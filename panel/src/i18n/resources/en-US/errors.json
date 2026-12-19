@@ -76,6 +76,7 @@
   "bad_path": "Invalid path. Use a relative path within the world directory.",
   "too_large": "The content exceeds the size limit.",
   "files_timeout": "The file operation timed out — try again shortly.",
+  "files_no_room": "The server's node has no room to run the file operation now. Try again once a backup or another file operation has finished.",
   "files_unavailable": "File management is currently unavailable.",
   "file_exists": "A file or folder with this name already exists in the current directory. Use a different name, or rename or delete the existing entry.",
   "upload_staging_full": "Upload staging space is insufficient. The file transfer was not completed. Retry later or request cleanup of the uploads volume from an administrator.",

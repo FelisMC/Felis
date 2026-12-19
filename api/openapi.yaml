@@ -236,6 +236,11 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
+    FilesUnavailable:
+      description: The file editor is not configured (files_unavailable), or the server's node has no memory or CPU left to run the file Job now (files_no_room), in which case the operation did not run; retry once a backup or another file operation has finished.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
     NodeOperationsUnavailable:
       description: Node operations are unavailable.
     HostTasksUnavailable:
@@ -4632,7 +4637,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          $ref: '#/components/responses/FilesUnavailable'
         '504':
           description: The stored log read did not finish in time (files_timeout).
           content:
@@ -8599,7 +8604,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          $ref: '#/components/responses/FilesUnavailable'
         '504':
           description: The file Job did not finish in time.
           content:
@@ -8663,7 +8668,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          $ref: '#/components/responses/FilesUnavailable'
         '504':
           description: The file task did not finish in time (files_timeout).
           content:
@@ -8736,7 +8741,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          $ref: '#/components/responses/FilesUnavailable'
         '504':
           description: The file task did not finish in time (files_timeout).
           content:
@@ -8818,7 +8823,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          $ref: '#/components/responses/FilesUnavailable'
         '504':
           description: The file Job did not finish in time; retry.
           content:
@@ -8903,7 +8908,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          $ref: '#/components/responses/FilesUnavailable'
         '504':
           description: The file Job did not finish in time; retry.
           content:
@@ -9024,7 +9029,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          $ref: '#/components/responses/FilesUnavailable'
         '504':
           description: The file Job did not finish in time; retry.
           content:
@@ -9080,7 +9085,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          $ref: '#/components/responses/FilesUnavailable'
         '504':
           description: The file Job did not finish in time; retry.
           content:
@@ -9137,7 +9142,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          $ref: '#/components/responses/FilesUnavailable'
         '504':
           description: The file Job did not finish in time; retry.
           content:
@@ -9207,7 +9212,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          $ref: '#/components/responses/FilesUnavailable'
         '504':
           description: The file Job did not finish in time; retry.
           content:
@@ -9392,7 +9397,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          $ref: '#/components/responses/FilesUnavailable'
         '504':
           description: The file Job did not finish in time; retry.
           content:
@@ -9830,7 +9835,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '503':
-          $ref: '#/components/responses/ServiceUnavailable'
+          $ref: '#/components/responses/FilesUnavailable'
         '504':
           description: The file Job did not finish in time.
           content:

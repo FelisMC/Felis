@@ -26,6 +26,9 @@ var (
 	ErrExists      = errors.New("fileedit: the target already exists")
 	ErrReadDamaged = errors.New("fileedit: the file's bytes changed on their way from the file Job")
 	ErrTooManyJobs = errors.New("fileedit: too many file operations in progress")
+	ErrNoRoom      = errors.New("fileedit: the server's node has no room to run the file operation now")
+	// ErrScanNotStarted marks a scan whose container never ran, which must not count as a failed disk scan.
+	ErrScanNotStarted = errors.New("fileedit: the disk usage scan did not start")
 )
 
 // Runner returns synchronous Job results and exposes long uploads or unzips through Start and Ops.

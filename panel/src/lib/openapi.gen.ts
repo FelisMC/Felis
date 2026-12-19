@@ -6095,6 +6095,15 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description The file editor is not configured (files_unavailable), or the server's node has no memory or CPU left to run the file Job now (files_no_room), in which case the operation did not run; retry once a backup or another file operation has finished. */
+        FilesUnavailable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description session_required — the request used an API key; this change needs a signed-in session. */
         SessionRequired: {
             headers: {
@@ -8205,7 +8214,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            503: components["responses"]["ServiceUnavailable"];
+            503: components["responses"]["FilesUnavailable"];
             /** @description The stored log read did not finish in time (files_timeout). */
             504: {
                 headers: {
@@ -12473,7 +12482,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            503: components["responses"]["ServiceUnavailable"];
+            503: components["responses"]["FilesUnavailable"];
             /** @description The file Job did not finish in time. */
             504: {
                 headers: {
@@ -12552,7 +12561,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            503: components["responses"]["ServiceUnavailable"];
+            503: components["responses"]["FilesUnavailable"];
             /** @description The file task did not finish in time (files_timeout). */
             504: {
                 headers: {
@@ -12635,7 +12644,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            503: components["responses"]["ServiceUnavailable"];
+            503: components["responses"]["FilesUnavailable"];
             /** @description The file task did not finish in time (files_timeout). */
             504: {
                 headers: {
@@ -12725,7 +12734,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            503: components["responses"]["ServiceUnavailable"];
+            503: components["responses"]["FilesUnavailable"];
             /** @description The file Job did not finish in time; retry. */
             504: {
                 headers: {
@@ -12818,7 +12827,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            503: components["responses"]["ServiceUnavailable"];
+            503: components["responses"]["FilesUnavailable"];
             /** @description The file Job did not finish in time; retry. */
             504: {
                 headers: {
@@ -12914,7 +12923,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            503: components["responses"]["ServiceUnavailable"];
+            503: components["responses"]["FilesUnavailable"];
             /** @description The file Job did not finish in time; retry. */
             504: {
                 headers: {
@@ -12991,7 +13000,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            503: components["responses"]["ServiceUnavailable"];
+            503: components["responses"]["FilesUnavailable"];
             /** @description The file Job did not finish in time; retry. */
             504: {
                 headers: {
@@ -13059,7 +13068,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            503: components["responses"]["ServiceUnavailable"];
+            503: components["responses"]["FilesUnavailable"];
             /** @description The file Job did not finish in time; retry. */
             504: {
                 headers: {
@@ -13135,7 +13144,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            503: components["responses"]["ServiceUnavailable"];
+            503: components["responses"]["FilesUnavailable"];
             /** @description The file Job did not finish in time; retry. */
             504: {
                 headers: {
@@ -13317,7 +13326,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            503: components["responses"]["ServiceUnavailable"];
+            503: components["responses"]["FilesUnavailable"];
             /** @description The file Job did not finish in time; retry. */
             504: {
                 headers: {
@@ -13800,7 +13809,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            503: components["responses"]["ServiceUnavailable"];
+            503: components["responses"]["FilesUnavailable"];
             /** @description The file Job did not finish in time. */
             504: {
                 headers: {

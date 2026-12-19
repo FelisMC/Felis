@@ -552,6 +552,9 @@ func writeFileEditError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, fileedit.ErrTooManyJobs):
 		writeError(w, r, newError(http.StatusTooManyRequests, "too_many_file_ops",
 			"too many file operations are running; wait for an existing operation to finish"))
+	case errors.Is(err, fileedit.ErrNoRoom):
+		writeError(w, r, newError(http.StatusServiceUnavailable, "files_no_room",
+			"the server's node has no room to run the file operation now; retry once a backup or another file operation has finished"))
 	case errors.Is(err, context.DeadlineExceeded):
 		writeError(w, r, newError(http.StatusGatewayTimeout, "files_timeout",
 			"the file operation did not finish in time; retry shortly"))
