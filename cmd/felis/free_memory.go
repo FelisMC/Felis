@@ -25,7 +25,10 @@ func clusterFreeMemory(cs kubernetes.Interface) func(context.Context) ([]nodecon
 	}
 }
 
-// unrequestedMemory subtracts what the live pods bound to each node request from its allocatable memory, the sum the scheduler admits a pod against.
+// maintenanceReserve keeps room on each node for the Jobs Felis runs beside its servers: a backup or file operation, a disk scan and a file browser.
+const maintenanceReserve = 256 << 20
+
+// unrequestedMemory is each schedulable node's allocatable memory less what its live pods request and the maintenance reserve.
 func unrequestedMemory(nodes []corev1.Node, pods []corev1.Pod) []nodecontrol.NodeMemory {
 	requested := map[string]int64{}
 	for i := range pods {
@@ -43,7 +46,7 @@ func unrequestedMemory(nodes []corev1.Node, pods []corev1.Pod) []nodecontrol.Nod
 		}
 		out = append(out, nodecontrol.NodeMemory{
 			Node:     n.Name,
-			Bytes:    max(n.Status.Allocatable.Memory().Value()-requested[n.Name], 0),
+			Bytes:    max(n.Status.Allocatable.Memory().Value()-requested[n.Name]-maintenanceReserve, 0),
 			Capacity: n.Status.Capacity.Memory().Value(),
 		})
 	}

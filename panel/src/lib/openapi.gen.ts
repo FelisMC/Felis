@@ -5099,7 +5099,7 @@ export interface components {
             nodes: components["schemas"]["NodeUsage"][];
             /** @description Sign-in failures recorded in the last 24 hours. */
             loginFailures24h: number;
-            /** @description Per online, schedulable node, the memory it can still promise a new server: its allocatable memory less what the pods placed on it request. Present only with include=free_memory, and omitted when felis-api cannot read the nodes. */
+            /** @description Per online, schedulable node, the memory it can still promise a new server: its allocatable memory less what the pods placed on it request and 256 MiB that holds, at the same time, one backup or file operation, one disk usage scan and the file browser Felis runs beside its servers. Present only with include=free_memory, and omitted when felis-api cannot read the nodes. */
             freeMemory?: {
                 node: string;
                 /** Format: int64 */

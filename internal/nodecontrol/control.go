@@ -125,7 +125,7 @@ func SetArtifact(ctx context.Context, path string) error {
 	return nil
 }
 
-// NodeMemory is the memory a schedulable node can still promise a new pod: its allocatable memory less what the pods on it request.
+// NodeMemory is the memory a schedulable node can still promise a new server: its allocatable memory less what the pods on it request and a reserve for maintenance Jobs.
 type NodeMemory struct {
 	Node  string `json:"node"`
 	Bytes int64  `json:"bytes"`

@@ -70,7 +70,7 @@ type JobParams struct {
 	TTLAfterFinished time.Duration
 }
 
-// FilesJobName includes OpID to avoid collisions while completed Jobs await TTL cleanup; the API cannot delete them.
+// FilesJobName includes OpID so a new Job never collides with an earlier one still awaiting TTL cleanup.
 func FilesJobName(server, opID string) string { return "files-" + server + "-" + opID }
 
 func filesLabels(p JobParams) map[string]string {
@@ -209,7 +209,7 @@ func buildFilesContainer(p JobParams, limits corev1.ResourceList, readOnlyWorld 
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: worldVolume, MountPath: p.WorldsRoot, ReadOnly: readOnlyWorld},
 		},
-		Resources: corev1.ResourceRequirements{Limits: limits, Requests: limits},
+		Resources: corev1.ResourceRequirements{Limits: limits, Requests: jobRequests(limits)},
 		SecurityContext: &corev1.SecurityContext{
 			Privileged:               boolPtr(false),
 			AllowPrivilegeEscalation: boolPtr(false),
@@ -308,6 +308,17 @@ func resourceLimits(cpu, mem string) (corev1.ResourceList, error) {
 		corev1.ResourceCPU:    cpuQty,
 		corev1.ResourceMemory: memQty,
 	}, nil
+}
+
+// jobRequests reserves what a file operation needs, so it schedules beside servers on a nearly full node; the limits still bound it.
+func jobRequests(limits corev1.ResourceList) corev1.ResourceList {
+	requests := corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("10m"), corev1.ResourceMemory: resource.MustParse("64Mi")}
+	for name, limit := range limits {
+		if limit.Cmp(requests[name]) < 0 {
+			requests[name] = limit
+		}
+	}
+	return requests
 }
 
 func boolPtr(b bool) *bool    { return &b }

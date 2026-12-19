@@ -574,7 +574,7 @@
   "create_server_memory_hint": "内存上限，单位为 GiB，可含小数，例如 1.5。JVM 堆内存按此自动计算。",
   "create_server_memory_hint_left": "单位为 GiB，可含小数。配额剩余 {{left}} GiB。",
   "create_server_memory_hint_free": "单位为 GiB，可含小数。目前仍可分配 {{free}} GiB。",
-  "create_server_memory_over_free": "目前仅可分配 {{free}} GiB，释放内存前服务器无法启动。",
+  "create_server_memory_over_free": "目前仅可分配 {{free}} GiB。超出该值时，在释放内存前，服务器可能无法启动，备份与文件操作也可能无法运行。",
   "create_server_owner": "服务器所有者",
   "create_server_owner_me": "我",
   "create_server_owner_me_named": "我（{{account}}）",

@@ -577,7 +577,7 @@
   "create_server_memory_hint": "The memory limit in GiB; decimals such as 1.5 are allowed. The JVM heap is sized from it.",
   "create_server_memory_hint_left": "In GiB; decimals are allowed. {{left}} GiB of the quota is left.",
   "create_server_memory_hint_free": "In GiB; decimals are allowed. {{free}} GiB can still be allocated.",
-  "create_server_memory_over_free": "Only {{free}} GiB can still be allocated, so the server cannot start until memory is freed.",
+  "create_server_memory_over_free": "Only {{free}} GiB can still be allocated. Above this amount, the server may fail to start, and backups and file operations may fail to run, until memory is freed.",
   "create_server_owner": "Server owner",
   "create_server_owner_me": "Me",
   "create_server_owner_me_named": "Me ({{account}})",
