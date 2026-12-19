@@ -19,6 +19,7 @@ type liveCluster struct {
 	acquireErr, saveErr error
 	deleted             []string
 	deleteHasDeadline   []bool
+	released            []string
 	podUID              string
 }
 
@@ -62,6 +63,10 @@ func (c *liveCluster) DeleteLiveBackupJob(ctx context.Context, name, job string)
 	c.deleted = append(c.deleted, name+"/"+job)
 	_, ok := ctx.Deadline()
 	c.deleteHasDeadline = append(c.deleteHasDeadline, ok)
+	return nil
+}
+func (c *liveCluster) ReleaseLiveBackupWorld(_ context.Context, job string) error {
+	c.released = append(c.released, job)
 	return nil
 }
 
@@ -136,8 +141,8 @@ func TestLiveBackupFreezesCopiesAndThaws(t *testing.T) {
 	if err := f.a.SettleLiveBackups(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if f.cl.freezes["survival"] == nil || len(f.console.got) != 2 {
-		t.Fatalf("saving came back before the copy was done: %v", f.console.got)
+	if f.cl.freezes["survival"] == nil || len(f.console.got) != 2 || len(f.cl.released) != 0 {
+		t.Fatalf("saving or the world came back before the copy was done: console %v, released %v", f.console.got, f.cl.released)
 	}
 
 	f.cl.progress["survival"] = LiveProgress{PodUID: "pod-1", JobExists: true, StagingDone: true}
@@ -146,6 +151,9 @@ func TestLiveBackupFreezesCopiesAndThaws(t *testing.T) {
 	}
 	if f.console.got[len(f.console.got)-1] != "save-on" || f.cl.freezes["survival"] != nil || len(f.cl.deleted) != 0 {
 		t.Fatalf("after the copy: console %v, freeze %+v, deleted %v", f.console.got, f.cl.freezes["survival"], f.cl.deleted)
+	}
+	if strings.Join(f.cl.released, ",") != "backup-survival-live" {
+		t.Fatalf("released %v; the archiving Job should stop holding the world once its copy is done", f.cl.released)
 	}
 }
 

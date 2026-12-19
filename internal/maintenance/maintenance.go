@@ -21,6 +21,8 @@ const (
 	LabelFilesMode = "felis.lolicon.best/files-mode"
 	// World and file exports hold the volume; backup exports do not.
 	LabelExportMode = "felis.lolicon.best/export-mode"
+	// LabelWorldCopied marks a live backup that has copied the world and now only archives its private copy.
+	LabelWorldCopied = "felis.lolicon.best/world-copied"
 
 	// LabelThenRestore keeps a safety snapshot holding the volume until its restore is started or abandoned.
 	LabelThenRestore            = "felis.lolicon.best/then-restore"
@@ -137,7 +139,7 @@ func Holder(server string, annotations map[string]string, jobs []batchv1.Job, no
 		if RestorePending(j) {
 			return KindRestore, true
 		}
-		if JobFinished(j) {
+		if JobFinished(j) || j.Labels[LabelWorldCopied] == "true" {
 			continue
 		}
 		if kind, ok := JobKind(j); ok {

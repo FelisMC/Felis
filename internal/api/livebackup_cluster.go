@@ -12,6 +12,8 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -46,6 +48,8 @@ type LiveBackupCluster interface {
 	LiveBackupProgress(ctx context.Context, f LiveFreeze) (LiveProgress, error)
 	// DeleteLiveBackupJob deletes every live backup Job for the server when job is empty.
 	DeleteLiveBackupJob(ctx context.Context, name, job string) error
+	// ReleaseLiveBackupWorld stops a Job that has finished copying from holding the world while it archives.
+	ReleaseLiveBackupWorld(ctx context.Context, job string) error
 }
 
 var ErrNotRunning = errors.New("server is not running")
@@ -212,6 +216,15 @@ func (k *K8sCluster) DeleteLiveBackupJob(ctx context.Context, name, job string) 
 		}
 	}
 	return nil
+}
+
+func (k *K8sCluster) ReleaseLiveBackupWorld(ctx context.Context, job string) error {
+	patch, err := json.Marshal(map[string]any{"metadata": map[string]any{"labels": map[string]string{maintenance.LabelWorldCopied: "true"}}})
+	if err != nil {
+		return err
+	}
+	obj := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Namespace: k.namespace, Name: job}}
+	return client.IgnoreNotFound(k.c.Patch(ctx, obj, client.RawPatch(types.MergePatchType, patch)))
 }
 
 // gamePod returns nil when the server has no pod.

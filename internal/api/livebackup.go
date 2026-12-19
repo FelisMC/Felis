@@ -150,6 +150,11 @@ func (a *API) settleLiveBackup(ctx context.Context, lc LiveBackupCluster, f Live
 	default:
 		return nil
 	}
+	if running && p.StagingDone {
+		if err := lc.ReleaseLiveBackupWorld(ctx, f.Job); err != nil {
+			return err
+		}
+	}
 	if samePod && !f.WasOff {
 		on, cancel := context.WithTimeout(ctx, 15*time.Second)
 		_, err := a.Console.RunCommand(on, f.Server, "save-on")
