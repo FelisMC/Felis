@@ -558,6 +558,7 @@ func buildAPIHandler(d apiBuildDeps, stderr io.Writer) (*api.API, error) {
 			nc.worldBackup = &worldBackupRoute{baseURL: baseURL, token: token}
 		}
 		a.NodeControl = nc
+		a.MirrorBuildTools = nc.startBuildToolsMirror
 		d.cluster.NodeMaintenanceGuard = api.NodeMaintenanceGuard(a.NodeControl)
 	}
 	return a, nil

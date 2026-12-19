@@ -42,6 +42,8 @@ type API struct {
 	External ExternalAuth
 
 	Builder ImageBuilder // nil: /images routes answer 503
+	// MirrorBuildTools starts copying the build tools into the platform registry without waiting; nil leaves it to the nightly copy.
+	MirrorBuildTools func(context.Context) error
 
 	// Images pins a whitelisted image ref to its digest on server create or image change; nil stores refs as given.
 	Images ImagePinner

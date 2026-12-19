@@ -1262,6 +1262,15 @@ func (c *inClusterNodeControl) doctor(ctx context.Context, out io.Writer) error 
 	return nodecontrol.SetResult(ctx, report.view())
 }
 
+// startBuildToolsMirror runs the felis-build-tools CronJob's copy once now, without waiting for it.
+func (c *inClusterNodeControl) startBuildToolsMirror(ctx context.Context) error {
+	job, err := c.cronJobRun(ctx, platform.BuildToolsCronJobName, "felis-build-tools-"+time.Now().UTC().Format("20060102-150405"), nil, "", 2)
+	if err != nil {
+		return err
+	}
+	return c.cl.Create(ctx, job)
+}
+
 func (c *inClusterNodeControl) watchdogCronJob(ctx context.Context) (*batchv1.CronJob, error) {
 	var cj batchv1.CronJob
 	if err := c.cl.Get(ctx, client.ObjectKey{Namespace: c.controlNS, Name: watchdogCronJobName}, &cj); err != nil {

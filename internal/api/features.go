@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 )
 
@@ -335,6 +336,11 @@ func (a *API) handleSetFeatures(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, r, err)
 		return
+	}
+	if view.CustomImages && !currentView.CustomImages && a.MirrorBuildTools != nil {
+		if err := a.MirrorBuildTools(ctx); err != nil {
+			log.Printf("api: custom images enabled, but the build tools copy did not start; the nightly copy brings them: %v", err)
+		}
 	}
 	writeJSON(w, http.StatusOK, view)
 }
