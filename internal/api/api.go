@@ -949,7 +949,7 @@ func (a *API) withinRunningCap(ctx context.Context, info *ServerInfo, cap int) (
 	}
 	running := 0
 	for _, s := range servers {
-		if s.DesiredState == string(v1alpha1.DesiredRunning) {
+		if s.DesiredState == string(v1alpha1.DesiredRunning) && !naming.IsSystemServer(s.Name) {
 			running++
 		}
 	}

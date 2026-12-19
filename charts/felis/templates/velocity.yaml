@@ -1,5 +1,7 @@
 {{- if .Values.velocity.enabled }}
 {{- $ha := include "felis.controllerHA" . }}
+{{- $heap := toString .Values.velocity.xmx }}
+{{- $heapMi := ternary (mul (atoi (trimSuffix "G" $heap)) 1024) (atoi (trimSuffix "M" $heap)) (hasSuffix "G" $heap) }}
 apiVersion: apps/v1
 # Under controller HA every controller runs a proxy, so players reach the game port on any of them.
 kind: {{ if $ha }}DaemonSet{{ else }}Deployment{{ end }}
@@ -93,9 +95,10 @@ spec:
             requests:
               cpu: 100m
               memory: 256Mi
+            # The limit leaves 512Mi above the largest heap the panel accepts (4G), since felis-api cannot change it.
             limits:
               cpu: "2"
-              memory: 1536Mi
+              memory: {{ max 4608 (add $heapMi 512) }}Mi
           securityContext:
             {{- include "felis.containerSecurityContext" . | nindent 12 }}
           volumeMounts:

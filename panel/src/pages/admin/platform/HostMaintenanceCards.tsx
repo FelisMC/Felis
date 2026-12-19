@@ -67,8 +67,8 @@ export function ProxyCard({ overview }: { overview: HostOverviewState }) {
   const n = Number(xmx.replace(/[MG]$/, ""));
   const valid =
     /^[1-9][0-9]{0,4}[MG]$/.test(xmx) &&
-    !(xmx.endsWith("M") && n < 256) &&
-    !(xmx.endsWith("G") && n > 64) &&
+    !(xmx.endsWith("M") && (n < 256 || n > 4096)) &&
+    !(xmx.endsWith("G") && n > 4) &&
     xmx !== current;
   if (host.unsupported) return null;
 

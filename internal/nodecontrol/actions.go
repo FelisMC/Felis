@@ -527,8 +527,8 @@ func checkHostSettings(r Request) error {
 	}
 	if v := p["velocityXmx"]; v != "" {
 		n, err := strconv.Atoi(strings.TrimRight(v, "MG"))
-		if !xmxPattern.MatchString(v) || err != nil || (strings.HasSuffix(v, "M") && n < 256) || (strings.HasSuffix(v, "G") && n > 64) {
-			return errors.New("the proxy heap must be 256M to 64G, written like 1G or 768M")
+		if !xmxPattern.MatchString(v) || err != nil || (strings.HasSuffix(v, "M") && (n < 256 || n > 4096)) || (strings.HasSuffix(v, "G") && n > 4) {
+			return errors.New("the proxy heap must be 256M to 4G, written like 1G or 768M")
 		}
 	}
 	return nil

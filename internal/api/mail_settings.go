@@ -204,7 +204,9 @@ func (a *API) submittedRelay(w http.ResponseWriter, r *http.Request) (mailsettin
 	}
 	if body.Password != nil {
 		s.Password = *body.Password
-	} else if current, _ := a.MailSettings.effective(res); current != nil {
+	} else if current, _ := a.MailSettings.effective(res); current != nil &&
+		current.Host == s.Host && current.Port == s.Port && current.Username == s.Username {
+		// The stored password goes only to the relay and account it was entered for.
 		s.Password = current.Password
 	}
 	if err := s.Validate(); err != nil {
@@ -328,6 +330,8 @@ func relayTestError(err error) *apiError {
 		code, text = "smtp_unreachable", "the relay could not be reached at that host and port"
 	case strings.Contains(msg, "STARTTLS"), strings.Contains(msg, "starttls"), strings.Contains(msg, "tls:"), strings.Contains(msg, "x509"):
 		code, text = "smtp_tls", "the relay's TLS could not be established"
+	case strings.Contains(msg, "unencrypted connection"):
+		code, text = "smtp_auth_unencrypted", "the connection to the relay is not encrypted, so the user name and password are not sent"
 	case strings.Contains(msg, "smtp: auth"):
 		code, text = "smtp_auth", "the relay refused the user name or password"
 	case strings.Contains(msg, "MAIL FROM"), strings.Contains(msg, "relay refused mail from"):

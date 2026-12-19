@@ -156,6 +156,7 @@
   "smtp_unreachable": "The mail server could not be reached. Check its host and port, and that it accepts connections from this host.",
   "smtp_tls": "An encrypted connection to the mail server could not be established. Use port 465, or confirm the server offers STARTTLS.",
   "smtp_auth": "The mail server refused the user name or password.",
+  "smtp_auth_unencrypted": "The connection to this mail server is not encrypted, and Felis does not send a user name and password over an unencrypted connection. Use port 465 or a server with STARTTLS, or clear the user name to use a relay that needs no sign-in.",
   "smtp_sender_refused": "The mail server refused to send from this address. Confirm with your mail provider that it is an authorized sending identity.",
   "smtp_recipient_refused": "The mail server refused the recipient address.",
   "smtp_failed": "The mail server did not accept the test message.",
