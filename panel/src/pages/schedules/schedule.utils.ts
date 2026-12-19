@@ -268,7 +268,7 @@ export function problems(f: Form, t: TFunction, now: number, usedRuns: number): 
       if (!command) out[`step-${s.key}`] = t("err_command_required");
       else if (new TextEncoder().encode(command).length > MAX_COMMAND_BYTES) {
         out[`step-${s.key}`] = t("err_command_long", { max: MAX_COMMAND_BYTES });
-      }
+      } else if (/[\u0000-\u001F]/.test(command)) out[`step-${s.key}`] = t("err_command_line");
     } else if (s.type === "delay") {
       const seconds = Number(s.seconds);
       if (!/^\d+$/.test(s.seconds) || seconds < 1 || seconds > MAX_DELAY_SECONDS) {
@@ -294,7 +294,9 @@ export function problems(f: Form, t: TFunction, now: number, usedRuns: number): 
     if (!f.once || (at === null && !out.timezone)) out.once = t("err_once_required");
     else if (at !== null && f.enabled && at <= now) out.once = t("err_once_past");
   }
-  if ([...f.label.trim()].length > MAX_LABEL) out.label = t("err_label_long", { max: MAX_LABEL });
+  const label = f.label.trim();
+  if ([...label].length > MAX_LABEL) out.label = t("err_label_long", { max: MAX_LABEL });
+  else if (/[\u0000-\u001F\u007F]/.test(label)) out.label = t("err_label_line");
   return out;
 }
 
