@@ -3300,7 +3300,8 @@ async function handleUserRoute(ctx: SessionContext): Promise<boolean> {
       const linked_accounts = acc.linked ? [{
         mc_uuid: MC_UUID,
         auth_source: "mojang",
-        verified_at: new Date().toISOString()
+        verified_at: new Date().toISOString(),
+        confirmed: true
       }] : [];
 
       const detail: UserDetail = {

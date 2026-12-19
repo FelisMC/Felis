@@ -158,6 +158,8 @@
   "game_lobby_no_lobby": "Players enter the server matching their connection address after authentication through the login service. When that server is offline, the entry policy set by the administrator starts it and waits, uses a fallback server, or rejects the connection.",
   "game_thirdparty": "For a third-party source, configure the same provider in your launcher. Profile lookup reads an identity; joining still requires authentication with that provider.",
   "staff_code_alternative": "Use an in-game binding code when profile lookup is unavailable",
+  "link_unconfirmed_badge": "Not confirmed in game",
+  "staff_confirm_link_desc": "A profile linked by lookup has not been confirmed in game and cannot approve operator sign-ins in game. Join the game with that profile, run /link, and enter the binding code below to confirm it.",
   "totp_card_title": "Authenticator and password",
   "totp_card_desc": "Manage the TOTP authenticator used for sign-in. The owner account can also set, change or remove its sign-in password here.",
   "totp_remove_btn": "Remove authenticator",

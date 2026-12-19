@@ -53,6 +53,11 @@ export function LinkedState({
                     <span className="rounded bg-secondary px-1.5 py-0.5 text-xs text-secondary-foreground">
                       {link.auth_source}
                     </span>
+                    {!link.confirmed && (
+                      <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-xs text-amber-800 dark:text-amber-200">
+                        {t("link_unconfirmed_badge")}
+                      </span>
+                    )}
                   </div>
                   <div className="text-xs text-muted-foreground">
                     {formatAbsolute(link.verified_at, i18n.language)}

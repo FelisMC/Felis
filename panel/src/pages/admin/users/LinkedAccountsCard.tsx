@@ -121,6 +121,14 @@ export function LinkedAccountsCard({ user, onChanged }: { user: UserDetail; onCh
                     <span className="font-mono text-xs truncate block">{acc.mc_uuid}</span>
                     <div className="mt-0.5 text-xs text-muted-foreground">
                       {sourceLabel(acc.auth_source)} &middot; {formatAbsolute(acc.verified_at, i18n.language)}
+                      {!acc.confirmed && (
+                        <span
+                          className="ml-2 rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-800 dark:text-amber-200"
+                          title={t("users_link_unconfirmed_hint")}
+                        >
+                          {t("users_link_unconfirmed")}
+                        </span>
+                      )}
                     </div>
                   </div>
                   <Button

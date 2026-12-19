@@ -234,6 +234,8 @@
   "users_link_source_mojang": "Mojang",
   "users_link_source_thirdparty": "第三方 Yggdrasil",
   "users_link_confirm": "关联",
+  "users_link_unconfirmed": "未在游戏内确认",
+  "users_link_unconfirmed_hint": "该关联未通过游戏内绑定码确认，不能用于在游戏内批准管理员登录。",
   "users_unlink_tooltip": "解除此 Minecraft 账号关联",
   "users_unlink_dlg_title": "解除 Minecraft 关联",
   "users_unlink_dlg_desc": "确定解除此 Minecraft 账号的关联吗？用户将失去该 UUID 绑定的游戏内身份。",

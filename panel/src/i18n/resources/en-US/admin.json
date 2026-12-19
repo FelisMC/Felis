@@ -235,6 +235,8 @@
   "users_link_source_mojang": "Mojang",
   "users_link_source_thirdparty": "Third-party Yggdrasil",
   "users_link_confirm": "Link",
+  "users_link_unconfirmed": "Not confirmed in game",
+  "users_link_unconfirmed_hint": "This link was not confirmed with an in-game binding code and cannot approve operator sign-ins in game.",
   "users_unlink_tooltip": "Unlink this Minecraft account",
   "users_unlink_dlg_title": "Unlink Minecraft Account",
   "users_unlink_dlg_desc": "Are you sure you want to unlink this Minecraft account? The user will lose any in-game identity tied to this UUID.",

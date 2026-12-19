@@ -146,6 +146,12 @@ export function Account() {
               {codeForm}
             </details>
           )}
+          {identity?.is_admin && links.some((link) => !link.confirmed) && (
+            <div className="mt-4 space-y-3 border-t border-border pt-4">
+              <p className="text-muted-foreground">{t("staff_confirm_link_desc")}</p>
+              {codeForm}
+            </div>
+          )}
           <Dialog
             open={pendingUnlink !== null}
             onOpenChange={(open) => {

@@ -1073,6 +1073,7 @@ export interface LinkedAccount {
   mc_uuid: string;
   auth_source: string;
   verified_at: string;
+  confirmed: boolean;
 }
 
 export interface UserDetail extends UserView {
