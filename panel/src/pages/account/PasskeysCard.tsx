@@ -26,11 +26,14 @@ import type { PasskeyCredential } from "@/lib/types";
 export function PasskeysCard({
   passkeys,
   credentials,
+  available,
   keepLastPasskey,
   onSessionsInvalidated,
 }: {
   passkeys: ReturnType<typeof useAsync<{ credentials: PasskeyCredential[] }>>;
   credentials: PasskeyCredential[];
+  /** Whether this host can register passkeys. */
+  available: boolean;
   keepLastPasskey: boolean;
   onSessionsInvalidated: () => void;
 }) {
@@ -112,12 +115,14 @@ export function PasskeysCard({
             else setRegisterDialogOpen(true);
           }}
         >
-          <DialogTrigger asChild>
-            <Button size="sm" variant="outline">
-              <Fingerprint />
-              {t("add_passkey")}
-            </Button>
-          </DialogTrigger>
+          {available && (
+            <DialogTrigger asChild>
+              <Button size="sm" variant="outline">
+                <Fingerprint />
+                {t("add_passkey")}
+              </Button>
+            </DialogTrigger>
+          )}
           <DialogContent hideClose={registeringPasskey}>
             <form onSubmit={handleRegisterPasskey}>
               <DialogHeader>
@@ -151,7 +156,7 @@ export function PasskeysCard({
         </Dialog>
       </CardHeader>
       <CardContent className="text-sm space-y-4">
-        <p className="text-muted-foreground">{t("passkeys_desc")}</p>
+        <p className="text-muted-foreground">{t(available ? "passkeys_desc" : "passkey_unavailable_desc")}</p>
         {(() => {
           if (passkeys.loading && !passkeys.data) {
             return <Loading label={t("loading_passkeys")} />;

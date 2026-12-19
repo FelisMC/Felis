@@ -15,10 +15,13 @@ interface EmailIdentity {
 
 export function EmailCard({
   identity,
+  mailAvailable,
   refresh,
   onSessionsInvalidated,
 }: {
   identity: EmailIdentity | null;
+  /** Whether this host can send email codes. */
+  mailAvailable: boolean;
   refresh: () => Promise<void>;
   onSessionsInvalidated: () => void;
 }) {
@@ -114,11 +117,16 @@ export function EmailCard({
               <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
                 {identity.email}
               </code>
-              <Button variant="link" size="sm" onClick={startChangeEmail} className="h-auto p-0 font-normal">
-                {t("change_email")}
-              </Button>
+              {mailAvailable && (
+                <Button variant="link" size="sm" onClick={startChangeEmail} className="h-auto p-0 font-normal">
+                  {t("change_email")}
+                </Button>
+              )}
             </div>
+            {!mailAvailable && <p className="text-muted-foreground">{t("email_mail_unavailable")}</p>}
           </div>
+        ) : !mailAvailable ? (
+          <p className="text-muted-foreground">{t("email_mail_unavailable")}</p>
         ) : (
           <ol className="space-y-4">
             <li className="flex gap-3">

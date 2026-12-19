@@ -39,6 +39,7 @@ export function Account() {
   const [unlinkError, setUnlinkError] = useState<string | null>(null);
 
   const credentials = passkeys.data?.credentials ?? [];
+  const passkeyAvailable = identity?.passkey_available !== false;
   const keepLastPasskey = credentials.length === 1 && !identity?.email_verified;
   const links = myLinks.data?.links ?? [];
   const linked = verifiedUUID !== null || links.length > 0 || status.data?.linked === true;
@@ -180,6 +181,7 @@ export function Account() {
 
       <EmailCard
         identity={identity}
+        mailAvailable={identity?.mail_available !== false}
         refresh={refresh}
         onSessionsInvalidated={() => setSessionsVersion((v) => v + 1)}
       />
@@ -187,6 +189,7 @@ export function Account() {
       <PasskeysCard
         passkeys={passkeys}
         credentials={credentials}
+        available={passkeyAvailable}
         keepLastPasskey={keepLastPasskey}
         onSessionsInvalidated={() => setSessionsVersion((v) => v + 1)}
       />
@@ -194,7 +197,7 @@ export function Account() {
       <AuthFactorsCard isOwner={identity?.role === "owner"} />
 
       {cfg && !cfg.nano && (
-        <MigrationCard userId={identity?.user_id} hasPasskey={credentials.length > 0} />
+        <MigrationCard userId={identity?.user_id} hasPasskey={passkeyAvailable && credentials.length > 0} />
       )}
 
       <AccountSessionsCard

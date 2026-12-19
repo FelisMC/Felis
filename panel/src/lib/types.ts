@@ -769,6 +769,8 @@ export interface Identity {
    *  owner account (one above admin). Owners get user management; admins don't. */
   is_owner: boolean;
   email_verified?: boolean;
+  passkey_available?: boolean;
+  mail_available?: boolean;
 }
 
 export interface BindResult {

@@ -72,7 +72,7 @@
   "bad_idle_stop": "Idle stop must be between 1 minute and 24 hours, or Never.",
   "email_taken": "That email is already verified on another account — sign in with it or use another address.",
   "mail_undeliverable": "The verification email could not be delivered — try again later, or ask the operator to check the mail relay.",
-  "mail_unavailable": "Mail delivery is not configured, so verification codes cannot be sent. Sign in with a Passkey or request mail configuration from an administrator.",
+  "mail_unavailable": "Mail delivery is not configured, so verification codes cannot be sent. Use another sign-in method, or ask an administrator to configure mail delivery.",
   "bad_path": "Invalid path. Use a relative path within the world directory.",
   "too_large": "The content exceeds the size limit.",
   "files_timeout": "The file operation timed out — try again shortly.",
