@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -32,6 +33,8 @@ const (
 	jobManagedByBackup  = "felis-backup"
 	jobManagedByRestore = "felis-restore"
 	jobManagedByExport  = "felis-export"
+
+	jobRestoreRefAnnotation = "felis.lolicon.best/backup-ref"
 
 	jobBackupReasonLabel     = "felis.lolicon.best/backup-reason"
 	jobBackupReasonScheduled = "scheduled"
@@ -136,8 +139,30 @@ func jobToAsyncJob(j *batchv1.Job) (AsyncJob, bool) {
 			}
 		}
 	}
+	if aj.Kind == "restore" {
+		aj.RestoreRef = j.Annotations[jobRestoreRefAnnotation]
+	}
 	aj.Scheduled = aj.Kind == "backup" && j.Labels[jobBackupReasonLabel] == jobBackupReasonScheduled
 	return aj, true
+}
+
+func (k *K8sJobStatus) RestoreJobs(ctx context.Context) ([]AsyncJob, error) {
+	var restores, chains batchv1.JobList
+	if err := k.c.List(ctx, &restores, client.InNamespace(k.namespace),
+		client.MatchingLabels{jobManagedByLabel: jobManagedByRestore}); err != nil {
+		return nil, err
+	}
+	if err := k.c.List(ctx, &chains, client.InNamespace(k.namespace),
+		client.MatchingLabels{jobManagedByLabel: jobManagedByBackup}, client.HasLabels{maintenance.LabelThenRestore}); err != nil {
+		return nil, err
+	}
+	var out []AsyncJob
+	for _, j := range slices.Concat(restores.Items, chains.Items) {
+		if aj, ok := jobToAsyncJob(&j); ok {
+			out = append(out, aj)
+		}
+	}
+	return out, nil
 }
 
 func (k *K8sJobStatus) RunningWorldJobs(ctx context.Context) (int, error) {

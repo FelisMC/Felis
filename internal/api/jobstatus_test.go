@@ -14,3 +14,7 @@ func (f *fakeJobStatus) LatestJobs(_ context.Context, server string) ([]AsyncJob
 	f.got = server
 	return f.jobs, f.err
 }
+
+func (f *fakeJobStatus) RestoreJobs(context.Context) ([]AsyncJob, error) {
+	return f.jobs, f.err
+}

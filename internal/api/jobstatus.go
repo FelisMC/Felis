@@ -17,11 +17,15 @@ type AsyncJob struct {
 	ThenRestore       string `json:"then_restore,omitempty"`
 	ThenRestoreReason string `json:"then_restore_reason,omitempty"`
 	RestoreBackupID   string `json:"restore_backup_id,omitempty"`
-	Scheduled         bool   `json:"scheduled,omitempty"`
+	// RestoreRef is the archive a restore Job reads.
+	RestoreRef string `json:"-"`
+	Scheduled  bool   `json:"scheduled,omitempty"`
 }
 
 type JobStatusReader interface {
 	LatestJobs(ctx context.Context, serverName string) ([]AsyncJob, error)
+	// RestoreJobs lists restore Jobs and safety snapshots chained to a restore on every server.
+	RestoreJobs(ctx context.Context) ([]AsyncJob, error)
 }
 
 func (a *API) handleServerJobs(w http.ResponseWriter, r *http.Request) {

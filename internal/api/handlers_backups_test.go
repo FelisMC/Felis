@@ -665,7 +665,8 @@ func TestDeleteBackup(t *testing.T) {
 		jobs []AsyncJob
 		want int
 	}{
-		{"restore running", []AsyncJob{{Kind: "restore", State: "running"}}, http.StatusConflict},
+		{"restore of this backup running", []AsyncJob{{Kind: "restore", State: "running", RestoreRef: "ref-bk1"}}, http.StatusConflict},
+		{"restore of another backup running", []AsyncJob{{Kind: "restore", State: "running", RestoreRef: "ref-bk2"}}, http.StatusOK},
 		{"snapshot before restoring this backup", []AsyncJob{{Kind: "backup", State: "running",
 			ThenRestore: "pending", RestoreBackupID: "bk1"}}, http.StatusConflict},
 		{"snapshot done, restore of this backup still to start", []AsyncJob{{Kind: "backup", State: "succeeded",
@@ -687,9 +688,6 @@ func TestDeleteBackup(t *testing.T) {
 			w := del(api, "bk1")
 			if w.Code != tc.want {
 				t.Fatalf("code = %d, want %d (%s)", w.Code, tc.want, w.Body.String())
-			}
-			if js.got != "survival" {
-				t.Fatalf("jobs read for %q, want survival", js.got)
 			}
 			want := "expired"
 			if tc.want == http.StatusConflict {

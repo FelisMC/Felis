@@ -88,14 +88,14 @@ func (a *API) handleDeleteBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.JobStatus != nil {
-		jobs, err := a.JobStatus.LatestJobs(r.Context(), backup.ServerName)
+		jobs, err := a.JobStatus.RestoreJobs(r.Context())
 		if err != nil {
 			writeError(w, r, err)
 			return
 		}
-		if restoreMayRead(jobs, backup.ID) {
+		if restoreMayRead(jobs, backup) {
 			writeError(w, r, newError(http.StatusConflict, "restore_in_progress",
-				"a restore is running on this backup's server and may be reading it; delete it once the restore finishes"))
+				"a restore is reading this backup; delete it once the restore finishes"))
 			return
 		}
 	}
@@ -141,13 +141,13 @@ func (a *API) authorizeBackupDelete(ctx context.Context, p *Principal, backup *B
 	return nil
 }
 
-// restoreMayRead includes unfinished restores and safety snapshots awaiting restoration of this backup.
-func restoreMayRead(jobs []AsyncJob, id string) bool {
+// restoreMayRead includes unfinished restores of this backup and safety snapshots awaiting its restoration, on any server.
+func restoreMayRead(jobs []AsyncJob, b *BackupRecord) bool {
 	for _, j := range jobs {
-		if j.Kind == "restore" && JobState(j.State) == JobStateRunning {
+		if j.Kind == "restore" && JobState(j.State) == JobStateRunning && j.RestoreRef == b.BackupRef {
 			return true
 		}
-		if j.ThenRestore == maintenance.ThenRestorePending && j.RestoreBackupID == id {
+		if j.ThenRestore == maintenance.ThenRestorePending && j.RestoreBackupID == b.ID {
 			return true
 		}
 	}
