@@ -97,7 +97,7 @@
   "unzip_item": "Extract {{name}} to the current directory",
   "unzip_conflicts_title_one": "Extracting {{name}} replaces {{count}} file",
   "unzip_conflicts_title_other": "Extracting {{name}} replaces {{count}} files",
-  "unzip_conflicts_body": "Some archive entries conflict with files in the current directory. Confirmation overwrites conflicting files and extracts the remaining entries. Back up any required original files before proceeding.",
+  "unzip_conflicts_body": "Some archive entries conflict with files in the current directory. Confirmation overwrites conflicting files and extracts the remaining entries; existing files that the archive does not contain are kept. To replace a world entirely, delete or rename the existing world folder first so that old chunks and player data are not mixed with the imported ones. Back up any required original files before proceeding.",
   "unzip_conflicts_more": "Additional entries not listed: {{count}}.",
   "unzip_overwrite": "Replace and extract",
   "download_item": "Download {{name}}",

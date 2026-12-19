@@ -96,7 +96,7 @@
   "wait_for_file_download": "文件下载正在读取世界数据，传输完成后方可修改文件。",
   "unzip_item": "将 {{name}} 解压至当前目录",
   "unzip_conflicts_title": "解压 {{name}} 会覆盖 {{count}} 个文件",
-  "unzip_conflicts_body": "压缩包中的部分文件与当前目录内容冲突。确认后将覆盖冲突文件并解压其余内容。请在操作前备份需要保留的原始文件。",
+  "unzip_conflicts_body": "压缩包中的部分文件与当前目录内容冲突。确认后将覆盖冲突文件并解压其余内容；压缩包中没有的现有文件会保留。导入世界时，如需整体替换，请先删除或重命名原世界文件夹，以免新旧区块和玩家数据混在一起。请在操作前备份需要保留的原始文件。",
   "unzip_conflicts_more": "另有 {{count}} 个条目未列出。",
   "unzip_overwrite": "覆盖并解压",
   "download_item": "下载 {{name}}",
