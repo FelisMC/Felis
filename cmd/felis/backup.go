@@ -16,6 +16,7 @@ import (
 	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/reaper"
+	"felis.lolicon.best/internal/software"
 	ctrl "sigs.k8s.io/controller-runtime"
 )
 
@@ -112,6 +113,12 @@ func cmdBackup(args []string, stdout, stderr io.Writer) int {
 
 		SHA256:         a.SHA256,
 		SkippedEntries: len(a.Skipped),
+	}
+	if installed, err := software.ReadRecord(*worldsRoot); err != nil {
+		fmt.Fprintf(stderr, "felis backup: the world's software record is unreadable, so the backup names no software: %v\n", err)
+	} else if installed != nil {
+		s := installed.Plan.Spec
+		rec.Software = &reaper.Software{Type: string(s.Type), MinecraftVersion: s.MinecraftVersion, Build: s.Build}
 	}
 	st := reaper.NewPGStore(drv.DB())
 	if err := st.InsertBackup(ctx, rec); err != nil {

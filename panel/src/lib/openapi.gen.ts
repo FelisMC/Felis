@@ -5327,6 +5327,14 @@ export interface components {
             verified_at?: string;
             /** @description World entries the archive could not hold (symbolic links, devices, sockets). Omitted when zero. */
             skipped_entries?: number;
+            /** @description The server software the world ran on when it was archived. Omitted for a server image and for backups taken before it was recorded. */
+            software?: {
+                /** @enum {string} */
+                type: "paper" | "purpur" | "fabric" | "quilt" | "forge" | "neoforge" | "vanilla" | "custom";
+                minecraftVersion?: string;
+                /** @description The Paper/Purpur build or the loader version. */
+                build?: string;
+            };
         };
         /** @description An export just started (internal/api/exports.go exportTicketView). The ticket opens GET /exports/{ticket} and its download for the user who started it, and nobody else. */
         ExportTicket: {

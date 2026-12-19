@@ -1729,6 +1729,14 @@ components:
         skipped_entries:
           type: integer
           description: World entries the archive could not hold (symbolic links, devices, sockets). Omitted when zero.
+        software:
+          type: object
+          description: The server software the world ran on when it was archived. Omitted for a server image and for backups taken before it was recorded.
+          required: [type]
+          properties:
+            type: { type: string, enum: [paper, purpur, fabric, quilt, forge, neoforge, vanilla, custom] }
+            minecraftVersion: { type: string }
+            build: { type: string, description: The Paper/Purpur build or the loader version. }
 
     ExportTicket:
       type: object

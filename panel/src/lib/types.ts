@@ -514,6 +514,9 @@ export interface BackupView {
   /** How many entries of the world were not plain files or directories
    *  (symlinks, sockets) and so are not in the archive. */
   skipped_entries?: number;
+  /** The server software the world ran on when it was archived; absent for a
+   *  server image or an older backup. */
+  software?: Pick<ServerSoftware, "type" | "minecraftVersion" | "build">;
 }
 
 // World/files exports hold the world; backup exports hold only archive storage.

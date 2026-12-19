@@ -135,6 +135,8 @@ type BackupView struct {
 	Corrupt        bool       `json:"corrupt,omitempty"`
 	VerifiedAt     *time.Time `json:"verified_at,omitempty"`
 	SkippedEntries int        `json:"skipped_entries,omitempty"`
+	// Software is the server software the world ran on when it was archived, absent when unknown.
+	Software json.RawMessage `json:"software,omitempty"`
 }
 
 // BackupListOpts.Server empty includes every server in the caller's scope.

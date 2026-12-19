@@ -412,8 +412,12 @@ func wireDistributionBackupRecorder(distribution *distributed.Manager, archive *
 		if !ok {
 			return fmt.Errorf("unknown backup reason %s", b.Reason)
 		}
+		var ms v1alpha1.MinecraftServer
+		if err := distribution.Client.Get(ctx, client.ObjectKey{Namespace: distribution.Namespace, Name: b.Server}, &ms); err != nil {
+			fmt.Fprintf(stderr, "felis api: backup %s of %s names no software: %v\n", b.ID, b.Server, err)
+		}
 		st := reaper.NewPGStore(db)
-		if err := st.InsertBackup(ctx, reaper.BackupRecord{ID: "bk-" + b.ID, ServerName: b.Server, FormerOwner: b.Owner, BackupRef: b.Receipt.Ref, SizeBytes: b.Receipt.Size, SHA256: b.Receipt.SHA256, Reason: b.Reason, ExpiresAt: time.Now().Add(ret)}); err != nil {
+		if err := st.InsertBackup(ctx, reaper.BackupRecord{ID: "bk-" + b.ID, ServerName: b.Server, FormerOwner: b.Owner, BackupRef: b.Receipt.Ref, SizeBytes: b.Receipt.Size, SHA256: b.Receipt.SHA256, Reason: b.Reason, ExpiresAt: time.Now().Add(ret), Software: reaper.SoftwareOf(ms.Spec.Software)}); err != nil {
 			return err
 		}
 		pruneBackups(ctx, st, distribution.Archive, b.Server, b.Owner, b.Reason, keep, b.Protect, stdout, stderr)

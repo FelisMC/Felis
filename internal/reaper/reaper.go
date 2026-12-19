@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/backup"
 	"felis.lolicon.best/internal/metrics"
 )
@@ -117,9 +118,25 @@ func (c Candidate) worldSince() time.Time {
 }
 
 type ServerCRD struct {
-	Exempt bool
-	PVC    string
-	UID    string
+	Exempt   bool
+	PVC      string
+	UID      string
+	Software *Software
+}
+
+// Software is the server software a world ran on when it was archived.
+type Software struct {
+	Type             string `json:"type"`
+	MinecraftVersion string `json:"minecraftVersion,omitempty"`
+	Build            string `json:"build,omitempty"`
+}
+
+// SoftwareOf is nil for a server that runs a complete server image.
+func SoftwareOf(s *v1alpha1.SoftwareSpec) *Software {
+	if s == nil {
+		return nil
+	}
+	return &Software{Type: s.Type, MinecraftVersion: s.MinecraftVersion, Build: s.Build}
 }
 
 // BackupRecord.FormerOwner is retained without a foreign key so backups can outlive server rows.
@@ -134,6 +151,7 @@ type BackupRecord struct {
 	// SHA256 is empty when the backend keeps no digest; SkippedEntries counts unsupported source entries.
 	SHA256         string
 	SkippedEntries int
+	Software       *Software
 }
 
 type Fresh struct {
@@ -388,7 +406,7 @@ func (r *Reaper) ensureWorldArchive(ctx context.Context, now time.Time, c Candid
 	rec := BackupRecord{
 		ID: r.id(), ServerName: c.Name, FormerOwner: c.OwnerID,
 		BackupRef: string(a.Ref), SizeBytes: a.Size, Reason: reason,
-		ExpiresAt: now.Add(r.Cfg.Retention), SHA256: a.SHA256, SkippedEntries: len(a.Skipped),
+		ExpiresAt: now.Add(r.Cfg.Retention), SHA256: a.SHA256, SkippedEntries: len(a.Skipped), Software: crd.Software,
 	}
 	if err := r.Store.InsertBackup(ctx, rec); err != nil {
 		if derr := r.Archiver.Delete(ctx, a.Ref); derr != nil {

@@ -66,7 +66,7 @@ func (k *K8sCluster) Inspect(ctx context.Context, name string) (ServerCRD, error
 	if err := k.get(ctx, name, &ms); err != nil {
 		return ServerCRD{}, err
 	}
-	return ServerCRD{Exempt: ms.Spec.ReaperExempt, PVC: ms.WorldPVC(), UID: string(ms.UID)}, nil
+	return ServerCRD{Exempt: ms.Spec.ReaperExempt, PVC: ms.WorldPVC(), UID: string(ms.UID), Software: SoftwareOf(ms.Spec.Software)}, nil
 }
 
 // HoldWorld renews the lock every beat and cancels its context after Grace/2 without a successful renewal, before lock expiry.
