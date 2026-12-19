@@ -1031,8 +1031,9 @@ recover_stuck_helm_release() {
       helm uninstall felis -n "$NAMESPACE" --no-hooks
       ;;
     pending-upgrade|pending-rollback)
-      log "previous upgrade was interrupted (${status}); rolling back stuck Helm release..."
-      helm rollback felis -n "$NAMESPACE" --no-hooks
+      # Deleting the unfinished revision's record lets this run upgrade from the last revision without re-applying an older manifest.
+      log "previous upgrade was interrupted (${status}); discarding its unfinished Helm revision..."
+      /usr/local/bin/k3s kubectl -n "$NAMESPACE" delete secret -l "owner=helm,name=felis,status=${status}"
       ;;
   esac
 }
