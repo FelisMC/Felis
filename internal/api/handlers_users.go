@@ -536,7 +536,7 @@ func (a *API) handleUserSetupLink(w http.ResponseWriter, r *http.Request) {
 	}
 	if !allowed {
 		writeError(w, r, newError(http.StatusConflict, "team_mode_not_admitted",
-			"in team mode the account can sign in only as an admin or a server collaborator"))
+			"in team mode the account can sign in only as an admin or a server's owner or collaborator"))
 		return
 	}
 	var b [32]byte

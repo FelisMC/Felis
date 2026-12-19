@@ -14803,7 +14803,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The account is the Owner (owner_setup_on_host), is disabled or deleted (user_inactive), or in team mode is neither an admin nor a server collaborator (team_mode_not_admitted). */
+            /** @description The account is the Owner (owner_setup_on_host), is disabled or deleted (user_inactive), or in team mode is neither an admin nor the owner or a collaborator of a server (team_mode_not_admitted). */
             409: {
                 headers: {
                     [name: string]: unknown;

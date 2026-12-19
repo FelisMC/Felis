@@ -215,7 +215,7 @@
   "session_required": "This action must be performed from a signed-in browser.",
   "owner_setup_on_host": "The Owner's sign-in link is created on the host with sudo felis setup-link -new-link.",
   "user_inactive": "The account is disabled or deleted, so no sign-in link can be created.",
-  "team_mode_not_admitted": "In team mode, the account can sign in only as an administrator or a collaborator on at least one server. Add it as a collaborator first, then create the sign-in link.",
+  "team_mode_not_admitted": "In team mode, only administrators and the owners and collaborators of servers can sign in. Add the account as a collaborator on a server first, then create the sign-in link.",
   "setup_required": "Finish setting up the owner's sign-in methods before this action.",
   "cross_site": "A change request from another site was refused. Make the change from the panel itself.",
   "access_denied": "The admin console is only available through its configured access path.",

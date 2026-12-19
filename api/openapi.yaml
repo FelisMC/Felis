@@ -10752,8 +10752,8 @@ paths:
         '409':
           description: >-
             The account is the Owner (owner_setup_on_host), is disabled or deleted
-            (user_inactive), or in team mode is neither an admin nor a server
-            collaborator (team_mode_not_admitted).
+            (user_inactive), or in team mode is neither an admin nor the owner or
+            a collaborator of a server (team_mode_not_admitted).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
