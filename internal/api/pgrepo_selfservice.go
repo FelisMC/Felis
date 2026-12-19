@@ -121,7 +121,7 @@ func (p *PGRepo) SeedOwnedServer(ctx context.Context, name, subdomain, userID st
 		   retire_requested_at = NULL, retire_delete = false, protected = false, tags = '{}',
 		   cached_cpu_milli = EXCLUDED.cached_cpu_milli, cached_memory_mb = EXCLUDED.cached_memory_mb,
 		   cached_storage_mb = EXCLUDED.cached_storage_mb
-		 WHERE servers.deleted_at IS NOT NULL
+		 WHERE `+seedReclaimable+`
 		 RETURNING claimed_at`,
 		name, userID, res.CPUMilli, res.MemoryMB, res.StorageMB).Scan(&claimedAt)
 	if errors.Is(err, sql.ErrNoRows) {

@@ -319,7 +319,7 @@ type Repo interface {
 	LastBackupRequest(ctx context.Context, serverName string, since time.Time) (time.Time, error)
 	BackupStoreBytes(ctx context.Context) (int64, error)
 	OwnerBackupStoreBytes(ctx context.Context, ownerID string) (used int64, owners int, err error)
-	// SeedServer resets a same-name row but rolls back on a subdomain conflict.
+	// SeedServer reuses a deleted or abandoned same-name row, returning ErrServerExists for a live one and ErrConflict for a taken subdomain.
 	SeedServer(ctx context.Context, name, subdomain string, cpuMilli, memoryMB, storageMB int) error
 	// SeedOwnedServer checks effective quotas and inserts ownership atomically; absent quotas disable self-service creation.
 	SeedOwnedServer(ctx context.Context, name, subdomain, userID string, res ResourceSpec) (time.Time, error)

@@ -498,11 +498,14 @@ func (a *API) resolveCreateServerImage(ctx context.Context, body createServerReq
 }
 
 func (a *API) seedAndAssignServer(w http.ResponseWriter, r *http.Request, body createServerRequest, res ResourceSpec) ([]QuotaExcess, bool) {
-	if err := a.Repo.SeedServer(r.Context(), body.Name, body.Subdomain, res.CPUMilli, res.MemoryMB, res.StorageMB); err != nil {
-		if errors.Is(err, ErrConflict) {
-			writeError(w, r, newError(http.StatusConflict, "subdomain_taken", "subdomain %q is already in use", body.Subdomain))
-			return nil, false
-		}
+	switch err := a.Repo.SeedServer(r.Context(), body.Name, body.Subdomain, res.CPUMilli, res.MemoryMB, res.StorageMB); {
+	case errors.Is(err, ErrServerExists):
+		writeError(w, r, newError(http.StatusConflict, "already_exists", "a server named %q already exists", body.Name))
+		return nil, false
+	case errors.Is(err, ErrConflict):
+		writeError(w, r, newError(http.StatusConflict, "subdomain_taken", "subdomain %q is already in use", body.Subdomain))
+		return nil, false
+	case err != nil:
 		writeError(w, r, err)
 		return nil, false
 	}
@@ -617,10 +620,7 @@ func (a *API) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 			writeError(w, r, newError(http.StatusConflict, "already_exists", "a server named %q already exists", body.Name))
 			return
 		}
-		// An owned row with no server behind it would count against the owner's quota.
-		if body.OwnerID != "" {
-			a.discardSeededServer(r.Context(), body.Name, "", time.Time{}, "was refused by the cluster")
-		}
+		a.discardSeededServer(r.Context(), body.Name, "", time.Time{}, "was refused by the cluster")
 		writeError(w, r, err)
 		return
 	}

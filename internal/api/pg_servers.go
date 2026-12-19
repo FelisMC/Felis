@@ -502,7 +502,9 @@ func (p *PGRepo) ServerNoticeRecipients(ctx context.Context, server string) ([]s
 	return out, rows.Err()
 }
 
-// SeedServer may leave a losing alias when same-name creates race across the database and cluster writes.
+// seedReclaimable lets a new server take a row only once no create still in flight can own it.
+const seedReclaimable = `servers.deleted_at IS NOT NULL OR servers.created_at < now() - interval '10 minutes'`
+
 func (p *PGRepo) SeedServer(ctx context.Context, name, subdomain string, cpuMilli, memoryMB, storageMB int) error {
 	tx, err := p.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -510,14 +512,21 @@ func (p *PGRepo) SeedServer(ctx context.Context, name, subdomain string, cpuMill
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after commit
 
-	if _, err := tx.ExecContext(ctx,
+	var seeded string
+	err = tx.QueryRowContext(ctx,
 		`INSERT INTO servers (name, cached_cpu_milli, cached_memory_mb, cached_storage_mb) VALUES ($1, $2, $3, $4)
 		 ON CONFLICT (name) DO UPDATE SET owner_id = NULL, claimed_at = NULL, last_active_at = now(),
 		   warned_3d_at = NULL, warned_1d_at = NULL, cached_phase = NULL, created_at = now(), deleted_at = NULL,
 		   retire_requested_at = NULL, retire_delete = false, protected = false, tags = '{}',
 		   cached_cpu_milli = EXCLUDED.cached_cpu_milli, cached_memory_mb = EXCLUDED.cached_memory_mb,
-		   cached_storage_mb = EXCLUDED.cached_storage_mb`,
-		name, cpuMilli, memoryMB, storageMB); err != nil {
+		   cached_storage_mb = EXCLUDED.cached_storage_mb
+		 WHERE `+seedReclaimable+`
+		 RETURNING name`,
+		name, cpuMilli, memoryMB, storageMB).Scan(&seeded)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrServerExists
+	}
+	if err != nil {
 		return fmt.Errorf("seed server row: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM server_allowlist WHERE server_name = $1`, name); err != nil {
