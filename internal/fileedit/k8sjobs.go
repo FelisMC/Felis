@@ -121,6 +121,10 @@ func (k *K8sRunner) Run(ctx context.Context, p JobParams) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if mutates(p.Op) {
+		// The Job controller marks the Job complete only later, and until then the next write sees the world as held.
+		defer k.deleteJob(p.Namespace, job.Name)
+	}
 
 	stream, err := k.cs.CoreV1().Pods(p.Namespace).GetLogs(pod.Name, &corev1.PodLogOptions{
 		Container: containerName, Follow: true,
