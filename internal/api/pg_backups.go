@@ -36,7 +36,7 @@ func (p *PGRepo) BackupsForUser(ctx context.Context, userID string, opts BackupL
 			SELECT 1 FROM server_collaborators sc
 			JOIN servers s ON s.name = sc.server_name
 			WHERE sc.server_name = world_backups.server_name AND sc.user_id = $2 AND s.deleted_at IS NULL
-			  AND s.owner_id IS NOT NULL AND s.owner_id <> '' AND world_backups.former_owner = s.owner_id
+			  AND COALESCE(world_backups.former_owner, '') = COALESCE(s.owner_id, '')
 		)
 	)`, opts, userID)
 }
@@ -179,21 +179,21 @@ func (p *PGRepo) OwnerBackupStoreBytes(ctx context.Context, ownerID string) (int
 	return used, owners, err
 }
 
-func (p *PGRepo) ScheduledBackupCandidates(ctx context.Context, before time.Time) ([]ScheduledCandidate, error) {
+func (p *PGRepo) ScheduledBackupCandidates(ctx context.Context, before time.Time, unowned bool) ([]ScheduledCandidate, error) {
 	rows, err := p.db.QueryContext(ctx,
-		`SELECT s.name, s.owner_id FROM servers s
+		`SELECT s.name, COALESCE(s.owner_id, '') FROM servers s
 		 LEFT JOIN LATERAL (
 		   SELECT max(b.created_at) AS at FROM world_backups b
 		   WHERE b.server_name = s.name AND b.reason = 'scheduled' AND b.status = 'present'
-		     AND b.corrupt_at IS NULL AND b.former_owner = s.owner_id
+		     AND b.corrupt_at IS NULL AND b.former_owner IS NOT DISTINCT FROM s.owner_id
 		     AND b.created_at >= COALESCE(s.claimed_at, '-infinity')
 		 ) pt ON true
-		 WHERE s.deleted_at IS NULL AND s.owner_id IS NOT NULL
+		 WHERE s.deleted_at IS NULL AND (s.owner_id IS NOT NULL OR $2)
 		   AND s.retire_requested_at IS NULL
 		   AND s.last_active_at > COALESCE(s.claimed_at, s.created_at)
 		   AND s.last_active_at > COALESCE(pt.at, '-infinity')
 		   AND COALESCE(pt.at, '-infinity') < $1
-		 ORDER BY pt.at NULLS FIRST, s.name`, before)
+		 ORDER BY pt.at NULLS FIRST, s.name`, before, unowned)
 	if err != nil {
 		return nil, err
 	}

@@ -24,7 +24,8 @@ type ScheduledCandidate struct {
 
 // ScheduleStore prioritizes worlds with no scheduled backup, then the longest waiting, and only includes worlds played since both the claim and the last intact backup.
 type ScheduleStore interface {
-	ScheduledBackupCandidates(ctx context.Context, before time.Time) ([]ScheduledCandidate, error)
+	// unowned includes servers nobody owns, which in team mode is every server.
+	ScheduledBackupCandidates(ctx context.Context, before time.Time, unowned bool) ([]ScheduledCandidate, error)
 }
 
 type WorldJobCounter interface {
@@ -130,7 +131,11 @@ func (s *BackupScheduler) Tick(ctx context.Context) error {
 		return err
 	}
 
-	due, err := s.Store.ScheduledBackupCandidates(ctx, now.Add(-every))
+	mode, err := s.API.effectiveMode(ctx)
+	if err != nil {
+		return fmt.Errorf("read the platform mode: %w", err)
+	}
+	due, err := s.Store.ScheduledBackupCandidates(ctx, now.Add(-every), mode == ModeTeam)
 	if err != nil {
 		return fmt.Errorf("list the worlds due a scheduled backup: %w", err)
 	}
