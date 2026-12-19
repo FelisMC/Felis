@@ -26,7 +26,8 @@ func (p *PGRepo) CompleteOwnerSetup(ctx context.Context, newUserID string, now t
 	var onboarded bool
 	err = tx.QueryRowContext(ctx,
 		`SELECT u.id, u.username, u.email_verified OR EXISTS (
-		   SELECT 1 FROM webauthn_credentials c WHERE c.user_id = u.id)
+		   SELECT 1 FROM webauthn_credentials c WHERE c.user_id = u.id) OR EXISTS (
+		   SELECT 1 FROM user_totp t WHERE t.user_id = u.id AND NOT t.pending)
 		 FROM users u WHERE u.role IN ('owner', 'admin') AND u.deleted_at IS NULL
 		 ORDER BY (u.role = 'owner') DESC, u.created_at, u.id LIMIT 1 FOR UPDATE`,
 	).Scan(&userID, &username, &onboarded)
@@ -102,7 +103,7 @@ func (p *PGRepo) UserByID(ctx context.Context, id string) (*StaffUser, error) {
 	return &u, nil
 }
 
-// UpsertOwner mints or resets the passwordless Owner, so a reset also drops any emergency password.
+// UpsertOwner mints or resets the passwordless Owner; a reset re-enables it, drops the emergency password and authenticator app, and leaves a new email unverified.
 func (p *PGRepo) UpsertOwner(ctx context.Context, id, username, email string) error {
 	tx, err := p.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -112,10 +113,16 @@ func (p *PGRepo) UpsertOwner(ctx context.Context, id, username, email string) er
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext('owner_password_fallback'))`); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx,
+	var ownerID string
+	if err := tx.QueryRowContext(ctx,
 		`INSERT INTO users (id, username, email, role) VALUES ($1, $2, NULLIF($3, ''), 'owner')
-		 ON CONFLICT (username) DO UPDATE SET email = EXCLUDED.email, role = 'owner', owner_password_hash = NULL`,
-		id, username, email); err != nil {
+		 ON CONFLICT (username) DO UPDATE SET email = EXCLUDED.email, role = 'owner', owner_password_hash = NULL, disabled = false,
+		   email_verified = users.email_verified AND users.email IS NOT DISTINCT FROM EXCLUDED.email
+		 RETURNING id`,
+		id, username, email).Scan(&ownerID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM user_totp WHERE user_id = $1`, ownerID); err != nil {
 		return err
 	}
 	if err := writeOwnerPasswordFallbackFlag(ctx, tx); err != nil {

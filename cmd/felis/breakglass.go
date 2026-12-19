@@ -43,6 +43,7 @@ type ownerStore interface {
 	// CompleteOwnerSetup creates or resumes the first panel login atomically.
 	CompleteOwnerSetup(ctx context.Context, newUserID string, now time.Time,
 		tokenHash string, tokenExpiresAt time.Time) (userID, username string, err error)
+	CreateSetupToken(ctx context.Context, tokenHash, userID string, expiresAt time.Time) error
 	SetSetting(ctx context.Context, key string, value []byte) error
 	// Audit records the break-glass accountability row.
 	Audit(ctx context.Context, e api.AuditEntry) error
@@ -98,7 +99,8 @@ func cmdBreakGlass(args []string, stdout, stderr io.Writer) int {
 			return nil, err
 		}
 		return mailsettings.Parse(raw)
-	}, hostRecoveryMailer(cfg.SMTP, hostSMTPPasswordPath, platform.DefaultControlNamespace)), host: host}
+	}, hostRecoveryMailer(cfg.SMTP, hostSMTPPasswordPath, platform.DefaultControlNamespace)), host: host,
+		console: setupPanelURL(cfg, firstNonLoopbackIPv4())}
 
 	res, err := runBreakGlassTUI(newRootModel(ctx, repo, cfg.Server.RootDomain, cfg.Auth.AdminHostname, cfg.K8s.Namespace, accountableOSUser(), adminExists, recovery))
 	if err != nil {
@@ -127,7 +129,10 @@ func printBreakGlassSummary(res breakGlassResult, stdout io.Writer) {
 			fmt.Fprintln(stdout, "No admin was proven by an email code; the audit row records this run as an unverified root override and why.")
 		}
 		if res.setupTokenURL != "" {
-			fmt.Fprintf(stdout, "One-time setup URL (opens a lockdown session to verify email / enroll passkey):\n\n    %s\n\n", res.setupTokenURL)
+			fmt.Fprintf(stdout, "Open this one-time sign-in link within %s, then add a passkey, an authenticator app or an email:\n\n    %s\n\n", setupTokenTTL, res.setupTokenURL)
+		}
+		if !res.isOperator && res.mode != "bootstrap" {
+			fmt.Fprintln(stdout, "The Owner's authenticator app was removed; enroll it again after signing in.")
 		}
 		if res.auditWarning != "" {
 			fmt.Fprintf(stdout, "WARNING: the accountability audit row was NOT written: %s\n", res.auditWarning)
@@ -244,6 +249,7 @@ type breakGlassOp struct {
 	codeSentTo     string // recovery: the address the proving code went to
 	otpSkipped     string // root_override: why no code proved an admin (otpSkip*)
 	otpSkipDetail  string // root_override: what failed, when something did
+	consoleURL     string // where the printed sign-in link opens
 }
 
 type breakGlassOutcome struct {
@@ -262,7 +268,28 @@ func performBreakGlass(ctx context.Context, s ownerStore, op breakGlassOp) (brea
 	if err := enableLocalAuth(ctx, s); err != nil {
 		return breakGlassOutcome{}, err
 	}
+	link, err := mintSignInLink(ctx, s, op.consoleURL, op.ownerUsername)
+	if err != nil {
+		return breakGlassOutcome{}, err
+	}
+	out.setupTokenURL = link
 	return out, nil
+}
+
+// mintSignInLink replaces the account's earlier setup links with a fresh one on the console.
+func mintSignInLink(ctx context.Context, s ownerStore, consoleURL, username string) (string, error) {
+	u, err := s.UserByUsername(ctx, strings.TrimSpace(username))
+	if err != nil {
+		return "", fmt.Errorf("look up %q: %w", username, err)
+	}
+	raw, hash, err := newSetupToken()
+	if err != nil {
+		return "", err
+	}
+	if err := s.CreateSetupToken(ctx, hash, u.ID, time.Now().Add(setupTokenTTL)); err != nil {
+		return "", fmt.Errorf("mint sign-in link: %w", err)
+	}
+	return strings.TrimRight(consoleURL, "/") + "/setup#" + url.Values{"token": {raw}}.Encode(), nil
 }
 
 const setupTokenTTL = 30 * time.Minute // one-time setup URL lifetime
@@ -352,6 +379,11 @@ func performAddOperator(ctx context.Context, s ownerStore, op breakGlassOp) (bre
 		return breakGlassOutcome{}, err
 	}
 	out := breakGlassOutcome{auditErr: auditAddOperator(ctx, s, op)}
+	link, err := mintSignInLink(ctx, s, op.consoleURL, op.ownerUsername)
+	if err != nil {
+		return breakGlassOutcome{}, err
+	}
+	out.setupTokenURL = link
 	return out, nil
 }
 

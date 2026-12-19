@@ -332,6 +332,7 @@ func (m *ownerModel) provisionCmd() tea.Cmd {
 		codeSentTo:     m.codeSentTo,
 		otpSkipped:     m.skip,
 		otpSkipDetail:  m.skipDetail,
+		consoleURL:     m.recovery.console,
 	}
 	// Adding operators is insert-only; owner recovery upserts and enables local sign-in.
 	perform := performBreakGlass

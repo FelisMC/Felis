@@ -88,6 +88,9 @@ func runHeadlessSetup(ctx context.Context, repo ownerStore, panelURL, osUser str
 		return nil
 	}
 	out, err := performSetupOwner(ctx, repo, panelURL, osUser)
+	if errors.Is(err, api.ErrConflict) {
+		return fmt.Errorf("the Owner %q already has a sign-in method, so no setup link was created; if it no longer works, run sudo felis break-glass and reset the Owner", out.ownerUsername)
+	}
 	if err != nil {
 		return err
 	}

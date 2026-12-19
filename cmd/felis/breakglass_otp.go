@@ -45,9 +45,10 @@ type recoveryMailer interface {
 
 // recoveryConfig mails a recovery code. open resolves the relay only when a code is about to go out, so halting a server never touches [smtp] or the cluster.
 type recoveryConfig struct {
-	open func(ctx context.Context) (recoveryMailer, error)
-	host string
-	now  func() time.Time
+	open    func(ctx context.Context) (recoveryMailer, error)
+	host    string
+	now     func() time.Time
+	console string // operator console origin the printed sign-in link opens
 }
 
 func (r recoveryConfig) clock() time.Time {

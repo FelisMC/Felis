@@ -57,7 +57,7 @@ func newRootModel(ctx context.Context, store ownerStore, rootDomain, adminHostna
 		rm.screen = newMenuModel()
 	} else {
 		// A fresh machine can only bootstrap the first Owner.
-		rm.screen = newOwnerModel(ctx, store, osUser, adminExists)
+		rm.screen = newOwnerModel(ctx, store, osUser, adminExists).withRecovery(recovery)
 	}
 	return rm
 }
