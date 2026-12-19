@@ -46,7 +46,7 @@ export const PROPERTY_FIELDS: readonly PropertyField[] = [
   { key: "enable-status", group: "network", type: "boolean" },
   { key: "log-ips", group: "network", type: "boolean" },
   { key: "broadcast-console-to-ops", group: "network", type: "boolean" },
-  { key: "broadcast-rcon-to-ops", group: "network", type: "boolean" },
+  { key: "broadcast-rcon-to-ops", group: "network", type: "boolean", managed: "platform" },
   { key: "network-compression-threshold", group: "network", type: "integer", min: MIN_INT, max: MAX_INT },
   { key: "rate-limit", group: "network", type: "integer", min: 0, max: MAX_INT },
   { key: "resource-pack", group: "network", type: "text" },
