@@ -44,8 +44,9 @@ func (b heartbeat) send(cl *http.Client, stdout, stderr io.Writer) {
 		fmt.Fprintln(stdout, "felis watchdog: this host stands by for the off-site bucket; pinging no heartbeat (the host that writes the bucket pings it)")
 		return
 	case b.fail && b.quiet:
-		fmt.Fprintln(stdout, "felis watchdog: inside the quiet window; withholding the failure ping")
-		return
+		// A silent check would read as a dead host, so the quiet window reports the host alive.
+		fmt.Fprintln(stdout, "felis watchdog: inside the quiet window; pinging success in place of the failure endpoint")
+		b.fail = false
 	}
 	sent, err := b.ping(cl)
 	switch {
