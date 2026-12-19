@@ -162,8 +162,8 @@ func (s *PGStore) EvictableBackups(ctx context.Context) ([]StoredBackup, error) 
 	SELECT b.id, b.server_name, b.backup_ref, b.size_bytes, b.reason, COALESCE(b.sha256, '')
 	FROM world_backups b
 	JOIN owner_bytes o ON o.owner = COALESCE(b.former_owner, '')
-	WHERE b.status = 'present' AND (b.reason NOT IN ('inactive_15d', 'released') OR b.offsite_at IS NOT NULL)
-	ORDER BY b.reason IN ('inactive_15d', 'released'), o.total_bytes DESC, b.created_at ASC`
+	WHERE b.status = 'present' AND b.reason NOT IN ('inactive_15d', 'released')
+	ORDER BY o.total_bytes DESC, b.created_at ASC`
 	return s.queryBackups(ctx, q)
 }
 

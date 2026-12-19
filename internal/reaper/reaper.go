@@ -180,7 +180,7 @@ type Store interface {
 
 	PresentBackupBytes(ctx context.Context) (int64, error)
 
-	// EvictableBackups prioritizes manual backups, then offsite-copied reaper archives; the only copy of a deleted world is never evictable.
+	// EvictableBackups never lists reaper archives, which stay until they expire.
 	EvictableBackups(ctx context.Context) ([]StoredBackup, error)
 
 	// ListExpiredBackups includes present backups past retention and rows explicitly expired by their owner.
@@ -573,7 +573,7 @@ func (r *Reaper) ensureCapacity(ctx context.Context, now time.Time, sum *Summary
 	if used < r.Cfg.MaxLocalBytes {
 		return true, nil
 	}
-	r.log().Warn("reaper: backup store at capacity, evicting on-demand and off-site-copied backups early",
+	r.log().Warn("reaper: backup store at capacity, evicting owners' backups early",
 		"used", used, "max", r.Cfg.MaxLocalBytes)
 
 	old, err := r.Store.EvictableBackups(ctx)
@@ -600,7 +600,7 @@ func (r *Reaper) ensureCapacity(ctx context.Context, now time.Time, sum *Summary
 		r.log().Warn("reaper: backup evicted early", "id", b.ID, "server", b.ServerName, "reason", b.Reason, "bytes", b.SizeBytes)
 	}
 	if used >= r.Cfg.MaxLocalBytes {
-		r.log().Error("reaper: backup store still full; what remains are the only copies of reaped worlds, kept until they expire",
+		r.log().Error("reaper: backup store still full; what remains are archives of reaped worlds, kept until they expire",
 			"used", used, "max", r.Cfg.MaxLocalBytes)
 	}
 	return used < r.Cfg.MaxLocalBytes, nil

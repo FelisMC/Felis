@@ -331,24 +331,17 @@ func (s *fakeStore) PresentBackupBytes(context.Context) (int64, error) {
 func (s *fakeStore) EvictableBackups(context.Context) ([]StoredBackup, error) {
 	var ps []*fakeBackup
 	for _, b := range s.backups {
-		if b.status == "present" && ((b.reason != ReasonInactive && b.reason != ReasonReleased) || b.offsite) {
+		if b.status == "present" && b.reason != ReasonInactive && b.reason != ReasonReleased {
 			ps = append(ps, b)
 		}
 	}
-	sort.SliceStable(ps, func(i, j int) bool {
-		if ri, rj := isArchive(ps[i].reason), isArchive(ps[j].reason); ri != rj {
-			return rj
-		}
-		return ps[i].createdAt.Before(ps[j].createdAt)
-	})
+	sort.SliceStable(ps, func(i, j int) bool { return ps[i].createdAt.Before(ps[j].createdAt) })
 	out := make([]StoredBackup, 0, len(ps))
 	for _, b := range ps {
 		out = append(out, StoredBackup{ID: b.id, ServerName: b.server, BackupRef: b.ref, SizeBytes: b.size, Reason: b.reason})
 	}
 	return out, nil
 }
-
-func isArchive(reason string) bool { return reason == ReasonInactive || reason == ReasonReleased }
 
 func (s *fakeStore) ListExpiredBackups(_ context.Context, now time.Time) ([]StoredBackup, error) {
 	var out []StoredBackup
@@ -717,8 +710,7 @@ func TestCapacityEvictionOrderSparesSoleCopies(t *testing.T) {
 		t.Fatalf("summary = %+v, want 1 evicted, 1 reaped", sum)
 	}
 
-	// Over a cap of 50 with only reaper archives left: the copied one goes,
-	// the sole copy stays, the store is still full, and the idle world waits.
+	// Over a cap of 50 with only reaper archives left: both stay, even the off-site-copied one, and the idle world waits.
 	cfg.MaxLocalBytes = 50
 	r2, st2, cl2, _ := newReaper(cfg,
 		Candidate{Name: "iota", OwnerID: "user-9", LastActiveAt: idleBy(20 * Day)})
@@ -727,8 +719,8 @@ func TestCapacityEvictionOrderSparesSoleCopies(t *testing.T) {
 		{id: "copied", server: "gone2", ref: "ref-copied", reason: ReasonInactive, offsite: true, size: 30, status: "present", createdAt: idleBy(70 * Day), expires: testNow.Add(20 * Day)},
 	}
 	sum2 := mustRun(t, r2)
-	if st2.backups[0].status != "present" || st2.backups[1].status != "deleted" {
-		t.Fatalf("sole=%s copied=%s, want present/deleted", st2.backups[0].status, st2.backups[1].status)
+	if st2.backups[0].status != "present" || st2.backups[1].status != "present" {
+		t.Fatalf("sole=%s copied=%s, want both present", st2.backups[0].status, st2.backups[1].status)
 	}
 	if sum2.StoreFull != 1 || sum2.WorldsReaped != 0 || cl2.deletePVCCalls != 0 {
 		t.Fatalf("summary = %+v, deletes = %d: the world should wait while the store is full", sum2, cl2.deletePVCCalls)
