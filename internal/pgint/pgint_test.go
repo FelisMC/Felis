@@ -372,13 +372,17 @@ func TestSeedServerReusedNameStartsClean(t *testing.T) {
 	}
 
 	clean := "owner=false claimed=false warned=false/false phase=false deleted=false fresh=true/true cache=2000/4096/20480 retire=false/false allow=0 aliases=" + newSub
-	for i := 0; i < 2; i++ { // a retried create lands on the same state
-		if err := repo.SeedServer(ctx, name, newSub, 2000, 4096, 20480); err != nil {
-			t.Fatalf("seed the new server (try %d): %v", i+1, err)
-		}
-		if got := state(); got != clean {
-			t.Fatalf("after seeding the new server (try %d): %s, want %s", i+1, got, clean)
-		}
+	if err := repo.SeedServer(ctx, name, newSub, 2000, 4096, 20480); err != nil {
+		t.Fatalf("seed the new server: %v", err)
+	}
+	if got := state(); got != clean {
+		t.Fatalf("after seeding the new server: %s, want %s", got, clean)
+	}
+	if err := repo.SeedServer(ctx, name, newSub, 3000, 4096, 20480); !errors.Is(err, api.ErrServerExists) {
+		t.Fatalf("a racing create of the same name = %v, want ErrServerExists", err)
+	}
+	if got := state(); got != clean {
+		t.Fatalf("a racing create changed the live row: %s, want %s", got, clean)
 	}
 	rec, err := repo.ServerByName(ctx, name)
 	if err != nil || rec.OwnerID != "" || rec.Subdomain != newSub {
@@ -391,8 +395,9 @@ func TestSeedServerReusedNameStartsClean(t *testing.T) {
 		}
 	}
 
+	exec(`UPDATE servers SET created_at = now() - interval '1 hour' WHERE name = $1`, name)
 	if err := repo.SeedServer(ctx, name, oldSub, 2000, 4096, 20480); err != nil {
-		t.Fatalf("seed at the earlier subdomain: %v", err)
+		t.Fatalf("seed over an abandoned row at the earlier subdomain: %v", err)
 	}
 	if got, want := state(), strings.Replace(clean, "aliases="+newSub, "aliases=old", 1); got != want {
 		t.Fatalf("after seeding at the earlier subdomain: %s, want %s", got, want)
