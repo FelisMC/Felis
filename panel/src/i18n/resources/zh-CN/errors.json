@@ -146,6 +146,7 @@
   "schedules_unavailable": "计划任务当前不可用。",
   "schedule_limit": "服务器计划任务数量已达上限。请删除现有任务后重试。",
   "schedule_running": "任务正在执行，请等待本次执行结束后重试。",
+  "schedule_changed": "该任务在读取后已被修改或停用，本次更改未保存。请查看最新内容后重新操作。",
   "schedule_stale": "任务保存后，服务器所有者已变更。请重新保存任务后再执行。",
   "bad_schedule": "计划任务未保存：{{detail}}",
   "auth_source_unknown": "请选择已配置的认证源。",

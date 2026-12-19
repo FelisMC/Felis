@@ -1608,7 +1608,7 @@ components:
         carries out the steps in order. It starts at minute_of_day on the weekdays,
         or with every_minutes set at every multiple of it since midnight on those
         days, in timezone; with run_once_at set it starts once, at that moment.
-      required: [id, server, label, steps, every_minutes, minute_of_day, weekdays, timezone, run_once_at, max_runs, run_count, warn_minutes, enabled, next_run_at, run_state, run_step, last_run_at, last_result, last_detail, created_by, created_at]
+      required: [id, server, label, steps, every_minutes, minute_of_day, weekdays, timezone, run_once_at, max_runs, run_count, warn_minutes, enabled, next_run_at, run_state, run_step, last_run_at, last_result, last_detail, created_by, created_at, updated_at]
       properties:
         id: { type: integer, format: int64 }
         server: { type: string }
@@ -1664,6 +1664,7 @@ components:
         last_detail: { type: string, description: What happened, in English (a command's reply, or why the run was skipped or failed). }
         created_by: { type: string }
         created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time, description: Changes on every save and when Felis disables the task; send it back with an update to refuse that update if the task changed meanwhile. }
 
     ScheduleInput:
       type: object
@@ -1685,6 +1686,7 @@ components:
         max_runs: { type: integer, minimum: 0, maximum: 10000, description: 'Default 0 for no limit. Above run_count while the task is enabled.' }
         warn_minutes: { type: integer, enum: [0, 1, 5, 10, 15, 30], description: 'Above 0 only with a stop, restart, kill or backup step.' }
         enabled: { type: boolean, description: Default true. }
+        updated_at: { type: string, format: date-time, description: 'Update only: the updated_at of the task as it was read. When it no longer matches, the update is refused with 409 schedule_changed; omitted, the update applies regardless.' }
 
     BackupView:
       type: object
@@ -10131,7 +10133,8 @@ paths:
       description: >-
         Replaces the task's settings and recomputes its next run. The task passes to
         the server's current owner. Enabling a disabled task sets its run_count back
-        to 0. Refused while a run is in progress. Audited as schedule.update.
+        to 0. Refused while a run is in progress, and when updated_at is sent but the
+        task has been saved or disabled since. Audited as schedule.update.
       x-felis-face: [external]
       x-felis-tier: app
       security: [{ sessionCookie: [] }]
@@ -10161,7 +10164,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: A run is in progress (schedule_running).
+          description: A run is in progress (schedule_running), or the task changed after the updated_at that was sent (schedule_changed).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }

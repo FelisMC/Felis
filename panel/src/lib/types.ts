@@ -602,9 +602,10 @@ export interface Schedule {
   last_detail: string;
   created_by: string;
   created_at: string;
+  updated_at: string;
 }
 
-// Commands strip a leading slash; enabled defaults to true.
+// Commands strip a leading slash; enabled defaults to true; updated_at makes an update fail with schedule_changed once the task was saved elsewhere.
 export interface ScheduleInput {
   label?: string;
   steps: ScheduleStep[];
@@ -616,6 +617,7 @@ export interface ScheduleInput {
   max_runs?: number;
   warn_minutes?: ScheduleWarnMinutes;
   enabled?: boolean;
+  updated_at?: string;
 }
 
 /** WhitelistImage is one row of GET /images (the create-form dropdown source). */

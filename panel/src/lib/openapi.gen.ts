@@ -2952,7 +2952,7 @@ export interface paths {
         get?: never;
         /**
          * Change a scheduled task (owner-or-admin).
-         * @description Replaces the task's settings and recomputes its next run. The task passes to the server's current owner. Enabling a disabled task sets its run_count back to 0. Refused while a run is in progress. Audited as schedule.update.
+         * @description Replaces the task's settings and recomputes its next run. The task passes to the server's current owner. Enabling a disabled task sets its run_count back to 0. Refused while a run is in progress, and when updated_at is sent but the task has been saved or disabled since. Audited as schedule.update.
          */
         put: operations["updateServerSchedule"];
         post?: never;
@@ -5259,6 +5259,11 @@ export interface components {
             created_by: string;
             /** Format: date-time */
             created_at: string;
+            /**
+             * Format: date-time
+             * @description Changes on every save and when Felis disables the task; send it back with an update to refuse that update if the task changed meanwhile.
+             */
+            updated_at: string;
         };
         ScheduleInput: {
             label?: string;
@@ -5288,6 +5293,11 @@ export interface components {
             warn_minutes?: 0 | 1 | 5 | 10 | 15 | 30;
             /** @description Default true. */
             enabled?: boolean;
+            /**
+             * Format: date-time
+             * @description Update only: the updated_at of the task as it was read. When it no longer matches, the update is refused with 409 schedule_changed; omitted, the update applies regardless.
+             */
+            updated_at?: string;
         };
         /** @description One world backup (internal/api/repo.go BackupView). backup_ref is withheld (spec §286). */
         BackupView: {
@@ -14155,7 +14165,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description A run is in progress (schedule_running). */
+            /** @description A run is in progress (schedule_running), or the task changed after the updated_at that was sent (schedule_changed). */
             409: {
                 headers: {
                     [name: string]: unknown;

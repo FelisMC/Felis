@@ -2,11 +2,47 @@ package api
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
 	"slices"
+	"testing"
 	"time"
 )
 
 var _ ServerSchedules = (*PGRepo)(nil)
+
+func TestScheduleSaveFromAStaleReadIsRefused(t *testing.T) {
+	a, _, _, _ := seedCollaboratorFixture(t, "Stopped", false)
+	h := a.ExternalHandler()
+	body := func(label, revision string) string {
+		return `{"label":"` + label + `","steps":[{"type":"stop"}],"minute_of_day":240,"weekdays":127,` +
+			`"timezone":"Asia/Shanghai","enabled":false` + revision + `}`
+	}
+	w := do(h, "POST", "/api/v1/servers/survival/schedules", body("nightly", ""), jsonHeader)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create = %d %s", w.Code, w.Body)
+	}
+	var loaded struct {
+		ID        int64           `json:"id"`
+		UpdatedAt json.RawMessage `json:"updated_at"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &loaded); err != nil {
+		t.Fatal(err)
+	}
+	path := fmt.Sprintf("/api/v1/servers/survival/schedules/%d", loaded.ID)
+	revision := `,"updated_at":` + string(loaded.UpdatedAt)
+
+	if w := do(h, "PUT", path, body("edited in tab B", revision), jsonHeader); w.Code != http.StatusOK {
+		t.Fatalf("first save = %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "PUT", path, body("nightly", revision), jsonHeader); w.Code != http.StatusConflict || decodeErr(t, w) != "schedule_changed" {
+		t.Fatalf("save from the same older read = %d %s, want 409 schedule_changed", w.Code, w.Body)
+	}
+	if got, _ := a.Schedules.GetSchedule(context.Background(), "survival", loaded.ID); got.Label != "edited in tab B" {
+		t.Fatalf("label after the refused save = %q, want tab B's edit", got.Label)
+	}
+}
 
 // fakeSchedules copies records and keys its compare-and-set transitions on the run position like PGRepo.
 type fakeSchedules struct {
@@ -70,6 +106,7 @@ func (f *fakeSchedules) CreateSchedule(_ context.Context, s *Schedule, limit int
 		return ErrScheduleLimit
 	}
 	s.CreatedAt = time.Unix(1_700_000_000, 0)
+	s.UpdatedAt = s.CreatedAt
 	s.ID = f.put(*s)
 	return nil
 }
@@ -90,6 +127,11 @@ func (f *fakeSchedules) UpdateSchedule(_ context.Context, s *Schedule) error {
 	if err != nil {
 		return err
 	}
+	if !s.UpdatedAt.Equal(r.UpdatedAt) {
+		return ErrScheduleChanged
+	}
+	r.UpdatedAt = r.UpdatedAt.Add(time.Second)
+	s.UpdatedAt = r.UpdatedAt
 	if s.Enabled && !r.Enabled {
 		r.RunCount = 0
 	}
@@ -227,5 +269,6 @@ func (f *fakeSchedules) DisableSchedule(_ context.Context, id int64, detail stri
 	}
 	r.Enabled, r.NextRunAt, r.WarnedFor = false, nil, nil
 	r.LastResult, r.LastDetail = ScheduleSkipped, detail
+	r.UpdatedAt = r.UpdatedAt.Add(time.Second)
 	return true, nil
 }

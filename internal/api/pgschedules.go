@@ -12,7 +12,7 @@ import (
 const scheduleColumns = `s.id, s.server_name, COALESCE(s.owner_id, ''), s.label, s.steps,
 	s.every_minutes, s.minute_of_day, s.weekdays, s.timezone, s.run_once_at, s.max_runs, s.run_count,
 	s.warn_minutes, s.enabled, s.next_run_at, s.warned_for, s.run_state, s.run_step, s.run_resume, s.run_step_at,
-	s.last_run_at, s.last_result, s.last_detail, s.created_by, s.created_at`
+	s.last_run_at, s.last_result, s.last_detail, s.created_by, s.created_at, s.updated_at`
 
 // scheduleFinal is true once a run claimed or finished the schedule's last allowed run.
 const scheduleFinal = `(run_once_at IS NOT NULL OR (max_runs > 0 AND run_count >= max_runs))`
@@ -26,7 +26,7 @@ func scanSchedule(row rowScanner, extra ...any) (*Schedule, error) {
 	dest := []any{&s.ID, &s.Server, &s.OwnerID, &s.Label, &steps,
 		&s.EveryMinutes, &s.MinuteOfDay, &s.Weekdays, &s.Timezone, &once, &s.MaxRuns, &s.RunCount,
 		&s.WarnMinutes, &s.Enabled, &next, &warned, &s.RunState, &s.RunStep, &s.RunResume, &step,
-		&last, &s.LastResult, &s.LastDetail, &s.CreatedBy, &s.CreatedAt}
+		&last, &s.LastResult, &s.LastDetail, &s.CreatedBy, &s.CreatedAt, &s.UpdatedAt}
 	if err := row.Scan(append(dest, extra...)...); err != nil {
 		return nil, err
 	}
@@ -104,11 +104,11 @@ func (p *PGRepo) CreateSchedule(ctx context.Context, s *Schedule, limit int) err
 		`INSERT INTO server_schedules (server_name, owner_id, label, steps, every_minutes,
 		   minute_of_day, weekdays, timezone, run_once_at, max_runs, warn_minutes, enabled, next_run_at, created_by, author_id)
 		 VALUES ($1, NULLIF($2, ''), $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NULLIF($15, ''))
-		 RETURNING id, created_at`,
+		 RETURNING id, created_at, updated_at`,
 		s.Server, s.OwnerID, s.Label, steps, s.EveryMinutes,
 		s.MinuteOfDay, s.Weekdays, s.Timezone, s.RunOnceAt, s.MaxRuns, s.WarnMinutes, s.Enabled, s.NextRunAt, s.CreatedBy,
 		s.AuthorID,
-	).Scan(&s.ID, &s.CreatedAt); err != nil {
+	).Scan(&s.ID, &s.CreatedAt, &s.UpdatedAt); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -126,35 +126,30 @@ func (p *PGRepo) scheduleMissing(ctx context.Context, server string, id int64) e
 	case state != "":
 		return ErrScheduleRunning
 	}
-	return fmt.Errorf("schedule %d of %s did not change", id, server)
+	return ErrScheduleChanged
 }
 
-// UpdateSchedule starts a fresh run budget when it re-enables a disabled schedule.
+// UpdateSchedule applies only while s.UpdatedAt still matches, and starts a fresh run budget when it re-enables a disabled schedule.
 func (p *PGRepo) UpdateSchedule(ctx context.Context, s *Schedule) error {
 	steps, err := json.Marshal(s.Steps)
 	if err != nil {
 		return err
 	}
-	res, err := p.db.ExecContext(ctx,
+	err = p.db.QueryRowContext(ctx,
 		`UPDATE server_schedules SET owner_id = NULLIF($3, ''), label = $4, steps = $5,
 		   every_minutes = $6, minute_of_day = $7, weekdays = $8, timezone = $9, run_once_at = $10,
 		   max_runs = $11, warn_minutes = $12, enabled = $13, next_run_at = $14, warned_for = NULL,
 		   run_count = CASE WHEN $13 AND NOT enabled THEN 0 ELSE run_count END,
 		   author_id = NULLIF($15, ''), updated_at = now()
-		 WHERE id = $1 AND server_name = $2 AND run_state = ''`,
+		 WHERE id = $1 AND server_name = $2 AND run_state = '' AND updated_at = $16
+		 RETURNING updated_at`,
 		s.ID, s.Server, s.OwnerID, s.Label, steps,
 		s.EveryMinutes, s.MinuteOfDay, s.Weekdays, s.Timezone, s.RunOnceAt,
-		s.MaxRuns, s.WarnMinutes, s.Enabled, s.NextRunAt, s.AuthorID)
-	if err != nil {
-		return err
-	}
-	if n, err := res.RowsAffected(); err != nil || n == 0 {
-		if err != nil {
-			return err
-		}
+		s.MaxRuns, s.WarnMinutes, s.Enabled, s.NextRunAt, s.AuthorID, s.UpdatedAt).Scan(&s.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
 		return p.scheduleMissing(ctx, s.Server, s.ID)
 	}
-	return nil
+	return err
 }
 
 func (p *PGRepo) DeleteSchedule(ctx context.Context, server string, id int64) error {

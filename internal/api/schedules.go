@@ -51,6 +51,7 @@ var (
 var (
 	ErrScheduleLimit   = errors.New("schedule limit reached")
 	ErrScheduleRunning = errors.New("schedule is running")
+	ErrScheduleChanged = errors.New("schedule changed since it was read")
 )
 
 type ScheduleStep struct {
@@ -87,6 +88,8 @@ type Schedule struct {
 	LastDetail string     `json:"last_detail"`
 	CreatedBy  string     `json:"created_by"`
 	CreatedAt  time.Time  `json:"created_at"`
+	// UpdatedAt changes on every save or automatic disable, and an update applies only while it still matches.
+	UpdatedAt time.Time `json:"updated_at"`
 
 	// OwnerID captures ownership at save time; a changed owner invalidates the schedule until saved again.
 	OwnerID string `json:"-"`
@@ -149,6 +152,8 @@ type scheduleInput struct {
 	MaxRuns      int            `json:"max_runs"`
 	WarnMinutes  int            `json:"warn_minutes"`
 	Enabled      *bool          `json:"enabled"`
+	// UpdatedAt is the revision the client edited; omitted, the update applies to the current one.
+	UpdatedAt *time.Time `json:"updated_at"`
 }
 
 func badSchedule(format string, a ...any) error {

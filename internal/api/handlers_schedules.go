@@ -48,6 +48,9 @@ func writeScheduleError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, ErrScheduleLimit):
 		writeError(w, r, newError(http.StatusConflict, "schedule_limit",
 			"a server can have at most %d scheduled tasks", maxSchedulesPerServer))
+	case errors.Is(err, ErrScheduleChanged):
+		writeError(w, r, newError(http.StatusConflict, "schedule_changed",
+			"this schedule changed since it was loaded; reload it and try again"))
 	default:
 		writeLookupError(w, r, err)
 	}
@@ -141,6 +144,9 @@ func (a *API) handleUpdateSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.OwnerID, s.AuthorID, s.NextRunAt = rec.OwnerID, principalFromContext(r.Context()).UserID, a.firstRun(s)
+	if in.UpdatedAt != nil {
+		s.UpdatedAt = *in.UpdatedAt
+	}
 	if err := a.Schedules.UpdateSchedule(r.Context(), s); err != nil {
 		writeScheduleError(w, r, err)
 		return

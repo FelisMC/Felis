@@ -4,6 +4,7 @@ package pgint
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -179,6 +180,32 @@ func TestScheduleStoreRunCAS(t *testing.T) {
 	applied(t, "miss a disabled schedule's run", ok, err, false)
 	ok, err = repo.WarnScheduleRun(ctx, s.ID, later)
 	applied(t, "warn a disabled schedule's run", ok, err, false)
+}
+
+func TestAStaleScheduleSaveLeavesTheNewerEdit(t *testing.T) {
+	ctx := context.Background()
+	owner := newUser(t, "user", "ss-own")
+	srv := "ss-" + suffix(t)
+	seedOwnedServer(t, srv, owner.ID, false)
+	created := mustCreateSchedule(t, newSchedule(srv, owner.ID, api.StepStop, nil))
+
+	tabA, tabB := mustGetSchedule(t, srv, created.ID), mustGetSchedule(t, srv, created.ID)
+	tabB.Label = "edited in tab B"
+	if err := repo.UpdateSchedule(ctx, tabB); err != nil {
+		t.Fatalf("first save: %v", err)
+	}
+	tabA.Enabled = true
+	if err := repo.UpdateSchedule(ctx, tabA); !errors.Is(err, api.ErrScheduleChanged) {
+		t.Fatalf("save from the older read = %v, want ErrScheduleChanged", err)
+	}
+	if got := mustGetSchedule(t, srv, created.ID); got.Label != "edited in tab B" || got.Enabled {
+		t.Fatalf("after the refused save: label=%q enabled=%v, want tab B's edit kept and still disabled", got.Label, got.Enabled)
+	}
+
+	tabB.Label = "saved again from tab B"
+	if err := repo.UpdateSchedule(ctx, tabB); err != nil {
+		t.Fatalf("second save with the revision the first returned: %v", err)
+	}
 }
 
 func TestSchedulesStopWhenTheirAuthorLosesAccess(t *testing.T) {

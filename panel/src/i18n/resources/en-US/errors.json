@@ -146,6 +146,7 @@
   "schedules_unavailable": "Scheduled tasks are currently unavailable.",
   "schedule_limit": "The server’s scheduled-task limit has been reached. Remove an existing task before retrying.",
   "schedule_running": "The task is running. Retry after the current execution completes.",
+  "schedule_changed": "The task was changed or disabled after it was loaded, so this change was not saved. Review the latest version and try again.",
   "schedule_stale": "The server owner changed after the task was saved. Save the task again before execution.",
   "bad_schedule": "The task was not saved: {{detail}}",
   "auth_source_unknown": "Select a configured authentication source.",
