@@ -146,6 +146,9 @@ func scheduleWarning(step string, minutes int, live bool) string {
 
 func (a *API) beginCommandStep(ctx context.Context, s *Schedule, pos RunPos, step ScheduleStep, info *ServerInfo) error {
 	if !info.Ready {
+		if info.hibernated() {
+			return a.alreadyThere(ctx, s, pos, "the server was hibernating")
+		}
 		return a.endRun(ctx, s, pos, ScheduleSkipped, "the server was not running")
 	}
 	if a.Console == nil {
@@ -341,6 +344,9 @@ func (a *API) advanceStopping(ctx context.Context, s *Schedule, pos RunPos, wait
 	// Preserve a start requested by a person or join while this run was waiting for shutdown.
 	if info.DesiredState == string(v1alpha1.DesiredRunning) {
 		return a.endRun(ctx, s, pos, ScheduleSkipped, "someone started the server before the run finished")
+	}
+	if pos.Phase == phaseBackupWaiting && info.frozen() {
+		return a.startBackupJob(ctx, s, pos, phaseBackingUp, waited)
 	}
 	if info.Phase != string(v1alpha1.PhaseStopped) {
 		if waited < stopWait {
@@ -543,7 +549,10 @@ func (a *API) startScheduled(ctx context.Context, name string) (why string, retr
 // failRun ends the run as failed and starts again a server this run took down.
 func (a *API) failRun(ctx context.Context, s *Schedule, pos RunPos, detail string) error {
 	if s.RunResume {
-		if err := a.Cluster.SetDesiredState(ctx, s.Server, v1alpha1.DesiredRunning); err == nil {
+		switch why, _, err := a.startScheduled(ctx, s.Server); {
+		case why != "":
+			detail += "; the server stayed stopped because " + why
+		case err == nil:
 			detail += "; the server was started again"
 		}
 	}

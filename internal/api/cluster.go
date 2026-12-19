@@ -166,6 +166,12 @@ func (s *ServerInfo) hibernated() bool {
 	return s.DesiredState == string(v1alpha1.DesiredHibernated)
 }
 
+// frozen reports a fully frozen process, whose world was saved before the freeze and can be backed up in place.
+func (s *ServerInfo) frozen() bool {
+	return s.hibernated() && s.Phase == string(v1alpha1.PhaseHibernated) &&
+		s.Hibernation != nil && s.Hibernation.Stage == string(v1alpha1.HibernationFrozen)
+}
+
 // ServerHibernation describes a frozen server process.
 type ServerHibernation struct {
 	Stage        string    `json:"stage"`
