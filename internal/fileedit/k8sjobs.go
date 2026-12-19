@@ -130,8 +130,8 @@ func (k *K8sRunner) Run(ctx context.Context, p JobParams) ([]byte, error) {
 		k.deleteJob(p.Namespace, job.Name)
 		return nil, notStarted(p.Op, fmt.Errorf("fileedit: pod %s failed before the scan ran: %s", pod.Name, pod.Status.Reason))
 	}
-	if mutates(p.Op) {
-		// The Job controller marks the Job complete only later, and until then the next write sees the world as held.
+	if mutates(p.Op) || p.Op == OpDiskUsage {
+		// A finished write holds the world until the Job controller marks it complete, and a finished scan's pod keeps a deleted server's volume.
 		defer k.deleteJob(p.Namespace, job.Name)
 	}
 
