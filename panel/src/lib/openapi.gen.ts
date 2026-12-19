@@ -9995,6 +9995,10 @@ export interface operations {
                         is_owner: boolean;
                         /** @description Whether the account's email has been verified; the panel nudges unverified accounts through the email-OTP flow. */
                         email_verified: boolean;
+                        /** @description Whether this host can register and verify passkeys, which needs a panel domain. */
+                        passkey_available: boolean;
+                        /** @description Whether this host can send email codes. */
+                        mail_available: boolean;
                     };
                 };
             };

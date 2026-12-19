@@ -306,12 +306,14 @@ func (a *API) handleMe(w http.ResponseWriter, r *http.Request) {
 		emailVerified = u.EmailVerified
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"user_id":        p.UserID,
-		"email":          p.Email,
-		"role":           p.Role,
-		"is_admin":       p.IsAdmin(),
-		"is_owner":       p.IsOwner(),
-		"email_verified": emailVerified,
+		"user_id":           p.UserID,
+		"email":             p.Email,
+		"role":              p.Role,
+		"is_admin":          p.IsAdmin(),
+		"is_owner":          p.IsOwner(),
+		"email_verified":    emailVerified,
+		"passkey_available": a.Passkey != nil,
+		"mail_available":    a.mailer(r.Context()) != nil,
 	})
 }
 

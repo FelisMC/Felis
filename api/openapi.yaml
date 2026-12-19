@@ -6428,7 +6428,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [user_id, email, role, is_admin, is_owner, email_verified]
+                required: [user_id, email, role, is_admin, is_owner, email_verified, passkey_available, mail_available]
                 properties:
                   user_id: { type: string }
                   email: { type: string, format: email }
@@ -6451,6 +6451,12 @@ paths:
                     description: >-
                       Whether the account's email has been verified; the panel
                       nudges unverified accounts through the email-OTP flow.
+                  passkey_available:
+                    type: boolean
+                    description: Whether this host can register and verify passkeys, which needs a panel domain.
+                  mail_available:
+                    type: boolean
+                    description: Whether this host can send email codes.
         '401':
           $ref: '#/components/responses/Unauthorized'
         '503':
