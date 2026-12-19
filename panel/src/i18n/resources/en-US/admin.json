@@ -196,7 +196,7 @@
   "users_email_unverified_hint": "The user has not verified this email yet, so it cannot receive sign-in codes or notifications.",
   "users_create_username_placeholder": "e.g. alice",
   "users_create_validation_username": "Username is required.",
-  "users_create_validation_username_taken": "This username is already taken.",
+  "users_create_validation_username_taken": "This username belongs to an existing or deleted account. Choose another username.",
   "users_search_placeholder": "Search username or email...",
   "users_search_btn": "Search",
   "users_filter_role_all": "All Roles",

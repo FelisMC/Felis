@@ -195,7 +195,7 @@
   "users_email_unverified_hint": "邮箱尚未由用户本人验证，暂不能用于验证码登录和接收通知。",
   "users_create_username_placeholder": "例如: alice",
   "users_create_validation_username": "用户名为必填项。",
-  "users_create_validation_username_taken": "该用户名已被使用。",
+  "users_create_validation_username_taken": "该用户名已被现有账户或已删除的账户使用，请改用其他用户名。",
   "users_search_placeholder": "搜索用户名或邮箱...",
   "users_search_btn": "搜索",
   "users_filter_role_all": "全部角色",
