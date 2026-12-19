@@ -221,15 +221,11 @@ func (a *API) archiveMovable(ctx context.Context, p *Principal, rec *ServerRecor
 }
 
 // checkRestorePreconditions reports whether the world volume exists; a never-started server gets one just before restoring.
+// not_stopped comes last, so a client that gets it knows the restore can proceed once the server stops.
 func (a *API) checkRestorePreconditions(w http.ResponseWriter, r *http.Request, p *Principal, rec *ServerRecord, snapshot bool) (exists, ok bool) {
-	// The Job can mount beside a live server on the same node; acquireWorld makes the stopped check atomic.
 	info, err := a.Cluster.GetServer(r.Context(), rec.Name)
 	if err != nil {
 		writeLookupError(w, r, err)
-		return false, false
-	}
-	if info.Ready || info.DesiredState != string(v1alpha1.DesiredStopped) {
-		writeError(w, r, newError(http.StatusConflict, "not_stopped", "stop the server before restoring a backup"))
 		return false, false
 	}
 	exists, err = a.Cluster.WorldVolumeExists(r.Context(), rec.Name)
@@ -241,18 +237,16 @@ func (a *API) checkRestorePreconditions(w http.ResponseWriter, r *http.Request, 
 		writeError(w, r, newError(http.StatusServiceUnavailable, "restore_unavailable", "restore subsystem is not configured"))
 		return false, false
 	}
-	if p.IsAdmin() {
-		return exists, true
-	}
-	if err := a.backupCooldownAllowance(r.Context(), rec.Name); err != nil {
-		writeError(w, r, err)
-		return false, false
-	}
-	if snapshot && exists {
+	if snapshot && exists && !p.IsAdmin() {
 		if err := a.backupStoreAllowance(r.Context(), rec.OwnerID); err != nil {
 			writeError(w, r, err)
 			return false, false
 		}
+	}
+	// The Job can mount beside a live server on the same node; acquireWorld makes the stopped check atomic.
+	if info.Ready || info.DesiredState != string(v1alpha1.DesiredStopped) {
+		writeError(w, r, newError(http.StatusConflict, "not_stopped", "stop the server before restoring a backup"))
+		return false, false
 	}
 	return exists, true
 }

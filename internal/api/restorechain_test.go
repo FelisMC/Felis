@@ -135,6 +135,9 @@ func TestRestoreStartsWithSafetySnapshot(t *testing.T) {
 		repo.byName["creative"] = &ServerRecord{Name: "creative", OwnerID: "owner2"}
 		repo.backups[0].view.SizeBytes = 500
 		a.BackupStoreCap = 1000
+		// Refused while still running, so the panel never stops a server for a restore that cannot happen.
+		srv := a.Cluster.(*fakeCluster).byName["survival"]
+		srv.Phase, srv.Ready, srv.DesiredState = "Running", true, string(v1alpha1.DesiredRunning)
 		w := do(a.ExternalHandler(), "POST", path, `{"backup_id":"bk1"}`, jsonHeader)
 		if w.Code != http.StatusInsufficientStorage || errCode(w.Body.Bytes()) != "backup_store_full" {
 			t.Fatalf("safety snapshot over share: code = %d (%s)", w.Code, w.Body.String())
@@ -142,26 +145,24 @@ func TestRestoreStartsWithSafetySnapshot(t *testing.T) {
 		if len(snap.chained) != 0 || restorer.calls != 0 {
 			t.Fatalf("over-share safety snapshot started: chained=%d restorer=%d", len(snap.chained), restorer.calls)
 		}
+		srv.Phase, srv.Ready, srv.DesiredState = "Stopped", false, string(v1alpha1.DesiredStopped)
 		w = do(a.ExternalHandler(), "POST", path, `{"backup_id":"bk1","safety_snapshot":false}`, jsonHeader)
 		if w.Code != http.StatusAccepted || restorer.calls != 1 {
 			t.Fatalf("restore without safety snapshot: code = %d restorer=%d (%s)", w.Code, restorer.calls, w.Body.String())
 		}
 	})
 
-	t.Run("repeat restore within cooldown -> 429 backup_cooldown", func(t *testing.T) {
-		a, _, restorer := mk()
+	t.Run("undoing a restore right away is not held by the backup cooldown", func(t *testing.T) {
+		a, snap, restorer := mk()
 		a.BackupCooldown = 10 * time.Minute
 		a.Now = time.Now
 		w := do(a.ExternalHandler(), "POST", path, `{"backup_id":"bk1","safety_snapshot":false}`, jsonHeader)
 		if w.Code != http.StatusAccepted || restorer.calls != 1 {
 			t.Fatalf("first restore: code = %d restorer=%d (%s)", w.Code, restorer.calls, w.Body.String())
 		}
-		w = do(a.ExternalHandler(), "POST", path, `{"backup_id":"bk1","safety_snapshot":false}`, jsonHeader)
-		if w.Code != http.StatusTooManyRequests || errCode(w.Body.Bytes()) != "backup_cooldown" {
-			t.Fatalf("second restore in cooldown: code = %d (%s)", w.Code, w.Body.String())
-		}
-		if restorer.calls != 1 {
-			t.Fatalf("restorer called %d times during cooldown, want 1", restorer.calls)
+		w = do(a.ExternalHandler(), "POST", path, `{"backup_id":"bk1"}`, jsonHeader)
+		if w.Code != http.StatusAccepted || len(snap.chained) != 1 {
+			t.Fatalf("second restore in cooldown: code = %d chained=%d (%s)", w.Code, len(snap.chained), w.Body.String())
 		}
 	})
 }

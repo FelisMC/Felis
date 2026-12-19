@@ -9,12 +9,12 @@ import { InlineError } from "@/components/MessageLine";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { api, humanizeError } from "@/lib/api";
+import { api, errorCode, humanizeError } from "@/lib/api";
 import { formatRelative, formatAbsolute } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { BackupView } from "@/lib/types";
 
-/** Restore confirm: stops the server, waits for Stopped, then restores (the backend refuses with 409 not_stopped otherwise). */
+/** Restore confirm: stops the server only after the API has accepted everything but its running state, then restores. */
 const POLL_MS = 2500;
 const MAX_POLLS = 48; // ~2 min: the operator holds a stop 30 s with players online, then saves twice
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -78,22 +78,26 @@ export function RestoreControls({
     return false;
   }
 
-  // Re-checks live status first: a public server may have auto-woken.
+  // The first attempt doubles as the check: the API answers not_stopped only when nothing else blocks the restore.
   async function confirmRestore() {
     setSubmitting(true);
     setError(null);
     try {
-      const s0 = await api.status(target);
-      if (s0.phase !== "Stopped") {
+      setStep("restoring");
+      let res = await api.restoreBackup(target, backup.id, safety).catch((e: unknown) => {
+        if (errorCode(e) !== "not_stopped") throw e;
+        return null;
+      });
+      if (!res) {
         setStep("stopping");
         await api.stop(target);
         if (!(await waitForStopped())) {
           setError(t("stop_timeout"));
           return;
         }
+        setStep("restoring");
+        res = await api.restoreBackup(target, backup.id, safety);
       }
-      setStep("restoring");
-      const res = await api.restoreBackup(target, backup.id, safety);
       setDone(res.safety_snapshot ? "snapshot" : "direct");
       setOpen(false);
     } catch (e) {
