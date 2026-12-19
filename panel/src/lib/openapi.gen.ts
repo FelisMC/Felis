@@ -6045,7 +6045,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Authenticated but not permitted (ownership / admin / quota). */
+        /** @description Authenticated but not permitted (ownership / admin / quota). On the login space, file changes, backup restores and startup settings answer login_owner_only to anyone but the Owner. */
         Forbidden: {
             headers: {
                 [name: string]: unknown;

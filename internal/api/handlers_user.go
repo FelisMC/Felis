@@ -1277,7 +1277,7 @@ func (a *API) restoreResourceCache(ctx context.Context, name string, prev Resour
 func (a *API) patchServer(w http.ResponseWriter, r *http.Request, rec *ServerRecord, body patchServerRequest) {
 	name := rec.Name
 	if name == naming.SystemLoginServer && body.setsLoginExecutable() && !principalFromContext(r.Context()).IsOwner() {
-		writeError(w, r, errForbidden)
+		writeError(w, r, errLoginOwner)
 		return
 	}
 	if err := validateSystemServerPatch(name, body); err != nil {

@@ -382,7 +382,7 @@ func (a *API) authorizeServerFiles(w http.ResponseWriter, r *http.Request) (stri
 	}
 	p := principalFromContext(r.Context())
 	if !loginFileAccessAllowed(r, rec.Name, p) {
-		writeError(w, r, errForbidden)
+		writeError(w, r, errLoginOwner)
 		return "", false
 	}
 	*r = *r.WithContext(withAuthorizedServer(r.Context(), rec))

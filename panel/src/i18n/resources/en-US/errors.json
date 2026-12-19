@@ -236,6 +236,7 @@
   "service_unavailable": "The lobby server is not deployed.",
   "not_admin": "Only an administrator with a linked Minecraft account can approve this sign-in.",
   "link_unconfirmed": "This Minecraft account was linked from the panel and has not been confirmed in game. Run /link in game and enter the code on the Account page before approving sign-ins.",
+  "login_owner_only": "Only the Owner can change login space files, restore its backups or edit its startup settings.",
   "host_action_unsupported": "This installation cannot run this operation from the panel.",
   "unavailable": "This cluster does not support this operation."
 }

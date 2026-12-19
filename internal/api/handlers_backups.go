@@ -260,7 +260,7 @@ func (a *API) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	name := rec.Name
 	if name == naming.SystemLoginServer && !p.IsOwner() {
-		writeError(w, r, errForbidden)
+		writeError(w, r, errLoginOwner)
 		return
 	}
 	*r = *r.WithContext(withAuthorizedServer(r.Context(), rec))
