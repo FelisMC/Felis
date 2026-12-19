@@ -830,6 +830,7 @@
   "collaborator_remove_aria": "Remove collaborator {{name}}",
   "collaborator_no_candidates": "No accounts to add. Collaborators must be enabled accounts other than the Platform Owner.",
   "collaborator_no_match": "No matching accounts",
+  "collaborator_more_candidates": "Only the first {{shown}} matching accounts are listed. Enter more of the username or email to narrow the list.",
   "collaborator_empty": "No collaborators configured.",
   "collaborator_saved": "Updated collaborator access for {{name}}.",
   "collaborator_removed": "Removed collaborator access for {{name}}.",

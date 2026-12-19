@@ -491,6 +491,7 @@ export interface ServerCollaboratorsResponse {
   protected: boolean;
   collaborators: ServerCollaborator[];
   candidates: CollaboratorCandidate[];
+  more_candidates: boolean;
 }
 
 // Restore by eligible backup identity; tolerate unknown reason/status values from unvalidated JSON.

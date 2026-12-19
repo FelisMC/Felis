@@ -1,7 +1,7 @@
-import { useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Loader2, Plus, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { MessageLine } from "@/components/MessageLine";
+import { InlineError, MessageLine } from "@/components/MessageLine";
 import { RoleBadge } from "@/components/RoleBadge";
 import { SettingRow, SettingsSection } from "@/components/server-config/SettingsLayout";
 import { ErrorState, Loading } from "@/components/States";
@@ -22,19 +22,7 @@ interface ServerAccessCardProps {
 
 type MessageScope = "protection" | "collaborators";
 
-function filterCandidates(
-  candidates: readonly CollaboratorCandidate[],
-  collaborators: readonly ServerCollaborator[],
-  query: string,
-): CollaboratorCandidate[] {
-  const assigned = new Set(collaborators.map((c) => c.user_id));
-  const needle = query.trim().toLowerCase();
-  return candidates.filter((c) => {
-    if (assigned.has(c.id)) return false;
-    if (!needle) return true;
-    return c.username.toLowerCase().includes(needle) || (c.email ?? "").toLowerCase().includes(needle);
-  });
-}
+const SEARCH_DEBOUNCE_MS = 300;
 
 function candidateLabel(c: CollaboratorCandidate): string {
   return c.email ? `${c.username} (${c.email})` : c.username;
@@ -48,25 +36,30 @@ export function ServerAccessCard({
   onProtectionChanged,
 }: ServerAccessCardProps) {
   const { t } = useTranslation("servers");
-  const query = useAsync(() => api.listServerCollaborators(serverName), [serverName]);
+  const [search, setSearch] = useState("");
+  const [debounced, setDebounced] = useState("");
+  useEffect(() => {
+    const next = search.trim();
+    if (next === debounced) return;
+    const timer = setTimeout(() => setDebounced(next), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [search, debounced]);
+  const query = useAsync(
+    () => api.listServerCollaborators(serverName, debounced),
+    [serverName, debounced],
+    { keepPrevious: true },
+  );
+  const data = query.data?.server === serverName ? query.data : null;
 
   const [toggling, setToggling] = useState(false);
-  const [search, setSearch] = useState("");
   const [selectedUserId, setSelectedUserId] = useState("");
   const [selectedRole, setSelectedRole] = useState<CollaboratorRole>("operator");
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [message, setMessage] = useState<{ scope: MessageScope; kind: "success" | "error"; text: string } | null>(null);
 
-  const collaborators = useMemo(() => query.data?.collaborators ?? [], [query.data]);
-  const candidates = useMemo(() => query.data?.candidates ?? [], [query.data]);
-  const available = useMemo(
-    () => filterCandidates(candidates, collaborators, search),
-    [candidates, collaborators, search],
-  );
-  const hasCandidates = useMemo(
-    () => filterCandidates(candidates, collaborators, "").length > 0,
-    [candidates, collaborators],
-  );
+  const collaborators = data?.collaborators ?? [];
+  const available = data?.candidates ?? [];
+  const hasCandidates = available.length > 0 || search.trim() !== "" || debounced !== "";
   const activeUserId = available.some((c) => c.id === selectedUserId) ? selectedUserId : "";
 
   async function handleToggleProtected(next: boolean) {
@@ -98,6 +91,7 @@ export function ServerAccessCard({
       await api.setServerCollaborator(serverName, picked.id, selectedRole);
       setSelectedUserId("");
       setSearch("");
+      setDebounced("");
       setMessage({ scope: "collaborators", kind: "success", text: t("collaborator_saved", { name: picked.username }) });
       query.reload();
     } catch (e) {
@@ -138,8 +132,8 @@ export function ServerAccessCard({
   }
 
   function renderCollaboratorContent() {
-    if (query.loading && !query.data) return <Loading />;
-    if (query.error && !query.data) return <ErrorState error={query.error} onRetry={query.reload} />;
+    if (query.error && !data) return <ErrorState error={query.error} onRetry={query.reload} />;
+    if (!data) return <Loading />;
     return (
       <>
         {!hasCandidates && collaborators.length === 0 && (
@@ -188,6 +182,10 @@ export function ServerAccessCard({
             {t("collaborator_add")}
           </Button>
         </div>}
+        {data.more_candidates && (
+          <p className="text-xs text-muted-foreground">{t("collaborator_more_candidates", { shown: available.length })}</p>
+        )}
+        {query.error && <InlineError message={humanizeError(query.error)} />}
 
         {collaborators.length === 0 && hasCandidates && <p className="text-xs text-muted-foreground">{t("collaborator_empty")}</p>}
         {collaborators.length > 0 && (

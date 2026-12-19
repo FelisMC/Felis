@@ -560,8 +560,11 @@ export const api = rejectingSync({
   setServerProtection: (name: string, isProtected: boolean) =>
     request<ServerProtection>("PUT", urlPath`/servers/${name}/protection`, { protected: isProtected }),
 
-  listServerCollaborators: (name: string) =>
-    request<ServerCollaboratorsResponse>("GET", urlPath`/servers/${name}/collaborators`),
+  listServerCollaborators: (name: string, query = "") =>
+    request<ServerCollaboratorsResponse>(
+      "GET",
+      urlPath`/servers/${name}/collaborators` + (query ? `?${new URLSearchParams({ query })}` : ""),
+    ),
 
   setServerCollaborator: (name: string, userId: string, role: CollaboratorRole) =>
     request<ServerCollaborator>("PUT", urlPath`/servers/${name}/collaborators/${userId}`, { role }),
