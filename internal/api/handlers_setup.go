@@ -61,6 +61,20 @@ func (a *API) handleSetupRedeem(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
+	allowed, err := a.panelPortalAllowed(r.Context(), u.ID, u.Role)
+	if err != nil {
+		writeError(w, r, errAuthUnavailable)
+		return
+	}
+	if !allowed {
+		if err := a.Repo.RevokeSession(r.Context(), session.TokenHash); err != nil {
+			writeError(w, r, err)
+			return
+		}
+		a.authFailure(r, "setup_redeem", "team_mode_staff_only", u)
+		writeError(w, r, errTeamModeOnly)
+		return
+	}
 	a.clearAnonLoginAttempts(r.Context(), u)
 
 	view, err := a.buildSetupStatusView(r, u)

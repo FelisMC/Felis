@@ -9679,7 +9679,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Local session login is disabled on this deployment (local_auth_disabled). */
+            /** @description Local session login is disabled on this deployment (local_auth_disabled), or in team mode the account is neither an admin nor a server collaborator (team_mode_staff_only); the link is spent and no session is issued. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14803,7 +14803,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The account is the Owner (owner_setup_on_host) or is disabled or deleted (user_inactive). */
+            /** @description The account is the Owner (owner_setup_on_host), is disabled or deleted (user_inactive), or in team mode is neither an admin nor a server collaborator (team_mode_not_admitted). */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -215,6 +215,7 @@
   "session_required": "此操作需要在已登录的浏览器中进行。",
   "owner_setup_on_host": "所有者的登录链接须在主机上运行 sudo felis setup-link -new-link 生成。",
   "user_inactive": "该账户已停用或已删除，无法生成登录链接。",
+  "team_mode_not_admitted": "团队模式下，该账户须为管理员或至少一台服务器的协作者才能登录。请先将其添加为协作者，再生成登录链接。",
   "setup_required": "请先完成所有者登录方式的配置，再执行此操作。",
   "cross_site": "已拒绝来自其他站点的修改请求，请直接在面板页面中操作。",
   "access_denied": "管理控制台只能通过已配置的访问入口使用。",

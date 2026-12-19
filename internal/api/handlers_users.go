@@ -529,6 +529,16 @@ func (a *API) handleUserSetupLink(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusConflict, "user_inactive", "the account is disabled or deleted"))
 		return
 	}
+	allowed, err := a.panelPortalAllowed(r.Context(), d.ID, d.Role)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if !allowed {
+		writeError(w, r, newError(http.StatusConflict, "team_mode_not_admitted",
+			"in team mode the account can sign in only as an admin or a server collaborator"))
+		return
+	}
 	var b [32]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		writeError(w, r, err)

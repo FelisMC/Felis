@@ -6140,7 +6140,10 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '403':
-          description: Local session login is disabled on this deployment (local_auth_disabled).
+          description: >-
+            Local session login is disabled on this deployment (local_auth_disabled), or
+            in team mode the account is neither an admin nor a server collaborator
+            (team_mode_staff_only); the link is spent and no session is issued.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -10748,8 +10751,9 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         '409':
           description: >-
-            The account is the Owner (owner_setup_on_host) or is disabled or deleted
-            (user_inactive).
+            The account is the Owner (owner_setup_on_host), is disabled or deleted
+            (user_inactive), or in team mode is neither an admin nor a server
+            collaborator (team_mode_not_admitted).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
