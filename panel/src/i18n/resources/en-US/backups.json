@@ -108,5 +108,7 @@
   "restore_target_hint": "The selected server's current world is overwritten by the archive. A server that has never started needs no safety snapshot.",
   "restore_target_none": "No server is available to restore into.",
   "restore_target_create": "Create a server",
-  "restore_target_progress": "View restoration progress on {{name}}"
+  "restore_target_progress": "View restoration progress on {{name}}",
+  "restore_backup_software": "Server software at backup time: {{summary}}",
+  "restore_software_mismatch": "The target server is currently set to {{current}} and installs that software at its next start after the restore. A newer Minecraft version upgrades the world irreversibly, an older version may be unable to load it, and a different server type leaves the existing mods or plugins unloaded. To keep them consistent, change the target server's software in its settings first."
 }

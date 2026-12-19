@@ -1,7 +1,7 @@
 import { Checkbox } from "@/components/ui/checkbox";
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { CheckCircle2, Loader2, RotateCcw, ShieldCheck } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Loader2, RotateCcw, ShieldCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { ConfirmFooter } from "@/components/ConfirmFooter";
@@ -9,8 +9,10 @@ import { InlineError } from "@/components/MessageLine";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { softwareSummary } from "@/components/server-config/config.utils";
 import { api, errorCode, humanizeError } from "@/lib/api";
 import { formatRelative, formatAbsolute } from "@/lib/format";
+import { useAsync } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 import type { BackupView } from "@/lib/types";
 
@@ -53,6 +55,14 @@ export function RestoreControls({
   const [done, setDone] = useState<"snapshot" | "direct" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [safety, setSafety] = useState(true);
+  const { t: ts } = useTranslation("servers");
+  const targetQ = useAsync(() => (open && target ? api.status(target) : Promise.resolve(null)), [open, target]);
+  const archived = backup.software;
+  const current = targetQ.data?.software;
+  const softwareDiffers =
+    !!archived &&
+    !!current &&
+    (archived.type !== current.type || (archived.minecraftVersion ?? "") !== (current.minecraftVersion ?? ""));
 
   if (done) {
     return (
@@ -158,6 +168,18 @@ export function RestoreControls({
             </p>
           )}
           <p className="text-xs text-muted-foreground">{t("restore_target_hint")}</p>
+        </div>
+      )}
+
+      {archived && (
+        <p className="text-xs text-muted-foreground">
+          {t("restore_backup_software", { summary: softwareSummary(ts, archived) })}
+        </p>
+      )}
+      {softwareDiffers && current && (
+        <div className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 p-3 text-xs text-amber-700 dark:text-amber-400">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>{t("restore_software_mismatch", { current: softwareSummary(ts, current) })}</span>
         </div>
       )}
 

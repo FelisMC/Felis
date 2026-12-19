@@ -85,9 +85,12 @@ export function choiceOf(s?: ServerSoftware): SoftwareChoice {
 }
 
 /** softwareSummary names a server's software the way the panel lists it. */
-export function softwareSummary(t: (key: string, opts?: Record<string, unknown>) => string, s: ServerSoftware): string {
+export function softwareSummary(
+  t: (key: string, opts?: Record<string, unknown>) => string,
+  s: Pick<ServerSoftware, "type" | "minecraftVersion" | "build" | "jar">,
+): string {
   const name = t(`software_type_${s.type}`);
-  if (s.type === "custom") return `${name} · ${s.jar ?? ""}`;
+  if (s.type === "custom") return s.jar ? `${name} · ${s.jar}` : name;
   const build = s.build && t(LOADERS.includes(s.type) ? "software_summary_loader" : "software_summary_build", { id: s.build });
   return [name, s.minecraftVersion, build].filter(Boolean).join(" ");
 }

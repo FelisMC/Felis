@@ -107,5 +107,7 @@
   "restore_target_hint": "所选服务器的当前世界将被归档内容覆盖；从未启动过的服务器无需安全快照。",
   "restore_target_none": "当前没有可恢复到的服务器。",
   "restore_target_create": "前往新建服务器",
-  "restore_target_progress": "查看 {{name}} 的恢复进度"
+  "restore_target_progress": "查看 {{name}} 的恢复进度",
+  "restore_backup_software": "备份时的服务端：{{summary}}",
+  "restore_software_mismatch": "目标服务器当前设置为 {{current}}，恢复后将在下次启动时安装该服务端。Minecraft 版本较高时世界将被升级且无法回退，版本较低时服务器可能无法载入该世界；服务端类型不同时原有的模组或插件将无法加载。如需保持一致，请先在目标服务器的设置中更换服务端。"
 }
