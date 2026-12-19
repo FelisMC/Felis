@@ -587,9 +587,77 @@ jobs:
           assert any(m["node"] == sys.argv[1] and m["bytes"] > 0 and m.get("capacity", 0) > 0 for m in free), ("no free memory for the node", free)
           assert any(p.get("ioLatencyMs") is not None for p in u.get("history", [])), ("no IO latency sample", u.get("history", [])[-3:])
           ' "$(k3s kubectl get nodes -o jsonpath='{.items[0].metadata.name}')"
+          # Pods that only request memory stand in for servers sized to what the panel reports as free.
+          node="$(k3s kubectl get nodes -o jsonpath='{.items[0].metadata.name}')"
+          pause="$(sudo k3s crictl images -o json | python3 -c 'import json, sys; print(next(t for i in json.load(sys.stdin)["images"] for t in i.get("repoTags") or [] if "/mirrored-pause:" in t))')"
+          most_free() {
+            best=0
+            for _ in 1 2 3 4 5; do
+              b="$(curl -sfk -b /tmp/e2e-cookies.txt "${base}/api/v1/fleet/usage?include=free_memory" | python3 -c 'import json, sys; print(next(m["bytes"] for m in json.load(sys.stdin)["freeMemory"] if m["node"] == sys.argv[1]))' "$node" || true)"
+              [[ "$b" =~ ^[0-9]+$ ]] && [ "$b" -gt "$best" ] && best="$b"
+              sleep 2
+            done
+            [ "$best" -gt 0 ] || { echo "the panel reported no free memory for ${node}" >&2; return 1; }
+            echo "$best"
+          }
+          fill() {
+            k3s kubectl -n e2e-fill run "$1" --image="$pause" --restart=Never \
+              --overrides="{\"apiVersion\":\"v1\",\"spec\":{\"terminationGracePeriodSeconds\":0,\"containers\":[{\"name\":\"$1\",\"image\":\"${pause}\",\"imagePullPolicy\":\"Never\",\"resources\":{\"requests\":{\"memory\":\"$2\"},\"limits\":{\"memory\":\"$2\"}}}]}}"
+            k3s kubectl -n e2e-fill wait --for=condition=Ready "pod/$1" --timeout=2m
+          }
+          disk_samples() {
+            k3s kubectl -n minecraft get minecraftservers -o jsonpath='{range .items[*]}{.metadata.annotations.felis\.lolicon\.best/disk-usage}{"\n"}{end}'
+          }
+          scanned_since() {
+            for _ in $(seq 1 50); do
+              sampled="$(k3s kubectl -n minecraft get minecraftserver e2e -o jsonpath='{.metadata.annotations.felis\.lolicon\.best/disk-usage}' | python3 -c 'import json, sys; s = json.load(sys.stdin); print("" if s.get("failedScans") else s["sampledAt"])' || true)"
+              [[ "$sampled" > "$1" ]] && return 0
+              sleep 3
+            done
+            return 1
+          }
+          k3s kubectl create namespace e2e-fill
+          free="$(most_free)"
+          fill server "$free"
           run_task '{"action":"backup-now","params":{"servers":"e2e"}}'
           test "$(sql "SELECT count(*) FROM world_backups WHERE server_name = 'e2e' AND reason = 'manual' AND status = 'present'")" -ge 1
           test "$(sql "SELECT count(*) FROM audit_logs WHERE action = 'backup.create' AND source = 'internal:ops' AND actor = 'host-task:${task}'")" = 1
+          # A backup in flight takes its share of the reserve; a file operation and a disk scan still fit beside it.
+          fill backup 128Mi
+          filled="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          call "/api/v1/servers/e2e/files/mkdir?path=e2e-fill"
+          scanned_since "$filled" || { echo "no disk scan ran beside a server sized to the free memory and a backup"; disk_samples; exit 1; }
+          # With no room left, a file operation fails at once and never runs later, and a scan that cannot start is not a failed scan.
+          unschedulable() {
+            k3s kubectl -n minecraft get events --field-selector reason=FailedScheduling -o jsonpath='{range .items[*]}{.involvedObject.name}{"\n"}{end}' | grep '^files-' | sort -u || true
+          }
+          before="$(unschedulable)"
+          fill starve 112Mi
+          for _ in $(seq 1 40); do
+            [ "$(unschedulable)" = "$before" ] || break
+            sleep 3
+          done
+          [ "$(unschedulable)" != "$before" ] || { echo "the disk scan still found room on the node"; disk_samples; exit 1; }
+          code="$(curl -sk -b /tmp/e2e-cookies.txt -H 'Content-Type: application/json' -X POST -o /tmp/e2e-body.json -w '%{http_code}' --max-time 60 "${base}/api/v1/servers/e2e/files/mkdir?path=e2e-starved")"
+          { [ "$code" = 503 ] && grep -q files_no_room /tmp/e2e-body.json; } || { echo "mkdir on a full node -> $code"; cat /tmp/e2e-body.json; exit 1; }
+          sleep 90
+          samples="$(disk_samples)"
+          if grep -q failedScans <<<"$samples"; then
+            echo "$samples"
+            echo "a disk scan that could not be scheduled counted as a failed scan"
+            exit 1
+          fi
+          test "$(k3s kubectl -n minecraft get minecraftserver e2e -o jsonpath='{.spec.desiredState}')" = Running
+          freed="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          k3s kubectl delete namespace e2e-fill
+          scanned_since "$freed" || { echo "disk scans did not resume once the node had room"; disk_samples; exit 1; }
+          curl -sfk -b /tmp/e2e-cookies.txt -o /tmp/e2e-body.json "${base}/api/v1/servers/e2e/files?path="
+          python3 -c '
+          import json
+          names = {e["name"] for e in json.load(open("/tmp/e2e-body.json"))["entries"]}
+          assert "e2e-fill" in names, names
+          assert "e2e-starved" not in names, "a file operation reported as failed ran later"
+          '
           run_task '{"action":"server-forwarding","params":{"server":"e2e","legacy":"true"},"confirmMaintenance":true}'
           test "$(forwarding)" = legacy
           run_task '{"action":"server-forwarding","params":{"server":"e2e","legacy":"false"}}'
