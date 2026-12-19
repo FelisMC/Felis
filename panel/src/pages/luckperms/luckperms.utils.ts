@@ -24,7 +24,7 @@ export interface ActionHistoryItem {
   value?: boolean;
   world?: string;
   // Revert only known prior values; guessing after removing a deny could grant access.
-  undo?: { action: "set" | "unset"; value?: boolean };
+  undo?: { action: "add" | "remove" | "unset" } | { action: "set"; value: boolean };
   status: "success" | "error";
   output: string;
   reverted?: boolean;
@@ -45,11 +45,10 @@ export function formatHistoryActionLabel(h: ActionHistoryItem, t: TFunction): st
 }
 
 export function historyRevertTitle(h: ActionHistoryItem, t: TFunction): string | undefined {
-  if (!h.undo) return undefined;
-  if (h.undo.action === "set") {
+  if (h.undo?.action === "set") {
     return t("luckperms_revert_to_set", { node: h.target, value: h.undo.value ? "TRUE" : "FALSE" });
   }
-  return t("luckperms_revert_to_unset", { node: h.target });
+  return h.undo?.action === "unset" ? t("luckperms_revert_to_unset", { node: h.target }) : undefined;
 }
 
 export function historyActionTextClass(h: ActionHistoryItem): string {

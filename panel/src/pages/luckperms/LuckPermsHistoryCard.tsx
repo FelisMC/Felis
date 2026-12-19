@@ -54,7 +54,7 @@ export function LuckPermsHistoryCard({
             {history.map((h) => {
               const isSuccess = h.status === "success";
               const actionLabel = formatHistoryActionLabel(h, t);
-              const revertible = h.type === "group" || !!h.undo;
+              const revertible = !!h.undo;
               const revertTitle = historyRevertTitle(h, t);
 
               return (

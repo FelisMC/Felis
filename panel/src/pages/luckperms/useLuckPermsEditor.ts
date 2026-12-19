@@ -88,11 +88,18 @@ export function useLuckPermsEditor({
     }
   }
 
+  // Membership from a successful read; undefined while it is unknown.
+  function knownMember(groupName: string): boolean | undefined {
+    if (lpUnread || lpLoading || !lpInfo) return undefined;
+    return (lpInfo.groups ?? []).some((g) => g.toLowerCase() === groupName.toLowerCase());
+  }
+
   function handleAddGroup(groupName: string) {
     return mutate(() => api.accessGroup(name, "add", selectedPlayer, groupName), {
       type: "group",
       action: "add",
       target: groupName,
+      undo: knownMember(groupName) === false ? { action: "remove" } : undefined,
     });
   }
 
@@ -101,6 +108,7 @@ export function useLuckPermsEditor({
       type: "group",
       action: "remove",
       target: groupName,
+      undo: knownMember(groupName) === true ? { action: "add" } : undefined,
     });
   }
 
@@ -119,12 +127,14 @@ export function useLuckPermsEditor({
     return { node, world };
   }
 
-  // Revert only from a successful prior read, matching node and world case-insensitively.
-  function priorValue(node: string, world: string): boolean | undefined {
-    if (lpUnread || lpLoading) return undefined;
-    return lpInfo?.permissions?.find(
-      (p) => p.node.toLowerCase() === node.toLowerCase() && (p.world ?? "").toLowerCase() === world.toLowerCase(),
-    )?.value;
+  // The node's value from a successful read, matching node and world case-insensitively; null while it is unknown.
+  function priorValue(node: string, world: string): { value?: boolean } | null {
+    if (lpUnread || lpLoading || !lpInfo) return null;
+    return {
+      value: lpInfo.permissions?.find(
+        (p) => p.node.toLowerCase() === node.toLowerCase() && (p.world ?? "").toLowerCase() === world.toLowerCase(),
+      )?.value,
+    };
   }
 
   async function handleAddPermission(e: FormEvent) {
@@ -142,7 +152,7 @@ export function useLuckPermsEditor({
         target: node,
         value: permValueInput,
         world: world || undefined,
-        undo: prior === undefined ? { action: "unset" } : { action: "set", value: prior },
+        undo: prior ? (prior.value === undefined ? { action: "unset" } : { action: "set", value: prior.value }) : undefined,
       },
     );
     if (done) {
@@ -167,24 +177,22 @@ export function useLuckPermsEditor({
     if (!selectedPlayer || !permNodeInput.trim() || submitting) return;
     const typed = typedPermission();
     if (!typed) return;
-    if (await handleRemovePermission(typed.node, typed.world, priorValue(typed.node, typed.world))) {
+    if (await handleRemovePermission(typed.node, typed.world, priorValue(typed.node, typed.world)?.value)) {
       setPermNodeInput("");
       setPermWorldInput("");
     }
   }
 
   async function handleRevert(item: ActionHistoryItem) {
-    if (submitting || item.reverted) return;
+    const undo = item.undo;
+    if (submitting || item.reverted || !undo) return;
     setSubmitting(true);
     setFormFeedback(null);
 
     try {
-      if (item.type === "group") {
-        const inverseAction = item.action === "add" ? "remove" : "add";
-        await api.accessGroup(name, inverseAction, item.player, item.target);
+      if (undo.action === "add" || undo.action === "remove") {
+        await api.accessGroup(name, undo.action, item.player, item.target);
       } else {
-        const undo = item.undo;
-        if (!undo) return;
         await api.accessPermission(
           name,
           undo.action,
