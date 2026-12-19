@@ -213,14 +213,14 @@ func TestRestoreBackup(t *testing.T) {
 		}
 	})
 
-	t.Run("current owner who is not former_owner -> 403, no restore", func(t *testing.T) {
+	t.Run("current owner who is not former_owner -> no backup of theirs, no restore", func(t *testing.T) {
 		api, repo, _, restorer := mk()
 		repo.byName["survival"].OwnerID = "newowner"
 		repo.backups[0].view.FormerOwner = "olduser"
 		api.External = staticExternal{p: &Principal{UserID: "newowner", Role: "user"}}
 		w := do(api.ExternalHandler(), "POST", path, "", nil)
-		if w.Code != http.StatusForbidden {
-			t.Fatalf("code = %d, want 403 (former-owner leak guard)", w.Code)
+		if w.Code != http.StatusNotFound || decodeErr(t, w) != "no_backup" {
+			t.Fatalf("code = %d body %s, want 404 no_backup (former-owner leak guard)", w.Code, w.Body.String())
 		}
 		if restorer.calls != 0 {
 			t.Fatal("restoring another owner's world must not reach the restorer")

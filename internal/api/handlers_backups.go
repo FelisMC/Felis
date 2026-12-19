@@ -186,7 +186,11 @@ func (a *API) resolveRestorableBackup(w http.ResponseWriter, r *http.Request, p 
 			return nil, false
 		}
 	} else {
-		backup, err = a.Repo.LatestBackup(r.Context(), rec.Name)
+		if p.IsAdmin() {
+			backup, err = a.Repo.LatestBackup(r.Context(), rec.Name)
+		} else {
+			backup, err = a.Repo.LatestBackupForOwner(r.Context(), rec.Name, rec.OwnerID)
+		}
 		if errors.Is(err, ErrNotFound) {
 			writeError(w, r, newError(http.StatusNotFound, "no_backup", "no restorable backup exists for this server"))
 			return nil, false
