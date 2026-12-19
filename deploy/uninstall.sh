@@ -15,6 +15,9 @@ K3S_BIN_DIR="${K3S_BIN_DIR:-/usr/local/bin}"
 K3S_STORAGE="${K3S_STORAGE:-/var/lib/rancher/k3s/storage}"
 K3S_CONFIG_DIR=/etc/rancher/k3s
 K3S_REGISTRIES="${K3S_CONFIG_DIR}/registries.yaml"
+K3S_ETCD_DIR="${K3S_ETCD_DIR:-/var/lib/rancher/k3s/server/db/etcd}"
+NODE_NAME_FILE="${K3S_CONFIG_DIR}/config.yaml.d/05-node-name.yaml"
+LONGHORN_DIR="${LONGHORN_DIR:-/var/lib/longhorn}"
 export KUBECONFIG="${KUBECONFIG:-/etc/rancher/k3s/k3s.yaml}"
 CONTROL_NS="${FELIS_NAMESPACE:-felis}"
 GAME_NS="minecraft"
@@ -34,6 +37,10 @@ BACKUP=1
 ASSUME_YES=0
 RELEASE=0
 OTHERS=""
+CLUSTER=0
+HA=0
+PEERS=""
+SELF=""
 
 log()  { printf '\033[1;36m[felis]\033[0m %s\n' "$*"; }
 ok()   { printf '\033[1;32m[ ok ]\033[0m %s\n' "$*"; }
@@ -60,16 +67,30 @@ k3s_server() { [ -x "${K3S_BIN_DIR}/k3s-uninstall.sh" ]; }
 k3s_agent() { [ -x "${K3S_BIN_DIR}/k3s-agent-uninstall.sh" ]; }
 k3s_present() { [ -x "${K3S_BIN_DIR}/k3s" ]; }
 
-# foreign_workloads prints what the cluster holds besides k3s and Felis, one per line: other namespaces, objects in default and other Helm releases.
+# foreign_workloads prints what the cluster holds besides k3s and Felis, one per line: other namespaces, objects in default and other Helm releases; under high availability Longhorn is Felis's own.
 foreign_workloads() {
   local namespaces objects releases
   namespaces="$(kube get namespaces -o 'jsonpath={range .items[*]}{.metadata.name}{"\n"}{end}')" || return 1
   objects="$(kube -n default get deployments,statefulsets,daemonsets,cronjobs,jobs,pods,persistentvolumeclaims,services,configmaps,secrets -o name)" || return 1
   releases="$(kube get secrets -A -l owner=helm -o 'jsonpath={range .items[*]}{.metadata.labels.name}{"\n"}{end}')" || return 1
-  awk -v c="$CONTROL_NS" -v g="$GAME_NS" -v b="$BUILD_NS" \
-    '$0 != "" && $0 != "default" && $0 !~ /^kube-/ && $0 != c && $0 != g && $0 != b { print "namespace/" $0 }' <<< "$namespaces"
+  awk -v c="$CONTROL_NS" -v g="$GAME_NS" -v b="$BUILD_NS" -v ha="$HA" \
+    '$0 != "" && $0 != "default" && $0 !~ /^kube-/ && $0 != c && $0 != g && $0 != b && !(ha && $0 == "longhorn-system") { print "namespace/" $0 }' <<< "$namespaces"
   awk '$0 != "" && $0 != "service/kubernetes" && $0 != "configmap/kube-root-ca.crt" { print "default/" $0 }' <<< "$objects"
-  awk '$0 != "" && $0 != "felis" && !seen[$0]++ { print "helm-release/" $0 }' <<< "$releases"
+  awk -v ha="$HA" '$0 != "" && $0 != "felis" && !(ha && $0 == "longhorn") && !seen[$0]++ { print "helm-release/" $0 }' <<< "$releases"
+}
+
+# node_name prints the name this host's k3s node runs under.
+node_name() {
+  local name
+  name="$(awk -F'"' '/^node-name:/ { print $2; exit }' "$NODE_NAME_FILE" 2>/dev/null || true)"
+  printf '%s\n' "${name:-$(hostname | tr '[:upper:]' '[:lower:]')}"
+}
+
+# controller_peers prints the other online controllers of a high-availability cluster.
+controller_peers() {
+  kube get nodes -l felis.node-restriction.kubernetes.io/role=controller \
+    -o 'jsonpath={range .items[*]}{.metadata.name} {.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}' \
+    | awk -v self="$SELF" '$1 != self && $2 == "True" { print $1 }'
 }
 
 # k3s_answers succeeds once the cluster answers; a stopped k3s server gets two minutes to start and is stopped again if it does not answer.
@@ -101,12 +122,15 @@ decide_k3s() {
     [ "$K3S_MODE" = remove ] || die "this is a worker node: it cannot reach the cluster, so pass --remove-k3s"
     return 0
   fi
+  [ ! -d "$K3S_ETCD_DIR" ] || HA=1
   if ! k3s_answers; then
     local fatal
     fatal="$(k3s_fatal)"
     [ "$K3S_MODE" = remove ] || die "k3s does not answer${fatal:+ (k3s: ${fatal})}; see: journalctl -u k3s -n 50. Repair it, or pass --remove-k3s to remove it with everything in it"
     return 0
   fi
+  CLUSTER=1
+  [ "$HA" = 0 ] || PEERS="$(controller_peers)" || die "k3s did not list the other controllers; nothing was changed, rerun once it answers"
   if kube -n "$CONTROL_NS" get secret -l owner=helm,name=felis -o name 2>/dev/null | grep -q .; then
     RELEASE=1
   fi
@@ -119,6 +143,15 @@ decide_k3s() {
   else
     log "k3s also holds what Felis did not create (${OTHERS//$'\n'/ }); leaving k3s installed"
   fi
+}
+
+# leave_ha_cluster makes removing k3s without --purge take only this controller out, so Felis and its Longhorn volumes stay on the others.
+leave_ha_cluster() {
+  [ "$HA" = 1 ] && [ "$K3S_MODE" = remove ] && [ "$PURGE" = 0 ] || return 0
+  if [ "$CLUSTER" = 1 ] && [ -z "$PEERS" ]; then
+    die "no other controller of this high-availability cluster is online, and removing k3s here would leave the database and worlds as bare Longhorn replicas in ${LONGHORN_DIR}; uninstall without --remove-k3s to keep them in the cluster, or copy them off and pass --purge"
+  fi
+  RELEASE=0
 }
 
 require_helm() {
@@ -156,9 +189,19 @@ print_plan() {
       fi
       ;;
     remove)
-      log "  k3s, with everything in it (${K3S_BIN_DIR}/k3s-uninstall.sh or k3s-agent-uninstall.sh)"
-      [ -z "$OTHERS" ] || log "  including what Felis did not create: ${OTHERS//$'\n'/ }"
-      if [ "$PURGE" = 1 ]; then
+      if [ "$HA" = 1 ]; then
+        log "  k3s on this host (${K3S_BIN_DIR}/k3s-uninstall.sh); the other controllers keep running theirs"
+      else
+        log "  k3s, with everything in it (${K3S_BIN_DIR}/k3s-uninstall.sh or k3s-agent-uninstall.sh)"
+        [ -z "$OTHERS" ] || log "  including what Felis did not create: ${OTHERS//$'\n'/ }"
+      fi
+      if [ "$HA" = 1 ] && [ "$PURGE" = 1 ]; then
+        log "  PURGE: Felis's namespaces with every volume in them across the whole cluster, including the Longhorn"
+        log "  replicas on the other controllers, then ${DATA_DIR} and ${LONGHORN_DIR} on this host"
+      elif [ "$HA" = 1 ]; then
+        log "  this controller leaves the high-availability cluster; Felis and its Longhorn volumes stay on: ${PEERS//$'\n'/ }"
+        [ "$CLUSTER" = 1 ] || log "  k3s here does not answer, so the rest of the cluster is not checked; the Longhorn replicas in ${LONGHORN_DIR} stay"
+      elif [ "$PURGE" = 1 ]; then
         log "  PURGE: every volume and ${DATA_DIR}"
       else
         [ "$BACKUP" = 1 ] && [ "$RELEASE" = 1 ] && log "  after a final database bundle onto the felis-backups volume"
@@ -337,7 +380,9 @@ main() {
   [ "$(id -u)" = 0 ] || die "run as root: sudo bash $0"
   k3s_present || [ -e "$FELIS_CLI" ] || [ -e "$PROFILE_SCRIPT" ] \
     || die "no Felis install here (${K3S_BIN_DIR}/k3s, ${FELIS_CLI} and ${PROFILE_SCRIPT} are all absent)"
+  SELF="$(node_name)"
   decide_k3s
+  leave_ha_cluster
   require_helm
   print_plan
   confirm
@@ -355,15 +400,29 @@ main() {
         uninstall_release
         stop_game_servers
       fi
+      # Removing k3s here leaves the Longhorn volumes on the other controllers, so a purge deletes them through the cluster first.
+      if [ "$HA" = 1 ] && [ "$PURGE" = 1 ] && [ "$CLUSTER" = 1 ]; then
+        purge_from_cluster
+      fi
       remove_k3s
+      if [ "$HA" = 1 ] && [ "$PURGE" = 1 ]; then
+        rm -rf "$LONGHORN_DIR"
+      fi
       ;;
     absent) ;;
   esac
   remove_firewalld_rules
   remove_host_files
 
-  if [ "$PURGE" = 1 ]; then
+  if [ "$HA" = 1 ] && [ "$K3S_MODE" = remove ] && [ "$PURGE" = 0 ]; then
+    ok "this controller has left the high-availability cluster"
+    log "delete its node on another controller: sudo k3s kubectl delete node ${SELF}"
+    log "then take back its openings on every remaining controller: sudo felis node revoke-controller <this host's address>"
+  elif [ "$PURGE" = 1 ]; then
     ok "Felis is gone from this host"
+    if [ "$HA" = 1 ] && [ "$K3S_MODE" = remove ] && [ -n "$PEERS" ]; then
+      log "remove k3s from the other controllers by running this uninstall with --purge on each: ${PEERS//$'\n'/ }"
+    fi
   elif [ "$K3S_MODE" = keep ]; then
     ok "Felis is removed; its volumes, Secrets, namespaces and servers stay in k3s"
     log "rerunning the installer brings the install back with them: https://docs.felismc.com/en/operations/uninstall#reinstall"
