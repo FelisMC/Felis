@@ -166,3 +166,15 @@ func (a *API) completeLoginFactorAttempt(ctx context.Context, attempt factorAtte
 		log.Printf("api: refund sign-in attempt %s (request_id=%s): %v", attempt.refund, requestIDFromContext(ctx), err)
 	}
 }
+
+// clearAnonLoginAttempts lifts the new-browser lockout on the account's identifiers once it has signed in through a setup link.
+func (a *API) clearAnonLoginAttempts(ctx context.Context, u *StaffUser) {
+	for _, prefix := range []string{"totp-login", "pw-login"} {
+		for _, ident := range []string{u.Username, u.Email} {
+			if ident == "" {
+				continue
+			}
+			a.completeLoginFactorAttempt(ctx, factorAttempt{clear: anonLoginBucket(prefix, ident)})
+		}
+	}
+}

@@ -61,6 +61,7 @@ func (a *API) handleSetupRedeem(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
+	a.clearAnonLoginAttempts(r.Context(), u)
 
 	view, err := a.buildSetupStatusView(r, u)
 	if err != nil {
