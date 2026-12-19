@@ -22,23 +22,12 @@ type bindRedeemRequest struct {
 	Code string `json:"code"`
 }
 
-// handleBindRedeem permits returning-player login but never mints staff sessions.
+// handleBindRedeem permits returning-player login but never mints staff sessions; team mode admits only existing accounts with server access.
 func (a *API) handleBindRedeem(w http.ResponseWriter, r *http.Request) {
 	if !localAuthEnabled(r.Context(), a.Repo) {
 		writeError(w, r, newError(http.StatusForbidden, "local_auth_disabled",
 			"session login is disabled"))
 		return
-	}
-	if !a.Nano {
-		mode, err := a.effectiveMode(r.Context())
-		if err != nil {
-			writeError(w, r, errAuthUnavailable)
-			return
-		}
-		if mode == ModeTeam {
-			writeError(w, r, errTeamModeOnly)
-			return
-		}
 	}
 	if err := requireJSONContentType(r); err != nil {
 		writeError(w, r, err)
@@ -60,8 +49,22 @@ func (a *API) handleBindRedeem(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
+	if !a.Nano {
+		mode, err := a.effectiveMode(r.Context())
+		if err != nil {
+			writeError(w, r, errAuthUnavailable)
+			return
+		}
+		if mode == ModeTeam {
+			uid = ""
+		}
+	}
 	userID, mcUUID, authSource, err := a.Repo.RedeemPlayerBindCode(r.Context(), uid, code, a.now())
 	switch {
+	case errors.Is(err, ErrPlayerNotLinked):
+		a.authFailure(r, "bind_redeem", "team_mode_staff_only", nil)
+		writeError(w, r, errTeamModeOnly)
+		return
 	case errors.Is(err, ErrLinkCodeInvalid):
 		a.authFailure(r, "bind_redeem", "bad_code", nil)
 		writeError(w, r, newError(http.StatusBadRequest, "invalid_code", "bind code is invalid or expired"))
@@ -79,6 +82,16 @@ func (a *API) handleBindRedeem(w http.ResponseWriter, r *http.Request) {
 		return
 	case err != nil:
 		writeError(w, r, err)
+		return
+	}
+	allowed, err := a.panelPortalAllowed(r.Context(), userID, string(RoleUser))
+	if err != nil {
+		writeError(w, r, errAuthUnavailable)
+		return
+	}
+	if !allowed {
+		a.authFailure(r, "bind_redeem", "team_mode_staff_only", nil)
+		writeError(w, r, errTeamModeOnly)
 		return
 	}
 

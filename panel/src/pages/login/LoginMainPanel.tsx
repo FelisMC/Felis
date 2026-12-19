@@ -25,7 +25,6 @@ function OrDivider() {
 
 export function LoginMainPanel({
   isOpHost,
-  teamMode,
   passwordEnabled,
   emailEnabled,
   passkeyEnabled,
@@ -44,7 +43,6 @@ export function LoginMainPanel({
   onSwitchTab,
 }: {
   isOpHost: boolean;
-  teamMode: boolean;
   passwordEnabled: boolean;
   emailEnabled: boolean;
   passkeyEnabled: boolean;
@@ -81,7 +79,7 @@ export function LoginMainPanel({
     { show: !isOpHost && passkeyEnabled, icon: Fingerprint, label: t("passkey_btn"), onClick: onPasskeyLogin },
     { show: totpEnabled, icon: Smartphone, label: t("totp_login_toggle"), onClick: () => onSwitchTab("totp") },
     { show: passwordEnabled, icon: KeyRound, label: t("password_login_toggle"), onClick: () => onSwitchTab("password") },
-    { show: !isOpHost && !teamMode, icon: Gamepad2, label: t("tab_bind_btn"), onClick: () => onSwitchTab("bind") },
+    { show: !isOpHost, icon: Gamepad2, label: t("tab_bind_btn"), onClick: () => onSwitchTab("bind") },
     { show: isOpHost && emailEnabled, icon: ShieldCheck, label: t("tab_op_btn"), onClick: () => onSwitchTab("op"), muted: true },
   ];
 

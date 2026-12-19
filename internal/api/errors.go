@@ -32,6 +32,8 @@ var (
 	ErrPlayerBindForbidden = errors.New("bind code belongs to a staff account")
 	// ErrPlayerAccountRetired means the account is soft-deleted or disabled; the code is not consumed.
 	ErrPlayerAccountRetired = errors.New("player account is retired or disabled")
+	// ErrPlayerNotLinked means no account holds the Minecraft account and none was to be created; the code is not consumed.
+	ErrPlayerNotLinked = errors.New("no account is linked to that Minecraft account")
 	// ErrEmailTaken leaves the verification code unconsumed.
 	ErrEmailTaken               = errors.New("email already verified on another account")
 	ErrTooManyPasskeyChallenges = errors.New("too many passkey login challenges in flight")

@@ -112,6 +112,8 @@ func (p *PGRepo) RedeemPlayerBindCode(ctx context.Context, newUserID, code strin
 		`SELECT u.id, u.role::text, u.disabled, u.deleted_at IS NOT NULL
 		   FROM account_links al JOIN users u ON u.id = al.user_id WHERE al.mc_uuid = $1`,
 		mcUUID).Scan(&userID, &existingRole, &disabled, &deleted); {
+	case errors.Is(err, sql.ErrNoRows) && newUserID == "":
+		return "", "", "", ErrPlayerNotLinked
 	case errors.Is(err, sql.ErrNoRows):
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO users (id, username, role, created_at) VALUES ($1, $2, 'user', $3)

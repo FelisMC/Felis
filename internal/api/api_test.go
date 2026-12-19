@@ -392,6 +392,9 @@ func (f *fakeRepo) RedeemPlayerBindCode(_ context.Context, newUserID, code strin
 		delete(f.linkCodes, code)
 		return existing, rec.mcUUID, rec.authSource, nil
 	}
+	if newUserID == "" {
+		return "", "", "", ErrPlayerNotLinked
+	}
 	if u, exists := f.staff[rec.mcUUID]; exists {
 		if u.Role != "user" {
 			return "", "", "", ErrPlayerBindForbidden

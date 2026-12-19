@@ -105,6 +105,7 @@ func (p *PGRepo) UserCollaboratorRoles(ctx context.Context, userID string) (map[
 	return out, rows.Err()
 }
 
+// HasAnyCollaboratorAccess reports whether the user owns or collaborates on a live server.
 func (p *PGRepo) HasAnyCollaboratorAccess(ctx context.Context, userID string) (bool, error) {
 	var ok bool
 	err := p.db.QueryRowContext(ctx,
@@ -112,7 +113,7 @@ func (p *PGRepo) HasAnyCollaboratorAccess(ctx context.Context, userID string) (b
 			SELECT 1 FROM server_collaborators sc
 			JOIN servers s ON s.name = sc.server_name
 			WHERE sc.user_id = $1 AND s.deleted_at IS NULL
-		)`, userID).Scan(&ok)
+		) OR EXISTS(SELECT 1 FROM servers WHERE owner_id = $1 AND deleted_at IS NULL)`, userID).Scan(&ok)
 	return ok, err
 }
 

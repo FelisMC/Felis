@@ -264,7 +264,7 @@ type Repo interface {
 	CreateLinkCode(ctx context.Context, code, mcUUID, authSource string, expiresAt time.Time) error
 	// VerifyLinkCode binds atomically and idempotently; invalid codes remain unconsumed on ownership conflicts.
 	VerifyLinkCode(ctx context.Context, userID, code string, now time.Time) (mcUUID, authSource string, err error)
-	// RedeemPlayerBindCode creates or reuses a player account atomically; invalid, staff-linked or retired accounts leave the code unconsumed.
+	// RedeemPlayerBindCode creates or reuses a player account atomically, creating none for an empty newUserID; invalid, unlinked, staff-linked or retired accounts leave the code unconsumed.
 	RedeemPlayerBindCode(ctx context.Context, newUserID, code string, now time.Time) (userID, mcUUID, authSource string, err error)
 	// QuotaCheck is advisory, excludes excludeName from existing usage and treats unset caps as unlimited.
 	QuotaCheck(ctx context.Context, userID string, excludeName string, incoming ResourceSpec) (bool, error)

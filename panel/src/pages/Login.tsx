@@ -278,7 +278,6 @@ export function Login() {
           {activeTab === "main" && (
             <LoginMainPanel
               isOpHost={isOpHost}
-              teamMode={teamMode}
               passwordEnabled={passwordEnabled}
               emailEnabled={offered("email_otp")}
               passkeyEnabled={offered("passkey")}
