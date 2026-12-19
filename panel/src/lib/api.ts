@@ -148,7 +148,7 @@ function announceSessionExpired(err: ApiError, path: string): void {
 
 // Recheck identity after role-gate 403s to remove access after demotion.
 export const ACCESS_REFUSED_EVENT = "felis:access-refused";
-const ROLE_REFUSALS = new Set(["forbidden", "not_admin", "team_mode_staff_only"]);
+const ROLE_REFUSALS = new Set(["forbidden", "not_admin", "team_mode_staff_only", "login_owner_only"]);
 
 function announceAccessRefused(err: ApiError): void {
   if (err.status !== 403 || !ROLE_REFUSALS.has(err.code) || typeof window === "undefined") return;

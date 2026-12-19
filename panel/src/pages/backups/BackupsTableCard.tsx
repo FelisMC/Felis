@@ -18,6 +18,7 @@ interface BackupsTableCardProps {
   locale: string;
   isAdmin: boolean;
   canManage: boolean;
+  canRestore: boolean;
   serverName: string;
   jobs: ServerJob[];
   exporting: ExportTarget | null;
@@ -40,6 +41,7 @@ export function BackupsTableCard({
   locale,
   isAdmin,
   canManage,
+  canRestore,
   serverName,
   jobs,
   exporting,
@@ -79,6 +81,7 @@ export function BackupsTableCard({
                   locale={locale}
                   showOwner={isAdmin}
                   canManage={canManage}
+                  canRestore={canRestore}
                   serverName={serverName}
                   jobs={jobs}
                   only={total === 1}

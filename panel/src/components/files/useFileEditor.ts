@@ -13,6 +13,7 @@ export function useFileEditor({
   name,
   dir,
   owned,
+  readOnly,
   pending,
   accessible,
   statusError,
@@ -27,6 +28,7 @@ export function useFileEditor({
   name: string;
   dir: string;
   owned: boolean;
+  readOnly: boolean;
   pending: boolean;
   accessible: boolean;
   statusError: boolean;
@@ -113,6 +115,10 @@ export function useFileEditor({
     setMsg(null);
     if (p === SECRET_CONFIG_PATH) {
       if (!owned || pending) return;
+      if (readOnly) {
+        setMsg({ kind: "error", text: t("login_owner_only") });
+        return;
+      }
       if (!accessible || statusError || changing) {
         setMsg({ kind: "error", text: changing ? waitTitle : t("paper_global_unavailable") });
         return;

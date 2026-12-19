@@ -71,6 +71,7 @@
   "restore_confirm_yes_unsafe": "直接覆盖并恢复",
   "cancel": "取消",
   "restore_started_short": "已启动恢复",
+  "restore_owner_only": "登录空间的备份仅所有者可恢复。",
   "restore_snapshot_started_short": "快照中，随后恢复",
   "stopping": "正在停止服务器；有玩家在线时将提前 30 秒发送游戏内通知…",
   "restoring": "正在恢复备份……",

@@ -23,6 +23,7 @@ const TextFileEditor = lazy(() =>
 export function FileEditorDialog({
   name,
   dir,
+  readOnly,
   open,
   opening,
   live,
@@ -50,6 +51,7 @@ export function FileEditorDialog({
 }: {
   name: string;
   dir: string;
+  readOnly: boolean;
   open: OpenFile | null;
   opening: string | null;
   live: boolean;
@@ -78,7 +80,8 @@ export function FileEditorDialog({
   const { t } = useTranslation("files");
 
   function renderEditorBody(file: OpenFile) {
-    if (file.editable && file.path === "server.properties") {
+    const writable = file.editable && !readOnly;
+    if (writable && file.path === "server.properties") {
       return (
         <ServerPropertiesEditor
           key={file.path}
@@ -92,7 +95,7 @@ export function FileEditorDialog({
         />
       );
     }
-    if (file.editable && YAML_FIELDS[file.path]) {
+    if (writable && YAML_FIELDS[file.path]) {
       return (
         <YamlConfigEditor
           key={file.path}
@@ -113,6 +116,7 @@ export function FileEditorDialog({
             path={file.path}
             value={file.text}
             label={t("file_content")}
+            readOnly={readOnly}
             onChange={onTextChange}
             onSave={() => onSave()}
           />
@@ -152,7 +156,7 @@ export function FileEditorDialog({
         )}
         {open && (
           <>
-            {live && open.editable && (!worldDirs || touchesWorld(open.path, worldDirs)) && worldConfirmation("editor-world-confirm")}
+            {live && open.editable && !readOnly && (!worldDirs || touchesWorld(open.path, worldDirs)) && worldConfirmation("editor-world-confirm")}
             {open.conflict && (
               <Callout tone="warning" className="gap-3">
                 <div className="flex items-start gap-2">
@@ -193,7 +197,7 @@ export function FileEditorDialog({
               <span className={cn("text-xs", tooLarge ? "text-destructive" : "text-muted-foreground")}>
                 {(() => {
                   if (tooLarge) return t("too_large", { limit: formatBytes(MAX_WRITE_BYTES) });
-                  if (open.editable) return `${formatBytes(dirtyBytes)} · UTF-8 · Ctrl/⌘ S`;
+                  if (open.editable && !readOnly) return `${formatBytes(dirtyBytes)} · UTF-8 · Ctrl/⌘ S`;
                   return formatBytes(open.size ?? 0);
                 })()}
               </span>
@@ -216,7 +220,7 @@ export function FileEditorDialog({
                   <Button variant="outline" onClick={onRequestClose} disabled={saving || reloading}>
                     {t("common:cancel")}
                   </Button>
-                  {open.editable && (
+                  {open.editable && !readOnly && (
                     <Button
                       onClick={() => onSave()}
                       disabled={

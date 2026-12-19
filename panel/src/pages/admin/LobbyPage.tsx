@@ -28,6 +28,8 @@ import { resolveLobbySpace } from "@/lib/capabilities";
 import { joinAddress } from "@/lib/config";
 import { useCapabilities } from "@/lib/features";
 import { STATUS_POLL_FAST_MS, useAsync, useConfig, usePolling } from "@/lib/hooks";
+import { loginOwnerOnly } from "@/lib/ownership";
+import { useTier } from "@/lib/tier";
 import { ExperienceSettings } from "./lobby/ExperienceSettingsCard";
 import { BuilderAccess, MissingSpace } from "./lobby/LobbySystemCards";
 
@@ -36,6 +38,7 @@ export function LobbyPage() {
   const [params, setParams] = useSearchParams();
   const cfg = useConfig();
   const caps = useCapabilities();
+  const { isOwner } = useTier();
   const noLobby = !caps.lobbyEnabled;
   const name = resolveLobbySpace(params.get("space"), caps);
   const [dirty, setDirty] = useState(false);
@@ -150,6 +153,9 @@ export function LobbyPage() {
                 <Card className="overflow-hidden">
                   <CardHeader>
                     <CardTitle>{t("content_tools")}</CardTitle>
+                    {loginOwnerOnly(name, isOwner) && (
+                      <p className="text-xs leading-relaxed text-muted-foreground">{t("login_owner_only_tools")}</p>
+                    )}
                   </CardHeader>
                   <CardContent className="divide-y divide-border/60 p-0">
                     {links.map(({ icon: Icon, title, hint, to }) => (

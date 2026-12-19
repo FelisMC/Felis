@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
-import { Archive, Download, Loader2 } from "lucide-react";
+import { Archive, Download, Info, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { MessageLine } from "@/components/MessageLine";
@@ -10,7 +10,7 @@ import { TabHeader } from "@/components/TabHeader";
 import { api, errorCode, humanizeError } from "@/lib/api";
 import { awaitExport, saveDownload } from "@/lib/download";
 import { STATUS_POLL_FAST_MS, STATUS_POLL_SLOW_MS, useAsync, usePolling, useStepBackOnEmptyPage } from "@/lib/hooks";
-import { canManageRole, canOperateRole, ownershipPending, resolveServerAccessRole } from "@/lib/ownership";
+import { canManageRole, canOperateRole, loginOwnerOnly, ownershipPending, resolveServerAccessRole } from "@/lib/ownership";
 import { useTier } from "@/lib/tier";
 import type { BackupView } from "@/lib/types";
 import { BackupJobHistoryCard } from "./backups/BackupJobHistoryCard";
@@ -38,7 +38,8 @@ function exportError(t: (key: string, opts?: Record<string, unknown>) => string,
 export function ServerBackups() {
   const { name = "" } = useParams();
   const { t, i18n } = useTranslation("backups");
-  const { isAdmin, loading: tierLoading } = useTier();
+  const { isAdmin, isOwner, loading: tierLoading } = useTier();
+  const restoreLocked = loginOwnerOnly(name, isOwner);
   const statusQ = useAsync(() => api.status(name), [name]);
   const moving =
     !!statusQ.data &&
@@ -256,6 +257,12 @@ export function ServerBackups() {
           </div>
         )}
         {backupMsg && <MessageLine kind={backupMsg.kind} message={backupMsg.text} />}
+        {canManage && restoreLocked && (
+          <p role="status" className="flex items-start gap-2 text-xs text-muted-foreground">
+            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            {t("restore_owner_only")}
+          </p>
+        )}
         <BackupsTableCard
           loading={backupsQ.loading}
           hasData={!!backupsQ.data}
@@ -268,6 +275,7 @@ export function ServerBackups() {
           locale={locale}
           isAdmin={isAdmin}
           canManage={canManage}
+          canRestore={!restoreLocked}
           serverName={name}
           jobs={jobsQ.data ?? []}
           exporting={exporting}

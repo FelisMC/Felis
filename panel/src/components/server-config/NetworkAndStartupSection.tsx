@@ -21,6 +21,7 @@ import { SettingRow, SettingsSection, StartupArgumentList } from "./SettingsLayo
 
 export function NetworkAndStartupSection({
   inDialog,
+  startupLocked,
   network,
   submitting,
   portsId,
@@ -40,6 +41,7 @@ export function NetworkAndStartupSection({
   onSetStartupField,
 }: {
   inDialog: boolean;
+  startupLocked: boolean;
   network?: ReactNode;
   submitting: boolean;
   portsId: string;
@@ -177,136 +179,138 @@ export function NetworkAndStartupSection({
         </SettingRow>
       </SettingsSection>
 
-      <SettingsSection title={t("edit_startup_title")} description={t("edit_startup_hint")}>
-        <div className={cn(!inDialog && "px-5 py-4")}>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            aria-expanded={startupOpen}
-            aria-controls={startupId}
-            onClick={onToggleStartupOpen}
-          >
-            <ChevronRight className={`h-4 w-4 shrink-0 transition-transform ${startupOpen ? "rotate-90" : ""}`} />
-            {t(startupOpen ? "settings_startup_hide" : "settings_startup_show")}
-          </Button>
-          {startupOpen && (
-            <div id={startupId} className="mt-4 min-w-0 space-y-3">
-              {startupLoading && (
-                <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  {t("edit_startup_loading")}
-                </p>
-              )}
-              {startupError && (
-                <div className="space-y-2">
-                  <InlineError message={startupError} />
-                  <Button type="button" variant="outline" size="sm" disabled={startupLoading} onClick={() => void onLoadStartup()}>
-                    {t("edit_startup_retry")}
-                  </Button>
-                </div>
-              )}
-              {currentStartupDraft && (
-                <fieldset disabled={submitting} className="grid min-w-0 gap-3 lg:grid-cols-2">
-                  {STARTUP_LISTS.map(({ key, max }) => (
-                    <StartupArgumentList
-                      key={key}
-                      label={t(`edit_startup_${key}`)}
-                      hint={t(`edit_startup_${key}_hint`)}
-                      values={currentStartupDraft[key]}
-                      max={max}
-                      onChange={(value) => onSetStartupField(key, value)}
-                    />
-                  ))}
-                  <fieldset className="min-w-0 space-y-3 rounded-md border border-border p-3">
-                    <legend className="px-1 text-sm font-medium">{t("edit_startup_env")}</legend>
-                    <p id={`${startupId}-env-hint`} className="text-xs leading-relaxed text-muted-foreground">
-                      {t("edit_startup_env_hint")}
-                    </p>
-                    {currentStartupDraft.env.map((entry, index) => (
-                      <div key={index} className="min-w-0 space-y-2 rounded-md border border-border p-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-medium">{t("edit_startup_env_item", { number: index + 1 })}</span>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            aria-label={t("edit_startup_env_remove", { number: index + 1 })}
-                            onClick={() =>
-                              onSetStartupField(
-                                "env",
-                                currentStartupDraft.env.filter((_, at) => at !== index),
-                              )
-                            }
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </Button>
-                        </div>
-                        <div className="grid min-w-0 gap-2 sm:grid-cols-2">
-                          <div className="min-w-0 space-y-1">
-                            <Label htmlFor={`${startupId}-env-name-${index}`}>
-                              {t("edit_startup_env_name", { number: index + 1 })}
-                            </Label>
-                            <Input
-                              id={`${startupId}-env-name-${index}`}
-                              value={entry.name}
-                              autoComplete="off"
-                              spellCheck={false}
-                              className="font-mono text-base sm:text-sm"
-                              aria-describedby={`${startupId}-env-hint`}
-                              onChange={(event) =>
-                                onSetStartupField(
-                                  "env",
-                                  currentStartupDraft.env.map((item, at) =>
-                                    at === index ? { ...item, name: event.target.value } : item,
-                                  ),
-                                )
-                              }
-                            />
-                          </div>
-                          <div className="min-w-0 space-y-1">
-                            <Label htmlFor={`${startupId}-env-value-${index}`}>
-                              {t("edit_startup_env_value", { number: index + 1 })}
-                            </Label>
-                            <Textarea
-                              id={`${startupId}-env-value-${index}`}
-                              value={entry.value}
-                              rows={2}
-                              className="min-h-16 font-mono text-base sm:text-sm"
-                              spellCheck={false}
-                              aria-describedby={`${startupId}-env-hint`}
-                              onChange={(event) =>
-                                onSetStartupField(
-                                  "env",
-                                  currentStartupDraft.env.map((item, at) =>
-                                    at === index ? { ...item, value: event.target.value } : item,
-                                  ),
-                                )
-                              }
-                            />
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={currentStartupDraft.env.length >= 64}
-                      onClick={() => onSetStartupField("env", [...currentStartupDraft.env, { name: "", value: "" }])}
-                    >
-                      <Plus className="h-4 w-4" />
-                      {t("edit_startup_env_add")}
+      <SettingsSection title={t("edit_startup_title")} description={t(startupLocked ? "edit_startup_owner_only" : "edit_startup_hint")}>
+        {!startupLocked && (
+          <div className={cn(!inDialog && "px-5 py-4")}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-expanded={startupOpen}
+              aria-controls={startupId}
+              onClick={onToggleStartupOpen}
+            >
+              <ChevronRight className={`h-4 w-4 shrink-0 transition-transform ${startupOpen ? "rotate-90" : ""}`} />
+              {t(startupOpen ? "settings_startup_hide" : "settings_startup_show")}
+            </Button>
+            {startupOpen && (
+              <div id={startupId} className="mt-4 min-w-0 space-y-3">
+                {startupLoading && (
+                  <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    {t("edit_startup_loading")}
+                  </p>
+                )}
+                {startupError && (
+                  <div className="space-y-2">
+                    <InlineError message={startupError} />
+                    <Button type="button" variant="outline" size="sm" disabled={startupLoading} onClick={() => void onLoadStartup()}>
+                      {t("edit_startup_retry")}
                     </Button>
-                    <p className="text-xs text-muted-foreground">
-                      {t("edit_startup_count", { count: currentStartupDraft.env.length, max: 64 })}
-                    </p>
+                  </div>
+                )}
+                {currentStartupDraft && (
+                  <fieldset disabled={submitting} className="grid min-w-0 gap-3 lg:grid-cols-2">
+                    {STARTUP_LISTS.map(({ key, max }) => (
+                      <StartupArgumentList
+                        key={key}
+                        label={t(`edit_startup_${key}`)}
+                        hint={t(`edit_startup_${key}_hint`)}
+                        values={currentStartupDraft[key]}
+                        max={max}
+                        onChange={(value) => onSetStartupField(key, value)}
+                      />
+                    ))}
+                    <fieldset className="min-w-0 space-y-3 rounded-md border border-border p-3">
+                      <legend className="px-1 text-sm font-medium">{t("edit_startup_env")}</legend>
+                      <p id={`${startupId}-env-hint`} className="text-xs leading-relaxed text-muted-foreground">
+                        {t("edit_startup_env_hint")}
+                      </p>
+                      {currentStartupDraft.env.map((entry, index) => (
+                        <div key={index} className="min-w-0 space-y-2 rounded-md border border-border p-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-medium">{t("edit_startup_env_item", { number: index + 1 })}</span>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              aria-label={t("edit_startup_env_remove", { number: index + 1 })}
+                              onClick={() =>
+                                onSetStartupField(
+                                  "env",
+                                  currentStartupDraft.env.filter((_, at) => at !== index),
+                                )
+                              }
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          </div>
+                          <div className="grid min-w-0 gap-2 sm:grid-cols-2">
+                            <div className="min-w-0 space-y-1">
+                              <Label htmlFor={`${startupId}-env-name-${index}`}>
+                                {t("edit_startup_env_name", { number: index + 1 })}
+                              </Label>
+                              <Input
+                                id={`${startupId}-env-name-${index}`}
+                                value={entry.name}
+                                autoComplete="off"
+                                spellCheck={false}
+                                className="font-mono text-base sm:text-sm"
+                                aria-describedby={`${startupId}-env-hint`}
+                                onChange={(event) =>
+                                  onSetStartupField(
+                                    "env",
+                                    currentStartupDraft.env.map((item, at) =>
+                                      at === index ? { ...item, name: event.target.value } : item,
+                                    ),
+                                  )
+                                }
+                              />
+                            </div>
+                            <div className="min-w-0 space-y-1">
+                              <Label htmlFor={`${startupId}-env-value-${index}`}>
+                                {t("edit_startup_env_value", { number: index + 1 })}
+                              </Label>
+                              <Textarea
+                                id={`${startupId}-env-value-${index}`}
+                                value={entry.value}
+                                rows={2}
+                                className="min-h-16 font-mono text-base sm:text-sm"
+                                spellCheck={false}
+                                aria-describedby={`${startupId}-env-hint`}
+                                onChange={(event) =>
+                                  onSetStartupField(
+                                    "env",
+                                    currentStartupDraft.env.map((item, at) =>
+                                      at === index ? { ...item, value: event.target.value } : item,
+                                    ),
+                                  )
+                                }
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={currentStartupDraft.env.length >= 64}
+                        onClick={() => onSetStartupField("env", [...currentStartupDraft.env, { name: "", value: "" }])}
+                      >
+                        <Plus className="h-4 w-4" />
+                        {t("edit_startup_env_add")}
+                      </Button>
+                      <p className="text-xs text-muted-foreground">
+                        {t("edit_startup_count", { count: currentStartupDraft.env.length, max: 64 })}
+                      </p>
+                    </fieldset>
                   </fieldset>
-                </fieldset>
-              )}
-            </div>
-          )}
-        </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </SettingsSection>
     </>
   );

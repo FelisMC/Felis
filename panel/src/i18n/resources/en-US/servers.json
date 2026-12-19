@@ -255,6 +255,7 @@
   "extra_ports_external": "External port {{port}}",
   "edit_startup_title": "Advanced startup settings",
   "edit_startup_hint": "Only explicitly changed settings are saved. JVM options, startup arguments and environment variables apply at the next start or restart. Platform-managed environment variables and platform credentials are excluded.",
+  "edit_startup_owner_only": "Only the Owner can change the login space's JVM options, startup arguments, environment variables and stop commands.",
   "edit_startup_loading": "Loading startup settings…",
   "edit_startup_retry": "Retry loading settings",
   "edit_startup_java_flags": "JVM options",

@@ -33,6 +33,7 @@ export function BackupRow({
   locale,
   showOwner,
   canManage,
+  canRestore,
   serverName,
   jobs,
   only,
@@ -47,6 +48,7 @@ export function BackupRow({
   locale: string;
   showOwner?: boolean;
   canManage: boolean;
+  canRestore: boolean;
   serverName: string;
   jobs: ServerJob[];
   only: boolean;
@@ -70,14 +72,16 @@ export function BackupRow({
     if (!expired) {
       return (
         <>
-          <RestoreControls
-            serverName={serverName}
-            backup={b}
-            now={now}
-            locale={locale}
-            onReloadStatus={onReloadStatus}
-            buttonVariant="outline"
-          />
+          {canRestore && (
+            <RestoreControls
+              serverName={serverName}
+              backup={b}
+              now={now}
+              locale={locale}
+              onReloadStatus={onReloadStatus}
+              buttonVariant="outline"
+            />
+          )}
           <DownloadBackupButton id={b.id} exporting={exporting} onExport={onExport} />
         </>
       );

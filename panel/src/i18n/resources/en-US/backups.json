@@ -71,6 +71,7 @@
   "restore_confirm_yes_unsafe": "Overwrite and restore",
   "cancel": "Cancel",
   "restore_started_short": "Restore started",
+  "restore_owner_only": "Only the Owner can restore login space backups.",
   "restore_snapshot_started_short": "Snapshot, then restore",
   "stopping": "Stopping the server. If players are online, an in-game notice is sent 30 seconds before disconnection…",
   "restoring": "Restoring…",

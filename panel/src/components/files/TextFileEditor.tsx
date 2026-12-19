@@ -20,12 +20,13 @@ function detectLineBreak(text: string): "\r\n" | "\r" | "\n" {
   return "\n";
 }
 
-export function TextFileEditor({ path, value, onChange, onSave, label }: {
+export function TextFileEditor({ path, value, onChange, onSave, label, readOnly = false }: {
   path: string;
   value: string;
   onChange: (value: string) => void;
   onSave: () => void;
   label: string;
+  readOnly?: boolean;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
@@ -47,6 +48,7 @@ export function TextFileEditor({ path, value, onChange, onSave, label }: {
           language ? StreamLanguage.define(language) : [],
           EditorState.tabSize.of(2),
           EditorState.lineSeparator.of(lineBreak),
+          EditorState.readOnly.of(readOnly),
           EditorView.contentAttributes.of({ "aria-label": label }),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) callbacks.current.onChange(update.state.sliceDoc());
@@ -60,7 +62,7 @@ export function TextFileEditor({ path, value, onChange, onSave, label }: {
     editor.focus();
     return () => { editor.destroy(); view.current = null; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Recreate editor only on file change; text and theme update in place.
-  }, [path, label]);
+  }, [path, label, readOnly]);
 
   useEffect(() => {
     const editor = view.current;

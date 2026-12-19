@@ -14,6 +14,7 @@ import { downloadTooltipTitle, renameTooltipTitle, type FileMessage, type Naming
 
 export function FileTable({
   dir,
+  readOnly,
   entries,
   truncated,
   searchActive,
@@ -43,6 +44,7 @@ export function FileTable({
   onSetMsg,
 }: {
   dir: string;
+  readOnly: boolean;
   entries: ServerFileEntry[] | null;
   truncated: boolean;
   searchActive: boolean;
@@ -128,11 +130,13 @@ export function FileTable({
                     else onOpenFile(e);
                   }}
                   onContextMenu={(ev) => {
+                    if (readOnly) return;
                     ev.preventDefault();
                     onMenuPathChange(p);
                   }}
                   onTouchStart={() => {
                     cancelLongPress();
+                    if (readOnly) return;
                     longPressed.current = false;
                     longPress.current = setTimeout(() => {
                       longPressed.current = true;
@@ -195,7 +199,7 @@ export function FileTable({
                   </td>
                   <td className="px-2 py-1">
                     <div className="flex items-center justify-end gap-0.5" onClick={(ev) => ev.stopPropagation()}>
-                      {!e.is_dir && isArchive(e.name) && (
+                      {!readOnly && !e.is_dir && isArchive(e.name) && (
                         <Button
                           size="icon-sm"
                           variant="ghost"
@@ -217,46 +221,50 @@ export function FileTable({
                       >
                         {downloading === p ? <Loader2 className="animate-spin" /> : <Download />}
                       </Button>
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        onClick={() => onAskNaming({ kind: "rename", dir: parentOf(p), entry: { ...e, name: p.split("/").pop()! } })}
-                        disabled={managed || changing}
-                        aria-label={t("rename_item", { name: e.name })}
-                        title={renameTooltipTitle(t, managed, changing, waitTitle, e.name)}
-                      >
-                        <Pencil />
-                      </Button>
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        className="hover:border-destructive/30 hover:bg-destructive/10 hover:text-destructive"
-                        onClick={() => {
-                          onSetMsg(null);
-                          onRequestDelete(e);
-                        }}
-                        disabled={changing}
-                        aria-label={t("delete_item", { name: e.name })}
-                        title={changing ? waitTitle : t("delete_item", { name: e.name })}
-                      >
-                        <Trash2 />
-                      </Button>
-                      <FileMenu
-                        name={e.name}
-                        open={menuPath === p}
-                        onOpenChange={(v) => onMenuPathChange(v ? p : null)}
-                        actions={[
-                          { label: t("copy"), disabled: changing || managed, run: () => onCopyPaths("copy", [p]) },
-                          { label: t("cut"), disabled: changing || managed, run: () => onCopyPaths("move", [p]) },
-                          { label: t("download_file"), disabled: changing || p === SECRET_CONFIG_PATH, run: () => onDownload(e) },
-                          {
-                            label: t("rename"),
-                            disabled: changing || managed,
-                            run: () => onAskNaming({ kind: "rename", dir: parentOf(p), entry: { ...e, name: p.split("/").pop()! } }),
-                          },
-                          { label: t("delete"), disabled: changing, run: () => onRequestDelete(e) },
-                        ]}
-                      />
+                      {!readOnly && (
+                        <>
+                          <Button
+                            size="icon-sm"
+                            variant="ghost"
+                            onClick={() => onAskNaming({ kind: "rename", dir: parentOf(p), entry: { ...e, name: p.split("/").pop()! } })}
+                            disabled={managed || changing}
+                            aria-label={t("rename_item", { name: e.name })}
+                            title={renameTooltipTitle(t, managed, changing, waitTitle, e.name)}
+                          >
+                            <Pencil />
+                          </Button>
+                          <Button
+                            size="icon-sm"
+                            variant="ghost"
+                            className="hover:border-destructive/30 hover:bg-destructive/10 hover:text-destructive"
+                            onClick={() => {
+                              onSetMsg(null);
+                              onRequestDelete(e);
+                            }}
+                            disabled={changing}
+                            aria-label={t("delete_item", { name: e.name })}
+                            title={changing ? waitTitle : t("delete_item", { name: e.name })}
+                          >
+                            <Trash2 />
+                          </Button>
+                          <FileMenu
+                            name={e.name}
+                            open={menuPath === p}
+                            onOpenChange={(v) => onMenuPathChange(v ? p : null)}
+                            actions={[
+                              { label: t("copy"), disabled: changing || managed, run: () => onCopyPaths("copy", [p]) },
+                              { label: t("cut"), disabled: changing || managed, run: () => onCopyPaths("move", [p]) },
+                              { label: t("download_file"), disabled: changing || p === SECRET_CONFIG_PATH, run: () => onDownload(e) },
+                              {
+                                label: t("rename"),
+                                disabled: changing || managed,
+                                run: () => onAskNaming({ kind: "rename", dir: parentOf(p), entry: { ...e, name: p.split("/").pop()! } }),
+                              },
+                              { label: t("delete"), disabled: changing, run: () => onRequestDelete(e) },
+                            ]}
+                          />
+                        </>
+                      )}
                     </div>
                   </td>
                 </tr>

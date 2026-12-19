@@ -254,6 +254,7 @@
   "extra_ports_external": "外部端口 {{port}}",
   "edit_startup_title": "高级启动设置",
   "edit_startup_hint": "仅保存明确修改的设置。JVM 参数、启动参数和环境变量在下次启动或重启时生效；此处不显示平台托管的环境变量和平台凭据。",
+  "edit_startup_owner_only": "登录空间的 JVM 参数、启动参数、环境变量和停止命令仅所有者可修改。",
   "edit_startup_loading": "正在读取启动设置…",
   "edit_startup_retry": "重新读取启动设置",
   "edit_startup_java_flags": "JVM 参数",

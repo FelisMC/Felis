@@ -1,3 +1,4 @@
+import { SystemSpace } from "./capabilities";
 import { AccessRoles } from "./domain";
 import type { AccessRole, MyServerView, RetireState, ServerStatus } from "./types";
 
@@ -40,6 +41,11 @@ export function canManageRole(role: EffectiveAccessRole): boolean {
 
 export function isReadonlyRole(role: EffectiveAccessRole): boolean {
   return role === AccessRoles.Readonly;
+}
+
+/** Only the Owner may change the login space's files, restore its backups or edit its startup settings. */
+export function loginOwnerOnly(name: string, isOwner: boolean): boolean {
+  return name === SystemSpace.Login && !isOwner;
 }
 
 export function canDeleteServer(isOwner: boolean, isAdmin: boolean, isProtected?: boolean): boolean {

@@ -4,6 +4,7 @@ import { api } from "@/lib/api";
 import { splitImageRef } from "@/lib/format";
 import { useAsync, useUnsavedGuard } from "@/lib/hooks";
 import { useFeatures } from "@/lib/features";
+import { loginOwnerOnly } from "@/lib/ownership";
 import { useTier } from "@/lib/tier";
 import type { AutostartPolicy, IdleAction, Phase, ServerExtraPort, ServerNotify, ServerSoftware } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -330,6 +331,7 @@ export function ServerConfigForm({
 
         <NetworkAndStartupSection
           inDialog={inDialog}
+          startupLocked={loginOwnerOnly(serverName, isOwner)}
           network={network}
           submitting={submitting}
           portsId={drafts.portsId}

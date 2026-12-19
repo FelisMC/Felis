@@ -22,6 +22,7 @@ import type { FileTask, Naming } from "./serverFiles.utils";
 export function FileBrowserToolbar({
   name,
   dir,
+  readOnly,
   segments,
   listLoading,
   listTarget,
@@ -48,6 +49,7 @@ export function FileBrowserToolbar({
 }: {
   name: string;
   dir: string;
+  readOnly: boolean;
   segments: string[];
   listLoading: boolean;
   listTarget: string;
@@ -115,82 +117,86 @@ export function FileBrowserToolbar({
           })}
         </nav>
         <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5">
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => fileInputRef.current?.click()}
-            aria-label={t("upload")}
-            title={t("upload_hint")}
-          >
-            <Upload className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">{t("upload")}</span>
-          </Button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            hidden
-            onChange={(e) => {
-              onAddFiles(Array.from(e.target.files ?? []));
-              e.target.value = "";
-            }}
-          />
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => folderInputRef.current?.click()}
-            aria-label={t("upload_folder")}
-            title={t("upload_folder")}
-          >
-            <FolderUp className="h-3.5 w-3.5" />
-            <span className="hidden md:inline">{t("upload_folder")}</span>
-          </Button>
-          <input
-            ref={folderInputRef}
-            type="file"
-            multiple
-            hidden
-            {...{ webkitdirectory: "", directory: "" }}
-            onChange={(e) => {
-              onAddFiles(Array.from(e.target.files ?? []));
-              e.target.value = "";
-            }}
-          />
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={changing}
-            aria-label={t("from_url")}
-            title={changing ? waitTitle : t("from_url")}
-            onClick={onOpenUrlDialog}
-          >
-            <CloudDownload className="h-3.5 w-3.5" />
-            <span className="hidden md:inline">{t("from_url")}</span>
-          </Button>
-          <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-border" />
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => onAskNaming({ kind: "file", dir })}
-            disabled={changing}
-            aria-label={t("new_file")}
-            title={changing ? waitTitle : t("new_file")}
-          >
-            <FilePlus className="h-3.5 w-3.5" />
-            <span className="hidden md:inline">{t("new_file")}</span>
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => onAskNaming({ kind: "folder", dir })}
-            disabled={changing}
-            aria-label={t("new_folder")}
-            title={changing ? waitTitle : t("new_folder")}
-          >
-            <FolderPlus className="h-3.5 w-3.5" />
-            <span className="hidden md:inline">{t("new_folder")}</span>
-          </Button>
-          <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-border" />
+          {!readOnly && (
+            <>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => fileInputRef.current?.click()}
+                aria-label={t("upload")}
+                title={t("upload_hint")}
+              >
+                <Upload className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">{t("upload")}</span>
+              </Button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                hidden
+                onChange={(e) => {
+                  onAddFiles(Array.from(e.target.files ?? []));
+                  e.target.value = "";
+                }}
+              />
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => folderInputRef.current?.click()}
+                aria-label={t("upload_folder")}
+                title={t("upload_folder")}
+              >
+                <FolderUp className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">{t("upload_folder")}</span>
+              </Button>
+              <input
+                ref={folderInputRef}
+                type="file"
+                multiple
+                hidden
+                {...{ webkitdirectory: "", directory: "" }}
+                onChange={(e) => {
+                  onAddFiles(Array.from(e.target.files ?? []));
+                  e.target.value = "";
+                }}
+              />
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={changing}
+                aria-label={t("from_url")}
+                title={changing ? waitTitle : t("from_url")}
+                onClick={onOpenUrlDialog}
+              >
+                <CloudDownload className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">{t("from_url")}</span>
+              </Button>
+              <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-border" />
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => onAskNaming({ kind: "file", dir })}
+                disabled={changing}
+                aria-label={t("new_file")}
+                title={changing ? waitTitle : t("new_file")}
+              >
+                <FilePlus className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">{t("new_file")}</span>
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => onAskNaming({ kind: "folder", dir })}
+                disabled={changing}
+                aria-label={t("new_folder")}
+                title={changing ? waitTitle : t("new_folder")}
+              >
+                <FolderPlus className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">{t("new_folder")}</span>
+              </Button>
+              <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-border" />
+            </>
+          )}
           <Button
             size="sm"
             variant="outline"
@@ -231,7 +237,7 @@ export function FileBrowserToolbar({
             {t("clear_search")}
           </Button>
         )}
-        {clipboard?.server === name && (
+        {!readOnly && clipboard?.server === name && (
           <Button
             size="sm"
             variant="outline"
@@ -246,22 +252,26 @@ export function FileBrowserToolbar({
       {checked.size > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 border-b border-border/60 bg-primary/5 px-3.5 py-2">
           <span className="mr-auto text-xs font-medium">{t("selected_count", { count: checked.size })}</span>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={changing || [...checked].some(isManaged)}
-            onClick={() => onCopyPaths("copy", [...checked])}
-          >
-            {t("copy")}
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={changing || [...checked].some(isManaged)}
-            onClick={() => onCopyPaths("move", [...checked])}
-          >
-            {t("cut")}
-          </Button>
+          {!readOnly && (
+            <>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={changing || [...checked].some(isManaged)}
+                onClick={() => onCopyPaths("copy", [...checked])}
+              >
+                {t("copy")}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={changing || [...checked].some(isManaged)}
+                onClick={() => onCopyPaths("move", [...checked])}
+              >
+                {t("cut")}
+              </Button>
+            </>
+          )}
           <Button
             size="sm"
             variant="outline"
@@ -270,23 +280,27 @@ export function FileBrowserToolbar({
           >
             {t("download_selected")}
           </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={changing || checked.has(SECRET_CONFIG_PATH)}
-            onClick={onOpenZipDialog}
-          >
-            {t("zip_selected")}
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={changing}
-            onClick={onOpenBatchDelete}
-            className="text-destructive hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
-          >
-            {t("delete_selected")}
-          </Button>
+          {!readOnly && (
+            <>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={changing || checked.has(SECRET_CONFIG_PATH)}
+                onClick={onOpenZipDialog}
+              >
+                {t("zip_selected")}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={changing}
+                onClick={onOpenBatchDelete}
+                className="text-destructive hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
+              >
+                {t("delete_selected")}
+              </Button>
+            </>
+          )}
         </div>
       )}
 

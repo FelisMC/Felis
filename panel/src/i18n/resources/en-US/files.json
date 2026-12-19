@@ -18,6 +18,7 @@
   "hibernated_files_title": "Server is hibernated",
   "hibernated_files_body": "Files are unavailable while the process is frozen. Resume or stop the server to manage its files.",
   "live_warning": "While the server is running, changes to world files may be overwritten by the server. Plugin and configuration changes usually take effect after a restart.",
+  "login_owner_only": "Only the Owner can change login space files. Admins can view and download them.",
   "live_world_confirm": "I acknowledge the risk of modifying world directories while the server is running.",
   "live_world_confirm_required": "The server is running; confirm before changing its world folders.",
   "not_yours_title": "Server file access denied",

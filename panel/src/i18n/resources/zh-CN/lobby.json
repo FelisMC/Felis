@@ -71,6 +71,7 @@
   "EASY": "简单",
   "NORMAL": "普通",
   "HARD": "困难",
+  "login_owner_only_tools": "登录空间的文件修改、备份恢复和高级启动设置仅所有者可操作；管理员可以查看和下载文件、创建备份，并调整本页的体验设置。",
   "map_title": "地图与场景",
   "login_map_hint": "停止登录空间，上传自定义场景为根目录的 spawn.schem，再启动。出生位置等设置在 server.properties 中调整。",
   "lobby_map_hint": "停止大厅，上传世界 ZIP 并解压到根目录，确保世界目录直接包含 level.dat；在 server.properties 中设置 level-name 后启动。建议先备份现有地图。",

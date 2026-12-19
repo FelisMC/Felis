@@ -25,7 +25,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { api, humanizeError } from "@/lib/api";
 import { STATUS_POLL_FAST_MS, useAsync, usePolling } from "@/lib/hooks";
-import { canManageRole, ownershipPending, resolveServerAccessRole } from "@/lib/ownership";
+import { canManageRole, loginOwnerOnly, ownershipPending, resolveServerAccessRole } from "@/lib/ownership";
 import { useTier } from "@/lib/tier";
 import { cn } from "@/lib/utils";
 
@@ -34,7 +34,8 @@ export function ServerFiles() {
   const [params] = useSearchParams();
   const { t, i18n } = useTranslation("files");
   const locale = i18n.language;
-  const { isAdmin, loading: tierLoading } = useTier();
+  const { isAdmin, isOwner, loading: tierLoading } = useTier();
+  const readOnly = loginOwnerOnly(name, isOwner);
 
   const statusQ = useAsync(() => api.status(name), [name]);
   const mineQ = useAsync(() => (isAdmin ? Promise.resolve([]) : api.myServers()), [isAdmin, name]);
@@ -94,6 +95,7 @@ export function ServerFiles() {
     name,
     dir: listing.dir,
     owned,
+    readOnly,
     pending,
     accessible,
     statusError: !!statusQ.error,
@@ -128,7 +130,7 @@ export function ServerFiles() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Reset only when switching servers; hook reset callbacks are intentionally excluded.
   }, [name]);
 
-  const draggingFiles = (e: React.DragEvent) => Array.from(e.dataTransfer.types).includes("Files");
+  const draggingFiles = (e: React.DragEvent) => !readOnly && Array.from(e.dataTransfer.types).includes("Files");
 
   function selectAll(value: boolean) {
     const entries = listing.entries ?? [];
@@ -202,6 +204,7 @@ export function ServerFiles() {
           <FileBrowserToolbar
             name={name}
             dir={listing.dir}
+            readOnly={readOnly}
             segments={listing.dir === "" ? [] : listing.dir.split("/")}
             listLoading={listing.listLoading}
             listTarget={listing.listTarget}
@@ -230,6 +233,7 @@ export function ServerFiles() {
           <UploadQueue uploads={actions.uploads} dir={listing.dir} />
           <FileTable
             dir={listing.dir}
+            readOnly={readOnly}
             entries={listing.entries}
             truncated={listing.truncated}
             searchActive={listing.searchActive}
@@ -270,7 +274,13 @@ export function ServerFiles() {
     return (
       <div className="space-y-4">
         {statusData.diskFull && diskCard}
-        {live && (
+        {readOnly && (
+          <p role="status" className="flex items-start gap-2 text-xs text-muted-foreground">
+            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            {t("login_owner_only")}
+          </p>
+        )}
+        {live && !readOnly && (
           <p role="status" className="flex items-start gap-2 text-xs text-muted-foreground">
             <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             {t("live_warning")}
@@ -293,6 +303,7 @@ export function ServerFiles() {
       <FileEditorDialog
         name={name}
         dir={listing.dir}
+        readOnly={readOnly}
         open={editor.open}
         opening={editor.opening}
         live={live}

@@ -71,6 +71,7 @@
   "EASY": "Easy",
   "NORMAL": "Normal",
   "HARD": "Hard",
+  "login_owner_only_tools": "Only the Owner can change login space files, restore its backups or edit its advanced startup settings. Admins can view and download files, create backups and adjust the experience settings on this page.",
   "map_title": "Maps & scenes",
   "login_map_hint": "Stop the login space, upload your scene as spawn.schem at the root, then start it. Adjust spawn coordinates in server.properties.",
   "lobby_map_hint": "Stop the lobby, upload and extract a world ZIP at the root. The world folder must directly contain level.dat. Set level-name in server.properties, then start it. Back up the existing map first.",

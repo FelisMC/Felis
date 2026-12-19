@@ -60,7 +60,7 @@ export function SettingsSection({ title, description, children }: { title: strin
   const inDialog = useContext(InDialog);
   const titleId = useId();
   const header = (
-    <div className={cn("space-y-1", !inDialog && "border-b border-border px-5 py-4")}>
+    <div className={cn("space-y-1", !inDialog && "px-5 py-4", !inDialog && !!children && "border-b border-border")}>
       <h2 id={titleId} className="text-sm font-semibold">{title}</h2>
       {description && <p className="text-xs leading-relaxed text-muted-foreground">{description}</p>}
     </div>
