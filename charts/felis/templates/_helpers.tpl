@@ -92,9 +92,9 @@ stringData:
 {{- end -}}
 {{- end -}}
 
-{{/* The panel owns felis.toml after the first install, so upgrades keep the live copy. */}}
+{{/* The panel owns felis.toml after the first install, so upgrades keep the live copy in the given namespace. */}}
 {{- define "felis.liveConfigToml" -}}
-{{- $live := lookup "v1" "Secret" .Release.Namespace "felis-config" -}}
+{{- $live := lookup "v1" "Secret" . "felis-config" -}}
 {{- if and $live $live.data (hasKey $live.data "felis.toml") -}}
 {{- index $live.data "felis.toml" | b64dec -}}
 {{- end -}}

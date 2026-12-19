@@ -909,6 +909,16 @@ jobs:
           test "$(k3s kubectl -n felis get secret felis-db-password -o jsonpath='{.data.password}' | base64 -d)" = e2e-rotated \
             || { echo "a rollback must keep credentials rotated in the panel"; exit 1; }
           k3s kubectl -n felis patch secret felis-db-password --type merge -p "{\"data\":{\"password\":\"${password}\"}}"
+          # Stands in for an upgrade stopped after its hook deleted felis-config and before it created it again.
+          mc="$(k3s kubectl -n minecraft get secret felis-config -o jsonpath='{.data.felis\.toml}' | base64 -d)"
+          patch="$(TOML="${mc}"$'\n'"${marker}" python3 -c 'import json, os; print(json.dumps({"stringData": {"felis.toml": os.environ["TOML"]}}))')"
+          k3s kubectl -n minecraft patch secret felis-config --type merge -p "$patch"
+          k3s kubectl -n felis delete secret felis-config
+          helm upgrade felis ./charts/felis -n felis --reuse-values
+          has_marker || { echo "an upgrade must recover felis.toml from the workload namespace's copy"; exit 1; }
+          k3s kubectl -n felis get secret felis-config -o jsonpath='{.data.felis\.toml}' | base64 -d \
+            | grep -qF "postgres://felis:$(base64 -d <<< "$password")@" \
+            || { echo "the recovered felis.toml must log in as felis again"; exit 1; }
 
       - name: Uninstall and reinstall on the kept data
         env:
