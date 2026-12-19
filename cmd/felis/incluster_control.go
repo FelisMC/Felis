@@ -1012,7 +1012,7 @@ func (c *inClusterNodeControl) approveWorkerNode(ctx context.Context, nodeName s
 	return nil
 }
 
-// fenceNode takes a lost worker, or a lost controller of a highly available cluster, out of service and releases its server Pods so failover can restore them elsewhere.
+// fenceNode takes a lost worker, or a lost controller of a highly available cluster, out of service and releases its server Pods so failover can restore them elsewhere; a deleted node only has its Pods released.
 func (c *inClusterNodeControl) fenceNode(ctx context.Context, nodeName string, stage func(string), out io.Writer) error {
 	nodeName = strings.TrimSpace(nodeName)
 	if nodeName == "" {
@@ -1042,10 +1042,14 @@ func (c *inClusterNodeControl) fenceNode(ctx context.Context, nodeName string, s
 		distributed.Fence(&node, metav1.Now())
 		return c.cl.Patch(ctx, &node, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{}))
 	})
-	if err != nil {
+	switch {
+	case apierrors.IsNotFound(err):
+		fmt.Fprintf(out, "Node %s was removed from the cluster.\n", nodeName)
+	case err != nil:
 		return fmt.Errorf("fence node %q: %w", nodeName, err)
+	default:
+		fmt.Fprintf(out, "Node %s is cordoned, no longer approved, and out of service.\n", nodeName)
 	}
-	fmt.Fprintf(out, "Node %s is cordoned, no longer approved, and out of service.\n", nodeName)
 	stage("release_pods")
 	var pods corev1.PodList
 	if err := c.cl.List(ctx, &pods, client.InNamespace(c.worldNamespace())); err != nil {

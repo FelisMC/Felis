@@ -1185,6 +1185,8 @@ export interface ExecutionNode {
   fenced: boolean;
   /** When an offline node stopped reporting ready. */
   lostSince?: string;
+  /** The node was deleted from the cluster while servers are still placed on it. */
+  removed?: boolean;
 }
 export interface WorldMigration {
   id: string;

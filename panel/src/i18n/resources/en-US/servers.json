@@ -430,6 +430,8 @@
   "node_unassigned": "Unassigned role",
   "node_fenced": "Fenced",
   "node_fenced_hint": "This node no longer receives work and its approval is withdrawn, so it holds no worlds. Once a worker is back online, approve it again under Node operations; once a controller is back online, return it to service here.",
+  "node_removed": "Removed from cluster",
+  "node_removed_hint": "This node was deleted from the cluster while servers are still placed on it. Fail them over to restore them from backups on another node; the entry disappears once none remain.",
   "node_unfence": "Return to service",
   "node_unfence_confirm": "The fence is lifted and scheduling resumes on this controller. It has already rejoined etcd on its own; servers moved away by the failover stay on their new nodes, and their old world volumes remain on this controller's disk.",
   "node_unfence_started": "Started. Follow it in the task history under Node operations.",

@@ -97,7 +97,14 @@ func (m *Manager) LostNode(ctx context.Context, name string) (*corev1.Node, erro
 		}
 	}
 	if lost == nil {
-		return nil, apierrors.NewNotFound(corev1.Resource("nodes"), name)
+		removed, err := m.removedNodes(ctx, nodes.Items)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Contains(removed, name) {
+			return nil, apierrors.NewNotFound(corev1.Resource("nodes"), name)
+		}
+		return &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{placement.LabelRole: placement.RoleWorker}}}, nil
 	}
 	if placement.Online(lost) {
 		return nil, ErrNodeNotLost
@@ -113,6 +120,28 @@ func (m *Manager) LostNode(ctx context.Context, name string) (*corev1.Node, erro
 	default:
 		return nil, ErrNodeNotLost
 	}
+}
+
+// removedNodes lists the nodes user servers are still placed on after their Node objects were deleted.
+func (m *Manager) removedNodes(ctx context.Context, nodes []corev1.Node) ([]string, error) {
+	var servers v1alpha1.MinecraftServerList
+	if err := m.Client.List(ctx, &servers, client.InNamespace(m.Namespace)); err != nil {
+		return nil, err
+	}
+	known := map[string]bool{m.Controller: true}
+	for i := range nodes {
+		known[nodes[i].Name] = true
+	}
+	var out []string
+	for i := range servers.Items {
+		s := &servers.Items[i]
+		if name := m.placedOn(s); s.Labels[v1alpha1.LabelSystemRole] == "" && !known[name] {
+			known[name] = true
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
 type PlacedServer struct {
@@ -339,6 +368,13 @@ func (m *Manager) LostNodes(ctx context.Context) (lost map[string]time.Time, con
 			since = *t
 		}
 		lost[n.Name] = since
+	}
+	removed, err := m.removedNodes(ctx, nodes.Items)
+	if err != nil {
+		return nil, false, err
+	}
+	for _, name := range removed {
+		lost[name] = time.Time{}
 	}
 	return lost, controllerOnline, nil
 }

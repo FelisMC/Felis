@@ -790,6 +790,7 @@ components:
         felisVersion: { type: string, description: "The felis build the node last installed; absent for a node enrolled before it was recorded." }
         fenced: { type: boolean, description: "A lost worker taken out of service for a failover: cordoned, no longer approved, tainted out of service." }
         lostSince: { type: string, format: date-time, description: "When an offline node stopped reporting ready." }
+        removed: { type: boolean, description: "The node was deleted from the cluster while servers are still placed on it; fail them over to another node." }
     WorldMigration:
       type: object
       required: [id, server, state, stage, sourceNode, targetNode, sourcePVC, targetPVC, backup, started, updated, switched, attempt]

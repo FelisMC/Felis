@@ -50,6 +50,8 @@ type Node struct {
 	FelisVersion string     `json:"felisVersion,omitempty"`
 	Fenced       bool       `json:"fenced"`
 	LostSince    *time.Time `json:"lostSince,omitempty"`
+	// Removed marks a node deleted from the cluster while servers are still placed on it.
+	Removed bool `json:"removed,omitempty"`
 }
 
 func (m *Manager) Nodes(ctx context.Context) ([]Node, error) {
@@ -70,6 +72,13 @@ func (m *Manager) Nodes(ctx context.Context) ([]Node, error) {
 			}
 		}
 		out = append(out, info)
+	}
+	removed, err := m.removedNodes(ctx, list.Items)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range removed {
+		out = append(out, Node{Name: name, Role: placement.RoleWorker, Addresses: []string{}, Fenced: true, Removed: true})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil

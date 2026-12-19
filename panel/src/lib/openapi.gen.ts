@@ -4536,6 +4536,8 @@ export interface components {
              * @description When an offline node stopped reporting ready.
              */
             lostSince?: string;
+            /** @description The node was deleted from the cluster while servers are still placed on it; fail them over to another node. */
+            removed?: boolean;
         };
         WorldMigration: {
             id: string;

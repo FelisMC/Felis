@@ -118,7 +118,11 @@ export function NodeListRow({
           <Badge variant={n.ready ? "default" : "destructive"}>
             {n.ready ? t("node_online") : t("node_offline")}
           </Badge>
-          {n.role === "worker" && (
+          {n.removed ? (
+            <Badge variant="destructive" title={t("node_removed_hint")}>
+              {t("node_removed")}
+            </Badge>
+          ) : n.role === "worker" && (
             <Badge variant={n.approved ? "default" : "warning"}>
               {n.approved ? t("node_approved") : t("node_pending")}
             </Badge>
@@ -128,7 +132,7 @@ export function NodeListRow({
               {t("node_behind")}
             </Badge>
           )}
-          {n.fenced && (
+          {n.fenced && !n.removed && (
             <Badge variant="muted" title={t("node_fenced_hint")}>
               {t("node_fenced")}
             </Badge>
