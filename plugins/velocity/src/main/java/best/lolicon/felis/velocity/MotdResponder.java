@@ -55,24 +55,28 @@ public final class MotdResponder {
         if (PHASE_FAILED.equals(v.phase())) {
             return "启动超时，稍后自动重试 / start timed out — retrying shortly";
         }
+        if (v.retiring()) {
+            return "正在放弃或删除，无法启动 / being given up or deleted — cannot be started";
+        }
+        if (v.crashStopped()) {
+            return "多次崩溃后已停止，等服主处理 / stopped after repeated crashes — the owner has to start it";
+        }
         if ("Running".equals(v.desiredState())) {
             return "启动中… / starting…";
         }
-        // The ping carries no identity either, so a server that is down says who can wake
-        // it, by the same autostartPolicy gate the join runs into: ownerOnly or unset
-        // admits the owner alone.
+        // The ping carries no identity, so the line names who may wake the server by the join's own rule.
         boolean frozen = DESIRED_HIBERNATED.equals(v.desiredState());
         String zh = frozen ? "已休眠" : "已停止";
         String en = frozen ? "hibernated" : "stopped";
         String zhWake = frozen ? "唤醒" : "启动";
         String enWake = frozen ? "resume" : "start";
-        if ("public".equals(v.autostartPolicy())) {
+        if (!v.protectedServer() && "public".equals(v.autostartPolicy())) {
             return zh + "，加入即" + zhWake + " / " + en + " — join to " + enWake;
         }
-        if ("allowlist".equals(v.autostartPolicy())) {
+        if (!v.protectedServer() && "allowlist".equals(v.autostartPolicy())) {
             return zh + "，名单内玩家加入即" + zhWake + " / " + en + " — allowlisted players can " + enWake + " it";
         }
-        return zh + "，仅服主可" + zhWake + " / " + en + " — only the owner can " + enWake + " it";
+        return zh + "，仅服主与协作者可" + zhWake + " / " + en + " — only the owner and collaborators can " + enWake + " it";
     }
 
     static NamedTextColor statusColor(ServerView v) {

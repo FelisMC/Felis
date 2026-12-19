@@ -45,6 +45,15 @@ func (a *API) handleListServers(w http.ResponseWriter, r *http.Request) {
 	if servers == nil {
 		servers = []ServerInfo{} // encode an empty fleet as []
 	}
+	// Routing must keep working without Postgres; only the MOTD wording loses these fields.
+	if owners, err := a.Repo.ServerOwners(r.Context()); err != nil {
+		log.Printf("api: server list for the proxy: read retirement and protection: %v", err)
+	} else {
+		for i := range servers {
+			own := owners[servers[i].Name]
+			servers[i].Retiring, servers[i].Protected = own.Retire, own.Protected
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"servers": servers})
 }
 

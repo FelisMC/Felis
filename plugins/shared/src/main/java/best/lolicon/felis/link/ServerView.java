@@ -20,6 +20,9 @@ public final class ServerView {
     private final boolean legacyForwarding;
     private final int autoRestarts;
     private final boolean startGaveUp;
+    private final boolean crashStopped;
+    private final boolean retiring;
+    private final boolean protectedServer;
 
     public ServerView(String name, String subdomain, String phase, boolean ready,
                       String autostartPolicy, String desiredState, String endpointMode,
@@ -40,6 +43,16 @@ public final class ServerView {
                       String autostartPolicy, String desiredState, String endpointMode,
                       String endpointAddress, int playersOnline, int playersMax,
                       boolean legacyForwarding, int autoRestarts, boolean startGaveUp) {
+        this(name, subdomain, phase, ready, autostartPolicy, desiredState, endpointMode,
+                endpointAddress, playersOnline, playersMax, legacyForwarding, autoRestarts, startGaveUp,
+                false, false, false);
+    }
+
+    public ServerView(String name, String subdomain, String phase, boolean ready,
+                      String autostartPolicy, String desiredState, String endpointMode,
+                      String endpointAddress, int playersOnline, int playersMax,
+                      boolean legacyForwarding, int autoRestarts, boolean startGaveUp,
+                      boolean crashStopped, boolean retiring, boolean protectedServer) {
         this.name = name;
         this.subdomain = subdomain;
         this.phase = phase;
@@ -53,6 +66,9 @@ public final class ServerView {
         this.legacyForwarding = legacyForwarding;
         this.autoRestarts = autoRestarts;
         this.startGaveUp = startGaveUp;
+        this.crashStopped = crashStopped;
+        this.retiring = retiring;
+        this.protectedServer = protectedServer;
     }
 
     /** fromJson builds a view from a parsed felis-api object, tolerating absent fields. */
@@ -70,7 +86,10 @@ public final class ServerView {
                 intval(o, "playersMax"),
                 bool(o, "legacyForwarding"),
                 intval(o, "autoRestarts"),
-                bool(o, "startGaveUp"));
+                bool(o, "startGaveUp"),
+                bool(o, "crashStopped"),
+                o.get("retiring") instanceof Map,
+                bool(o, "protected"));
     }
 
     // Skip non-object server entries but reject malformed list envelopes.
@@ -118,6 +137,11 @@ public final class ServerView {
             b.append(",\"legacyForwarding\":").append(v.legacyForwarding);
             b.append(",\"autoRestarts\":").append(v.autoRestarts);
             b.append(",\"startGaveUp\":").append(v.startGaveUp);
+            b.append(",\"crashStopped\":").append(v.crashStopped);
+            if (v.retiring) {
+                b.append(",\"retiring\":{}");
+            }
+            b.append(",\"protected\":").append(v.protectedServer);
             b.append('}');
         }
         return b.append("]}").toString();
@@ -185,6 +209,21 @@ public final class ServerView {
     // Failed servers without startGaveUp may still retry automatically.
     public boolean startGaveUp() {
         return startGaveUp;
+    }
+
+    /** crashStopped servers start only by their owner or an admin, never by a join. */
+    public boolean crashStopped() {
+        return crashStopped;
+    }
+
+    /** retiring servers are waiting to be given up or deleted and refuse every start. */
+    public boolean retiring() {
+        return retiring;
+    }
+
+    /** protectedServer ignores the autostart policy for anyone but the owner and collaborators. */
+    public boolean protectedServer() {
+        return protectedServer;
     }
 
     private static String str(Map<?, ?> o, String key) {

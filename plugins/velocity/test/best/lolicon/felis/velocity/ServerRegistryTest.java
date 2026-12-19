@@ -144,13 +144,13 @@ public final class ServerRegistryTest {
         assertEq("motd: retries spent is red", NamedTextColor.RED, MotdResponder.statusColor(gaveUp));
         // A server that is down says who can wake it: a stranger reading "join to start" on
         // an ownerOnly server joined only to be refused.
-        assertEq("motd: stopped, ownerOnly", "已停止，仅服主可启动 / stopped — only the owner can start it",
+        assertEq("motd: stopped, ownerOnly", "已停止，仅服主与协作者可启动 / stopped — only the owner and collaborators can start it",
                 MotdResponder.statusLine(down("a", "a")));
         assertEq("motd: stopped, public", "已停止，加入即启动 / stopped — join to start",
                 MotdResponder.statusLine(sleeping("public")));
         assertEq("motd: stopped, allowlist", "已停止，名单内玩家加入即启动 / stopped — allowlisted players can start it",
                 MotdResponder.statusLine(sleeping("allowlist")));
-        assertEq("motd: stopped, no policy", "已停止，仅服主可启动 / stopped — only the owner can start it",
+        assertEq("motd: stopped, no policy", "已停止，仅服主与协作者可启动 / stopped — only the owner and collaborators can start it",
                 MotdResponder.statusLine(sleeping(null)));
         ServerView frozen = new ServerView("a", "a", "Hibernated", false, "public", "Hibernated",
                 "fallback", "login", 0, 20);
