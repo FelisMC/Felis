@@ -25,6 +25,7 @@ func Browse(ctx context.Context, worldRoot, url, token string) error {
 	client := &http.Client{Timeout: browserIdle + 30*time.Second, Transport: podnet.Transport(),
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	answer := BrowseAnswer{}
+	lastContact := time.Now()
 	for {
 		body, err := json.Marshal(answer)
 		if err != nil {
@@ -38,9 +39,19 @@ func Browse(ctx context.Context, worldRoot, url, token string) error {
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := client.Do(req)
 		if err != nil {
-			return err
+			// A restarting felis-api drops the exchange; once it answers again it no longer knows this session.
+			if ctx.Err() != nil || time.Since(lastContact) > browserIdle {
+				return err
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(2 * time.Second):
+			}
+			continue
 		}
-		if resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusGone {
+		lastContact = time.Now()
+		if resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusGone || resp.StatusCode == http.StatusNotFound {
 			resp.Body.Close()
 			return nil
 		}
