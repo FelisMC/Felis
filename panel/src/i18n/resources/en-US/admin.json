@@ -347,7 +347,7 @@
   "mail_cap": "Hourly mail cap",
   "mail_cap_hint": "Leave empty for the default of 120 messages per hour, or enter a whole number up to 100000. Keep it at or below your mail provider's limit.",
   "mail_tls": "Require an encrypted connection",
-  "mail_tls_hint": "When on, mail is refused if the server does not offer STARTTLS. Turn it off only for a server reached over a trusted internal network.",
+  "mail_tls_hint": "When on, mail is refused unless the server offers an encrypted connection whose certificate verifies. When off, the connection is still encrypted when the server offers STARTTLS, and a self-signed certificate is accepted. Turn it off only for a server reached over a trusted internal network.",
   "mail_test": "Send test message",
   "mail_test_sent": "A test message was sent to {{to}}.",
   "mail_save": "Check and save",

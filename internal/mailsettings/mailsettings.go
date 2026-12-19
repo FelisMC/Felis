@@ -25,7 +25,7 @@ type Settings struct {
 	From     string `json:"from"`
 	Username string `json:"username,omitempty"`
 	Password string `json:"password,omitempty"`
-	// RequireTLS refuses a relay on a port other than 465 that does not offer STARTTLS.
+	// RequireTLS refuses a relay on a port other than 465 that does not offer STARTTLS, and a relay whose certificate does not verify.
 	RequireTLS bool `json:"require_tls"`
 	// MaxPerHour caps the mail felis-api sends install-wide; 0 is the default cap.
 	MaxPerHour int `json:"max_per_hour,omitempty"`

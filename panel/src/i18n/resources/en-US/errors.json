@@ -158,7 +158,7 @@
   "mail_settings_changed": "The mail settings were changed elsewhere. Reload them before saving.",
   "mail_settings_unavailable": "This install cannot configure mail delivery from the panel.",
   "smtp_unreachable": "The mail server could not be reached. Check its host and port, and that it accepts connections from this host.",
-  "smtp_tls": "An encrypted connection to the mail server could not be established. Use port 465, or confirm the server offers STARTTLS.",
+  "smtp_tls": "An encrypted connection to the mail server could not be established, or its certificate could not be verified. Use port 465, or confirm the server offers STARTTLS with a trusted certificate. For a server reached over a trusted internal network, turn off Require an encrypted connection.",
   "smtp_auth": "The mail server refused the user name or password.",
   "smtp_auth_unencrypted": "The connection to this mail server is not encrypted, and Felis does not send a user name and password over an unencrypted connection. Use port 465 or a server with STARTTLS, or clear the user name to use a relay that needs no sign-in.",
   "smtp_sender_refused": "The mail server refused to send from this address. Confirm with your mail provider that it is an authorized sending identity.",

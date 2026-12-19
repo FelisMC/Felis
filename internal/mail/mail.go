@@ -24,7 +24,7 @@ type SMTP struct {
 	From     string
 	Username string
 	Password string
-	// RequireTLS rejects non-465 relays without STARTTLS.
+	// RequireTLS rejects non-465 relays without STARTTLS and relays whose certificate does not verify.
 	RequireTLS bool
 	// Control validates the resolved relay address before connecting.
 	Control func(network, address string, c syscall.RawConn) error
@@ -97,11 +97,13 @@ func (s *SMTP) connect(ctx context.Context) (*smtp.Client, error) {
 		deadline = time.Now().Add(sendTimeout)
 	}
 	dialer := &net.Dialer{Deadline: deadline, Control: s.Control}
+	// Without RequireTLS the relay sits on a trusted link, so its self-signed certificate is accepted.
+	tlsConfig := &tls.Config{ServerName: s.Host, InsecureSkipVerify: !s.RequireTLS}
 
 	var conn net.Conn
 	var err error
 	if s.Port == 465 {
-		conn, err = (&tls.Dialer{NetDialer: dialer, Config: &tls.Config{ServerName: s.Host}}).DialContext(ctx, "tcp", addr)
+		conn, err = (&tls.Dialer{NetDialer: dialer, Config: tlsConfig}).DialContext(ctx, "tcp", addr)
 	} else {
 		conn, err = dialer.DialContext(ctx, "tcp", addr)
 	}
@@ -120,7 +122,7 @@ func (s *SMTP) connect(ctx context.Context) (*smtp.Client, error) {
 	}
 	if s.Port != 465 {
 		if ok, _ := c.Extension("STARTTLS"); ok {
-			if err := c.StartTLS(&tls.Config{ServerName: s.Host}); err != nil {
+			if err := c.StartTLS(tlsConfig); err != nil {
 				c.Close()
 				return nil, fmt.Errorf("smtp: starttls: %w", err)
 			}

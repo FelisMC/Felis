@@ -95,7 +95,7 @@ type SMTPConfig struct {
 	PasswordRef string `toml:"password_ref"`
 	// MaxPerHour caps install-wide mail; 0 means DefaultMailPerHour.
 	MaxPerHour int `toml:"max_per_hour"`
-	// RequireTLS refuses a relay that does not offer STARTTLS (except on port 465); see TLSRequired.
+	// RequireTLS refuses a relay that does not offer STARTTLS (except on port 465) or whose certificate does not verify; see TLSRequired.
 	RequireTLS *bool `toml:"require_tls,omitempty"`
 }
 
