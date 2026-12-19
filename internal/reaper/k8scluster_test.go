@@ -3,6 +3,7 @@ package reaper
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -221,5 +222,46 @@ func TestDeleteServerRemovesOnlyTheInspectedServer(t *testing.T) {
 	}
 	if err := k.DeleteServer(ctx, "survival", crd.UID); err != nil {
 		t.Fatalf("DeleteServer of a server already gone = %v, want nil", err)
+	}
+}
+
+func TestDeletePVCKeepsARunningWriteAndFreesTheVolumeOfEverythingElse(t *testing.T) {
+	job := func(name, claim, managedBy, mode string, finished bool) *batchv1.Job {
+		j := &batchv1.Job{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "minecraft", UID: types.UID("uid-" + name),
+				Labels: map[string]string{maintenance.LabelManagedBy: managedBy, maintenance.LabelFilesMode: mode}},
+			Spec: batchv1.JobSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Volumes: []corev1.Volume{{
+				Name: "world", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: claim}},
+			}}}}},
+		}
+		if finished {
+			j.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}
+		}
+		return j
+	}
+	k, c, _ := holdCluster(t,
+		&corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "world-survival-0", Namespace: "minecraft"}},
+		job("browser", "world-survival-0", "felis-files", maintenance.FilesModeList, false),
+		job("scan", "world-survival-0", "felis-files", maintenance.FilesModeDiskUsage, false),
+		job("done-write", "world-survival-0", "felis-files", "upload", true),
+		job("write", "world-survival-0", "felis-files", "upload", false),
+		job("backup", "world-survival-0", "felis-backup", "", false),
+		job("other-browser", "world-other-0", "felis-files", maintenance.FilesModeList, false),
+	)
+	ctx := context.Background()
+	if err := k.DeletePVC(ctx, "world-survival-0"); err != nil {
+		t.Fatalf("DeletePVC: %v", err)
+	}
+	var jobs batchv1.JobList
+	if err := c.List(ctx, &jobs, client.InNamespace("minecraft")); err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	var left []string
+	for _, j := range jobs.Items {
+		left = append(left, j.Name)
+	}
+	slices.Sort(left)
+	if got, want := strings.Join(left, ","), "backup,other-browser,write"; got != want {
+		t.Fatalf("Jobs left = %s, want %s", got, want)
 	}
 }

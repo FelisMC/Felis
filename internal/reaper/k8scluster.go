@@ -213,7 +213,7 @@ func (k *K8sCluster) WorldExists(ctx context.Context, pvc string) (bool, error) 
 
 // DeletePVC treats missing volumes as success so partial reaps are idempotent.
 func (k *K8sCluster) DeletePVC(ctx context.Context, pvc string) error {
-	if err := k.deleteFinishedJobsMounting(ctx, pvc); err != nil {
+	if err := k.deleteJobsMounting(ctx, pvc); err != nil {
 		return err
 	}
 	obj := &corev1.PersistentVolumeClaim{
@@ -225,21 +225,24 @@ func (k *K8sCluster) DeletePVC(ctx context.Context, pvc string) error {
 	return nil
 }
 
-// deleteFinishedJobsMounting removes finished Jobs whose leftover pods would keep the volume from being freed.
-func (k *K8sCluster) deleteFinishedJobsMounting(ctx context.Context, pvc string) error {
+// deleteJobsMounting removes the Jobs whose pods would keep the volume from being freed, except a write, backup or restore still running.
+func (k *K8sCluster) deleteJobsMounting(ctx context.Context, pvc string) error {
 	var jobs batchv1.JobList
 	if err := k.c.List(ctx, &jobs, client.InNamespace(k.namespace)); err != nil {
 		return err
 	}
 	for i := range jobs.Items {
 		j := &jobs.Items[i]
-		if !maintenance.JobFinished(j) || !mountsClaim(j.Spec.Template.Spec.Volumes, pvc) {
+		if !mountsClaim(j.Spec.Template.Spec.Volumes, pvc) {
+			continue
+		}
+		if _, holds := maintenance.JobKind(j); holds && !maintenance.JobFinished(j) {
 			continue
 		}
 		uid := j.UID
 		err := k.c.Delete(ctx, j, client.PropagationPolicy(metav1.DeletePropagationBackground), client.Preconditions{UID: &uid})
 		if client.IgnoreNotFound(err) != nil {
-			return fmt.Errorf("delete finished job %s: %w", j.Name, err)
+			return fmt.Errorf("delete job %s: %w", j.Name, err)
 		}
 	}
 	return nil
