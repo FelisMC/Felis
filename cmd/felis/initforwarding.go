@@ -87,7 +87,7 @@ func writePaperGlobal(dataDir, secret string) error {
 	}
 
 	path := filepath.Join(dir, "paper-global.yml")
-	root, err := readYAMLMap(path)
+	root, err := readOrSetAsideYAML(path, secret)
 	if err != nil {
 		return err
 	}
@@ -198,7 +198,7 @@ func readYAMLMap(path string) (map[string]any, error) {
 	}
 	var root map[string]any
 	if err := yaml.Unmarshal(raw, &root); err != nil {
-		return nil, fmt.Errorf("parse existing %s: %w", path, err)
+		return nil, fmt.Errorf("parse existing %s: %w: %v", path, errBrokenYAML, err)
 	}
 	if root == nil {
 		root = map[string]any{}
@@ -206,11 +206,30 @@ func readYAMLMap(path string) (map[string]any, error) {
 	return root, nil
 }
 
+var errBrokenYAML = errors.New("not valid YAML")
+
+// readOrSetAsideYAML moves a file the server would refuse to start on to path.invalid, without the secret, and starts from an empty mapping.
+func readOrSetAsideYAML(path, secret string) (map[string]any, error) {
+	root, err := readYAMLMap(path)
+	if !errors.Is(err, errBrokenYAML) {
+		return root, err
+	}
+	raw, readErr := os.ReadFile(path)
+	if readErr != nil {
+		return nil, fmt.Errorf("read %s: %w", path, readErr)
+	}
+	if err := writeFileMode(path+".invalid", []byte(strings.ReplaceAll(string(raw), secret, ""))); err != nil {
+		return nil, err
+	}
+	fmt.Fprintf(os.Stderr, "felis init-forwarding: %v; moved it to %s.invalid and wrote a fresh file\n", err, filepath.Base(path))
+	return map[string]any{}, nil
+}
+
 // writeLegacyPaperYML merges settings.velocity-support into paper.yml, where
 // Paper 1.13 to 1.18 keep it.
 func writeLegacyPaperYML(dataDir, secret string) error {
 	path := filepath.Join(dataDir, "paper.yml")
-	root, err := readYAMLMap(path)
+	root, err := readOrSetAsideYAML(path, secret)
 	if err != nil {
 		return err
 	}

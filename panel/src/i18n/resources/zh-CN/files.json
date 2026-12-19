@@ -212,6 +212,7 @@
   "paper_global_managed_hint": "代理转发、身份与认证设置由 Felis 托管。此表单仅提供允许修改的设置，不读取或下载原始文件及其中的秘密值。",
   "paper_global_form_hint": "仅保存明确修改的字段，保留注释、未列出的设置与托管值。配置修改通常在服务器重启后生效。",
   "paper_global_no_fields": "此配置中没有可在表单编辑的已有设置。",
+  "paper_global_unreadable": "此文件的 YAML 结构无法在表单中编辑。格式错误的文件会在服务器下次启动时移至 config/paper-global.yml.invalid 并重新生成；也可以删除 config/paper-global.yml，下次启动时同样会重新生成。",
   "paper_global_conflict": "文件在打开后发生变化。「载入最新内容」会丢弃当前修改；「仍然覆盖」会读取最新版本，仅应用此表单已修改的字段，并保留其他设置。",
   "paper_global_unavailable": "无法确认服务器状态、服务器正在启动或停止，或其他文件操作占用卷时，配置编辑不可用。",
   "config_field_bukkit_allow_end": "加载末地维度",

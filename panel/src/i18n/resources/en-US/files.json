@@ -215,6 +215,7 @@
   "paper_global_managed_hint": "Proxy forwarding, identity and authentication settings are managed by Felis. This form exposes only approved settings; the file and its secrets cannot be read or downloaded.",
   "paper_global_form_hint": "Only explicitly changed fields are saved. Comments, unlisted settings and managed values are retained. Changes usually take effect after a server restart.",
   "paper_global_no_fields": "No supported existing settings are available in this configuration.",
+  "paper_global_unreadable": "The YAML structure of this file cannot be edited in the form. A malformed file is moved to config/paper-global.yml.invalid at the next server start and regenerated; deleting config/paper-global.yml also regenerates it at the next start.",
   "paper_global_conflict": "The file changed after it was opened. Load latest discards the current edits. Overwrite anyway reads the latest version and applies only the fields changed in this form; unrelated settings are retained.",
   "paper_global_unavailable": "Configuration editing is unavailable while the server status cannot be confirmed, a lifecycle transition is in progress, or another file operation holds the volume.",
   "config_field_bukkit_allow_end": "Load End dimensions",

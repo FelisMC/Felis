@@ -125,7 +125,12 @@ export function PaperGlobalConfigDialog({ name, onClose, onSaved, disabled = fal
           </Button>
         </div>
       </div>}
-      {error !== null && <MessageLine kind="error" message={humanizeError(error)} />}
+      {error !== null && (
+        <MessageLine
+          kind="error"
+          message={!config && errorCode(error) === "bad_path" ? t("paper_global_unreadable") : humanizeError(error)}
+        />
+      )}
       {(() => {
         if (!config && busy) {
           return (
