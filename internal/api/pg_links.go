@@ -65,7 +65,7 @@ func (p *PGRepo) VerifyLinkCode(ctx context.Context, userID, code string, now ti
 			return "", "", ErrConflict
 		}
 		if _, err := tx.ExecContext(ctx,
-			`UPDATE account_links SET user_id = $1, auth_source = $2, verified_at = $4
+			`UPDATE account_links SET user_id = $1, auth_source = $2, verified_at = $4, confirmed = true
 			  WHERE mc_uuid = $3`,
 			userID, authSource, mcUUID, now); err != nil {
 			return "", "", fmt.Errorf("take over retired link: %w", err)
@@ -73,8 +73,8 @@ func (p *PGRepo) VerifyLinkCode(ctx context.Context, userID, code string, now ti
 	}
 
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO account_links (user_id, mc_uuid, auth_source, verified_at) VALUES ($1, $2, $3, $4)
-		 ON CONFLICT (user_id, mc_uuid) DO UPDATE SET auth_source = EXCLUDED.auth_source`,
+		`INSERT INTO account_links (user_id, mc_uuid, auth_source, verified_at, confirmed) VALUES ($1, $2, $3, $4, true)
+		 ON CONFLICT (user_id, mc_uuid) DO UPDATE SET auth_source = EXCLUDED.auth_source, confirmed = true`,
 		userID, mcUUID, authSource, now); err != nil {
 		return "", "", fmt.Errorf("write account link: %w", err)
 	}
@@ -138,7 +138,7 @@ func (p *PGRepo) RedeemPlayerBindCode(ctx context.Context, newUserID, code strin
 			return "", "", "", ErrPlayerAccountRetired
 		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO account_links (user_id, mc_uuid, auth_source, verified_at) VALUES ($1, $2, $3, $4)
+			`INSERT INTO account_links (user_id, mc_uuid, auth_source, verified_at, confirmed) VALUES ($1, $2, $3, $4, true)
 			 ON CONFLICT (mc_uuid) DO NOTHING`,
 			userID, mcUUID, authSource, now); err != nil {
 			return "", "", "", fmt.Errorf("write account link: %w", err)
@@ -227,7 +227,7 @@ func (p *PGRepo) IsProtectedAdminLink(ctx context.Context, mcUUID string) (bool,
 
 func (p *PGRepo) ListUserLinks(ctx context.Context, userID string) ([]LinkedAccount, error) {
 	rows, err := p.db.QueryContext(ctx,
-		`SELECT mc_uuid::text, COALESCE(auth_source, 'mojang'), verified_at
+		`SELECT mc_uuid::text, COALESCE(auth_source, 'mojang'), verified_at, confirmed
 		 FROM account_links WHERE user_id = $1 ORDER BY verified_at`, userID)
 	if err != nil {
 		return nil, err
@@ -236,7 +236,7 @@ func (p *PGRepo) ListUserLinks(ctx context.Context, userID string) ([]LinkedAcco
 	out := []LinkedAccount{}
 	for rows.Next() {
 		var a LinkedAccount
-		if err := rows.Scan(&a.MCUUID, &a.AuthSource, &a.VerifiedAt); err != nil {
+		if err := rows.Scan(&a.MCUUID, &a.AuthSource, &a.VerifiedAt, &a.Confirmed); err != nil {
 			return nil, err
 		}
 		out = append(out, a)

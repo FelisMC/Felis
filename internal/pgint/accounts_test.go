@@ -514,3 +514,54 @@ func TestUnlinkCountsAnAuthenticatorReachableByUsername(t *testing.T) {
 		t.Fatalf("unlink whose username is the UUID = %v, want ErrLastLoginMethod", err)
 	}
 }
+
+func TestOnlyAnInGameCodeConfirmsALink(t *testing.T) {
+	ctx := context.Background()
+	t0 := mustNow().Truncate(time.Second)
+	confirmed := func(userID, mcUUID string) bool {
+		t.Helper()
+		links, err := repo.ListUserLinks(ctx, userID)
+		if err != nil {
+			t.Fatalf("ListUserLinks: %v", err)
+		}
+		for _, l := range links {
+			if l.MCUUID == mcUUID {
+				return l.Confirmed
+			}
+		}
+		t.Fatalf("link %s missing from %+v", mcUUID, links)
+		return false
+	}
+
+	staff := newUser(t, "admin", "pgint-cnf")
+	staffUUID := testUUID(t)
+	if err := repo.LinkAccount(ctx, staff.ID, staffUUID, "mojang"); err != nil {
+		t.Fatalf("LinkAccount: %v", err)
+	}
+	if confirmed(staff.ID, staffUUID) {
+		t.Fatal("a link made by lookup reads as confirmed")
+	}
+	code := "C1" + strings.ToUpper(suffix(t)[:6])
+	if err := repo.CreateLinkCode(ctx, code, staffUUID, "mojang", t0.Add(10*time.Minute)); err != nil {
+		t.Fatalf("CreateLinkCode: %v", err)
+	}
+	if _, _, err := repo.VerifyLinkCode(ctx, staff.ID, code, t0); err != nil {
+		t.Fatalf("VerifyLinkCode on the owner's own link: %v", err)
+	}
+	if !confirmed(staff.ID, staffUUID) {
+		t.Fatal("the owner redeemed an in-game code, but the link still reads as unconfirmed")
+	}
+
+	playerUUID := testUUID(t)
+	code = "C2" + strings.ToUpper(suffix(t)[:6])
+	if err := repo.CreateLinkCode(ctx, code, playerUUID, "mojang", t0.Add(10*time.Minute)); err != nil {
+		t.Fatalf("CreateLinkCode: %v", err)
+	}
+	playerID, _, _, err := repo.RedeemPlayerBindCode(ctx, "pgint-cnf-p-"+suffix(t), code, t0)
+	if err != nil {
+		t.Fatalf("RedeemPlayerBindCode: %v", err)
+	}
+	if !confirmed(playerID, playerUUID) {
+		t.Fatal("a player created by a bind code reads as unconfirmed")
+	}
+}

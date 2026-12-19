@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -319,6 +320,10 @@ func (a *API) handleOpLoginPending(w http.ResponseWriter, r *http.Request) {
 // opLoginApprover returns the same 403 for unlinked and non-staff game identities.
 func (a *API) opLoginApprover(r *http.Request, mcUUID string) (*StaffUser, error) {
 	notAdmin := newError(http.StatusForbidden, "not_admin", "only a linked administrator may approve an operator login")
+	mcUUID, err := parseMCUUID(mcUUID)
+	if err != nil {
+		return nil, notAdmin
+	}
 	approverID, err := a.Repo.UserByMCUUID(r.Context(), mcUUID)
 	switch {
 	case errors.Is(err, ErrNotFound):
@@ -335,6 +340,14 @@ func (a *API) opLoginApprover(r *http.Request, mcUUID string) (*StaffUser, error
 	}
 	if !staffRole(approver.Role) {
 		return nil, notAdmin
+	}
+	links, err := a.Repo.ListUserLinks(r.Context(), approverID)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.ContainsFunc(links, func(l LinkedAccount) bool { return l.MCUUID == mcUUID && l.Confirmed }) {
+		return nil, newError(http.StatusForbidden, "link_unconfirmed",
+			"this Minecraft identity was linked without an in-game code; confirm it with /link before approving sign-ins")
 	}
 	return approver, nil
 }

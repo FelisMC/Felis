@@ -1108,6 +1108,11 @@ public final class FelisVelocityPlugin {
     private static String opApproveError(LinkException e, String code, boolean zh) {
         switch (e.statusCode()) {
             case 403:
+                if ("link_unconfirmed".equals(e.errorCode())) {
+                    return zh ? "此游戏账号由网页控制台直接关联，尚未在游戏内确认。请先运行 /link，并在网页控制台输入绑定码，然后再批准登录。"
+                              : "This game account was linked from the web console without an in-game code. "
+                                + "Run /link and enter the code in the web console, then approve the sign-in.";
+                }
                 return zh ? "只有已绑定的管理员才能批准管理员登录。"
                           : "Only a linked administrator may approve an operator sign-in.";
             case 404:

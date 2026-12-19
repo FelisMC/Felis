@@ -237,7 +237,7 @@ func (p *PGRepo) UserDetail(ctx context.Context, userID string) (*UserDetail, er
 	}
 
 	linkRows, err := p.db.QueryContext(ctx,
-		`SELECT mc_uuid::text, COALESCE(auth_source, 'mojang'), verified_at
+		`SELECT mc_uuid::text, COALESCE(auth_source, 'mojang'), verified_at, confirmed
 		 FROM account_links WHERE user_id = $1 ORDER BY verified_at`, userID)
 	if err != nil {
 		return nil, err
@@ -245,7 +245,7 @@ func (p *PGRepo) UserDetail(ctx context.Context, userID string) (*UserDetail, er
 	defer linkRows.Close()
 	for linkRows.Next() {
 		var a LinkedAccount
-		if err := linkRows.Scan(&a.MCUUID, &a.AuthSource, &a.VerifiedAt); err != nil {
+		if err := linkRows.Scan(&a.MCUUID, &a.AuthSource, &a.VerifiedAt, &a.Confirmed); err != nil {
 			return nil, err
 		}
 		d.LinkedAccounts = append(d.LinkedAccounts, a)

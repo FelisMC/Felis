@@ -234,6 +234,7 @@
   "scan_not_found": "该构建没有扫描结果：构建尚未进入扫描步骤，或构建早于扫描结果保存功能。",
   "service_unavailable": "大厅服务器尚未部署。",
   "not_admin": "只有已关联 Minecraft 账户的管理员可以确认该登录请求。",
+  "link_unconfirmed": "该 Minecraft 账户由面板直接关联，尚未在游戏内确认。请在游戏内运行 /link，并在账户页输入获得的绑定码，然后再批准登录。",
   "host_action_unsupported": "当前安装方式不支持在面板中执行此操作。",
   "unavailable": "当前集群不支持此操作。"
 }

@@ -510,6 +510,8 @@ type LinkedAccount struct {
 	MCUUID     string    `json:"mc_uuid"`
 	AuthSource string    `json:"auth_source"`
 	VerifiedAt time.Time `json:"verified_at"`
+	// Confirmed links were proven with an in-game code; only they may approve operator sign-ins.
+	Confirmed bool `json:"confirmed"`
 }
 
 type CreateUserInput struct {

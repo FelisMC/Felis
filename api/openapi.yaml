@@ -2257,11 +2257,14 @@ components:
           description: Omitted when the user has no linked Minecraft account.
           items:
             type: object
-            required: [mc_uuid, auth_source, verified_at]
+            required: [mc_uuid, auth_source, verified_at, confirmed]
             properties:
               mc_uuid: { type: string, format: uuid }
               auth_source: { type: string }
               verified_at: { type: string, format: date-time }
+              confirmed:
+                type: boolean
+                description: The player redeemed an in-game /link code for this account; links made by name lookup stay false until then and cannot approve operator sign-ins.
 
     QuotaView:
       type: object
@@ -3776,7 +3779,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          description: The approver is not a linked administrator (not_admin).
+          description: The approver is not a linked administrator (not_admin), or their link was made by name lookup and not yet confirmed with an in-game /link code (link_unconfirmed).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -3839,7 +3842,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          description: The approver is not a linked administrator (not_admin).
+          description: The approver is not a linked administrator (not_admin), or their link was made by name lookup and not yet confirmed with an in-game /link code (link_unconfirmed).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -11001,11 +11004,14 @@ paths:
                     type: array
                     items:
                       type: object
-                      required: [mc_uuid, auth_source, verified_at]
+                      required: [mc_uuid, auth_source, verified_at, confirmed]
                       properties:
                         mc_uuid: { type: string, format: uuid }
                         auth_source: { type: string }
                         verified_at: { type: string, format: date-time }
+                        confirmed:
+                          type: boolean
+                          description: The player redeemed an in-game /link code for this account; links made by name lookup stay false until then and cannot approve operator sign-ins.
         '401':
           $ref: '#/components/responses/Unauthorized'
 

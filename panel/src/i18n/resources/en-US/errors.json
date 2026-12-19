@@ -234,6 +234,7 @@
   "scan_not_found": "This build has no scan: it has not reached the scan step, or it ran before builds kept their scans.",
   "service_unavailable": "The lobby server is not deployed.",
   "not_admin": "Only an administrator with a linked Minecraft account can approve this sign-in.",
+  "link_unconfirmed": "This Minecraft account was linked from the panel and has not been confirmed in game. Run /link in game and enter the code on the Account page before approving sign-ins.",
   "host_action_unsupported": "This installation cannot run this operation from the panel.",
   "unavailable": "This cluster does not support this operation."
 }

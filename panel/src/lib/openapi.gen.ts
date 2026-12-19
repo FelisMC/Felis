@@ -5754,6 +5754,8 @@ export interface components {
                 auth_source: string;
                 /** Format: date-time */
                 verified_at: string;
+                /** @description The player redeemed an in-game /link code for this account; links made by name lookup stay false until then and cannot approve operator sign-ins. */
+                confirmed: boolean;
             }[];
         };
         /** @description A user's quotas row (internal/api/repo.go QuotaView). custom is true when the user has a row of their own: an absent or null field in it is unlimited, and 0 grants none of that resource. Without one (custom false) every cap is absent and the user is held to the default quota (GET /settings/self-service) when it is on, and unlimited otherwise. */
@@ -7276,7 +7278,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description The approver is not a linked administrator (not_admin). */
+            /** @description The approver is not a linked administrator (not_admin), or their link was made by name lookup and not yet confirmed with an in-game /link code (link_unconfirmed). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7340,7 +7342,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description The approver is not a linked administrator (not_admin). */
+            /** @description The approver is not a linked administrator (not_admin), or their link was made by name lookup and not yet confirmed with an in-game /link code (link_unconfirmed). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15139,6 +15141,8 @@ export interface operations {
                             auth_source: string;
                             /** Format: date-time */
                             verified_at: string;
+                            /** @description The player redeemed an in-game /link code for this account; links made by name lookup stay false until then and cannot approve operator sign-ins. */
+                            confirmed: boolean;
                         }[];
                     };
                 };

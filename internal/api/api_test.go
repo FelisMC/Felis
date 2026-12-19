@@ -63,6 +63,7 @@ type fakeRepo struct {
 	linkCodes              map[string]fakeLinkCode // code -> pending binding
 	links                  map[string]string       // mc_uuid -> user_id (mirrors UNIQUE(mc_uuid))
 	linkAuthSource         map[string]string       // mc_uuid -> mojang|thirdparty
+	linkUnconfirmed        map[string]bool         // mc_uuid linked by lookup or by an admin, without an in-game code
 	backups                []fakeBackup
 	backupListOpts         BackupListOpts          // the last AllBackups or BackupsForUser options
 	staff                  map[string]*StaffUser   // username -> staff login row
@@ -226,6 +227,7 @@ func newFakeRepo() *fakeRepo {
 		owned:     map[string]fakeOwned{},
 		linkCodes: map[string]fakeLinkCode{}, links: map[string]string{},
 		linkAuthSource:    map[string]string{},
+		linkUnconfirmed:   map[string]bool{},
 		staff:             map[string]*StaffUser{},
 		sessions:          map[string]*fakeSession{},
 		settings:          map[string][]byte{},
@@ -369,6 +371,7 @@ func (f *fakeRepo) VerifyLinkCode(_ context.Context, userID, code string, now ti
 	}
 	f.links[rec.mcUUID] = userID
 	f.linkAuthSource[rec.mcUUID] = rec.authSource
+	delete(f.linkUnconfirmed, rec.mcUUID)
 	f.linked[userID] = true
 	delete(f.linkCodes, code)
 	return rec.mcUUID, rec.authSource, nil
@@ -2244,7 +2247,8 @@ func (f *fakeRepo) ListUserLinks(_ context.Context, userID string) ([]LinkedAcco
 		if src == "" {
 			src = authSourceMojang
 		}
-		out = append(out, LinkedAccount{MCUUID: mcUUID, AuthSource: src, VerifiedAt: time.Now().UTC()})
+		out = append(out, LinkedAccount{MCUUID: mcUUID, AuthSource: src, VerifiedAt: time.Now().UTC(),
+			Confirmed: !f.linkUnconfirmed[mcUUID]})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].MCUUID < out[j].MCUUID })
 	return out, nil
@@ -2281,6 +2285,7 @@ func (f *fakeRepo) UnlinkOwnAccount(_ context.Context, userID, mcUUID string) er
 	}
 	delete(f.links, mcUUID)
 	delete(f.linkAuthSource, mcUUID)
+	delete(f.linkUnconfirmed, mcUUID)
 	if totalLinks == 1 {
 		delete(f.linked, userID)
 	}
@@ -2298,6 +2303,7 @@ func (f *fakeRepo) UnlinkAccount(_ context.Context, userID, mcUUID string) error
 	}
 	delete(f.links, mcUUID)
 	delete(f.linkAuthSource, mcUUID)
+	delete(f.linkUnconfirmed, mcUUID)
 	if u, ok := f.staff[mcUUID]; ok && u.ID == userID {
 		delete(f.staff, mcUUID)
 		u.Username = "unlinked-" + u.ID
@@ -2312,6 +2318,9 @@ func (f *fakeRepo) LinkAccount(_ context.Context, userID, mcUUID, authSource str
 	}
 	if existing, ok := f.links[mcUUID]; ok && existing != userID {
 		return ErrConflict
+	}
+	if f.links[mcUUID] != userID {
+		f.linkUnconfirmed[mcUUID] = true
 	}
 	f.links[mcUUID] = userID
 	f.linkAuthSource[mcUUID] = authSource
