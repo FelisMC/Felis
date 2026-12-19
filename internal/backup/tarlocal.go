@@ -291,14 +291,34 @@ func (t *TarLocal) RestoreVerified(ctx context.Context, ref ArchiveRef, targetPV
 	if own == nil {
 		own = func(*os.Root, string) error { return nil }
 	}
+	if err := markRestoreIncomplete(root, dstDir); err != nil {
+		return err
+	}
 	keep, dirs, err := readTarGz(ctx, f, root, maxBytes, own)
 	if err != nil {
 		return err
 	}
+	keep[IncompleteRestoreMarker] = struct{}{}
 	if err := pruneToManifest(root, keep); err != nil {
 		return err
 	}
-	return restoreDirMeta(root, dirs, own)
+	if err := restoreDirMeta(root, dirs, own); err != nil {
+		return err
+	}
+	if err := root.Remove(IncompleteRestoreMarker); err != nil {
+		return fmt.Errorf("backup: clear restore marker: %w", err)
+	}
+	return syncDir(dstDir)
+}
+
+// IncompleteRestoreMarker sits at the world root while a restore overwrites it, so a world left half-restored refuses to start.
+const IncompleteRestoreMarker = ".felis-restore-incomplete"
+
+func markRestoreIncomplete(root *os.Root, dir string) error {
+	if err := root.WriteFile(IncompleteRestoreMarker, []byte("a restore is overwriting this world\n"), 0o644); err != nil {
+		return fmt.Errorf("backup: mark restore in progress: %w", err)
+	}
+	return syncDir(dir)
 }
 
 // pruneToManifest preserves the mount root, top-level lost+found and ancestors of every kept archive entry.

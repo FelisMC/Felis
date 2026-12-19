@@ -9,6 +9,7 @@ import (
 	"os"
 	"syscall"
 
+	"felis.lolicon.best/internal/backup"
 	"felis.lolicon.best/internal/naming"
 )
 
@@ -28,6 +29,10 @@ func cmdInitVolume(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	defer root.Close()
+	if _, err := root.Lstat(backup.IncompleteRestoreMarker); err == nil {
+		fmt.Fprintf(stderr, "The last restore into this world stopped before it finished, so the world may be part old and part new. Restore a backup again, or delete %s in the file manager to start the world as it is.\n", backup.IncompleteRestoreMarker)
+		return 1
+	}
 	res, err := chownTree(root, int(*uid), int(*gid), root.Lchown)
 	if err != nil {
 		fmt.Fprintf(stderr, "felis init-volume: %v\n", err)

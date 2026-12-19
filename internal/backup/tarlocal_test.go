@@ -448,6 +448,42 @@ func TestTarLocalRestoreReplacesPreexistingSymlinks(t *testing.T) {
 	}
 }
 
+func TestTarLocalHalfRestoredWorldStaysMarked(t *testing.T) {
+	src, dst, backupRoot := t.TempDir(), t.TempDir(), t.TempDir()
+	writeTree(t, src, map[string]string{"level.dat": "new", "region/r.0.0.mca": "new-chunk"})
+	writeTree(t, dst, map[string]string{"level.dat": "old", "region/r.0.0.mca": "old-chunk"})
+	archiver := &backup.TarLocal{
+		BackupRoot: backupRoot,
+		Resolve:    backup.StaticResolver(map[string]string{"src": src, "dst": dst}),
+	}
+	ctx := context.Background()
+	a, err := archiver.Archive(ctx, "survival", "src")
+	if err != nil {
+		t.Fatalf("Archive: %v", err)
+	}
+	marker := filepath.Join(dst, backup.IncompleteRestoreMarker)
+
+	interrupted := &backup.TarLocal{BackupRoot: backupRoot, Resolve: archiver.Resolve, Own: func(_ *os.Root, name string) error {
+		if filepath.Base(name) == "r.0.0.mca" {
+			return errors.New("disk gave out")
+		}
+		return nil
+	}}
+	if err := interrupted.Restore(ctx, a.Ref, "dst"); err == nil {
+		t.Fatal("interrupted restore reported success")
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("half-restored world carries no marker: %v", err)
+	}
+
+	if err := archiver.Restore(ctx, a.Ref, "dst"); err != nil {
+		t.Fatalf("second Restore: %v", err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("marker survived a finished restore: %v", err)
+	}
+}
+
 func TestTarLocalRestoreRejectsOversizedDecompression(t *testing.T) {
 	src, dst, backupRoot := t.TempDir(), t.TempDir(), t.TempDir()
 	writeTree(t, src, map[string]string{"region/big.mca": string(make([]byte, 4096))})

@@ -515,7 +515,8 @@ func prepareDataInitContainer(felisImage string) corev1.Container {
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: dataVolumeName, MountPath: dataMountPath},
 		},
-		Resources: initContainerResources(),
+		TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
+		Resources:                initContainerResources(),
 		SecurityContext: &corev1.SecurityContext{
 			RunAsUser:                int64Ptr(0),
 			RunAsGroup:               int64Ptr(0),
