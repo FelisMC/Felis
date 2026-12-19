@@ -153,11 +153,11 @@ func (a *API) handleInternalWake(w http.ResponseWriter, r *http.Request) {
 		writeLookupError(w, r, err)
 		return
 	}
-	// Joining an already-running server requires no wake policy check or cooldown.
-	if info.Ready && info.DesiredState == string(v1alpha1.DesiredRunning) {
+	// Joining a server that is already running or on its way up needs no wake policy check or cooldown.
+	if startingOrRunning(info) {
 		writeJSON(w, http.StatusAccepted, map[string]any{
 			"name": name, "desiredState": info.DesiredState,
-			"phase": info.Phase, "ready": true,
+			"phase": info.Phase, "ready": info.Ready,
 		})
 		return
 	}
@@ -349,8 +349,11 @@ func (a *API) handleInternalMenuAccess(w http.ResponseWriter, r *http.Request) {
 			verdicts[info.Name] = menuStartFailed
 		case standing.userID != "" && standing.userID == own.OwnerID:
 			verdicts[info.Name] = menuOwner
+		case startingOrRunning(info):
+			verdicts[info.Name] = menuWake
 		default:
-			ok, err := a.policyAdmits(r.Context(), mcUUID, standing, info, own.OwnerID)
+			rec := &ServerRecord{Name: info.Name, OwnerID: own.OwnerID, Protected: own.Protected}
+			ok, err := a.joinWakes(r.Context(), mcUUID, standing, info, rec)
 			if err != nil {
 				writeError(w, r, err)
 				return
@@ -368,20 +371,13 @@ func (a *API) handleInternalMenuAccess(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"servers": verdicts})
 }
 
-// authorizeWakeByUUID uses linked account roles for staff bypass; unlinked UUIDs have no owner or staff standing.
+// authorizeWakeByUUID applies the panel's wake rule to the account linked to mcUUID.
 func (a *API) authorizeWakeByUUID(ctx context.Context, mcUUID string, info *ServerInfo, rec *ServerRecord) error {
-	if info.AutostartPolicy == string(v1alpha1.AutostartPublic) {
-		return nil
-	}
 	s, err := a.standingByUUID(ctx, mcUUID)
 	if err != nil {
 		return err
 	}
-	owner := ""
-	if rec != nil {
-		owner = rec.OwnerID
-	}
-	ok, err := a.policyAdmits(ctx, mcUUID, s, info, owner)
+	ok, err := a.joinWakes(ctx, mcUUID, s, info, rec)
 	if err != nil {
 		return err
 	}
@@ -391,10 +387,24 @@ func (a *API) authorizeWakeByUUID(ctx context.Context, mcUUID string, info *Serv
 	return nil
 }
 
+// startingOrRunning reports a server someone already started that has not given up, so joining only waits for it.
+func startingOrRunning(info *ServerInfo) bool {
+	return info.DesiredState == string(v1alpha1.DesiredRunning) && info.Phase != string(v1alpha1.PhaseFailed) &&
+		!info.StartGaveUp && !info.CrashStopped
+}
+
 // uuidStanding has an empty user ID for unlinked UUIDs.
 type uuidStanding struct {
 	userID string
-	staff  bool
+	role   string
+}
+
+// principal is nil for an unlinked UUID; a linked staff member keeps their console standing in game.
+func (s uuidStanding) principal() *Principal {
+	if s.userID == "" {
+		return nil
+	}
+	return &Principal{UserID: s.userID, Role: s.role, ViaAdminAccess: true}
 }
 
 // standingByUUID treats a missing link as no standing and a missing user as non-staff.
@@ -408,7 +418,7 @@ func (a *API) standingByUUID(ctx context.Context, mcUUID string) (uuidStanding, 
 	}
 	switch u, err := a.Repo.UserByID(ctx, userID); {
 	case err == nil:
-		return uuidStanding{userID: userID, staff: staffRole(u.Role)}, nil
+		return uuidStanding{userID: userID, role: u.Role}, nil
 	case errors.Is(err, ErrNotFound):
 		return uuidStanding{userID: userID}, nil
 	default:
@@ -416,17 +426,10 @@ func (a *API) standingByUUID(ctx context.Context, mcUUID string) (uuidStanding, 
 	}
 }
 
-func (a *API) policyAdmits(ctx context.Context, mcUUID string, s uuidStanding, info *ServerInfo, ownerID string) (bool, error) {
-	if info.AutostartPolicy == string(v1alpha1.AutostartPublic) || s.staff {
-		return true, nil
-	}
-	if s.userID != "" && s.userID == ownerID {
-		return true, nil
-	}
-	if info.AutostartPolicy == string(v1alpha1.AutostartAllowlist) {
+func (a *API) joinWakes(ctx context.Context, mcUUID string, s uuidStanding, info *ServerInfo, rec *ServerRecord) (bool, error) {
+	return a.wakeAdmits(ctx, s.principal(), info, rec, func() (bool, error) {
 		return a.Repo.UUIDInAllowlist(ctx, info.Name, mcUUID)
-	}
-	return false, nil
+	})
 }
 
 func writeLookupError(w http.ResponseWriter, r *http.Request, err error) {

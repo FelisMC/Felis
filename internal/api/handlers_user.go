@@ -1332,30 +1332,34 @@ func (a *API) patchServer(w http.ResponseWriter, r *http.Request, rec *ServerRec
 }
 
 func (a *API) authorizeWake(ctx context.Context, p *Principal, info *ServerInfo, rec *ServerRecord) error {
-	allowed, _, err := a.checkServerAccess(ctx, p, info.Name, rec, ActionOperate)
+	ok, err := a.wakeAdmits(ctx, p, info, rec, func() (bool, error) {
+		return a.Repo.UserInAllowlist(ctx, info.Name, p.UserID)
+	})
 	if err != nil {
 		return err
 	}
-	if allowed {
-		return nil
+	if !ok {
+		return errForbidden
+	}
+	return nil
+}
+
+// wakeAdmits is the one rule for starting a stopped server, from the panel or by joining it; p is nil for an unlinked player.
+func (a *API) wakeAdmits(ctx context.Context, p *Principal, info *ServerInfo, rec *ServerRecord, onAllowlist func() (bool, error)) (bool, error) {
+	allowed, _, err := a.checkServerAccess(ctx, p, info.Name, rec, ActionOperate)
+	if err != nil || allowed {
+		return allowed, err
 	}
 	if rec != nil && rec.Protected {
-		return errForbidden
+		return false, nil
 	}
 	switch info.AutostartPolicy {
 	case string(v1alpha1.AutostartPublic):
-		return nil
+		return true, nil
 	case string(v1alpha1.AutostartAllowlist):
-		ok, err := a.Repo.UserInAllowlist(ctx, info.Name, p.UserID)
-		if err != nil {
-			return err
-		}
-		if ok {
-			return nil
-		}
-		return errForbidden
+		return onAllowlist()
 	default:
-		return errForbidden
+		return false, nil
 	}
 }
 
