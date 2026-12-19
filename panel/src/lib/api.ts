@@ -219,12 +219,18 @@ async function fetchOK(path: string, init: RequestInit): Promise<Response> {
   } catch {
     /* the body broke off; the status still says what happened */
   }
-  throw failed(path, res.status, res.statusText, text);
+  throw failed(path, res.status, res.statusText, text, res.headers?.get("Retry-After") ?? null);
 }
 
 // failed turns a non-2xx answer into the ApiError the callers see and announces
 // the codes the app shell acts on.
-function failed(path: string, status: number, statusText: string, text: string): ApiError {
+function failed(
+  path: string,
+  status: number,
+  statusText: string,
+  text: string,
+  retryAfter: string | null,
+): ApiError {
   let parsed: unknown = null;
   try {
     parsed = JSON.parse(text);
@@ -246,6 +252,8 @@ function failed(path: string, status: number, statusText: string, text: string):
       message: statusText,
     };
   }
+  const wait = Number(retryAfter);
+  if (wait > 0) err.retry_after = wait;
   announceSetupRequired(err);
   announceSessionExpired(err, path);
   announceAccessRefused(err);
@@ -321,7 +329,7 @@ async function sendWithProgress<T>(
       settle();
       reportConnection(true);
       if (xhr.status < 200 || xhr.status >= 300) {
-        reject(failed(path, xhr.status, xhr.statusText, xhr.responseText));
+        reject(failed(path, xhr.status, xhr.statusText, xhr.responseText, xhr.getResponseHeader("Retry-After")));
         return;
       }
       try {

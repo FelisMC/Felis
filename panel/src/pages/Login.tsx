@@ -10,7 +10,7 @@ import { loginReturnPath } from "@/lib/auth";
 import { api, humanizeError } from "@/lib/api";
 import { entryAddress, loadConfig } from "@/lib/config";
 import { requestAssertion } from "@/lib/passkey";
-import type { PlatformMode } from "@/lib/types";
+import type { ApiError, PlatformMode } from "@/lib/types";
 import { opLoginDeadline, useOpLoginPoll } from "@/lib/opLoginPoll";
 import { LoginMainPanel } from "./login/LoginMainPanel";
 import { LoginOpPanel } from "./login/LoginOpPanel";
@@ -134,6 +134,12 @@ export function Login() {
     }
   }
 
+  // Waits of an hour or more come only from the per-account sign-in limit.
+  function signInError(err: unknown): string {
+    const wait = (err as Partial<ApiError> | null)?.retry_after ?? 0;
+    return wait >= 3600 ? `${humanizeError(err)} ${t("sign_in_locked_hint")}` : humanizeError(err);
+  }
+
   async function handleTOTPSubmit(e: FormEvent) {
     e.preventDefault();
     if (!email.trim() || !totpCode.trim() || submitting) return;
@@ -144,7 +150,7 @@ export function Login() {
       await refresh();
       navigate(next, { replace: true });
     } catch (err) {
-      setError(humanizeError(err));
+      setError(signInError(err));
       setSubmitting(false);
     }
   }
@@ -159,7 +165,7 @@ export function Login() {
       await refresh();
       navigate(next, { replace: true });
     } catch (err) {
-      setError(humanizeError(err));
+      setError(signInError(err));
       setSubmitting(false);
     }
   }

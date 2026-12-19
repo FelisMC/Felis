@@ -1,4 +1,5 @@
 import i18next, { type TFunction } from "i18next";
+import { formatDuration } from "./format";
 import type { ApiError } from "./types";
 
 const DOM_ERROR_KEYS: Readonly<Record<string, string>> = {
@@ -22,6 +23,7 @@ const NON_CODE_KEYS: ReadonlySet<string> = new Set([
   "session_expired",
   "forbidden",
   "payload_too_large",
+  "rate_limited_wait",
 ]);
 
 type ErrorFormatter = (err: Partial<ApiError>, t: TFunction) => string;
@@ -36,10 +38,15 @@ function formatInternalError(err: Partial<ApiError>, t: TFunction): string {
   return `${base} ${t("request_id", { id: err.request_id })}`;
 }
 
+function formatRateLimited(err: Partial<ApiError>, t: TFunction): string {
+  return err.retry_after ? t("rate_limited_wait", { wait: formatDuration(err.retry_after, t) }) : t("rate_limited");
+}
+
 const CUSTOM_ERROR_FORMATTERS: Readonly<Record<string, ErrorFormatter>> = {
   bad_request: formatWithDetail("bad_request"),
   bad_schedule: formatWithDetail("bad_schedule"),
   internal: formatInternalError,
+  rate_limited: formatRateLimited,
 };
 
 function resolveDomErrorKey(e: unknown): string | null {

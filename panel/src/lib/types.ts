@@ -751,6 +751,8 @@ export interface ApiError {
   code: string;
   message: string;
   request_id?: string;
+  /** Seconds from the Retry-After header. */
+  retry_after?: number;
 }
 
 // Keep snake_case JSON keys aligned with GET /me.
