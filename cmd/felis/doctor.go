@@ -353,7 +353,7 @@ func printDoctorReport(stdout io.Writer, r doctorReport) int {
 func findingArea(key string) string {
 	head, _, _ := strings.Cut(key, "/")
 	switch head {
-	case "kube-api", "deployment", "system-server", "server-failed", "job-failed", "reaper-stale", "node":
+	case "kube-api", "deployment", "system-server", "server-failed", "disk-scan", "job-failed", "reaper-stale", "node":
 		return "cluster"
 	case "db-backup", "db-backup-servers":
 		return "db-backup"

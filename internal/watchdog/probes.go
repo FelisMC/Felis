@@ -31,6 +31,7 @@ const (
 	controlPlaneFor = 5 * time.Minute
 	systemServerFor = 10 * time.Minute
 	failedServerFor = 5 * time.Minute
+	diskScanFor     = 15 * time.Minute
 	nodeNotReadyFor = 5 * time.Minute
 	nodePressureFor = 2 * time.Minute
 	postgresFor     = 3 * time.Minute
@@ -63,7 +64,7 @@ var controlDeployments = []struct {
 }
 
 // ClusterPrefixes retain alert state when the Kubernetes API cannot be reached.
-var ClusterPrefixes = []string{"deployment/", "system-server/", "server-failed/", "job-failed/", "reaper-stale", "node/", "k3s-certs/"}
+var ClusterPrefixes = []string{"deployment/", "system-server/", "server-failed/", "disk-scan/", "job-failed/", "reaper-stale", "node/", "k3s-certs/"}
 
 type Cluster struct {
 	Client             client.Client
@@ -97,6 +98,9 @@ func (c Cluster) Check(ctx context.Context, now time.Time) ([]Finding, error) {
 	}
 	for i := range servers.Items {
 		if f := serverFinding(&servers.Items[i], c.MinecraftNamespace); f != nil {
+			out = append(out, *f)
+		}
+		if f := diskScanFinding(&servers.Items[i], c.MinecraftNamespace, now); f != nil {
 			out = append(out, *f)
 		}
 	}
@@ -272,6 +276,22 @@ func serverFinding(ms *v1alpha1.MinecraftServer, ns string) *Finding {
 		Summary:   fmt.Sprintf("服务器 %s 启动失败（Failed）%s", ms.Name, why),
 		SummaryEN: fmt.Sprintf("server %s is Failed%s", ms.Name, why),
 		Hint:      fmt.Sprintf("kubectl -n %s describe minecraftserver %s; https://docs.felismc.com/en/operations/troubleshooting#server-failed", ns, ms.Name),
+	}
+}
+
+// diskScanFinding warns while no recent scan backs a running server's disk quota, for example because its node has no room to run one.
+func diskScanFinding(ms *v1alpha1.MinecraftServer, ns string, now time.Time) *Finding {
+	if ms.Status.Phase != v1alpha1.PhaseRunning {
+		return nil
+	}
+	if sample, ok := v1alpha1.ServerDiskSample(ms); ok && sample.FailedScans == 0 && v1alpha1.DiskSampleFresh(sample, now) {
+		return nil
+	}
+	return &Finding{
+		Key: "disk-scan/" + ms.Name, Severity: Warning, For: diskScanFor,
+		Summary:   fmt.Sprintf("服务器 %s 的磁盘用量未能统计，其磁盘配额暂不生效", ms.Name),
+		SummaryEN: fmt.Sprintf("server %s has no current disk usage measurement, so its disk quota is not enforced", ms.Name),
+		Hint:      fmt.Sprintf("kubectl -n %s get events --field-selector reason=FailedScheduling; https://docs.felismc.com/en/guide/servers#disk-quota", ns),
 	}
 }
 
