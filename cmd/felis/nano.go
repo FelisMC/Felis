@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -75,6 +76,10 @@ func cmdNano(args []string, stdout, stderr io.Writer) int {
 	} else if migrated > 0 {
 		fmt.Fprintf(stderr, "felis nano: re-encrypted %d legacy TOTP secret(s) onto dedicated factor key\n", migrated)
 	}
+	archive := &api.ArchivePolicy{Repo: api.NewPGRepo(drv.DB()), HostAudit: logAuditRetention(cfg, stdout)}
+	go retention.Loop(ctx, drv.DB(), func(ctx context.Context) retention.Policy {
+		return retention.Policy{Audit: archive.Audit(ctx)}
+	}, retentionInterval, slog.Default())
 
 	ln, err := net.Listen("tcp", *listen)
 	if err != nil {
