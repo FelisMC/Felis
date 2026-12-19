@@ -8,7 +8,7 @@ version = '0.1.0'
 // Emits Java 17 bytecode (options.release below); building needs a JDK >= 21 to read Limbo's class-file major 65.
 
 repositories {
-    // Maven Central is never asked for Limbo, so its rate limit cannot fail its lookup.
+    // Maven Central is never asked for Limbo or its NBT library, so its rate limit cannot fail their lookup.
     exclusiveContent {
         forRepository {
             maven {
@@ -16,7 +16,10 @@ repositories {
                 url = 'https://repo.loohpjames.com/repository'
             }
         }
-        filter { includeGroup 'com.loohp' }
+        filter {
+            includeGroup 'com.loohp'
+            includeGroup 'com.github.Querz'
+        }
     }
     mavenCentral()
 }
