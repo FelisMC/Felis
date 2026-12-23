@@ -112,31 +112,11 @@ export function NodeControlPanel({
   const confirmKey = inCluster ? "node_control_confirm_approve_cluster" : (confirmKeys[action] ?? "node_control_confirm_worker");
   const submitKey = submitLabelKeys[action] ?? "node_control_submit";
 
-  async function run(retry = false) {
-    if (!available || busy || (!retry && !confirmed)) return;
+  async function submit(send: () => Promise<NodeControlTask>) {
     setSubmitting(true);
     setError(null);
     try {
-      const params: Record<string, string> = {};
-      if (action === "enable-ha" && vip.trim()) {
-        params.vip = vip.trim();
-        if (vipInterface.trim()) params.vipInterface = vipInterface.trim();
-        if (vrid.trim()) params.vrid = vrid.trim();
-      }
-      const startPayload: Parameters<typeof api.startNodeTask>[0] = {
-        action,
-        confirmMaintenance: confirmed,
-      };
-      if (needsNode) startPayload.name = name.trim();
-      if (needsSSH) startPayload.sshTarget = ssh.trim();
-      if (needsIP) {
-        startPayload.externalIP = ip.trim();
-        startPayload.peers = peers.split(/[\s,]+/).filter(Boolean);
-      }
-      if (Object.keys(params).length > 0) {
-        startPayload.params = params;
-      }
-      const result: NodeControlTask = await (retry && id ? api.retryNodeTask(id) : api.startNodeTask(startPayload));
+      const result = await send();
       setId(result.id);
       setConfirmed(false);
       tasks.reload();
@@ -145,6 +125,22 @@ export function NodeControlPanel({
     } finally {
       setSubmitting(false);
     }
+  }
+
+  function start() {
+    const request: NodeControlRequest = { action, confirmMaintenance: confirmed };
+    if (needsNode) request.name = name.trim();
+    if (needsSSH) request.sshTarget = ssh.trim();
+    if (needsIP) {
+      request.externalIP = ip.trim();
+      request.peers = peers.split(/[\s,]+/).filter(Boolean);
+    }
+    if (action === "enable-ha" && vip.trim()) {
+      request.params = { vip: vip.trim() };
+      if (vipInterface.trim()) request.params.vipInterface = vipInterface.trim();
+      if (vrid.trim()) request.params.vrid = vrid.trim();
+    }
+    void submit(() => api.startNodeTask(request));
   }
 
   const showForm = inCluster
@@ -251,7 +247,7 @@ export function NodeControlPanel({
               <p className="text-sm text-muted-foreground">{t("node_control_incomplete")}</p>
             )}
             <div className="flex flex-wrap gap-3">
-              <Button disabled={!available || busy || !valid} onClick={() => void run()}>
+              <Button disabled={!available || busy || !valid} onClick={start}>
                 {submitting ? <Loader2 className="animate-spin" /> : <Play />}
                 {t(submitKey)}
               </Button>
@@ -289,7 +285,7 @@ export function NodeControlPanel({
           available={available}
           busy={busy}
           onSelectId={setId}
-          onRetry={() => void run(true)}
+          onRetry={(taskID) => void submit(() => api.retryNodeTask(taskID))}
         />
       </CardContent>
     </Card>

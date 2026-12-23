@@ -7,21 +7,20 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { InlineConfirm } from "@/components/InlineConfirm";
 import { InlineError } from "@/components/MessageLine";
 import { api, humanizeError, isNotFound } from "@/lib/api";
-import { useAsync, usePolling } from "@/lib/hooks";
+import { useAsync, useAsyncAction, usePolling } from "@/lib/hooks";
 
 export function UnfenceController({ node, onChanged }: { node: string; onChanged: () => void }) {
   const { t } = useTranslation("servers");
   const [confirming, setConfirming] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [started, setStarted] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  async function unfence() {
-    setBusy(true); setError(null);
-    try {
+  const { run, busy, message } = useAsyncAction();
+  function unfence() {
+    void run(async () => {
       await api.startNodeTask({ action: "unfence", name: node, confirmMaintenance: true });
-      setStarted(true); setConfirming(false); onChanged();
-    } catch (e) { setError(humanizeError(e)); }
-    finally { setBusy(false); }
+      setStarted(true);
+      setConfirming(false);
+      onChanged();
+    });
   }
   function renderUnfenceStatus() {
     if (started) return <p role="status" className="text-muted-foreground">{t("node_unfence_started")}</p>;
@@ -34,7 +33,7 @@ export function UnfenceController({ node, onChanged }: { node: string; onChanged
         <InlineConfirm
           open
           confirming={busy}
-          onConfirm={() => void unfence()}
+          onConfirm={unfence}
           onCancel={() => setConfirming(false)}
           confirmLabel={t("node_unfence")}
           cancelLabel={t("common:cancel")}
@@ -46,7 +45,7 @@ export function UnfenceController({ node, onChanged }: { node: string; onChanged
   }
   return <div className="basis-full space-y-2">
     {renderUnfenceStatus()}
-    {error && <InlineError message={error} />}
+    <InlineError message={message?.text} />
   </div>;
 }
 
@@ -56,8 +55,7 @@ export function MigrationDialog({ name, nodeName, stopped, onChanged }: {
   const { t } = useTranslation("servers");
   const [open, setOpen] = useState(false);
   const [target, setTarget] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { run, busy, message } = useAsyncAction();
   const [confirmAbort, setConfirmAbort] = useState(false);
   const nodes = useAsync(() => open ? api.nodes() : Promise.resolve(null), [open]);
   const controllerName = nodes.data?.find((n) => n.role === "controller")?.name;
@@ -73,25 +71,13 @@ export function MigrationDialog({ name, nodeName, stopped, onChanged }: {
   // A server without a node runs on the controller.
   const current = nodeName || controllerName;
   const workers = (nodes.data ?? []).filter((n) => n.ready && !n.fenced && ((n.approved && n.role === "worker") || n.role === "controller") && n.name !== current);
-  async function run(retry: boolean) {
-    setBusy(true); setError(null);
-    try {
-      if (retry && op) await api.retryMigration(name, op.id);
-      else await api.migrateServer(name, target);
-      progress.reload(); onChanged();
-    } catch (e) { setError(humanizeError(e)); }
-    finally { setBusy(false); }
-  }
-  // Abandoning keeps the server on its source world; the target node need not be online.
-  async function abort() {
-    if (!op) return;
-    setBusy(true); setError(null);
-    try {
-      await api.abortMigration(name, op.id);
+  function apply(action: () => Promise<unknown>) {
+    void run(async () => {
+      await action();
       setConfirmAbort(false);
-      progress.reload(); onChanged();
-    } catch (e) { setError(humanizeError(e)); }
-    finally { setBusy(false); }
+      progress.reload();
+      onChanged();
+    });
   }
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -119,11 +105,13 @@ export function MigrationDialog({ name, nodeName, stopped, onChanged }: {
           </SelectContent>
         </Select>
         {!stopped && <p className="text-sm text-muted-foreground">{t("migration_stop")}</p>}
-        <InlineError message={error} />
-        {failed ? (
+        <InlineError message={message?.text} />
+        {op?.state === "failed" ? (
           <div className="space-y-3">
             <div className="flex flex-wrap gap-2">
-              <Button onClick={() => run(true)} disabled={!stopped || busy || confirmAbort}>{t("common:try_again")}</Button>
+              <Button onClick={() => apply(() => api.retryMigration(name, op.id))} disabled={!stopped || busy || confirmAbort}>
+                {t("common:try_again")}
+              </Button>
               {!confirmAbort && (
                 <Button variant="outline" onClick={() => setConfirmAbort(true)} disabled={busy}>{t("migration_abort")}</Button>
               )}
@@ -134,7 +122,7 @@ export function MigrationDialog({ name, nodeName, stopped, onChanged }: {
                 <InlineConfirm
                   open
                   confirming={busy}
-                  onConfirm={() => void abort()}
+                  onConfirm={() => apply(() => api.abortMigration(name, op.id))}
                   onCancel={() => setConfirmAbort(false)}
                   confirmLabel={t("migration_abort")}
                   cancelLabel={t("common:cancel")}
@@ -145,7 +133,7 @@ export function MigrationDialog({ name, nodeName, stopped, onChanged }: {
           </div>
         ) : (
           <Button
-            onClick={() => run(false)}
+            onClick={() => apply(() => api.migrateServer(name, target))}
             disabled={!stopped || active || busy || progress.loading || !!progress.error || !workers.some((n) => n.name === target)}
           >
             {t("migration_start")}

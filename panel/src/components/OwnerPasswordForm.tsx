@@ -5,7 +5,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { InlineError } from "@/components/MessageLine";
-import { api, humanizeError } from "@/lib/api";
+import { api } from "@/lib/api";
+import { useAsyncAction } from "@/lib/hooks";
 
 const MIN_PASSWORD_LENGTH = 12;
 
@@ -22,35 +23,30 @@ export function OwnerPasswordForm({
   const id = useId();
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { run, busy, message } = useAsyncAction();
   const [saved, setSaved] = useState(false);
   const ready = Array.from(password).length >= MIN_PASSWORD_LENGTH && password === confirm;
-
-  async function run(action: () => Promise<unknown>, afterSave: boolean) {
-    setBusy(true);
-    setError(null);
-    setSaved(false);
-    try {
-      await action();
-      if (afterSave) {
-        setPassword("");
-        setConfirm("");
-        // A first password is confirmed by the enabled line that replaces the description.
-        setSaved(enabled);
-      }
-      await onChanged();
-    } catch (err) {
-      setError(humanizeError(err));
-    } finally {
-      setBusy(false);
-    }
-  }
 
   function save(e: FormEvent) {
     e.preventDefault();
     if (busy || !ready) return;
-    void run(() => api.ownerPasswordSet(password), true);
+    setSaved(false);
+    void run(async () => {
+      await api.ownerPasswordSet(password);
+      setPassword("");
+      setConfirm("");
+      // A first password is confirmed by the enabled line that replaces the description.
+      setSaved(enabled);
+      await onChanged();
+    });
+  }
+
+  function disable() {
+    setSaved(false);
+    void run(async () => {
+      await api.ownerPasswordDisable();
+      await onChanged();
+    });
   }
 
   return (
@@ -90,13 +86,13 @@ export function OwnerPasswordForm({
       <p className="text-xs text-muted-foreground">{t("setup_password_policy")}</p>
       {confirm !== "" && password !== confirm && <InlineError message={t("setup_password_mismatch")} />}
       {saved && <p className="text-xs text-primary">{t("setup_password_saved")}</p>}
-      <InlineError message={error} />
+      <InlineError message={message?.text} />
       <div className="flex flex-wrap gap-2">
         <Button type="submit" size="sm" loading={busy} disabled={!ready}>
           {t(enabled ? "setup_password_change" : "setup_password_submit")}
         </Button>
         {enabled && canRemove && (
-          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void run(() => api.ownerPasswordDisable(), false)}>
+          <Button variant="outline" size="sm" disabled={busy} onClick={disable}>
             {t("setup_password_disable")}
           </Button>
         )}

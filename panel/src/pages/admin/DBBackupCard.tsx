@@ -9,16 +9,7 @@ import { api, humanizeError } from "@/lib/api";
 import { useAsync, useRefreshSignal } from "@/lib/hooks";
 import { formatAbsolute, formatBytes, formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import type { DBBackupLabel } from "@/lib/types";
-import { recordState } from "./hostRecord.utils";
-
-const LABEL_KEY: Record<DBBackupLabel, string> = {
-  daily: "dbbackup_label_daily",
-  "pre-migrate": "dbbackup_label_pre_migrate",
-  "pre-restore": "dbbackup_label_pre_restore",
-  offsite: "dbbackup_label_offsite",
-  manual: "dbbackup_label_manual",
-};
+import { dbBackupLabel, recordState } from "./hostRecord.utils";
 
 function Field({ label, children, title }: { label: string; children: React.ReactNode; title?: string }) {
   return (
@@ -145,9 +136,7 @@ export function DBBackupCard({ onBackup, backupBusy = false, offsite, cluster = 
                 {formatAbsolute(last.at, locale)}
               </span>
             </Field>
-            <Field label={t("dbbackup_field_label")}>
-              {LABEL_KEY[last.label] ? t(LABEL_KEY[last.label]) : last.label}
-            </Field>
+            <Field label={t("dbbackup_field_label")}>{dbBackupLabel(last.label, t)}</Field>
             <Field label={t("dbbackup_field_size")}>
               <span className="font-mono">{formatBytes(last.size_bytes)}</span>
             </Field>

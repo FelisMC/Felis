@@ -14,14 +14,7 @@ import { formatAbsolute, formatBytes } from "@/lib/format";
 import type { AsyncState } from "@/lib/hooks";
 import { useUnsavedGuard } from "@/lib/hooks";
 import type { HostOverview } from "@/lib/types";
-
-const LABEL_KEY: Record<string, string> = {
-  daily: "dbbackup_label_daily",
-  "pre-migrate": "dbbackup_label_pre_migrate",
-  "pre-restore": "dbbackup_label_pre_restore",
-  offsite: "dbbackup_label_offsite",
-  manual: "dbbackup_label_manual",
-};
+import { dbBackupLabel } from "../hostRecord.utils";
 
 type HostTask = ReturnType<typeof useHostTask>;
 
@@ -80,7 +73,7 @@ export function DatabaseBundlesCard({ overview, db }: { overview: AsyncState<Hos
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-sm font-medium">{formatAbsolute(b.created, locale)}</span>
-                    <Badge variant="muted">{LABEL_KEY[b.label] ? t(LABEL_KEY[b.label]) : b.label}</Badge>
+                    <Badge variant="muted">{dbBackupLabel(b.label, t)}</Badge>
                     <span className="text-xs text-muted-foreground">{formatBytes(b.size)}</span>
                   </div>
                   <p className="truncate font-mono text-[11px] text-muted-foreground" title={b.name}>{b.name}</p>

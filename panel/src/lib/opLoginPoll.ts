@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "@/lib/api";
-import type { ApiError } from "@/lib/types";
+import { api, isTransient } from "@/lib/api";
 
 // The server hides invalid request states to prevent enumeration; expiry comes from the initial response.
 
@@ -27,12 +26,6 @@ function opPollDelay(failures: number): number {
 export function formatCountdown(ms: number): string {
   const total = Math.ceil(Math.max(0, ms) / 1000);
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
-}
-
-// Retry missing responses, rate limits, and server errors; permanent refusals stop polling.
-function retryable(e: unknown): boolean {
-  const status = (e as Partial<ApiError> | null)?.status;
-  return status === undefined || status === 0 || status === 429 || status >= 500;
 }
 
 export interface OpLoginPoll {
@@ -73,7 +66,7 @@ export function useOpLoginPoll(requestId: string | null, deadline: number | null
         }
       } catch (e) {
         if (cancelled) return;
-        if (!retryable(e)) {
+        if (!isTransient(e)) {
           setRetrying(false);
           setError(e);
           return;

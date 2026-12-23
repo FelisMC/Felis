@@ -223,18 +223,22 @@ export function createFormBlocker({
   return null;
 }
 
+/** ownDisplayName is the typed display name, or undefined when it adds nothing to the server name. */
+function ownDisplayName(form: CreateServerForm): string | undefined {
+  const trimmed = form.displayName.trim();
+  return trimmed && trimmed !== form.name ? trimmed : undefined;
+}
+
 export function buildMyServerPayload(
   form: CreateServerForm,
   software: SoftwareChoice,
   resources: ComputedResourceState,
   eula: boolean,
 ): SelfCreateRequest {
-  const trimmed = form.displayName.trim();
-  const displayName = trimmed && trimmed !== form.name ? trimmed : undefined;
   return {
     name: form.name,
     subdomain: form.subdomain,
-    displayName,
+    displayName: ownDisplayName(form),
     software: softwareRequest(software),
     memory: gibQuantity(resources.memoryGiB!),
     storage: gibQuantity(resources.storageGiB!),
@@ -262,12 +266,10 @@ export function buildAdminServerPayload({
   ownerId: string | undefined;
   resources: ComputedResourceState;
 }): CreateServerRequest {
-  const trimmed = form.displayName.trim();
-  const displayName = trimmed && trimmed !== form.name ? trimmed : undefined;
   return {
     name: form.name,
     subdomain: form.subdomain,
-    displayName,
+    displayName: ownDisplayName(form),
     ...(distributed ? { nodeName: form.nodeName } : {}),
     memory: gibQuantity(resources.memoryGiB!),
     storage: gibQuantity(resources.storageGiB!),

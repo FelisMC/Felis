@@ -5,18 +5,12 @@ import { useTranslation } from "react-i18next";
 import { AuthLayout } from "@/components/AuthLayout";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { api, humanizeError, type SetupState } from "@/lib/api";
-import type { ApiError } from "@/lib/types";
+import { api, humanizeError, isTransient, type SetupState } from "@/lib/api";
 import { useTier } from "@/lib/tier";
 import { useBranding } from "@/lib/branding";
 import { useConfig } from "@/lib/hooks";
 import { SetupAuthCard } from "./setup/SetupAuthCard";
 import { SetupWizard } from "./setup/SetupWizard";
-
-function retryable(e: unknown): boolean {
-  const status = (e as Partial<ApiError> | undefined)?.status;
-  return status === 0 || status === 429 || (typeof status === "number" && status >= 500);
-}
 
 // Fall back to setupStatus if a one-time token was already redeemed in a prior render while the session cookie is live.
 async function resolveSetupState(token: string | null): Promise<SetupState> {
@@ -67,7 +61,7 @@ export function Setup() {
           await refresh();
         }
       } catch (e) {
-        if (alive) setFatal({ message: humanizeError(e), retryable: retryable(e) });
+        if (alive) setFatal({ message: humanizeError(e), retryable: isTransient(e) });
       } finally {
         if (alive) setBooting(false);
       }

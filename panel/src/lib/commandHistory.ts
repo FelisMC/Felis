@@ -1,9 +1,9 @@
-export const HISTORY_PREFIX = "felis:cmd:history:";
-export const commandHistoryKey = (userID: string, name: string) => `${HISTORY_PREFIX}${userID}:${name}`;
+const HISTORY_PREFIX = "felis:cmd:history:";
+const commandHistoryKey = (userID: string, name: string) => `${HISTORY_PREFIX}${userID}:${name}`;
 
-function dropHistory(store: Storage | null): void {
-  if (!store) return;
+function dropHistory(area: "localStorage" | "sessionStorage"): void {
   try {
+    const store = window[area];
     for (let i = store.length - 1; i >= 0; i--) {
       const key = store.key(i);
       if (key?.startsWith(HISTORY_PREFIX)) store.removeItem(key);
@@ -13,11 +13,8 @@ function dropHistory(store: Storage | null): void {
   }
 }
 
-const local = () => (typeof localStorage !== "undefined" ? localStorage : null);
-const session = () => (typeof sessionStorage !== "undefined" ? sessionStorage : null);
-
 // History in localStorage outlives the tab and the account, so none is kept there.
-dropHistory(local());
+dropHistory("localStorage");
 
 export function loadCommandHistory(userID: string, name: string): string[] {
   if (!userID) return [];
@@ -39,6 +36,6 @@ export function persistCommandHistory(userID: string, name: string, history: str
 }
 
 export function clearCommandHistory(): void {
-  dropHistory(session());
-  dropHistory(local());
+  dropHistory("sessionStorage");
+  dropHistory("localStorage");
 }

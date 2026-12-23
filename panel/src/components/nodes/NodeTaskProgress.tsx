@@ -25,7 +25,7 @@ interface NodeTaskProgressProps {
   available: boolean;
   busy: boolean;
   onSelectId: (id: string) => void;
-  onRetry: () => void;
+  onRetry: (id: string) => void;
 }
 
 export function NodeTaskProgress({
@@ -92,7 +92,7 @@ export function NodeTaskProgress({
           {isJobFailed(task.state) && (
             <>
               <p className="text-sm text-muted-foreground">{t("node_control_retry_hint")}</p>
-              <Button variant="outline" disabled={!available || busy} onClick={onRetry}>
+              <Button variant="outline" disabled={!available || busy} onClick={() => onRetry(task.id)}>
                 <RefreshCw />
                 {t("node_control_retry")}
               </Button>

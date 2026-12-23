@@ -1313,4 +1313,10 @@ export function isNotFound(e: unknown): boolean {
   return e !== null && typeof e === "object" && (e as Partial<ApiError>).status === 404;
 }
 
+/** isTransient reports whether asking again may succeed: no response, a rate limit or a server error. */
+export function isTransient(e: unknown): boolean {
+  const status = e !== null && typeof e === "object" ? (e as Partial<ApiError>).status : undefined;
+  return status !== undefined && (status === 0 || status === 429 || status >= 500);
+}
+
 export { humanizeError } from "./errorMessages";
