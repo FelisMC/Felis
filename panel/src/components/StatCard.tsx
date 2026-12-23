@@ -6,12 +6,10 @@ export interface StatCardProps {
   icon: LucideIcon;
   label: string;
   value: React.ReactNode;
-  accentClass?: string;
-  accentColor?: string;
   valueClass?: string;
 }
 
-export function StatCard({ icon: Icon, label, value, accentColor, valueClass }: StatCardProps) {
+export function StatCard({ icon: Icon, label, value, valueClass }: StatCardProps) {
   return (
     <Card>
       <CardContent className="flex items-center justify-between gap-3 px-3.5 py-3">
@@ -29,7 +27,6 @@ export function StatCard({ icon: Icon, label, value, accentColor, valueClass }: 
         </div>
         <div
           className="shrink-0 rounded-md border border-border/70 bg-muted p-1.5 text-muted-foreground"
-          style={accentColor ? { color: accentColor } : undefined}
           aria-hidden="true"
         >
           <Icon className="h-4 w-4" />

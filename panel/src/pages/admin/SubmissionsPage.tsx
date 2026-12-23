@@ -1,15 +1,13 @@
 import { useCallback, useMemo, useState } from "react";
 import { CheckCircle2, CircleSlash, ClipboardCheck, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Card, CardContent } from "@/components/ui/card";
-import { StatCard } from "@/components/StatCard";
-import { PageHeader } from "@/components/PageHeader";
+import { MessageLine } from "@/components/MessageLine";
+import { Pagination } from "@/components/Pagination";
 import { SearchInput } from "@/components/SearchInput";
 import { SegmentedControl } from "@/components/SegmentedControl";
-import { cn } from "@/lib/utils";
-import { MessageLine } from "@/components/MessageLine";
-import { Loading, ErrorState, EmptyState } from "@/components/States";
-import { Pagination } from "@/components/Pagination";
+import { StatCard } from "@/components/StatCard";
+import { EmptyState, ErrorState, Loading } from "@/components/States";
+import { Card, CardContent } from "@/components/ui/card";
 import { api, errorCode, humanizeError } from "@/lib/api";
 import { useAsync, useSearchDebounce, useStepBackOnEmptyPage } from "@/lib/hooks";
 import type { Submission, SubmissionStatus } from "@/lib/types";
@@ -19,23 +17,19 @@ import { RejectSubmissionDialog } from "./submissions/RejectSubmissionDialog";
 
 const PAGE_SIZE = 10;
 
-export function SubmissionsPage({ embedded = false }: { embedded?: boolean } = {}) {
+export function SubmissionsPage() {
   const { t, i18n } = useTranslation("admin");
   const locale = i18n.language;
   const now = Date.now();
 
-  const [approving, setApproving] = useState<Submission | null>(null);
-  const [rejectDialogOpen, setRejectDialogOpen] = useState(false);
+  const [selected, setSelected] = useState<Submission | null>(null);
   const [rejectingId, setRejectingId] = useState<string | null>(null);
-  const [rejectReason, setRejectReason] = useState("");
-  const [actionError, setActionError] = useState<string | null>(null);
-
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [busyType, setBusyType] = useState<"approve" | "reject" | "delete" | null>(null);
+  const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
+  const [busy, setBusy] = useState<{ id: string; action: "approve" | "delete" } | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   // Session-only map of digests explicitly downloaded by the reviewer in this view.
   const [reviewedDigests, setReviewedDigests] = useState<Record<string, string>>({});
-  const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
 
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
@@ -60,10 +54,8 @@ export function SubmissionsPage({ embedded = false }: { embedded?: boolean } = {
   );
   const { data, error, loading, reload } = useAsync(listSubmissions, [listSubmissions], { keepPrevious: true });
   const submissions = useMemo<Submission[]>(() => data?.submissions ?? [], [data]);
-  const approvingSub = useMemo(
-    () => approving && (submissions.find((s) => s.id === approving.id) ?? approving),
-    [approving, submissions],
-  );
+  // A reload may move the submission under approval to another page.
+  const approving = selected && (submissions.find((sub) => sub.id === selected.id) ?? selected);
   const matching = data?.total ?? 0;
 
   // Stat cards and filter counts always reflect the full queue regardless of active filter.
@@ -83,44 +75,38 @@ export function SubmissionsPage({ embedded = false }: { embedded?: boolean } = {
     return reviewedDigests[sub.id] ?? sub.reviewed_sha256;
   }
 
-  function openApproveDialog(sub: Submission) {
-    setApproving(sub);
+  function selectForApproval(sub: Submission | null) {
+    setSelected(sub);
     setActionError(null);
   }
 
-  async function handleApproveConfirm(expectedDigest: string) {
-    if (!approvingSub || busyId || !expectedDigest) return;
-    setBusyId(approvingSub.id);
-    setBusyType("approve");
+  async function approve(id: string, expectedDigest: string) {
+    setBusy({ id, action: "approve" });
     setActionError(null);
     try {
-      await api.approveSubmission(approvingSub.id, expectedDigest);
-      setApproving(null);
+      await api.approveSubmission(id, expectedDigest);
+      setSelected(null);
       reload();
     } catch (err) {
       setActionError(humanizeError(err));
       // Discard stale local download digest when a newer upload replaced the context.
       if (errorCode(err) === "context_changed") {
-        setReviewedDigests(({ [approvingSub.id]: _stale, ...rest }) => rest);
+        setReviewedDigests(({ [id]: _stale, ...rest }) => rest);
         reload();
       }
     } finally {
-      setBusyId(null);
-      setBusyType(null);
+      setBusy(null);
     }
   }
 
-  function openRejectDialog(id: string) {
-    setRejectingId(id);
-    setRejectReason("");
-    setActionError(null);
-    setRejectDialogOpen(true);
+  async function reject(reason: string) {
+    if (!rejectingId) return;
+    await api.rejectSubmission(rejectingId, reason);
+    reload();
   }
 
-  async function handleDelete(id: string) {
-    if (busyId) return;
-    setBusyId(id);
-    setBusyType("delete");
+  async function remove(id: string) {
+    setBusy({ id, action: "delete" });
     setActionError(null);
     try {
       await api.deleteSubmission(id);
@@ -129,30 +115,11 @@ export function SubmissionsPage({ embedded = false }: { embedded?: boolean } = {
     } catch (err) {
       setActionError(humanizeError(err));
     } finally {
-      setBusyId(null);
-      setBusyType(null);
+      setBusy(null);
     }
   }
 
-  async function handleRejectSubmit(e?: React.FormEvent) {
-    e?.preventDefault();
-    if (!rejectingId || !rejectReason.trim()) return;
-    setBusyId(rejectingId);
-    setBusyType("reject");
-    setActionError(null);
-    try {
-      await api.rejectSubmission(rejectingId, rejectReason.trim());
-      setRejectDialogOpen(false);
-      reload();
-    } catch (err) {
-      setActionError(humanizeError(err));
-    } finally {
-      setBusyId(null);
-      setBusyType(null);
-    }
-  }
-
-  async function handleDownloadContext(sub: Submission) {
+  async function downloadContext(sub: Submission) {
     setActionError(null);
     setDownloadingId(sub.id);
     try {
@@ -168,34 +135,73 @@ export function SubmissionsPage({ embedded = false }: { embedded?: boolean } = {
     }
   }
 
+  function renderList() {
+    if (loading && !data) return <div className="py-12"><Loading /></div>;
+    if (error) return <div className="py-12"><ErrorState error={error} onRetry={reload} /></div>;
+    if (submissions.length === 0) {
+      return (
+        <div className="p-4">
+          <EmptyState
+            title={t(filtering ? "search_no_results" : "no_submissions_title")}
+            hint={t(filtering ? "search_no_results_hint" : "no_submissions_hint")}
+          />
+        </div>
+      );
+    }
+    return (
+      <>
+        <div className="hidden md:grid grid-cols-12 gap-3 px-4 py-2.5 text-[11px] font-semibold text-muted-foreground border-b select-none">
+          <div className="col-span-4">{t("table_display_name")}</div>
+          <div className="col-span-3">{t("table_submitted_by")}</div>
+          <div className="col-span-2 text-center">{t("table_status")}</div>
+          <div className="col-span-2">{t("table_created_at")}</div>
+          <div className="col-span-1 text-right">{t("table_action")}</div>
+        </div>
+
+        <div className="divide-y divide-border select-text">
+          {submissions.map((sub) => (
+            <AdminSubmissionRow
+              key={sub.id}
+              sub={sub}
+              locale={locale}
+              now={now}
+              isExpanded={expandedId === sub.id}
+              anyBusy={busy !== null}
+              isBusyApprove={busy?.id === sub.id && busy.action === "approve"}
+              isBusyDelete={busy?.id === sub.id && busy.action === "delete"}
+              anyDownloading={downloadingId !== null}
+              isDownloading={downloadingId === sub.id}
+              confirmingDelete={confirmingDelete === sub.id}
+              reviewedDigest={reviewedDigestOf(sub)}
+              onToggleExpand={() => setExpandedId(expandedId === sub.id ? null : sub.id)}
+              onOpenApprove={() => selectForApproval(sub)}
+              onOpenReject={() => setRejectingId(sub.id)}
+              onRequestDelete={() => setConfirmingDelete(sub.id)}
+              onConfirmDelete={() => void remove(sub.id)}
+              onCancelDelete={() => setConfirmingDelete(null)}
+              onDownloadContext={() => void downloadContext(sub)}
+            />
+          ))}
+        </div>
+
+        {matching > PAGE_SIZE && (
+          <div className="p-4 border-t">
+            <Pagination page={page} pageSize={PAGE_SIZE} total={matching} onChange={setPage} />
+          </div>
+        )}
+      </>
+    );
+  }
+
   return (
     <div className="space-y-4">
-      {!embedded && (
-        <PageHeader icon={ClipboardCheck} title={t("submissions_title")} subtitle={t("submissions_subtitle")} />
-      )}
-
-      {actionError && <MessageLine kind="error" message={actionError} compact />}
+      {actionError && !approving && <MessageLine kind="error" message={actionError} compact />}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
         <StatCard icon={ClipboardCheck} label={t("filter_all")} value={stats.total} />
-        <StatCard
-          icon={Loader2}
-          label={t("status_pending_review")}
-          value={stats.pending}
-          accentClass={cn(stats.pending > 0 && "text-amber-500 bg-amber-500/10")}
-        />
-        <StatCard
-          icon={CheckCircle2}
-          label={t("status_approved")}
-          value={stats.approved}
-          accentClass="text-emerald-500 bg-emerald-500/10"
-        />
-        <StatCard
-          icon={CircleSlash}
-          label={t("status_rejected")}
-          value={stats.rejected}
-          accentClass="text-rose-500 bg-rose-500/10"
-        />
+        <StatCard icon={Loader2} label={t("status_pending_review")} value={stats.pending} />
+        <StatCard icon={CheckCircle2} label={t("status_approved")} value={stats.approved} />
+        <StatCard icon={CircleSlash} label={t("status_rejected")} value={stats.rejected} />
       </div>
 
       <Card className="w-full">
@@ -217,105 +223,29 @@ export function SubmissionsPage({ embedded = false }: { embedded?: boolean } = {
               ]}
             />
           </div>
-
-          {(() => {
-            if (loading && !data) return <div className="py-12"><Loading /></div>;
-            if (error) return <div className="py-12"><ErrorState error={error} onRetry={reload} /></div>;
-            if (submissions.length === 0) {
-              return (
-                <div className="p-4 border-b-0">
-                  <EmptyState
-                    title={filtering ? t("search_no_results") : t("no_submissions_title")}
-                    hint={filtering ? t("search_no_results_hint") : t("no_submissions_hint")}
-                  />
-                </div>
-              );
-            }
-            return (
-              <div className="w-full">
-                <div className="hidden md:grid grid-cols-12 gap-3 px-4 py-2.5 text-[11px] font-semibold text-muted-foreground border-b select-none">
-                  <div className="col-span-4">{t("table_display_name")}</div>
-                  <div className="col-span-3">{t("table_submitted_by")}</div>
-                  <div className="col-span-2 text-center">{t("table_status")}</div>
-                  <div className="col-span-2">{t("table_created_at")}</div>
-                  <div className="col-span-1 text-right">{t("table_action")}</div>
-                </div>
-
-                <div className="divide-y divide-border select-text">
-                  {submissions.map((sub) => (
-                    <AdminSubmissionRow
-                      key={sub.id}
-                      sub={sub}
-                      locale={locale}
-                      now={now}
-                      isExpanded={expandedId === sub.id}
-                      anyBusy={!!busyId}
-                      isBusyApprove={busyId === sub.id && busyType === "approve"}
-                      isBusyReject={busyId === sub.id && busyType === "reject"}
-                      isBusyDelete={busyId === sub.id && busyType === "delete"}
-                      anyDownloading={!!downloadingId}
-                      isDownloading={downloadingId === sub.id}
-                      confirmingDelete={confirmingDelete === sub.id}
-                      reviewedDigest={reviewedDigestOf(sub)}
-                      onToggleExpand={() => setExpandedId(expandedId === sub.id ? null : sub.id)}
-                      onOpenApprove={() => openApproveDialog(sub)}
-                      onOpenReject={() => openRejectDialog(sub.id)}
-                      onRequestDelete={() => setConfirmingDelete(sub.id)}
-                      onConfirmDelete={() => handleDelete(sub.id)}
-                      onCancelDelete={() => setConfirmingDelete(null)}
-                      onDownloadContext={() => handleDownloadContext(sub)}
-                    />
-                  ))}
-                </div>
-
-                {matching > PAGE_SIZE && (
-                  <div className="p-4 border-t">
-                    <Pagination page={page} pageSize={PAGE_SIZE} total={matching} onChange={setPage} />
-                  </div>
-                )}
-              </div>
-            );
-          })()}
+          {renderList()}
         </CardContent>
       </Card>
 
       <ApproveSubmissionDialog
-        submission={approvingSub}
-        reviewedDigest={approvingSub ? reviewedDigestOf(approvingSub) : undefined}
+        submission={approving}
+        reviewedDigest={approving ? reviewedDigestOf(approving) : undefined}
         locale={locale}
         now={now}
-        busy={!!busyId}
-        approving={!!busyId && busyType === "approve"}
-        downloading={approvingSub ? downloadingId === approvingSub.id : false}
-        anyDownloading={!!downloadingId}
-        error={approvingSub ? actionError : null}
-        onOpenChange={(o) => {
-          if (!o) {
-            setApproving(null);
-            setActionError(null);
-          }
-        }}
-        onDownloadContext={() => {
-          if (approvingSub) void handleDownloadContext(approvingSub);
-        }}
-        onConfirm={(digest) => void handleApproveConfirm(digest)}
+        busy={busy !== null}
+        approving={busy?.action === "approve"}
+        downloading={approving !== null && downloadingId === approving.id}
+        anyDownloading={downloadingId !== null}
+        error={actionError}
+        onOpenChange={(open) => !open && selectForApproval(null)}
+        onDownloadContext={() => approving && void downloadContext(approving)}
+        onConfirm={(digest) => approving && void approve(approving.id, digest)}
       />
 
       <RejectSubmissionDialog
-        open={rejectDialogOpen}
-        reason={rejectReason}
-        busy={!!busyId}
-        rejecting={!!busyId && busyType === "reject"}
-        onOpenChange={(o) => {
-          setRejectDialogOpen(o);
-          if (!o) {
-            setRejectingId(null);
-            setRejectReason("");
-            setActionError(null);
-          }
-        }}
-        onReasonChange={setRejectReason}
-        onSubmit={handleRejectSubmit}
+        open={rejectingId !== null}
+        onClose={() => setRejectingId(null)}
+        onReject={reject}
       />
     </div>
   );

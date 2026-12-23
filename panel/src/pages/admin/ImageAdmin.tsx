@@ -1,322 +1,131 @@
-import { useState, useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Boxes, CheckCircle2, CircleSlash, Plus, Trash2, Wrench } from "lucide-react";
+import { Boxes, CheckCircle2, CircleSlash, Wrench } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { PageHeaderActionPortal } from "@/components/PageHeader";
+import { Pagination } from "@/components/Pagination";
 import { SearchInput } from "@/components/SearchInput";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { StatCard } from "@/components/StatCard";
-import { PageHeader, PageHeaderActionPortal } from "@/components/PageHeader";
-import { useTranslation } from "react-i18next";
-import type { TFunction } from "i18next";
+import { EmptyState, ErrorState, Loading } from "@/components/States";
 import { Card, CardContent } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { ConfirmFooter } from "@/components/ConfirmFooter";
-import { ConfirmDialog } from "@/components/ConfirmDialog";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
-import { MessageLine } from "@/components/MessageLine";
-import { Loading, ErrorState, EmptyState } from "@/components/States";
-import { Pagination } from "@/components/Pagination";
-import { api, humanizeError } from "@/lib/api";
-import { useAsync } from "@/lib/hooks";
+import { api } from "@/lib/api";
+import { useAsync, useStepBackOnEmptyPage } from "@/lib/hooks";
+import { AddImageDialog } from "./images/AddImageDialog";
+import { ImageRow } from "./images/ImageRow";
+import { filterImages, PAGE_SIZE, type ImageStatusFilter } from "./images/images.utils";
 
-const PAGE_SIZE = 10;
-
-// The image_whitelist.source values Felis writes itself (build.Source* in Go); any other shows as stored.
-const SOURCE_KEYS: Record<string, string> = {
-  built: "image_source_built",
-  external: "image_source_external",
-  recommended: "image_source_recommended",
-};
-
-function sourceLabel(source: string, t: TFunction): string {
-  const key = SOURCE_KEYS[source];
-  return key ? t(key) : source;
-}
-
-export function ImageAdmin({
-  embedded = false,
-  actionsHost,
-}: { embedded?: boolean; actionsHost?: HTMLElement | null } = {}) {
+export function ImageAdmin({ actionsHost }: { actionsHost: HTMLElement | null }) {
   const { t } = useTranslation("admin");
-  const { data, error, loading, reload } = useAsync(() => api.listImages(), []);
+  const { data, error, loading, reload } = useAsync(api.listImages, []);
+  // One row is enough, because the answer carries the total.
+  const builds = useAsync(() => api.listBuilds({ limit: 1 }), []);
   const images = useMemo(() => data ?? [], [data]);
-
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [newImageRef, setNewImageRef] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
   const [removeRef, setRemoveRef] = useState<string | null>(null);
-
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"all" | "enabled" | "disabled">("all");
+  const [status, setStatus] = useState<ImageStatusFilter>("all");
   const [page, setPage] = useState(1);
 
-  const stats = useMemo(() => {
-    const total = images.length;
-    const enabled = images.filter((img) => img.enabled).length;
-    const disabled = total - enabled;
-    return { total, enabled, disabled };
-  }, [images]);
-  const { total, enabled, disabled } = stats;
-  // One row is enough, because the answer carries the total.
-  const buildsQ = useAsync(() => api.listBuilds({ limit: 1 }), []);
+  const enabled = images.filter((image) => image.enabled).length;
+  const disabled = images.length - enabled;
+  const matching = useMemo(() => filterImages(images, search, status, t), [images, search, status, t]);
+  const start = (page - 1) * PAGE_SIZE;
+  const shown = matching.slice(start, start + PAGE_SIZE);
+  useStepBackOnEmptyPage(shown.length === 0 && page > 1, setPage);
 
-  const filteredImages = useMemo(() => {
-    let list = [...images];
-    
-    if (search.trim()) {
-      const q = search.toLowerCase();
-      list = list.filter(
-        (img) =>
-          img.image_ref.toLowerCase().includes(q) ||
-          (img.source &&
-            (img.source.toLowerCase().includes(q) ||
-              sourceLabel(img.source, t).toLowerCase().includes(q)))
-      );
-    }
-
-    if (statusFilter === "enabled") {
-      list = list.filter((img) => img.enabled);
-    } else if (statusFilter === "disabled") {
-      list = list.filter((img) => !img.enabled);
-    }
-
-    return list;
-  }, [images, search, statusFilter, t]);
-
-  // Reset page when filter changes
-  const lastFilterKey = `${search}-${statusFilter}`;
-  const [prevFilterKey, setPrevFilterKey] = useState(lastFilterKey);
-  if (prevFilterKey !== lastFilterKey) {
-    setPage(1);
-    setPrevFilterKey(lastFilterKey);
-  }
-
-  const paginatedImages = useMemo(() => {
-    const start = (page - 1) * PAGE_SIZE;
-    return filteredImages.slice(start, start + PAGE_SIZE);
-  }, [filteredImages, page]);
-
-  async function handleAdd(e?: React.FormEvent) {
-    e?.preventDefault();
-    if (!newImageRef.trim()) return;
-    setSubmitting(true);
-    setSubmitError(null);
-    try {
-      await api.addImage(newImageRef.trim());
-      setNewImageRef("");
-      setDialogOpen(false);
-      reload();
-    } catch (err) {
-      setSubmitError(humanizeError(err));
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  async function handleRemove(imageRef: string) {
-    await api.removeImage(imageRef);
+  async function remove() {
+    if (!removeRef) return;
+    await api.removeImage(removeRef);
     reload();
   }
 
-  const addDialog = (
-    <Dialog open={dialogOpen} onOpenChange={(o) => {
-      setDialogOpen(o);
-      if (!o) {
-        setNewImageRef("");
-        setSubmitError(null);
-      }
-    }}>
-      <DialogTrigger asChild>
-        <Button size="sm" className="gap-1.5 shrink-0">
-          <Plus className="h-4 w-4" /> {t("add_image_btn")}
-        </Button>
-      </DialogTrigger>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{t("add_image_title")}</DialogTitle>
-          <DialogDescription>
-            {t("add_image_desc")}
-          </DialogDescription>
-        </DialogHeader>
-        <form onSubmit={handleAdd} className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="imageRefInput">
-              {t("image_ref_label")} *
-            </Label>
-            <Input
-              id="imageRefInput"
-              placeholder={t("image_ref_placeholder")}
-              value={newImageRef}
-              onChange={(e) => setNewImageRef(e.target.value)}
-              disabled={submitting}
-              required
-            />
-          </div>
-          {submitError && <MessageLine kind="error" message={submitError} compact />}
-          <ConfirmFooter
-            onCancel={() => setDialogOpen(false)}
-            onConfirm={() => handleAdd()}
-            disabled={submitting || !newImageRef.trim()}
-            loading={submitting}
-            cancelLabel={t("common:cancel")}
-            confirmLabel={t("add_image_btn")}
+  function renderList() {
+    if (loading && !data) return <div className="py-12"><Loading /></div>;
+    if (error) return <div className="py-12"><ErrorState error={error} onRetry={reload} /></div>;
+    if (matching.length === 0) {
+      const filtered = search.trim() !== "" || status !== "all";
+      return (
+        <div className="p-4">
+          <EmptyState
+            title={t(filtered ? "search_no_results" : "no_images_title")}
+            hint={t(filtered ? "search_no_results_hint" : "no_images_hint")}
           />
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
+        </div>
+      );
+    }
+    return (
+      <>
+        <div className="hidden select-none grid-cols-12 gap-3 border-b border-border/60 bg-muted px-3.5 py-2 text-[11px] text-muted-foreground md:grid">
+          <div className="col-span-7">{t("table_ref")}</div>
+          <div className="col-span-2">{t("table_source")}</div>
+          <div className="col-span-2 text-center">{t("table_status")}</div>
+          <div className="col-span-1 text-right">{t("table_action")}</div>
+        </div>
+        <div className="divide-y divide-border/50 select-text">
+          {shown.map((image) => (
+            <ImageRow key={image.image_ref} image={image} onRemove={() => setRemoveRef(image.image_ref)} />
+          ))}
+        </div>
+        {matching.length > PAGE_SIZE && (
+          <div className="p-4 border-t">
+            <Pagination page={page} pageSize={PAGE_SIZE} total={matching.length} onChange={setPage} />
+          </div>
+        )}
+      </>
+    );
+  }
 
   return (
     <div className="space-y-4">
-      {embedded ? (
-        <PageHeaderActionPortal host={actionsHost}>{addDialog}</PageHeaderActionPortal>
-      ) : (
-        <PageHeader icon={Boxes} title={t("images_title")} subtitle={t("images_subtitle")} actions={addDialog} className="mb-6" />
-      )}
+      <PageHeaderActionPortal host={actionsHost}>
+        <AddImageDialog onAdded={reload} />
+      </PageHeaderActionPortal>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
-        <StatCard icon={Boxes} label={t("filter_all")} value={total} accentClass="text-primary bg-primary/10" />
-        <StatCard icon={CheckCircle2} label={t("enabled")} value={enabled} accentClass="text-emerald-500 bg-emerald-500/10" />
-        <StatCard icon={CircleSlash} label={t("disabled")} value={disabled} accentClass="text-zinc-500 bg-zinc-500/10" />
+        <StatCard icon={Boxes} label={t("filter_all")} value={images.length} />
+        <StatCard icon={CheckCircle2} label={t("enabled")} value={enabled} />
+        <StatCard icon={CircleSlash} label={t("disabled")} value={disabled} />
         <Link
-          to={embedded ? "/admin/images?tab=builds" : "/admin/builds"}
+          to="/admin/images?tab=builds"
           className="block rounded-lg transition-shadow hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <StatCard
-            icon={Wrench}
-            label={t("builds_title")}
-            value={buildsQ.data ? buildsQ.data.total : "—"}
-            accentClass="text-primary bg-primary/10"
-          />
+          <StatCard icon={Wrench} label={t("builds_title")} value={builds.data?.total ?? "—"} />
         </Link>
       </div>
 
       <Card className="w-full overflow-hidden">
         <CardContent className="p-0">
           <div className="flex flex-col gap-2.5 border-b border-border/60 px-3.5 py-2.5 sm:flex-row">
-            <SearchInput value={search} onChange={setSearch} placeholder={t("images_search_placeholder")} />
+            <SearchInput
+              value={search}
+              onChange={(next) => {
+                setSearch(next);
+                setPage(1);
+              }}
+              placeholder={t("images_search_placeholder")}
+            />
             <SegmentedControl
               label={t("table_status")}
-              value={statusFilter}
-              onChange={(key) => {
-                setStatusFilter(key);
+              value={status}
+              onChange={(next) => {
+                setStatus(next);
                 setPage(1);
               }}
               segments={[
-                { key: "all", label: t("filter_all"), count: stats.total },
-                { key: "enabled", label: t("filter_enabled"), count: stats.enabled },
-                { key: "disabled", label: t("filter_disabled"), count: stats.disabled },
+                { key: "all", label: t("filter_all"), count: images.length },
+                { key: "enabled", label: t("filter_enabled"), count: enabled },
+                { key: "disabled", label: t("filter_disabled"), count: disabled },
               ]}
             />
           </div>
-
-          {(() => {
-            if (loading && !data) return <div className="py-12"><Loading /></div>;
-            if (error) return <div className="py-12"><ErrorState error={error} onRetry={reload} /></div>;
-            if (filteredImages.length === 0) {
-              const filtered = Boolean(search.trim() || statusFilter !== "all");
-              return (
-                <div className="p-4 border-b-0">
-                  <EmptyState
-                    title={filtered ? t("search_no_results") : t("no_images_title")}
-                    hint={filtered ? t("search_no_results_hint") : t("no_images_hint")}
-                  />
-                </div>
-              );
-            }
-            return (
-              <div className="w-full">
-              <div className="hidden select-none grid-cols-12 gap-3 border-b border-border/60 bg-muted px-3.5 py-2 text-[11px] font-normal text-muted-foreground md:grid">
-                <div className="col-span-7">{t("table_ref")}</div>
-                <div className="col-span-2">{t("table_source")}</div>
-                <div className="col-span-2 text-center">{t("table_status")}</div>
-                <div className="col-span-1 text-right">{t("table_action")}</div>
-              </div>
-
-              <div className="divide-y divide-border/50 select-text">
-                {paginatedImages.map((img) => (
-                  <div
-                    key={img.image_ref}
-                    className={`grid grid-cols-1 md:grid-cols-12 gap-3 items-center px-4 py-2 text-xs transition-colors ${
-                      img.enabled
-                        ? "hover:bg-accent/40 text-foreground"
-                        : "bg-muted/10 text-muted-foreground/80 opacity-60 hover:bg-muted/20"
-                    }`}
-                  >
-                    <div className="col-span-7 flex items-center gap-2.5 min-w-0 py-1">
-                      <Boxes className="h-3.5 w-3.5 shrink-0 text-muted-foreground/60" />
-                      <span className="font-mono font-medium truncate select-all" title={img.image_ref}>
-                        {img.image_ref}
-                      </span>
-                    </div>
-
-                    <div className="col-span-2 py-1">
-                      {img.source ? (
-                        <Badge variant="outline" className="text-[10px] px-1.5 py-0 font-medium capitalize">
-                          {sourceLabel(img.source, t)}
-                        </Badge>
-                      ) : (
-                        <span className="text-muted-foreground/60">—</span>
-                      )}
-                    </div>
-
-                    <div className="col-span-2 md:text-center py-1">
-                      {img.enabled ? (
-                        <Badge variant="default" className="text-[10px] px-1.5 py-0 font-semibold">
-                          <CheckCircle2 className="h-3 w-3 mr-1 shrink-0" /> {t("enabled")}
-                        </Badge>
-                      ) : (
-                        <Badge variant="muted" className="text-[10px] px-1.5 py-0 font-semibold">
-                          <CircleSlash className="h-3 w-3 mr-1 shrink-0" /> {t("disabled")}
-                        </Badge>
-                      )}
-                    </div>
-
-                    <div className="col-span-1 text-right py-1">
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => setRemoveRef(img.image_ref)}
-                        className="h-8 w-8 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
-                        aria-label={t("delete_image_tooltip")}
-                        title={t("delete_image_tooltip")}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              {filteredImages.length > PAGE_SIZE && (
-                <div className="p-4 border-t">
-                  <Pagination
-                    page={page}
-                    pageSize={PAGE_SIZE}
-                    total={filteredImages.length}
-                    onChange={setPage}
-                  />
-                </div>
-              )}
-              </div>
-            );
-          })()}
+          {renderList()}
         </CardContent>
       </Card>
 
       <ConfirmDialog
         open={removeRef !== null}
-        onOpenChange={(o) => !o && setRemoveRef(null)}
+        onOpenChange={(open) => !open && setRemoveRef(null)}
         title={t("delete_image_title")}
         description={
           <>
@@ -325,7 +134,7 @@ export function ImageAdmin({
           </>
         }
         confirmLabel={t("delete_image_confirm")}
-        onConfirm={() => handleRemove(removeRef!)}
+        onConfirm={remove}
       />
     </div>
   );

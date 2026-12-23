@@ -15,7 +15,6 @@ interface AdminSubmissionRowProps {
   isExpanded: boolean;
   anyBusy: boolean;
   isBusyApprove: boolean;
-  isBusyReject: boolean;
   isBusyDelete: boolean;
   anyDownloading: boolean;
   isDownloading: boolean;
@@ -37,7 +36,6 @@ export function AdminSubmissionRow({
   isExpanded,
   anyBusy,
   isBusyApprove,
-  isBusyReject,
   isBusyDelete,
   anyDownloading,
   isDownloading,
@@ -120,13 +118,13 @@ export function AdminSubmissionRow({
                   aria-label={t("reject_btn")}
                   title={t("reject_btn")}
                 >
-                  {isBusyReject ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <X className="h-3.5 w-3.5" />}
+                  <X className="h-3.5 w-3.5" />
                 </Button>
               </>
             )}
             {confirmingDelete ? (
               <InlineConfirm
-                open={true}
+                open
                 confirming={isBusyDelete}
                 onConfirm={onConfirmDelete}
                 onCancel={onCancelDelete}
@@ -147,7 +145,7 @@ export function AdminSubmissionRow({
                 aria-label={t("delete_submission_btn")}
                 title={t("delete_submission_btn")}
               >
-                {isBusyDelete ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                <Trash2 className="h-3.5 w-3.5" />
               </Button>
             )}
           </div>

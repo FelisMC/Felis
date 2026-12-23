@@ -21,7 +21,6 @@ import {
   useStepBackOnEmptyPage,
 } from "@/lib/hooks";
 import type { Submission, SubmissionStatus } from "@/lib/types";
-import { cn } from "@/lib/utils";
 import { MySubmissionRow } from "./submissions/MySubmissionRow";
 import { SubmitModpackDialog } from "./submissions/SubmitModpackDialog";
 import { PAGE_SIZE } from "./submissions/mySubmissions.utils";
@@ -107,6 +106,55 @@ export function MySubmissionsPage() {
     );
   }
 
+  function renderList() {
+    if (loading && !data) return <div className="py-12"><Loading /></div>;
+    if (fetchError && !data) return <div className="py-12"><ErrorState error={fetchError} onRetry={reload} /></div>;
+    if (submissions.length === 0) {
+      return (
+        <div className="p-4">
+          <EmptyState
+            title={t(filtering ? "search_no_results" : "no_submissions_title")}
+            hint={t(filtering ? "search_no_results_hint" : "no_submissions_hint")}
+          />
+        </div>
+      );
+    }
+    return (
+      <>
+        <div className="hidden md:grid grid-cols-12 gap-3 px-4 py-2.5 text-[11px] font-semibold text-muted-foreground border-b select-none">
+          <div className="col-span-6">{t("table_display_name")}</div>
+          <div className="col-span-3 text-center">{t("table_status")}</div>
+          <div className="col-span-3">{t("table_created_at")}</div>
+        </div>
+
+        <div className="divide-y divide-border/60">
+          {submissions.map((sub) => (
+            <MySubmissionRow
+              key={sub.id}
+              sub={sub}
+              locale={locale}
+              now={now}
+              isExpanded={expandedId === sub.id}
+              onToggleExpand={() => setExpandedId(expandedId === sub.id ? null : sub.id)}
+              confirmingWithdraw={confirmingWithdraw === sub.id}
+              withdrawing={withdrawing === sub.id}
+              anyWithdrawing={withdrawing !== null}
+              onRequestWithdraw={() => setConfirmingWithdraw(sub.id)}
+              onCancelWithdraw={() => setConfirmingWithdraw(null)}
+              onConfirmWithdraw={() => void handleWithdraw(sub.id)}
+            />
+          ))}
+        </div>
+
+        {matching > PAGE_SIZE && (
+          <div className="p-4 border-t">
+            <Pagination page={page} total={matching} pageSize={PAGE_SIZE} onChange={setPage} />
+          </div>
+        )}
+      </>
+    );
+  }
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -127,14 +175,9 @@ export function MySubmissionsPage() {
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
         <StatCard icon={ClipboardCheck} label={t("filter_all")} value={stats.total} />
-        <StatCard
-          icon={Loader2}
-          label={t("status_pending_review")}
-          value={stats.pending}
-          accentClass={cn(stats.pending > 0 && "text-amber-500 bg-amber-500/10")}
-        />
-        <StatCard icon={CheckCircle} label={t("status_approved")} value={stats.approved} accentClass="text-emerald-500 bg-emerald-500/10" />
-        <StatCard icon={CircleSlash} label={t("status_rejected")} value={stats.rejected} accentClass="text-rose-500 bg-rose-500/10" />
+        <StatCard icon={Loader2} label={t("status_pending_review")} value={stats.pending} />
+        <StatCard icon={CheckCircle} label={t("status_approved")} value={stats.approved} />
+        <StatCard icon={CircleSlash} label={t("status_rejected")} value={stats.rejected} />
       </div>
 
       <Card className="w-full">
@@ -157,58 +200,7 @@ export function MySubmissionsPage() {
             />
           </div>
 
-          {(() => {
-            if (loading && !data) {
-              return <div className="py-12"><Loading /></div>;
-            }
-            if (fetchError && !data) {
-              return <div className="py-12"><ErrorState error={fetchError} onRetry={reload} /></div>;
-            }
-            if (submissions.length === 0) {
-              return (
-                <div className="p-4 border-b-0">
-                  <EmptyState
-                    title={filtering ? t("search_no_results") : t("no_submissions_title")}
-                    hint={filtering ? t("search_no_results_hint") : t("no_submissions_hint")}
-                  />
-                </div>
-              );
-            }
-            return (
-              <div className="w-full">
-                <div className="hidden md:grid grid-cols-12 gap-3 px-4 py-2.5 text-[11px] font-semibold text-muted-foreground border-b select-none">
-                  <div className="col-span-6">{t("table_display_name")}</div>
-                  <div className="col-span-3 text-center">{t("table_status")}</div>
-                  <div className="col-span-3">{t("table_created_at")}</div>
-                </div>
-
-                <div className="divide-y divide-border/60">
-                  {submissions.map((sub) => (
-                    <MySubmissionRow
-                      key={sub.id}
-                      sub={sub}
-                      locale={locale}
-                      now={now}
-                      isExpanded={expandedId === sub.id}
-                      onToggleExpand={() => setExpandedId(expandedId === sub.id ? null : sub.id)}
-                      confirmingWithdraw={confirmingWithdraw === sub.id}
-                      withdrawing={withdrawing === sub.id}
-                      anyWithdrawing={withdrawing !== null}
-                      onRequestWithdraw={() => setConfirmingWithdraw(sub.id)}
-                      onCancelWithdraw={() => setConfirmingWithdraw(null)}
-                      onConfirmWithdraw={() => void handleWithdraw(sub.id)}
-                    />
-                  ))}
-                </div>
-
-                {matching > PAGE_SIZE && (
-                  <div className="p-4 border-t">
-                    <Pagination page={page} total={matching} pageSize={PAGE_SIZE} onChange={setPage} />
-                  </div>
-                )}
-              </div>
-            );
-          })()}
+          {renderList()}
         </CardContent>
       </Card>
 

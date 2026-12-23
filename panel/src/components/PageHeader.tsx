@@ -42,9 +42,8 @@ export function PageHeaderActionPortal({
   host,
   children,
 }: {
-  host?: HTMLElement | null;
+  host: HTMLElement | null;
   children: React.ReactNode;
 }) {
-  if (host === undefined) return <div className="flex items-center justify-end">{children}</div>;
   return host ? createPortal(children, host) : null;
 }

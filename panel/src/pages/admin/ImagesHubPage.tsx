@@ -102,8 +102,8 @@ export function ImagesHubPage() {
         }
       />
 
-      {tab === "images" && <ImageAdmin embedded actionsHost={actionsSlot} />}
-      {tab === "builds" && <ImageBuildPage embedded actionsHost={actionsSlot} />}
+      {tab === "images" && <ImageAdmin actionsHost={actionsSlot} />}
+      {tab === "builds" && <ImageBuildPage actionsHost={actionsSlot} />}
       {tab === "submissions" && (
         <div className="space-y-4">
           {isOwner && (
@@ -127,7 +127,7 @@ export function ImagesHubPage() {
               </CardContent>
             </Card>
           )}
-          <SubmissionsPage embedded />
+          <SubmissionsPage />
         </div>
       )}
     </div>
