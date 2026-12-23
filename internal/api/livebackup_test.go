@@ -74,10 +74,14 @@ func (c *liveCluster) ReleaseLiveBackupWorld(_ context.Context, job string) erro
 type scriptedConsole struct {
 	replies map[string]string
 	fail    map[string]bool
+	unsent  bool
 	got     []string
 }
 
 func (s *scriptedConsole) RunCommand(_ context.Context, name, command string) (string, error) {
+	if s.unsent {
+		return "", errConsoleUnsent
+	}
 	s.got = append(s.got, command)
 	if s.fail[command] {
 		return "", ErrConsoleUnavailable
@@ -159,10 +163,11 @@ func TestLiveBackupFreezesCopiesAndThaws(t *testing.T) {
 
 func TestLiveBackupUndoesAFailedStart(t *testing.T) {
 	for name, setup := range map[string]func(*liveFixture){
-		"save-off refused":   func(f *liveFixture) { f.console.fail["save-off"] = true },
-		"flush timed out":    func(f *liveFixture) { f.console.fail["save-all flush"] = true },
-		"job not created":    func(f *liveFixture) { f.backup.err = errors.New("cluster down") },
-		"freeze not written": func(f *liveFixture) { f.cl.saveErr = errors.New("conflict") },
+		"save-off unanswered": func(f *liveFixture) { f.console.fail["save-off"] = true },
+		"console unreachable": func(f *liveFixture) { f.console.unsent = true },
+		"flush timed out":     func(f *liveFixture) { f.console.fail["save-all flush"] = true },
+		"job not created":     func(f *liveFixture) { f.backup.err = errors.New("cluster down") },
+		"freeze not written":  func(f *liveFixture) { f.cl.saveErr = errors.New("conflict") },
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newLiveFixture()
@@ -173,14 +178,35 @@ func TestLiveBackupUndoesAFailedStart(t *testing.T) {
 			if f.cl.freezes["survival"] != nil {
 				t.Error("the freeze outlived the failure")
 			}
-			offSent := len(f.console.got) > 0 && f.console.got[0] == "save-off" && !f.console.fail["save-off"]
-			if offSent && f.console.got[len(f.console.got)-1] != "save-on" {
+			if !f.console.unsent && f.console.got[len(f.console.got)-1] != "save-on" {
 				t.Errorf("saving was left off: %v", f.console.got)
 			}
 			if name == "freeze not written" && len(f.cl.deleted) != 1 {
 				t.Errorf("an unrecorded Job was left copying: %v", f.cl.deleted)
 			}
 		})
+	}
+}
+
+func TestLiveBackupThatCannotRestoreSavingIsRetried(t *testing.T) {
+	f := newLiveFixture()
+	f.console.fail["save-all flush"], f.console.fail["save-on"] = true, true
+	if err := f.a.startLiveBackup(context.Background(), "survival", "owner1", ""); err == nil {
+		t.Fatal("a failed start reported success")
+	}
+	frozen := f.cl.freezes["survival"]
+	if frozen == nil {
+		t.Fatal("saving is still off and nothing is left to turn it back on")
+	}
+	f.console.fail["save-on"] = false
+	frozen.Started = f.a.now().Add(-liveUnrecordedGrace - time.Second)
+	frozen.PodUID = "pod-1"
+	f.cl.progress["survival"] = LiveProgress{PodUID: "pod-1"}
+	if err := f.a.SettleLiveBackups(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if f.console.got[len(f.console.got)-1] != "save-on" || f.cl.freezes["survival"] != nil {
+		t.Fatalf("after the retry: console %v, freeze %+v", f.console.got, f.cl.freezes["survival"])
 	}
 }
 

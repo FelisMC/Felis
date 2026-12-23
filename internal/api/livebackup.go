@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"felis.lolicon.best/internal/rcon"
 )
 
 // Live backup pauses game saving only for the world copy; plugin databases outside the save system are not transactionally snapshotted.
@@ -37,7 +39,7 @@ func (a *API) liveBackupParts() (LiveBackupCluster, LiveBackuper, bool) {
 	return lc, lb, ok
 }
 
-// startLiveBackup restores saving and releases the world on any startup failure.
+// startLiveBackup undoes a failed start; when saving cannot be turned back on, the freeze stays for SettleLiveBackups to retry.
 func (a *API) startLiveBackup(ctx context.Context, name, formerOwner, reason string) error {
 	lc, lb, ok := a.liveBackupParts()
 	if !ok {
@@ -52,7 +54,8 @@ func (a *API) startLiveBackup(ctx context.Context, name, formerOwner, reason str
 		defer cancel()
 		if !wasOff {
 			if _, err := a.Console.RunCommand(cleanup, name, "save-on"); err != nil {
-				log.Printf("api: live backup of %s: could not turn saving back on: %v", name, err)
+				log.Printf("api: live backup of %s: could not turn saving back on, will retry: %v", name, err)
+				return
 			}
 		}
 		if err := lc.ClearLiveBackup(cleanup, name); err != nil {
@@ -64,7 +67,8 @@ func (a *API) startLiveBackup(ctx context.Context, name, formerOwner, reason str
 	cancel()
 	if err != nil {
 		log.Printf("api: live backup of %s: save-off failed: %v", name, err)
-		thaw(true)
+		// A command sent without a reply may still have run.
+		thaw(errors.Is(err, rcon.ErrDial))
 		return errLiveBackupConsole
 	}
 	wasOff := savingWasOff(reply)

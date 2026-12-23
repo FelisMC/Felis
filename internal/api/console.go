@@ -82,7 +82,7 @@ func (k *K8sConsole) RunCommand(ctx context.Context, name, command string) (stri
 		return err
 	})
 	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrConsoleUnavailable, err)
+		return "", fmt.Errorf("%w: %w", ErrConsoleUnavailable, err)
 	}
 	return out, nil
 }
@@ -93,20 +93,23 @@ func (k *K8sConsole) consoleServer(ctx context.Context, name string) (*v1alpha1.
 		if apierrors.IsNotFound(err) {
 			return nil, ErrNotFound
 		}
-		return nil, ErrConsoleUnavailable
+		return nil, errConsoleUnsent
 	}
 	return &ms, nil
 }
 
+// errConsoleUnsent reports a command that never reached the server.
+var errConsoleUnsent = fmt.Errorf("%w: %w", rcon.ErrDial, ErrConsoleUnavailable)
+
 // withRCON runs fn on the server's kept session under the caller's deadline; an error wrapping rcon.ErrDial means nothing was sent.
 func (k *K8sConsole) withRCON(ctx context.Context, ms *v1alpha1.MinecraftServer, fn func(consoleRCON) error) error {
 	if ctx.Err() != nil || !ms.Spec.Rcon.Enabled {
-		return fmt.Errorf("%w: %w", rcon.ErrDial, ErrConsoleUnavailable)
+		return errConsoleUnsent
 	}
 
 	password, err := k.rconPassword(ctx, ms)
 	if err != nil {
-		return fmt.Errorf("%w: %w", rcon.ErrDial, ErrConsoleUnavailable)
+		return errConsoleUnsent
 	}
 
 	timeout := k.timeout
@@ -115,7 +118,7 @@ func (k *K8sConsole) withRCON(ctx context.Context, ms *v1alpha1.MinecraftServer,
 	}
 	if dl, ok := ctx.Deadline(); ok {
 		if remaining := time.Until(dl); remaining <= 0 {
-			return fmt.Errorf("%w: %w", rcon.ErrDial, ErrConsoleUnavailable)
+			return errConsoleUnsent
 		} else if remaining < timeout {
 			timeout = remaining
 		}
