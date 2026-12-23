@@ -225,8 +225,17 @@ func TestBackupReadBack(t *testing.T) {
 		t.Fatalf("corrupt_at = (%v, %v); want the first finding %v kept", first, err, corruptAt)
 	}
 
+	if err := repo.Audit(ctx, api.AuditEntry{Actor: "pgint", Source: "external", Action: "file.download", ServerName: name}); err != nil {
+		t.Fatalf("Audit: %v", err)
+	}
 	if f, ok, err := st.FreshBackup(ctx, name, now.Add(-reaper.Day)); err != nil || !ok || f.ID != older || f.SHA256 != "aa" {
 		t.Fatalf("FreshBackup after corruption = (%+v, %v, %v); want the intact %s", f, ok, err, older)
+	}
+	if err := repo.Audit(ctx, api.AuditEntry{Actor: "pgint", Source: "external", Action: "file.write", ServerName: name}); err != nil {
+		t.Fatalf("Audit: %v", err)
+	}
+	if f, ok, err := st.FreshBackup(ctx, name, now.Add(-reaper.Day)); err != nil || ok {
+		t.Fatalf("FreshBackup = (%+v, %v, %v): an archive older than a file edit counted as the current world", f, ok, err)
 	}
 	if got := due(now.Add(reaper.Day)); len(got) != 1 || got[older] == "" {
 		t.Fatalf("due after corruption = %v; want only %s", got, older)

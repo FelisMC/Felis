@@ -19,6 +19,7 @@ var jobsGrants = []string{
 	"GRANT SELECT (server_name, enabled, run_state)," +
 		" UPDATE (enabled, next_run_at, warned_for, run_state, run_step, run_resume, run_step_at, last_result, last_detail, updated_at) ON server_schedules TO %s",
 	"GRANT INSERT ON audit_logs TO %s",
+	"GRANT SELECT ON world_changes TO %s",
 	"GRANT USAGE ON SEQUENCE audit_logs_id_seq TO %s",
 	"GRANT SELECT (id, email, email_verified) ON users TO %s",
 	"GRANT SELECT (key, value) ON platform_settings TO %s",

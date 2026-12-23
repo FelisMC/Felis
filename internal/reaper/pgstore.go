@@ -50,11 +50,12 @@ func (s *PGStore) ListActiveServers(ctx context.Context) ([]Candidate, error) {
 }
 
 func (s *PGStore) FreshBackup(ctx context.Context, server string, since time.Time) (Fresh, bool, error) {
-	// Reuse only intact reaper archives newer than activity and the current claim; manual backups may predate unrecorded edits.
+	// Reuse only intact reaper archives newer than activity, the current claim and the last recorded change to the world.
 	const q = `SELECT b.id, b.backup_ref, COALESCE(b.sha256, ''), b.offsite_at IS NOT NULL FROM world_backups b
 		WHERE b.server_name = $1 AND b.status = 'present' AND b.reason IN ('inactive_15d', 'released') AND b.created_at >= $2
 		  AND b.corrupt_at IS NULL
 		  AND b.created_at >= COALESCE((SELECT s.claimed_at FROM servers s WHERE s.name = $1 AND s.deleted_at IS NULL), '-infinity')
+		  AND b.created_at >= COALESCE((SELECT w.changed_at FROM world_changes w WHERE w.server_name = $1), '-infinity')
 		ORDER BY b.offsite_at IS NOT NULL DESC, b.created_at DESC LIMIT 1`
 	var f Fresh
 	switch err := s.db.QueryRowContext(ctx, q, server, since).Scan(&f.ID, &f.Ref, &f.SHA256, &f.Offsite); {
