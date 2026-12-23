@@ -24,6 +24,14 @@ type rowQuerier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
+// rowLock is appended to a SELECT to choose whether it locks the row it reads.
+type rowLock string
+
+const (
+	noRowLock     rowLock = ""
+	rowLockUpdate rowLock = " FOR UPDATE"
+)
+
 func isUniqueViolation(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == "23505"

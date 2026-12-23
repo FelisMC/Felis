@@ -106,15 +106,6 @@ func (p *PGRepo) IssueMigrationCode(ctx context.Context, sourceUserID, targetUse
 	return nil
 }
 
-func ownerResourceUsageTx(ctx context.Context, tx *sql.Tx, ownerID string) (int64, ResourceSpec, error) {
-	var count, cpu, mem, stor int64
-	err := tx.QueryRowContext(ctx,
-		`SELECT COUNT(*), COALESCE(SUM(cached_cpu_milli), 0), COALESCE(SUM(cached_memory_mb), 0), COALESCE(SUM(cached_storage_mb), 0)
-		 FROM servers WHERE owner_id = $1 AND deleted_at IS NULL`,
-		ownerID).Scan(&count, &cpu, &mem, &stor)
-	return count, ResourceSpec{CPUMilli: int(cpu), MemoryMB: int(mem), StorageMB: int(stor)}, err
-}
-
 func transferOwnedServersTx(ctx context.Context, tx *sql.Tx, sourceUserID, targetUserID string, now time.Time) ([]string, error) {
 	rows, err := tx.QueryContext(ctx,
 		`UPDATE servers SET owner_id = $2, claimed_at = $3
@@ -172,21 +163,20 @@ func (p *PGRepo) RedeemMigration(ctx context.Context, targetUserID, codeHash str
 	}
 
 	// Quota failure rolls back without consuming the code; an empty source may retire even when the target is already over quota.
-	n, srcUsage, err := ownerResourceUsageTx(ctx, tx, sourceUserID)
+	moving, err := ownerUsage(ctx, tx, sourceUserID, "")
 	if err != nil {
 		return "", nil, err
 	}
-	if n > 0 {
+	if moving.Servers > 0 {
 		caps, err := readQuota(ctx, tx, targetUserID)
 		if err != nil {
 			return "", nil, err
 		}
-		count, targetUsage, err := ownerResourceUsageTx(ctx, tx, targetUserID)
+		used, err := ownerUsage(ctx, tx, targetUserID, "")
 		if err != nil {
 			return "", nil, err
 		}
-		if !quotaAllows(caps.MaxServers, caps.MaxCPU, caps.MaxMem, caps.MaxStor,
-			count, int64(targetUsage.CPUMilli), int64(targetUsage.MemoryMB), int64(targetUsage.StorageMB), n, srcUsage) {
+		if len(quotaExcess(caps, used, moving)) > 0 {
 			return "", nil, ErrQuotaExceeded
 		}
 	}
@@ -291,10 +281,9 @@ func (p *PGRepo) OpLoginRequestByID(ctx context.Context, id string) (*OpLoginReq
 		return nil, err
 	}
 	r.Consumed = consumedAt.Valid
+	r.Status = opLoginStatusPending
 	if approvedAt.Valid {
-		r.Status = "approved"
-	} else {
-		r.Status = "pending"
+		r.Status = opLoginStatusApproved
 	}
 	return &r, nil
 }
@@ -317,7 +306,7 @@ func (p *PGRepo) ListPendingOpLogins(ctx context.Context, now time.Time) ([]OpLo
 			&r.ClientIP, &r.UserAgent); err != nil {
 			return nil, err
 		}
-		r.Status = "pending"
+		r.Status = opLoginStatusPending
 		out = append(out, r)
 	}
 	return out, rows.Err()

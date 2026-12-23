@@ -223,8 +223,8 @@ type OpLoginRequest struct {
 	UserID    string
 	Username  string
 	Email     string
-	Status    string // 'pending' | 'approved' | 'denied'
-	Consumed  bool   // consumed_at is set (single-use guard)
+	Status    opLoginStatus
+	Consumed  bool // consumed_at is set (single-use guard)
 	ExpiresAt time.Time
 	CreatedAt time.Time
 	ClientIP  string

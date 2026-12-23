@@ -55,6 +55,20 @@ func readQuota(ctx context.Context, q rowQuerier, userID string) (quotaCaps, err
 	return c, nil
 }
 
+// ownerUsage totals the user's servers except excludeName.
+func ownerUsage(ctx context.Context, q rowQuerier, userID, excludeName string) (QuotaUsage, error) {
+	var u QuotaUsage
+	err := q.QueryRowContext(ctx,
+		`SELECT COUNT(*), COALESCE(SUM(cached_cpu_milli), 0), COALESCE(SUM(cached_memory_mb), 0), COALESCE(SUM(cached_storage_mb), 0)
+		 FROM servers WHERE owner_id = $1 AND deleted_at IS NULL AND name != $2`,
+		userID, excludeName).Scan(&u.Servers, &u.CPUMilli, &u.MemoryMB, &u.StorageMB)
+	return u, err
+}
+
+func oneServer(res ResourceSpec) QuotaUsage {
+	return QuotaUsage{Servers: 1, CPUMilli: res.CPUMilli, MemoryMB: res.MemoryMB, StorageMB: res.StorageMB}
+}
+
 func (p *PGRepo) SelfServiceState(ctx context.Context, userID string) (QuotaState, error) {
 	caps, err := readQuota(ctx, p.db, userID)
 	if err != nil {
@@ -67,10 +81,7 @@ func (p *PGRepo) SelfServiceState(ctx context.Context, userID string) (QuotaStat
 			MaxMemoryMB: nullToPtr(caps.MaxMem), MaxStorageGB: nullToPtr(caps.MaxStor),
 		}
 	}
-	err = p.db.QueryRowContext(ctx,
-		`SELECT COUNT(*), COALESCE(SUM(cached_cpu_milli), 0), COALESCE(SUM(cached_memory_mb), 0), COALESCE(SUM(cached_storage_mb), 0)
-		 FROM servers WHERE owner_id = $1 AND deleted_at IS NULL`, userID).Scan(
-		&st.Usage.Servers, &st.Usage.CPUMilli, &st.Usage.MemoryMB, &st.Usage.StorageMB)
+	st.Usage, err = ownerUsage(ctx, p.db, userID, "")
 	return st, err
 }
 
@@ -102,14 +113,11 @@ func (p *PGRepo) SeedOwnedServer(ctx context.Context, name, subdomain, userID st
 	if caps.MaxCPU.Valid && res.CPUMilli <= 0 {
 		return time.Time{}, ErrCPUQuotaRequired
 	}
-	var count, cpuSum, memSum, storSum int64
-	if err := tx.QueryRowContext(ctx,
-		`SELECT COUNT(*), COALESCE(SUM(cached_cpu_milli), 0), COALESCE(SUM(cached_memory_mb), 0), COALESCE(SUM(cached_storage_mb), 0)
-		 FROM servers WHERE owner_id = $1 AND deleted_at IS NULL AND name != $2`,
-		userID, name).Scan(&count, &cpuSum, &memSum, &storSum); err != nil {
+	fits, err := ownerQuotaFits(ctx, tx, userID, name, caps, res)
+	if err != nil {
 		return time.Time{}, err
 	}
-	if !quotaAllows(caps.MaxServers, caps.MaxCPU, caps.MaxMem, caps.MaxStor, count, cpuSum, memSum, storSum, 1, res) {
+	if !fits {
 		return time.Time{}, ErrQuotaExceeded
 	}
 	var claimedAt time.Time
@@ -130,28 +138,8 @@ func (p *PGRepo) SeedOwnedServer(ctx context.Context, name, subdomain, userID st
 	if err != nil {
 		return time.Time{}, fmt.Errorf("seed server row: %w", err)
 	}
-	for _, q := range []string{
-		`DELETE FROM server_allowlist WHERE server_name = $1`,
-		`DELETE FROM server_collaborators WHERE server_name = $1`,
-		`DELETE FROM server_aliases WHERE server_name = $1`,
-		`DELETE FROM server_schedules WHERE server_name = $1`,
-	} {
-		if _, err := tx.ExecContext(ctx, q, name); err != nil {
-			return time.Time{}, fmt.Errorf("clear an earlier server's rows: %w", err)
-		}
-	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO server_aliases (subdomain, server_name) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
-		subdomain, name); err != nil {
-		return time.Time{}, fmt.Errorf("seed subdomain alias: %w", err)
-	}
-	var boundTo string
-	if err := tx.QueryRowContext(ctx,
-		`SELECT server_name FROM server_aliases WHERE subdomain = $1`, subdomain).Scan(&boundTo); err != nil {
-		return time.Time{}, fmt.Errorf("confirm subdomain alias: %w", err)
-	}
-	if boundTo != name {
-		return time.Time{}, ErrConflict
+	if err := resetServerRowsTx(ctx, tx, name, subdomain); err != nil {
+		return time.Time{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return time.Time{}, err

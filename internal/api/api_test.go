@@ -1660,7 +1660,7 @@ func (f *fakeRepo) APITokenUser(_ context.Context, hash string, now time.Time) (
 func (f *fakeRepo) TouchAPIToken(_ context.Context, id string, now time.Time) error {
 	for i := range f.apiTokens {
 		if f.apiTokens[i].ID == id {
-			f.apiTokens[i].LastUsedAt = ptrTime(now)
+			f.apiTokens[i].LastUsedAt = new(now)
 		}
 	}
 	return nil
@@ -2395,7 +2395,7 @@ func (f *fakeRepo) OpLoginRequestByID(_ context.Context, id string) (*OpLoginReq
 	}
 	return &OpLoginRequest{
 		ID: r.id, UserID: r.userID, Username: f.usernameFor(r.userID), Email: r.email,
-		ExpiresAt: r.expiresAt, CreatedAt: r.createdAt, Status: r.status, Consumed: r.consumed,
+		ExpiresAt: r.expiresAt, CreatedAt: r.createdAt, Status: opLoginStatus(r.status), Consumed: r.consumed,
 		ClientIP: r.clientIP, UserAgent: r.userAgent,
 	}, nil
 }
@@ -2419,7 +2419,7 @@ func (f *fakeRepo) ListPendingOpLogins(_ context.Context, now time.Time) ([]OpLo
 		}
 		out = append(out, OpLoginRequest{
 			ID: r.id, UserID: r.userID, Username: f.usernameFor(r.userID),
-			Email: r.email, ExpiresAt: r.expiresAt, Status: "pending", CreatedAt: r.createdAt,
+			Email: r.email, ExpiresAt: r.expiresAt, Status: opLoginStatusPending, CreatedAt: r.createdAt,
 			ClientIP: r.clientIP, UserAgent: r.userAgent,
 		})
 	}

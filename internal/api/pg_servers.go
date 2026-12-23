@@ -77,15 +77,8 @@ func quotaFits(ctx context.Context, q rowQuerier, userID, excludeName string, in
 }
 
 func ownerQuotaFits(ctx context.Context, q rowQuerier, userID, excludeName string, caps quotaCaps, incoming ResourceSpec) (bool, error) {
-	var count, cpuSum, memSum, storSum int64
-	if err := q.QueryRowContext(ctx,
-		`SELECT COUNT(*), COALESCE(SUM(cached_cpu_milli), 0), COALESCE(SUM(cached_memory_mb), 0), COALESCE(SUM(cached_storage_mb), 0)
-		 FROM servers WHERE owner_id = $1 AND deleted_at IS NULL AND name != $2`,
-		userID, excludeName).Scan(&count, &cpuSum, &memSum, &storSum); err != nil {
-		return false, err
-	}
-
-	return quotaAllows(caps.MaxServers, caps.MaxCPU, caps.MaxMem, caps.MaxStor, count, cpuSum, memSum, storSum, 1, incoming), nil
+	used, err := ownerUsage(ctx, q, userID, excludeName)
+	return len(quotaExcess(caps, used, oneServer(incoming))) == 0, err
 }
 
 func (p *PGRepo) UpdateServerResources(ctx context.Context, name string, cpuMilli, memoryMB, storageMB int) error {
@@ -254,37 +247,25 @@ func (p *PGRepo) ClaimServer(ctx context.Context, name, userID string) (bool, er
 
 	var owned sql.NullString
 	var retiring, protected bool
-	var cpu, mem, stor int
+	var cached ResourceSpec
 	switch err := tx.QueryRowContext(ctx,
 		`SELECT owner_id, retire_requested_at IS NOT NULL, protected, cached_cpu_milli, cached_memory_mb, cached_storage_mb
 		 FROM servers WHERE name = $1 AND deleted_at IS NULL FOR UPDATE`,
-		name).Scan(&owned, &retiring, &protected, &cpu, &mem, &stor); {
+		name).Scan(&owned, &retiring, &protected, &cached.CPUMilli, &cached.MemoryMB, &cached.StorageMB); {
 	case errors.Is(err, sql.ErrNoRows):
 		return false, ErrNotFound
 	case err != nil:
 		return false, err
 	}
-	if owned.Valid {
-		return false, nil
-	}
-	if retiring || protected {
+	if owned.Valid || retiring || protected {
 		return false, nil
 	}
 
-	caps, err := readQuota(ctx, tx, userID)
+	fits, err := quotaFits(ctx, tx, userID, name, cached)
 	if err != nil {
 		return false, err
 	}
-	maxServers, maxCPU, maxMem, maxStor := caps.MaxServers, caps.MaxCPU, caps.MaxMem, caps.MaxStor
-	var count, cpuSum, memSum, storSum int64
-	if err := tx.QueryRowContext(ctx,
-		`SELECT COUNT(*), COALESCE(SUM(cached_cpu_milli), 0), COALESCE(SUM(cached_memory_mb), 0), COALESCE(SUM(cached_storage_mb), 0)
-		 FROM servers WHERE owner_id = $1 AND deleted_at IS NULL AND name != $2`,
-		userID, name).Scan(&count, &cpuSum, &memSum, &storSum); err != nil {
-		return false, err
-	}
-	if !quotaAllows(maxServers, maxCPU, maxMem, maxStor, count, cpuSum, memSum, storSum,
-		1, ResourceSpec{CPUMilli: cpu, MemoryMB: mem, StorageMB: stor}) {
+	if !fits {
 		return false, ErrQuotaExceeded
 	}
 
@@ -312,24 +293,6 @@ func (p *PGRepo) ClaimServer(ctx context.Context, name, userID string) (bool, er
 		return false, err
 	}
 	return true, nil
-}
-
-// quotaAllows treats invalid caps as unlimited; storage caps use GB.
-func quotaAllows(maxServers, maxCPU, maxMem, maxStor sql.NullInt64,
-	count, cpuSum, memSum, storSum, incomingCount int64, incoming ResourceSpec) bool {
-	if maxServers.Valid && count+incomingCount > maxServers.Int64 {
-		return false
-	}
-	if maxCPU.Valid && cpuSum+int64(incoming.CPUMilli) > maxCPU.Int64 {
-		return false
-	}
-	if maxMem.Valid && memSum+int64(incoming.MemoryMB) > maxMem.Int64 {
-		return false
-	}
-	if maxStor.Valid && storSum+int64(incoming.StorageMB) > maxStor.Int64*1024 {
-		return false
-	}
-	return true
 }
 
 func (p *PGRepo) RequestRetire(ctx context.Context, name string, deleteServer bool) (RetireState, error) {
@@ -434,7 +397,7 @@ func (p *PGRepo) MyServers(ctx context.Context, userID string) ([]MyServerView, 
 		}
 		v.AccessRole = effectiveAccessRole(serverAccessInput{
 			UserID:       userID,
-			PlatformRole: "user",
+			PlatformRole: string(RoleUser),
 			ServerOwner:  serverOwner,
 			Protected:    v.Protected,
 			CollabRole:   collabRole,
@@ -529,17 +492,23 @@ func (p *PGRepo) SeedServer(ctx context.Context, name, subdomain string, cpuMill
 	if err != nil {
 		return fmt.Errorf("seed server row: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM server_allowlist WHERE server_name = $1`, name); err != nil {
-		return fmt.Errorf("clear an earlier allowlist: %w", err)
+	if err := resetServerRowsTx(ctx, tx, name, subdomain); err != nil {
+		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM server_collaborators WHERE server_name = $1`, name); err != nil {
-		return fmt.Errorf("clear earlier collaborators: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM server_aliases WHERE server_name = $1`, name); err != nil {
-		return fmt.Errorf("clear earlier aliases: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM server_schedules WHERE server_name = $1`, name); err != nil {
-		return fmt.Errorf("clear earlier schedules: %w", err)
+	return tx.Commit()
+}
+
+// resetServerRowsTx drops what an earlier server of the same name left and binds the subdomain to the new one.
+func resetServerRowsTx(ctx context.Context, tx *sql.Tx, name, subdomain string) error {
+	for _, q := range []string{
+		`DELETE FROM server_allowlist WHERE server_name = $1`,
+		`DELETE FROM server_collaborators WHERE server_name = $1`,
+		`DELETE FROM server_aliases WHERE server_name = $1`,
+		`DELETE FROM server_schedules WHERE server_name = $1`,
+	} {
+		if _, err := tx.ExecContext(ctx, q, name); err != nil {
+			return fmt.Errorf("clear an earlier server's rows: %w", err)
+		}
 	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO server_aliases (subdomain, server_name) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
@@ -554,7 +523,7 @@ func (p *PGRepo) SeedServer(ctx context.Context, name, subdomain string, cpuMill
 	if boundTo != name {
 		return ErrConflict
 	}
-	return tx.Commit()
+	return nil
 }
 
 func (p *PGRepo) PatchServerPorts(ctx context.Context, name, ownerID string, apply func() error) error {

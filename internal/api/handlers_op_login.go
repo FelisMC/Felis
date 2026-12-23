@@ -166,7 +166,7 @@ func (a *API) handleOpLoginStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	default:
-		approved = opLoginStatus(req.Status) == opLoginStatusApproved && !req.Consumed && req.ExpiresAt.After(a.now())
+		approved = req.Status == opLoginStatusApproved && !req.Consumed && req.ExpiresAt.After(a.now())
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"approved": approved})
 }
@@ -198,7 +198,7 @@ func (a *API) consumeOpLoginFactors(w http.ResponseWriter, r *http.Request, requ
 		return nil, false
 	}
 	// Check approval before consuming the code so an early submission can retry.
-	if opLoginStatus(loginReq.Status) != opLoginStatusApproved || loginReq.Consumed || !loginReq.ExpiresAt.After(now) {
+	if loginReq.Status != opLoginStatusApproved || loginReq.Consumed || !loginReq.ExpiresAt.After(now) {
 		a.authFailure(r, "op_login", "not_approved", a.opLoginAccount(r, loginReq.UserID))
 		writeError(w, r, invalid)
 		return nil, false
@@ -354,7 +354,7 @@ func (a *API) pendingOpLogin(r *http.Request, id string) (*OpLoginRequest, error
 	case err != nil:
 		return nil, err
 	}
-	if opLoginStatus(req.Status) != opLoginStatusPending || req.Consumed || !req.ExpiresAt.After(a.now()) {
+	if req.Status != opLoginStatusPending || req.Consumed || !req.ExpiresAt.After(a.now()) {
 		return nil, notFound
 	}
 	return req, nil

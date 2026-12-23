@@ -84,7 +84,7 @@ func (p *PGRepo) VerifyEmailOTP(ctx context.Context, userID, purpose, codeHash s
 	if !expiresAt.After(now) {
 		return "", ErrOTPInvalid
 	}
-	if until, err := otpLockedUntil(ctx, tx, userID, purpose, now, true); err != nil {
+	if until, err := otpLockedUntil(ctx, tx, userID, purpose, now, rowLockUpdate); err != nil {
 		return "", err
 	} else if !until.IsZero() {
 		return "", &OTPAccountLockedError{Until: until}
@@ -186,7 +186,7 @@ func (p *PGRepo) ConsumeLoginEmailOTP(ctx context.Context, userID, purpose, devi
 		return ErrOTPInvalid
 	}
 	budget := otpBudgetKey(purpose, deviceID)
-	if until, err := otpLockedUntil(ctx, tx, userID, budget, now, true); err != nil {
+	if until, err := otpLockedUntil(ctx, tx, userID, budget, now, rowLockUpdate); err != nil {
 		return err
 	} else if !until.IsZero() {
 		return &OTPAccountLockedError{Until: until}
@@ -208,7 +208,7 @@ func (p *PGRepo) ConsumeLoginEmailOTP(ctx context.Context, userID, purpose, devi
 }
 
 func (p *PGRepo) OTPLockedUntil(ctx context.Context, userID, purpose, deviceID string, now time.Time) (time.Time, error) {
-	return otpLockedUntil(ctx, p.db, userID, otpBudgetKey(purpose, deviceID), now, false)
+	return otpLockedUntil(ctx, p.db, userID, otpBudgetKey(purpose, deviceID), now, noRowLock)
 }
 
 func otpBudgetKey(purpose, deviceID string) string {
@@ -218,17 +218,15 @@ func otpBudgetKey(purpose, deviceID string) string {
 	return purpose + ":dev:" + deviceID
 }
 
-// otpLockedUntil optionally locks the budget row so checking and charging serialize.
-func otpLockedUntil(ctx context.Context, q rowQuerier, userID, budget string, now time.Time, forUpdate bool) (time.Time, error) {
-	query := `SELECT window_start, failures FROM otp_failure_windows WHERE user_id = $1 AND purpose = $2`
-	if forUpdate {
-		query += ` FOR UPDATE`
-	}
+// otpLockedUntil locks the budget row on request so checking and charging serialize.
+func otpLockedUntil(ctx context.Context, q rowQuerier, userID, budget string, now time.Time, lock rowLock) (time.Time, error) {
 	var (
 		start    time.Time
 		failures int
 	)
-	switch err := q.QueryRowContext(ctx, query, userID, budget).Scan(&start, &failures); {
+	switch err := q.QueryRowContext(ctx,
+		`SELECT window_start, failures FROM otp_failure_windows WHERE user_id = $1 AND purpose = $2`+string(lock),
+		userID, budget).Scan(&start, &failures); {
 	case errors.Is(err, sql.ErrNoRows):
 		return time.Time{}, nil
 	case err != nil:

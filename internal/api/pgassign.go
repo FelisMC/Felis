@@ -6,23 +6,23 @@ import (
 	"errors"
 )
 
-// quotaExcess lists each cap that one more server of size res would pass; storage is compared in MB.
-func quotaExcess(c quotaCaps, count, cpuSum, memSum, storSum int64, res ResourceSpec) []QuotaExcess {
+// quotaExcess lists each cap that used plus incoming would pass; storage is compared in MB.
+func quotaExcess(c quotaCaps, used, incoming QuotaUsage) []QuotaExcess {
 	var out []QuotaExcess
-	check := func(resource string, limit sql.NullInt64, scale, after int64) {
-		if limit.Valid && after > limit.Int64*scale {
-			out = append(out, QuotaExcess{Resource: resource, Limit: limit.Int64 * scale, After: after})
+	check := func(resource string, limit sql.NullInt64, scale int64, after int) {
+		if limit.Valid && int64(after) > limit.Int64*scale {
+			out = append(out, QuotaExcess{Resource: resource, Limit: limit.Int64 * scale, After: int64(after)})
 		}
 	}
-	check("servers", c.MaxServers, 1, count+1)
-	check("cpu_milli", c.MaxCPU, 1, cpuSum+int64(res.CPUMilli))
-	check("memory_mb", c.MaxMem, 1, memSum+int64(res.MemoryMB))
-	check("storage_mb", c.MaxStor, 1024, storSum+int64(res.StorageMB))
+	check("servers", c.MaxServers, 1, used.Servers+incoming.Servers)
+	check("cpu_milli", c.MaxCPU, 1, used.CPUMilli+incoming.CPUMilli)
+	check("memory_mb", c.MaxMem, 1, used.MemoryMB+incoming.MemoryMB)
+	check("storage_mb", c.MaxStor, 1024, used.StorageMB+incoming.StorageMB)
 	return out
 }
 
-// assignState reads the current owner and the new owner's excess; forUpdate locks the server row.
-func assignState(ctx context.Context, q rowQuerier, name, userID string, res ResourceSpec, forUpdate bool) (string, []QuotaExcess, error) {
+// assignState reads the current owner and the new owner's excess.
+func assignState(ctx context.Context, q rowQuerier, name, userID string, res ResourceSpec, lock rowLock) (string, []QuotaExcess, error) {
 	var live bool
 	if err := q.QueryRowContext(ctx,
 		`SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND disabled = false AND deleted_at IS NULL)`, userID).Scan(&live); err != nil {
@@ -31,13 +31,11 @@ func assignState(ctx context.Context, q rowQuerier, name, userID string, res Res
 	if !live {
 		return "", nil, ErrUnknownAssignee
 	}
-	query := `SELECT COALESCE(owner_id, ''), retire_requested_at IS NOT NULL FROM servers WHERE name = $1 AND deleted_at IS NULL`
-	if forUpdate {
-		query += ` FOR UPDATE`
-	}
 	var owner string
 	var retiring bool
-	switch err := q.QueryRowContext(ctx, query, name).Scan(&owner, &retiring); {
+	switch err := q.QueryRowContext(ctx,
+		`SELECT COALESCE(owner_id, ''), retire_requested_at IS NOT NULL FROM servers WHERE name = $1 AND deleted_at IS NULL`+string(lock),
+		name).Scan(&owner, &retiring); {
 	case errors.Is(err, sql.ErrNoRows):
 		return "", nil, ErrNotFound
 	case err != nil:
@@ -53,18 +51,15 @@ func assignState(ctx context.Context, q rowQuerier, name, userID string, res Res
 	if err != nil {
 		return "", nil, err
 	}
-	var count, cpuSum, memSum, storSum int64
-	if err := q.QueryRowContext(ctx,
-		`SELECT COUNT(*), COALESCE(SUM(cached_cpu_milli), 0), COALESCE(SUM(cached_memory_mb), 0), COALESCE(SUM(cached_storage_mb), 0)
-		 FROM servers WHERE owner_id = $1 AND deleted_at IS NULL AND name != $2`,
-		userID, name).Scan(&count, &cpuSum, &memSum, &storSum); err != nil {
+	used, err := ownerUsage(ctx, q, userID, name)
+	if err != nil {
 		return "", nil, err
 	}
-	return owner, quotaExcess(caps, count, cpuSum, memSum, storSum, res), nil
+	return owner, quotaExcess(caps, used, oneServer(res)), nil
 }
 
 func (p *PGRepo) AssignPreview(ctx context.Context, name, userID string, res ResourceSpec) (string, []QuotaExcess, error) {
-	return assignState(ctx, p.db, name, userID, res, false)
+	return assignState(ctx, p.db, name, userID, res, noRowLock)
 }
 
 func (p *PGRepo) AssignServer(ctx context.Context, name, userID string, res ResourceSpec, allowOver bool) (string, []QuotaExcess, error) {
@@ -78,7 +73,7 @@ func (p *PGRepo) AssignServer(ctx context.Context, name, userID string, res Reso
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, userID); err != nil {
 		return "", nil, err
 	}
-	previous, over, err := assignState(ctx, tx, name, userID, res, true)
+	previous, over, err := assignState(ctx, tx, name, userID, res, rowLockUpdate)
 	if err != nil {
 		return previous, nil, err
 	}
