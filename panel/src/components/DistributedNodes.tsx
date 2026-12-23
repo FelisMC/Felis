@@ -1,12 +1,13 @@
 import { useCallback, useMemo, useState } from "react";
 import { Loader2, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Link, useInRouterContext } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { InlineError } from "@/components/MessageLine";
 import { Pagination } from "@/components/Pagination";
+import { RefreshError } from "@/components/States";
 import { api, humanizeError } from "@/lib/api";
 import { useAsync, useConfig, usePolling, useRefreshSignal } from "@/lib/hooks";
 import {
@@ -26,7 +27,6 @@ import type {
   NodeUsage,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { MigrationDialog } from "./nodes/NodeDialogs";
 import { NodeListRow } from "./nodes/NodeListRow";
 import { NodesSummaryBar } from "./nodes/NodesSummaryBar";
 import {
@@ -41,10 +41,8 @@ import {
   type NodeFilterValue,
 } from "./nodes/distributedNodes.utils";
 
-export { MigrationDialog };
-
 export interface DistributedNodesProps {
-  /** Override deployment mode; undefined assumes an active distributed view (e.g. /servers and standalone tests). */
+  /** Deployment mode; null while it is unknown, and undefined counts as distributed. */
   distributed?: boolean | null;
   controllerHA?: boolean;
   /** Render platform deployment mode badges, /servers link, and node action shortcut in card header. */
@@ -66,7 +64,6 @@ export function DistributedNodes({
   const { t } = useTranslation(["servers", "admin"]);
   const { isOwner } = useTier();
   const cfg = useConfig();
-  const inRouter = useInRouterContext();
 
   const mode: NodeClusterMode = resolveNodeMode(distributed);
   const effectiveHA = controllerHA ?? !!cfg?.controllerHA;
@@ -78,15 +75,13 @@ export function DistributedNodes({
     { coalesce: true },
   );
   const fleetUsage = useAsync(
-    () =>
-      mode === "unknown" ? Promise.resolve(null) : api.fleetUsage({ freeMemory: true }).catch(() => null),
+    () => (mode === "unknown" ? Promise.resolve(null) : api.fleetUsage({ freeMemory: true })),
     [mode],
     { coalesce: true },
   );
   const hasExternalServers = servers !== undefined;
   const fetchedFleet = useAsync(
-    () =>
-      mode === "unknown" || hasExternalServers ? Promise.resolve(null) : api.fleet().catch(() => null),
+    () => (mode === "unknown" || hasExternalServers ? Promise.resolve(null) : api.fleet()),
     [mode, hasExternalServers],
     { coalesce: true },
   );
@@ -184,6 +179,7 @@ export function DistributedNodes({
   const showTable = mode === "single" || (!nodes.error && sortedNodes.length > 0);
   const showDistributedSummary = mode === "distributed" && !nodes.error && sortedNodes.length > 0;
   const showPager = mode === "distributed" && filteredNodes.length > NODE_PAGE_SIZE;
+  const partialError = nodes.error ? null : (fetchedFleet.error ?? fleetUsage.error);
   const modeMeta = NODE_MODE_BADGE[mode];
   const haLabelKey = effectiveHA ? "admin:platform_distribution_ha_enabled" : "admin:platform_distribution_ha_disabled";
 
@@ -212,12 +208,8 @@ export function DistributedNodes({
                 {t("nodes_enable_distributed")}
               </Button>
             )}
-            <Button asChild={inRouter} variant="outline" size="sm">
-              {inRouter ? (
-                <Link to="/servers">{t("admin:platform_distribution_servers")}</Link>
-              ) : (
-                <span>{t("admin:platform_distribution_servers")}</span>
-              )}
+            <Button asChild variant="outline" size="sm">
+              <Link to="/servers">{t("admin:platform_distribution_servers")}</Link>
             </Button>
           </div>
         )}
@@ -246,6 +238,8 @@ export function DistributedNodes({
             <InlineError message={humanizeError(nodes.error)} />
           </div>
         )}
+
+        {partialError != null && <RefreshError error={partialError} className="m-4" />}
 
         {showDistributedSummary && (
           <NodesSummaryBar
