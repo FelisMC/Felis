@@ -26,7 +26,7 @@ func loopbackURL(addr string) (string, error) {
 	return "http://" + net.JoinHostPort("127.0.0.1", port), nil
 }
 
-// backUpWorlds runs felis backup-now -yes for the panel, one world at a time through the internal backup route.
+// backUpWorlds backs up the chosen worlds one at a time through the internal backup route.
 func (c *inClusterNodeControl) backUpWorlds(ctx context.Context, req nodecontrol.Request, stage func(string), out io.Writer) error {
 	task, _ := nodecontrol.CurrentTask(ctx)
 	ns := c.worldNamespace()

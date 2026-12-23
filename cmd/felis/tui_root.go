@@ -39,7 +39,7 @@ type rootModel struct {
 	recovery    recoveryConfig // how the account operations mail a recovery code
 }
 
-func newRootModel(ctx context.Context, store ownerStore, rootDomain, adminHostname, namespace, osUser string, adminExists bool, recovery recoveryConfig) *rootModel {
+func newRootModel(ctx context.Context, store ownerStore, namespace, osUser string, adminExists bool, recovery recoveryConfig) *rootModel {
 	rm := &rootModel{
 		ctx:         ctx,
 		store:       store,
@@ -47,11 +47,7 @@ func newRootModel(ctx context.Context, store ownerStore, rootDomain, adminHostna
 		namespace:   namespace,
 		adminExists: adminExists,
 		recovery:    recovery,
-		result: breakGlassResult{
-			osUser:        osUser,
-			rootDomain:    rootDomain,
-			adminHostname: adminHostname,
-		},
+		result:      breakGlassResult{osUser: osUser},
 	}
 	if adminExists {
 		rm.screen = newMenuModel()

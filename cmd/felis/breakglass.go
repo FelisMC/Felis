@@ -103,16 +103,16 @@ func cmdBreakGlass(args []string, stdout, stderr io.Writer) int {
 	}, hostRecoveryMailer(cfg.SMTP, hostSMTPPasswordPath, platform.DefaultControlNamespace)), host: host,
 		console: setupPanelURL(cfg, firstNonLoopbackIPv4())}
 
-	res, err := runBreakGlassTUI(newRootModel(ctx, repo, cfg.Server.RootDomain, cfg.Auth.AdminHostname, cfg.K8s.Namespace, accountableOSUser(), adminExists, recovery))
+	res, err := runBreakGlassTUI(newRootModel(ctx, repo, cfg.K8s.Namespace, accountableOSUser(), adminExists, recovery))
 	if err != nil {
 		fmt.Fprintf(stderr, "felis break-glass: %v\n", err)
 		return 1
 	}
-	printBreakGlassSummary(res, stdout)
+	printBreakGlassSummary(res, recovery.console, stdout)
 	return 0
 }
 
-func printBreakGlassSummary(res breakGlassResult, stdout io.Writer) {
+func printBreakGlassSummary(res breakGlassResult, panelURL string, stdout io.Writer) {
 	if !res.provisioned && !res.halted && !res.backedUp {
 		fmt.Fprintln(stdout, "felis break-glass: cancelled — no changes made.")
 		return
@@ -138,8 +138,8 @@ func printBreakGlassSummary(res breakGlassResult, stdout io.Writer) {
 		if res.auditWarning != "" {
 			fmt.Fprintf(stdout, "WARNING: the accountability audit row was NOT written: %s\n", res.auditWarning)
 		}
-		if url := adminLoginURL(res.rootDomain, res.adminHostname); url != "" {
-			fmt.Fprintf(stdout, "Admin console: %s\n", url)
+		if panelURL != "" {
+			fmt.Fprintf(stdout, "Admin console: %s\n", panelURL)
 		}
 	}
 	if res.halted {
@@ -383,8 +383,6 @@ type breakGlassResult struct {
 	username      string
 	setupTokenURL string // non-empty when setup minted a one-time first-login URL
 	auditWarning  string
-	rootDomain    string
-	adminHostname string
 
 	halted             bool
 	haltServer         string
@@ -429,16 +427,6 @@ func defaultAdminHostname(rootDomain, configured string) string {
 	}
 	if rootDomain != "" {
 		return naming.AdminHostPrefix + rootDomain
-	}
-	return ""
-}
-
-func adminLoginURL(rootDomain, adminHostname string) string {
-	if h := strings.TrimSpace(adminHostname); h != "" {
-		return "https://" + h
-	}
-	if rootDomain != "" {
-		return "https://op.console." + rootDomain
 	}
 	return ""
 }

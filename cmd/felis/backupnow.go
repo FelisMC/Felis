@@ -99,7 +99,7 @@ func backupErrorFromResponse(resp *http.Response) error {
 	case http.StatusServiceUnavailable:
 		switch e.Error.Code {
 		case "live_backup_console":
-			return fmt.Errorf("the server did not answer over its console (RCON), so it could not be backed up while running: run again, or pass -stop to stop it first")
+			return fmt.Errorf("the server did not answer over its console (RCON), so it could not be backed up while running: try again, or stop it first")
 		case "", "backup_unavailable":
 			return fmt.Errorf("the backup subsystem is not configured on felis-api (FELIS_IMAGE / FELIS_BACKUP_PVC unset)")
 		}
@@ -284,23 +284,23 @@ func backupNowAction(w backupNowWorld, stop bool) string {
 	case w.live:
 		return "back up while it runs (saving pauses for the copy)"
 	default:
-		return "skip: starting or stopping (run again later, or pass -stop)"
+		return "skip: starting or stopping (back it up again later, or stop it first)"
 	}
 }
 
 func (r *backupNowRun) run(ctx context.Context, names []string, stop bool) int {
 	all, err := r.list(ctx)
 	if err != nil {
-		fmt.Fprintf(r.errw, "felis backup-now: list the servers: %v\n", err)
+		fmt.Fprintf(r.errw, "list the servers: %v\n", err)
 		return 1
 	}
 	worlds, err := pickBackupNowWorlds(all, names)
 	if err != nil {
-		fmt.Fprintf(r.errw, "felis backup-now: %v\n", err)
+		fmt.Fprintln(r.errw, err)
 		return 2
 	}
 	if len(worlds) == 0 {
-		fmt.Fprintln(r.out, "felis backup-now: there are no user servers")
+		fmt.Fprintln(r.out, "There are no user servers.")
 		return 0
 	}
 
@@ -315,7 +315,7 @@ func (r *backupNowRun) printPlan(worlds []backupNowWorld, stop bool) {
 	for _, w := range worlds {
 		width = max(width, len(w.name))
 	}
-	fmt.Fprintf(r.out, "felis backup-now: %d server(s), backed up one at a time:\n", len(worlds))
+	fmt.Fprintf(r.out, "%d server(s), backed up one at a time:\n", len(worlds))
 	stopping, work := false, 0
 	for _, w := range worlds {
 		fmt.Fprintf(r.out, "  %-*s  %-8s  %s\n", width, w.name, w.phase, backupNowAction(w, stop))
