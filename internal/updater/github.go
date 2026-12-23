@@ -71,10 +71,6 @@ func parseStableTag(repo, tag string) (updates.Version, error) {
 	return v, nil
 }
 
-func (g github) latestTag(ctx context.Context, repo string) (string, error) {
-	return g.releaseTag(ctx, repo, "releases/latest")
-}
-
 func (g github) get(ctx context.Context, path, accept string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, g.baseURL+path, nil)
 	if err != nil {
@@ -93,23 +89,23 @@ func (g github) get(ctx context.Context, path, accept string) (*http.Response, e
 	return g.hc.Do(req)
 }
 
-func (g github) releaseTag(ctx context.Context, repo, endpoint string) (string, error) {
-	resp, err := g.get(ctx, "/repos/"+repo+"/"+endpoint, "application/vnd.github+json")
+func (g github) latestTag(ctx context.Context, repo string) (string, error) {
+	resp, err := g.get(ctx, "/repos/"+repo+"/releases/latest", "application/vnd.github+json")
 	if err != nil {
 		return "", fmt.Errorf("github: get %s: %w", repo, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		// For private forks a 404 may mean missing credentials or no stable release; report both possibilities.
-		if endpoint == "releases/latest" && resp.StatusCode == http.StatusNotFound && strings.EqualFold(repo, officialRepo) {
+		if resp.StatusCode == http.StatusNotFound && strings.EqualFold(repo, officialRepo) {
 			return "", fmt.Errorf("github: %s releases/latest returned HTTP 404 — it has no published stable release", repo)
 		}
 		if resp.StatusCode == http.StatusNotFound && g.token == "" {
 			return "", fmt.Errorf(
-				"github: %s %s returned HTTP 404 — either no published stable release exists, or the repository is private and %s is unset",
-				repo, endpoint, tokenEnv)
+				"github: %s releases/latest returned HTTP 404 — either no published stable release exists, or the repository is private and %s is unset",
+				repo, tokenEnv)
 		}
-		return "", fmt.Errorf("github: %s %s returned HTTP %d", repo, endpoint, resp.StatusCode)
+		return "", fmt.Errorf("github: %s releases/latest returned HTTP %d", repo, resp.StatusCode)
 	}
 
 	var rr releaseResponse
@@ -117,7 +113,7 @@ func (g github) releaseTag(ctx context.Context, repo, endpoint string) (string, 
 		return "", fmt.Errorf("github: decode %s: %w", repo, err)
 	}
 	if rr.Draft || rr.Prerelease {
-		return "", fmt.Errorf("github: %s %s is unexpectedly draft/prerelease (tag %q)", repo, endpoint, rr.TagName)
+		return "", fmt.Errorf("github: %s releases/latest is unexpectedly draft/prerelease (tag %q)", repo, rr.TagName)
 	}
 
 	return rr.TagName, nil

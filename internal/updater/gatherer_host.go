@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -25,7 +26,6 @@ func NewHostGatherer(felisVersion, velocityJar string) VersionGatherer {
 		velocityJar = DefaultVelocityJarPath
 	}
 	return hostGatherer{
-		sys:          sysGatherer{run: execRunner{}},
 		felisVersion: felisVersion,
 		velocityJar:  velocityJar,
 		jreRelease:   DefaultJREReleasePath,
@@ -33,7 +33,6 @@ func NewHostGatherer(felisVersion, velocityJar string) VersionGatherer {
 }
 
 type hostGatherer struct {
-	sys          sysGatherer
 	felisVersion string
 	velocityJar  string
 	jreRelease   string
@@ -53,9 +52,11 @@ func (g hostGatherer) Current(ctx context.Context, spec Spec) (updates.Version, 
 	case "jre":
 		return jreReleaseVersion(g.jreRelease)
 	case "postgresql":
-		return g.postgresVersion(ctx)
+		return postgresVersion(ctx)
+	case "k3s", "cloudflared":
+		return cliVersion(ctx, spec.Name)
 	default:
-		return g.sys.Current(ctx, spec)
+		return updates.Version{}, fmt.Errorf("updater: no gather method for component %q", spec.Name)
 	}
 }
 
@@ -65,11 +66,8 @@ var postgresVersionArgv = []string{
 	"-c", platform.PostgresContainer, "--", "postgres", "--version",
 }
 
-func (g hostGatherer) postgresVersion(ctx context.Context) (updates.Version, error) {
-	if g.sys.run == nil {
-		return updates.Version{}, fmt.Errorf("updater: command runner not wired for %s", platform.PostgresName)
-	}
-	out, err := g.sys.run.output(ctx, "k3s", postgresVersionArgv...)
+func postgresVersion(ctx context.Context) (updates.Version, error) {
+	out, err := exec.CommandContext(ctx, "k3s", postgresVersionArgv...).CombinedOutput()
 	if err != nil {
 		if msg := truncate(string(out), 200); msg != "" {
 			err = fmt.Errorf("%w: %s", err, msg)

@@ -12,50 +12,31 @@ type VersionGatherer interface {
 	Current(ctx context.Context, spec Spec) (updates.Version, error)
 }
 
-// Runner combines gathered versions with topology and the supplied maintenance window; nil executors allow report-only checks.
+// Runner checks each spec's installed version against its newest release; it changes nothing.
 type Runner struct {
 	Gatherer VersionGatherer
 	Source   updates.ReleaseSource
-	Notifier updates.Notifier
-	Applier  updates.Applier // nil records errNoApplier for apply actions
-	Topology func() []Spec   // nil uses Topology
+	Specs    []Spec
 }
 
 type Result struct {
 	RunResult    updates.RunResult
-	Report       string
 	GatherErrors map[string]error
 }
 
-// Run records gather failures per component and applies window only to scheduled policies.
-func (rn *Runner) Run(ctx context.Context, now time.Time, window updates.Window) (Result, error) {
-	topo := rn.Topology
-	if topo == nil {
-		topo = Topology
-	}
-
+// Run records gather failures per component.
+func (rn *Runner) Run(ctx context.Context) Result {
 	res := Result{GatherErrors: map[string]error{}}
 	var comps []updates.Component
-	for _, spec := range topo() {
+	for _, spec := range rn.Specs {
 		cur, err := rn.Gatherer.Current(ctx, spec)
 		if err != nil {
 			res.GatherErrors[spec.Name] = err
 			continue
 		}
-		c := updates.Component{
-			Name:       spec.Name,
-			Current:    cur,
-			Policy:     spec.Policy,
-			Manageable: spec.Manageable,
-		}
-		if spec.Policy == updates.PolicyScheduled {
-			c.Window = window
-		}
-		comps = append(comps, c)
+		comps = append(comps, updates.Component{Name: spec.Name, Current: cur, Policy: spec.Policy, Manageable: spec.Manageable})
 	}
 
-	rr, err := updates.Run(ctx, rn.Source, rn.Notifier, rn.Applier, comps, now)
-	res.RunResult = rr
-	res.Report = updates.Report(rr.Plan)
-	return res, err
+	res.RunResult = updates.Check(ctx, rn.Source, comps, time.Now())
+	return res
 }

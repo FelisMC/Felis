@@ -159,20 +159,16 @@ func handleMinecraftOnlyUpdate(stdout io.Writer) int {
 func checkUpdates(ctx context.Context, cfgPath string, selected map[string]bool, velocityJar string, record bool, stdout, stderr io.Writer) int {
 	lookup, cancel := context.WithTimeout(ctx, updateTimeout)
 	defer cancel()
-	stamp := resolvedVersion()
+	stamp := version
 	commit, dev := devBuildCommit(stamp)
 	var topo []updater.Spec
 	if !dev {
 		topo = channelTopology()
 	}
 	src := updater.NewRoutingSource(topo)
-	rn := &updater.Runner{Gatherer: updater.NewHostGatherer(stamp, velocityJar), Source: src, Topology: func() []updater.Spec { return topo }}
+	rn := &updater.Runner{Gatherer: updater.NewHostGatherer(stamp, velocityJar), Source: src, Specs: topo}
 	fmt.Fprintln(stdout, "Checking installed components and upstream versions (read-only)...")
-	res, err := rn.Run(lookup, time.Now(), updates.Window{})
-	if err != nil {
-		fmt.Fprintf(stderr, "felis update: %v\n", err)
-		return 1
-	}
+	res := rn.Run(lookup)
 	var head mainCheck
 	if dev {
 		head = checkMain(lookup, commit)

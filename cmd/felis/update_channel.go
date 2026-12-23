@@ -36,11 +36,11 @@ type mainCheck struct {
 }
 
 func checkMain(ctx context.Context, commit string) mainCheck {
-	src, err := updater.NewInstallerSource(os.Getenv("FELIS_REPO_URL"))
+	repo, err := updater.NewFelisRepo(os.Getenv("FELIS_REPO_URL"))
 	if err != nil {
 		return mainCheck{commit: commit, err: err}
 	}
-	head, err := src.Resolve(ctx, "main")
+	head, err := repo.Head(ctx, "main")
 	return mainCheck{commit: commit, head: head, err: err}
 }
 

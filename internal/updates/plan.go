@@ -89,13 +89,3 @@ func PlanUpdates(components []Component, latest map[string]Version, now time.Tim
 	}
 	return actions
 }
-
-func Pending(actions []Action) []Action {
-	out := make([]Action, 0, len(actions))
-	for _, a := range actions {
-		if a.Kind == ActionNotify || a.Kind == ActionApply {
-			out = append(out, a)
-		}
-	}
-	return out
-}

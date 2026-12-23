@@ -13,7 +13,7 @@ type RoutingSource struct {
 	paper  paperMC
 	gh     github
 	pg     postgresFeed
-	// notes holds per-component release details; updates.Run calls Latest sequentially.
+	// notes holds per-component release details; updates.Check calls Latest sequentially.
 	notes map[string]string
 }
 
