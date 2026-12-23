@@ -97,71 +97,37 @@ type Backuper struct {
 
 // Backup returns after enqueueing with a fresh Job name so completed Jobs awaiting TTL cleanup cannot absorb a new request.
 func (b *Backuper) Backup(ctx context.Context, serverName, formerOwner string) error {
-	p := b.jobParams(serverName, formerOwner)
-	if b.Config.ResolveWorld != nil {
-		w, err := b.Config.ResolveWorld(ctx, serverName)
-		if err != nil {
-			return err
-		}
-		p.WorldPVC = w.Claim
-	}
-	if err := b.Jobs.CreateBackupJob(ctx, p); err != nil {
-		if errors.Is(err, ErrAlreadyExists) {
-			return nil
-		}
+	p, err := b.jobParams(ctx, serverName, formerOwner)
+	if err != nil {
 		return err
 	}
-	return nil
+	return b.enqueue(ctx, p)
 }
 
 func (b *Backuper) BackupThenRestore(ctx context.Context, serverName, formerOwner, backupID, backupRef, backupSHA256 string) error {
-	p := b.jobParams(serverName, formerOwner)
-	if b.Config.ResolveWorld != nil {
-		w, err := b.Config.ResolveWorld(ctx, serverName)
-		if err != nil {
-			return err
-		}
-		p.WorldPVC = w.Claim
-	}
-	p.RestoreRef, p.RestoreBackupID, p.RestoreSHA256 = backupRef, backupID, backupSHA256
-	if err := b.Jobs.CreateBackupJob(ctx, p); err != nil {
-		if errors.Is(err, ErrAlreadyExists) {
-			return nil
-		}
+	p, err := b.jobParams(ctx, serverName, formerOwner)
+	if err != nil {
 		return err
 	}
-	return nil
+	p.RestoreRef, p.RestoreBackupID, p.RestoreSHA256 = backupRef, backupID, backupSHA256
+	return b.enqueue(ctx, p)
 }
 
 // BackupScheduled uses separate keep limits so scheduled points do not displace manual backups.
 func (b *Backuper) BackupScheduled(ctx context.Context, serverName, formerOwner string) error {
-	p := b.jobParams(serverName, formerOwner)
-	if b.Config.ResolveWorld != nil {
-		w, err := b.Config.ResolveWorld(ctx, serverName)
-		if err != nil {
-			return err
-		}
-		p.WorldPVC = w.Claim
-	}
-	p.Scheduled = true
-	if err := b.Jobs.CreateBackupJob(ctx, p); err != nil {
-		if errors.Is(err, ErrAlreadyExists) {
-			return nil
-		}
+	p, err := b.jobParams(ctx, serverName, formerOwner)
+	if err != nil {
 		return err
 	}
-	return nil
+	p.Scheduled = true
+	return b.enqueue(ctx, p)
 }
 
 // BackupLive copies the frozen world first and returns the Job name; the API restores saving after the copy exits.
 func (b *Backuper) BackupLive(ctx context.Context, serverName, formerOwner, reason string) (string, error) {
-	p := b.jobParams(serverName, formerOwner)
-	if b.Config.ResolveWorld != nil {
-		w, err := b.Config.ResolveWorld(ctx, serverName)
-		if err != nil {
-			return "", err
-		}
-		p.WorldPVC = w.Claim
+	p, err := b.jobParams(ctx, serverName, formerOwner)
+	if err != nil {
+		return "", err
 	}
 	p.Live = true
 	p.Scheduled, p.Replica = reason == ReasonScheduled, reason == ReasonReplica
@@ -171,13 +137,28 @@ func (b *Backuper) BackupLive(ctx context.Context, serverName, formerOwner, reas
 	return p.JobName, nil
 }
 
-func (b *Backuper) jobParams(serverName, formerOwner string) JobParams {
+func (b *Backuper) enqueue(ctx context.Context, p JobParams) error {
+	if err := b.Jobs.CreateBackupJob(ctx, p); !errors.Is(err, ErrAlreadyExists) {
+		return err
+	}
+	return nil
+}
+
+func (b *Backuper) jobParams(ctx context.Context, serverName, formerOwner string) (JobParams, error) {
 	cfg := b.Config.withDefaults()
+	worldPVC := naming.WorldPVCName(serverName)
+	if cfg.ResolveWorld != nil {
+		w, err := cfg.ResolveWorld(ctx, serverName)
+		if err != nil {
+			return JobParams{}, err
+		}
+		worldPVC = w.Claim
+	}
 	return JobParams{
 		Server:           serverName,
 		JobName:          BackupJobName(serverName) + "-" + randid.Hex(4),
 		FormerOwner:      formerOwner,
-		WorldPVC:         naming.WorldPVCName(serverName),
+		WorldPVC:         worldPVC,
 		BackupPVC:        cfg.BackupPVC,
 		Namespace:        cfg.Namespace,
 		ServiceAccount:   cfg.ServiceAccount,
@@ -193,5 +174,5 @@ func (b *Backuper) jobParams(serverName, formerOwner string) JobParams {
 		RunAsGroup:       cfg.RunAsGroup,
 		FSGroup:          cfg.FSGroup,
 		TTLAfterFinished: cfg.TTLAfterFinished,
-	}
+	}, nil
 }

@@ -46,16 +46,3 @@ type Swept struct {
 }
 
 type PVCResolver func(pvc string) (string, error)
-
-func StaticResolver(paths map[string]string) PVCResolver {
-	return func(pvc string) (string, error) {
-		if p, ok := paths[pvc]; ok {
-			return p, nil
-		}
-		return "", &UnknownPVCError{PVC: pvc}
-	}
-}
-
-type UnknownPVCError struct{ PVC string }
-
-func (e *UnknownPVCError) Error() string { return "backup: unknown pvc " + e.PVC }

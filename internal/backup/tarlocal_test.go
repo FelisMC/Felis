@@ -17,6 +17,15 @@ import (
 	"felis.lolicon.best/internal/backup"
 )
 
+func staticResolver(paths map[string]string) backup.PVCResolver {
+	return func(pvc string) (string, error) {
+		if p, ok := paths[pvc]; ok {
+			return p, nil
+		}
+		return "", errors.New("unknown pvc " + pvc)
+	}
+}
+
 // writeTree creates files (path->content) under root.
 func writeTree(t *testing.T, root string, files map[string]string) {
 	t.Helper()
@@ -46,7 +55,7 @@ func TestTarLocalRoundTrip(t *testing.T) {
 
 	archiver := &backup.TarLocal{
 		BackupRoot: backupRoot,
-		Resolve: backup.StaticResolver(map[string]string{
+		Resolve: staticResolver(map[string]string{
 			"src-pvc": src,
 			"dst-pvc": dst,
 		}),
@@ -119,7 +128,7 @@ func TestTarLocalRestoreReplacesTarget(t *testing.T) {
 
 	archiver := &backup.TarLocal{
 		BackupRoot: backupRoot,
-		Resolve: backup.StaticResolver(map[string]string{
+		Resolve: staticResolver(map[string]string{
 			"src-pvc": src,
 			"dst-pvc": dst,
 		}),
@@ -185,7 +194,7 @@ func TestTarLocalRejectsZipSlip(t *testing.T) {
 
 	archiver := &backup.TarLocal{
 		BackupRoot: backupRoot,
-		Resolve:    backup.StaticResolver(map[string]string{"dst-pvc": dst}),
+		Resolve:    staticResolver(map[string]string{"dst-pvc": dst}),
 	}
 	if err := archiver.Restore(context.Background(), backup.ArchiveRef(evil), "dst-pvc"); err == nil {
 		t.Fatal("Restore must reject a path-traversal archive")
@@ -199,7 +208,7 @@ func TestTarLocalRejectsZipSlip(t *testing.T) {
 func TestTarLocalArchiveIsDurableAndChecksummed(t *testing.T) {
 	src, backupRoot := t.TempDir(), t.TempDir()
 	writeTree(t, src, map[string]string{"level.dat": "seed", "region/r.0.0.mca": "chunk"})
-	archiver := &backup.TarLocal{BackupRoot: backupRoot, Resolve: backup.StaticResolver(map[string]string{"src": src})}
+	archiver := &backup.TarLocal{BackupRoot: backupRoot, Resolve: staticResolver(map[string]string{"src": src})}
 	ctx := context.Background()
 
 	a, err := archiver.Archive(ctx, "survival", "src")
@@ -234,7 +243,7 @@ func TestTarLocalArchiveIsDurableAndChecksummed(t *testing.T) {
 func TestTarLocalFailedArchiveLeavesNothing(t *testing.T) {
 	src, backupRoot := t.TempDir(), t.TempDir()
 	writeTree(t, src, map[string]string{"level.dat": "seed"})
-	archiver := &backup.TarLocal{BackupRoot: backupRoot, Resolve: backup.StaticResolver(map[string]string{"src": src})}
+	archiver := &backup.TarLocal{BackupRoot: backupRoot, Resolve: staticResolver(map[string]string{"src": src})}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if _, err := archiver.Archive(ctx, "survival", "src"); err == nil {
@@ -262,7 +271,7 @@ func TestTarLocalVerifyFindsCorruption(t *testing.T) {
 	writeTree(t, src, map[string]string{"level.dat": "seed", "region/r.0.0.mca": string(make([]byte, 64<<10))})
 	ctx := context.Background()
 	fresh := func(t *testing.T) (*backup.TarLocal, backup.Archived) {
-		archiver := &backup.TarLocal{BackupRoot: t.TempDir(), Resolve: backup.StaticResolver(map[string]string{"src": src})}
+		archiver := &backup.TarLocal{BackupRoot: t.TempDir(), Resolve: staticResolver(map[string]string{"src": src})}
 		a, err := archiver.Archive(ctx, "survival", "src")
 		if err != nil {
 			t.Fatalf("Archive: %v", err)
@@ -313,7 +322,7 @@ func TestTarLocalRestoreRefusesCorruptArchive(t *testing.T) {
 	src, dst := t.TempDir(), t.TempDir()
 	writeTree(t, src, map[string]string{"level.dat": "archived", "region/r.0.0.mca": string(make([]byte, 64<<10))})
 	writeTree(t, dst, map[string]string{"level.dat": "live"})
-	archiver := &backup.TarLocal{BackupRoot: t.TempDir(), Resolve: backup.StaticResolver(map[string]string{"src": src, "dst": dst})}
+	archiver := &backup.TarLocal{BackupRoot: t.TempDir(), Resolve: staticResolver(map[string]string{"src": src, "dst": dst})}
 	ctx := context.Background()
 	a, err := archiver.Archive(ctx, "survival", "src")
 	if err != nil {
@@ -409,7 +418,7 @@ func TestTarLocalRestoreReplacesPreexistingSymlinks(t *testing.T) {
 
 	archiver := &backup.TarLocal{
 		BackupRoot: backupRoot,
-		Resolve:    backup.StaticResolver(map[string]string{"src": src, "dst": dst}),
+		Resolve:    staticResolver(map[string]string{"src": src, "dst": dst}),
 	}
 	ctx := context.Background()
 	a, err := archiver.Archive(ctx, "survival", "src")
@@ -448,7 +457,7 @@ func TestTarLocalHalfRestoredWorldStaysMarked(t *testing.T) {
 	writeTree(t, dst, map[string]string{"level.dat": "old", "region/r.0.0.mca": "old-chunk"})
 	archiver := &backup.TarLocal{
 		BackupRoot: backupRoot,
-		Resolve:    backup.StaticResolver(map[string]string{"src": src, "dst": dst}),
+		Resolve:    staticResolver(map[string]string{"src": src, "dst": dst}),
 	}
 	ctx := context.Background()
 	a, err := archiver.Archive(ctx, "survival", "src")
@@ -485,7 +494,7 @@ func TestTarLocalRestoreRejectsOversizedDecompression(t *testing.T) {
 
 	archiver := &backup.TarLocal{
 		BackupRoot: backupRoot,
-		Resolve:    backup.StaticResolver(map[string]string{"src": src, "dst": dst}),
+		Resolve:    staticResolver(map[string]string{"src": src, "dst": dst}),
 	}
 	ctx := context.Background()
 	a, err := archiver.Archive(ctx, "survival", "src")
