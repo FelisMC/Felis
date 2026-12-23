@@ -4,7 +4,7 @@ import tseslint from "typescript-eslint";
 
 // ESLint covers only hooks and effect dependencies, because TypeScript handles types.
 export default tseslint.config(
-  { ignores: ["dist", "node_modules", "test-results", "playwright-report", "src/lib/openapi.gen.ts"] },
+  { ignores: ["dist", "node_modules", "src/lib/openapi.gen.ts"] },
   {
     files: ["src/**/*.{ts,tsx}", "dev/**/*.ts"],
     languageOptions: {
