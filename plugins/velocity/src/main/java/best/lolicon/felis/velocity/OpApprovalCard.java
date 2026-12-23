@@ -9,7 +9,7 @@ import net.kyori.adventure.text.format.NamedTextColor;
 import java.util.ArrayList;
 import java.util.List;
 
-// Leave the account name for the administrator to type, preventing approval from an unexamined relayed code.
+// The administrator types the account name and the number, so an unexamined relayed code cannot be approved by a click.
 final class OpApprovalCard {
 
     static final String APPROVE_COMMAND = "/felis web op approve";
@@ -21,7 +21,7 @@ final class OpApprovalCard {
     }
 
     /** ageSeconds is how long ago the sign-in started, or negative when the API did not say. */
-    static List<Component> lines(OpLoginView req, String code, boolean zh, long ageSeconds) {
+    static List<Component> lines(OpLoginView req, String code, String number, boolean zh, long ageSeconds) {
         List<Component> out = new ArrayList<>();
         out.add(Component.text(zh ? "待你批准的管理员登录" : "Operator sign-in waiting for your approval",
                 NamedTextColor.AQUA));
@@ -39,16 +39,17 @@ final class OpApprovalCard {
                    : "  Approve only if you know this person is signing in right now — "
                      + "above all when someone else sent you the code.",
                 NamedTextColor.YELLOW));
+        out.add(field(zh ? "确认码" : "confirmation number", number));
 
         String prefill = APPROVE_COMMAND + " " + code + " ";
         Component button = Component.text(zh ? "[ 批准… ]" : "[ Approve… ]", NamedTextColor.GREEN)
                 .clickEvent(ClickEvent.suggestCommand(prefill))
                 .hoverEvent(HoverEvent.showText(Component.text(
-                        zh ? "点击后在末尾输入上面的账户名，再按回车"
-                           : "Click, then type the account name shown above and press Enter")));
+                        zh ? "点击后在末尾输入上面的账户名和确认码，再按回车"
+                           : "Click, then type the account name and the confirmation number shown above and press Enter")));
         out.add(Component.text("  ").append(button).append(Component.text(
-                zh ? "  或输入 " + APPROVE_COMMAND + " " + code + " <账户名>"
-                   : "  or type " + APPROVE_COMMAND + " " + code + " <account name>",
+                zh ? "  或输入 " + APPROVE_COMMAND + " " + code + " <账户名> <确认码>"
+                   : "  or type " + APPROVE_COMMAND + " " + code + " <account name> <number>",
                 NamedTextColor.GRAY)));
         return out;
     }

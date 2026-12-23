@@ -59,6 +59,7 @@ public final class FelisVelocityPlugin {
     private static final Duration INVITE_COOLDOWN = Duration.ofSeconds(30); // per sender, below the TTL
     private static final int API_THREADS = 8; // felis-api calls in flight
     private static final int API_QUEUE = 64; // calls waiting; further ones are refused
+    private static final Duration OP_CONFIRM_TTL = Duration.ofMinutes(5);
     private static final long BUSY_LOG_INTERVAL_MILLIS = 60_000L;
     private static final Duration STATS_INTERVAL = Duration.ofMinutes(10); // one health line per window
     private static final long REFRESH_OUTAGE_REPEAT_MILLIS = 5 * 60_000L; // reminder interval while refresh keeps failing
@@ -69,6 +70,8 @@ public final class FelisVelocityPlugin {
     private final InviteBook invites = new InviteBook(INVITE_TTL.toMillis(), INVITE_COOLDOWN.toMillis());
     // Per player: burst of 5, then one command every 5 s; each acting command is a felis-api call.
     private final FrameBudget commandBudget = new FrameBudget(5, 0.2, System::currentTimeMillis);
+    private final OpConfirmations opConfirmations =
+            new OpConfirmations(OP_CONFIRM_TTL.toMillis(), System::currentTimeMillis);
     private final BoundedExecutor apiCalls;
     private final AtomicLong lastBusyLog = new AtomicLong();
     private final ProxyStats stats = new ProxyStats();
@@ -174,6 +177,7 @@ public final class FelisVelocityPlugin {
     @Subscribe
     public void onDisconnect(DisconnectEvent event) {
         commandBudget.forget(event.getPlayer().getUniqueId());
+        opConfirmations.forget(event.getPlayer().getUniqueId());
     }
 
     @Subscribe
@@ -371,16 +375,22 @@ public final class FelisVelocityPlugin {
                                 .then(BrigadierCommand.literalArgumentBuilder("approve")
                                         .then(BrigadierCommand.requiredArgumentBuilder("code", StringArgumentType.word())
                                                 .executes(ctx -> {
-                                                    doOpApprove(ctx.getSource(), StringArgumentType.getString(ctx, "code"), null);
+                                                    doOpShow(ctx.getSource(), StringArgumentType.getString(ctx, "code"));
                                                     return Command.SINGLE_SUCCESS;
                                                 })
                                                 .then(BrigadierCommand.requiredArgumentBuilder("account", StringArgumentType.word())
                                                         .executes(ctx -> {
-                                                            doOpApprove(ctx.getSource(),
-                                                                    StringArgumentType.getString(ctx, "code"),
-                                                                    StringArgumentType.getString(ctx, "account"));
+                                                            doOpShow(ctx.getSource(), StringArgumentType.getString(ctx, "code"));
                                                             return Command.SINGLE_SUCCESS;
-                                                        }))))));
+                                                        })
+                                                        .then(BrigadierCommand.requiredArgumentBuilder("number", StringArgumentType.word())
+                                                                .executes(ctx -> {
+                                                                    doOpApprove(ctx.getSource(),
+                                                                            StringArgumentType.getString(ctx, "code"),
+                                                                            StringArgumentType.getString(ctx, "account"),
+                                                                            StringArgumentType.getString(ctx, "number"));
+                                                                    return Command.SINGLE_SUCCESS;
+                                                                })))))));
         if (!config.nano()) {
             root.then(BrigadierCommand.literalArgumentBuilder("server")
                             .executes(ctx -> {
@@ -751,51 +761,71 @@ public final class FelisVelocityPlugin {
                 NamedTextColor.GRAY));
         source.sendMessage(Component.text("  /felis web op approve <code>", NamedTextColor.WHITE));
         source.sendMessage(Component.text(
-                zh ? "查看这是谁的登录，确认后输入其账户名即可担保——你必须是已绑定并在线的管理员。"
-                   : "to see whose sign-in it is, then confirm with their account name to vouch for it"
+                zh ? "查看这是谁的登录，再输入其账户名和显示的确认码即可批准——你必须是已绑定并在线的管理员。"
+                   : "to see whose sign-in it is, then add their account name and the number shown to approve it"
                      + " — you must be an online, linked administrator.",
                 NamedTextColor.GRAY));
     }
 
-    // Without an account name this only shows whose sign-in the code is; felis-api refuses a name that is not that request's account.
-    private void doOpApprove(CommandSource source, String codeArg, String accountArg) {
+    /** Returns the player who may ask about this sign-in, or null once a guard has refused and told them. */
+    private Player opApprover(CommandSource source, String code) {
         Player player = requirePlayer(source);
         if (player == null || !ensureOutOfLimbo(player)) {
-            return;
+            return null;
         }
         boolean zh = zh(player);
-        if (apiClient == null) {
+        if (!onlineMode) {
             player.sendMessage(routingDisabled(zh));
-            return;
+            return null;
         }
-        String code = codeArg.trim();
         if (!OP_LOGIN_CODE.matcher(code).matches()) {
             player.sendMessage(Component.text(
                     zh ? "这不像一个有效的批准码。" : "That doesn't look like a valid approval code.",
                     NamedTextColor.RED));
+            return null;
+        }
+        return withinBudget(player) ? player : null;
+    }
+
+    private void doOpShow(CommandSource source, String code) {
+        Player player = opApprover(source, code);
+        if (player == null) {
             return;
         }
-        if (!withinBudget(player)) {
+        boolean zh = zh(player);
+        UUID approver = player.getUniqueId();
+        async(player, () -> {
+            try {
+                OpLoginView req = apiClient.opLoginShow(code, approver);
+                long age = req.createdAt() == null ? -1
+                        : Math.max(0, Duration.between(req.createdAt(), Instant.now()).getSeconds());
+                String number = opConfirmations.issue(approver, code);
+                for (Component line : OpApprovalCard.lines(req, code, number, zh, age)) {
+                    player.sendMessage(line);
+                }
+            } catch (LinkException e) {
+                player.sendMessage(Component.text(opApproveError(e, code, zh), NamedTextColor.RED));
+            }
+        });
+    }
+
+    // felis-api refuses an account name that is not that request's account.
+    private void doOpApprove(CommandSource source, String code, String account, String number) {
+        Player player = opApprover(source, code);
+        if (player == null) {
             return;
         }
+        boolean zh = zh(player);
         UUID approver = player.getUniqueId();
         String who = player.getUsername();
-        if (accountArg == null) {
-            async(player, () -> {
-                try {
-                    OpLoginView req = apiClient.opLoginShow(code, approver);
-                    long age = req.createdAt() == null ? -1
-                            : Math.max(0, Duration.between(req.createdAt(), Instant.now()).getSeconds());
-                    for (Component line : OpApprovalCard.lines(req, code, zh, age)) {
-                        player.sendMessage(line);
-                    }
-                } catch (LinkException e) {
-                    player.sendMessage(Component.text(opApproveError(e, code, zh), NamedTextColor.RED));
-                }
-            });
+        if (!opConfirmations.redeem(approver, code, number)) {
+            player.sendMessage(Component.text(
+                    zh ? "确认码无效或已过期。请运行 " + OpApprovalCard.APPROVE_COMMAND + " " + code + " 重新查看该登录，确认码每次只能使用一次。"
+                       : "That confirmation number is wrong or has expired. Run " + OpApprovalCard.APPROVE_COMMAND + " " + code
+                         + " to review the sign-in again; each number works once.",
+                    NamedTextColor.RED));
             return;
         }
-        String account = accountArg.trim();
         player.sendMessage(Component.text(
                 zh ? "正在批准管理员登录……" : "Approving operator sign-in…", NamedTextColor.GRAY));
         async(player, () -> {
