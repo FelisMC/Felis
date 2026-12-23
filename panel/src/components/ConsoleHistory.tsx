@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { MessageLine } from "@/components/MessageLine";
 import { LogRow, RCON_LIFECYCLE, RconToggle } from "@/components/LogConsole";
 import { api, errorCode, humanizeError } from "@/lib/api";
+import { base64ToBytes } from "@/lib/base64";
 import { classifyLogLine } from "@/lib/logstream";
 import { parseFormatting } from "@/lib/mcformat";
 import type { ConsoleHistoryPage } from "@/lib/types";
@@ -30,7 +31,7 @@ export function ConsoleHistory({ name }: { name: string }) {
     try {
       const page = await api.serverConsoleHistory(name, cursor);
       if (ticket !== generation.current) return;
-      const bytes = Uint8Array.from(atob(page.content), (char) => char.charCodeAt(0));
+      const bytes = base64ToBytes(page.content);
       const el = viewport.current;
       scroll.current = cursor && el ? { height: el.scrollHeight, top: el.scrollTop } : "bottom";
       setData((previous) => {

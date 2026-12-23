@@ -1,3 +1,5 @@
+import { memoryLimit } from "@/lib/resourceUsage";
+
 const SIZE_WITH_UNIT_RE = /^(\d+(?:\.\d+)?)\s*(gib|gi|gb|g|mib|mi|mb|m)?$/i;
 const MIB_UNITS = new Set(["mib", "mi", "mb", "m"]);
 
@@ -25,20 +27,8 @@ export function gibQuantity(n: number): string {
   return isWholeGiB(n) ? `${Math.round(n)}Gi` : `${Math.round(n * 1024)}Mi`;
 }
 
-const GIB_PER_QUANTITY_UNIT: Record<string, number> = {
-  gi: 1,
-  gib: 1,
-  mi: 1 / 1024,
-  mib: 1 / 1024,
-  g: 1e9 / 2 ** 30,
-  gb: 1e9 / 2 ** 30,
-  m: 1e6 / 2 ** 30,
-  mb: 1e6 / 2 ** 30,
-};
-
+/** quantityGiB writes a Kubernetes quantity in GiB for a form field. */
 export function quantityGiB(q: string | undefined): string {
-  const m = /^(\d+(?:\.\d+)?)(GiB|Gi|GB|G|MiB|Mi|MB|M)$/i.exec(q?.trim() ?? "");
-  if (!m) return "";
-  const gib = Number(m[1]) * GIB_PER_QUANTITY_UNIT[m[2].toLowerCase()];
-  return String(Math.round(gib * 100) / 100);
+  const bytes = memoryLimit(q);
+  return bytes ? String(Math.round((bytes / 2 ** 30) * 100) / 100) : "";
 }

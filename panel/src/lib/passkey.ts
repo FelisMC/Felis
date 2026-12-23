@@ -1,5 +1,5 @@
 import { clientError } from "@/lib/api";
-import { base64urlToBytes, bytesToBase64url } from "@/lib/utils";
+import { base64urlToBytes, bytesToBase64url } from "@/lib/base64";
 
 // Unwrap go-webauthn's publicKey envelope and convert base64url challenges and credential IDs.
 export async function requestAssertion(options: any) {

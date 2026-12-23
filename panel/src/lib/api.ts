@@ -681,24 +681,14 @@ export const api = rejectingSync({
     request<BuildScan>("GET", urlPath`/images/build/${id}/scan`),
 
   /** The Trivy report and CycloneDX SBOM carry the image's own names and paths, so they are downloaded, never rendered. */
-  downloadBuildScanDocument: async (id: string, doc: "report" | "sbom") => {
-    const res = await fetchOK(
-      doc === "report" ? urlPath`/images/build/${id}/scan/report` : urlPath`/images/build/${id}/sbom`,
-      { method: "GET" },
-    );
-    const url = URL.createObjectURL(await res.blob());
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = doc === "report" ? `${id}-trivy.json` : `${id}.cdx.json`;
-    link.click();
-    URL.revokeObjectURL(url);
-  },
+  downloadBuildScanDocument: (id: string, doc: "report" | "sbom") =>
+    downloadBlob(doc === "report" ? urlPath`/images/build/${id}/scan/report` : urlPath`/images/build/${id}/sbom`),
 
   nodeTasks: () =>
     request<{ available: boolean; actions?: NodeControlRequest["action"][]; tasks: NodeControlTask[] }>("GET", "/settings/node-control"),
-  nodeTask: (id: string) => request<NodeControlTask>("GET", `/settings/node-control/tasks/${encodeURIComponent(id)}`),
+  nodeTask: (id: string) => request<NodeControlTask>("GET", urlPath`/settings/node-control/tasks/${id}`),
   startNodeTask: (body: NodeControlRequest) => request<NodeControlTask>("POST", "/settings/node-control/tasks", body),
-  retryNodeTask: (id: string) => request<NodeControlTask>("POST", `/settings/node-control/tasks/${encodeURIComponent(id)}/retry`),
+  retryNodeTask: (id: string) => request<NodeControlTask>("POST", urlPath`/settings/node-control/tasks/${id}/retry`),
   nodeTaskArtifact: (id: string) => downloadBlob(urlPath`/settings/node-control/tasks/${id}/artifact`),
   hostOverview: () => request<HostOverview>("GET", "/platform/host"),
   holdAlerts: (until: string | null) => request<null>("POST", "/platform/host/quiet", { until }),
@@ -722,18 +712,18 @@ export const api = rejectingSync({
     return request<AuditPage>("GET", `/platform/audit${qs ? `?${qs}` : ""}`);
   },
   nodes: () => request<{ nodes: ExecutionNode[] }>("GET", "/nodes").then((r) => r.nodes),
-  migration: (name: string) => request<WorldMigration>("GET", `/servers/${encodeURIComponent(name)}/migrations`),
+  migration: (name: string) => request<WorldMigration>("GET", urlPath`/servers/${name}/migrations`),
   migrateServer: (name: string, targetNode: string) =>
-    request<WorldMigration>("POST", `/servers/${encodeURIComponent(name)}/migrations`, { targetNode }),
+    request<WorldMigration>("POST", urlPath`/servers/${name}/migrations`, { targetNode }),
   retryMigration: (name: string, id: string) =>
-    request<WorldMigration>("POST", `/servers/${encodeURIComponent(name)}/migrations/${encodeURIComponent(id)}/retry`),
+    request<WorldMigration>("POST", urlPath`/servers/${name}/migrations/${id}/retry`),
   // Gives up a failed migration: the server stays on its source world and node.
   abortMigration: (name: string, id: string) =>
-    request<WorldMigration>("POST", `/servers/${encodeURIComponent(name)}/migrations/${encodeURIComponent(id)}/abort`),
+    request<WorldMigration>("POST", urlPath`/servers/${name}/migrations/${id}/abort`),
   // Failover (Owner) restores each server on targetNode from its newest intact backup.
-  failoverPlan: (node: string) => request<FailoverPlan>("GET", `/nodes/${encodeURIComponent(node)}/failover`),
+  failoverPlan: (node: string) => request<FailoverPlan>("GET", urlPath`/nodes/${node}/failover`),
   failOverNode: (node: string, targetNode: string, confirm: string) =>
-    request<FailoverResult>("POST", `/nodes/${encodeURIComponent(node)}/failover`, { targetNode, confirm }),
+    request<FailoverResult>("POST", urlPath`/nodes/${node}/failover`, { targetNode, confirm }),
 
   createServer: (req: CreateServerRequest) =>
     request<{ name: string; subdomain: string; desiredState: string }>(
@@ -1049,7 +1039,7 @@ export const api = rejectingSync({
   listMyLinks: () => request<{ links: LinkedAccount[] }>("GET", "/account/links"),
 
   unlinkMyAccount: (mcUUID: string) =>
-    request<{ ok: true; mc_uuid: string }>("DELETE", `/account/links/${encodeURIComponent(mcUUID)}`),
+    request<{ ok: true; mc_uuid: string }>("DELETE", urlPath`/account/links/${mcUUID}`),
 
   linkSources: () => request<{ sources: MinecraftAuthSource[] }>("GET", "/account/link/sources"),
 
@@ -1184,18 +1174,11 @@ export const api = rejectingSync({
   // The only way an uploaded context is reclaimed from the volume.
   deleteSubmission: (id: string) => request<Submission>("DELETE", urlPath`/submissions/${id}`),
 
-  // Contexts are attacker-controlled, so they are only downloaded; it resolves to the sha256 of what was read, which the approval names.
-  downloadSubmissionContext: async (id: string): Promise<string | null> => {
+  // Contexts are attacker-controlled, so callers only save them; digest is the sha256 of what was read, which the approval names.
+  downloadSubmissionContext: async (id: string): Promise<{ blob: Blob; digest: string | null }> => {
     const res = await fetchOK(urlPath`/submissions/${id}/context`, { method: "GET" });
     const digest = res.headers.get("X-Felis-Context-Sha256")?.trim().toLowerCase() || null;
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `${id}-context.tar.gz`;
-    link.click();
-    URL.revokeObjectURL(url);
-    return digest;
+    return { blob: await res.blob(), digest };
   },
 
   listMySubmissions: (params?: SubmissionListParams) => submissionPage("/me/submissions", params),
@@ -1310,11 +1293,11 @@ export const api = rejectingSync({
 
 // EventSource uses the encoded endpoint with withCredentials to carry session cookies.
 export function consoleStreamURL(apiBase: string, name: string): string {
-  return `${apiBase}/servers/${encodeURIComponent(name)}/console`;
+  return apiBase + urlPath`/servers/${name}/console`;
 }
 
 export function buildLogsStreamURL(apiBase: string, id: string): string {
-  return `${apiBase}/images/build/${encodeURIComponent(id)}/logs`;
+  return apiBase + urlPath`/images/build/${id}/logs`;
 }
 
 /** clientError shapes a failure the panel itself detects like a server error, so humanizeError words it from the code. */

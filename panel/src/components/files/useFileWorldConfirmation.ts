@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
+import { base64ToBytes } from "@/lib/base64";
 import { useAsync } from "@/lib/hooks";
+import { decodeText } from "./encoding";
 import { touchesWorld, worldDirectories } from "./worldPaths";
 
 export type FileWorldConfirmation = ReturnType<typeof useFileWorldConfirmation>;
@@ -48,9 +50,8 @@ export function useFileWorldConfirmation(server: string, owned: boolean, live: b
   const query = useAsync(async () => {
     if (!owned || !live) return null;
     const file = await api.readServerFile(server, "server.properties");
-    const bytes = Uint8Array.from(atob(file.content), (char) => char.charCodeAt(0));
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    if (text.includes("\u0000")) return null;
+    const text = decodeText(base64ToBytes(file.content));
+    if (text === null) return null;
     for (const dir of worldDirectories(text)) known.add(dir);
     return [...known];
   }, [server, owned, live, known]);

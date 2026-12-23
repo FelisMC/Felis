@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { MessageLine } from "@/components/MessageLine";
 import { api, errorCode, humanizeError } from "@/lib/api";
+import { saveBlob } from "@/lib/download";
 import { formatAbsolute, formatRelative } from "@/lib/format";
 import { useAsync } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
@@ -71,7 +72,8 @@ function ScanReport({ scan }: { scan: BuildScan }) {
     setDownloading(doc);
     setDownloadError(null);
     try {
-      await api.downloadBuildScanDocument(scan.build_id, doc);
+      const file = await api.downloadBuildScanDocument(scan.build_id, doc);
+      saveBlob(file.blob, file.filename);
     } catch (e) {
       setDownloadError(t("scan_download_failed", { reason: humanizeError(e) }));
     } finally {

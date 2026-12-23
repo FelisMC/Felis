@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { BINARY_EXTENSION, base64ToBytes, bytesToBase64, decodeText } from "@/components/files/encoding";
+import { BINARY_EXTENSION, decodeText } from "@/components/files/encoding";
 import { imageMime } from "@/components/files/imagePreview";
 import { joinPath, SECRET_CONFIG_PATH } from "@/components/files/names";
 import { YAML_FIELDS } from "@/components/files/yamlFields";
 import { api, errorCode, humanizeError } from "@/lib/api";
+import { base64ToBytes, bytesToBase64 } from "@/lib/base64";
 import { useUnsavedGuard, type ActionMessage } from "@/lib/hooks";
 import type { ServerFileEntry } from "@/lib/types";
 import { MAX_READ_BYTES, MAX_WRITE_BYTES, type OpenFile } from "./serverFiles.utils";
@@ -132,7 +133,7 @@ export function useFileEditor({
       try {
         const r = await api.readServerFile(name, p);
         if (ticket !== openingSeq.current) return;
-        const bytes = new Uint8Array(base64ToBytes(r.content ?? ""));
+        const bytes = base64ToBytes(r.content ?? "");
         const mime = imageMime(bytes);
         if (!mime) throw new Error(t("image_invalid"));
         setImage({ path: p, url: URL.createObjectURL(new Blob([bytes], { type: mime })) });

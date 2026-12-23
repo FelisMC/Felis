@@ -9,6 +9,7 @@ import { StatCard } from "@/components/StatCard";
 import { EmptyState, ErrorState, Loading } from "@/components/States";
 import { Card, CardContent } from "@/components/ui/card";
 import { api, errorCode, humanizeError } from "@/lib/api";
+import { saveBlob } from "@/lib/download";
 import { useAsync, useSearchDebounce, useStepBackOnEmptyPage } from "@/lib/hooks";
 import type { Submission, SubmissionStatus } from "@/lib/types";
 import { AdminSubmissionRow } from "./submissions/AdminSubmissionRow";
@@ -123,7 +124,8 @@ export function SubmissionsPage() {
     setActionError(null);
     setDownloadingId(sub.id);
     try {
-      const digest = await api.downloadSubmissionContext(sub.id);
+      const { blob, digest } = await api.downloadSubmissionContext(sub.id);
+      saveBlob(blob, `${sub.id}-context.tar.gz`);
       if (digest) {
         setReviewedDigests((prev) => ({ ...prev, [sub.id]: digest }));
         if (digest !== sub.context_sha256) reload();

@@ -2,10 +2,15 @@ import type { TFunction } from "i18next";
 import { formatBytes } from "./format";
 import type { PlatformUsagePoint } from "./types";
 
+export function cpuLimitMilli(limit?: string): number | null {
+  const milli = limit?.endsWith("m") ? Number(limit.slice(0, -1)) : Number(limit) * 1000;
+  return milli > 0 ? milli : null;
+}
+
 export function cpuUsage(t: TFunction, milli: number | undefined, limit?: string): string {
   if (milli === undefined) return "—";
-  const max = limit?.endsWith("m") ? Number(limit.slice(0, -1)) : Number(limit) * 1000;
-  if (max > 0) return `${(milli / max * 100).toFixed(1)}%`;
+  const max = cpuLimitMilli(limit);
+  if (max) return `${(milli / max * 100).toFixed(1)}%`;
   return t("common:cpu_cores", { value: (milli / 1000).toFixed(milli < 1000 ? 2 : 1) });
 }
 

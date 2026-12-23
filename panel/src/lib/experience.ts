@@ -1,4 +1,5 @@
 import { api } from "./api";
+import { base64ToBytes, bytesToBase64 } from "./base64";
 import type { ApiError } from "./types";
 
 const EXPERIENCE_PATH = "felis-experience.json";
@@ -90,8 +91,7 @@ export async function readExperience(name: string, groups: ExperienceGroup[]): P
   }
   let values: unknown;
   try {
-    const bytes = Uint8Array.from(atob(file.content), (char) => char.charCodeAt(0));
-    values = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    values = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(base64ToBytes(file.content)));
   } catch {
     return { values: {}, sha256: file.sha256, damaged: true };
   }
@@ -102,10 +102,7 @@ export async function readExperience(name: string, groups: ExperienceGroup[]): P
 }
 
 export async function writeExperience(name: string, values: Experience, sha256: string): Promise<string> {
-  const bytes = new TextEncoder().encode(JSON.stringify(values, null, 2) + "\n");
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  const content = btoa(binary);
+  const content = bytesToBase64(new TextEncoder().encode(JSON.stringify(values, null, 2) + "\n"));
   const file = sha256
     ? await api.writeServerFile(name, EXPERIENCE_PATH, content, sha256)
     : await api.createServerFile(name, EXPERIENCE_PATH, content);

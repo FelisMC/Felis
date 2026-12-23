@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { MAX_AUTO_RESTARTS, type StartFailure } from "@/components/phase.utils";
 import { DiagnosisAction, TechnicalDetails } from "@/components/TechnicalDetails";
 import { formatBytes, formatDuration } from "@/lib/format";
-import { cpuUsage, memoryUsage } from "@/lib/resourceUsage";
+import { cpuLimitMilli, cpuUsage, memoryLimit, memoryUsage } from "@/lib/resourceUsage";
 import { diagnoseHibernation, diagnoseStartup, type TechnicalDetailEntry } from "@/lib/serverDiagnosis";
 import type { Phase, ServerHibernation, ServerStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -27,34 +27,9 @@ function startupHint(suggestionKey: string | undefined, failed: boolean) {
   return { key: failed ? "startup_failed_hint" : "startup_hint", className: "text-zinc-500" };
 }
 
-function parseCpuMilli(limit?: string): number | null {
-  if (!limit) return null;
-  const s = limit.trim();
-  if (s.endsWith("m")) {
-    const n = Number(s.slice(0, -1));
-    return Number.isFinite(n) && n > 0 ? n : null;
-  }
-  const n = Number(s);
-  return Number.isFinite(n) && n > 0 ? n * 1000 : null;
-}
-
-const MEM_UNIT_MULT: Record<string, number> = {
-  gi: 1024 ** 3,
-  g: 1024 ** 3,
-  mi: 1024 ** 2,
-  m: 1024 ** 2,
-  ki: 1024,
-  k: 1024,
-};
-
-function parseMemBytes(limit?: string): number | null {
-  if (!limit) return null;
-  const m = /^(\d+(?:\.\d+)?)\s*(Gi|Mi|Ki|G|M|K)?i?B?$/i.exec(limit.trim());
-  if (!m) return null;
-  const val = Number(m[1]);
-  const unit = (m[2] ?? "").toLowerCase();
-  const mult = MEM_UNIT_MULT[unit] ?? 1;
-  return Number.isFinite(val) && val > 0 ? val * mult : null;
+/** percent is how full a bar is drawn; an unknown use or limit leaves it empty. */
+function percent(used: number | undefined, limit: number | null | undefined): number {
+  return used !== undefined && limit ? Math.min(100, Math.round((used / limit) * 100)) : 0;
 }
 
 export function LiveTelemetryStrip({ name, data, interactive }: { name: string; data: ServerStatus; interactive: boolean }) {
@@ -65,12 +40,10 @@ export function LiveTelemetryStrip({ name, data, interactive }: { name: string; 
   const playersText =
     data.phase === "Running" && !data.playerCountUnknown ? `${data.playersOnline} / ${data.playersMax}` : "—";
 
-  const cpuLimit = parseCpuMilli(data.cpu);
-  const cpuPct = data.cpuMilli != null && cpuLimit ? Math.min(100, Math.round((data.cpuMilli / cpuLimit) * 100)) : 0;
-  const memLimit = parseMemBytes(data.memory);
-  const memPct = data.memoryBytes != null && memLimit ? Math.min(100, Math.round((data.memoryBytes / memLimit) * 100)) : 0;
-  const diskPct = data.disk && data.disk.limitBytes > 0 ? Math.min(100, Math.round((data.disk.usedBytes / data.disk.limitBytes) * 100)) : 0;
-  const playerPct = data.phase === "Running" && data.playersMax > 0 ? Math.min(100, Math.round((data.playersOnline / data.playersMax) * 100)) : 0;
+  const cpuPct = percent(data.cpuMilli, cpuLimitMilli(data.cpu));
+  const memPct = percent(data.memoryBytes, memoryLimit(data.memory));
+  const diskPct = percent(data.disk?.usedBytes, data.disk?.limitBytes);
+  const playerPct = data.phase === "Running" ? percent(data.playersOnline, data.playersMax) : 0;
 
   const cells = [
     { key: "cpu", label: t("usage_cpu"), value: cpuText, pct: cpuPct, accent: true, to: `/servers/${name}/monitor` },
