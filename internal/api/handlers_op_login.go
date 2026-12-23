@@ -122,7 +122,8 @@ func (a *API) handleOpLoginStart(w http.ResponseWriter, r *http.Request) {
 		neutral()
 		return
 	}
-	until, err := a.Repo.OTPLockedUntil(r.Context(), u.ID, otpPurposeOpLogin, a.now())
+	devID, _ := a.knownDeviceID(r, u.ID)
+	until, err := a.Repo.OTPLockedUntil(r.Context(), u.ID, otpPurposeOpLogin, devID, a.now())
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -214,9 +215,10 @@ func (a *API) consumeOpLoginFactors(w http.ResponseWriter, r *http.Request, requ
 		return nil, false
 	}
 	// A failed code attempt leaves the approved request available for retry.
-	switch err := a.Repo.ConsumeLoginEmailOTP(r.Context(), loginReq.UserID, otpPurposeOpLogin, otpCodeHash(code), now); {
+	devID, _ := a.knownDeviceID(r, loginReq.UserID)
+	switch err := a.Repo.ConsumeLoginEmailOTP(r.Context(), loginReq.UserID, otpPurposeOpLogin, devID, otpCodeHash(code), now); {
 	case errors.Is(err, ErrOTPInvalid), errors.Is(err, ErrOTPLocked), errors.Is(err, ErrOTPAccountLocked):
-		a.noteOTPLock(r, err, loginReq.UserID, otpPurposeOpLogin)
+		a.noteOTPLock(r, err, loginReq.UserID, otpPurposeOpLogin, devID)
 		a.authFailure(r, "op_login", otpFailureReason(err), a.opLoginAccount(r, loginReq.UserID))
 		writeError(w, r, invalid)
 		return nil, false

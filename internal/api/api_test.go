@@ -133,20 +133,20 @@ type fakeOTPBudget struct {
 	failures    int
 }
 
-func (f *fakeRepo) OTPLockedUntil(_ context.Context, userID, purpose string, now time.Time) (time.Time, error) {
-	b := f.otpBudget[userID+"|"+purpose]
+func (f *fakeRepo) OTPLockedUntil(_ context.Context, userID, purpose, deviceID string, now time.Time) (time.Time, error) {
+	b := f.otpBudget[userID+"|"+otpBudgetKey(purpose, deviceID)]
 	if b == nil {
 		return time.Time{}, nil
 	}
 	return otpLockEnd(b.windowStart, b.failures, now), nil
 }
 
-// chargeOTP charges one wrong guess to each open code and to the (user, purpose) budget.
-func (f *fakeRepo) chargeOTP(open []*fakeEmailOTP, userID, purpose string, now time.Time) error {
+// chargeOTP charges one wrong guess to each open code and to the budget.
+func (f *fakeRepo) chargeOTP(open []*fakeEmailOTP, userID, budget string, now time.Time) error {
 	for _, o := range open {
 		o.attempts++
 	}
-	key := userID + "|" + purpose
+	key := userID + "|" + budget
 	b := f.otpBudget[key]
 	if b == nil || !b.windowStart.Add(otpFailureWindow).After(now) {
 		b = &fakeOTPBudget{windowStart: now}
@@ -467,7 +467,7 @@ func (f *fakeRepo) VerifyEmailOTP(_ context.Context, userID, purpose, codeHash s
 	if !live.expiresAt.After(now) {
 		return "", ErrOTPInvalid
 	}
-	if until, _ := f.OTPLockedUntil(context.Background(), userID, purpose, now); !until.IsZero() {
+	if until, _ := f.OTPLockedUntil(context.Background(), userID, purpose, "", now); !until.IsZero() {
 		return "", &OTPAccountLockedError{Until: until}
 	}
 	if live.attempts >= otpMaxAttempts {
@@ -2347,7 +2347,7 @@ func (f *fakeRepo) UserByEmail(_ context.Context, email string) (*StaffUser, err
 	return nil, ErrNotFound
 }
 
-func (f *fakeRepo) ConsumeLoginEmailOTP(_ context.Context, userID, purpose, codeHash string, now time.Time) error {
+func (f *fakeRepo) ConsumeLoginEmailOTP(_ context.Context, userID, purpose, deviceID, codeHash string, now time.Time) error {
 	var live, open []*fakeEmailOTP
 	matched := false
 	for _, o := range f.otps {
@@ -2355,7 +2355,7 @@ func (f *fakeRepo) ConsumeLoginEmailOTP(_ context.Context, userID, purpose, code
 			continue
 		}
 		live = append(live, o)
-		if o.attempts < otpMaxAttempts {
+		if deviceID != "" || o.attempts < otpMaxAttempts {
 			open = append(open, o)
 			matched = matched || o.codeHash == codeHash
 		}
@@ -2363,14 +2363,14 @@ func (f *fakeRepo) ConsumeLoginEmailOTP(_ context.Context, userID, purpose, code
 	if len(live) == 0 {
 		return ErrOTPInvalid
 	}
-	if until, _ := f.OTPLockedUntil(context.Background(), userID, purpose, now); !until.IsZero() {
+	if until, _ := f.OTPLockedUntil(context.Background(), userID, purpose, deviceID, now); !until.IsZero() {
 		return &OTPAccountLockedError{Until: until}
 	}
 	if len(open) == 0 {
 		return ErrOTPLocked
 	}
 	if !matched {
-		return f.chargeOTP(open, userID, purpose, now) // a typo costs an attempt but consumes nothing
+		return f.chargeOTP(open, userID, otpBudgetKey(purpose, deviceID), now) // a typo costs an attempt but consumes nothing
 	}
 	for _, o := range live {
 		o.consumed = true

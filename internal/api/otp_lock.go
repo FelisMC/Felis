@@ -29,7 +29,7 @@ func writeOTPAccountLocked(w http.ResponseWriter, r *http.Request, until, now ti
 }
 
 // noteOTPLock emits metrics, audit and notices only when JustLocked first exhausts the budget; failures cannot undo the lock.
-func (a *API) noteOTPLock(r *http.Request, err error, userID, purpose string) {
+func (a *API) noteOTPLock(r *http.Request, err error, userID, purpose, deviceID string) {
 	var lock *OTPAccountLockedError
 	if !errors.As(err, &lock) || !lock.JustLocked {
 		return
@@ -63,7 +63,7 @@ func (a *API) noteOTPLock(r *http.Request, err error, userID, purpose string) {
 		log.Printf("auth: mail budget spent; user %s was not told their %s is locked", userID, purpose)
 		return
 	}
-	subject, body := otpLockNotice(door, lock.Until)
+	subject, body := otpLockNotice(door, otpLockScope(deviceID), lock.Until)
 	if err := sender.SendNotice(ctx, u.Email, subject, body); err != nil {
 		metrics.MailTotal.WithLabelValues("notice", "failed").Inc()
 		log.Printf("auth: otp lock notice to user %s failed: %v", userID, err)
@@ -72,16 +72,24 @@ func (a *API) noteOTPLock(r *http.Request, err error, userID, purpose string) {
 	metrics.MailTotal.WithLabelValues("notice", "sent").Inc()
 }
 
-func otpLockNotice(door [2]string, until time.Time) (subject, body string) {
+// otpLockScope names the browsers a lock covers, in Chinese and English.
+func otpLockScope(deviceID string) [2]string {
+	if deviceID != "" {
+		return [2]string{"输入这些验证码的浏览器", "the browser that entered them"}
+	}
+	return [2]string{"没有登录过这个账户的浏览器", "browsers that have not signed in to this account before"}
+}
+
+func otpLockNotice(door, scope [2]string, until time.Time) (subject, body string) {
 	at := until.UTC().Format("2006-01-02 15:04 MST")
 	subject = "Felis " + door[0] + "已暂停 · " + door[1] + " paused"
-	body = fmt.Sprintf(`Felis 在 24 小时内收到了 %[1]d 次错误的邮箱验证码，已暂停这个账户的%[2]s，%[3]s 自动恢复。
-如果不是你本人在尝试，说明有人在猜你的验证码。账户仍然安全：暂停期间任何验证码都无法登录。
-你仍然可以用已绑定的 Passkey 登录。
+	body = fmt.Sprintf(`Felis 在 24 小时内收到了 %[1]d 次错误的邮箱验证码，已在%[5]s上暂停%[2]s，%[3]s 自动恢复。
+如果不是你本人在尝试，说明有人在猜你的验证码。账户仍然安全：暂停期间，任何验证码在那里都无法登录。
+你仍然可以用已绑定的 Passkey 登录，或使用其他登录过这个账户的浏览器。
 
-Felis received %[1]d wrong email codes for this account within 24 hours and paused %[4]s until %[3]s.
-If this wasn't you, someone is guessing your code. Your account is safe: no code works while it is paused.
-You can still sign in with a passkey you have registered.
-`, otpFailureBudget, door[0], at, door[1])
+Felis received %[1]d wrong email codes for this account within 24 hours and paused %[4]s on %[6]s until %[3]s.
+If this wasn't you, someone is guessing your code. Your account is safe: no code works there while it is paused.
+You can still sign in with a passkey you have registered, or from another browser that has signed in to this account.
+`, otpFailureBudget, door[0], at, door[1], scope[0], scope[1])
 	return subject, body
 }

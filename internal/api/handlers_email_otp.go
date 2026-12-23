@@ -132,7 +132,7 @@ func (a *API) handleEmailOTPStart(w http.ResponseWriter, r *http.Request) {
 	if !requireNoAPIKey(w, r, p) {
 		return
 	}
-	until, err := a.Repo.OTPLockedUntil(r.Context(), p.UserID, otpPurposeOnboard, a.now())
+	until, err := a.Repo.OTPLockedUntil(r.Context(), p.UserID, otpPurposeOnboard, "", a.now())
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -202,7 +202,7 @@ func (a *API) handleEmailOTPVerify(w http.ResponseWriter, r *http.Request) {
 	var lock *OTPAccountLockedError
 	switch {
 	case errors.As(err, &lock):
-		a.noteOTPLock(r, err, p.UserID, otpPurposeOnboard)
+		a.noteOTPLock(r, err, p.UserID, otpPurposeOnboard, "")
 		writeOTPAccountLocked(w, r, lock.Until, a.now())
 		return
 	case errors.Is(err, ErrOTPLocked):

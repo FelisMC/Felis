@@ -86,7 +86,8 @@ func (a *API) handleLoginEmailStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Locked accounts receive the same 202 without email to prevent enumeration.
-	until, err := a.Repo.OTPLockedUntil(r.Context(), u.ID, otpPurposeLogin, a.now())
+	devID, _ := a.knownDeviceID(r, u.ID)
+	until, err := a.Repo.OTPLockedUntil(r.Context(), u.ID, otpPurposeLogin, devID, a.now())
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -176,9 +177,10 @@ func (a *API) handleLoginEmailVerify(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Consume before checking the role to prevent staff enumeration; login proof must not rewrite the account email.
-	switch err := a.Repo.ConsumeLoginEmailOTP(r.Context(), u.ID, otpPurposeLogin, otpCodeHash(code), a.now()); {
+	devID, _ := a.knownDeviceID(r, u.ID)
+	switch err := a.Repo.ConsumeLoginEmailOTP(r.Context(), u.ID, otpPurposeLogin, devID, otpCodeHash(code), a.now()); {
 	case errors.Is(err, ErrOTPInvalid), errors.Is(err, ErrOTPLocked), errors.Is(err, ErrOTPAccountLocked):
-		a.noteOTPLock(r, err, u.ID, otpPurposeLogin)
+		a.noteOTPLock(r, err, u.ID, otpPurposeLogin, devID)
 		a.authFailure(r, "login_email", otpFailureReason(err), u)
 		writeError(w, r, newError(http.StatusBadRequest, "invalid_code", "email code is invalid or expired"))
 		return

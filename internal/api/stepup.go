@@ -105,7 +105,7 @@ func (a *API) startStepUpOTP(w http.ResponseWriter, r *http.Request, p *Principa
 		writeError(w, r, err)
 		return
 	}
-	until, err := a.Repo.OTPLockedUntil(r.Context(), p.UserID, purpose, a.now())
+	until, err := a.Repo.OTPLockedUntil(r.Context(), p.UserID, purpose, "", a.now())
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -132,13 +132,13 @@ func (a *API) startStepUpOTP(w http.ResponseWriter, r *http.Request, p *Principa
 // verifyStepUpOTP consumes proof without changing the account address; false means the error response was written.
 func (a *API) verifyStepUpOTP(w http.ResponseWriter, r *http.Request, p *Principal, purpose, door, code string) bool {
 	var lock *OTPAccountLockedError
-	err := a.Repo.ConsumeLoginEmailOTP(r.Context(), p.UserID, purpose, otpCodeHash(code), a.now())
+	err := a.Repo.ConsumeLoginEmailOTP(r.Context(), p.UserID, purpose, "", otpCodeHash(code), a.now())
 	if isOTPRefusal(err) {
 		a.authFailure(r, door, otpFailureReason(err), nil)
 	}
 	switch {
 	case errors.As(err, &lock):
-		a.noteOTPLock(r, err, p.UserID, purpose)
+		a.noteOTPLock(r, err, p.UserID, purpose, "")
 		writeOTPAccountLocked(w, r, lock.Until, a.now())
 		return false
 	case errors.Is(err, ErrOTPLocked):

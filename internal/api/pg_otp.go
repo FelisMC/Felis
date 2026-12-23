@@ -93,7 +93,7 @@ func (p *PGRepo) VerifyEmailOTP(ctx context.Context, userID, purpose, codeHash s
 		return "", ErrOTPLocked
 	}
 	if subtle.ConstantTimeCompare([]byte(storedHash), []byte(codeHash)) != 1 {
-		return "", chargeOTPMismatch(ctx, tx, userID, purpose, now)
+		return "", chargeOTPMismatch(ctx, tx, userID, purpose, purpose, now)
 	}
 
 	// users_verified_email_unique catches the cross-user race that passes this check.
@@ -143,7 +143,7 @@ func (p *PGRepo) SetUserEmail(ctx context.Context, userID, email string) error {
 }
 
 // ConsumeLoginEmailOTP locks all live codes, charges mismatches to every eligible code and the account, and consumes all on a match.
-func (p *PGRepo) ConsumeLoginEmailOTP(ctx context.Context, userID, purpose, codeHash string, now time.Time) error {
+func (p *PGRepo) ConsumeLoginEmailOTP(ctx context.Context, userID, purpose, deviceID, codeHash string, now time.Time) error {
 	tx, err := p.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -170,7 +170,8 @@ func (p *PGRepo) ConsumeLoginEmailOTP(ctx context.Context, userID, purpose, code
 			return err
 		}
 		live++
-		if attempts < otpMaxAttempts {
+		// Strangers can spend a code's attempts, so a known browser answers only to its own budget.
+		if deviceID != "" || attempts < otpMaxAttempts {
 			open++
 			if subtle.ConstantTimeCompare([]byte(storedHash), []byte(codeHash)) == 1 {
 				matched = true
@@ -184,7 +185,8 @@ func (p *PGRepo) ConsumeLoginEmailOTP(ctx context.Context, userID, purpose, code
 	if live == 0 {
 		return ErrOTPInvalid
 	}
-	if until, err := otpLockedUntil(ctx, tx, userID, purpose, now, true); err != nil {
+	budget := otpBudgetKey(purpose, deviceID)
+	if until, err := otpLockedUntil(ctx, tx, userID, budget, now, true); err != nil {
 		return err
 	} else if !until.IsZero() {
 		return &OTPAccountLockedError{Until: until}
@@ -193,7 +195,7 @@ func (p *PGRepo) ConsumeLoginEmailOTP(ctx context.Context, userID, purpose, code
 		return ErrOTPLocked
 	}
 	if !matched {
-		return chargeOTPMismatch(ctx, tx, userID, purpose, now)
+		return chargeOTPMismatch(ctx, tx, userID, purpose, budget, now)
 	}
 
 	if _, err := tx.ExecContext(ctx,
@@ -205,12 +207,19 @@ func (p *PGRepo) ConsumeLoginEmailOTP(ctx context.Context, userID, purpose, code
 	return tx.Commit()
 }
 
-func (p *PGRepo) OTPLockedUntil(ctx context.Context, userID, purpose string, now time.Time) (time.Time, error) {
-	return otpLockedUntil(ctx, p.db, userID, purpose, now, false)
+func (p *PGRepo) OTPLockedUntil(ctx context.Context, userID, purpose, deviceID string, now time.Time) (time.Time, error) {
+	return otpLockedUntil(ctx, p.db, userID, otpBudgetKey(purpose, deviceID), now, false)
+}
+
+func otpBudgetKey(purpose, deviceID string) string {
+	if deviceID == "" {
+		return purpose
+	}
+	return purpose + ":dev:" + deviceID
 }
 
 // otpLockedUntil optionally locks the budget row so checking and charging serialize.
-func otpLockedUntil(ctx context.Context, q rowQuerier, userID, purpose string, now time.Time, forUpdate bool) (time.Time, error) {
+func otpLockedUntil(ctx context.Context, q rowQuerier, userID, budget string, now time.Time, forUpdate bool) (time.Time, error) {
 	query := `SELECT window_start, failures FROM otp_failure_windows WHERE user_id = $1 AND purpose = $2`
 	if forUpdate {
 		query += ` FOR UPDATE`
@@ -219,7 +228,7 @@ func otpLockedUntil(ctx context.Context, q rowQuerier, userID, purpose string, n
 		start    time.Time
 		failures int
 	)
-	switch err := q.QueryRowContext(ctx, query, userID, purpose).Scan(&start, &failures); {
+	switch err := q.QueryRowContext(ctx, query, userID, budget).Scan(&start, &failures); {
 	case errors.Is(err, sql.ErrNoRows):
 		return time.Time{}, nil
 	case err != nil:
@@ -237,7 +246,7 @@ func otpLockEnd(windowStart time.Time, failures int, now time.Time) time.Time {
 }
 
 // chargeOTPMismatch requires the compared codes locked FOR UPDATE and commits the failed attempt before returning its refusal.
-func chargeOTPMismatch(ctx context.Context, tx *sql.Tx, userID, purpose string, now time.Time) error {
+func chargeOTPMismatch(ctx context.Context, tx *sql.Tx, userID, purpose, budget string, now time.Time) error {
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE email_otps SET attempts = attempts + 1
 		 WHERE user_id = $1 AND purpose = $2 AND consumed_at IS NULL
@@ -258,7 +267,7 @@ func chargeOTPMismatch(ctx context.Context, tx *sql.Tx, userID, purpose string, 
 		   window_start = CASE WHEN otp_failure_windows.window_start + $4 * interval '1 second' <= $3
 		                   THEN $3 ELSE otp_failure_windows.window_start END
 		 RETURNING window_start, failures`,
-		userID, purpose, now, int64(otpFailureWindow/time.Second)).Scan(&start, &failures); err != nil {
+		userID, budget, now, int64(otpFailureWindow/time.Second)).Scan(&start, &failures); err != nil {
 		return fmt.Errorf("charge otp failure budget: %w", err)
 	}
 	if err := tx.Commit(); err != nil {

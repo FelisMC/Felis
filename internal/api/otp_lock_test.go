@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -97,6 +98,67 @@ func TestLoginDoorLocksAfterDailyWrongCodeBudget(t *testing.T) {
 	}
 	if code := verify(mailer.code); code != http.StatusOK {
 		t.Fatalf("right code after the window = %d, want 200", code)
+	}
+}
+
+func TestStrangersCannotLockAKnownBrowserOutOfEmailSignIn(t *testing.T) {
+	api, _, mailer := seedLoginEmailAPI(t)
+	clock := time.Unix(1_700_000_000, 0)
+	api.Now = func() time.Time { return clock }
+	eh := api.ExternalHandler()
+	send := func(path, body, cookie string) *httptest.ResponseRecorder {
+		t.Helper()
+		w := do(eh, "POST", path, body, map[string]string{"Content-Type": "application/json", "Cookie": cookie})
+		api.WaitAsyncMail()
+		return w
+	}
+	start := func(cookie string) {
+		t.Helper()
+		clock = clock.Add(otpResendCooldown + time.Second)
+		if w := send("/api/v1/auth/email/start", `{"email":"player@example.net"}`, cookie); w.Code != http.StatusAccepted {
+			t.Fatalf("start = %d (%s)", w.Code, w.Body.String())
+		}
+	}
+	verify := func(code, cookie string) *httptest.ResponseRecorder {
+		t.Helper()
+		return send("/api/v1/auth/email/verify", `{"email":"player@example.net","code":"`+code+`"}`, cookie)
+	}
+
+	start("")
+	first := verify(mailer.code, "")
+	if first.Code != http.StatusOK {
+		t.Fatalf("first sign-in = %d (%s)", first.Code, first.Body.String())
+	}
+	var known string
+	for _, c := range first.Result().Cookies() {
+		if c.Name == deviceCookieName {
+			known = c.Name + "=" + c.Value
+		}
+	}
+	if known == "" {
+		t.Fatal("signing in left the browser no device cookie")
+	}
+
+	for i := range otpFailureBudget {
+		if i%4 == 0 {
+			start("")
+		}
+		verify("not-the-code", "")
+	}
+	start(known)
+	if w := verify(mailer.code, ""); w.Code != http.StatusBadRequest {
+		t.Fatalf("right code from a new browser while locked = %d, want 400", w.Code)
+	}
+	if w := verify(mailer.code, known); w.Code != http.StatusOK {
+		t.Fatalf("right code from the known browser = %d (%s), want 200", w.Code, w.Body.String())
+	}
+
+	start(known)
+	for range otpFailureBudget {
+		verify("not-the-code", known)
+	}
+	if w := verify(mailer.code, known); w.Code != http.StatusBadRequest {
+		t.Fatalf("right code after the known browser spent its own budget = %d, want 400", w.Code)
 	}
 }
 

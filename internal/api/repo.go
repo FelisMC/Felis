@@ -349,9 +349,10 @@ type Repo interface {
 	VerifyEmailOTP(ctx context.Context, userID, purpose, codeHash string, now time.Time) (email string, err error)
 	SetUserEmail(ctx context.Context, userID, email string) error
 	// ConsumeLoginEmailOTP consumes all live codes on a match, applies OTP lockout rules and never changes account identity.
-	ConsumeLoginEmailOTP(ctx context.Context, userID, purpose, codeHash string, now time.Time) error
+	// deviceID names a browser that has signed in to the account, or is empty; each such browser has its own failure budget.
+	ConsumeLoginEmailOTP(ctx context.Context, userID, purpose, deviceID, codeHash string, now time.Time) error
 	// OTPLockedUntil returns zero without a current account lock; starts must not mail codes into a locked account.
-	OTPLockedUntil(ctx context.Context, userID, purpose string, now time.Time) (time.Time, error)
+	OTPLockedUntil(ctx context.Context, userID, purpose, deviceID string, now time.Time) (time.Time, error)
 
 	CreateOpLoginRequest(ctx context.Context, req NewOpLoginRequest) error
 	OpLoginRequestByID(ctx context.Context, id string) (*OpLoginRequest, error)
