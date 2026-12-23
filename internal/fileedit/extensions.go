@@ -79,9 +79,7 @@ func matchExtensionCandidate(r *os.Root, guard Guard, candidate fs.DirEntry) (fs
 	if err != nil || !info.Mode().IsRegular() {
 		return nil, false
 	}
-	withheld, redact := guard.Rule(info)
-	currentWithheld, currentRedact := NewGuard(r).Rule(info)
-	if withheld || redact || currentWithheld || currentRedact {
+	if withheld, redact := guard.RuleNow(r, info); withheld || redact {
 		return nil, false
 	}
 	return info, true

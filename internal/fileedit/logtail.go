@@ -94,9 +94,7 @@ func openVerifiedLogFile(r *os.Root, guard Guard, encoded string, empty, changed
 		f.Close()
 		return nil, logTailCursor{}, changed, false
 	}
-	withhold, redact := guard.Rule(current)
-	currentWithhold, currentRedact := NewGuard(r).Rule(current)
-	if withhold || redact || currentWithhold || currentRedact {
+	if withhold, redact := guard.RuleNow(r, current); withhold || redact {
 		f.Close()
 		return nil, logTailCursor{}, Result{Code: CodeBadPath, Error: "protected configuration cannot be read as a log"}, false
 	}

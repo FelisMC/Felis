@@ -31,6 +31,13 @@ func (g Guard) Rule(fi fs.FileInfo) (withhold, redact bool) {
 	return false, g.props != nil && os.SameFile(g.props, fi)
 }
 
+// RuleNow also applies the rule to the protected files as they are now, so replacing one during the walk does not expose it.
+func (g Guard) RuleNow(r *os.Root, fi fs.FileInfo) (withhold, redact bool) {
+	withhold, redact = g.Rule(fi)
+	withholdNow, redactNow := NewGuard(r).Rule(fi)
+	return withhold || withholdNow, redact || redactNow
+}
+
 // ArchiveRule matches cleaned archive paths because stored entries have no live file identity.
 func ArchiveRule(name string) (withhold, redact bool) {
 	name = path.Clean(name)

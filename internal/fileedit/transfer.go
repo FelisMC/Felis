@@ -109,9 +109,7 @@ func buildSourceEntry(r *os.Root, rootName, at string, de fs.DirEntry, moving bo
 			return archiveEntry{}, result
 		}
 	}
-	withheld, redact := guard.Rule(info)
-	currentWithheld, currentRedact := NewGuard(r).Rule(info)
-	withheld, redact = withheld || currentWithheld, redact || currentRedact
+	withheld, redact := guard.RuleNow(r, info)
 	if withheld {
 		return archiveEntry{}, Result{Code: CodeBadPath, Entry: at, Error: "protected configuration cannot be copied or moved"}
 	}

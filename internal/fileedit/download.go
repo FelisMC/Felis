@@ -104,9 +104,7 @@ func (d *Download) open(dir bool) error {
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("%s is not a regular file", d.name)
 	}
-	withhold, redact := d.guard.Rule(info)
-	currentWithhold, currentRedact := NewGuard(d.root).Rule(info)
-	withhold, redact = withhold || currentWithhold, redact || currentRedact
+	withhold, redact := d.guard.RuleNow(d.root, info)
 	if withhold {
 		return fmt.Errorf("%s is the file holding the proxy forwarding secret, which is shared cluster-wide, and cannot be downloaded", d.name)
 	}
@@ -181,9 +179,7 @@ func (d *Download) writeZipEntry(ctx context.Context, zw *zip.Writer, name, base
 		d.Skipped++
 		return nil
 	}
-	withhold, redact := d.guard.Rule(info)
-	currentWithhold, currentRedact := NewGuard(d.root).Rule(info)
-	withhold, redact = withhold || currentWithhold, redact || currentRedact
+	withhold, redact := d.guard.RuleNow(d.root, info)
 	if withhold {
 		d.Withheld++
 		return nil

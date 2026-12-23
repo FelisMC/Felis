@@ -50,10 +50,9 @@ func preservePlacement(r *os.Root, dest, tmp, staged, old, suffix, prefix string
 				if err != nil {
 					return err
 				}
-				withheld, redact := guard.Rule(info)
-				currentWithheld, currentRedact := NewGuard(r).Rule(info)
+				withheld, redact := guard.RuleNow(r, info)
 				pathWithheld, pathRedact := ArchiveRule(path.Join(dest, rel))
-				if !info.Mode().IsRegular() || withheld || redact || currentWithheld || currentRedact || pathWithheld || pathRedact {
+				if !info.Mode().IsRegular() || withheld || redact || pathWithheld || pathRedact {
 					return nil
 				}
 				return renameNoReplace(r, at, to)

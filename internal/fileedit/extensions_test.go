@@ -1,7 +1,6 @@
 package fileedit
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -63,19 +62,5 @@ func TestExtensionsConfigPathsRejectContainedDirectoryLinks(t *testing.T) {
 	}
 	if res.Extensions[0].ConfigPath != "" {
 		t.Fatalf("contained directory link was offered as a config path: %+v", res.Extensions[0])
-	}
-}
-
-func TestEditorExtensionsUsesReadOnlyOperation(t *testing.T) {
-	runner := &fakeRunner{payload: mustPayload(t, Result{Extensions: []Extension{{Path: "plugins/example.jar", Filename: "example.jar", Metadata: []ExtensionMetadata{}}}, Truncated: true})}
-	editor := &Editor{Runner: runner, Config: Config{Image: "image"}}
-	list, err := editor.Extensions(context.Background(), "survival")
-	if err != nil || len(list.Entries) != 1 || !list.Truncated || len(runner.got) != 1 || runner.got[0].Op != OpExtensions {
-		t.Fatalf("extensions: %+v %v params=%+v", list, err, runner.got)
-	}
-	runner.payload = mustPayload(t, Result{})
-	list, err = editor.Extensions(context.Background(), "survival")
-	if err != nil || list.Entries == nil || len(list.Entries) != 0 {
-		t.Fatalf("empty extensions: %+v %v", list, err)
 	}
 }

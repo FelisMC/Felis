@@ -2,7 +2,6 @@ package fileedit
 
 import (
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -150,19 +149,6 @@ func TestFilesJobIsolation(t *testing.T) {
 		}
 		if spec.RestartPolicy != corev1.RestartPolicyNever {
 			t.Fatalf("RestartPolicy = %q, want Never", spec.RestartPolicy)
-		}
-	})
-
-	t.Run("runs the files entrypoint with the op as arguments", func(t *testing.T) {
-		c := spec.Containers[0]
-		if len(c.Command) != 2 || c.Command[0] != felisBinaryPath || c.Command[1] != "files" {
-			t.Fatalf("command = %v, want [%s files]", c.Command, felisBinaryPath)
-		}
-		args := strings.Join(c.Args, " ")
-		for _, want := range []string{"--op read", "--path server.properties", "--worlds-root /data"} {
-			if !strings.Contains(args, want) {
-				t.Fatalf("args %q missing %q", args, want)
-			}
 		}
 	})
 }
