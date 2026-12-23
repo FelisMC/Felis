@@ -1,133 +1,65 @@
-import { useEffect, useState } from "react";
-import { Boxes, DoorOpen, Loader2, Save, SlidersHorizontal, Users, Shield } from "lucide-react";
+import { useState } from "react";
+import type { LucideIcon } from "lucide-react";
+import { Loader2, Save, SlidersHorizontal, Users, Shield } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { MessageLine } from "@/components/MessageLine";
+import { FeatureToggles } from "@/components/platform-mode/FeatureToggles";
+import { useFeaturesForm } from "@/components/platform-mode/useFeaturesForm";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
-import { ConfirmFooter } from "@/components/ConfirmFooter";
-import { MessageLine } from "@/components/MessageLine";
-import { EulaCheckbox } from "@/components/SoftwarePicker";
-import { api, humanizeError } from "@/lib/api";
-import { lobbyEulaRequired, normalizeFeaturesDraft } from "@/lib/capabilities";
-import { useFeatures } from "@/lib/features";
-import { useAsync, useRefreshSignal, useUnsavedGuard } from "@/lib/hooks";
-import type { PlatformFeaturesSettings, PlatformMode } from "@/lib/types";
+import { humanizeError } from "@/lib/api";
+import { useRefreshSignal, useUnsavedGuard } from "@/lib/hooks";
+import type { PlatformMode } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-const MODES: { value: PlatformMode; icon: typeof Shield }[] = [
+const MODES: { value: PlatformMode; icon: LucideIcon }[] = [
   { value: "team", icon: Shield },
   { value: "community", icon: Users },
 ];
 
-const INITIAL: PlatformFeaturesSettings = {
-  mode: "team",
-  useLobby: false,
-  lobbyAvailable: false,
-  customImages: false,
-  allowSubmissions: false,
-  requireAccountLink: false,
-  revision: "",
-};
-
-function draftEquals(a: PlatformFeaturesSettings, b: PlatformFeaturesSettings): boolean {
+function SyncOption({ label, hint, checked, onChange }: {
+  label: string;
+  hint: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
   return (
-    a.mode === b.mode &&
-    a.useLobby === b.useLobby &&
-    a.customImages === b.customImages &&
-    a.allowSubmissions === b.allowSubmissions
+    <label className="flex cursor-pointer items-start gap-2.5">
+      <Checkbox className="mt-0.5" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <span>
+        <span className="block font-medium text-foreground">{label}</span>
+        <span className="block text-xs text-muted-foreground">{hint}</span>
+      </span>
+    </label>
   );
 }
 
 export function PlatformModeCard({ onApplied }: { onApplied?: () => void }) {
   const { t } = useTranslation("admin");
-  const { apply } = useFeatures();
-  const query = useAsync(api.getFeatures, []);
-  const [saved, setSaved] = useState<PlatformFeaturesSettings | null>(null);
-  const [draft, setDraft] = useState<PlatformFeaturesSettings>(INITIAL);
-  const [saving, setSaving] = useState(false);
+  const form = useFeaturesForm(onApplied);
+  const { query, draft, change, discard, dirty, busy, saving, message, canSave, modeChanged, commit, save } = form;
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [lobbyEula, setLobbyEula] = useState(false);
   const [syncLink, setSyncLink] = useState(true);
   const [syncSubmissions, setSyncSubmissions] = useState(true);
-  const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
-
-  const dirty = saved !== null && !draftEquals(draft, saved);
-  const modeChanged = saved !== null && draft.mode !== saved.mode;
-  const needsLobbyEula = lobbyEulaRequired(saved, draft);
-  const eulaBlocked = needsLobbyEula && !lobbyEula;
-  const busy = query.loading || saving || !saved;
-
   useUnsavedGuard(dirty);
   useRefreshSignal(query.reload, dirty);
 
-  useEffect(() => {
-    if (!query.data) return;
-    setSaved(query.data);
-    setDraft(query.data);
-    setLobbyEula(false);
-  }, [query.data]);
-
-  function change(update: Partial<PlatformFeaturesSettings>) {
-    setDraft((prev) => normalizeFeaturesDraft({ ...prev, ...update }));
-    if (update.useLobby === false) setLobbyEula(false);
-    setMessage(null);
-  }
-
-  async function commit(opts?: { syncRequireAccountLink?: boolean; allowSubmissions?: boolean }) {
-    if (!saved || !dirty || busy || eulaBlocked) return;
-    const normalized = normalizeFeaturesDraft(draft);
-    setSaving(true);
-    setMessage(null);
-    try {
-      const next = await api.setFeatures({
-        mode: normalized.mode,
-        useLobby: saved.lobbyAvailable ? normalized.useLobby : false,
-        ...(needsLobbyEula ? { acceptLobbyEula: lobbyEula } : {}),
-        customImages: normalized.customImages,
-        allowSubmissions: opts?.allowSubmissions ?? normalized.allowSubmissions,
-        syncRequireAccountLink: opts?.syncRequireAccountLink,
-        revision: saved.revision,
-      });
-      setSaved(next);
-      setDraft(next);
-      setLobbyEula(false);
-      setConfirmOpen(false);
-      apply(next);
-      onApplied?.();
-      setMessage({ kind: "success", text: t("features_saved") });
-    } catch (err) {
-      setMessage({ kind: "error", text: humanizeError(err) });
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  function handleSaveClick() {
-    if (!dirty || busy || eulaBlocked) return;
-    if (modeChanged) {
-      setSyncLink(true);
-      setSyncSubmissions(true);
-      setConfirmOpen(true);
+  function requestSave() {
+    if (!modeChanged) {
+      void save();
       return;
     }
-    void commit();
+    setSyncLink(true);
+    setSyncSubmissions(true);
+    setConfirmOpen(true);
   }
 
-  function handleConfirmModeSwitch() {
-    const nextAllowSubmissions =
-      draft.customImages && syncSubmissions ? draft.mode === "community" : draft.allowSubmissions;
-    void commit({
+  function switchMode() {
+    return commit({
       syncRequireAccountLink: syncLink,
-      allowSubmissions: nextAllowSubmissions,
+      allowSubmissions: draft.customImages && syncSubmissions ? draft.mode === "community" : draft.allowSubmissions,
     });
   }
 
@@ -177,49 +109,7 @@ export function PlatformModeCard({ onApplied }: { onApplied?: () => void }) {
           })}
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="flex items-start justify-between gap-3 rounded-lg border border-border px-3.5 py-2.5">
-            <div className="min-w-0 space-y-0.5">
-              <Label htmlFor="features-use-lobby" className="flex items-center gap-1.5 text-sm">
-                <DoorOpen className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
-                {t("features_lobby_label")}
-              </Label>
-              <p className="text-xs leading-relaxed text-muted-foreground">
-                {t(saved && !saved.lobbyAvailable ? "features_lobby_unavailable" : "features_lobby_hint")}
-              </p>
-            </div>
-            <Switch
-              id="features-use-lobby"
-              checked={saved?.lobbyAvailable ? draft.useLobby : false}
-              disabled={busy || !saved?.lobbyAvailable}
-              onCheckedChange={(checked) => change({ useLobby: checked })}
-            />
-          </div>
-
-          <div className="flex items-start justify-between gap-3 rounded-lg border border-border px-3.5 py-2.5">
-            <div className="min-w-0 space-y-0.5">
-              <Label htmlFor="features-custom-images" className="flex items-center gap-1.5 text-sm">
-                <Boxes className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
-                {t("features_custom_images_label")}
-              </Label>
-              <p className="text-xs leading-relaxed text-muted-foreground">
-                {t("features_custom_images_hint")}
-              </p>
-            </div>
-            <Switch
-              id="features-custom-images"
-              checked={draft.customImages}
-              disabled={busy}
-              onCheckedChange={(checked) => change({ customImages: checked })}
-            />
-          </div>
-        </div>
-
-        {needsLobbyEula && (
-          <div className="rounded-lg border border-border px-3.5 py-2.5">
-            <EulaCheckbox checked={lobbyEula} onChange={setLobbyEula} disabled={busy} />
-          </div>
-        )}
+        <FeatureToggles idPrefix="features" form={form} />
 
         {query.error != null && <MessageLine kind="error" message={humanizeError(query.error)} />}
         {message && <MessageLine kind={message.kind} message={message.text} />}
@@ -230,79 +120,43 @@ export function PlatformModeCard({ onApplied }: { onApplied?: () => void }) {
         </p>
         <div className="flex gap-2">
           {dirty && (
-            <Button
-              variant="outline"
-              disabled={saving}
-              onClick={() => {
-                if (saved) setDraft(saved);
-                setLobbyEula(false);
-                setMessage(null);
-              }}
-            >
+            <Button variant="outline" disabled={saving} onClick={discard}>
               {t("platform_discard")}
             </Button>
           )}
-          <Button disabled={busy || !dirty || eulaBlocked} onClick={handleSaveClick}>
+          <Button disabled={!canSave} onClick={requestSave}>
             {saving ? <Loader2 className="animate-spin" /> : <Save />}
             {t("features_save")}
           </Button>
         </div>
       </CardFooter>
 
-      <Dialog open={confirmOpen} onOpenChange={(o) => !saving && setConfirmOpen(o)}>
-        <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>{t(`features_switch_title_${draft.mode}`)}</DialogTitle>
-            <DialogDescription>{t(`features_switch_desc_${draft.mode}`)}</DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3 py-1 text-sm">
-            <label className="flex cursor-pointer items-start gap-2.5">
-              <Checkbox
-                className="mt-0.5"
-                checked={syncLink}
-                disabled={saving}
-                onChange={(e) => setSyncLink(e.target.checked)}
-              />
-              <span>
-                <span className="block font-medium text-foreground">
-                  {t(`features_switch_sync_link_${draft.mode}`)}
-                </span>
-                <span className="block text-xs text-muted-foreground">
-                  {t(`features_switch_sync_link_${draft.mode}_hint`)}
-                </span>
-              </span>
-            </label>
-            {draft.customImages && (
-              <label className="flex cursor-pointer items-start gap-2.5">
-                <Checkbox
-                  className="mt-0.5"
-                  checked={syncSubmissions}
-                  disabled={saving}
-                  onChange={(e) => setSyncSubmissions(e.target.checked)}
-                />
-                <span>
-                  <span className="block font-medium text-foreground">
-                    {t(`features_switch_sync_submissions_${draft.mode}`)}
-                  </span>
-                  <span className="block text-xs text-muted-foreground">
-                    {t(`features_switch_sync_submissions_${draft.mode}_hint`)}
-                  </span>
-                </span>
-              </label>
-            )}
-          </div>
-          {message?.kind === "error" && <MessageLine kind="error" message={message.text} compact />}
-          <ConfirmFooter
-            onCancel={() => setConfirmOpen(false)}
-            onConfirm={handleConfirmModeSwitch}
-            disabled={saving}
-            loading={saving}
-            cancelLabel={t("common:cancel")}
-            confirmLabel={t("features_switch_confirm")}
-            confirmVariant="default"
+      <ConfirmDialog
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        title={t(`features_switch_title_${draft.mode}`)}
+        description={t(`features_switch_desc_${draft.mode}`)}
+        confirmLabel={t("features_switch_confirm")}
+        confirmVariant="default"
+        onConfirm={switchMode}
+      >
+        <div className="space-y-3 py-1 text-sm">
+          <SyncOption
+            label={t(`features_switch_sync_link_${draft.mode}`)}
+            hint={t(`features_switch_sync_link_${draft.mode}_hint`)}
+            checked={syncLink}
+            onChange={setSyncLink}
           />
-        </DialogContent>
-      </Dialog>
+          {draft.customImages && (
+            <SyncOption
+              label={t(`features_switch_sync_submissions_${draft.mode}`)}
+              hint={t(`features_switch_sync_submissions_${draft.mode}_hint`)}
+              checked={syncSubmissions}
+              onChange={setSyncSubmissions}
+            />
+          )}
+        </div>
+      </ConfirmDialog>
     </Card>
   );
 }

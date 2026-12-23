@@ -15,16 +15,6 @@ export const CLOSED_FEATURES: PlatformFeaturesSettings = {
   revision: "",
 };
 
-const STANDALONE_FEATURES: PlatformFeaturesSettings = {
-  mode: "community",
-  useLobby: true,
-  lobbyAvailable: true,
-  customImages: true,
-  allowSubmissions: true,
-  requireAccountLink: true,
-  revision: "",
-};
-
 export interface FeaturesState {
   features: PlatformFeaturesSettings;
   loaded: boolean;
@@ -32,9 +22,9 @@ export interface FeaturesState {
   reload: () => Promise<void>;
 }
 
-export const FeaturesContext = createContext<FeaturesState>({
-  features: STANDALONE_FEATURES,
-  loaded: true,
+const FeaturesContext = createContext<FeaturesState>({
+  features: CLOSED_FEATURES,
+  loaded: false,
   apply: () => {},
   reload: async () => {},
 });
