@@ -12,6 +12,7 @@ import {
   type StepDraft,
 } from "./schedule.utils";
 
+/** Disabled buttons take no pointer events, so the reason sits on a wrapper. */
 export function Why({ why, children }: { why?: string; children: React.ReactNode }) {
   return (
     <span title={why} className="inline-flex">

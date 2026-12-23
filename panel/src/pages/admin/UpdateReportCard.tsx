@@ -11,8 +11,6 @@ import { cn } from "@/lib/utils";
 import type { UpdateComponent, UpdateComponentState } from "@/lib/types";
 import { recordState } from "./hostRecord.utils";
 
-// Read host-recorded update checks; available updates require explicit application.
-
 const STATE_STYLE: Record<UpdateComponentState, string> = {
   available: "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/25",
   current: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/25",

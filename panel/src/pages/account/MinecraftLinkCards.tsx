@@ -276,8 +276,6 @@ export function LinkForm({
   );
 }
 
-// Both source and target migration controls remain available; transfer codes still require in-game initiation and step-up proof.
-
 export function StepBadge({ n }: { n: number }) {
   return (
     <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">

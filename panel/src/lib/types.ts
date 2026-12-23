@@ -947,9 +947,8 @@ export interface Submission {
   reject_reason?: string;
   created_at: string;
   reviewed_at?: string;
-  /** sha256 of the uploaded context; approval must name it (migration 0025). */
+  /** sha256 of the uploaded context; approval must name it. */
   context_sha256?: string;
-  /** Timestamp when the current context digest was uploaded (migration 0045). */
   context_uploaded_at?: string;
   /** Digest this admin downloaded last; only the admin list carries it. */
   reviewed_sha256?: string;

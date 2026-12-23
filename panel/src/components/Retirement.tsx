@@ -17,8 +17,6 @@ import { formatAbsolute, formatRelative } from "@/lib/format";
 import type { RetireState } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-// Retirement holds the server stopped; only administrators can cancel deletion.
-
 /** RetiringBadge replaces the start/stop control, because nothing can start a server with a pending retirement. */
 export function RetiringBadge({ retiring, className }: { retiring: RetireState; className?: string }) {
   const { t } = useTranslation("servers");

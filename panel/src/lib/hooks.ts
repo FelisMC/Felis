@@ -145,7 +145,6 @@ export function usePolling(reload: () => void, ms: number | null): void {
   }, [reload, ms]);
 }
 
-// Block page refresh while any card has unsaved changes.
 export interface RefreshScope {
   signal: number;
   report: (card: string, dirty: boolean) => void;
@@ -153,6 +152,7 @@ export interface RefreshScope {
 
 export const RefreshContext = createContext<RefreshScope | null>(null);
 
+/** usePageRefresh reloads the cards of one page; dirty holds while any of them has unsaved changes. */
 export function usePageRefresh(): { scope: RefreshScope; refresh: () => void; dirty: boolean } {
   const [signal, setSignal] = useState(0);
   const [dirtyCards, setDirtyCards] = useState<ReadonlySet<string>>(() => new Set());

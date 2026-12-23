@@ -372,5 +372,3 @@ export function detailText(s: Schedule, t: TFunction): string {
 export function commandsOf(steps: ScheduleStep[]): string[] {
   return steps.filter((step) => step.type === "command").map((step) => step.command ?? "");
 }
-
-/** Disabled buttons take no pointer events, so the reason rides a wrapper. */

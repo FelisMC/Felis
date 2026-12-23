@@ -14,10 +14,10 @@ import { cn } from "@/lib/utils";
 import type { QuotaExcess } from "@/lib/types";
 import { userIdentity } from "@/components/assign.utils";
 
-/** owner is the current owner as the fleet names it (see userIdentity); empty when unclaimed or unknown. */
 export interface AssignServer {
   name: string;
   label: string;
+  /** The current owner as the fleet names it; empty when unclaimed or unknown. */
   owner: string;
 }
 

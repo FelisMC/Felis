@@ -17,7 +17,6 @@ import { useAsync } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 import type { BackupView } from "@/lib/types";
 
-/** Restore confirm: stops the server only after the API has accepted everything but its running state, then restores. */
 const POLL_MS = 2500;
 const MAX_POLLS = 48; // ~2 min: the operator holds a stop 30 s with players online, then saves twice
 
@@ -26,7 +25,7 @@ export interface RestoreTarget {
   label: string;
 }
 
-/** With `targets`, the dialog asks which server to restore into and `serverName` is only the first choice. */
+/** Stops the server only once the API has accepted everything but its running state; with `targets`, `serverName` is just the first choice. */
 export function RestoreControls({
   serverName = "",
   backup,
@@ -241,5 +240,3 @@ export function RestoreControls({
     </Dialog>
   );
 }
-
-/** Does not gate on readiness: backups are read from Postgres, and a restore requires a stopped server. */
