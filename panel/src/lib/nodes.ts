@@ -1,4 +1,4 @@
-import { shownPhase } from "@/components/PhaseBadge";
+import { shownPhase } from "@/components/phase.utils";
 import type { ExecutionNode, FleetServer, Phase } from "@/lib/types";
 
 export const NODE_SEARCH_THRESHOLD = 8;

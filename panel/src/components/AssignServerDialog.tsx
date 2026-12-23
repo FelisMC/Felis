@@ -11,7 +11,8 @@ import { Label } from "@/components/ui/label";
 import { api, humanizeError } from "@/lib/api";
 import { useAsync, useSearchDebounce } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
-import type { QuotaExcess, UserView } from "@/lib/types";
+import type { QuotaExcess } from "@/lib/types";
+import { userIdentity } from "@/components/assign.utils";
 
 /** owner is the current owner as the fleet names it (see userIdentity); empty when unclaimed or unknown. */
 export interface AssignServer {
@@ -24,11 +25,6 @@ export interface AssignUser {
   id: string;
   label: string;
   identity: string;
-}
-
-/** userIdentity is how the fleet names an account as an owner: its email, or its username without one. */
-export function userIdentity(user: Pick<UserView, "username" | "email">): string {
-  return user.email || user.username;
 }
 
 const USERS_SHOWN = 50;

@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { MigrationDialog } from "@/components/DistributedNodes";
-import { startFailure } from "@/components/PhaseBadge";
+import { startFailure } from "@/components/phase.utils";
 import { PowerButton } from "@/components/PowerButton";
 import { api } from "@/lib/api";
 import { useCapabilities } from "@/lib/features";

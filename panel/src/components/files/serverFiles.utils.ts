@@ -1,6 +1,6 @@
 import { joinPath, parentOf, SECRET_CONFIG_PATH } from "@/components/files/names";
 import { holderText } from "@/components/files/useWorldJobs";
-import type { ServerFileEntry } from "@/lib/types";
+import type { FileOp, ServerFileEntry } from "@/lib/types";
 
 export const MAX_WRITE_BYTES = 5 * 1024 * 1024;
 export const MAX_READ_BYTES = MAX_WRITE_BYTES;
@@ -107,4 +107,8 @@ export function taskTargets(request: FileTask): string[] {
     targets = [request.kind === "zip" ? request.to : request.path];
   }
   return request.kind === "transfer" && request.op === "move" ? [...targets, ...request.paths] : targets;
+}
+
+export function conflictCount(op: FileOp | null): number {
+  return op?.error?.conflict_count ?? op?.error?.conflicts?.length ?? 0;
 }

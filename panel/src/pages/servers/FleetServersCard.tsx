@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
-import { PHASE_COLOR, PHASE_KEY } from "@/components/PhaseBadge";
+import { PHASE_COLOR, PHASE_KEY } from "@/components/phase.utils";
 import { EmptyState } from "@/components/States";
 import type { TagOption } from "@/components/TagFilterPopover";
 import type { RuntimeConfig } from "@/lib/config";

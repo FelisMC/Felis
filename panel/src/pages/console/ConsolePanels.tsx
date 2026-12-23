@@ -2,7 +2,7 @@ import { useId } from "react";
 import { Link } from "react-router-dom";
 import { HelpCircle, Loader2, Moon, ShieldAlert, Snowflake, type LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { MAX_AUTO_RESTARTS, type StartFailure } from "@/components/PhaseBadge";
+import { MAX_AUTO_RESTARTS, type StartFailure } from "@/components/phase.utils";
 import { DiagnosisAction, TechnicalDetails } from "@/components/TechnicalDetails";
 import { formatBytes, formatDuration } from "@/lib/format";
 import { cpuUsage, memoryUsage } from "@/lib/resourceUsage";

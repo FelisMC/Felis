@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { MessageLine } from "@/components/MessageLine";
-import { overviewErrorText } from "@/pages/admin/platform/hostConfig.shared";
+import { overviewErrorText } from "@/pages/admin/platform/hostConfig.utils";
 import { api, type SetupState } from "@/lib/api";
 import { JobStatus } from "@/lib/domain";
 import { useAsync, useConfig, usePolling } from "@/lib/hooks";
@@ -10,14 +10,8 @@ import { SetupAuthCard } from "./SetupAuthCard";
 import { SetupMailForm } from "./SetupMailForm";
 import { SetupModeForm } from "./SetupModeForm";
 import { SetupStorageForm } from "./SetupStorageForm";
-import {
-  BlockingBanner,
-  FULL_STEPS,
-  NANO_STEPS,
-  safeNewAdminURL,
-  SetupShell,
-  StepPanel,
-} from "./SetupWizardChrome";
+import { BlockingBanner, SetupShell, StepPanel } from "./SetupWizardChrome";
+import { FULL_STEPS, NANO_STEPS, safeNewAdminURL } from "./setupWizard.utils";
 
 function NanoSetupWizard({ state, onStateUpdated }: { state: SetupState; onStateUpdated: () => Promise<void> }) {
   const navigate = useNavigate();

@@ -8,16 +8,8 @@ import { formatAbsolute, formatRelative } from "@/lib/format";
 import { useAsync } from "@/lib/hooks";
 import type { AllowlistEntry, AutostartPolicy } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import {
-  CollapsibleSection,
-  FeedbackLine,
-  ListRefreshButton,
-  LoadError,
-  PagerFooter,
-  SearchBox,
-  usePagedNames,
-  type Feedback,
-} from "./shared";
+import { CollapsibleSection, FeedbackLine, ListRefreshButton, LoadError, PagerFooter, SearchBox, usePagedNames } from "./shared";
+import type { Feedback } from "./accessLists.utils";
 
 // Retain revoked wake rows so joining again cannot restore permission; edits work while stopped.
 export function WakeListSection({

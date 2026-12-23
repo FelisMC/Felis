@@ -1,5 +1,5 @@
-import { gibQuantity, isWholeGiB, parseGiB } from "@/components/GiBInput";
-import { softwareReady, softwareRequest, type SoftwareChoice } from "@/components/SoftwarePicker";
+import { gibQuantity, isWholeGiB, parseGiB } from "@/components/gib.utils";
+import { softwareReady, softwareRequest, type SoftwareChoice } from "@/components/software.utils";
 import { serverNameIssue } from "@/lib/naming";
 import type {
   AutostartPolicy,

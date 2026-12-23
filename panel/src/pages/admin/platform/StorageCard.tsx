@@ -6,7 +6,8 @@ import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { HostTaskCard } from "@/components/HostTask";
 import { useUnsavedGuard } from "@/lib/hooks";
-import { Choice, type HostOverviewState } from "./hostConfig.shared";
+import { Choice } from "./Choice";
+import type { HostOverviewState } from "./hostConfig.utils";
 import { S3Fields, STORAGE_MODES, useStorageForm } from "./storageForm";
 
 /** StorageCard chooses where build-context uploads are kept. */

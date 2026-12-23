@@ -13,20 +13,13 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { humanizeError } from "@/lib/api";
 import { cn } from "@/lib/utils";
-
-export type Feedback = { kind: "ok" | "warn" | "err"; msg: string; reply?: string } | null;
+import type { Feedback } from "@/components/players/accessLists.utils";
 
 const FEEDBACK_TONE = {
   ok: "text-xs text-emerald-500",
   warn: "text-xs text-amber-500",
   err: "text-xs text-destructive",
 } as const;
-
-/** The localized message leads; the game server's own reply follows because it may report a refusal. */
-export function rconReply(output: string | undefined, message: string): { msg: string; reply?: string } {
-  const reply = (output ?? "").trim();
-  return reply ? { msg: message, reply } : { msg: message };
-}
 
 export function FeedbackLine({ fb }: { fb: Feedback }) {
   const { t } = useTranslation("servers");

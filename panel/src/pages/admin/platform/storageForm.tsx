@@ -6,7 +6,7 @@ import { useHostTask } from "@/components/HostTask";
 import { useStable } from "@/lib/hooks";
 import type { HostOverview } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { BUCKET_RE, S3_ENDPOINT_RE, type HostOverviewState } from "./hostConfig.shared";
+import { BUCKET_RE, S3_ENDPOINT_RE, type HostOverviewState } from "./hostConfig.utils";
 
 export const STORAGE_MODES = ["local", "s3"] as const;
 

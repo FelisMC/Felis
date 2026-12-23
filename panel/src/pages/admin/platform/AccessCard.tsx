@@ -12,10 +12,10 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { HostTaskCard, useHostTask } from "@/components/HostTask";
 import { useStable, useUnsavedGuard } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
+import { Choice } from "./Choice";
 import {
   ACCESS_MODES,
   adminHostAfterDomain,
-  Choice,
   consoleHosts,
   consoleMovePath,
   domainConfirmKeys,
@@ -24,7 +24,7 @@ import {
   tunnelTokenValid,
   type AccessMode,
   type HostOverviewState,
-} from "./hostConfig.shared";
+} from "./hostConfig.utils";
 
 const ACCESS_AUD_RE = /^[A-Za-z0-9_-]{8,256}$/;
 const ACCESS_TEAM_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com$/;

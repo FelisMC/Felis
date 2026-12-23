@@ -4,7 +4,7 @@ import { Archive, Download, Info, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { MessageLine } from "@/components/MessageLine";
-import { pendingPower, shownPhase, startFailure } from "@/components/PhaseBadge";
+import { pendingPower, shownPhase, startFailure } from "@/components/phase.utils";
 import { ErrorState, Loading, NotYours, RefreshError } from "@/components/States";
 import { TabHeader } from "@/components/TabHeader";
 import { api, errorCode, humanizeError } from "@/lib/api";

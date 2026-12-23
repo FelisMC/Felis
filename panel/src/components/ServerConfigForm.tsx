@@ -8,8 +8,8 @@ import { loginOwnerOnly } from "@/lib/ownership";
 import { useTier } from "@/lib/tier";
 import type { AutostartPolicy, IdleAction, Phase, ServerExtraPort, ServerNotify, ServerSoftware } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { quantityGiB } from "@/components/GiBInput";
-import { EMPTY_SOFTWARE, type SoftwareChoice } from "@/components/SoftwarePicker";
+import { quantityGiB } from "@/components/gib.utils";
+import { EMPTY_SOFTWARE, type SoftwareChoice } from "@/components/software.utils";
 import {
   applyCommaTagDraft,
   buildServerPatchPayload,

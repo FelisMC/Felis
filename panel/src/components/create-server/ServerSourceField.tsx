@@ -3,7 +3,8 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SegmentedControl } from "@/components/SegmentedControl";
-import { SoftwarePicker, type SoftwareChoice } from "@/components/SoftwarePicker";
+import { SoftwarePicker } from "@/components/SoftwarePicker";
+import type { SoftwareChoice } from "@/components/software.utils";
 import { humanizeError } from "@/lib/api";
 
 interface ServerSourceFieldProps {

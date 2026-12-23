@@ -23,7 +23,7 @@ import {
   tunnelTokenValid,
   type AccessMode,
   type HostOverviewState,
-} from "@/pages/admin/platform/hostConfig.shared";
+} from "@/pages/admin/platform/hostConfig.utils";
 import { SetupOptionCard } from "./SetupOptionCard";
 import { SetupTaskMessage } from "./SetupTaskMessage";
 

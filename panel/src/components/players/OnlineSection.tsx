@@ -6,17 +6,8 @@ import { InlineConfirm } from "@/components/InlineConfirm";
 import { api, humanizeError } from "@/lib/api";
 import { useAsync } from "@/lib/hooks";
 import { LIST_ROW } from "./AccessListParts";
-import {
-  CollapsibleSection,
-  FeedbackLine,
-  ListRefreshButton,
-  LoadError,
-  PagerFooter,
-  rconReply,
-  SearchBox,
-  usePagedNames,
-  type Feedback,
-} from "./shared";
+import { CollapsibleSection, FeedbackLine, ListRefreshButton, LoadError, PagerFooter, SearchBox, usePagedNames } from "./shared";
+import { rconReply, type Feedback } from "./accessLists.utils";
 
 type RowAction = "kick" | "ban";
 

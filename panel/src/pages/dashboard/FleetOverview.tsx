@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { PHASE_COLOR } from "@/components/PhaseBadge";
+import { PHASE_COLOR } from "@/components/phase.utils";
 import { PlatformUsageCard } from "@/components/PlatformUsageCard";
 import { FleetGrid } from "@/components/FleetGrid";
 import type { RuntimeConfig } from "@/lib/config";

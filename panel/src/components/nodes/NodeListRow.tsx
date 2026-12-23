@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { FailoverDialog } from "@/components/FailoverDialog";
-import { shownPhase } from "@/components/PhaseBadge";
+import { shownPhase } from "@/components/phase.utils";
 import { formatRelative } from "@/lib/format";
 import { isNodeBehind, nodeHealthCategory } from "@/lib/nodes";
 import type {

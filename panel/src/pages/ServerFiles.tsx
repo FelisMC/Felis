@@ -15,7 +15,7 @@ import { useFileActions } from "@/components/files/useFileActions";
 import { useFileDialogs } from "@/components/files/useFileDialogs";
 import { useFileEditor } from "@/components/files/useFileEditor";
 import { useFileWorldConfirmation } from "@/components/files/useFileWorldConfirmation";
-import { startFailure } from "@/components/PhaseBadge";
+import { startFailure } from "@/components/phase.utils";
 import { PowerButton } from "@/components/PowerButton";
 import { DiskUsage } from "@/components/ResourceUsage";
 import { ErrorState, Loading, NotYours } from "@/components/States";

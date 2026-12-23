@@ -8,22 +8,9 @@ import { formatBytes, formatRelative, formatAbsolute, isExpired } from "@/lib/fo
 import { cn } from "@/lib/utils";
 import type { BackupView, ServerJob } from "@/lib/types";
 import { RestoreControls } from "./RestoreControls";
+import { backupReasonLabel, restoreMayRead } from "./backups.utils";
 
 const CELL = "whitespace-nowrap md:px-3.5 md:py-2.5";
-
-const BACKUP_REASON_KEY: Record<string, string> = {
-  inactive_15d: "reason_inactive",
-  released: "reason_released",
-  manual: "reason_manual",
-  pre_restore: "reason_pre_restore",
-  scheduled: "reason_scheduled",
-  replica: "reason_replica",
-};
-
-export function backupReasonLabel(t: (key: string, opts?: Record<string, unknown>) => string, reason: string): string {
-  const key = BACKUP_REASON_KEY[reason];
-  return key ? t(key) : t("reason_label", { reason });
-}
 
 /** `isLatest` marks the backup a restore with no pick recovers: the newest non-corrupt one. */
 export function BackupRow({
@@ -156,15 +143,6 @@ export function BackupRow({
         </td>
       )}
     </tr>
-  );
-}
-
-/** Mirrors the backend delete gate: a running restore Job, or a safety snapshot whose restore has not started, may be reading the archive. */
-function restoreMayRead(jobs: ServerJob[], id: string): boolean {
-  return jobs.some(
-    (j) =>
-      (j.kind === "restore" && j.state === "running") ||
-      (j.then_restore === "pending" && j.restore_backup_id === id),
   );
 }
 

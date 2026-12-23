@@ -5,34 +5,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { MessageLine } from "@/components/MessageLine";
-import type { TFunction } from "i18next";
 import { api, humanizeError, isNotFound } from "@/lib/api";
-import { isJobFailed, isJobSucceeded, JobStatus } from "@/lib/domain";
+import { isJobSucceeded, JobStatus } from "@/lib/domain";
 import { saveBlob } from "@/lib/download";
 import { useAsync, usePolling, useRefreshSignal } from "@/lib/hooks";
 import type { HostTaskAction, NodeControlRequest, NodeControlTask } from "@/lib/types";
-
-export function taskBadgeVariant(state: string): "destructive" | "default" | "muted" {
-  if (isJobFailed(state)) return "destructive";
-  if (isJobSucceeded(state)) return "default";
-  return "muted";
-}
-
-/** hostTaskLabels names a task's action and stage, falling back to the node-control copy. */
-export function hostTaskLabels(t: TFunction, task: NodeControlTask) {
-  const { action } = task.request;
-  return {
-    action: t(`admin:host_action_${action}`, { defaultValue: t(`admin:node_control_${action}`, { defaultValue: action }) }),
-    stage: t(`admin:host_stage_${task.stage}`, {
-      defaultValue: t(`admin:node_control_stage_${task.stage}`, { defaultValue: task.stage }),
-    }),
-  };
-}
-
-// An install that lists no actions runs every one.
-function supportsFrom(offered: NodeControlRequest["action"][] | undefined) {
-  return (action: HostTaskAction) => !offered || offered.includes(action);
-}
+import { cloudflareLogin, hostTaskLabels, supportsFrom, taskBadgeVariant } from "@/components/hostTask.utils";
 
 /** useHostTask starts and follows the host task of one card; onSucceeded runs once when a followed task succeeds. */
 export function useHostTask(actions: HostTaskAction[], onSucceeded?: () => void) {
@@ -103,8 +81,6 @@ export function useHostTask(actions: HostTaskAction[], onSucceeded?: () => void)
     supports,
   };
 }
-
-const cloudflareLogin = /https:\/\/dash\.cloudflare\.com\/argotunnel\S+/;
 
 export function HostTaskStatus({ task, onRetry, retryDisabled }: { task: NodeControlTask; onRetry?: () => void; retryDisabled?: boolean }) {
   const { t } = useTranslation("admin");

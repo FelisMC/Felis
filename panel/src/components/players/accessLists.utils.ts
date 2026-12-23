@@ -1,6 +1,5 @@
 import type { TFunction } from "i18next";
 import type { AccessApplied, AccessListChange, ListedPlayer, MinecraftAuthSource, PlayerOrigin } from "@/lib/types";
-import type { Feedback } from "./shared";
 
 // Contains "@", which no configured source tag can, so it never collides with a real source.
 export const JOINED_SOURCE = "@joined";
@@ -53,4 +52,12 @@ export function changeFeedback(
   const msg = t("servers:access_change_applied", { change: t(keys.changed, { player }), applied: t(APPLIED_KEY[res.applied]) });
   const reply = res.output?.trim();
   return { kind: res.applied === "reload_failed" ? "warn" : "ok", msg, ...(reply ? { reply } : {}) };
+}
+
+export type Feedback = { kind: "ok" | "warn" | "err"; msg: string; reply?: string } | null;
+
+/** The localized message leads; the game server's own reply follows because it may report a refusal. */
+export function rconReply(output: string | undefined, message: string): { msg: string; reply?: string } {
+  const reply = (output ?? "").trim();
+  return reply ? { msg: message, reply } : { msg: message };
 }

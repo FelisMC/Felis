@@ -14,34 +14,15 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { BrandLogo } from "@/components/BrandLogo";
 import { PoweredBy } from "@/components/PoweredBy";
-import { hostTaskLabels } from "@/components/HostTask";
+import { hostTaskLabels } from "@/components/hostTask.utils";
 import { ConfigBanner } from "@/components/RuntimeStatus";
 import type { SetupState } from "@/lib/api";
 import { useBranding, useDocumentTitle } from "@/lib/branding";
 import type { NodeControlTask } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { DNS_NAME_RE } from "@/pages/admin/platform/hostConfig.shared";
+import { completedSteps, type WizardStepDef } from "@/pages/setup/setupWizard.utils";
 
-export type WizardStepId = "access" | "storage" | "mode" | "mail" | "auth";
 type StepVisualState = "active" | "visited" | "pending";
-
-export interface WizardStepDef {
-  id: WizardStepId;
-  required: boolean;
-}
-
-export const FULL_STEPS: WizardStepDef[] = [
-  { id: "access", required: false },
-  { id: "storage", required: false },
-  { id: "mode", required: false },
-  { id: "mail", required: false },
-  { id: "auth", required: true },
-];
-
-export const NANO_STEPS: WizardStepDef[] = [
-  { id: "mail", required: false },
-  { id: "auth", required: true },
-];
 
 const STEP_BUTTON_STYLES: Record<StepVisualState, string> = {
   active: "bg-accent text-foreground",
@@ -59,20 +40,6 @@ function stepVisualState(index: number, activeIndex: number): StepVisualState {
   if (index === activeIndex) return "active";
   if (index < activeIndex) return "visited";
   return "pending";
-}
-
-// Steps without a checkable outcome never show a tick.
-function completedSteps(state: SetupState): Partial<Record<WizardStepId, boolean>> {
-  return { mail: state.mail_available, auth: !state.setup_required };
-}
-
-export function safeNewAdminURL(adminHost: string, mode: string | undefined): string | null {
-  const host = adminHost.trim().toLowerCase();
-  const currentHost = window.location.hostname.toLowerCase();
-  if (!DNS_NAME_RE.test(host) || !currentHost || host === currentHost || mode === "local") {
-    return null;
-  }
-  return `https://${host}/setup`;
 }
 
 // Keep step panels mounted with both hidden attribute and Tailwind hidden class so display utilities never leak inactive steps.

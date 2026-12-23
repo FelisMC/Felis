@@ -1,4 +1,4 @@
-import { shownPhase } from "@/components/PhaseBadge";
+import { shownPhase } from "@/components/phase.utils";
 import type { TagOption } from "@/components/TagFilterPopover";
 import { isDisabledLobbyServer, type PlatformCapabilities } from "@/lib/capabilities";
 import { AccessRoles, ServerPhase } from "@/lib/domain";

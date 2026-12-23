@@ -8,7 +8,8 @@ import { api, humanizeError } from "@/lib/api";
 import type { ListedPlayer } from "@/lib/types";
 import { AccessListBody, LIST_ROW, ListedName, PlayerEntryRow, useOpenedList, usePlayerEntry } from "./AccessListParts";
 import { changeFeedback, listedName } from "./accessLists.utils";
-import { CollapsibleSection, FeedbackLine, ListRefreshButton, type Feedback } from "./shared";
+import { CollapsibleSection, FeedbackLine, ListRefreshButton } from "./shared";
+import type { Feedback } from "./accessLists.utils";
 
 const BANNED = { changed: "servers:access_banned", unchanged: "servers:access_ban_already" };
 const PARDONED = { changed: "servers:access_pardoned", unchanged: "servers:access_ban_absent" };

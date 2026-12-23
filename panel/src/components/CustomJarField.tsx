@@ -10,13 +10,7 @@ import { formatBytes } from "@/lib/format";
 import { useAsync } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 import type { ServerFileEntry } from "@/lib/types";
-
-/** jarPathValid mirrors software.ValidateJarPath: a relative .jar path inside the server directory and outside .felis. */
-export function jarPathValid(p: string): boolean {
-  if (!p || p.length > 255 || p.startsWith("/") || p.includes("\\") || !p.toLowerCase().endsWith(".jar")) return false;
-  const parts = p.split("/");
-  return parts.every((s) => s !== "" && s !== "." && s !== "..") && parts[0] !== ".felis";
-}
+import { jarPathValid } from "@/components/software.utils";
 
 type Mode = "existing" | "upload" | "path";
 

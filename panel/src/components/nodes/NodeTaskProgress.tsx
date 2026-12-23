@@ -4,7 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { taskBadgeVariant } from "@/components/HostTask";
+import { taskBadgeVariant } from "@/components/hostTask.utils";
 import { MessageLine } from "@/components/MessageLine";
 import { humanizeError } from "@/lib/api";
 import { isJobFailed, isJobSucceeded, JobStatus } from "@/lib/domain";

@@ -18,7 +18,7 @@ import { ROLE_LABEL_KEY } from "@/components/RoleBadge";
 import { BrandLogo } from "@/components/BrandLogo";
 import { InlineError } from "@/components/MessageLine";
 import { PoweredBy } from "@/components/PoweredBy";
-import { phaseColor } from "@/components/PhaseBadge";
+import { phaseColor } from "@/components/phase.utils";
 import { type ActiveServerMeta } from "@/components/ShellContext";
 
 const TOP_BTN = cn(
@@ -27,11 +27,6 @@ const TOP_BTN = cn(
   "active:scale-[0.97] active:duration-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
   "disabled:cursor-not-allowed disabled:opacity-45",
 );
-
-export function routeMotionKey(pathname: string): string {
-  const serverMatch = pathname.match(/^\/servers\/[^/]+/);
-  return serverMatch ? serverMatch[0] : pathname;
-}
 
 export function BrandMark({ size = 19 }: { size?: number }) {
   return (

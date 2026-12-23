@@ -8,7 +8,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { api } from "@/lib/api";
 import { isJobFailed } from "@/lib/domain";
 import { usePolling } from "@/lib/hooks";
-import { DNS_NAME_RE } from "@/pages/admin/platform/hostConfig.shared";
+import { DNS_NAME_RE } from "@/pages/admin/platform/hostConfig.utils";
 
 const POLL_MS = 2000;
 

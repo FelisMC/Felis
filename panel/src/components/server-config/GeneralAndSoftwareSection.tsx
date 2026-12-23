@@ -2,11 +2,8 @@ import { AlertTriangle, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { AssignServerDialog } from "@/components/AssignServerDialog";
 import { SegmentedControl } from "@/components/SegmentedControl";
-import {
-  EulaCheckbox,
-  SoftwarePicker,
-  type SoftwareChoice,
-} from "@/components/SoftwarePicker";
+import { EulaCheckbox, SoftwarePicker } from "@/components/SoftwarePicker";
+import type { SoftwareChoice } from "@/components/software.utils";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { Checkbox } from "@/components/ui/checkbox";

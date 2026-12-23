@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
 import { Info } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { PHASE_KEY, phaseColor } from "@/components/PhaseBadge";
+import { PHASE_KEY, phaseColor } from "@/components/phase.utils";
 import { cn } from "@/lib/utils";
 import type { Phase, MyServerView } from "@/lib/types";
 

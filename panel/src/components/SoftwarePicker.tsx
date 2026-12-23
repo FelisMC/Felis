@@ -8,43 +8,17 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { api, humanizeError } from "@/lib/api";
 import { useAsync } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
-import type { SoftwareRequest, SoftwareType, SoftwareVersionInfo } from "@/lib/types";
-import { CustomJarField, jarPathValid } from "@/components/CustomJarField";
-
-export { jarPathValid };
-
-/** The order the platform offers server software in (internal/software Types). */
-const SOFTWARE_TYPES: SoftwareType[] = ["paper", "purpur", "fabric", "quilt", "forge", "neoforge", "vanilla", "custom"];
-
-/** Types that pick a build (Paper, Purpur) or a loader version on top of the game version. */
-const WITH_BUILDS: SoftwareType[] = ["paper", "purpur", "fabric", "quilt", "forge", "neoforge"];
-export const LOADERS: SoftwareType[] = ["fabric", "quilt", "forge", "neoforge"];
-const RUNTIMES = [8, 17, 21, 25] as const;
-type Runtime = (typeof RUNTIMES)[number];
-
-export interface SoftwareChoice {
-  type: SoftwareType | "";
-  minecraftVersion: string;
-  build: string;
-  java: Runtime | 0;
-  jar: string;
-}
-
-export const EMPTY_SOFTWARE: SoftwareChoice = { type: "", minecraftVersion: "", build: "", java: 0, jar: "" };
-
-/** softwareReady reports whether a choice names everything a request needs. */
-export function softwareReady(c: SoftwareChoice): boolean {
-  if (!c.type) return false;
-  if (c.type === "custom") return jarPathValid(c.jar.trim()) && c.java !== 0;
-  return !!c.minecraftVersion && (!WITH_BUILDS.includes(c.type) || !!c.build) && c.java !== 0;
-}
-
-/** softwareRequest turns a ready choice into the request body. */
-export function softwareRequest(c: SoftwareChoice): SoftwareRequest {
-  const type = c.type as SoftwareType;
-  if (type === "custom") return { type, jar: c.jar.trim(), java: c.java as Runtime };
-  return { type, minecraftVersion: c.minecraftVersion, build: c.build || undefined, java: c.java as Runtime };
-}
+import type { SoftwareType, SoftwareVersionInfo } from "@/lib/types";
+import { CustomJarField } from "@/components/CustomJarField";
+import {
+  EMPTY_SOFTWARE,
+  LOADERS,
+  type Runtime,
+  RUNTIMES,
+  SOFTWARE_TYPES,
+  type SoftwareChoice,
+  WITH_BUILDS,
+} from "@/components/software.utils";
 
 interface Props {
   value: SoftwareChoice;

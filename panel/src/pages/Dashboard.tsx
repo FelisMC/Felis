@@ -5,7 +5,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { CreateServerDialog } from "@/components/CreateServerDialog";
 import { Loading, ErrorState, RefreshError } from "@/components/States";
-import { shownPhase } from "@/components/PhaseBadge";
+import { shownPhase } from "@/components/phase.utils";
 import { PageHeader } from "@/components/PageHeader";
 import { api } from "@/lib/api";
 import { useCapabilities } from "@/lib/features";

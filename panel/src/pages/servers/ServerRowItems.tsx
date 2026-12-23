@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { Card, CardContent } from "@/components/ui/card";
-import { PhaseBadge, shownPhase, startFailure } from "@/components/PhaseBadge";
+import { PhaseBadge } from "@/components/PhaseBadge";
+import { shownPhase, startFailure } from "@/components/phase.utils";
 import { CopyAddress } from "@/components/CopyAddress";
 import { joinAddress, type RuntimeConfig } from "@/lib/config";
 import { cn } from "@/lib/utils";

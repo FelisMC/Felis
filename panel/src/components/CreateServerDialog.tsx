@@ -6,7 +6,8 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { EMPTY_SOFTWARE, EulaCheckbox, type SoftwareChoice } from "@/components/SoftwarePicker";
+import { EulaCheckbox } from "@/components/SoftwarePicker";
+import { EMPTY_SOFTWARE, type SoftwareChoice } from "@/components/software.utils";
 import { uploadFile } from "@/components/files/uploadFile";
 import { api, humanizeError } from "@/lib/api";
 import { useFeatures } from "@/lib/features";

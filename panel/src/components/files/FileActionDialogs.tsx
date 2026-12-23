@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { ConflictList, conflictCount } from "@/components/files/ConflictList";
+import { ConflictList } from "@/components/files/ConflictList";
+import { conflictCount } from "@/components/files/serverFiles.utils";
 import { LiveWorldDialog } from "@/components/files/LiveWorldDialog";
 import { NameDialog } from "@/components/files/NameDialog";
 import { joinPath, nameProblem, SECRET_CONFIG_PATH, type NameProblem } from "@/components/files/names";

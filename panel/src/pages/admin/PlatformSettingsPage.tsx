@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { BellRing, Loader2, Network, RefreshCw, Route, Save, ShieldCheck, SlidersHorizontal } from "lucide-react";
 import { PageTabs } from "@/components/PageTabs";
 import { AccessCard } from "./platform/AccessCard";
-import { overviewErrorText } from "./platform/hostConfig.shared";
+import { overviewErrorText } from "./platform/hostConfig.utils";
 import { ConvergeCard, CredentialsCard, ProxyCard } from "./platform/HostMaintenanceCards";
 import { StorageCard } from "./platform/StorageCard";
 import { useTranslation } from "react-i18next";

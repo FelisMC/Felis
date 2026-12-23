@@ -12,7 +12,8 @@ import { useAsync, useStepBackOnEmptyPage } from "@/lib/hooks";
 import { useTier } from "@/lib/tier";
 import type { BackupView } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { backupReasonLabel, DeleteBackupButton } from "./backups/BackupRow";
+import { DeleteBackupButton } from "./backups/BackupRow";
+import { backupReasonLabel } from "./backups/backups.utils";
 import { BACKUP_PAGE_SIZE } from "./backups/backups.utils";
 import { RestoreControls, type RestoreTarget } from "./backups/RestoreControls";
 

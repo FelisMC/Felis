@@ -14,7 +14,17 @@ import { PageHeaderHostContext } from "@/components/PageHeader";
 import { MainScrollContext } from "@/components/MainScroll";
 import { ShellContext, type ActiveServerMeta } from "@/components/ShellContext";
 import { useEnterAnimation, useSlidingIndicator } from "@/lib/motion";
-import { BrandMark, ConnectionBanner, LangToggle, MobileNav, routeMotionKey, SectionGroup, ThemeToggle, TopbarBreadcrumb, UserStrip } from "./shell/ShellParts";
+import {
+  BrandMark,
+  ConnectionBanner,
+  LangToggle,
+  MobileNav,
+  SectionGroup,
+  ThemeToggle,
+  TopbarBreadcrumb,
+  UserStrip,
+} from "./shell/ShellParts";
+import { routeMotionKey } from "@/lib/nav";
 
 export function AppShell() {
   const [headerHost, setHeaderHost] = useState<HTMLDivElement | null>(null);

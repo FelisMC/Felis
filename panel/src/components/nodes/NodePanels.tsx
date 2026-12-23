@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Search } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Input } from "@/components/ui/input";
-import { PHASE_KEY, shownPhase } from "@/components/PhaseBadge";
+import { PHASE_KEY, shownPhase } from "@/components/phase.utils";
 import { formatBytes } from "@/lib/format";
 import { NODE_MANY_SERVERS_THRESHOLD, NODE_SERVERS_INITIAL_LIMIT, serverRowCategory, type NodeHealthCategory, type NodeServerCategory } from "@/lib/nodes";
 import type { FleetServer, HostOverview, NodeFreeMemory, NodeUsage } from "@/lib/types";

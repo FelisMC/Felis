@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Loader2, Play, RotateCcw, Square } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
-import { pendingPower } from "@/components/PhaseBadge";
+import { pendingPower } from "@/components/phase.utils";
 import { RetiringBadge } from "@/components/Retirement";
 import { api, humanizeError } from "@/lib/api";
 import { isDisabledLobbyServer } from "@/lib/capabilities";

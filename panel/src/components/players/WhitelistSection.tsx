@@ -8,7 +8,8 @@ import { cn } from "@/lib/utils";
 import type { ListedPlayer } from "@/lib/types";
 import { AccessListBody, LIST_ROW, ListedName, PlayerEntryRow, useOpenedList, usePlayerEntry } from "./AccessListParts";
 import { changeFeedback, listedName } from "./accessLists.utils";
-import { CollapsibleSection, FeedbackLine, ListRefreshButton, type Feedback } from "./shared";
+import { CollapsibleSection, FeedbackLine, ListRefreshButton } from "./shared";
+import type { Feedback } from "./accessLists.utils";
 
 const ADDED = { changed: "servers:access_whitelist_added", unchanged: "servers:access_whitelist_already" };
 const REMOVED = { changed: "servers:access_whitelist_removed", unchanged: "servers:access_whitelist_absent" };

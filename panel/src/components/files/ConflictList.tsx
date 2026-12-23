@@ -1,9 +1,6 @@
 import { useTranslation } from "react-i18next";
 import type { FileOp } from "@/lib/types";
-
-export function conflictCount(op: FileOp | null): number {
-  return op?.error?.conflict_count ?? op?.error?.conflicts?.length ?? 0;
-}
+import { conflictCount } from "@/components/files/serverFiles.utils";
 
 // ConflictList names the first files an extraction would replace, all the op carries, and counts the rest.
 export function ConflictList({ op }: { op: FileOp | null }) {

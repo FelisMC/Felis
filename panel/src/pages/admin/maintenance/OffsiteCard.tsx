@@ -16,7 +16,7 @@ import { formatAbsolute, formatRelative } from "@/lib/format";
 import type { AsyncState } from "@/lib/hooks";
 import { useUnsavedGuard } from "@/lib/hooks";
 import type { HostOverview, OffsiteStatus } from "@/lib/types";
-import { BUCKET_RE, S3_ENDPOINT_RE } from "@/pages/admin/platform/hostConfig.shared";
+import { BUCKET_RE, S3_ENDPOINT_RE } from "@/pages/admin/platform/hostConfig.utils";
 
 const blank = { endpoint: "", bucket: "", region: "", prefix: "", dbKeep: "", accessKey: "", secretKey: "", key: "" };
 

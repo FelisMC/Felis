@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
-import { phaseColor } from "@/components/PhaseBadge";
+import { phaseColor } from "@/components/phase.utils";
 import { FleetGrid } from "@/components/FleetGrid";
 import { webglAvailable } from "@/lib/webgl";
 import type { MyServerView } from "@/lib/types";

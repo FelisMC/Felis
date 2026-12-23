@@ -8,7 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { HostTaskCard, useHostTask } from "@/components/HostTask";
-import type { HostOverviewState } from "./hostConfig.shared";
+import type { HostOverviewState } from "./hostConfig.utils";
 
 const CREDENTIALS = ["ops", "velocity", "limbo", "build", "registry", "forwarding", "db"] as const;
 

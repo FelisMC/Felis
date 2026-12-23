@@ -4,7 +4,7 @@ import { Shield } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Callout } from "@/components/ui/callout";
 import { Card } from "@/components/ui/card";
-import { shownPhase, startFailure } from "@/components/PhaseBadge";
+import { shownPhase, startFailure } from "@/components/phase.utils";
 import { Loading, ErrorState, NotYours, NotRunning, RefreshError } from "@/components/States";
 import { TabHeader } from "@/components/TabHeader";
 import { api, humanizeError } from "@/lib/api";
