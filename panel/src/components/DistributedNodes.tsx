@@ -79,22 +79,14 @@ export function DistributedNodes({
   );
   const fleetUsage = useAsync(
     () =>
-      mode === "unknown" || typeof api.fleetUsage !== "function"
-        ? Promise.resolve(null)
-        : Promise.resolve()
-            .then(() => api.fleetUsage({ freeMemory: true }))
-            .catch(() => null),
+      mode === "unknown" ? Promise.resolve(null) : api.fleetUsage({ freeMemory: true }).catch(() => null),
     [mode],
     { coalesce: true },
   );
   const hasExternalServers = servers !== undefined;
   const fetchedFleet = useAsync(
     () =>
-      mode === "unknown" || hasExternalServers || typeof api.fleet !== "function"
-        ? Promise.resolve(null)
-        : Promise.resolve()
-            .then(() => api.fleet())
-            .catch(() => null),
+      mode === "unknown" || hasExternalServers ? Promise.resolve(null) : api.fleet().catch(() => null),
     [mode, hasExternalServers],
     { coalesce: true },
   );

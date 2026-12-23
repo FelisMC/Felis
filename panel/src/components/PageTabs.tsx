@@ -23,7 +23,7 @@ export function PageTabs<K extends string>({ tabs, value, onChange, label, idPre
   const shown = useRef(value);
   const indicator = useSlidingIndicator(list, '[aria-selected="true"]', `${value}:${tabs.length}`, "x");
   useEffect(() => {
-    list.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    list.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
     if (shown.current === value) return;
     shown.current = value;
     toTop();

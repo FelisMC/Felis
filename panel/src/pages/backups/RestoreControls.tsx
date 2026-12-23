@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { softwareSummary } from "@/components/server-config/config.utils";
 import { api, errorCode, humanizeError } from "@/lib/api";
+import { wait } from "@/lib/clock";
 import { formatRelative, formatAbsolute } from "@/lib/format";
 import { useAsync } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
@@ -19,7 +20,6 @@ import type { BackupView } from "@/lib/types";
 /** Restore confirm: stops the server only after the API has accepted everything but its running state, then restores. */
 const POLL_MS = 2500;
 const MAX_POLLS = 48; // ~2 min: the operator holds a stop 30 s with players online, then saves twice
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export interface RestoreTarget {
   name: string;
@@ -81,7 +81,7 @@ export function RestoreControls({
   // Returns false after MAX_POLLS; restore must not proceed then.
   async function waitForStopped(): Promise<boolean> {
     for (let i = 0; i < MAX_POLLS; i++) {
-      await sleep(POLL_MS);
+      await wait(POLL_MS);
       const s = await api.status(target);
       if (s.phase === "Stopped") return true;
     }

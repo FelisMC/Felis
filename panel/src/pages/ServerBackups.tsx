@@ -8,6 +8,7 @@ import { pendingPower, shownPhase, startFailure } from "@/components/phase.utils
 import { ErrorState, Loading, NotYours, RefreshError } from "@/components/States";
 import { TabHeader } from "@/components/TabHeader";
 import { api, errorCode, humanizeError } from "@/lib/api";
+import { wait } from "@/lib/clock";
 import { awaitExport, saveDownload } from "@/lib/download";
 import {
   STATUS_POLL_FAST_MS,
@@ -144,7 +145,7 @@ export function ServerBackups() {
     jobsQ.reload();
     let unseen = 0;
     while (alive.current) {
-      await new Promise((resolve) => setTimeout(resolve, PACK_POLL_MS));
+      await wait(PACK_POLL_MS);
       const job = (await api.serverJobs(name)).find((j) => j.kind === "backup" && !known.has(j.name));
       if (job?.state === "failed") throw new PackFailed(job.message);
       if (job?.state === "running") continue;

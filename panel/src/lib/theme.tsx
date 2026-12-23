@@ -23,8 +23,6 @@ const ThemeContext = createContext<ThemeProviderState>({
   setTheme: () => {},
 });
 
-const SYSTEM_DARK_QUERY = "(prefers-color-scheme: dark)";
-
 function savedPreference(): ThemePreference {
   try {
     const saved = window.localStorage.getItem("felis-theme");
@@ -34,13 +32,10 @@ function savedPreference(): ThemePreference {
   }
 }
 
-function systemThemeQuery() {
-  if (typeof window === "undefined" || !window.matchMedia) return null;
-  return window.matchMedia(SYSTEM_DARK_QUERY);
-}
+const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
 
 function systemThemeSnapshot(): Theme {
-  return systemThemeQuery()?.matches ? "dark" : "light";
+  return systemDark.matches ? "dark" : "light";
 }
 
 function applyClass(t: Theme) {
@@ -73,19 +68,10 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   );
 
   useEffect(() => {
-    const mql = systemThemeQuery();
-    if (!mql) return;
-
-    const syncSystemTheme = () => setSystemTheme(mql.matches ? "dark" : "light");
+    const syncSystemTheme = () => setSystemTheme(systemThemeSnapshot());
     syncSystemTheme();
-
-    if (mql.addEventListener) {
-      mql.addEventListener("change", syncSystemTheme);
-      return () => mql.removeEventListener("change", syncSystemTheme);
-    }
-
-    mql.addListener?.(syncSystemTheme);
-    return () => mql.removeListener?.(syncSystemTheme);
+    systemDark.addEventListener("change", syncSystemTheme);
+    return () => systemDark.removeEventListener("change", syncSystemTheme);
   }, []);
 
   // Sync the class whenever the resolved theme changes.

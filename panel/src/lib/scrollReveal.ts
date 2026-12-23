@@ -3,7 +3,7 @@ const SCROLL_HIDE_DELAY_MS = 700;
 let installed = false;
 
 export function installScrollReveal(): void {
-  if (installed || typeof document === "undefined") return;
+  if (installed) return;
   installed = true;
 
   const timers = new WeakMap<Element, number>();

@@ -49,7 +49,6 @@ export function useSlidingIndicator(
     };
 
     measure(true);
-    if (typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => measure(false));
     ro.observe(container);
     return () => ro.disconnect();
@@ -69,8 +68,8 @@ export function useEnterAnimation(
 
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!el || typeof el.animate !== "function") return;
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    if (!el) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const first = !mountedRef.current;
     mountedRef.current = true;
     if (first && offsetY === 0) return;

@@ -1,16 +1,6 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
-import {
-  LogStreamController,
-  type EventSourceFactory,
-  type StreamStatus,
-  type LogLine,
-  type LogWriter,
-} from "./logstream";
+import { LogStreamController, type StreamStatus, type LogLine, type LogWriter } from "./logstream";
 import { useTier } from "./tier";
-
-// EventSource needs withCredentials for session-cookie authentication.
-const browserEventSource: EventSourceFactory = (url) =>
-  new EventSource(url, { withCredentials: true });
 
 export interface UseLogStream {
   lines: LogLine[];
@@ -25,7 +15,7 @@ export interface UseLogStream {
 export function useLogStream(url: string): UseLogStream {
   const ref = useRef<{ url: string; ctrl: LogStreamController } | null>(null);
   if (ref.current === null || ref.current.url !== url) {
-    ref.current = { url, ctrl: new LogStreamController({ url, factory: browserEventSource }) };
+    ref.current = { url, ctrl: new LogStreamController(url) };
   }
   const controller = ref.current.ctrl;
 

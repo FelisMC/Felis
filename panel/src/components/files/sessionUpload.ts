@@ -1,11 +1,10 @@
 import { api, clientError, errorCode } from "@/lib/api";
 import { sha256Of } from "@/lib/digest";
-import { MAX_ATTEMPTS, isTransient, retryDelay, wait } from "@/lib/contextUpload";
+import { wait } from "@/lib/clock";
+import { MAX_ATTEMPTS, isTransient, retryDelay } from "@/lib/contextUpload";
 import type { FileOp, FileUploadSession } from "@/lib/types";
 
 // Remember per-path upload sessions; resume matching files from digest-verified staged offsets.
-
-type Sleep = (ms: number, signal?: AbortSignal) => Promise<void>;
 
 export const OP_POLL_MS = 2000;
 const MAX_OP_MISSES = 5; // missed reads of the ops list before an op counts as lost
@@ -76,7 +75,7 @@ export function forgetSession(server: string, path: string) {
 }
 
 /** Cancels and forgets a session; a busy part is waited out, and an undeletable session is dropped by the server after 6 idle hours. */
-export async function discardSession(server: string, path: string, id: string, sleep: Sleep = wait) {
+export async function discardSession(server: string, path: string, id: string) {
   forgetSession(server, path);
   for (let n = 1; n <= 3; n++) {
     try {
@@ -84,16 +83,16 @@ export async function discardSession(server: string, path: string, id: string, s
       return;
     } catch (e) {
       if (errorCode(e) !== "upload_busy") return;
-      await sleep(retryDelay(n));
+      await wait(retryDelay(n));
     }
   }
 }
 
 // Cancels remembered sessions that have not sent a part lately; reports whether any was still held.
-async function dropStale(now: number): Promise<boolean> {
+async function dropStale(): Promise<boolean> {
   let freed = false;
   for (const r of rememberedAll()) {
-    if (now - r.touched < STALE_SESSION_MS) continue;
+    if (Date.now() - r.touched < STALE_SESSION_MS) continue;
     forgetSession(r.server, r.path);
     try {
       await api.deleteServerFileUpload(r.server, r.id);
@@ -113,16 +112,10 @@ export interface SendOptions {
   beforeCommit?: () => void;
   /** Stops sending; the session stays remembered for a later resume. */
   signal?: AbortSignal;
-  /** Test seam. */
-  sleep?: Sleep;
-  /** Test seam: the clock remembered sessions are aged by. */
-  now?: () => number;
 }
 
 export async function sendInParts(server: string, path: string, file: File, opts: SendOptions): Promise<FileOp> {
   const { signal, onProgress } = opts;
-  const sleep = opts.sleep ?? wait;
-  const now = opts.now ?? Date.now;
   const size = file.size;
 
   let id: string | null = recalled(server, path, file)?.id ?? null;
@@ -135,11 +128,11 @@ export async function sendInParts(server: string, path: string, file: File, opts
   for (;;) {
     try {
       if (offset === null) {
-        const at = await standing(server, path, file, id, now);
+        const at = await standing(server, path, file, id);
         id = at.id;
         opts.onSession?.(id);
         if (!(await holdsTheFile(file, at, known, onProgress, signal))) {
-          await discardSession(server, path, at.id, sleep);
+          await discardSession(server, path, at.id);
           id = null;
           continue;
         }
@@ -158,7 +151,7 @@ export async function sendInParts(server: string, path: string, file: File, opts
       offset = at.received;
       known = at.received;
       failures = 0;
-      remember({ server, path, id: id!, size, modified: file.lastModified, touched: now() });
+      remember({ server, path, id: id!, size, modified: file.lastModified, touched: Date.now() });
       onProgress?.(offset);
     } catch (e) {
       // upload_not_found (server restarted or session idle): begin a new session on the next pass.
@@ -168,22 +161,16 @@ export async function sendInParts(server: string, path: string, file: File, opts
         throw e;
       }
       if (++failures >= MAX_ATTEMPTS) throw e;
-      await sleep(retryDelay(failures), signal);
+      await wait(retryDelay(failures), signal);
       offset = null;
     }
   }
   opts.beforeCommit?.();
-  return commit(server, path, id!, opts.overwrite, sleep, signal);
+  return commit(server, path, id!, opts.overwrite, signal);
 }
 
 // Four sessions per account is the server's bound; on too_many_uploads this browser's stale sessions are given back first.
-async function standing(
-  server: string,
-  path: string,
-  file: File,
-  id: string | null,
-  now: () => number,
-): Promise<FileUploadSession> {
+async function standing(server: string, path: string, file: File, id: string | null): Promise<FileUploadSession> {
   if (id) {
     try {
       const at = await api.getServerFileUpload(server, id);
@@ -197,12 +184,12 @@ async function standing(
     at = await api.beginServerFileUpload(server, path, file.size);
   } catch (e) {
     const errCode = errorCode(e);
-    if ((errCode !== "too_many_uploads" && errCode !== "upload_quota_exceeded") || !(await dropStale(now()))) {
+    if ((errCode !== "too_many_uploads" && errCode !== "upload_quota_exceeded") || !(await dropStale())) {
       throw e;
     }
     at = await api.beginServerFileUpload(server, path, file.size);
   }
-  remember({ server, path, id: at.id, size: file.size, modified: file.lastModified, touched: now() });
+  remember({ server, path, id: at.id, size: file.size, modified: file.lastModified, touched: Date.now() });
   return at;
 }
 
@@ -233,7 +220,6 @@ async function commit(
   path: string,
   id: string,
   overwrite: boolean,
-  sleep: Sleep,
   signal?: AbortSignal,
 ): Promise<FileOp> {
   let lost = false;
@@ -255,24 +241,22 @@ async function commit(
         throw e;
       }
       if (failures >= MAX_ATTEMPTS) throw e;
-      await sleep(retryDelay(failures), signal);
+      await wait(retryDelay(failures), signal);
     }
   }
 }
 
 export interface WatchOptions {
   signal?: AbortSignal;
-  sleep?: Sleep;
   onProgress?: (op: FileOp) => void;
 }
 
 /** An op missing from MAX_OP_MISSES reads in a row is reported as op_lost. */
 export async function watchOp(server: string, id: string, opts: WatchOptions = {}): Promise<FileOp> {
-  const sleep = opts.sleep ?? wait;
   let failures = 0;
   let misses = 0;
   for (;;) {
-    await sleep(failures > 0 ? retryDelay(failures) : OP_POLL_MS, opts.signal);
+    await wait(failures > 0 ? retryDelay(failures) : OP_POLL_MS, opts.signal);
     let ops: FileOp[];
     try {
       ops = (await api.listServerFileOps(server)).ops;

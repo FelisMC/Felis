@@ -1,5 +1,3 @@
-// Use credentialed EventSource for authenticated console SSE; it cannot set Authorization headers.
-
 import { parseFormatting, type Segment } from "./mcformat";
 
 /** LogLevel is the coarse severity used only for tinting a line. */
@@ -30,44 +28,8 @@ export interface LogStreamSnapshot {
   retryable: boolean;
 }
 
-// EventSource readyState constants, defined locally so the module loads under Node, where the DOM EventSource is undefined.
-const ES_CLOSED = 2;
-
-// Handler parameters must stay compatible with the DOM EventSource interface.
-export interface EventSourceLike {
-  onopen: ((ev: any) => void) | null;
-  onmessage: ((ev: any) => void) | null;
-  onerror: ((ev: any) => void) | null;
-  readyState: number;
-  close(): void;
-  addEventListener(type: string, listener: (ev: any) => void): void;
-}
-
-/** Builds an EventSource for a URL (production: the browser ctor; tests: a fake). */
-export type EventSourceFactory = (url: string) => EventSourceLike;
-
-/** Runs cb once before the next paint and returns a cancel (tests drive it by hand). */
-export type FrameScheduler = (cb: () => void) => () => void;
-
-const nextFrame: FrameScheduler = (cb) => {
-  if (typeof requestAnimationFrame === "function") {
-    const id = requestAnimationFrame(cb);
-    return () => cancelAnimationFrame(id);
-  }
-  const id = setTimeout(cb, 16);
-  return () => clearTimeout(id);
-};
-
-export interface LogStreamOptions {
-  url: string;
-  factory: EventSourceFactory;
-  /** Ring-buffer bound; older lines are dropped past this (default 2000). */
-  maxLines?: number;
-  /** Defers a batch commit; requestAnimationFrame in the browser. */
-  frame?: FrameScheduler;
-}
-
-const DEFAULT_MAX_LINES = 2000;
+/** Older lines are dropped past this. */
+const MAX_LINES = 2000;
 
 // Levels come only from log4j's thread/LEVEL marker, so chat text never sets a severity.
 export function classifyLogLine(line: string): LogLevel {
@@ -90,27 +52,21 @@ export function classifyLogLine(line: string): LogLevel {
 
 // Bound buffering and frame notifications; close streams during effect cleanup to prevent duplicate mounts leaking connections.
 export class LogStreamController {
-  private es: EventSourceLike | null = null;
+  private es: EventSource | null = null;
   private lines: LogLine[] = [];
   // Lines that arrived since the last frame.
   private pending: LogLine[] = [];
-  private cancelFrame: (() => void) | null = null;
+  private frame: number | null = null;
   private status: StreamStatus = "connecting";
   private seq = 0;
   private readonly url: string;
-  private readonly factory: EventSourceFactory;
-  private readonly maxLines: number;
-  private readonly frame: FrameScheduler;
   private readonly listeners = new Set<() => void>();
   // Rebuilt only in commit(), because useSyncExternalStore loops forever unless getSnapshot returns a stable reference.
   private snapshot: LogStreamSnapshot;
   private retryable = true;
 
-  constructor(opts: LogStreamOptions) {
-    this.url = opts.url;
-    this.factory = opts.factory;
-    this.maxLines = opts.maxLines ?? DEFAULT_MAX_LINES;
-    this.frame = opts.frame ?? nextFrame;
+  constructor(url: string) {
+    this.url = url;
     this.snapshot = { lines: this.lines, status: this.status, retryable: this.retryable };
   }
 
@@ -123,15 +79,10 @@ export class LogStreamController {
 
   getSnapshot = (): LogStreamSnapshot => this.snapshot;
 
-  /** Call once, after construction. */
-  open(): void {
-    this.connect();
-  }
-
   /** reconnect closes any current stream and dials again (manual retry). */
   reconnect(): void {
     this.disconnect();
-    this.connect();
+    this.open();
   }
 
   /** clear empties the buffer without touching the stream. */
@@ -148,10 +99,11 @@ export class LogStreamController {
     this.disconnect();
   }
 
-  private connect(): void {
+  /** Call once, after construction. */
+  open(): void {
     this.retryable = true;
     this.setStatus("connecting");
-    const es = this.factory(this.url);
+    const es = new EventSource(this.url, { withCredentials: true });
     this.es = es;
     es.onopen = () => this.setStatus("open");
     es.onmessage = (ev) => this.pushLine(ev.data);
@@ -164,23 +116,18 @@ export class LogStreamController {
     });
     es.onerror = () => {
       // Native EventSource retries transient drops but closes permanently on invalid status or content type.
-      if (this.es && this.es.readyState === ES_CLOSED) {
-        this.setStatus("ended");
-      } else {
-        this.setStatus("reconnecting");
-      }
+      this.setStatus(es.readyState === EventSource.CLOSED ? "ended" : "reconnecting");
     };
   }
 
   private disconnect(): void {
-    if (this.es) {
-      // Detach handlers first so a close()-induced onerror can't flip status.
-      this.es.onopen = null;
-      this.es.onmessage = null;
-      this.es.onerror = null;
-      this.es.close();
-      this.es = null;
-    }
+    if (!this.es) return;
+    // Detach handlers first so a close()-induced onerror can't flip status.
+    this.es.onopen = null;
+    this.es.onmessage = null;
+    this.es.onerror = null;
+    this.es.close();
+    this.es = null;
   }
 
   private pushLine(raw: string, input = false): void {
@@ -190,29 +137,32 @@ export class LogStreamController {
     if (input) line.input = true;
     this.pending.push(line);
     // A background tab gets no frames, so the queue is trimmed at twice the buffer, which keeps a push O(1) on average.
-    if (this.pending.length >= this.maxLines * 2) {
-      this.pending = this.pending.slice(-this.maxLines);
+    if (this.pending.length >= MAX_LINES * 2) {
+      this.pending = this.pending.slice(-MAX_LINES);
     }
-    this.cancelFrame ??= this.frame(() => {
+    this.frame ??= requestAnimationFrame(() => {
       if (this.flushPending()) this.commit();
     });
   }
 
   // Clear any scheduled frame when flushing pending lines, including flushes triggered by status changes.
   private flushPending(): boolean {
-    this.cancelFrame?.();
-    this.cancelFrame = null;
+    this.cancelFrame();
     if (this.pending.length === 0) return false;
     const next = this.lines.concat(this.pending);
     this.pending = [];
-    this.lines = next.length > this.maxLines ? next.slice(-this.maxLines) : next;
+    this.lines = next.length > MAX_LINES ? next.slice(-MAX_LINES) : next;
     return true;
   }
 
   private dropPending(): void {
-    this.cancelFrame?.();
-    this.cancelFrame = null;
+    this.cancelFrame();
     this.pending = [];
+  }
+
+  private cancelFrame(): void {
+    if (this.frame !== null) cancelAnimationFrame(this.frame);
+    this.frame = null;
   }
 
   private setStatus(s: StreamStatus): void {

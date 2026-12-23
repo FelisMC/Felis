@@ -481,7 +481,7 @@ async function handleMockControlRoute(ctx: RequestContext, setState: (next: Mock
       hasPassword: false,
     };
     clearSessionCookie(ctx.res);
-    sendJSON(ctx.res, 200, { url: "/setup?token=mock-setup-token" });
+    sendJSON(ctx.res, 200, { url: "/setup#token=mock-setup-token" });
     return true;
   }
 

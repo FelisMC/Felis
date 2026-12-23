@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { AuthLayout } from "@/components/AuthLayout";
@@ -32,16 +32,9 @@ async function resolveSetupState(token: string | null): Promise<SetupState> {
   }
 }
 
-function readSetupToken(hash: string, params: URLSearchParams): string | null {
-  const rawHash = hash.startsWith("#") ? hash.slice(1) : hash;
-  const hashToken = rawHash ? new URLSearchParams(rawHash).get("token") : null;
-  return hashToken ?? params.get("token");
-}
-
 export function Setup() {
-  const [params] = useSearchParams();
   const { hash } = useLocation();
-  const tokenRef = useRef<string | null>(readSetupToken(hash, params));
+  const tokenRef = useRef<string | null>(new URLSearchParams(hash.slice(1)).get("token"));
   const navigate = useNavigate();
   const { refresh } = useTier();
   const { t } = useTranslation("auth");
@@ -56,7 +49,7 @@ export function Setup() {
   useEffect(() => {
     let alive = true;
     const token = tokenRef.current;
-    if (token && typeof window !== "undefined") {
+    if (token) {
       // Scrub the one-time setup token from the address bar while preserving Router history state.
       window.history.replaceState(window.history.state, "", "/setup");
     }

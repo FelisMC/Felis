@@ -133,7 +133,6 @@ export const SETUP_REQUIRED_EVENT = "felis:setup-required";
 
 function announceSetupRequired(err: ApiError): void {
   if (err.status !== 403 || err.code !== "setup_required") return;
-  if (typeof window === "undefined") return;
   window.dispatchEvent(new Event(SETUP_REQUIRED_EVENT));
 }
 
@@ -141,7 +140,7 @@ function announceSetupRequired(err: ApiError): void {
 export const SESSION_EXPIRED_EVENT = "felis:session-expired";
 
 function announceSessionExpired(err: ApiError, path: string): void {
-  if (err.status !== 401 || typeof window === "undefined") return;
+  if (err.status !== 401) return;
   if (path === "/me" || path.startsWith("/auth/")) return;
   window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
 }
@@ -151,7 +150,7 @@ export const ACCESS_REFUSED_EVENT = "felis:access-refused";
 const ROLE_REFUSALS = new Set(["forbidden", "not_admin", "team_mode_staff_only", "login_owner_only"]);
 
 function announceAccessRefused(err: ApiError): void {
-  if (err.status !== 403 || !ROLE_REFUSALS.has(err.code) || typeof window === "undefined") return;
+  if (err.status !== 403 || !ROLE_REFUSALS.has(err.code)) return;
   window.dispatchEvent(new Event(ACCESS_REFUSED_EVENT));
 }
 
@@ -167,7 +166,6 @@ export function isConnectionLost(): boolean {
 function reportConnection(ok: boolean): void {
   if (connectionLost === !ok) return;
   connectionLost = !ok;
-  if (typeof window === "undefined") return;
   window.dispatchEvent(new CustomEvent(CONNECTION_EVENT, { detail: { ok } }));
 }
 

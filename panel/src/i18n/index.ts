@@ -33,8 +33,7 @@ import zhFiles from "./resources/zh-CN/files.json";
 import zhSchedules from "./resources/zh-CN/schedules.json";
 import { LANGUAGE_STORAGE_KEY, panelLanguage, SUPPORTED_LANGUAGES } from "./language";
 
-// Exported so a test can boot a fresh instance with the same detection.
-export const i18nOptions: InitOptions = {
+const i18nOptions: InitOptions = {
   resources: {
     "en-US": {
       common: enCommon,

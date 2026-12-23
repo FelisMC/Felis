@@ -1,4 +1,5 @@
 import { api } from "./api";
+import { wait } from "./clock";
 import type { ApiError } from "./types";
 
 // Split contexts below proxy body limits and resume from the server's staged offset after transient failures.
@@ -10,8 +11,6 @@ export interface UploadContextOptions {
   signal?: AbortSignal;
   // Resume only when staged parts match this file's prefix; otherwise discard the earlier upload.
   resume?: boolean;
-  /** Test seam for the pause between attempts. */
-  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
 
 /** Consecutive failed attempts a part may take before the upload gives up. */
@@ -38,28 +37,8 @@ export function retryDelay(n: number): number {
   return Math.min(1000 * 2 ** (n - 1), 15000);
 }
 
-/** wait pauses ms, or rejects with an AbortError as soon as signal aborts. */
-export function wait(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new DOMException("The upload was cancelled", "AbortError"));
-      return;
-    }
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(new DOMException("The upload was cancelled", "AbortError"));
-    };
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
 export async function uploadContext(id: string, file: Blob, opts: UploadContextOptions = {}): Promise<void> {
   const { onProgress, signal } = opts;
-  const sleep = opts.sleep ?? wait;
   const total = file.size;
 
   // offset is where the next part starts; null means "ask the server first".
@@ -92,24 +71,19 @@ export async function uploadContext(id: string, file: Blob, opts: UploadContextO
     } catch (e) {
       // A pause (AbortError) is not transient, so it ends the upload here.
       if (!isTransient(e) || ++failures >= MAX_ATTEMPTS) throw e;
-      await sleep(retryDelay(failures), signal);
+      await wait(retryDelay(failures), signal);
       offset = null;
     }
   }
-  await complete(id, total, sleep, signal);
+  await complete(id, total, signal);
 }
 
 // Completion may outlive the edge timeout; recheck staging, where absence means the context was stored.
-async function complete(
-  id: string,
-  total: number,
-  sleep: (ms: number, signal?: AbortSignal) => Promise<void>,
-  signal?: AbortSignal,
-): Promise<void> {
+async function complete(id: string, total: number, signal?: AbortSignal): Promise<void> {
   let lastErr: unknown;
   for (let waits = 0; waits <= MAX_COMPLETE_WAITS; waits++) {
     if (waits > 0) {
-      await sleep(retryDelay(waits), signal);
+      await wait(retryDelay(waits), signal);
       try {
         const at = await api.getContextUpload(id);
         if (at.received < total) {

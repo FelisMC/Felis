@@ -1,19 +1,14 @@
 import { api } from "./api";
+import { wait } from "./clock";
 import type { ExportStatus } from "./types";
 
 /** How often a ticket is read while its export Job gets the archive ready. */
 const EXPORT_POLL_MS = 2000;
 
-const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
 // Tickets live 90 seconds once ready, and a pending one ends as 410 export_expired after 10 minutes.
-export async function awaitExport(
-  ticket: string,
-  alive: () => boolean,
-  sleep: (ms: number) => Promise<void> = pause,
-): Promise<ExportStatus | null> {
+export async function awaitExport(ticket: string, alive: () => boolean): Promise<ExportStatus | null> {
   for (;;) {
-    await sleep(EXPORT_POLL_MS);
+    await wait(EXPORT_POLL_MS);
     if (!alive()) return null;
     const s = await api.exportStatus(ticket);
     if (s.state !== "pending") return s;
