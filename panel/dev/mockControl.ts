@@ -1,4 +1,4 @@
-import type { PlatformFeaturesSettings, SelfServiceQuotaSettings, ServerCollaborator, ServerStatus } from "../src/lib/types";
+import type { EntryPolicySettings, PlatformFeaturesSettings, SelfServiceQuotaSettings, ServerCollaborator, ServerStatus } from "../src/lib/types";
 
 export type MockScenarioId = "default" | "empty" | "team" | "community" | "distributed" | "nano";
 
@@ -245,7 +245,7 @@ export interface ScenarioTargetState {
   backups: unknown[];
   jobs: Record<string, unknown[]>;
   features: PlatformFeaturesSettings;
-  entryPolicy: { useLobby: boolean };
+  entryPolicy: EntryPolicySettings;
   selfService: SelfServiceQuotaSettings;
   mockConfig: MockRuntimeConfig;
 }
@@ -268,6 +268,8 @@ export function applyScenarioOverrides(state: ScenarioTargetState, scenario: Moc
     state.features.allowSubmissions = false;
     state.features.requireAccountLink = false;
     state.entryPolicy.useLobby = false;
+    state.entryPolicy.requireAccountLink = false;
+    state.entryPolicy.waitingSpace = "login";
     const survival = state.servers.find((s) => s.name === "survival");
     if (survival) {
       const now = new Date().toISOString();
