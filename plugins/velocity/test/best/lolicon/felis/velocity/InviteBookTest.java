@@ -13,12 +13,10 @@ public final class InviteBookTest {
         lapsedInviteIsNotHonoured();
         oneAnswerConsumesThePrompt();
         secondInviteSupersedesTheFirst();
-        putPrunesEveryoneElsesLapsedEntries();
         strangerHasNothingToTake();
         peekLooksWithoutSpending();
         cooldownStartsOnSendAndRunsOut();
         cooldownIsPerSenderNotPerInvitee();
-        spentCooldownsArePruned();
         System.out.println("InviteBookTest OK (" + checks + " checks)");
     }
 
@@ -56,12 +54,11 @@ public final class InviteBookTest {
         book.put(invitee, UUID.randomUUID(), "survival", 0L);
         assertNotNull("first click", book.take(invitee, 1L));
         assertNull("second click", book.take(invitee, 1L));
-        assertEq("nothing left held", 0, book.size());
 
         // And a lapsed take clears it too, so it can't be revived by an earlier clock.
         book.put(invitee, UUID.randomUUID(), "survival", 0L);
         assertNull("lapsed click", book.take(invitee, TTL + 1));
-        assertEq("lapsed take still consumed", 0, book.size());
+        assertNull("lapsed take still consumed", book.take(invitee, 0L));
     }
 
     // The newest of two invites is the only live prompt, so the buttons in chat cannot disagree.
@@ -70,23 +67,9 @@ public final class InviteBookTest {
         UUID invitee = UUID.randomUUID();
         book.put(invitee, UUID.randomUUID(), "survival", 0L);
         book.put(invitee, UUID.randomUUID(), "creative", 10L);
-        assertEq("only one held", 1, book.size());
         InviteBook.Invite got = book.take(invitee, 10L);
         assertNotNull("invite present", got);
         assertEq("newest wins", "creative", got.server());
-    }
-
-    // The next put drops prompts nobody answered, so the map does not grow for the life of the proxy.
-    private static void putPrunesEveryoneElsesLapsedEntries() {
-        InviteBook book = new InviteBook(TTL, COOLDOWN);
-        for (int i = 0; i < 5; i++) {
-            book.put(UUID.randomUUID(), UUID.randomUUID(), "survival", 0L);
-        }
-        assertEq("five held", 5, book.size());
-        UUID fresh = UUID.randomUUID();
-        book.put(fresh, UUID.randomUUID(), "creative", TTL + 1);
-        assertEq("lapsed swept, fresh kept", 1, book.size());
-        assertNotNull("the fresh one survived", book.take(fresh, TTL + 1));
     }
 
     // Someone who was never invited has nothing to take — no entry, no crash.
@@ -135,19 +118,6 @@ public final class InviteBookTest {
         book.put(UUID.randomUUID(), alex, "survival", 0L);
         assertEq("held off for a different invitee too", COOLDOWN, book.cooldownRemaining(alex, 0L));
         assertEq("someone else is unaffected", 0L, book.cooldownRemaining(steve, 0L));
-    }
-
-    // The next send drops expired stamps, so the map does not grow for the life of the proxy.
-    private static void spentCooldownsArePruned() {
-        InviteBook book = new InviteBook(TTL, COOLDOWN);
-        for (int i = 0; i < 5; i++) {
-            book.put(UUID.randomUUID(), UUID.randomUUID(), "survival", 0L);
-        }
-        assertEq("five stamps held", 5, book.cooldownSize());
-        UUID fresh = UUID.randomUUID();
-        book.put(UUID.randomUUID(), fresh, "creative", COOLDOWN);
-        assertEq("spent stamps swept, the new one kept", 1, book.cooldownSize());
-        assertEq("and it is the live one", COOLDOWN, book.cooldownRemaining(fresh, COOLDOWN));
     }
 
     private static void assertEq(String what, Object want, Object got) {

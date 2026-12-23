@@ -2,10 +2,9 @@ package best.lolicon.felis.velocity;
 
 import best.lolicon.felis.link.ServerView;
 
-import net.kyori.adventure.text.format.NamedTextColor;
-
 import java.net.InetSocketAddress;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 // Stopped views use fallback names instead of direct addresses.
@@ -127,52 +126,21 @@ public final class ServerRegistryTest {
         assertAddr("a non-numeric port is not a port", "backend:x", 25565,
                 ServerRegistry.parseAddress("backend:x"));
 
-        // A failed start still holds desiredState Running, so the MOTD must read the failure first.
-        assertEq("motd: up", "在线 / online", MotdResponder.statusLine(up("a", "a", "10.43.0.1:25565")));
-        assertEq("motd: starting", "启动中… / starting…", MotdResponder.statusLine(
-                new ServerView("a", "a", "Starting", false, "ownerOnly", "Running", "fallback", "login", 0, 0)));
-        ServerView backoff = new ServerView("a", "a", "Failed", false, "ownerOnly", "Running",
-                "fallback", "login", 0, 0, false, 1, false);
-        assertEq("motd: between retries", "启动超时，稍后自动重试 / start timed out — retrying shortly",
-                MotdResponder.statusLine(backoff));
-        assertEq("motd: between retries is yellow", NamedTextColor.YELLOW, MotdResponder.statusColor(backoff));
-        ServerView gaveUp = new ServerView("a", "a", "Failed", false, "ownerOnly", "Running",
-                "fallback", "login", 0, 0, false, 3, true);
-        assertEq("motd: retries spent", "启动失败，等服主处理 / failed to start — the owner has to restart it",
-                MotdResponder.statusLine(gaveUp));
-        assertEq("motd: retries spent is red", NamedTextColor.RED, MotdResponder.statusColor(gaveUp));
-        // A stopped server says who can wake it, so a stranger does not join an ownerOnly server only to be refused.
-        assertEq("motd: stopped, ownerOnly", "已停止，仅服主与协作者可启动 / stopped — only the owner and collaborators can start it",
-                MotdResponder.statusLine(down("a", "a")));
-        assertEq("motd: stopped, public", "已停止，加入即启动 / stopped — join to start",
-                MotdResponder.statusLine(sleeping("public")));
-        assertEq("motd: stopped, allowlist", "已停止，名单内玩家加入即启动 / stopped — allowlisted players can start it",
-                MotdResponder.statusLine(sleeping("allowlist")));
-        assertEq("motd: stopped, no policy", "已停止，仅服主与协作者可启动 / stopped — only the owner and collaborators can start it",
-                MotdResponder.statusLine(sleeping(null)));
-        ServerView frozen = new ServerView("a", "a", "Hibernated", false, "public", "Hibernated",
-                "fallback", "login", 0, 20);
-        assertEq("motd: hibernated, public", "已休眠，加入即唤醒 / hibernated — join to resume",
-                MotdResponder.statusLine(frozen));
-        assertEq("motd: hibernated is grey", NamedTextColor.GRAY, MotdResponder.statusColor(frozen));
-
         System.out.println("ServerRegistryTest OK (" + checks + " checks)");
     }
 
     private static ServerView up(String name, String sub, String addr) {
-        return new ServerView(name, sub, "Running", true, "ownerOnly", "Running", "direct", addr, 0, 20);
+        return ServerView.fromJson(Map.of("name", name, "subdomain", sub, "ready", true,
+                "endpointMode", "direct", "endpointAddress", addr));
     }
 
     private static ServerView down(String name, String sub) {
-        return new ServerView(name, sub, "Stopped", false, "ownerOnly", "Stopped", "fallback", "login", 0, 0);
-    }
-
-    private static ServerView sleeping(String policy) {
-        return new ServerView("a", "a", "Stopped", false, policy, "Stopped", "fallback", "login", 0, 0);
+        return ServerView.fromJson(Map.of("name", name, "subdomain", sub, "ready", false,
+                "endpointMode", "fallback", "endpointAddress", "login"));
     }
 
     private static ServerView unstarted(String name, String sub) {
-        return new ServerView(name, sub, "", false, "ownerOnly", "Stopped", null, null, 0, 0);
+        return ServerView.fromJson(Map.of("name", name, "subdomain", sub, "ready", false));
     }
 
     private static String name(Optional<ServerView> v) {

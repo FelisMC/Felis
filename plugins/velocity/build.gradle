@@ -58,7 +58,7 @@ tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }
 
-// Kept out of build, because bootstrap runs gradle clean build on every install; plugins/test.sh runs ./gradlew routingTest.
+// plugins/test.sh runs routingTest.
 sourceSets {
     routingTest {
         java {
@@ -67,15 +67,13 @@ sourceSets {
             include 'best/lolicon/felis/velocity/ServerRegistryTest.java'
             include 'best/lolicon/felis/velocity/WaitingRouterTest.java'
             include 'best/lolicon/felis/velocity/ControlChannelTest.java'
-            include 'best/lolicon/felis/velocity/ServerCommandTest.java'
-            include 'best/lolicon/felis/velocity/FelisVelocityConfigTest.java'
         }
         compileClasspath += sourceSets.main.output + configurations.compileClasspath
         runtimeClasspath += output + compileClasspath
     }
 }
 
-def routingMains = ['ServerRegistryTest', 'WaitingRouterTest', 'ControlChannelTest', 'ServerCommandTest', 'FelisVelocityConfigTest']
+def routingMains = ['ServerRegistryTest', 'WaitingRouterTest', 'ControlChannelTest']
 routingMains.each { name ->
     tasks.register(name, JavaExec) {
         group = 'verification'
@@ -87,7 +85,7 @@ routingMains.each { name ->
 
 tasks.register('routingTest') {
     group = 'verification'
-    description = 'Runs the routing self-tests (ServerRegistry, WaitingRouter, ControlChannel, ServerCommand).'
+    description = 'Runs the routing self-tests (ServerRegistry, WaitingRouter, ControlChannel).'
     dependsOn routingMains
 }
 

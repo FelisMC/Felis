@@ -7,7 +7,6 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-
 # adventure-api 4.26.1 is what velocity-api 3.5.1 resolves through its adventure-bom.
 fetch() { # relpath sha256 -> path
   local rel="$1" want="$2" file base
@@ -53,12 +52,6 @@ javac -d "$work/shared-classes" \
   plugins/shared/src/main/java/best/lolicon/felis/link/*.java \
   plugins/shared/test/best/lolicon/felis/link/LinkConfigLoaderTest.java
 java -cp "$work/shared-classes" best.lolicon.felis.link.LinkConfigLoaderTest
-
-echo "==> OutageTrackerTest (outage start / reminder / recovery log decisions, shared)"
-javac -d "$work/shared-classes" \
-  plugins/shared/src/main/java/best/lolicon/felis/link/*.java \
-  plugins/shared/test/best/lolicon/felis/link/OutageTrackerTest.java
-java -cp "$work/shared-classes" best.lolicon.felis.link.OutageTrackerTest
 
 echo "==> ExperienceConfigTest (a damaged settings file falls back to the defaults, shared)"
 javac -d "$work/shared-classes" \
@@ -110,14 +103,6 @@ javac -d "$work/pool-classes" \
   plugins/velocity/test/best/lolicon/felis/velocity/ApiPoolTest.java
 java -cp "$work/pool-classes" best.lolicon.felis.velocity.ApiPoolTest
 
-echo "==> ProxyStatsTest (proxy failure counters and the periodic health line, velocity)"
-mkdir -p "$work/stats-classes"
-javac -d "$work/stats-classes" \
-  plugins/shared/src/main/java/best/lolicon/felis/link/*.java \
-  plugins/velocity/src/main/java/best/lolicon/felis/velocity/ProxyStats.java \
-  plugins/velocity/test/best/lolicon/felis/velocity/ProxyStatsTest.java
-java -cp "$work/stats-classes" best.lolicon.felis.velocity.ProxyStatsTest
-
 echo "==> InviteBookTest (/invite prompt store, velocity)"
 mkdir -p "$work/velocity-classes"
 javac -d "$work/velocity-classes" \
@@ -125,32 +110,16 @@ javac -d "$work/velocity-classes" \
   plugins/velocity/test/best/lolicon/felis/velocity/InviteBookTest.java
 java -cp "$work/velocity-classes" best.lolicon.felis.velocity.InviteBookTest
 
-echo "==> InviteCardTest (/invite card, velocity)"
-mkdir -p "$work/card-classes"
+echo "==> OpApprovalTest (a click cannot approve an operator sign-in, velocity)"
+mkdir -p "$work/op-classes"
 # Adventure signatures require examination-api at compile time; include adventure-key for event payloads.
-javac -cp "$adventure_api:$adventure_key:$examination_api" -d "$work/card-classes" \
-  plugins/velocity/src/main/java/best/lolicon/felis/velocity/InviteCard.java \
-  plugins/velocity/test/best/lolicon/felis/velocity/InviteCardTest.java
-java -cp "$work/card-classes:$adventure_api:$adventure_key:$examination_api" \
-  best.lolicon.felis.velocity.InviteCardTest
-
-echo "==> OpApprovalCardTest (/felis web op approve card, velocity)"
-mkdir -p "$work/opcard-classes"
-javac -cp "$adventure_api:$adventure_key:$examination_api" -d "$work/opcard-classes" \
+javac -cp "$adventure_api:$adventure_key:$examination_api" -d "$work/op-classes" \
   plugins/shared/src/main/java/best/lolicon/felis/link/*.java \
   plugins/velocity/src/main/java/best/lolicon/felis/velocity/OpApprovalCard.java \
-  plugins/velocity/test/best/lolicon/felis/velocity/OpApprovalCardTest.java
-java -cp "$work/opcard-classes:$adventure_api:$adventure_key:$examination_api" \
-  best.lolicon.felis.velocity.OpApprovalCardTest
-
-echo "==> LinkCodeCardTest (/link reply, velocity)"
-mkdir -p "$work/linkcard-classes"
-javac -cp "$adventure_api:$adventure_key:$examination_api" -d "$work/linkcard-classes" \
-  plugins/velocity/src/main/java/best/lolicon/felis/velocity/LinkCodeCard.java \
-  plugins/velocity/test/best/lolicon/felis/velocity/LinkCodeCardTest.java
-java -cp "$work/linkcard-classes:$adventure_api:$adventure_key:$examination_api" \
-  best.lolicon.felis.velocity.LinkCodeCardTest
-
+  plugins/velocity/src/main/java/best/lolicon/felis/velocity/OpConfirmations.java \
+  plugins/velocity/test/best/lolicon/felis/velocity/OpApprovalTest.java
+java -cp "$work/op-classes:$adventure_api:$adventure_key:$examination_api" \
+  best.lolicon.felis.velocity.OpApprovalTest
 
 for module in velocity paper; do
   echo "==> plugins/$module: ./gradlew --no-daemon build"

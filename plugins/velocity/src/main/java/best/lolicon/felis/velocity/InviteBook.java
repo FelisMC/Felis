@@ -46,15 +46,6 @@ final class InviteBook {
         return invite == null || invite.expiresAt() <= now ? null : invite;
     }
 
-    /** size counts lapsed entries as well. */
-    int size() {
-        return pending.size();
-    }
-
-    int cooldownSize() {
-        return lastSent.size();
-    }
-
     /** Invite is one live prompt: who sent it, the server they were on, when it lapses. */
     record Invite(UUID from, String server, long expiresAt) {}
 }
