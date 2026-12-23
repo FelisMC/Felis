@@ -31,41 +31,31 @@ type SMTP struct {
 }
 
 func (s *SMTP) SendOTP(ctx context.Context, email, code string) error {
-	c, err := s.connect(ctx)
-	if err != nil {
-		return err
-	}
-	defer c.Close()
-	if err := s.deliver(c, email, message(s.From, email, code, time.Now())); err != nil {
-		return err
-	}
-	return c.Quit()
+	return s.send(ctx, email, message(s.From, email, code, time.Now()))
 }
 
 // SendNotice normalizes body line endings to CRLF.
 func (s *SMTP) SendNotice(ctx context.Context, email, subject, body string) error {
-	c, err := s.connect(ctx)
-	if err != nil {
-		return err
-	}
-	defer c.Close()
-	if err := s.deliver(c, email, notice(s.From, email, subject, body, time.Now())); err != nil {
-		return err
-	}
-	return c.Quit()
+	return s.send(ctx, email, notice(s.From, email, subject, body, time.Now()))
 }
 
 // Ping sends a self-test to From; success does not prove permission to send to external recipients.
 func (s *SMTP) Ping(ctx context.Context) error {
+	return s.send(ctx, s.From, selfTest(s.From, time.Now()))
+}
+
+func (s *SMTP) send(ctx context.Context, to string, msg []byte) error {
 	c, err := s.connect(ctx)
 	if err != nil {
 		return err
 	}
 	defer c.Close()
-	if err := s.deliver(c, s.From, selfTest(s.From, time.Now())); err != nil {
+	if err := s.deliver(c, to, msg); err != nil {
 		return err
 	}
-	return c.Quit()
+	// The relay has taken the message by now, whatever it answers to QUIT.
+	_ = c.Quit()
+	return nil
 }
 
 func (s *SMTP) deliver(c *smtp.Client, to string, msg []byte) error {
