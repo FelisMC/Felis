@@ -15,7 +15,7 @@ type Tool struct {
 
 var Tools = []Tool{
 	{Name: "kaniko", Source: "gcr.io/kaniko-project/executor:v1.24.0@sha256:4e7a52dd1f14872430652bb3b027405b8dfd17c4538751c620ac005741ef9698", Mirror: "mirror/kaniko-executor:v1.24.0"},
-	{Name: "trivy", Source: "ghcr.io/aquasecurity/trivy:0.74.0@sha256:62b1e65e8869bc4b4c6aa4fa2b21595256c7c2f6018a9d9ad61caf87187c1969", Mirror: "mirror/trivy:0.74.0"},
+	{Name: "trivy", Source: "ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36", Mirror: "mirror/trivy:0.77.0"},
 	{Name: "trivy-db", Source: "mirror.gcr.io/aquasec/trivy-db:2", Mirror: "mirror/trivy-db:2"},
 	{Name: "trivy-java-db", Source: "mirror.gcr.io/aquasec/trivy-java-db:1", Mirror: "mirror/trivy-java-db:1"},
 }
@@ -46,10 +46,10 @@ func (c Config) ToolRefs() []string {
 
 // Mirror digest-pinned Java runtimes alongside tools; protect mirror repositories from pruning.
 var RuntimeImages = []Tool{
-	{Name: "runtime-java8", Source: "docker.io/library/eclipse-temurin:8-jre@sha256:5c9a04052cf8002b19d79c52986e93ec5f5222ecb1cdf87e309d1f96ef712afc", Mirror: "mirror/eclipse-temurin:8-jre"},
-	{Name: "runtime-java17", Source: "docker.io/library/eclipse-temurin:17-jre@sha256:a9b54b51aaa867507be76277a98c6b11b99515cac6330891b534d070f607214c", Mirror: "mirror/eclipse-temurin:17-jre"},
-	{Name: "runtime-java21", Source: "docker.io/library/eclipse-temurin:21-jre@sha256:ccbad9e7cb84c27092b12c40a4143e5733e050db9c3784d84f632dcf423fb2ef", Mirror: "mirror/eclipse-temurin:21-jre"},
-	{Name: "runtime-java25", Source: "docker.io/library/eclipse-temurin:25-jre@sha256:fd4b1c02c64eef378212e23656fc0b0caa41a357876fa0b60e51ceda94a3db64", Mirror: "mirror/eclipse-temurin:25-jre"},
+	{Name: "runtime-java8", Source: "docker.io/library/eclipse-temurin:8-jre@sha256:cba57bb506447fab0e462a01b9ef71b511a0c5cd182c5b05834702daa23cebff", Mirror: "mirror/eclipse-temurin:8-jre"},
+	{Name: "runtime-java17", Source: "docker.io/library/eclipse-temurin:17-jre@sha256:7b3f930567d8ba7b2abb76dda6a57a4ee8d626e561358e59913dd10a86284acf", Mirror: "mirror/eclipse-temurin:17-jre"},
+	{Name: "runtime-java21", Source: "docker.io/library/eclipse-temurin:21-jre@sha256:29a28010cbba870b62ada5c495c258393aef8476c9ba886059de4901024bbd6b", Mirror: "mirror/eclipse-temurin:21-jre"},
+	{Name: "runtime-java25", Source: "docker.io/library/eclipse-temurin:25-jre@sha256:daac5882d913911e9e6a8636545b89fa774963a97a2f18f57825d288246ff15a", Mirror: "mirror/eclipse-temurin:25-jre"},
 }
 
 // RuntimeImageRef is the platform registry reference of the runtime image for a Java major version, or "" if none.

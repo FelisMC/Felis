@@ -16,7 +16,7 @@ RUN if [ -z "${LIMBO_VERSION:-}" ]; then \
     && cp build/libs/*.jar /felis-limbo.jar
 
 # The Limbo jar is Java 21 bytecode, so an older JRE cannot run it.
-FROM eclipse-temurin:21-jre@sha256:cff19e6215689161eb6162c11b86b0c60ddf802164f2eaf48d570f8fb79a36c5
+FROM eclipse-temurin:21-jre@sha256:29a28010cbba870b62ada5c495c258393aef8476c9ba886059de4901024bbd6b
 ARG LIMBO_JAR_URL
 ARG LIMBO_JAR_SHA256
 ARG LIMBO_SCHEM_URL

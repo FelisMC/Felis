@@ -1,7 +1,7 @@
 # The user Paper image receives forwarding configuration from the operator and matches the locked login protocol.
 
 # Paper 26.2 declares java.version.minimum = 25 and refuses to boot on anything older.
-FROM eclipse-temurin:25-jre@sha256:fcd7fd7b387f94bb2ac461478a7436ad8e349924c374ea8313919624dceae636
+FROM eclipse-temurin:25-jre@sha256:daac5882d913911e9e6a8636545b89fa774963a97a2f18f57825d288246ff15a
 ARG PAPER_JAR_URL
 # Verify Paper's supplied digest even when the URL appears content-addressed.
 ARG PAPER_JAR_SHA256

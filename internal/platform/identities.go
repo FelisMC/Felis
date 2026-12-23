@@ -44,7 +44,7 @@ const (
 	VelocityName = "felis-velocity"
 
 	// DefaultCloudflaredImage is pinned by multi-arch manifest digest.
-	DefaultCloudflaredImage = "docker.io/cloudflare/cloudflared:2026.9.1@sha256:b269e8abd07a5bf6f3f4be65d5050b2174eca89c56a0241a8ff32a16aec454e4"
+	DefaultCloudflaredImage = "docker.io/cloudflare/cloudflared:2026.12.2@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4"
 	CloudflaredName         = "felis-cloudflared"
 	CloudflaredSecretName   = "felis-cloudflared"
 	CloudflaredTokenKey     = "tunnel-token"

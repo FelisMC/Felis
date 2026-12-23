@@ -10,7 +10,7 @@ RUN cd plugins/velocity \
     && if [ "$#" -ne 1 ]; then echo "the felis-velocity build must produce exactly one plugin jar" >&2; exit 1; fi \
     && cp "$1" /felis-velocity.jar
 
-FROM eclipse-temurin:21-jre@sha256:cff19e6215689161eb6162c11b86b0c60ddf802164f2eaf48d570f8fb79a36c5
+FROM eclipse-temurin:21-jre@sha256:29a28010cbba870b62ada5c495c258393aef8476c9ba886059de4901024bbd6b
 ARG VELOCITY_JAR_URL
 ARG VELOCITY_JAR_SHA256
 # Via versions supporting the locked game protocol; passed from deploy/game-stack.lock.
