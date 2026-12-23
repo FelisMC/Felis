@@ -1,10 +1,10 @@
-import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DialogFooter } from "@/components/ui/dialog";
 
 interface Props {
   onCancel: () => void;
-  onConfirm: () => void;
+  /** Left out inside a form, where the confirm button submits. */
+  onConfirm?: () => void;
   disabled?: boolean;
   loading?: boolean;
   cancelLabel: string;
@@ -33,8 +33,13 @@ export function ConfirmFooter({
       <Button variant="outline" onClick={onCancel} disabled={loading}>
         {cancelLabel}
       </Button>
-      <Button variant={confirmVariant} onClick={onConfirm} disabled={disabled || loading}>
-        {loading && <Loader2 className="h-4 w-4 animate-spin" />}
+      <Button
+        type={onConfirm ? "button" : "submit"}
+        variant={confirmVariant}
+        onClick={onConfirm}
+        disabled={disabled}
+        loading={loading}
+      >
         {confirmLabel}
       </Button>
     </DialogFooter>

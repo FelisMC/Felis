@@ -1,3 +1,4 @@
+import type { FormEvent } from "react";
 import { Download, Loader2, ShieldCheck, TriangleAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ConfirmFooter } from "@/components/ConfirmFooter";
@@ -91,18 +92,16 @@ export function ApproveSubmissionDialog({
   onConfirm,
 }: ApproveSubmissionDialogProps) {
   const { t } = useTranslation("admin");
-  const open = submission !== null;
   const digest = submission?.context_sha256 ?? "";
   const uploadedAt = submission?.context_uploaded_at ?? submission?.created_at;
 
-  function handleSubmit(e?: React.FormEvent) {
-    e?.preventDefault();
-    if (!digest || busy) return;
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
     onConfirm(digest);
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={submission !== null} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t("approve_dialog_title")}</DialogTitle>
@@ -146,11 +145,11 @@ export function ApproveSubmissionDialog({
 
             <ConfirmFooter
               onCancel={() => onOpenChange(false)}
-              onConfirm={() => handleSubmit()}
               disabled={busy || !digest}
               loading={approving}
               cancelLabel={t("common:cancel")}
               confirmLabel={t("approve_dialog_submit")}
+              confirmVariant="default"
             />
           </form>
         )}

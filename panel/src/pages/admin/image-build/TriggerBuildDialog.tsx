@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { AlertCircle, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ConfirmFooter } from "@/components/ConfirmFooter";
@@ -62,7 +62,6 @@ export function TriggerBuildDialog({
   }, [submissions, isOwner, selectedSub]);
 
   function handleSelectSubmission(subId: string) {
-    if (!subId || subId.startsWith("_")) return;
     const sub = visibleSubmissions.find((s) => s.id === subId);
     if (!sub) return;
 
@@ -78,10 +77,24 @@ export function TriggerBuildDialog({
     setBaseImage("");
   }
 
-  async function handleTrigger(e?: React.FormEvent) {
-    e?.preventDefault();
-    if (!imageRef.trim() || !contextRef.trim() || !dockerfile.trim()) return;
+  function onOpenChange(open: boolean) {
+    if (triggering) return;
+    setDialogOpen(open);
+    setTriggerError(null);
+  }
 
+  function reset() {
+    setImageRef("");
+    setContextRef("");
+    setDockerfile("");
+    setBaseImage("");
+    setSubSearch("");
+    setSubQuery("");
+    setSelectedSub(null);
+  }
+
+  async function handleTrigger(e: FormEvent) {
+    e.preventDefault();
     setTriggering(true);
     setTriggerError(null);
     try {
@@ -91,12 +104,8 @@ export function TriggerBuildDialog({
         dockerfile,
         base_image: baseImage.trim() || undefined,
       });
-
       setDialogOpen(false);
-      setImageRef("");
-      setContextRef("");
-      setDockerfile("");
-      setBaseImage("");
+      reset();
       onTriggered(newBuild.id);
     } catch (err) {
       setTriggerError(humanizeError(err));
@@ -140,18 +149,7 @@ export function TriggerBuildDialog({
   }
 
   return (
-    <Dialog
-      open={dialogOpen}
-      onOpenChange={(o) => {
-        setDialogOpen(o);
-        if (!o) {
-          setTriggerError(null);
-          setSelectedSub(null);
-          setSubSearch("");
-          setSubQuery("");
-        }
-      }}
-    >
+    <Dialog open={dialogOpen} onOpenChange={onOpenChange}>
       <DialogTrigger asChild>
         <Button size="sm" className="gap-1.5 shrink-0">
           <Plus className="h-4 w-4" /> {t("trigger_build_title")}
@@ -162,16 +160,17 @@ export function TriggerBuildDialog({
           <DialogTitle>{t("trigger_build_title")}</DialogTitle>
           <DialogDescription>{t("trigger_build_desc")}</DialogDescription>
         </DialogHeader>
-        <form onSubmit={handleTrigger} className="space-y-4">
+        <form onSubmit={(e) => void handleTrigger(e)} className="space-y-4">
           <div className="space-y-1.5 p-3 rounded-lg border border-border bg-muted/20">
             <Label htmlFor="build-import-submission">{t("build_import_submission_label")}</Label>
             <SearchInput
               value={subSearch}
               onChange={setSubSearch}
               placeholder={t("build_import_search_placeholder")}
+              disabled={triggering}
               className="min-w-0"
             />
-            <Select onValueChange={handleSelectSubmission} disabled={triggering}>
+            <Select value={selectedSub?.id ?? ""} onValueChange={handleSelectSubmission} disabled={triggering}>
               <SelectTrigger
                 id="build-import-submission"
                 className={cn(
@@ -268,12 +267,12 @@ export function TriggerBuildDialog({
           {triggerError && <MessageLine kind="error" message={triggerError} compact />}
 
           <ConfirmFooter
-            onCancel={() => setDialogOpen(false)}
-            onConfirm={() => handleTrigger()}
-            disabled={triggering || !imageRef.trim() || !contextRef.trim() || !dockerfile.trim()}
+            onCancel={() => onOpenChange(false)}
+            disabled={!imageRef.trim() || !contextRef.trim() || !dockerfile.trim()}
             loading={triggering}
             cancelLabel={t("common:cancel")}
             confirmLabel={t("trigger_build_btn")}
+            confirmVariant="default"
           />
         </form>
       </DialogContent>
