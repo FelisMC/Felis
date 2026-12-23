@@ -21,8 +21,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// Failover restores a lost node's worlds from backups after fencing, retaining the old claims.
-
 const (
 	KindFailover = "failover"
 	// TaintOutOfService permits Pod deletion and volume detachment without waiting for the lost kubelet.
@@ -200,7 +198,7 @@ func (m *Manager) BeginFailover(ctx context.Context, server, target, owner strin
 				op = previous
 				return nil
 			}
-			if previous.Kind == KindFailover && previous.State != "failed" {
+			if previous.Kind == KindFailover && previous.State != OpStateFailed {
 				return ErrBusy
 			}
 			// Discard unfinished work that depends on the lost source or a failed target.
@@ -212,7 +210,7 @@ func (m *Manager) BeginFailover(ctx context.Context, server, target, owner strin
 		}
 		id := randid.Hex(16)
 		now := time.Now().UTC()
-		op = Operation{ID: id, Kind: KindFailover, Server: server, State: "fencing", Stage: "fencing", SourceNode: source, TargetNode: target, SourcePVC: s.WorldPVC(), TargetPVC: "world-" + server + "-f" + id[:12], Backup: backup, Owner: owner, Started: now, Updated: now}
+		op = Operation{ID: id, Kind: KindFailover, Server: server, State: OpStateFencing, Stage: OpStateFencing, SourceNode: source, TargetNode: target, SourcePVC: s.WorldPVC(), TargetPVC: "world-" + server + "-f" + id[:12], Backup: backup, Owner: owner, Started: now, Updated: now}
 		if s.Spec.DesiredState == v1alpha1.DesiredRunning {
 			op.Resume = string(v1alpha1.DesiredRunning)
 		}
@@ -261,7 +259,7 @@ func (m *Manager) fence(ctx context.Context, s *v1alpha1.MinecraftServer, op *Op
 	} else if err != nil {
 		return err
 	}
-	op.State = "restoring"
+	op.State = OpStateRestoring
 	op.Stage = op.State
 	return m.save(ctx, s, *op, true)
 }
@@ -275,7 +273,7 @@ func (m *Manager) FencePending(ctx context.Context) ([]string, error) {
 	pending := map[string]bool{}
 	for i := range servers.Items {
 		op, err := readOperation(&servers.Items[i])
-		if err != nil || op.Kind != KindFailover || op.State != "fencing" || pending[op.SourceNode] {
+		if err != nil || op.Kind != KindFailover || op.State != OpStateFencing || pending[op.SourceNode] {
 			continue
 		}
 		var node corev1.Node

@@ -11,10 +11,12 @@ import (
 	"time"
 )
 
+type TaskState string
+
 const (
-	TaskStateRunning   = "running"
-	TaskStateSucceeded = "succeeded"
-	TaskStateFailed    = "failed"
+	TaskStateRunning   TaskState = "running"
+	TaskStateSucceeded TaskState = "succeeded"
+	TaskStateFailed    TaskState = "failed"
 )
 
 var ErrBusy = errors.New("a node operation is already running")
@@ -50,7 +52,7 @@ type Task struct {
 	ID         string          `json:"id"`
 	Request    Request         `json:"request"`
 	Actor      string          `json:"actor"`
-	State      string          `json:"state"`
+	State      TaskState       `json:"state"`
 	Stage      string          `json:"stage"`
 	StartedAt  time.Time       `json:"startedAt"`
 	FinishedAt *time.Time      `json:"finishedAt,omitempty"`

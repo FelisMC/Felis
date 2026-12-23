@@ -28,11 +28,18 @@ import (
 
 const MigrationAnnotation = "felis.lolicon.best/migration"
 
+// OpState is a migration's step while it runs, then its outcome.
+type OpState string
+
 const (
-	OpStateRunning   = "running"
-	OpStateSucceeded = "succeeded"
-	OpStateFailed    = "failed"
-	OpStateAborted   = "aborted"
+	OpStateFencing   OpState = "fencing"
+	OpStateBackingUp OpState = "backing_up"
+	OpStateRestoring OpState = "restoring"
+	OpStateSwitching OpState = "switching"
+
+	OpStateSucceeded OpState = "succeeded"
+	OpStateFailed    OpState = "failed"
+	OpStateAborted   OpState = "aborted"
 )
 
 // Admission errors keep HTTP policy in the API layer.
@@ -101,8 +108,8 @@ func (m *Manager) ValidateNode(ctx context.Context, name string) error {
 type Operation struct {
 	ID         string                  `json:"id"`
 	Server     string                  `json:"server"`
-	State      string                  `json:"state"`
-	Stage      string                  `json:"stage"`
+	State      OpState                 `json:"state"`
+	Stage      OpState                 `json:"stage"`
 	SourceNode string                  `json:"sourceNode"`
 	TargetNode string                  `json:"targetNode"`
 	SourcePVC  string                  `json:"sourcePVC"`
@@ -226,7 +233,7 @@ func (m *Manager) BeginMigration(ctx context.Context, server, target, owner stri
 		}
 		id := randid.Hex(16)
 		now := time.Now().UTC()
-		op = Operation{ID: id, Server: server, State: "backing_up", Stage: "backing_up", SourceNode: source, TargetNode: target, SourcePVC: world.Claim, TargetPVC: "world-" + server + "-m" + id[:12], Owner: owner, Started: now, Updated: now}
+		op = Operation{ID: id, Server: server, State: OpStateBackingUp, Stage: OpStateBackingUp, SourceNode: source, TargetNode: target, SourcePVC: world.Claim, TargetPVC: "world-" + server + "-m" + id[:12], Owner: owner, Started: now, Updated: now}
 		return m.save(ctx, &s, op, true)
 	})
 	return op, err
@@ -469,7 +476,7 @@ func (m *Manager) advanceBackingUp(ctx context.Context, s *v1alpha1.MinecraftSer
 		return err
 	}
 	op.Backup = rec
-	op.State = "restoring"
+	op.State = OpStateRestoring
 	op.Stage = op.State
 	return m.save(ctx, s, *op, true)
 }
@@ -527,7 +534,7 @@ func (m *Manager) advanceRestoring(ctx context.Context, s *v1alpha1.MinecraftSer
 	if err = m.volumeOnNode(ctx, pvc.Spec.VolumeName, op.TargetNode); err != nil {
 		return err
 	}
-	op.State = "switching"
+	op.State = OpStateSwitching
 	op.Stage = op.State
 	return m.save(ctx, s, *op, true)
 }
@@ -577,7 +584,7 @@ func (m *Manager) advanceSwitching(ctx context.Context, s *v1alpha1.MinecraftSer
 }
 
 func (m *Manager) advance(ctx context.Context, s *v1alpha1.MinecraftServer, op *Operation) error {
-	if op.Kind == KindFailover && op.State == "fencing" {
+	if op.Kind == KindFailover && op.State == OpStateFencing {
 		return m.fence(ctx, s, op)
 	}
 	if err := m.quiet(ctx, s, op.ID); err != nil {
@@ -604,11 +611,11 @@ func (m *Manager) advance(ctx context.Context, s *v1alpha1.MinecraftServer, op *
 	}
 	name := fmt.Sprintf("migration-%s-%d", op.ID[:16], op.Attempt)
 	switch op.State {
-	case "backing_up":
+	case OpStateBackingUp:
 		return m.advanceBackingUp(ctx, s, op, name)
-	case "restoring":
+	case OpStateRestoring:
 		return m.advanceRestoring(ctx, s, op, name)
-	case "switching":
+	case OpStateSwitching:
 		return m.advanceSwitching(ctx, s, op)
 	default:
 		return fmt.Errorf("unknown migration stage %q", op.State)

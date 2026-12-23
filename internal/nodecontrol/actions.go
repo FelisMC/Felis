@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -187,7 +188,7 @@ func (r Request) Validate() error {
 		return errors.New("maintenance impact confirmation is required")
 	}
 	for k, v := range r.Params {
-		if !contains(a.params, k) {
+		if !slices.Contains(a.params, k) {
 			return fmt.Errorf("unsupported parameter %q", k)
 		}
 		if len(v) > 4096 {
@@ -195,7 +196,7 @@ func (r Request) Validate() error {
 		}
 	}
 	for k, v := range r.Secrets {
-		if !contains(a.secrets, k) {
+		if !slices.Contains(a.secrets, k) {
 			return fmt.Errorf("unsupported secret %q", k)
 		}
 		if v != "" && (len(v) > 1024 || !printable.MatchString(v)) {
@@ -217,15 +218,6 @@ func (r Request) Validate() error {
 		return errors.New("too many peer addresses")
 	}
 	return nil
-}
-
-func contains(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
 }
 
 func needNodeName(r Request) error {
@@ -313,7 +305,7 @@ func checkUpdate(r Request) error {
 }
 
 func oneOf(v string, allowed []string, what string) error {
-	if !contains(allowed, v) {
+	if !slices.Contains(allowed, v) {
 		return fmt.Errorf("unsupported %s %q", what, v)
 	}
 	return nil

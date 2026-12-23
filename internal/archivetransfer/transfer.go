@@ -29,7 +29,6 @@ import (
 
 const TokenEnv = "FELIS_ARCHIVE_TOKEN"
 const KeyEnv = "FELIS_ARCHIVE_KEY"
-const LabelPending = "felis.lolicon.best/archive-pending"
 const Annotation = "felis.lolicon.best/archive-transfer"
 const DefaultLimit int64 = 100 << 30
 

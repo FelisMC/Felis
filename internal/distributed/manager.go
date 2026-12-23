@@ -84,7 +84,7 @@ func (m *Manager) CreateBackupJob(ctx context.Context, p backupjob.JobParams) er
 	}
 	job.Annotations = map[string]string{archivetransfer.Annotation: string(raw)}
 	job.Labels[maintenance.LabelManagedBy] = "felis-backup"
-	job.Labels[archivetransfer.LabelPending] = "true"
+	job.Labels[maintenance.LabelArchivePending] = "true"
 	if reason == backupjob.ReasonScheduled || reason == backupjob.ReasonReplica {
 		job.Labels[backupjob.LabelReason] = reason
 	}
@@ -222,7 +222,7 @@ func (c *pinnedClient) Create(ctx context.Context, o client.Object, opts ...clie
 // SettleBackups can be retried after a restart, because Jobs stay until their row is recorded.
 func (m *Manager) SettleBackups(ctx context.Context) error {
 	var list batchv1.JobList
-	if err := m.Client.List(ctx, &list, client.InNamespace(m.Namespace), client.MatchingLabels{archivetransfer.LabelPending: "true"}); err != nil {
+	if err := m.Client.List(ctx, &list, client.InNamespace(m.Namespace), client.MatchingLabels{maintenance.LabelArchivePending: "true"}); err != nil {
 		return err
 	}
 	var errs []error
@@ -256,7 +256,7 @@ func (m *Manager) SettleBackups(ctx context.Context) error {
 			}
 		}
 		before := j.DeepCopy()
-		delete(j.Labels, archivetransfer.LabelPending)
+		delete(j.Labels, maintenance.LabelArchivePending)
 		ttl := int32(600)
 		j.Spec.TTLSecondsAfterFinished = &ttl
 		if err := m.Client.Patch(ctx, j, client.MergeFromWithOptions(before, client.MergeFromWithOptimisticLock{})); err != nil {

@@ -126,13 +126,13 @@ func printBreakGlassSummary(res breakGlassResult, panelURL string, stdout io.Wri
 			fmt.Fprintf(stdout, "\nfelis break-glass: Owner account %q provisioned; local session sign-in is ENABLED.\n", res.username)
 		}
 		fmt.Fprintf(stdout, "Recorded as %q (mode: %s, os user: %s).\n", res.accountable, res.mode, res.osUser)
-		if res.mode == "root_override" {
+		if res.mode == modeRootOverride {
 			fmt.Fprintln(stdout, "No admin was proven by an email code; the audit row records this run as an unverified root override and why.")
 		}
 		if res.setupTokenURL != "" {
 			fmt.Fprintf(stdout, "Open this one-time sign-in link within %s, then add a passkey, an authenticator app or an email:\n\n    %s\n\n", setupTokenTTL, res.setupTokenURL)
 		}
-		if !res.isOperator && res.mode != "bootstrap" {
+		if !res.isOperator && res.mode != modeBootstrap {
 			fmt.Fprintln(stdout, "The Owner's authenticator app was removed; enroll it again after signing in.")
 		}
 		if res.auditWarning != "" {
@@ -223,8 +223,17 @@ func enableLocalAuth(ctx context.Context, s ownerStore) error {
 	return nil
 }
 
+// breakGlassMode says who answers for a break-glass run: the first Owner's setup, an admin proven by a mailed code, or root alone.
+type breakGlassMode string
+
+const (
+	modeBootstrap    breakGlassMode = "bootstrap"
+	modeRecovery     breakGlassMode = "recovery"
+	modeRootOverride breakGlassMode = "root_override"
+)
+
 type breakGlassOp struct {
-	mode           string // "bootstrap" | "recovery" | "root_override"
+	mode           breakGlassMode
 	accountable    string // recorded as the audit actor (verified admin, or OS user)
 	osUser         string // $SUDO_USER (or "root"); recorded in the payload
 	ownerUsername  string
@@ -317,7 +326,7 @@ func auditBreakGlass(ctx context.Context, s ownerStore, op breakGlassOp) error {
 	return s.Audit(ctx, api.AuditEntry{
 		Actor:   op.accountable,
 		Source:  "break-glass",
-		Action:  "break_glass." + op.mode,
+		Action:  "break_glass." + string(op.mode),
 		Payload: blob,
 	})
 }
@@ -377,7 +386,7 @@ func auditAddOperator(ctx context.Context, s ownerStore, op breakGlassOp) error 
 type breakGlassResult struct {
 	provisioned   bool
 	isOperator    bool // an Operator was added rather than the Owner provisioned
-	mode          string
+	mode          breakGlassMode
 	accountable   string
 	osUser        string
 	username      string
