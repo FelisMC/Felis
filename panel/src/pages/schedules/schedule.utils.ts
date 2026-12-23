@@ -44,9 +44,11 @@ export const DAY_PRESETS: [number, string][] = [
 // The fixed last_detail texts of schedulerunner.go; any other detail is shown as it came.
 export const DETAIL_KEYS: Record<string, string> = {
   "the server has a new owner since this schedule was saved; save it again to use it": "owner_changed",
+  "the account that last saved this schedule lost access to the server; save it again to use it": "detail_author_gone",
   "the server was not running": "detail_not_running",
   "the server was already stopped": "detail_already_stopped",
   "the server was already running": "detail_already_running",
+  "the server was hibernating": "detail_hibernating",
   "the server no longer exists": "detail_gone",
   "the server has no world yet": "detail_no_world",
   "felis-api was not running at the scheduled time": "detail_missed",

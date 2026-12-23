@@ -110,6 +110,8 @@ type RunPos struct {
 type DueSchedule struct {
 	Schedule
 	ServerOwner string
+	// AuthorLostAccess means the account that last saved the schedule may no longer manage the server.
+	AuthorLostAccess bool
 }
 
 // ServerSchedules uses compare-and-set transitions to prevent duplicate runs across API replicas.

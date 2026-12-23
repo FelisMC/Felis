@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -254,6 +255,50 @@ func TestSchedulesStopWhenTheirAuthorLosesAccess(t *testing.T) {
 	}
 	if g := mustGetSchedule(t, srv, byOwner.ID); !g.Enabled || g.NextRunAt == nil {
 		t.Fatalf("the owner's own schedule stopped: enabled=%v next=%v", g.Enabled, g.NextRunAt)
+	}
+}
+
+func TestDueSchedulesTellWhoseAuthorLostAccess(t *testing.T) {
+	ctx := context.Background()
+	owner := newUser(t, "user", "sd-own")
+	manager := newUser(t, "user", "sd-mgr")
+	demoted := newUser(t, "user", "sd-dem")
+	disabled := newUser(t, "user", "sd-dis")
+	admin := newUser(t, "admin", "sd-adm")
+	formerAdmin := newUser(t, "admin", "sd-fad")
+	srv := "sd-" + suffix(t)
+	seedOwnedServer(t, srv, owner.ID, false)
+	for _, u := range []*api.UserView{manager, demoted, disabled} {
+		if _, err := repo.UpsertServerCollaborator(ctx, srv, u.ID, api.CollabRoleManager, owner.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	due := mustNow().Truncate(time.Second)
+	want := map[int64]bool{}
+	for author, lost := range map[string]bool{
+		"": false, owner.ID: false, manager.ID: false, admin.ID: false,
+		demoted.ID: true, disabled.ID: true, formerAdmin.ID: true,
+	} {
+		s := newSchedule(srv, owner.ID, api.StepStop, &due)
+		s.AuthorID = author
+		want[mustCreateSchedule(t, s).ID] = lost
+	}
+	mustExec(t, `UPDATE server_collaborators SET role = 'operator' WHERE server_name = $1 AND user_id = $2`, srv, demoted.ID)
+	mustExec(t, `UPDATE users SET disabled = true WHERE id = $1`, disabled.ID)
+	mustExec(t, `UPDATE users SET role = 'user' WHERE id = $1`, formerAdmin.ID)
+
+	rows, err := repo.DueSchedules(ctx, due)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[int64]bool{}
+	for _, d := range rows {
+		if d.Server == srv {
+			got[d.ID] = d.AuthorLostAccess
+		}
+	}
+	if !maps.Equal(got, want) {
+		t.Fatalf("authors who lost access = %v, want %v", got, want)
 	}
 }
 

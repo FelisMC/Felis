@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"felis.lolicon.best/internal/naming"
 )
 
 const scheduleColumns = `s.id, s.server_name, COALESCE(s.owner_id, ''), s.label, s.steps,
@@ -169,8 +171,11 @@ func (p *PGRepo) DeleteSchedule(ctx context.Context, server string, id int64) er
 
 func (p *PGRepo) DueSchedules(ctx context.Context, horizon time.Time) ([]DueSchedule, error) {
 	rows, err := p.db.QueryContext(ctx,
-		`SELECT `+scheduleColumns+`, COALESCE(v.owner_id, '')
+		`SELECT `+scheduleColumns+`, COALESCE(v.owner_id, ''), v.protected, COALESCE(s.author_id, ''),
+		   COALESCE(u.role::text, ''), COALESCE(u.disabled OR u.deleted_at IS NOT NULL, false), COALESCE(c.role, '')
 		 FROM server_schedules s JOIN servers v ON v.name = s.server_name
+		 LEFT JOIN users u ON u.id = s.author_id
+		 LEFT JOIN server_collaborators c ON c.server_name = s.server_name AND c.user_id = s.author_id
 		 WHERE v.deleted_at IS NULL AND (s.run_state <> '' OR (s.enabled AND s.next_run_at <= $1))
 		 ORDER BY s.run_state = '', s.next_run_at, s.id`, horizon)
 	if err != nil {
@@ -179,12 +184,23 @@ func (p *PGRepo) DueSchedules(ctx context.Context, horizon time.Time) ([]DueSche
 	defer rows.Close()
 	var out []DueSchedule
 	for rows.Next() {
-		var owner string
-		s, err := scanSchedule(rows, &owner)
+		var owner, author, authorRole, collabRole string
+		var protected, authorBarred bool
+		s, err := scanSchedule(rows, &owner, &protected, &author, &authorRole, &authorBarred, &collabRole)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, DueSchedule{Schedule: *s, ServerOwner: owner})
+		s.AuthorID = author
+		mayManage := !authorBarred && serverAccessAllowed(serverAccessInput{
+			UserID:       author,
+			PlatformRole: authorRole,
+			ServerOwner:  owner,
+			Protected:    protected,
+			CollabRole:   collabRole,
+			System:       naming.IsSystemServer(s.Server),
+			Action:       ActionManage,
+		})
+		out = append(out, DueSchedule{Schedule: *s, ServerOwner: owner, AuthorLostAccess: author != "" && !mayManage})
 	}
 	return out, rows.Err()
 }

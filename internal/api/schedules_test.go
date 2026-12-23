@@ -44,10 +44,33 @@ func TestScheduleSaveFromAStaleReadIsRefused(t *testing.T) {
 	}
 }
 
+func TestScheduleOfAnAuthorWithoutAccessDoesNotRun(t *testing.T) {
+	a, _, _, _ := seedCollaboratorFixture(t, "Running", false)
+	schedules := a.Schedules.(*fakeSchedules)
+	schedules.owners["survival"] = "u-srv-owner"
+	schedules.barred = map[string]bool{"u-op": true}
+	due := a.now()
+	add := func(author string) int64 {
+		return schedules.put(Schedule{Server: "survival", OwnerID: "u-srv-owner", AuthorID: author,
+			Steps: []ScheduleStep{{Type: StepStop}}, Weekdays: 0x7f, Timezone: "UTC", Enabled: true, NextRunAt: &due})
+	}
+	barred, allowed := add("u-op"), add("u-mgr")
+	if err := a.RunSchedules(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := schedules.rows[barred]; got.Enabled || got.RunCount != 0 || got.LastResult != ScheduleSkipped {
+		t.Fatalf("a schedule saved by an account without access: %+v, want it switched off without a run", got)
+	}
+	if got := schedules.rows[allowed]; got.RunCount != 1 {
+		t.Fatalf("a schedule saved by an account with access: %+v, want one run", got)
+	}
+}
+
 // fakeSchedules copies records and keys its compare-and-set transitions on the run position like PGRepo.
 type fakeSchedules struct {
 	rows   map[int64]*Schedule
 	owners map[string]string // server -> its owner now, for DueSchedules
+	barred map[string]bool   // accounts that lost access to every server
 	nextID int64
 	claims int
 }
@@ -155,7 +178,7 @@ func (f *fakeSchedules) DueSchedules(_ context.Context, horizon time.Time) ([]Du
 	var out []DueSchedule
 	for _, r := range f.rows {
 		if r.RunState != "" || (r.Enabled && r.NextRunAt != nil && !r.NextRunAt.After(horizon)) {
-			out = append(out, DueSchedule{Schedule: *cloneSchedule(r), ServerOwner: f.owners[r.Server]})
+			out = append(out, DueSchedule{Schedule: *cloneSchedule(r), ServerOwner: f.owners[r.Server], AuthorLostAccess: f.barred[r.AuthorID]})
 		}
 	}
 	slices.SortFunc(out, func(a, b DueSchedule) int {

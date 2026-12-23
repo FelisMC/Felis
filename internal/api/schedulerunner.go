@@ -73,7 +73,10 @@ const (
 func (a *API) tickSchedule(ctx context.Context, d *DueSchedule, now time.Time) error {
 	s := &d.Schedule
 	if d.ServerOwner != s.OwnerID {
-		return a.stopStaleSchedule(ctx, s)
+		return a.stopStaleSchedule(ctx, s, staleScheduleDetail)
+	}
+	if d.AuthorLostAccess {
+		return a.stopStaleSchedule(ctx, s, authorGoneScheduleDetail)
 	}
 	if s.RunState != "" {
 		return a.advanceRun(ctx, s, now)
@@ -185,9 +188,9 @@ func (a *API) beginBackupStep(ctx context.Context, s *Schedule, pos RunPos, runn
 		return a.failRun(ctx, s, pos, "backups are not configured")
 	}
 	if a.backupStoreCap(ctx) > 0 {
-		owner := ""
-		if rec, err := a.Repo.ServerByName(ctx, s.Server); err == nil {
-			owner = rec.OwnerID
+		owner, done, err := a.currentScheduleOwner(ctx, s, pos)
+		if done {
+			return err
 		}
 		if err := a.backupStoreAllowance(ctx, owner); err != nil {
 			if he, ok := err.(*apiError); ok && he.status == http.StatusInsufficientStorage {
@@ -607,14 +610,14 @@ func (a *API) backUpRunning(ctx context.Context, s *Schedule, pos RunPos) error 
 	return a.moveRun(ctx, s, pos, RunPos{s.RunStep, phaseBackingUp}, "", "")
 }
 
-func (a *API) stopStaleSchedule(ctx context.Context, s *Schedule) error {
+func (a *API) stopStaleSchedule(ctx context.Context, s *Schedule, detail string) error {
 	if s.RunState != "" {
 		s.Enabled = false
-		if err := a.endRun(ctx, s, RunPos{s.RunStep, s.RunState}, ScheduleSkipped, staleScheduleDetail); err != nil {
+		if err := a.endRun(ctx, s, RunPos{s.RunStep, s.RunState}, ScheduleSkipped, detail); err != nil {
 			return err
 		}
 	}
-	_, err := a.Schedules.DisableSchedule(ctx, s.ID, staleScheduleDetail)
+	_, err := a.Schedules.DisableSchedule(ctx, s.ID, detail)
 	return err
 }
 
@@ -627,7 +630,7 @@ func (a *API) currentScheduleOwner(ctx context.Context, s *Schedule, pos RunPos)
 		return "", true, err
 	}
 	if rec.OwnerID != s.OwnerID {
-		return "", true, a.stopStaleSchedule(ctx, s)
+		return "", true, a.stopStaleSchedule(ctx, s, staleScheduleDetail)
 	}
 	return rec.OwnerID, false, nil
 }
