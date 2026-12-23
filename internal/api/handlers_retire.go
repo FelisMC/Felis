@@ -30,7 +30,7 @@ func (a *API) retireServer(w http.ResponseWriter, r *http.Request) (*ServerRecor
 		writeLookupError(w, r, err)
 		return nil, false
 	}
-	if !canRetireServer(principalFromContext(r.Context()), rec, false) {
+	if !canReleaseServer(principalFromContext(r.Context()), rec) {
 		writeError(w, r, errForbidden)
 		return nil, false
 	}
@@ -49,7 +49,7 @@ func (a *API) handleRetire(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	if req.Delete && !canRetireServer(p, rec, true) {
+	if req.Delete && !canDeleteServer(p, rec) {
 		writeError(w, r, newError(http.StatusForbidden, "forbidden", "only an administrator can delete a server"))
 		return
 	}
@@ -100,17 +100,15 @@ func (a *API) handleRetire(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	e := AuditEntry{Actor: auditActor(p), Action: "server.release", ServerName: rec.Name}
+	action := "server.release"
 	if st.Delete {
-		e.Action = "server.delete"
+		action = "server.delete"
 	}
-	if p != nil {
-		e.ActorUserID = p.UserID
-	}
+	var payload map[string]any
 	if rec.OwnerID != "" {
-		e.Payload = auditPayload(map[string]any{"owner_id": rec.OwnerID})
+		payload = map[string]any{"owner_id": rec.OwnerID}
 	}
-	a.auditEntry(r, e)
+	a.auditDetail(r, action, rec.Name, payload)
 	writeJSON(w, http.StatusAccepted, map[string]any{"name": rec.Name, "retiring": st})
 }
 
@@ -122,7 +120,7 @@ func (a *API) handleCancelRetire(w http.ResponseWriter, r *http.Request) {
 	}
 	p := principalFromContext(r.Context())
 	pending := rec.Retire != nil
-	if err := a.Repo.CancelRetire(r.Context(), rec.Name, canRetireServer(p, rec, true)); err != nil {
+	if err := a.Repo.CancelRetire(r.Context(), rec.Name, canDeleteServer(p, rec)); err != nil {
 		if errors.Is(err, ErrConflict) {
 			writeError(w, r, newError(http.StatusForbidden, "forbidden",
 				"only an administrator can cancel the deletion of a server"))

@@ -110,20 +110,13 @@ func canManageCollaborators(platformRole string, protected bool) bool {
 	}
 }
 
-func canRetireServer(p *Principal, rec *ServerRecord, del bool) bool {
-	if p == nil || rec == nil {
-		return false
-	}
-	if p.IsOwner() {
-		return true
-	}
-	if rec.Protected {
-		return false
-	}
-	if p.IsAdmin() {
-		return true
-	}
-	return !del && rec.OwnerID != "" && rec.OwnerID == p.UserID
+func canDeleteServer(p *Principal, rec *ServerRecord) bool {
+	return p.IsOwner() || (p.IsAdmin() && !rec.Protected)
+}
+
+func canReleaseServer(p *Principal, rec *ServerRecord) bool {
+	ownServer := rec.OwnerID != "" && rec.OwnerID == p.UserID
+	return canDeleteServer(p, rec) || (ownServer && !rec.Protected)
 }
 
 func principalPlatformRole(p *Principal) string {
@@ -136,63 +129,29 @@ func principalPlatformRole(p *Principal) string {
 	return string(RoleUser)
 }
 
-func (a *API) resolveServerAccess(ctx context.Context, p *Principal, name string, rec *ServerRecord) (accessRole, collabRole string, err error) {
-	if p == nil {
-		return AccessRoleNone, "", nil
-	}
-	system := naming.IsSystemServer(name)
-	var serverOwner string
-	var protected bool
+func (a *API) serverAccess(ctx context.Context, p *Principal, name string, rec *ServerRecord) (serverAccessInput, error) {
+	in := serverAccessInput{UserID: p.UserID, PlatformRole: principalPlatformRole(p), System: naming.IsSystemServer(name)}
 	if rec != nil {
-		serverOwner = rec.OwnerID
-		protected = rec.Protected
+		in.ServerOwner, in.Protected = rec.OwnerID, rec.Protected
 	}
-	if !system && !p.IsOwner() && p.UserID != "" {
-		collabRole, err = a.Repo.UserCollaboratorRole(ctx, name, p.UserID)
-		if err != nil {
-			return AccessRoleNone, "", err
-		}
+	if in.System || p.IsOwner() || p.UserID == "" {
+		return in, nil
 	}
-	role := effectiveAccessRole(serverAccessInput{
-		UserID:       p.UserID,
-		PlatformRole: principalPlatformRole(p),
-		ServerOwner:  serverOwner,
-		Protected:    protected,
-		CollabRole:   collabRole,
-		System:       system,
-	})
-	return role, collabRole, nil
+	var err error
+	in.CollabRole, err = a.Repo.UserCollaboratorRole(ctx, name, p.UserID)
+	return in, err
 }
 
 func (a *API) checkServerAccess(ctx context.Context, p *Principal, name string, rec *ServerRecord, action ServerAction) (bool, string, error) {
 	if p == nil {
 		return false, "", nil
 	}
-	system := naming.IsSystemServer(name)
-	var serverOwner string
-	var protected bool
-	if rec != nil {
-		serverOwner = rec.OwnerID
-		protected = rec.Protected
+	in, err := a.serverAccess(ctx, p, name, rec)
+	if err != nil {
+		return false, "", err
 	}
-	var collabRole string
-	if !system && !p.IsOwner() && p.UserID != "" {
-		var err error
-		collabRole, err = a.Repo.UserCollaboratorRole(ctx, name, p.UserID)
-		if err != nil {
-			return false, "", err
-		}
-	}
-	allowed := serverAccessAllowed(serverAccessInput{
-		UserID:       p.UserID,
-		PlatformRole: principalPlatformRole(p),
-		ServerOwner:  serverOwner,
-		Protected:    protected,
-		CollabRole:   collabRole,
-		System:       system,
-		Action:       action,
-	})
-	return allowed, collabRole, nil
+	in.Action = action
+	return serverAccessAllowed(in), in.CollabRole, nil
 }
 
 func (a *API) authorizeServer(w http.ResponseWriter, r *http.Request, action ServerAction) (*ServerRecord, string, bool) {

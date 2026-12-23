@@ -190,19 +190,19 @@ func TestCanManageCollaboratorsAndRetire(t *testing.T) {
 	unprotected := &ServerRecord{Name: "s1", OwnerID: "so", Protected: false}
 	protected := &ServerRecord{Name: "s2", OwnerID: "so", Protected: true}
 
-	if !canRetireServer(po, protected, true) || !canRetireServer(po, protected, false) {
+	if !canDeleteServer(po, protected) || !canReleaseServer(po, protected) {
 		t.Fatal("platform owner must always retire or delete")
 	}
-	if !canRetireServer(pa, unprotected, true) || canRetireServer(pa, protected, true) || canRetireServer(pa, protected, false) {
+	if !canDeleteServer(pa, unprotected) || canDeleteServer(pa, protected) || canReleaseServer(pa, protected) {
 		t.Fatal("admin retirement must be blocked on protected servers")
 	}
-	if canRetireServer(paNoAccess, unprotected, true) || canRetireServer(paNoAccess, unprotected, false) {
+	if canDeleteServer(paNoAccess, unprotected) || canReleaseServer(paNoAccess, unprotected) {
 		t.Fatal("admin without ViaAdminAccess must not retire as admin")
 	}
-	if !canRetireServer(so, unprotected, false) || canRetireServer(so, unprotected, true) {
+	if !canReleaseServer(so, unprotected) || canDeleteServer(so, unprotected) {
 		t.Fatal("server owner may release unprotected server only")
 	}
-	if canRetireServer(so, protected, false) || canRetireServer(so, protected, true) {
+	if canReleaseServer(so, protected) || canDeleteServer(so, protected) {
 		t.Fatal("server owner must not retire protected server")
 	}
 }

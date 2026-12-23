@@ -266,11 +266,12 @@ func (a *API) handleStatus(w http.ResponseWriter, r *http.Request) {
 			writeError(w, r, err)
 			return
 		}
-		accessRole, _, err := a.resolveServerAccess(r.Context(), p, name, rec)
+		access, err := a.serverAccess(r.Context(), p, name, rec)
 		if err != nil {
 			writeError(w, r, err)
 			return
 		}
+		accessRole := effectiveAccessRole(access)
 		if accessRole == AccessRoleNone {
 			info = publicServerInfo(info)
 		} else {
