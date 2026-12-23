@@ -3,7 +3,6 @@ import type { Build, BuildStatus } from "@/lib/types";
 
 export const PAGE_SIZE = 10;
 export const POLL_MS = 4000;
-export const SEARCH_DEBOUNCE_MS = 300;
 // The server caps a submission page at submit.MaxListLimit (100).
 export const SUBMISSION_PICK_LIMIT = 100;
 

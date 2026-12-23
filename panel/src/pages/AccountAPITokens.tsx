@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { AlertTriangle, Check, Copy, KeyRound, Plus, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -13,7 +13,7 @@ import { InlineError, MessageLine } from "@/components/MessageLine";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { api, humanizeError } from "@/lib/api";
 import { formatAbsolute, formatRelative } from "@/lib/format";
-import { useAsync } from "@/lib/hooks";
+import { useAsync, useClipboard } from "@/lib/hooks";
 import type { APIToken, CreatedAPIToken } from "@/lib/types";
 import {
   Dialog,
@@ -32,7 +32,6 @@ const NAME_MAX = 64;
 const DAY_MS = 86_400_000;
 // A minute short of the day count keeps the longest choices inside the server's limit when this clock runs ahead.
 const EXPIRY_MARGIN_MS = 60_000;
-const COPIED_MS = 2000;
 
 function expiresAt(expiry: Expiry): string {
   return new Date(Date.now() + Number(expiry) * DAY_MS - EXPIRY_MARGIN_MS).toISOString();
@@ -279,23 +278,12 @@ function CreateTokenDialog({ canCreateAdmin, onClose }: { canCreateAdmin: boolea
 
 function CreatedKey({ created, onDone }: { created: CreatedAPIToken; onDone: () => void }) {
   const { t } = useTranslation("account");
-  const [copied, setCopied] = useState(false);
+  const clipboard = useClipboard();
+  const copied = clipboard.state === "copied";
   const [copyFailed, setCopyFailed] = useState(false);
-  const timer = useRef<number | undefined>(undefined);
-
-  useEffect(() => () => window.clearTimeout(timer.current), []);
 
   async function copy() {
-    window.clearTimeout(timer.current);
-    try {
-      await navigator.clipboard.writeText(created.token);
-      setCopyFailed(false);
-      setCopied(true);
-      timer.current = window.setTimeout(() => setCopied(false), COPIED_MS);
-    } catch {
-      setCopied(false);
-      setCopyFailed(true);
-    }
+    setCopyFailed(!(await clipboard.copy(created.token)));
   }
 
   return (

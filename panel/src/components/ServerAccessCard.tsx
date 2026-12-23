@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Loader2, Plus, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { InlineError, MessageLine } from "@/components/MessageLine";
@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { api, humanizeError } from "@/lib/api";
-import { useAsync } from "@/lib/hooks";
+import { useAsync, useSearchDebounce } from "@/lib/hooks";
 import type { CollaboratorCandidate, CollaboratorRole, ServerCollaborator } from "@/lib/types";
 
 interface ServerAccessCardProps {
@@ -21,8 +21,6 @@ interface ServerAccessCardProps {
 }
 
 type MessageScope = "protection" | "collaborators";
-
-const SEARCH_DEBOUNCE_MS = 300;
 
 function candidateLabel(c: CollaboratorCandidate): string {
   return c.email ? `${c.username} (${c.email})` : c.username;
@@ -38,12 +36,7 @@ export function ServerAccessCard({
   const { t } = useTranslation("servers");
   const [search, setSearch] = useState("");
   const [debounced, setDebounced] = useState("");
-  useEffect(() => {
-    const next = search.trim();
-    if (next === debounced) return;
-    const timer = setTimeout(() => setDebounced(next), SEARCH_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [search, debounced]);
+  useSearchDebounce(search.trim(), debounced, setDebounced);
   const query = useAsync(
     () => api.listServerCollaborators(serverName, debounced),
     [serverName, debounced],

@@ -2,13 +2,13 @@ import { AlertTriangle, ArrowUpCircle, CheckCircle2, Loader2, PackageCheck } fro
 import { useTranslation } from "react-i18next";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { CopyField } from "@/components/CopyButton";
 import { MessageLine } from "@/components/MessageLine";
 import { api, humanizeError } from "@/lib/api";
 import { useAsync, useRefreshSignal } from "@/lib/hooks";
 import { formatAbsolute, formatRelative, shortCommit } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { UpdateComponent, UpdateComponentState } from "@/lib/types";
-import { CopyCommand } from "./DBBackupCard";
 import { recordState } from "./hostRecord.utils";
 
 // Read host-recorded update checks; available updates require explicit application.
@@ -127,7 +127,12 @@ export function UpdateReportCard({ cluster = false }: { cluster?: boolean }) {
         {state === "ok" && available.length > 0 && (
           <div className="space-y-2 rounded-lg border border-amber-500/25 bg-amber-500/5 p-4">
             <p className="text-xs leading-relaxed text-foreground">{t(cluster ? "versions_apply_hint_cluster" : "versions_apply_hint")}</p>
-            {!cluster && <CopyCommand command={`sudo felis update ${selectors.map((s) => `--${s}`).join(" ")}`.trimEnd()} />}
+            {!cluster && (
+              <CopyField
+                text={["sudo felis update", ...selectors.map((s) => `--${s}`)].join(" ")}
+                label={t("dbbackup_copy")}
+              />
+            )}
           </div>
         )}
 
@@ -144,7 +149,7 @@ export function UpdateReportCard({ cluster = false }: { cluster?: boolean }) {
             </div>
             <div className="space-y-2">
               {(cluster ? CLUSTER_FIX_COMMANDS : FIX_COMMANDS).map((cmd) => (
-                <CopyCommand key={cmd} command={cmd} />
+                <CopyField key={cmd} text={cmd} label={t("dbbackup_copy")} />
               ))}
             </div>
           </div>

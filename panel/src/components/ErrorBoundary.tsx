@@ -1,11 +1,10 @@
-import { Component, useState, type ErrorInfo, type ReactNode } from "react";
-import { AlertTriangle, Check, Copy, Home, RefreshCw, Sparkles } from "lucide-react";
+import { Component, type ErrorInfo, type ReactNode } from "react";
+import { AlertTriangle, Home, RefreshCw, Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { CopyButton } from "@/components/CopyButton";
 import { Button } from "@/components/ui/button";
 import { isChunkLoadError, reloadForNewDeploy } from "@/lib/chunk";
 import { cn } from "@/lib/utils";
-
-// Reset the route boundary on navigation while retaining the shell.
 
 interface Props {
   children: ReactNode;
@@ -60,19 +59,8 @@ function errorText(error: unknown): string {
 
 function CrashPage({ error, onRetry, screen }: { error: unknown; onRetry: () => void; screen: boolean }) {
   const { t } = useTranslation("common");
-  const [copied, setCopied] = useState(false);
   const updated = isChunkLoadError(error);
   const detail = errorText(error);
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(`${detail}\n${window.location.href}`);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // Clipboard denied: the text stays selectable in the details block.
-    }
-  }
 
   return (
     <div
@@ -124,17 +112,7 @@ function CrashPage({ error, onRetry, screen }: { error: unknown; onRetry: () => 
               <code className="min-w-0 flex-1 whitespace-pre-wrap break-all font-mono text-[11px] text-foreground">
                 {detail}
               </code>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="h-7 w-7 shrink-0"
-                onClick={copy}
-                aria-label={t("crash_copy")}
-                title={t("crash_copy")}
-              >
-                {copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
-              </Button>
+              <CopyButton text={`${detail}\n${window.location.href}`} label={t("crash_copy")} />
             </div>
           </details>
         )}

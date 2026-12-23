@@ -218,27 +218,52 @@ export function useAsyncAction() {
   return { run, busy, message, setMessage, clear };
 }
 
-export function useClipboard(timeoutMs = 1500) {
-  const [copied, setCopied] = useState(false);
-  const timer = useRef<number | null>(null);
+const COPY_FEEDBACK_MS = 2000;
 
-  useEffect(() => () => {
-    if (timer.current !== null) window.clearTimeout(timer.current);
-  }, []);
+/** useClipboard copies text and reports the outcome in state for a moment; copy resolves to whether it succeeded. */
+export function useClipboard() {
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const timer = useRef<number | undefined>(undefined);
+
+  useEffect(() => () => window.clearTimeout(timer.current), []);
 
   const copy = useCallback(async (text: string): Promise<boolean> => {
+    let copied = true;
     try {
       await navigator.clipboard.writeText(text);
-      setCopied(true);
-      if (timer.current !== null) window.clearTimeout(timer.current);
-      timer.current = window.setTimeout(() => setCopied(false), timeoutMs);
-      return true;
     } catch {
-      return false;
+      // Refused, or no clipboard at all on an insecure origin.
+      copied = false;
     }
-  }, [timeoutMs]);
+    setState(copied ? "copied" : "failed");
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setState("idle"), COPY_FEEDBACK_MS);
+    return copied;
+  }, []);
 
-  return { copied, copy };
+  return { state, copy };
+}
+
+/** useStable keeps the previous object while its JSON is unchanged, so a reload does not rerun effects on it. */
+export function useStable<T>(value: T): T {
+  const key = JSON.stringify(value);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- key stands for the content of value.
+  return useMemo(() => value, [key]);
+}
+
+const SEARCH_DEBOUNCE_MS = 300;
+
+/** useSearchDebounce applies the typed search text once typing pauses, and only when it differs from the active query. */
+export function useSearchDebounce(typed: string, query: string, apply: (query: string) => void): void {
+  const latest = useRef(apply);
+  useEffect(() => {
+    latest.current = apply;
+  });
+  useEffect(() => {
+    if (typed === query) return;
+    const timer = window.setTimeout(() => latest.current(typed), SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [typed, query]);
 }
 
 /** useStepBackOnEmptyPage moves a pager back one page when a page past the first comes back empty. */

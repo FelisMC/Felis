@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Cpu } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -10,13 +10,13 @@ import { EmptyState, ErrorState, Loading } from "@/components/States";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { api, buildLogsStreamURL, humanizeError } from "@/lib/api";
-import { useAsync, useConfig } from "@/lib/hooks";
+import { useAsync, useConfig, usePolling, useSearchDebounce } from "@/lib/hooks";
 import { useTier } from "@/lib/tier";
 import type { Build } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { ImageBuildRow } from "./image-build/ImageBuildRow";
 import { TriggerBuildDialog } from "./image-build/TriggerBuildDialog";
-import { BUILD_ROW_GRID, isActive, PAGE_SIZE, POLL_MS, SEARCH_DEBOUNCE_MS, serverQuery } from "./image-build/imageBuild.utils";
+import { BUILD_ROW_GRID, isActive, PAGE_SIZE, POLL_MS, serverQuery } from "./image-build/imageBuild.utils";
 
 export function ImageBuildPage({
   embedded = false,
@@ -34,15 +34,10 @@ export function ImageBuildPage({
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
 
-  useEffect(() => {
-    const next = serverQuery(search, t);
-    if (next === query) return;
-    const timer = setTimeout(() => {
-      setQuery(next);
-      setPage(1);
-    }, SEARCH_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [search, t, query]);
+  useSearchDebounce(serverQuery(search, t), query, (next) => {
+    setQuery(next);
+    setPage(1);
+  });
 
   const listBuilds = useCallback(
     () => api.listBuilds({ query: query || undefined, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE }),
@@ -57,11 +52,7 @@ export function ImageBuildPage({
   const builds = useMemo(() => buildPage?.builds ?? [], [buildPage]);
   const total = buildPage?.total ?? 0;
 
-  useEffect(() => {
-    if (!builds.some(isActive)) return;
-    const timer = setInterval(reloadBuilds, POLL_MS);
-    return () => clearInterval(timer);
-  }, [builds, reloadBuilds]);
+  usePolling(reloadBuilds, builds.some(isActive) ? POLL_MS : null);
 
   async function handleCancel(id: string) {
     await api.cancelBuild(id);

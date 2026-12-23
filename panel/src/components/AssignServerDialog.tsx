@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { AlertTriangle, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ConfirmFooter } from "@/components/ConfirmFooter";
@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api, humanizeError } from "@/lib/api";
-import { useAsync } from "@/lib/hooks";
+import { useAsync, useSearchDebounce } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 import type { QuotaExcess, UserView } from "@/lib/types";
 
@@ -31,7 +31,6 @@ export function userIdentity(user: Pick<UserView, "username" | "email">): string
   return user.email || user.username;
 }
 
-const SEARCH_DEBOUNCE_MS = 300;
 const USERS_SHOWN = 50;
 
 interface Props {
@@ -234,12 +233,7 @@ export function UserPicker({ exclude, picked, onPick }: { exclude?: string; pick
   const { t } = useTranslation("admin");
   const [filter, setFilter] = useState("");
   const [search, setSearch] = useState("");
-  useEffect(() => {
-    const next = filter.trim();
-    if (next === search) return;
-    const timer = setTimeout(() => setSearch(next), SEARCH_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [filter, search]);
+  useSearchDebounce(filter.trim(), search, setSearch);
   const users = useAsync(
     () => api.listUsers({ query: search || undefined, disabled: "false", limit: USERS_SHOWN }),
     [search],

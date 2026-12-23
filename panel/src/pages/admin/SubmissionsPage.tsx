@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { CheckCircle2, CircleSlash, ClipboardCheck, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Card, CardContent } from "@/components/ui/card";
@@ -11,14 +11,13 @@ import { MessageLine } from "@/components/MessageLine";
 import { Loading, ErrorState, EmptyState } from "@/components/States";
 import { Pagination } from "@/components/Pagination";
 import { api, errorCode, humanizeError } from "@/lib/api";
-import { useAsync } from "@/lib/hooks";
+import { useAsync, useSearchDebounce, useStepBackOnEmptyPage } from "@/lib/hooks";
 import type { Submission, SubmissionStatus } from "@/lib/types";
 import { AdminSubmissionRow } from "./submissions/AdminSubmissionRow";
 import { ApproveSubmissionDialog } from "./submissions/ApproveSubmissionDialog";
 import { RejectSubmissionDialog } from "./submissions/RejectSubmissionDialog";
 
 const PAGE_SIZE = 10;
-const SEARCH_DEBOUNCE_MS = 300;
 
 export function SubmissionsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const { t, i18n } = useTranslation("admin");
@@ -44,16 +43,10 @@ export function SubmissionsPage({ embedded = false }: { embedded?: boolean } = {
   const [page, setPage] = useState(1);
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
-  // Skip debouncing when the search term matches what is already active so paging is preserved.
-  useEffect(() => {
-    const next = search.trim();
-    if (next === query) return;
-    const timer = setTimeout(() => {
-      setQuery(next);
-      setPage(1);
-    }, SEARCH_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [search, query]);
+  useSearchDebounce(search.trim(), query, (next) => {
+    setQuery(next);
+    setPage(1);
+  });
 
   const listSubmissions = useCallback(
     () =>
@@ -84,11 +77,7 @@ export function SubmissionsPage({ embedded = false }: { embedded?: boolean } = {
     };
   }, [data]);
   const filtering = query !== "" || statusFilter !== "all";
-
-  // Step back when a review or delete empties the last page.
-  useEffect(() => {
-    if (data && data.submissions.length === 0 && page > 1) setPage(Math.max(1, Math.ceil(data.total / PAGE_SIZE)));
-  }, [data, page]);
+  useStepBackOnEmptyPage(!loading && data?.submissions.length === 0 && page > 1, setPage);
 
   function reviewedDigestOf(sub: Submission): string | undefined {
     return reviewedDigests[sub.id] ?? sub.reviewed_sha256;

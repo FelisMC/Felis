@@ -10,6 +10,7 @@ import {
 import type { Identity } from "./types";
 import { ACCESS_REFUSED_EVENT, api, SESSION_EXPIRED_EVENT } from "./api";
 import { deriveAuth, isTeamModeBlocked, isUnauthorized, type AuthState } from "./auth";
+import { useAsyncAction } from "./hooks";
 
 // Only 401 signs out, and missing or malformed identity flags grant no elevated role.
 
@@ -153,4 +154,16 @@ export function TierProvider({ children }: { children: ReactNode }) {
 /** useTier reads the current identity/tier/auth state. */
 export function useTier(): TierState {
   return useContext(TierContext);
+}
+
+/** useSignOut ends the session and re-reads the identity; a failed request keeps the session and reports why. */
+export function useSignOut() {
+  const { refresh } = useTier();
+  const { run, busy, message } = useAsyncAction();
+  const signOut = () =>
+    run(async () => {
+      await api.logout();
+      await refresh();
+    });
+  return { signOut, signingOut: busy, error: message?.text ?? null };
 }

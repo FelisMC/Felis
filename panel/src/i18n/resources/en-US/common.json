@@ -44,6 +44,7 @@
   "copy_address": "Copy address {{address}}",
   "address_copied": "Copied",
   "address_copy_failed": "Selected — copy it from the menu",
+  "copy_failed": "The text could not be copied automatically. Select it and copy it manually.",
   "refresh_failed": "Refresh failed. The last successfully retrieved status is displayed.",
   "notifications": "Notifications",
   "dismiss_notification": "Dismiss notification",

@@ -1,19 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef } from "react";
 import { Check, Copy } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { useClipboard } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 
-const FEEDBACK_MS = 2000;
 const FEEDBACK_KEY = { copied: "address_copied", failed: "address_copy_failed" } as const;
 
 // Minecraft addresses are plain text; select them when clipboard access fails.
 export function CopyAddress({ address, className }: { address: string; className?: string }) {
   const { t } = useTranslation("common");
-  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const clipboard = useClipboard();
+  const { state } = clipboard;
   const textRef = useRef<HTMLElement>(null);
-  const timer = useRef<number | undefined>(undefined);
-
-  useEffect(() => () => window.clearTimeout(timer.current), []);
 
   if (!address) return null;
 
@@ -28,16 +26,7 @@ export function CopyAddress({ address, className }: { address: string; className
   }
 
   async function copy() {
-    window.clearTimeout(timer.current);
-    try {
-      // Without a clipboard (an insecure origin) this throws, and lands below too.
-      await navigator.clipboard.writeText(address);
-      setState("copied");
-    } catch {
-      selectText();
-      setState("failed");
-    }
-    timer.current = window.setTimeout(() => setState("idle"), FEEDBACK_MS);
+    if (!(await clipboard.copy(address))) selectText();
   }
 
   const feedback = state === "idle" ? "" : t(FEEDBACK_KEY[state]);

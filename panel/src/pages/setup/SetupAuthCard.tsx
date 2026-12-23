@@ -7,7 +7,7 @@ import type { SetupState } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { EmailVerifyStep, PasskeyStep } from "./SetupSteps";
 import { OwnerPasswordForm } from "@/components/OwnerPasswordForm";
-import { TOTPEnrollPane } from "./SetupAuthPanes";
+import { TOTPEnrollPane } from "@/components/TOTPEnrollPane";
 
 type AuthMethodId = "passkey" | "totp" | "email" | "password";
 
@@ -176,7 +176,10 @@ export function SetupAuthCard({
                 {t("setup_totp_desc")}
               </p>
             ) : (
-              <TOTPEnrollPane onEnrolled={onUpdated} />
+              <div className="space-y-4">
+                <p className="text-xs leading-relaxed text-muted-foreground">{t("setup_totp_desc")}</p>
+                <TOTPEnrollPane onEnrolled={onUpdated} />
+              </div>
             )}
           </MethodPanel>
         )}

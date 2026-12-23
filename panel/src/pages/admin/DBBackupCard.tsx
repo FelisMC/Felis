@@ -1,9 +1,9 @@
-import { useState } from "react";
-import { AlertTriangle, Check, CheckCircle2, Copy, Database, Loader2, Play } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Database, Loader2, Play } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { CopyField } from "@/components/CopyButton";
 import { MessageLine } from "@/components/MessageLine";
 import { api, humanizeError } from "@/lib/api";
 import { useAsync, useRefreshSignal } from "@/lib/hooks";
@@ -19,38 +19,6 @@ const LABEL_KEY: Record<DBBackupLabel, string> = {
   offsite: "dbbackup_label_offsite",
   manual: "dbbackup_label_manual",
 };
-
-export function CopyCommand({ command }: { command: string }) {
-  const { t } = useTranslation("admin");
-  const [copied, setCopied] = useState(false);
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(command);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // Clipboard denied (non-secure context): the command stays selectable.
-    }
-  }
-  return (
-    <div className="flex items-center gap-2 rounded-md border border-border/60 bg-muted/40 pl-3 pr-1 py-1">
-      <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap py-1 font-mono text-xs text-foreground" title={command}>
-        {command}
-      </code>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        className="h-7 w-7 shrink-0"
-        onClick={copy}
-        aria-label={t("dbbackup_copy")}
-        title={t("dbbackup_copy")}
-      >
-        {copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
-      </Button>
-    </div>
-  );
-}
 
 function Field({ label, children, title }: { label: string; children: React.ReactNode; title?: string }) {
   return (
@@ -208,7 +176,7 @@ export function DBBackupCard({ onBackup, backupBusy = false, offsite, cluster = 
             </div>
             {clusterCommands && (
               <div className="space-y-2">
-                {CLUSTER_FIX_COMMANDS.map((cmd) => <CopyCommand key={cmd} command={cmd} />)}
+                {CLUSTER_FIX_COMMANDS.map((cmd) => <CopyField key={cmd} text={cmd} label={t("dbbackup_copy")} />)}
               </div>
             )}
           </div>

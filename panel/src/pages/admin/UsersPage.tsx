@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { RoleBadge } from "@/components/RoleBadge";
 import { UserStatusBadge } from "@/components/UserStatusBadge";
@@ -27,12 +27,10 @@ import { CreateUserDialog } from "@/components/CreateUserDialog";
 import { SelfServiceQuotaCard } from "@/components/SelfServiceQuotaCard";
 import { api } from "@/lib/api";
 import { useFeatures } from "@/lib/features";
-import { useAsync, useConfig } from "@/lib/hooks";
+import { useAsync, useConfig, useSearchDebounce } from "@/lib/hooks";
 import { formatAbsolute } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { UserView } from "@/lib/types";
-
-const SEARCH_DEBOUNCE_MS = 300;
 
 export function UsersPage() {
   const { t, i18n } = useTranslation("admin");
@@ -43,7 +41,6 @@ export function UsersPage() {
   const hasServers = config !== null && !config.nano;
   const showOwnership = hasServers && features.mode === "community";
 
-  // Debounce server-side search and reset pagination; Enter applies immediately.
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState("");
@@ -51,15 +48,11 @@ export function UsersPage() {
   const [page, setPage] = useState(0);
   const pageSize = 20;
 
-  useEffect(() => {
-    const next = query.trim();
-    if (next === search) return;
-    const timer = setTimeout(() => {
-      setSearch(next);
-      setPage(0);
-    }, SEARCH_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [query, search]);
+  function applySearch(next: string) {
+    setSearch(next);
+    setPage(0);
+  }
+  useSearchDebounce(query.trim(), search, applySearch);
 
   const fetchUsers = useCallback(
     () =>
@@ -82,8 +75,7 @@ export function UsersPage() {
       reload();
       return;
     }
-    setSearch(next);
-    setPage(0);
+    applySearch(next);
   };
 
   const openCreated = (id: string) => {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { CheckCircle, CircleSlash, ClipboardCheck, Loader2, Plus, Upload } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { MessageLine } from "@/components/MessageLine";
@@ -12,12 +12,19 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { api, humanizeError } from "@/lib/api";
 import { useFeatures } from "@/lib/features";
-import { STATUS_POLL_FAST_MS, STATUS_POLL_SLOW_MS, useAsync, usePolling } from "@/lib/hooks";
+import {
+  STATUS_POLL_FAST_MS,
+  STATUS_POLL_SLOW_MS,
+  useAsync,
+  usePolling,
+  useSearchDebounce,
+  useStepBackOnEmptyPage,
+} from "@/lib/hooks";
 import type { Submission, SubmissionStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { MySubmissionRow } from "./submissions/MySubmissionRow";
 import { SubmitModpackDialog } from "./submissions/SubmitModpackDialog";
-import { PAGE_SIZE, SEARCH_DEBOUNCE_MS } from "./submissions/mySubmissions.utils";
+import { PAGE_SIZE } from "./submissions/mySubmissions.utils";
 
 export function MySubmissionsPage() {
   const { t, i18n } = useTranslation("submissions");
@@ -37,15 +44,10 @@ export function MySubmissionsPage() {
   const [page, setPage] = useState(1);
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
-  useEffect(() => {
-    const next = search.trim();
-    if (next === query) return;
-    const timer = setTimeout(() => {
-      setQuery(next);
-      setPage(1);
-    }, SEARCH_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [search, query]);
+  useSearchDebounce(search.trim(), query, (next) => {
+    setQuery(next);
+    setPage(1);
+  });
 
   const listMine = useCallback(() => {
     if (!submissionsEnabled) return Promise.resolve(null);
@@ -74,11 +76,7 @@ export function MySubmissionsPage() {
   }, [data]);
 
   const filtering = query !== "" || statusFilter !== "all";
-  useEffect(() => {
-    if (data && data.submissions.length === 0 && page > 1) {
-      setPage(Math.max(1, Math.ceil(data.total / PAGE_SIZE)));
-    }
-  }, [data, page]);
+  useStepBackOnEmptyPage(!loading && data?.submissions.length === 0 && page > 1, setPage);
 
   async function handleWithdraw(id: string) {
     if (withdrawing) return;

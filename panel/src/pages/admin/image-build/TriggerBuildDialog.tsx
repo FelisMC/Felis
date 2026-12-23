@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { AlertCircle, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ConfirmFooter } from "@/components/ConfirmFooter";
@@ -19,10 +19,10 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { api, humanizeError } from "@/lib/api";
-import { useAsync } from "@/lib/hooks";
+import { useAsync, useSearchDebounce } from "@/lib/hooks";
 import type { Submission } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { SEARCH_DEBOUNCE_MS, SUBMISSION_PICK_LIMIT } from "./imageBuild.utils";
+import { SUBMISSION_PICK_LIMIT } from "./imageBuild.utils";
 
 export function TriggerBuildDialog({
   isOwner,
@@ -43,10 +43,7 @@ export function TriggerBuildDialog({
   const [subQuery, setSubQuery] = useState("");
   const [selectedSub, setSelectedSub] = useState<Submission | null>(null);
 
-  useEffect(() => {
-    const timer = setTimeout(() => setSubQuery(subSearch.trim()), SEARCH_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [subSearch]);
+  useSearchDebounce(subSearch.trim(), subQuery, setSubQuery);
 
   const subsQ = useAsync(() => {
     if (!dialogOpen) return Promise.resolve(null);
