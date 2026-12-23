@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"felis.lolicon.best/internal/backup"
+	"felis.lolicon.best/internal/randid"
 )
 
 // archivesPath serves whole archives by name to the off-site copy, which reads and restores them with the bearer key.
@@ -40,8 +41,6 @@ func (s *Server) handleArchive(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet, http.MethodHead:
 		s.serveArchive(w, r, name)
 	case http.MethodPut:
-		s.mu.Lock()
-		defer s.mu.Unlock()
 		switch err := s.putArchive(r, name); {
 		case errors.Is(err, os.ErrExist):
 			http.Error(w, "archive exists", http.StatusConflict)
@@ -94,37 +93,15 @@ func (s *Server) putArchive(r *http.Request, name string) error {
 	if _, err := os.Lstat(dst); err == nil {
 		return os.ErrExist
 	}
-	available, err := s.availableBytes()
-	if err != nil {
-		return err
-	}
-	bound := min(sizeLimit(s.Limit), available)
-	if bound <= 0 {
-		return backup.ErrNoRoom
-	}
-	tmp := filepath.Join(s.Root, "."+name+".partial")
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
+	tmp := filepath.Join(s.Root, "."+randid.Hex(8)+"-"+name+".partial")
+	_, hash, err := s.receive(tmp, r.Body, sizeLimit(s.Limit))
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp)
-	hash := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, hash), io.LimitReader(r.Body, bound+1))
-	if err == nil && n > bound {
-		err = errors.New("archive exceeds size or disk limit")
-	}
-	sum := hex.EncodeToString(hash.Sum(nil))
-	if err == nil && want != "" && want != sum {
-		err = fmt.Errorf("archive hashes to %s, not %s", sum, want)
-	}
-	if err == nil {
-		err = f.Sync()
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return err
+	sum := hex.EncodeToString(hash)
+	if want != "" && want != sum {
+		return fmt.Errorf("archive hashes to %s, not %s", sum, want)
 	}
 	if _, err := (&backup.TarLocal{BackupRoot: s.Root}).Verify(r.Context(), backup.ArchiveRef(tmp), sum); err != nil {
 		return err

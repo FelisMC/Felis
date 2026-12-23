@@ -119,8 +119,8 @@ func validate(t Ticket, root string, limit int64) error {
 type Server struct {
 	Root, Key string
 	Limit     int64
-	mu        sync.Mutex
-	freeBytes func() (int64, error)
+	// mu guards the transfer journal; no transfer holds it while bytes are on the way.
+	mu sync.Mutex
 }
 
 func (s *Server) bearerAuthorized(r *http.Request) bool {
@@ -225,9 +225,6 @@ func (s *Server) handleTransfer(w http.ResponseWriter, r *http.Request) {
 		s.download(w, r, t)
 		return
 	}
-	// Serialize uploads and disk checks to preserve a free-space reserve.
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if err := s.upload(r, t); err != nil {
 		http.Error(w, "archive upload failed: "+err.Error(), http.StatusUnprocessableEntity)
 		return
@@ -262,76 +259,105 @@ func syncDir(path string) error {
 }
 
 func (s *Server) consume(t Ticket) error {
-	id := t.ID
 	dir := filepath.Join(s.Root, ".transfers")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(filepath.Join(dir, id+".used"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
+	if err := writeSyncedJSON(filepath.Join(dir, t.ID+".used"), os.O_EXCL, t); err != nil {
 		return err
-	}
-	raw, err := json.Marshal(t)
-	if err != nil {
-		_ = f.Close()
-		return err
-	}
-	_, err = f.Write(raw)
-	if err == nil {
-		err = f.Sync()
-	}
-	cerr := f.Close()
-	if err != nil {
-		return err
-	}
-	if cerr != nil {
-		return cerr
 	}
 	return syncDir(dir)
 }
 
-func (s *Server) upload(r *http.Request, t Ticket) error {
-	available, err := s.availableBytes()
+func writeSyncedJSON(path string, flag int, v any) error {
+	raw, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	bound := min(t.Limit, available)
-	if bound <= 0 {
-		return backup.ErrNoRoom
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|flag, 0600)
+	if err != nil {
+		return err
 	}
+	_, err = f.Write(raw)
+	return syncAndClose(f, err)
+}
+
+// syncAndClose closes f in any case and flushes it only after a successful write.
+func syncAndClose(f *os.File, err error) error {
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+// reserveCheckEvery is how much a transfer writes before it looks at the free space again.
+const reserveCheckEvery = 64 << 20
+
+// reserveWriter fails once the archive volume is down to its free-space reserve, however many transfers share it.
+type reserveWriter struct {
+	w         io.Writer
+	available func() (int64, error)
+	unchecked int64
+}
+
+func (r *reserveWriter) Write(p []byte) (int, error) {
+	if r.unchecked < int64(len(p)) {
+		available, err := r.available()
+		if err != nil {
+			return 0, err
+		}
+		if available < int64(len(p)) {
+			return 0, backup.ErrNoRoom
+		}
+		r.unchecked = min(available, reserveCheckEvery)
+	}
+	n, err := r.w.Write(p)
+	r.unchecked -= int64(n)
+	return n, err
+}
+
+// receive writes body to a new file at path and returns its size and SHA-256; a failed transfer leaves no file.
+func (s *Server) receive(path string, body io.Reader, limit int64) (int64, []byte, error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return 0, nil, err
+	}
+	hash := sha256.New()
+	w := &reserveWriter{w: io.MultiWriter(f, hash), available: s.availableBytes}
+	n, err := io.Copy(w, io.LimitReader(body, limit+1))
+	if err == nil && n > limit {
+		err = errors.New("archive exceeds the size limit")
+	}
+	if err = syncAndClose(f, err); err != nil {
+		_ = os.Remove(path)
+		return 0, nil, err
+	}
+	return n, hash.Sum(nil), nil
+}
+
+func (s *Server) upload(r *http.Request, t Ticket) error {
 	tmp := filepath.Join(s.Root, "."+filepath.Base(t.Ref)+".partial")
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	n, hash, err := s.receive(tmp, r.Body, t.Limit)
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp)
-	hash := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, hash), io.LimitReader(r.Body, bound+1))
-	if err == nil && n > bound {
-		err = errors.New("archive exceeds size or disk limit")
+	if r.Trailer.Get(worldexport.DigestTrailer) != "sha-256=:"+base64.StdEncoding.EncodeToString(hash)+":" {
+		return errors.New("SHA-256 trailer is absent or incorrect")
 	}
-	digest := "sha-256=:" + base64.StdEncoding.EncodeToString(hash.Sum(nil)) + ":"
-	if err == nil && r.Trailer.Get(worldexport.DigestTrailer) != digest {
-		err = errors.New("SHA-256 trailer is absent or incorrect")
-	}
-	sum := hex.EncodeToString(hash.Sum(nil))
-	if err == nil && t.SHA256 != "" && t.SHA256 != sum {
-		err = errors.New("SHA-256 does not match ticket")
-	}
-	if err == nil {
-		err = f.Sync()
-	}
-	cerr := f.Close()
-	if err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return err
+	sum := hex.EncodeToString(hash)
+	if t.SHA256 != "" && t.SHA256 != sum {
+		return errors.New("SHA-256 does not match ticket")
 	}
 	local := &backup.TarLocal{BackupRoot: s.Root}
 	if _, err = local.Verify(r.Context(), backup.ArchiveRef(tmp), sum); err != nil {
 		return err
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	// Never overwrite a committed archive, including one whose receipt was interrupted.
 	if err = os.Link(tmp, t.Ref); err != nil {
 		return err
@@ -342,25 +368,8 @@ func (s *Server) upload(r *http.Request, t Ticket) error {
 	if err = syncDir(s.Root); err != nil {
 		return err
 	}
-	rec := Receipt{Ref: t.Ref, Size: n, SHA256: sum}
-	raw, err := json.Marshal(rec)
-	if err != nil {
-		return err
-	}
 	journal := filepath.Join(s.Root, ".transfers", t.ID+".json")
-	f, err = os.OpenFile(journal, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(raw)
-	if err == nil {
-		err = f.Sync()
-	}
-	cerr = f.Close()
-	if err == nil {
-		err = cerr
-	}
-	if err != nil {
+	if err := writeSyncedJSON(journal, os.O_EXCL, Receipt{Ref: t.Ref, Size: n, SHA256: sum}); err != nil {
 		return err
 	}
 	return syncDir(filepath.Dir(journal))
@@ -437,14 +446,7 @@ func Fetch(ctx context.Context, url, token, dest, want string, limit int64) erro
 	if err == nil && (n > limit || hex.EncodeToString(hash.Sum(nil)) != want) {
 		err = errors.New("archive size or SHA-256 mismatch")
 	}
-	if err == nil {
-		err = f.Sync()
-	}
-	cerr := f.Close()
-	if err == nil {
-		err = cerr
-	}
-	if err != nil {
+	if err = syncAndClose(f, err); err != nil {
 		os.Remove(dest)
 	}
 	return err
@@ -524,24 +526,8 @@ func (s *Server) receipt(ctx context.Context, id string) (Receipt, error) {
 		return rec, errors.New("invalid committed archive")
 	}
 	rec = Receipt{Ref: t.Ref, Size: st.Size(), SHA256: sum}
-	raw, err = json.Marshal(rec)
-	if err != nil {
-		return rec, err
-	}
 	tmp := path + ".partial"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
-	if err != nil {
-		return rec, err
-	}
-	_, err = f.Write(raw)
-	if err == nil {
-		err = f.Sync()
-	}
-	cerr := f.Close()
-	if err == nil {
-		err = cerr
-	}
-	if err != nil {
+	if err = writeSyncedJSON(tmp, os.O_TRUNC, rec); err != nil {
 		return rec, err
 	}
 	if err = os.Rename(tmp, path); err != nil {
@@ -551,9 +537,6 @@ func (s *Server) receipt(ctx context.Context, id string) (Receipt, error) {
 }
 
 func (s *Server) availableBytes() (int64, error) {
-	if s.freeBytes != nil {
-		return s.freeBytes()
-	}
 	var st syscall.Statfs_t
 	if err := syscall.Statfs(s.Root, &st); err != nil {
 		return 0, err
