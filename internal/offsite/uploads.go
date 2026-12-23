@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -21,15 +20,12 @@ import (
 )
 
 const (
-	uploadsDir          = "uploads/"
-	uploadBlobsDir      = uploadsDir + "blobs/"
-	uploadIndexDir      = uploadsDir + "index/"
-	maxUploadIndexBytes = 16 << 20
+	uploadsDir     = "uploads/"
+	uploadBlobsDir = uploadsDir + "blobs/"
+	uploadIndexDir = uploadsDir + "index/"
 
 	UploadContextFile = "context.tar.gz"
 )
-
-const UploadHistory = ImageHistory
 
 var uploadIDRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,127}$`)
 
@@ -52,6 +48,20 @@ func (x *UploadIndex) Bytes() int64 {
 	return n
 }
 
+func (x *UploadIndex) Empty() bool { return len(x.Contexts) == 0 }
+
+func (x *UploadIndex) String() string {
+	return fmt.Sprintf("%d submission contexts, %s", len(x.Contexts), HumanBytes(x.Bytes()))
+}
+
+func (x *UploadIndex) objectKeys() []string {
+	var keys []string
+	for _, c := range x.Contexts {
+		keys = append(keys, uploadBlobKey(c.Digest))
+	}
+	return keys
+}
+
 func newUploadIndex(at time.Time) *UploadIndex {
 	return &UploadIndex{Created: at, Contexts: map[string]UploadContext{}}
 }
@@ -59,8 +69,6 @@ func newUploadIndex(at time.Time) *UploadIndex {
 func uploadBlobKey(digest string) string {
 	return uploadBlobsDir + strings.TrimPrefix(digest, "sha256:") + objExt
 }
-
-func uploadIndexKey(stamp string) string { return uploadIndexDir + stamp + imageIndexExt }
 
 func (s *Syncer) syncUploads(ctx context.Context, res *Result, fail func(string, ...any)) {
 	if s.UploadsDir == "" {
@@ -71,13 +79,11 @@ func (s *Syncer) syncUploads(ctx context.Context, res *Result, fail func(string,
 		fail("list %s in the bucket: %v", uploadsDir, err)
 		return
 	}
-	versions := indexStamps(remote, uploadIndexDir)
-	prev := newUploadIndex(time.Time{})
-	if n := len(versions); n > 0 {
-		if prev, err = LoadUploadIndex(ctx, s.Bucket, s.Key, versions[n-1]); err != nil {
-			fail("read the uploads index %s from the bucket: %v", versions[n-1], err)
-			return
-		}
+	versions := UploadIndexes.stamps(remote)
+	prev, err := UploadIndexes.latest(ctx, s, versions)
+	if err != nil {
+		fail("%v", err)
+		return
 	}
 	entries, err := os.ReadDir(s.UploadsDir)
 	if err != nil {
@@ -115,35 +121,18 @@ func (s *Syncer) syncUploads(ctx context.Context, res *Result, fail func(string,
 		}
 	}
 
-	stamp := ""
-	if len(versions) > 0 {
-		stamp = versions[len(versions)-1]
-	}
 	if len(versions) == 0 || !maps.EqualFunc(prev.Contexts, next.Contexts, sameContext) {
-		stamp = next.Created.Format(imageStampLayout)
-		raw, err := json.Marshal(next)
-		if err == nil {
-			err = s.putBytes(ctx, uploadIndexKey(stamp), raw)
-		}
-		if err != nil {
+		if versions, err = UploadIndexes.record(ctx, s, versions, next, next.Created); err != nil {
 			fail("write the uploads index: %v", err)
 			return
 		}
-		if len(versions) == 0 || versions[len(versions)-1] != stamp {
-			versions = append(versions, stamp)
-		}
-		s.logf("recorded uploads index %s: %d contexts (%s)", stamp, len(next.Contexts), HumanBytes(next.Bytes()))
 	}
-	res.UploadIndex = stamp
+	res.UploadIndex = versions[len(versions)-1]
 	res.Uploads = len(next.Contexts)
 	if !failed {
-		s.pruneUploads(ctx, versions, next, remote, res, fail)
+		res.UploadObjectsPruned = UploadIndexes.prune(ctx, s, versions, next, remote, fail)
 	}
-	for key, size := range remote {
-		if strings.HasPrefix(key, uploadBlobsDir) {
-			res.RemoteUploadBytes += size
-		}
-	}
+	res.RemoteUploadBytes = UploadIndexes.objectBytes(remote)
 }
 
 // copyUpload skips rehashing when size and modification time match the previous index.
@@ -198,112 +187,6 @@ func hashFile(p string) (string, error) {
 		return "", err
 	}
 	return "sha256:" + hex.EncodeToString(h.Sum(nil)), nil
-}
-
-func (s *Syncer) pruneUploads(ctx context.Context, versions []string, newest *UploadIndex, remote map[string]int64, res *Result, fail func(string, ...any)) {
-	keep, drop := retire(versions, s.now().Add(-UploadHistory))
-	live := map[string]bool{}
-	mark := func(x *UploadIndex) {
-		for _, c := range x.Contexts {
-			live[uploadBlobKey(c.Digest)] = true
-		}
-	}
-	mark(newest)
-	for _, v := range keep {
-		x, err := LoadUploadIndex(ctx, s.Bucket, s.Key, v)
-		if err != nil {
-			fail("read the uploads index %s from the bucket: %v; nothing pruned", v, err)
-			return
-		}
-		mark(x)
-	}
-	for _, v := range drop {
-		if err := s.Bucket.Remove(ctx, uploadIndexKey(v)); err != nil {
-			fail("prune uploads index %s: %v", v, err)
-			return
-		}
-		delete(remote, uploadIndexKey(v))
-		res.UploadObjectsPruned++
-	}
-	for _, key := range slices.Sorted(maps.Keys(remote)) {
-		if !strings.HasPrefix(key, uploadBlobsDir) || live[key] {
-			continue
-		}
-		if err := s.Bucket.Remove(ctx, key); err != nil {
-			fail("prune %s: %v", key, err)
-			continue
-		}
-		delete(remote, key)
-		res.UploadObjectsPruned++
-	}
-}
-
-func UploadIndexes(ctx context.Context, b Bucket) ([]string, error) {
-	objs, err := b.List(ctx, uploadIndexDir)
-	if err != nil {
-		return nil, err
-	}
-	keys := make(map[string]int64, len(objs))
-	for _, o := range objs {
-		keys[o.Key] = o.Size
-	}
-	return indexStamps(keys, uploadIndexDir), nil
-}
-
-func LoadUploadIndex(ctx context.Context, b Bucket, key []byte, stamp string) (*UploadIndex, error) {
-	raw, err := getSealed(ctx, b, key, uploadIndexKey(stamp), maxUploadIndexBytes)
-	if err != nil {
-		return nil, err
-	}
-	x := newUploadIndex(time.Time{})
-	if err := json.Unmarshal(raw, x); err != nil {
-		return nil, fmt.Errorf("uploads index %s: %w", stamp, err)
-	}
-	if x.Contexts == nil {
-		x.Contexts = map[string]UploadContext{}
-	}
-	return x, nil
-}
-
-// ErrNoUploadIndex means no sync has copied an uploads volume, as on a platform where nothing was ever uploaded.
-var ErrNoUploadIndex = errors.New("the bucket holds no uploads index: no sync has copied the uploads volume yet")
-
-// ChooseUploadIndex refuses an empty newest version when older versions retain data, protecting pre-restore rebuilt hosts.
-func ChooseUploadIndex(ctx context.Context, b Bucket, key []byte, at string) (string, *UploadIndex, error) {
-	versions, err := UploadIndexes(ctx, b)
-	if err != nil {
-		return "", nil, err
-	}
-	if len(versions) == 0 {
-		return "", nil, ErrNoUploadIndex
-	}
-	if at != "" {
-		if !slices.Contains(versions, at) {
-			return "", nil, fmt.Errorf("the bucket holds no uploads index %s; it holds %s", at, strings.Join(versions, ", "))
-		}
-		x, err := LoadUploadIndex(ctx, b, key, at)
-		return at, x, err
-	}
-	newest := versions[len(versions)-1]
-	x, err := LoadUploadIndex(ctx, b, key, newest)
-	if err != nil || len(x.Contexts) > 0 {
-		return newest, x, err
-	}
-	var older []string
-	for i := len(versions) - 2; i >= 0; i-- {
-		o, err := LoadUploadIndex(ctx, b, key, versions[i])
-		if err != nil {
-			return "", nil, err
-		}
-		if len(o.Contexts) > 0 {
-			older = append(older, fmt.Sprintf("%s (%d contexts)", versions[i], len(o.Contexts)))
-		}
-	}
-	if len(older) == 0 {
-		return newest, x, nil
-	}
-	return "", nil, fmt.Errorf("the newest uploads index %s lists no contexts, which is what a rebuilt host records before its restore; pick the state to restore with -at: %s",
-		newest, strings.Join(older, ", "))
 }
 
 type FetchUploadsResult struct {

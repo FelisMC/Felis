@@ -27,14 +27,9 @@ const (
 	imageBlobsDir     = registryDir + "blobs/"
 	imageManifestsDir = registryDir + "manifests/"
 	imageIndexDir     = registryDir + "index/"
-	imageIndexExt     = ".json" + objExt
-	imageStampLayout  = "20060102T150405Z"
 
-	maxImageIndexBytes    = 64 << 20
 	maxImageManifestBytes = 4 << 20
 )
-
-const ImageHistory = 14 * 24 * time.Hour
 
 var ErrImageGone = errors.New("offsite: not in the registry")
 
@@ -84,6 +79,23 @@ func (x *ImageIndex) Images() int {
 	return n
 }
 
+func (x *ImageIndex) Empty() bool { return len(x.Repositories) == 0 }
+
+func (x *ImageIndex) String() string {
+	return fmt.Sprintf("%d images in %d repositories", x.Images(), len(x.Repositories))
+}
+
+func (x *ImageIndex) objectKeys() []string {
+	var keys []string
+	for d, m := range x.Manifests {
+		keys = append(keys, imageManifestKey(d))
+		for _, b := range m.Blobs {
+			keys = append(keys, imageBlobKey(b.Digest))
+		}
+	}
+	return keys
+}
+
 func newImageIndex(at time.Time) *ImageIndex {
 	return &ImageIndex{Created: at, Repositories: map[string]ImageRepo{}, Manifests: map[string]ImageManifest{}}
 }
@@ -97,8 +109,6 @@ func imageBlobKey(digest string) string {
 func imageManifestKey(digest string) string {
 	return imageManifestsDir + strings.TrimPrefix(digest, "sha256:") + objExt
 }
-
-func imageIndexKey(stamp string) string { return imageIndexDir + stamp + imageIndexExt }
 
 func reservedRepo(repo string) bool {
 	root, _, _ := strings.Cut(repo, "/")
@@ -186,13 +196,11 @@ func (s *Syncer) syncImages(ctx context.Context, res *Result, fail func(string, 
 		fail("list %s in the bucket: %v", registryDir, err)
 		return
 	}
-	versions := imageIndexStamps(remote)
-	prev := newImageIndex(time.Time{})
-	if n := len(versions); n > 0 {
-		if prev, err = LoadImageIndex(ctx, s.Bucket, s.Key, versions[n-1]); err != nil {
-			fail("read the registry index %s from the bucket: %v", versions[n-1], err)
-			return
-		}
+	versions := ImageIndexes.stamps(remote)
+	prev, err := ImageIndexes.latest(ctx, s, versions)
+	if err != nil {
+		fail("%v", err)
+		return
 	}
 	c := &imageCopy{s: s, remote: remote, prev: prev, next: newImageIndex(s.now().UTC()), res: res, fail: fail}
 	repos, err := s.Images.Repositories(ctx)
@@ -225,32 +233,19 @@ func (s *Syncer) syncImages(ctx context.Context, res *Result, fail func(string, 
 		c.repo(ctx, repo, pins[repo])
 	}
 
-	stamp := ""
-	if len(versions) > 0 {
-		stamp = versions[len(versions)-1]
-	}
 	if len(versions) == 0 || !sameImages(prev, c.next) {
-		stamp = c.next.Created.Format(imageStampLayout)
-		if err := s.putImageIndex(ctx, stamp, c.next); err != nil {
+		if versions, err = ImageIndexes.record(ctx, s, versions, c.next, c.next.Created); err != nil {
 			fail("write the registry index: %v", err)
 			return
 		}
-		if len(versions) == 0 || versions[len(versions)-1] != stamp {
-			versions = append(versions, stamp)
-		}
-		s.logf("recorded registry index %s: %d repositories, %d images", stamp, len(c.next.Repositories), c.next.Images())
 	}
-	res.ImageIndex = stamp
+	res.ImageIndex = versions[len(versions)-1]
 	res.ImageRepos = len(c.next.Repositories)
 	res.Images = c.next.Images()
 	if !c.failed {
-		s.pruneImages(ctx, versions, c.next, remote, res, fail)
+		res.ImageObjectsPruned = ImageIndexes.prune(ctx, s, versions, c.next, remote, fail)
 	}
-	for key, size := range remote {
-		if strings.HasPrefix(key, imageBlobsDir) || strings.HasPrefix(key, imageManifestsDir) {
-			res.RemoteImageBytes += size
-		}
-	}
+	res.RemoteImageBytes = ImageIndexes.objectBytes(remote)
 }
 
 // repo copies reserved repositories without tags and retains previous entries when a full read fails.
@@ -424,50 +419,6 @@ func sameImages(a, b *ImageIndex) bool {
 	return err1 == nil && err2 == nil && bytes.Equal(ja, jb)
 }
 
-func (s *Syncer) pruneImages(ctx context.Context, versions []string, newest *ImageIndex, remote map[string]int64, res *Result, fail func(string, ...any)) {
-	keep, drop := retire(versions, s.now().Add(-ImageHistory))
-	live := map[string]bool{}
-	mark := func(x *ImageIndex) {
-		for d, m := range x.Manifests {
-			live[imageManifestKey(d)] = true
-			for _, b := range m.Blobs {
-				live[imageBlobKey(b.Digest)] = true
-			}
-		}
-	}
-	mark(newest)
-	for _, v := range keep {
-		x, err := LoadImageIndex(ctx, s.Bucket, s.Key, v)
-		if err != nil {
-			fail("read the registry index %s from the bucket: %v; nothing pruned", v, err)
-			return
-		}
-		mark(x)
-	}
-	for _, v := range drop {
-		if err := s.Bucket.Remove(ctx, imageIndexKey(v)); err != nil {
-			fail("prune registry index %s: %v", v, err)
-			return
-		}
-		delete(remote, imageIndexKey(v))
-		res.ImageObjectsPruned++
-	}
-	for _, key := range slices.Sorted(maps.Keys(remote)) {
-		if !strings.HasPrefix(key, imageBlobsDir) && !strings.HasPrefix(key, imageManifestsDir) {
-			continue
-		}
-		if live[key] {
-			continue
-		}
-		if err := s.Bucket.Remove(ctx, key); err != nil {
-			fail("prune %s: %v", key, err)
-			continue
-		}
-		delete(remote, key)
-		res.ImageObjectsPruned++
-	}
-}
-
 // putImageBlob checks size and digest while streaming so recovery cannot restore bytes under the wrong content address.
 func (s *Syncer) putImageBlob(ctx context.Context, repo string, b ImageBlob) error {
 	rc, err := s.Images.Blob(ctx, repo, b.Digest)
@@ -486,14 +437,6 @@ func (s *Syncer) putBytes(ctx context.Context, key string, plain []byte) error {
 	putCtx, cancel := context.WithTimeout(ctx, s.uploadBudget(int64(len(plain))))
 	defer cancel()
 	return s.Bucket.Put(putCtx, key, &sealed, int64(sealed.Len()))
-}
-
-func (s *Syncer) putImageIndex(ctx context.Context, stamp string, x *ImageIndex) error {
-	raw, err := json.Marshal(x)
-	if err != nil {
-		return err
-	}
-	return s.putBytes(ctx, imageIndexKey(stamp), raw)
 }
 
 // digestReader verifies exact size and digest at EOF.
@@ -525,108 +468,6 @@ func (d *digestReader) Read(p []byte) (int, error) {
 		}
 	}
 	return n, err
-}
-
-// retire excludes the newest index and partitions older versions by when they were replaced.
-func retire(versions []string, cutoff time.Time) (keep, drop []string) {
-	for i, v := range versions {
-		if i == len(versions)-1 {
-			break
-		}
-		replaced, err := time.Parse(imageStampLayout, versions[i+1])
-		if err == nil && replaced.Before(cutoff) {
-			drop = append(drop, v)
-		} else {
-			keep = append(keep, v)
-		}
-	}
-	return keep, drop
-}
-
-func imageIndexStamps(keys map[string]int64) []string { return indexStamps(keys, imageIndexDir) }
-
-func indexStamps(keys map[string]int64, dir string) []string {
-	var out []string
-	for key := range keys {
-		stamp, ok := strings.CutPrefix(key, dir)
-		if !ok {
-			continue
-		}
-		stamp, ok = strings.CutSuffix(stamp, imageIndexExt)
-		if _, err := time.Parse(imageStampLayout, stamp); ok && err == nil {
-			out = append(out, stamp)
-		}
-	}
-	sort.Strings(out)
-	return out
-}
-
-func ImageIndexes(ctx context.Context, b Bucket) ([]string, error) {
-	objs, err := b.List(ctx, imageIndexDir)
-	if err != nil {
-		return nil, err
-	}
-	keys := make(map[string]int64, len(objs))
-	for _, o := range objs {
-		keys[o.Key] = o.Size
-	}
-	return imageIndexStamps(keys), nil
-}
-
-func LoadImageIndex(ctx context.Context, b Bucket, key []byte, stamp string) (*ImageIndex, error) {
-	raw, err := getSealed(ctx, b, key, imageIndexKey(stamp), maxImageIndexBytes)
-	if err != nil {
-		return nil, err
-	}
-	x := newImageIndex(time.Time{})
-	if err := json.Unmarshal(raw, x); err != nil {
-		return nil, fmt.Errorf("registry index %s: %w", stamp, err)
-	}
-	if x.Repositories == nil {
-		x.Repositories = map[string]ImageRepo{}
-	}
-	if x.Manifests == nil {
-		x.Manifests = map[string]ImageManifest{}
-	}
-	return x, nil
-}
-
-// ChooseImageIndex refuses an empty newest registry when older indexes retain images, protecting pre-restore rebuilt hosts.
-func ChooseImageIndex(ctx context.Context, b Bucket, key []byte, at string) (string, *ImageIndex, error) {
-	versions, err := ImageIndexes(ctx, b)
-	if err != nil {
-		return "", nil, err
-	}
-	if len(versions) == 0 {
-		return "", nil, errors.New("the bucket holds no registry index: no sync has copied images yet")
-	}
-	if at != "" {
-		if !slices.Contains(versions, at) {
-			return "", nil, fmt.Errorf("the bucket holds no registry index %s; it holds %s", at, strings.Join(versions, ", "))
-		}
-		x, err := LoadImageIndex(ctx, b, key, at)
-		return at, x, err
-	}
-	newest := versions[len(versions)-1]
-	x, err := LoadImageIndex(ctx, b, key, newest)
-	if err != nil || len(x.Repositories) > 0 {
-		return newest, x, err
-	}
-	var older []string
-	for i := len(versions) - 2; i >= 0; i-- {
-		o, err := LoadImageIndex(ctx, b, key, versions[i])
-		if err != nil {
-			return "", nil, err
-		}
-		if len(o.Repositories) > 0 {
-			older = append(older, fmt.Sprintf("%s (%d repositories, %d images)", versions[i], len(o.Repositories), o.Images()))
-		}
-	}
-	if len(older) == 0 {
-		return newest, x, nil
-	}
-	return "", nil, fmt.Errorf("the newest registry index %s lists no images, which is what a rebuilt host records before its restore; pick the state to restore with -at: %s",
-		newest, strings.Join(older, ", "))
 }
 
 func getSealed(ctx context.Context, b Bucket, key []byte, objKey string, limit int64) ([]byte, error) {

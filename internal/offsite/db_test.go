@@ -60,7 +60,7 @@ func putDB(t *testing.T, b *memBucket, key []byte, daysAgo int, counts *dbbackup
 	t.Helper()
 	created := dbT0.AddDate(0, 0, -daysAgo)
 	name := dbbackup.BundleName(created, dbbackup.LabelDaily)
-	b.objs[DBKey(name)] = seal(t, dbBundle(t, created, counts, 100), key)
+	b.objs[DBKey(name)] = seal(t, dbBundle(t, created, counts, 100), key, DBKey(name))
 	return name
 }
 
@@ -176,7 +176,7 @@ func TestChooseDBRejectsRenamedBundle(t *testing.T) {
 	t.Run("legacy v1 bundle renamed to future timestamp", func(t *testing.T) {
 		b := newMemBucket()
 		putDB(t, b, key, 0, &dbbackup.Counts{Users: 10, Servers: 5})
-		b.objs[DBKey(fakeFuture)] = seal(t, oldPlain, key)
+		b.objs[DBKey(fakeFuture)] = sealFirstFormat(t, oldPlain, key)
 		if name, _, err := ChooseDB(context.Background(), b, key); err == nil || !strings.Contains(err.Error(), "does not match its object name") {
 			t.Fatalf("ChooseDB = %q, %v; want manifest mismatch error", name, err)
 		}
@@ -185,7 +185,7 @@ func TestChooseDBRejectsRenamedBundle(t *testing.T) {
 	t.Run("legacy v1 bundle renamed to another label", func(t *testing.T) {
 		b := newMemBucket()
 		wrongLabel := dbbackup.BundleName(oldTime, dbbackup.LabelManual)
-		b.objs[DBKey(wrongLabel)] = seal(t, oldPlain, key)
+		b.objs[DBKey(wrongLabel)] = sealFirstFormat(t, oldPlain, key)
 		if name, _, err := ChooseDB(context.Background(), b, key); err == nil || !strings.Contains(err.Error(), "does not match its object name") {
 			t.Fatalf("ChooseDB = %q, %v; want label mismatch error", name, err)
 		}

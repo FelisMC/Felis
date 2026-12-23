@@ -27,13 +27,26 @@ func testKey(t *testing.T) []byte {
 	return k
 }
 
-func seal(t *testing.T, plain, key []byte) []byte {
+const testObject = "worlds/alpha-1.tar.gz.fenc"
+
+func seal(t *testing.T, plain, key []byte, objKey string) []byte {
 	t.Helper()
 	var buf bytes.Buffer
-	if err := Encrypt(&buf, bytes.NewReader(plain), key); err != nil {
+	if err := EncryptObject(&buf, bytes.NewReader(plain), key, objKey); err != nil {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
+}
+
+// sealFirstFormat writes one FELISOS1 segment, so plain must fit in segmentSize.
+func sealFirstFormat(t *testing.T, plain, key []byte) []byte {
+	t.Helper()
+	aead, err := newAEAD(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix := []byte("7 bytes")
+	return aead.Seal([]byte("FELISOS1"+string(prefix)), segmentNonce(prefix, 0, true), plain, []byte("FELISOS1"))
 }
 
 func TestEncryptRoundTrip(t *testing.T) {
@@ -41,12 +54,12 @@ func TestEncryptRoundTrip(t *testing.T) {
 	for _, n := range []int{0, 1, segmentSize - 1, segmentSize, segmentSize + 1, 3*segmentSize + 5} {
 		plain := make([]byte, n)
 		rand.Read(plain)
-		sealed := seal(t, plain, key)
+		sealed := seal(t, plain, key, testObject)
 		if int64(len(sealed)) != SealedSize(int64(n)) {
 			t.Errorf("n=%d: sealed %d bytes, SealedSize says %d", n, len(sealed), SealedSize(int64(n)))
 		}
 		var out bytes.Buffer
-		if err := Decrypt(&out, bytes.NewReader(sealed), key); err != nil {
+		if err := DecryptObject(&out, bytes.NewReader(sealed), key, testObject); err != nil {
 			t.Fatalf("n=%d: decrypt: %v", n, err)
 		}
 		if !bytes.Equal(out.Bytes(), plain) {
@@ -55,11 +68,20 @@ func TestEncryptRoundTrip(t *testing.T) {
 	}
 }
 
+func TestObjectsInTheFirstFormatStillDecrypt(t *testing.T) {
+	key := testKey(t)
+	sealed := sealFirstFormat(t, []byte("world-alpha"), key)
+	var out bytes.Buffer
+	if err := DecryptObject(&out, bytes.NewReader(sealed), key, testObject); err != nil || out.String() != "world-alpha" {
+		t.Fatalf("decrypt = %q, %v", out.String(), err)
+	}
+}
+
 func TestDecryptRejectsTampering(t *testing.T) {
 	key := testKey(t)
 	plain := make([]byte, 3*segmentSize)
 	rand.Read(plain)
-	sealed := seal(t, plain, key)
+	sealed := seal(t, plain, key, testObject)
 	seg := segmentSize + 16
 
 	flipped := bytes.Clone(sealed)
@@ -81,11 +103,11 @@ func TestDecryptRejectsTampering(t *testing.T) {
 		"not ours":    {[]byte("PK\x03\x04 a zip file, not a sealed object"), key},
 	}
 	for name, c := range cases {
-		if err := Decrypt(io.Discard, bytes.NewReader(c.data), c.key); err == nil {
+		if err := DecryptObject(io.Discard, bytes.NewReader(c.data), c.key, testObject); err == nil {
 			t.Errorf("%s: decrypted without error", name)
 		}
 	}
-	if err := Decrypt(io.Discard, bytes.NewReader(sealed), testKey(t)); !errors.Is(err, ErrAuth) {
+	if err := DecryptObject(io.Discard, bytes.NewReader(sealed), testKey(t), testObject); !errors.Is(err, ErrAuth) {
 		t.Errorf("wrong key error = %v, want ErrAuth", err)
 	}
 }
@@ -448,9 +470,6 @@ func TestEncryptObjectBindsObjectKey(t *testing.T) {
 	if err := DecryptObject(io.Discard, bytes.NewReader(bufA.Bytes()), key, "worlds/beta-2.tar.gz.fenc"); !errors.Is(err, ErrAuth) {
 		t.Fatalf("swapped key decrypt = %v, want ErrAuth", err)
 	}
-	if err := Decrypt(io.Discard, bytes.NewReader(bufA.Bytes()), key); !errors.Is(err, ErrAuth) {
-		t.Fatalf("unbound Decrypt on v2 = %v, want ErrAuth", err)
-	}
 
 	b := newMemBucket()
 	b.objs["worlds/alpha-1.tar.gz.fenc"] = bufB.Bytes()
@@ -493,8 +512,8 @@ func TestFetchWorldsRejectsSwappedOrTamperedDigest(t *testing.T) {
 	}
 
 	legacyBucket := newMemBucket()
-	legacyBucket.objs["worlds/alpha-1.tar.gz.fenc"] = seal(t, alpha, s.Key)
-	legacyBucket.objs["worlds/beta-2.tar.gz.fenc"] = seal(t, alpha, s.Key)
+	legacyBucket.objs["worlds/alpha-1.tar.gz.fenc"] = sealFirstFormat(t, alpha, s.Key)
+	legacyBucket.objs["worlds/beta-2.tar.gz.fenc"] = sealFirstFormat(t, alpha, s.Key)
 	legacyDir := t.TempDir()
 	res, err = FetchWorlds(context.Background(), legacyBucket, cat, s.Key, DirArchives(legacyDir), nil)
 	if err == nil || len(res.Failures) != 1 || !strings.Contains(res.Failures[0], "catalog records") {

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -679,35 +680,32 @@ func printOffsiteList(env *offsiteEnv, stdout, stderr io.Writer) int {
 		total += w.Size
 	}
 	fmt.Fprintf(stdout, "world archives: %d (%s)\n", len(worlds), offsite.HumanBytes(total))
-	versions, err := offsite.ImageIndexes(ctx, env.bucket)
-	if err != nil {
+	if err := printIndexVersions(ctx, env, offsite.ImageIndexes, "registry index", "fetch-images", stdout); err != nil {
 		fmt.Fprintf(stderr, "felis offsite list: %v\n", err)
 		return 1
 	}
-	fmt.Fprintf(stdout, "registry index versions (%d, newest first; restore one with fetch-images -at):\n", len(versions))
-	for i := len(versions) - 1; i >= 0; i-- {
-		x, err := offsite.LoadImageIndex(ctx, env.bucket, env.key, versions[i])
-		if err != nil {
-			fmt.Fprintf(stdout, "  %s  unreadable: %v\n", versions[i], err)
-			continue
-		}
-		fmt.Fprintf(stdout, "  %s  %d images in %d repositories\n", versions[i], x.Images(), len(x.Repositories))
-	}
-	uploads, err := offsite.UploadIndexes(ctx, env.bucket)
-	if err != nil {
+	if err := printIndexVersions(ctx, env, offsite.UploadIndexes, "uploads index", "fetch-uploads", stdout); err != nil {
 		fmt.Fprintf(stderr, "felis offsite list: %v\n", err)
 		return 1
-	}
-	fmt.Fprintf(stdout, "uploads index versions (%d, newest first; restore one with fetch-uploads -at):\n", len(uploads))
-	for i := len(uploads) - 1; i >= 0; i-- {
-		x, err := offsite.LoadUploadIndex(ctx, env.bucket, env.key, uploads[i])
-		if err != nil {
-			fmt.Fprintf(stdout, "  %s  unreadable: %v\n", uploads[i], err)
-			continue
-		}
-		fmt.Fprintf(stdout, "  %s  %d submission contexts (%s)\n", uploads[i], len(x.Contexts), offsite.HumanBytes(x.Bytes()))
 	}
 	return 0
+}
+
+func printIndexVersions[T offsite.Index](ctx context.Context, env *offsiteEnv, kind offsite.IndexKind[T], name, restore string, stdout io.Writer) error {
+	versions, err := kind.Versions(ctx, env.bucket)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "%s versions (%d, newest first; restore one with %s -at):\n", name, len(versions), restore)
+	for _, v := range slices.Backward(versions) {
+		x, err := kind.Load(ctx, env.bucket, env.key, v)
+		if err != nil {
+			fmt.Fprintf(stdout, "  %s  unreadable: %v\n", v, err)
+			continue
+		}
+		fmt.Fprintf(stdout, "  %s  %s\n", v, x)
+	}
+	return nil
 }
 
 // printDBBundles lists each bundle with what its database held, so a restore can pick one by its contents.

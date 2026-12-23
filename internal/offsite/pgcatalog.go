@@ -72,13 +72,3 @@ func (c PGCatalog) NewestOffsite(ctx context.Context) (time.Time, error) {
 func (c PGCatalog) KeptRefs(ctx context.Context, now time.Time) ([]string, error) {
 	return c.refs(ctx, `SELECT backup_ref FROM world_backups WHERE status = 'present' OR expires_at >= $1`, now)
 }
-
-func (c PGCatalog) PendingCount(ctx context.Context) (int, time.Time, error) {
-	var (
-		n      int
-		oldest sql.NullTime
-	)
-	err := c.DB.QueryRowContext(ctx, `SELECT count(*), min(created_at) FROM world_backups
-		WHERE status = 'present' AND offsite_at IS NULL`).Scan(&n, &oldest)
-	return n, oldest.Time, err
-}

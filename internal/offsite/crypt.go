@@ -15,7 +15,7 @@ import (
 	"strings"
 )
 
-// Wire format: FELISOS1, 7-byte nonce prefix, then AES-256-GCM segments using prefix||uint32(index)||last to detect reordering and truncation.
+// Wire format: magic, 7-byte nonce prefix, then AES-256-GCM segments using prefix||uint32(index)||last to detect reordering and truncation; FELISOS2 also binds the object key.
 const (
 	magic       = "FELISOS1"
 	magicV2     = "FELISOS2"
@@ -80,31 +80,20 @@ func segmentNonce(prefix []byte, i uint32, last bool) []byte {
 	return n
 }
 
-func objectAAD(hdrMagic, objKey string) []byte {
-	aad := make([]byte, 0, len(hdrMagic)+len(objKey))
-	aad = append(aad, hdrMagic...)
-	return append(aad, objKey...)
-}
-
-func Encrypt(dst io.Writer, src io.Reader, key []byte) error {
-	return encrypt(dst, src, key, magic, []byte(magic))
-}
+func objectAAD(objKey string) []byte { return []byte(magicV2 + objKey) }
 
 func EncryptObject(dst io.Writer, src io.Reader, key []byte, objKey string) error {
 	if objKey == "" {
 		return errors.New("offsite: empty object key")
 	}
-	return encrypt(dst, src, key, magicV2, objectAAD(magicV2, objKey))
-}
-
-func encrypt(dst io.Writer, src io.Reader, key []byte, hdrMagic string, aad []byte) error {
+	aad := objectAAD(objKey)
 	aead, err := newAEAD(key)
 	if err != nil {
 		return err
 	}
 	prefix := make([]byte, prefixSize)
 	rand.Read(prefix)
-	if _, err := io.WriteString(dst, hdrMagic); err != nil {
+	if _, err := io.WriteString(dst, magicV2); err != nil {
 		return err
 	}
 	if _, err := dst.Write(prefix); err != nil {
@@ -142,10 +131,6 @@ func encrypt(dst io.Writer, src io.Reader, key []byte, hdrMagic string, aad []by
 	}
 }
 
-func Decrypt(dst io.Writer, src io.Reader, key []byte) error {
-	return DecryptObject(dst, src, key, "")
-}
-
 func DecryptObject(dst io.Writer, src io.Reader, key []byte, objKey string) error {
 	aead, err := newAEAD(key)
 	if err != nil {
@@ -160,10 +145,7 @@ func DecryptObject(dst io.Writer, src io.Reader, key []byte, objKey string) erro
 	case magic:
 		aad = []byte(magic)
 	case magicV2:
-		if objKey == "" {
-			return ErrAuth
-		}
-		aad = objectAAD(magicV2, objKey)
+		aad = objectAAD(objKey)
 	default:
 		return errors.New("offsite: not a Felis off-site object (bad magic)")
 	}

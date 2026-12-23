@@ -68,7 +68,7 @@ func TestSyncUploadsCopiesContexts(t *testing.T) {
 	if got := keysUnder(b, uploadIndexDir); len(got) != 1 {
 		t.Fatalf("index versions %v, want 1", got)
 	}
-	x, err := LoadUploadIndex(context.Background(), b, s.Key, res.UploadIndex)
+	x, err := UploadIndexes.Load(context.Background(), b, s.Key, res.UploadIndex)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,15 +103,15 @@ func TestSyncUploadsEmptyVolumeKeepsCopies(t *testing.T) {
 		t.Fatalf("blobs %v, want both kept", got)
 	}
 	ctx := context.Background()
-	if _, _, err := ChooseUploadIndex(ctx, b, s.Key, ""); err == nil || !strings.Contains(err.Error(), first) {
+	if _, _, err := UploadIndexes.Choose(ctx, b, s.Key, ""); err == nil || !strings.Contains(err.Error(), first) {
 		t.Fatalf("choosing the empty newest version: %v, want a refusal naming %s", err, first)
 	}
-	stamp, x, err := ChooseUploadIndex(ctx, b, s.Key, first)
+	stamp, x, err := UploadIndexes.Choose(ctx, b, s.Key, first)
 	if err != nil || stamp != first || len(x.Contexts) != 2 {
 		t.Fatalf("choose %s: %s %v %v", first, stamp, x, err)
 	}
 
-	*clock = clock.Add(UploadHistory + time.Hour)
+	*clock = clock.Add(IndexHistory + time.Hour)
 	res = runSync(t, s)
 	if got := keysUnder(b, uploadBlobsDir); len(got) != 0 {
 		t.Fatalf("blobs %v after the history, want none", got)
@@ -132,7 +132,7 @@ func TestFetchUploadsRestores(t *testing.T) {
 	stamp := runSync(t, s).UploadIndex
 
 	ctx := context.Background()
-	x, err := LoadUploadIndex(ctx, b, s.Key, stamp)
+	x, err := UploadIndexes.Load(ctx, b, s.Key, stamp)
 	if err != nil {
 		t.Fatal(err)
 	}

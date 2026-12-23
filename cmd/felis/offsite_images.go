@@ -181,7 +181,7 @@ func offsiteFetchImages(fs *flag.FlagSet, args []string, stdout, stderr io.Write
 	}
 	ctx, cancel := signalTimeout(6 * time.Hour)
 	defer cancel()
-	stamp, idx, err := offsite.ChooseImageIndex(ctx, env.bucket, env.key, *at)
+	stamp, idx, err := offsite.ImageIndexes.Choose(ctx, env.bucket, env.key, *at)
 	if err != nil {
 		fmt.Fprintf(stderr, "felis offsite fetch-images: %v\n", err)
 		return 1

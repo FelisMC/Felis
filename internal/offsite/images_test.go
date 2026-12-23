@@ -247,7 +247,7 @@ func TestSyncImagesCopiesUserImages(t *testing.T) {
 			t.Errorf("manifest %s not in the bucket", d)
 		}
 	}
-	x, err := LoadImageIndex(context.Background(), b, s.Key, res.ImageIndex)
+	x, err := ImageIndexes.Load(context.Background(), b, s.Key, res.ImageIndex)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,11 +312,11 @@ func TestSyncImagesKeepsReplacedStates(t *testing.T) {
 		t.Fatalf("objects = %d, want the old state's %d kept", got, objects)
 	}
 	// A restore now refuses the empty newest state and names the old one.
-	if _, _, err := ChooseImageIndex(context.Background(), b, s.Key, ""); err == nil || !strings.Contains(err.Error(), "-at") {
-		t.Fatalf("ChooseImageIndex = %v, want it to point at -at", err)
+	if _, _, err := ImageIndexes.Choose(context.Background(), b, s.Key, ""); err == nil || !strings.Contains(err.Error(), "-at") {
+		t.Fatalf("Choose = %v, want it to point at -at", err)
 	}
 
-	*clock = clock.Add(ImageHistory - 2*time.Hour)
+	*clock = clock.Add(IndexHistory - 2*time.Hour)
 	if res, _ := s.Run(context.Background()); res.ImageObjectsPruned != 0 {
 		t.Fatalf("pruned %d objects inside the history window", res.ImageObjectsPruned)
 	}
@@ -339,12 +339,12 @@ func TestSyncImagesUnreadableRepoKeepsItsEntry(t *testing.T) {
 	}
 	reg.revErr["user/a"] = errors.New("gate restarting")
 	reg.image("user/b", "v1", layer(100))
-	*clock = clock.Add(ImageHistory * 2)
+	*clock = clock.Add(IndexHistory * 2)
 	res, err := s.Run(context.Background())
 	if err == nil {
 		t.Fatal("Run succeeded with an unreadable repository")
 	}
-	x, _ := LoadImageIndex(context.Background(), b, s.Key, res.ImageIndex)
+	x, _ := ImageIndexes.Load(context.Background(), b, s.Key, res.ImageIndex)
 	if got := x.Repositories["user/a"]; !slices.Equal(got.Manifests, []string{a}) {
 		t.Fatalf("user/a = %+v, want its last recorded state", got)
 	}
@@ -364,9 +364,9 @@ func TestFetchImagesRestoresRegistry(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	stamp, x, err := ChooseImageIndex(context.Background(), b, s.Key, "")
+	stamp, x, err := ImageIndexes.Choose(context.Background(), b, s.Key, "")
 	if err != nil || stamp == "" {
-		t.Fatalf("ChooseImageIndex = %q, %v", stamp, err)
+		t.Fatalf("Choose = %q, %v", stamp, err)
 	}
 	fresh := newFakeRegistry()
 	res, err := FetchImages(context.Background(), b, s.Key, x, fresh, nil)
