@@ -18,7 +18,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api, errorCode, humanizeError } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
-import { STATUS_POLL_FAST_MS, useAsync, usePolling, useUnsavedGuard } from "@/lib/hooks";
+import { STATUS_POLL_FAST_MS, useAsync, usePolling, useUnsavedGuard, type ActionMessage } from "@/lib/hooks";
 import { canManageRole, ownershipPending, resolveServerAccessRole } from "@/lib/ownership";
 import { useTier } from "@/lib/tier";
 import type { ServerExtension } from "@/lib/types";
@@ -44,7 +44,7 @@ function InstalledExtensions({ name }: { name: string }) {
   const listing = useAsync(() => enabled ? api.listServerExtensions(name) : Promise.resolve(null), [name, enabled]);
   const { reload: reloadExtensions } = listing;
   const { reload: reloadWorlds } = world;
-  const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  const [message, setMessage] = useState<ActionMessage | null>(null);
   const [changing, setChanging] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<ServerExtension | null>(null);
   const [target, setTarget] = useState<"plugins" | "mods">("plugins");

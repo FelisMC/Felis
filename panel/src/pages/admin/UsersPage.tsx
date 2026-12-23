@@ -92,7 +92,7 @@ export function UsersPage() {
         actions={<CreateUserDialog onCreated={openCreated} />}
       />
 
-      {showOwnership && <SelfServiceQuotaCard collapsible />}
+      {showOwnership && <SelfServiceQuotaCard />}
 
       <form onSubmit={handleSearch} className="flex flex-wrap items-center gap-2">
         <div className="relative min-w-[200px] flex-1">

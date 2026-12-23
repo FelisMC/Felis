@@ -8,9 +8,10 @@ import { EmptyState } from "@/components/States";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { formatBytes, formatRelative } from "@/lib/format";
+import type { ActionMessage } from "@/lib/hooks";
 import type { ServerFileEntry } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { downloadTooltipTitle, renameTooltipTitle, type FileMessage, type Naming } from "./serverFiles.utils";
+import { downloadTooltipTitle, renameTooltipTitle, type Naming } from "./serverFiles.utils";
 
 export function FileTable({
   dir,
@@ -71,7 +72,7 @@ export function FileTable({
   onAskNaming: (next: Naming) => void;
   onRequestDelete: (entry: ServerFileEntry) => void;
   onCopyPaths: (op: "copy" | "move", paths: string[]) => void;
-  onSetMsg: (msg: FileMessage | null) => void;
+  onSetMsg: (msg: ActionMessage | null) => void;
 }) {
   const { t } = useTranslation("files");
   const longPress = useRef<ReturnType<typeof setTimeout> | null>(null);

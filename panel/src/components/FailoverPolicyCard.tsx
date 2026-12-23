@@ -1,15 +1,13 @@
-import { useEffect, useState } from "react";
-import { Loader2, Save, ShieldAlert } from "lucide-react";
+import { ShieldAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { FormField, SettingToggleRow } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { MessageLine } from "@/components/MessageLine";
-import { api, humanizeError } from "@/lib/api";
-import { useAsync, useRefreshSignal, useUnsavedGuard } from "@/lib/hooks";
+import { SettingsCard } from "@/components/SettingsCard";
+import { api } from "@/lib/api";
+import { useSettingsDraft } from "@/lib/hooks";
 import type { FailoverPolicySettings } from "@/lib/types";
 
 interface Draft {
@@ -32,108 +30,78 @@ function validDraft(d: Draft): boolean {
 
 export function FailoverPolicyCard() {
   const { t } = useTranslation("admin");
-  const query = useAsync(api.getFailoverPolicy, []);
-  const [saved, setSaved] = useState<FailoverPolicySettings | null>(null);
-  const [draft, setDraft] = useState<Draft | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
-  useEffect(() => {
-    if (query.data) {
-      setSaved(query.data);
-      setDraft(draftOf(query.data));
-    }
-  }, [query.data]);
-  const dirty = saved !== null && draft !== null && JSON.stringify(draft) !== JSON.stringify(draftOf(saved));
-  useUnsavedGuard(dirty);
-  useRefreshSignal(query.reload, dirty);
+  const form = useSettingsDraft(api.getFailoverPolicy, draftOf);
+  const { saved, draft, disabled, edit } = form;
   const valid = !!draft && validDraft(draft);
 
-  function set<K extends keyof Draft>(key: K, value: Draft[K]) {
-    setDraft((d) => d && { ...d, [key]: value });
-    setMessage(null);
-  }
-  async function save() {
-    if (!saved || !draft || !dirty || !valid || saving) return;
-    setSaving(true);
-    setMessage(null);
-    try {
-      const next = await api.setFailoverPolicy({
-        automatic: draft.automatic, afterMinutes: Number(draft.afterMinutes), replicaMinutes: Number(draft.replicaMinutes), revision: saved.revision,
-      });
-      setSaved(next);
-      setDraft(draftOf(next));
-      setMessage({ kind: "success", text: t("failover_saved") });
-    } catch (error) {
-      setMessage({ kind: "error", text: humanizeError(error) });
-    } finally {
-      setSaving(false);
-    }
+  function save() {
+    return form.save(
+      ({ automatic, afterMinutes, replicaMinutes }, { revision }) =>
+        api.setFailoverPolicy({ automatic, afterMinutes: Number(afterMinutes), replicaMinutes: Number(replicaMinutes), revision }),
+      t("failover_saved"),
+    );
   }
 
-  const disabled = !draft || saving;
   return (
-    <Card>
-      <CardHeader className="flex-row flex-wrap items-center gap-3">
-        <span className="shrink-0 text-primary"><ShieldAlert className="h-4 w-4" /></span>
-        <CardTitle>{t("failover_title")}</CardTitle>
-        {saved && <Badge variant={saved.automatic ? "default" : "muted"}>{t(saved.automatic ? "failover_mode_automatic" : "failover_mode_manual")}</Badge>}
-      </CardHeader>
-      <CardContent className="space-y-5">
-        <p className="text-sm leading-relaxed text-muted-foreground">{t("failover_description")}</p>
-        {query.loading && (
-          <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Loader2 className="h-4 w-4 animate-spin" />
-            {t("failover_loading")}
-          </p>
-        )}
-        {query.error != null && <MessageLine kind="error" message={humanizeError(query.error)} />}
-        <label htmlFor="failover-auto" className="flex min-h-12 cursor-pointer items-center justify-between gap-4 text-sm">
-          <span className="space-y-1">
-            <span className="block">{t("failover_auto")}</span>
-            <span className="block text-xs leading-relaxed text-muted-foreground">{t("failover_auto_hint")}</span>
-          </span>
-          <Switch id="failover-auto" checked={draft?.automatic ?? false} disabled={disabled} onCheckedChange={(value) => set("automatic", value)} />
-        </label>
-        <div className="grid gap-5 border-t border-border/60 pt-4 md:grid-cols-2">
-          <div className="space-y-2">
-            <Label htmlFor="failover-after">{t("failover_after")}</Label>
-            <Input
-              id="failover-after"
-              type="number"
-              min={10}
-              max={1440}
-              step={1}
-              value={draft?.afterMinutes ?? ""}
-              disabled={disabled || !draft?.automatic}
-              onChange={(e) => set("afterMinutes", e.target.value)}
-            />
-            <p className="text-xs leading-relaxed text-muted-foreground">{t("failover_after_hint")}</p>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="failover-replica">{t("failover_replica")}</Label>
-            <Input
-              id="failover-replica"
-              type="number"
-              min={0}
-              max={1440}
-              step={1}
-              value={draft?.replicaMinutes ?? ""}
-              disabled={disabled}
-              onChange={(e) => set("replicaMinutes", e.target.value)}
-            />
-            <p className="text-xs leading-relaxed text-muted-foreground">{t("failover_replica_hint")}</p>
-          </div>
-        </div>
-        {draft && !valid && <MessageLine kind="error" message={t("failover_invalid")} />}
-        {message && <MessageLine kind={message.kind} message={message.text} />}
-      </CardContent>
-      <CardFooter className="flex-wrap gap-2">
-        <p className="text-xs text-muted-foreground">{t(dirty ? "failover_unsaved" : "failover_live")}</p>
-        <div className="flex flex-wrap gap-2">
-          {dirty && <Button variant="outline" disabled={saving} onClick={() => { if (saved) setDraft(draftOf(saved)); setMessage(null); }}>{t("platform_discard")}</Button>}
-          <Button disabled={disabled || !valid || !dirty} onClick={() => void save()}>{saving ? <Loader2 className="animate-spin" /> : <Save />}{t("failover_save")}</Button>
-        </div>
-      </CardFooter>
-    </Card>
+    <SettingsCard
+      icon={ShieldAlert}
+      title={t("failover_title")}
+      badge={
+        saved && (
+          <Badge variant={saved.automatic ? "default" : "muted"}>
+            {t(saved.automatic ? "failover_mode_automatic" : "failover_mode_manual")}
+          </Badge>
+        )
+      }
+      description={t("failover_description")}
+      loadingText={t("failover_loading")}
+      form={form}
+      valid={valid}
+      footnote={t("settings_live")}
+      saveLabel={t("failover_save")}
+      onSave={() => void save()}
+      contentClassName="space-y-5"
+    >
+      <SettingToggleRow
+        id="failover-auto"
+        label={t("failover_auto")}
+        hint={t("failover_auto_hint")}
+        control={
+          <Switch
+            id="failover-auto"
+            checked={draft?.automatic ?? false}
+            disabled={disabled}
+            onCheckedChange={(automatic) => edit({ automatic })}
+          />
+        }
+      />
+      <div className="grid gap-5 border-t border-border/60 pt-4 md:grid-cols-2">
+        <FormField id="failover-after" label={t("failover_after")} hint={t("failover_after_hint")}>
+          <Input
+            id="failover-after"
+            type="number"
+            min={10}
+            max={1440}
+            step={1}
+            value={draft?.afterMinutes ?? ""}
+            disabled={disabled || !draft?.automatic}
+            onChange={(e) => edit({ afterMinutes: e.target.value })}
+          />
+        </FormField>
+        <FormField id="failover-replica" label={t("failover_replica")} hint={t("failover_replica_hint")}>
+          <Input
+            id="failover-replica"
+            type="number"
+            min={0}
+            max={1440}
+            step={1}
+            value={draft?.replicaMinutes ?? ""}
+            disabled={disabled}
+            onChange={(e) => edit({ replicaMinutes: e.target.value })}
+          />
+        </FormField>
+      </div>
+      {draft && !valid && <MessageLine kind="error" message={t("failover_invalid")} />}
+    </SettingsCard>
   );
 }

@@ -9,7 +9,7 @@ import { MessageLine } from "@/components/MessageLine";
 import { EmptyState, ErrorState, Loading, NotYours, RefreshError } from "@/components/States";
 import { TabHeader } from "@/components/TabHeader";
 import { api, errorCode, humanizeError } from "@/lib/api";
-import { useAsync, usePolling, STATUS_POLL_FAST_MS, STATUS_POLL_SLOW_MS } from "@/lib/hooks";
+import { useAsync, usePolling, STATUS_POLL_FAST_MS, STATUS_POLL_SLOW_MS, type ActionMessage } from "@/lib/hooks";
 import { useTier } from "@/lib/tier";
 import { canManageRole, ownershipPending, resolveServerAccessRole } from "@/lib/ownership";
 import type { Schedule } from "@/lib/types";
@@ -33,7 +33,7 @@ export function ServerSchedules() {
   usePolling(statusQ.reload, pollMs);
   usePolling(listQ.reload, pollMs);
 
-  const [msg, setMsg] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  const [msg, setMsg] = useState<ActionMessage | null>(null);
   const [editor, setEditor] = useState<{ editing: Schedule | null; form: Form } | null>(null);
   const [runTarget, setRunTarget] = useState<Schedule | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Schedule | null>(null);

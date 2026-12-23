@@ -9,10 +9,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { isValidCustomSource, type SourceDraft } from "@/lib/authSources";
+import type { ActionMessage } from "@/lib/hooks";
 import type { AuthSourceConfig, RetiredAuthSource } from "@/lib/types";
 import { cn } from "@/lib/utils";
-
-export type CheckStatus = { kind: "success" | "error"; text: string };
 
 const TITLE_TOGGLE_CLASS = cn(
   "h-auto w-full justify-start gap-2 whitespace-normal border-0 bg-transparent p-0",
@@ -135,7 +134,7 @@ export function CustomSourceCard({
   ready: boolean;
   busy: boolean;
   testing: boolean;
-  check: CheckStatus | undefined;
+  check: ActionMessage | undefined;
   onToggleExpand: () => void;
   onChange: (patch: Partial<AuthSourceConfig>) => void;
   onMove: (offset: number) => void;

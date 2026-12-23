@@ -8,7 +8,6 @@ import { FileEditorDialog } from "@/components/files/FileEditorDialog";
 import { FileOps } from "@/components/files/FileOps";
 import { FileTable } from "@/components/files/FileTable";
 import { joinPath, SECRET_CONFIG_PATH } from "@/components/files/names";
-import type { FileMessage } from "@/components/files/serverFiles.utils";
 import { UploadQueue } from "@/components/files/UploadQueue";
 import { useDirectoryListing } from "@/components/files/useDirectoryListing";
 import { useFileActions } from "@/components/files/useFileActions";
@@ -24,7 +23,7 @@ import { MessageLine } from "@/components/MessageLine";
 import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { api, humanizeError } from "@/lib/api";
-import { STATUS_POLL_FAST_MS, useAsync, usePolling } from "@/lib/hooks";
+import { STATUS_POLL_FAST_MS, useAsync, usePolling, type ActionMessage } from "@/lib/hooks";
 import { canManageRole, loginOwnerOnly, ownershipPending, resolveServerAccessRole } from "@/lib/ownership";
 import { useTier } from "@/lib/tier";
 import { cn } from "@/lib/utils";
@@ -62,7 +61,7 @@ export function ServerFiles() {
   const [selected, setSelected] = useState<string | null>(null);
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
   const [menuPath, setMenuPath] = useState<string | null>(null);
-  const [msg, setMsg] = useState<FileMessage | null>(null);
+  const [msg, setMsg] = useState<ActionMessage | null>(null);
   const [dragDepth, setDragDepth] = useState(0);
 
   const listing = useDirectoryListing({

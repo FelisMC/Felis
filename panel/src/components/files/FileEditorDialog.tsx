@@ -12,8 +12,9 @@ import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { formatBytes } from "@/lib/format";
+import type { ActionMessage } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
-import { MAX_READ_BYTES, MAX_WRITE_BYTES, type FileMessage, type OpenFile } from "./serverFiles.utils";
+import { MAX_READ_BYTES, MAX_WRITE_BYTES, type OpenFile } from "./serverFiles.utils";
 import type { DownloadTarget } from "./useFileActions";
 
 const TextFileEditor = lazy(() =>
@@ -65,7 +66,7 @@ export function FileEditorDialog({
   changing: boolean;
   downloading: string | null;
   confirmDiscard: boolean;
-  msg: FileMessage | null;
+  msg: ActionMessage | null;
   needsWorldConfirmation: (paths: readonly string[]) => boolean;
   worldConfirmation: (id: string) => ReactNode;
   onRequestClose: () => void;

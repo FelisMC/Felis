@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { sortEntries } from "@/components/files/names";
 import { api, humanizeError } from "@/lib/api";
+import type { ActionMessage } from "@/lib/hooks";
 import type { ServerFileEntry } from "@/lib/types";
-import type { FileMessage } from "./serverFiles.utils";
 
 export function useDirectoryListing({
   name,
@@ -19,7 +19,7 @@ export function useDirectoryListing({
   accessible: boolean;
   setChecked: React.Dispatch<React.SetStateAction<ReadonlySet<string>>>;
   setMenuPath: (path: string | null) => void;
-  setMsg: (msg: FileMessage | null) => void;
+  setMsg: (msg: ActionMessage | null) => void;
 }) {
   const [dir, setDir] = useState(initialDir);
   const [entries, setEntries] = useState<ServerFileEntry[] | null>(null);

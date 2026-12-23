@@ -2,8 +2,9 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { joinPath } from "@/components/files/names";
 import { api } from "@/lib/api";
+import type { ActionMessage } from "@/lib/hooks";
 import type { ServerFileEntry } from "@/lib/types";
-import type { FileMessage, FileTask, Naming, OpenFile } from "./serverFiles.utils";
+import type { FileTask, Naming, OpenFile } from "./serverFiles.utils";
 
 export function useFileDialogs({
   name,
@@ -24,7 +25,7 @@ export function useFileDialogs({
   load: (p: string, cached?: boolean) => Promise<void>;
   runTask: (request: FileTask, overwrite?: boolean) => Promise<void>;
   openCreatedFile: (file: OpenFile) => void;
-  setMsg: (msg: FileMessage | null) => void;
+  setMsg: (msg: ActionMessage | null) => void;
 }) {
   const { t } = useTranslation("files");
   const [naming, setNaming] = useState<Naming | null>(null);

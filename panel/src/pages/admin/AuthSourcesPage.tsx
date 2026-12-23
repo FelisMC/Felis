@@ -20,10 +20,10 @@ import {
   type SourceDraft,
   type UnifiedAuthItem,
 } from "@/lib/authSources";
-import { useAsync, useUnsavedGuard } from "@/lib/hooks";
+import { useAsync, useUnsavedGuard, type ActionMessage } from "@/lib/hooks";
 import type { AuthSourceConfig, AuthSourcesSettings, MojangAuthSourceConfig, RetiredAuthSource } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { CustomSourceCard, MojangSourceCard, type CheckStatus } from "./auth-sources/AuthSourceCards";
+import { CustomSourceCard, MojangSourceCard } from "./auth-sources/AuthSourceCards";
 
 type Draft = {
   mojang: MojangAuthSourceConfig;
@@ -66,8 +66,8 @@ export function AuthSourcesPage() {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const [testingIndex, setTestingIndex] = useState<number | null>(null);
-  const [checks, setChecks] = useState<Record<number, CheckStatus>>({});
-  const [message, setMessage] = useState<CheckStatus | null>(null);
+  const [checks, setChecks] = useState<Record<number, ActionMessage>>({});
+  const [message, setMessage] = useState<ActionMessage | null>(null);
   const [deletingIndex, setDeletingIndex] = useState<number | null>(null);
   const [confirmDisableAll, setConfirmDisableAll] = useState(false);
 

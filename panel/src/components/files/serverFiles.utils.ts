@@ -26,11 +26,6 @@ export interface OpenFile {
   size?: number;
 }
 
-export interface FileMessage {
-  kind: "success" | "error";
-  text: string;
-}
-
 export const OP_FINISHED_KEY = {
   copy: "op_finished_copy",
   move: "op_finished_move",

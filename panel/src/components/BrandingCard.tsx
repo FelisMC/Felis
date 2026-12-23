@@ -1,175 +1,147 @@
-import { useEffect, useRef, useState } from "react";
-import { Loader2, Palette, Save, Trash2, Upload } from "lucide-react";
+import { useRef, useState } from "react";
+import { Loader2, Palette, Trash2, Upload } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { SettingToggleRow } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { brandingImageProblem, brandingNameValid, IMAGE_TYPES, noticeStatus } from "@/components/branding.utils";
 import { MessageLine } from "@/components/MessageLine";
-import { api, humanizeError } from "@/lib/api";
+import { SettingsCard } from "@/components/SettingsCard";
+import { api } from "@/lib/api";
 import { useBranding, useRefreshBranding } from "@/lib/branding";
-import { useAsync, useRefreshSignal, useUnsavedGuard } from "@/lib/hooks";
+import { useAsyncAction, useSettingsDraft } from "@/lib/hooks";
 import type { BrandingImageKind, BrandingSettings } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
-const NAME_MAX = 40;
-const NOTICE_MAX = 1000;
-const IMAGE_TYPES = ["image/png", "image/webp"];
-const IMAGE_MAX_BYTES: Record<BrandingImageKind, number> = { logo: 256 << 10, background: 2 << 20 };
-
-const characters = (text: string) => [...text].length;
-const hasControl = (text: string) => /[\u0000-\u001F\u007F-\u009F]/.test(text);
-const hasControlBesidesLineBreaks = (text: string) => /[\u0000-\u0009\u000B\u000C\u000E-\u001F\u007F-\u009F]/.test(text);
+const draftOf = ({ name, notice, show_powered_by }: BrandingSettings) => ({ name, notice, show_powered_by });
 
 export function BrandingCard() {
   const { t } = useTranslation("admin");
-  const query = useAsync(api.getBrandingSettings, []);
   const live = useBranding();
   const refreshBranding = useRefreshBranding();
-  const [saved, setSaved] = useState<BrandingSettings | null>(null);
-  const [name, setName] = useState("");
-  const [notice, setNotice] = useState("");
-  const [poweredBy, setPoweredBy] = useState(true);
-  const [busy, setBusy] = useState<"save" | BrandingImageKind | null>(null);
-  const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
-
-  function load(settings: BrandingSettings) {
-    setSaved(settings);
-    setName(settings.name);
-    setNotice(settings.notice);
-    setPoweredBy(settings.show_powered_by);
-  }
-  useEffect(() => {
-    if (query.data) load(query.data);
-  }, [query.data]);
-
-  const dirty = saved !== null && (name !== saved.name || notice !== saved.notice || poweredBy !== saved.show_powered_by);
-  useUnsavedGuard(dirty);
-  useRefreshSignal(query.reload, dirty);
-  const nameOk = characters(name) <= NAME_MAX && !hasControl(name);
-  const noticeLeft = NOTICE_MAX - characters(notice);
-  const noticeControl = hasControlBesidesLineBreaks(notice);
-  const noticeOk = noticeLeft >= 0 && !noticeControl;
-  const valid = nameOk && noticeOk;
-  const disabled = !saved || busy !== null;
+  const form = useSettingsDraft(api.getBrandingSettings, draftOf);
+  const images = useAsyncAction();
+  const [changing, setChanging] = useState<BrandingImageKind | null>(null);
+  const { saved, draft, edit } = form;
+  const nameValid = brandingNameValid(draft?.name ?? "");
+  const notice = noticeStatus(draft?.notice ?? "");
+  const disabled = form.disabled || images.busy;
 
   async function save() {
-    if (!saved || !dirty || !valid || busy) return;
-    setBusy("save");
-    setMessage(null);
-    try {
-      load(await api.setBrandingSettings({ name, notice, show_powered_by: poweredBy, revision: saved.revision }));
-      refreshBranding();
-      setMessage({ kind: "success", text: t("branding_saved") });
-    } catch (error) {
-      setMessage({ kind: "error", text: humanizeError(error) });
-    } finally {
-      setBusy(null);
-    }
+    const next = await form.save((d, { revision }) => api.setBrandingSettings({ ...d, revision }), t("branding_saved"));
+    if (next) refreshBranding();
   }
 
   async function changeImage(kind: BrandingImageKind, change: () => Promise<BrandingSettings>, done: string) {
-    if (busy) return;
-    setBusy(kind);
-    setMessage(null);
-    try {
-      setSaved(await change());
-      refreshBranding();
-      setMessage({ kind: "success", text: t(done) });
-    } catch (error) {
-      setMessage({ kind: "error", text: humanizeError(error) });
-    } finally {
-      setBusy(null);
-    }
+    setChanging(kind);
+    const next = await images.run(change, t(done));
+    setChanging(null);
+    if (!next) return;
+    form.setSaved(next);
+    refreshBranding();
   }
 
   function upload(kind: BrandingImageKind, file: File) {
-    if (!IMAGE_TYPES.includes(file.type)) {
-      setMessage({ kind: "error", text: t("branding_image_type") });
-    } else if (file.size > IMAGE_MAX_BYTES[kind]) {
-      setMessage({ kind: "error", text: t(`branding_${kind}_too_large`) });
-    } else {
-      void changeImage(kind, () => api.uploadBrandingImage(kind, file), "branding_image_uploaded");
+    const problem = brandingImageProblem(kind, file);
+    if (problem) {
+      images.setMessage({ kind: "error", text: t(problem) });
+      return;
     }
+    void changeImage(kind, () => api.uploadBrandingImage(kind, file), "branding_image_uploaded");
   }
 
   return (
-    <Card>
-      <CardHeader className="flex-row flex-wrap items-center gap-3">
-        <span className="shrink-0 text-primary"><Palette className="h-4 w-4" aria-hidden="true" /></span>
-        <CardTitle>{t("branding_title")}</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-6">
-        <p className="text-sm leading-relaxed text-muted-foreground">{t("branding_description")}</p>
-        {query.loading && (
-          <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Loader2 className="h-4 w-4 animate-spin" />
-            {t("branding_loading")}
-          </p>
-        )}
-        {query.error != null && <MessageLine kind="error" message={humanizeError(query.error)} />}
-        <div className="space-y-2 md:max-w-sm">
-          <Label htmlFor="branding-name">{t("branding_name_label")}</Label>
-          <Input id="branding-name" value={name} disabled={disabled} placeholder="Felis" autoComplete="off" aria-invalid={!nameOk} aria-describedby="branding-name-hint"
-            onChange={(e) => { setName(e.target.value); setMessage(null); }} />
-          <p id="branding-name-hint" className={nameOk ? "text-xs leading-relaxed text-muted-foreground" : "text-xs leading-relaxed text-destructive"}>
-            {t(nameOk ? "branding_name_hint" : "branding_name_invalid")}
-          </p>
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="branding-notice">{t("branding_notice_label")}</Label>
-          <Textarea id="branding-notice" rows={4} value={notice} disabled={disabled} aria-invalid={!noticeOk} aria-describedby="branding-notice-hint branding-notice-count"
-            onChange={(e) => { setNotice(e.target.value); setMessage(null); }} />
-          <p id="branding-notice-hint" className="text-xs leading-relaxed text-muted-foreground">{t("branding_notice_hint")}</p>
-          <p id="branding-notice-count" className={noticeOk ? "text-xs text-muted-foreground" : "text-xs text-destructive"}>
-            {(() => {
-              if (noticeControl) return t("branding_notice_control");
-              if (noticeLeft >= 0) return t("branding_notice_remaining", { n: noticeLeft });
-              return t("branding_notice_over", { n: Math.abs(noticeLeft) });
-            })()}
-          </p>
-        </div>
-        <div className="flex items-start justify-between gap-4 border-t border-border pt-5">
-          <div className="space-y-1">
-            <Label htmlFor="branding-powered-by">{t("branding_powered_by_label")}</Label>
-            <p className="text-xs leading-relaxed text-muted-foreground">{t("branding_powered_by_hint")}</p>
-          </div>
-          <Switch id="branding-powered-by" checked={poweredBy} disabled={disabled} onCheckedChange={(checked) => { setPoweredBy(checked); setMessage(null); }} />
-        </div>
-        <div className="grid gap-6 border-t border-border pt-5 md:grid-cols-2">
-          {(["logo", "background"] as const).map((kind) => (
-            <BrandingImage
-              key={kind}
-              kind={kind}
-              present={saved?.[kind === "logo" ? "has_logo" : "has_background"] ?? false}
-              preview={live[kind]}
-              busy={busy === kind}
-              disabled={disabled}
-              onPick={(file) => upload(kind, file)}
-              onRemove={() => void changeImage(kind, () => api.removeBrandingImage(kind), "branding_image_removed")}
-            />
-          ))}
-        </div>
-        <p className="text-xs leading-relaxed text-muted-foreground">{t("branding_images_note")}</p>
-        {message && <MessageLine kind={message.kind} message={message.text} />}
-      </CardContent>
-      <CardFooter className="flex-wrap gap-2">
-        <p className="text-xs text-muted-foreground">{t(dirty ? "platform_unsaved" : "branding_live")}</p>
-        <div className="flex flex-wrap gap-2">
-          {dirty && <Button variant="outline" disabled={busy !== null} onClick={() => { if (saved) load(saved); setMessage(null); }}>{t("platform_discard")}</Button>}
-          <Button disabled={disabled || !dirty || !valid} onClick={() => void save()}>
-            {busy === "save" ? <Loader2 className="animate-spin" /> : <Save />}
-            {t("branding_save")}
-          </Button>
-        </div>
-      </CardFooter>
-    </Card>
+    <SettingsCard
+      icon={Palette}
+      title={t("branding_title")}
+      description={t("branding_description")}
+      loadingText={t("branding_loading")}
+      form={form}
+      valid={nameValid && notice.valid && !images.busy}
+      footnote={t("branding_live")}
+      saveLabel={t("branding_save")}
+      onSave={() => void save()}
+      contentClassName="space-y-6"
+    >
+      <div className="space-y-2 md:max-w-sm">
+        <Label htmlFor="branding-name">{t("branding_name_label")}</Label>
+        <Input
+          id="branding-name"
+          value={draft?.name ?? ""}
+          disabled={disabled}
+          placeholder="Felis"
+          autoComplete="off"
+          aria-invalid={!nameValid}
+          aria-describedby="branding-name-hint"
+          onChange={(e) => edit({ name: e.target.value })}
+        />
+        <p id="branding-name-hint" className={cn("text-xs leading-relaxed", nameValid ? "text-muted-foreground" : "text-destructive")}>
+          {t(nameValid ? "branding_name_hint" : "branding_name_invalid")}
+        </p>
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor="branding-notice">{t("branding_notice_label")}</Label>
+        <Textarea
+          id="branding-notice"
+          rows={4}
+          value={draft?.notice ?? ""}
+          disabled={disabled}
+          aria-invalid={!notice.valid}
+          aria-describedby="branding-notice-hint branding-notice-count"
+          onChange={(e) => edit({ notice: e.target.value })}
+        />
+        <p id="branding-notice-hint" className="text-xs leading-relaxed text-muted-foreground">{t("branding_notice_hint")}</p>
+        <p id="branding-notice-count" className={cn("text-xs", notice.valid ? "text-muted-foreground" : "text-destructive")}>
+          {t(notice.key, { n: notice.n })}
+        </p>
+      </div>
+      <SettingToggleRow
+        id="branding-powered-by"
+        label={t("branding_powered_by_label")}
+        hint={t("branding_powered_by_hint")}
+        className="border-t border-border pt-5"
+        control={
+          <Switch
+            id="branding-powered-by"
+            checked={draft?.show_powered_by ?? true}
+            disabled={disabled}
+            onCheckedChange={(checked) => edit({ show_powered_by: checked })}
+          />
+        }
+      />
+      <div className="grid gap-6 border-t border-border pt-5 md:grid-cols-2">
+        {(["logo", "background"] as const).map((kind) => (
+          <BrandingImage
+            key={kind}
+            kind={kind}
+            present={saved?.[kind === "logo" ? "has_logo" : "has_background"] ?? false}
+            preview={live[kind]}
+            busy={changing === kind}
+            disabled={disabled}
+            onPick={(file) => upload(kind, file)}
+            onRemove={() => void changeImage(kind, () => api.removeBrandingImage(kind), "branding_image_removed")}
+          />
+        ))}
+      </div>
+      <p className="text-xs leading-relaxed text-muted-foreground">{t("branding_images_note")}</p>
+      {images.message && <MessageLine kind={images.message.kind} message={images.message.text} />}
+    </SettingsCard>
   );
 }
 
-function BrandingImage({ kind, present, preview, busy, disabled, onPick, onRemove }: {
+function BrandingImage({
+  kind,
+  present,
+  preview,
+  busy,
+  disabled,
+  onPick,
+  onRemove,
+}: {
   kind: BrandingImageKind;
   present: boolean;
   preview: string | null;
@@ -188,17 +160,37 @@ function BrandingImage({ kind, present, preview, busy, disabled, onPick, onRemov
       </div>
       {present && preview && (
         <div className="rounded-md border border-border bg-muted/40 p-3">
-          <img src={preview} alt={t(`branding_${kind}_preview`)} className={kind === "logo" ? "h-16 w-auto max-w-full object-contain" : "h-32 w-full rounded object-cover"} />
+          <img
+            src={preview}
+            alt={t(`branding_${kind}_preview`)}
+            className={kind === "logo" ? "h-16 w-auto max-w-full object-contain" : "h-32 w-full rounded object-cover"}
+          />
         </div>
       )}
       <p className="text-xs leading-relaxed text-muted-foreground">{t(`branding_${kind}_hint`)}</p>
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" disabled={disabled} onClick={() => input.current?.click()}>
-          {busy ? <Loader2 className="animate-spin" /> : <Upload />}{t(`branding_${kind}_upload`)}
+          {busy ? <Loader2 className="animate-spin" /> : <Upload />}
+          {t(`branding_${kind}_upload`)}
         </Button>
-        {present && <Button variant="outline" disabled={disabled} onClick={onRemove}><Trash2 />{t(`branding_${kind}_remove`)}</Button>}
-        <input ref={input} type="file" accept={IMAGE_TYPES.join(",")} hidden aria-label={t(`branding_${kind}_upload`)}
-          onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ""; if (file) onPick(file); }} />
+        {present && (
+          <Button variant="outline" disabled={disabled} onClick={onRemove}>
+            <Trash2 />
+            {t(`branding_${kind}_remove`)}
+          </Button>
+        )}
+        <input
+          ref={input}
+          type="file"
+          accept={IMAGE_TYPES.join(",")}
+          hidden
+          aria-label={t(`branding_${kind}_upload`)}
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            if (file) onPick(file);
+          }}
+        />
       </div>
     </div>
   );

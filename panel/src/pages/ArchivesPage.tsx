@@ -8,7 +8,7 @@ import { Pagination } from "@/components/Pagination";
 import { EmptyState, ErrorState, Loading, RefreshError } from "@/components/States";
 import { api } from "@/lib/api";
 import { formatAbsolute, formatBytes, formatRelative, isExpired } from "@/lib/format";
-import { useAsync, useStepBackOnEmptyPage } from "@/lib/hooks";
+import { useAsync, useStepBackOnEmptyPage, type ActionMessage } from "@/lib/hooks";
 import { useTier } from "@/lib/tier";
 import type { BackupView } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -35,7 +35,7 @@ export function ArchivesPage() {
   const { t, i18n } = useTranslation("backups");
   const { isAdmin, loading: tierLoading } = useTier();
   const [page, setPage] = useState(1);
-  const [msg, setMsg] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  const [msg, setMsg] = useState<ActionMessage | null>(null);
   const listQ = useAsync(
     () => api.listBackups({ detached: true, limit: BACKUP_PAGE_SIZE, offset: (page - 1) * BACKUP_PAGE_SIZE }),
     [page],

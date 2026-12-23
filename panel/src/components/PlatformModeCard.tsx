@@ -1,15 +1,12 @@
 import { useState } from "react";
 import type { LucideIcon } from "lucide-react";
-import { Loader2, Save, SlidersHorizontal, Users, Shield } from "lucide-react";
+import { SlidersHorizontal, Users, Shield } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { MessageLine } from "@/components/MessageLine";
 import { FeatureToggles } from "@/components/platform-mode/FeatureToggles";
 import { useFeaturesForm } from "@/components/platform-mode/useFeaturesForm";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { SettingsCard } from "@/components/SettingsCard";
 import { Checkbox } from "@/components/ui/checkbox";
-import { humanizeError } from "@/lib/api";
 import { useRefreshSignal, useUnsavedGuard } from "@/lib/hooks";
 import type { PlatformMode } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -64,21 +61,17 @@ export function PlatformModeCard({ onApplied }: { onApplied?: () => void }) {
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <SlidersHorizontal className="h-4 w-4 text-primary" aria-hidden="true" />
-          {t("features_title")}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-4" aria-busy={query.loading}>
-        {query.loading && (
-          <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Loader2 className="h-4 w-4 animate-spin" />
-            {t("features_loading")}
-          </p>
-        )}
-
+    <>
+      <SettingsCard
+        icon={SlidersHorizontal}
+        title={t("features_title")}
+        loadingText={t("features_loading")}
+        form={{ query, dirty, busy: saving, message, discard }}
+        valid={canSave}
+        footnote={t("features_scope")}
+        saveLabel={t("features_save")}
+        onSave={requestSave}
+      >
         <div className="grid gap-3 sm:grid-cols-2" role="group" aria-label={t("features_mode_label")}>
           {MODES.map(({ value, icon: Icon }) => {
             const active = draft.mode === value;
@@ -108,29 +101,8 @@ export function PlatformModeCard({ onApplied }: { onApplied?: () => void }) {
             );
           })}
         </div>
-
         <FeatureToggles idPrefix="features" form={form} />
-
-        {query.error != null && <MessageLine kind="error" message={humanizeError(query.error)} />}
-        {message && <MessageLine kind={message.kind} message={message.text} />}
-      </CardContent>
-      <CardFooter>
-        <p className="text-xs text-muted-foreground">
-          {t(dirty ? "platform_unsaved" : "features_scope")}
-        </p>
-        <div className="flex gap-2">
-          {dirty && (
-            <Button variant="outline" disabled={saving} onClick={discard}>
-              {t("platform_discard")}
-            </Button>
-          )}
-          <Button disabled={!canSave} onClick={requestSave}>
-            {saving ? <Loader2 className="animate-spin" /> : <Save />}
-            {t("features_save")}
-          </Button>
-        </div>
-      </CardFooter>
-
+      </SettingsCard>
       <ConfirmDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
@@ -157,6 +129,6 @@ export function PlatformModeCard({ onApplied }: { onApplied?: () => void }) {
           )}
         </div>
       </ConfirmDialog>
-    </Card>
+    </>
   );
 }

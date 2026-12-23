@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { api, humanizeError } from "@/lib/api";
-import { useAsync, useSearchDebounce } from "@/lib/hooks";
+import { useAsync, useSearchDebounce, type ActionMessage } from "@/lib/hooks";
 import type { CollaboratorCandidate, CollaboratorRole, ServerCollaborator } from "@/lib/types";
 
 interface ServerAccessCardProps {
@@ -48,7 +48,7 @@ export function ServerAccessCard({
   const [selectedUserId, setSelectedUserId] = useState("");
   const [selectedRole, setSelectedRole] = useState<CollaboratorRole>("operator");
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [message, setMessage] = useState<{ scope: MessageScope; kind: "success" | "error"; text: string } | null>(null);
+  const [message, setMessage] = useState<(ActionMessage & { scope: MessageScope }) | null>(null);
 
   const collaborators = data?.collaborators ?? [];
   const available = data?.candidates ?? [];

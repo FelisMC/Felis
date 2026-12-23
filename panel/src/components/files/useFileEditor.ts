@@ -5,9 +5,9 @@ import { imageMime } from "@/components/files/imagePreview";
 import { joinPath, SECRET_CONFIG_PATH } from "@/components/files/names";
 import { YAML_FIELDS } from "@/components/files/yamlFields";
 import { api, errorCode, humanizeError } from "@/lib/api";
-import { useUnsavedGuard } from "@/lib/hooks";
+import { useUnsavedGuard, type ActionMessage } from "@/lib/hooks";
 import type { ServerFileEntry } from "@/lib/types";
-import { MAX_READ_BYTES, MAX_WRITE_BYTES, type FileMessage, type OpenFile } from "./serverFiles.utils";
+import { MAX_READ_BYTES, MAX_WRITE_BYTES, type OpenFile } from "./serverFiles.utils";
 
 export function useFileEditor({
   name,
@@ -38,7 +38,7 @@ export function useFileEditor({
   reloadWorlds: () => void;
   requireWorldConfirmation: (paths: readonly string[]) => void;
   setSelected: (path: string | null) => void;
-  setMsg: (msg: FileMessage | null) => void;
+  setMsg: (msg: ActionMessage | null) => void;
 }) {
   const { t } = useTranslation("files");
   const [open, setOpen] = useState<OpenFile | null>(null);

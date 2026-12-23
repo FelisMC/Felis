@@ -218,6 +218,55 @@ export function useAsyncAction() {
   return { run, busy, message, setMessage, clear };
 }
 
+/** useSettingsDraft loads one settings document and edits a draft of it; toDraft must keep its identity between renders. */
+export function useSettingsDraft<S, D extends object>(load: () => Promise<S>, toDraft: (saved: S) => D) {
+  const query = useAsync(load, []);
+  const [saved, setSaved] = useState<S | null>(null);
+  const [draft, setDraft] = useState<D | null>(null);
+  const { run, busy, message, setMessage, clear } = useAsyncAction();
+
+  const adopt = useCallback(
+    (next: S) => {
+      setSaved(next);
+      setDraft(toDraft(next));
+    },
+    [toDraft],
+  );
+  useEffect(() => {
+    if (query.data) adopt(query.data);
+  }, [query.data, adopt]);
+
+  const dirty = saved !== null && JSON.stringify(draft) !== JSON.stringify(toDraft(saved));
+  useUnsavedGuard(dirty);
+  useRefreshSignal(query.reload, dirty);
+
+  function edit(change: Partial<D>) {
+    setDraft((current) => current && { ...current, ...change });
+    clear();
+  }
+
+  function discard() {
+    if (saved) setDraft(toDraft(saved));
+    clear();
+  }
+
+  /** Replaces the document and its draft with what the server now holds. */
+  function replace(next: S, successText: string) {
+    adopt(next);
+    setMessage({ kind: "success", text: successText });
+  }
+
+  /** Resolves to the stored document, or undefined when the request failed. */
+  async function save(request: (draft: D, saved: S) => Promise<S>, successText: string): Promise<S | undefined> {
+    if (!saved || !draft) return undefined;
+    const next = await run(() => request(draft, saved), successText);
+    if (next) adopt(next);
+    return next;
+  }
+
+  return { query, saved, setSaved, draft, dirty, busy, message, disabled: saved === null || busy, edit, discard, replace, save };
+}
+
 const COPY_FEEDBACK_MS = 2000;
 
 /** useClipboard copies text and reports the outcome in state for a moment; copy resolves to whether it succeeded. */

@@ -9,7 +9,14 @@ import { ErrorState, Loading, NotYours, RefreshError } from "@/components/States
 import { TabHeader } from "@/components/TabHeader";
 import { api, errorCode, humanizeError } from "@/lib/api";
 import { awaitExport, saveDownload } from "@/lib/download";
-import { STATUS_POLL_FAST_MS, STATUS_POLL_SLOW_MS, useAsync, usePolling, useStepBackOnEmptyPage } from "@/lib/hooks";
+import {
+  STATUS_POLL_FAST_MS,
+  STATUS_POLL_SLOW_MS,
+  useAsync,
+  usePolling,
+  useStepBackOnEmptyPage,
+  type ActionMessage,
+} from "@/lib/hooks";
 import { canManageRole, canOperateRole, loginOwnerOnly, ownershipPending, resolveServerAccessRole } from "@/lib/ownership";
 import { useTier } from "@/lib/tier";
 import type { BackupView } from "@/lib/types";
@@ -86,7 +93,7 @@ export function ServerBackups() {
   }, [jobsQ.data, reloadBackups]);
 
   const [backingUp, setBackingUp] = useState(false);
-  const [backupMsg, setBackupMsg] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  const [backupMsg, setBackupMsg] = useState<ActionMessage | null>(null);
 
   // Stopped worlds archive as-is, running worlds archive live, and settling phases remain disabled.
   async function handleBackupNow() {

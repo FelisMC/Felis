@@ -10,7 +10,7 @@ import type { useFileWorldConfirmation } from "@/components/files/useFileWorldCo
 import { useWorldJobs } from "@/components/files/useWorldJobs";
 import { api, errorCode, humanizeError } from "@/lib/api";
 import { awaitExport, saveDownload } from "@/lib/download";
-import { useUnsavedGuard } from "@/lib/hooks";
+import { useUnsavedGuard, type ActionMessage } from "@/lib/hooks";
 import type { FileOp, ServerFileEntry } from "@/lib/types";
 import {
   downloadErrorText,
@@ -18,7 +18,6 @@ import {
   OP_FINISHED_KEY,
   resolveWaitTitle,
   taskTargets,
-  type FileMessage,
   type FileTask,
 } from "./serverFiles.utils";
 
@@ -46,7 +45,7 @@ export function useFileActions({
   free: number | null;
   checked: ReadonlySet<string>;
   setChecked: React.Dispatch<React.SetStateAction<ReadonlySet<string>>>;
-  setMsg: (msg: FileMessage | null) => void;
+  setMsg: (msg: ActionMessage | null) => void;
   load: (p: string, cached?: boolean) => Promise<void>;
   world: ReturnType<typeof useFileWorldConfirmation>;
   clearFolderCache: () => void;
