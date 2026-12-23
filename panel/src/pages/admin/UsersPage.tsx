@@ -3,7 +3,6 @@ import { Link, useNavigate } from "react-router-dom";
 import { RoleBadge } from "@/components/RoleBadge";
 import { UserStatusBadge } from "@/components/UserStatusBadge";
 import {
-  Users,
   Search,
   Server,
   Mail,
@@ -88,7 +87,6 @@ export function UsersPage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        icon={Users}
         title={t("users_title")}
         subtitle={t("users_subtitle")}
         actions={<CreateUserDialog onCreated={openCreated} />}

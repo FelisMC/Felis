@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, Loader2, Plus, RefreshCw, Save, ShieldCheck } from "lucide-react";
+import { AlertTriangle, Loader2, Plus, RefreshCw, Save } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { PageHeader } from "@/components/PageHeader";
@@ -174,7 +174,6 @@ export function AuthSourcesPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        icon={ShieldCheck}
         title={t("title")}
         subtitle={t("subtitle")}
         actions={

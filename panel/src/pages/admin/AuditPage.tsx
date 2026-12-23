@@ -1,5 +1,4 @@
 import { useState, type ChangeEvent, type FormEvent } from "react";
-import { ScrollText } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { AuditTable } from "@/components/AuditTable";
 import { MessageLine } from "@/components/MessageLine";
@@ -83,7 +82,7 @@ export function AuditPage() {
 
   return (
     <div className="space-y-4">
-      <PageHeader icon={ScrollText} title={t("audit_title")} subtitle={t("audit_subtitle")} />
+      <PageHeader title={t("audit_title")} subtitle={t("audit_subtitle")} />
 
       <Card>
         <CardContent className="space-y-3 p-3.5">

@@ -1,12 +1,10 @@
 import React from "react";
 import { createPortal } from "react-dom";
-import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export const PageHeaderHostContext = React.createContext<HTMLElement | null>(null);
 
 export interface PageHeaderProps {
-  icon?: LucideIcon | React.ReactNode;
   title: React.ReactNode;
   subtitle?: React.ReactNode;
   actions?: React.ReactNode;

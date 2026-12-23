@@ -14,8 +14,6 @@
   "source_enabled": "Enable {{name}}",
   "expand": "Expand {{name}}",
   "collapse": "Collapse {{name}}",
-  "move_up": "Move source up",
-  "move_down": "Move source down",
   "move_up_named": "Move {{name}} up",
   "move_down_named": "Move {{name}} down",
   "remove": "Remove unsaved source",

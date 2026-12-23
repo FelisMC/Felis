@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils";
 const SIZE_WITH_UNIT_RE = /^(\d+(?:\.\d+)?)\s*(gib|gi|gb|g|mib|mi|mb|m)?$/i;
 const MIB_UNITS = new Set(["mib", "mi", "mb", "m"]);
 
-export function hasExplicitUnit(s: string): boolean {
+function hasExplicitUnit(s: string): boolean {
   const m = SIZE_WITH_UNIT_RE.exec(s.trim());
   return Boolean(m?.[2]);
 }

@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils";
 export const SUBMITTED_HOLD_MS = 20_000;
 
 /** How often a sent call asks the parent to refetch until its view shows it. */
-export const SUBMITTED_RECHECK_MS = 2_000;
+const SUBMITTED_RECHECK_MS = 2_000;
 
 interface Props {
   name: string;

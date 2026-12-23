@@ -14,8 +14,6 @@
   "source_enabled": "启用 {{name}}",
   "expand": "展开 {{name}}",
   "collapse": "收起 {{name}}",
-  "move_up": "上移认证源",
-  "move_down": "下移认证源",
   "move_up_named": "上移 {{name}}",
   "move_down_named": "下移 {{name}}",
   "remove": "移除未保存的认证源",

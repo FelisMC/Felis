@@ -17,7 +17,7 @@ export interface UploadContextOptions {
 /** Consecutive failed attempts a part may take before the upload gives up. */
 export const MAX_ATTEMPTS = 8;
 /** Checks while the server finishes storing a large context (about 10 minutes). */
-export const MAX_COMPLETE_WAITS = 40;
+const MAX_COMPLETE_WAITS = 40;
 
 // Retry transport, upstream, storage, digest, and recoverable upload-state errors.
 export function isTransient(e: unknown): boolean {

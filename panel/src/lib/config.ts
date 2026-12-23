@@ -132,8 +132,3 @@ export function entryAddress(cfg: RuntimeConfig): string {
   if (!host) return "";
   return cfg.gamePort && cfg.gamePort !== 25565 ? `${host}:${cfg.gamePort}` : host;
 }
-
-/** isIPAddress reports whether an entry address names its host by IPv4 address. */
-export function isIPAddress(address: string): boolean {
-  return /^\d{1,3}(\.\d{1,3}){3}(:\d+)?$/.test(address);
-}

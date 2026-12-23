@@ -1,7 +1,7 @@
 import type { LogLine } from "./logstream";
 
 // Stable sequence chunks limit rerenders while retaining all DOM lines for browser search and copying.
-export const CHUNK_LINES = 100;
+const CHUNK_LINES = 100;
 
 /** chunkLines groups a buffer into chunks keyed by seq / CHUNK_LINES. */
 export function chunkLines(lines: LogLine[]): { key: number; lines: LogLine[] }[] {

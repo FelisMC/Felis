@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import { CheckCircle, CircleSlash, ClipboardCheck, Loader2, Plus, Upload } from "lucide-react";
+import { CheckCircle, CircleSlash, ClipboardCheck, Loader2, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { MessageLine } from "@/components/MessageLine";
 import { PageHeader } from "@/components/PageHeader";
@@ -95,7 +95,7 @@ export function MySubmissionsPage() {
   if (!submissionsEnabled) {
     return (
       <div className="space-y-4">
-        <PageHeader icon={Upload} title={t("title")} subtitle={t("subtitle")} />
+        <PageHeader title={t("title")} subtitle={t("subtitle")} />
         <Card>
           <CardContent className="space-y-2 p-6 text-sm">
             <p className="font-medium text-foreground">{t("disabled_title")}</p>
@@ -158,7 +158,6 @@ export function MySubmissionsPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        icon={Upload}
         title={t("title")}
         subtitle={t("subtitle")}
         actions={

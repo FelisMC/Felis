@@ -24,9 +24,9 @@ export const STEP_ICONS: Record<ScheduleStepType, LucideIcon> = {
   backup: Archive,
 };
 // A task with one of these steps may warn the players first, and running it by hand skips that warning.
-export const WARNS = new Set<ScheduleStepType>(["stop", "restart", "kill", "backup"]);
+const WARNS = new Set<ScheduleStepType>(["stop", "restart", "kill", "backup"]);
 // A task with one of these steps repeats at most hourly.
-export const POWERS = new Set<ScheduleStepType>(["start", "stop", "restart", "kill", "backup"]);
+const POWERS = new Set<ScheduleStepType>(["start", "stop", "restart", "kill", "backup"]);
 
 export const warns = (steps: { type: ScheduleStepType }[]) => steps.some((s) => WARNS.has(s.type));
 export const powers = (steps: { type: ScheduleStepType }[]) => steps.some((s) => POWERS.has(s.type));
@@ -42,7 +42,7 @@ export const DAY_PRESETS: [number, string][] = [
 ];
 
 // The fixed last_detail texts of schedulerunner.go; any other detail is shown as it came.
-export const DETAIL_KEYS: Record<string, string> = {
+const DETAIL_KEYS: Record<string, string> = {
   "the server has a new owner since this schedule was saved; save it again to use it": "owner_changed",
   "the account that last saved this schedule lost access to the server; save it again to use it": "detail_author_gone",
   "the server was not running": "detail_not_running",
@@ -66,7 +66,7 @@ export const DETAIL_KEYS: Record<string, string> = {
   "the backup Job is gone before it could be checked; see the Backups page": "detail_backup_gone",
 };
 // A failed run's detail ends with this when the run started the server again.
-export const RESTARTED = "; the server was started again";
+const RESTARTED = "; the server was started again";
 
 export const RESULT_STYLE: Record<Exclude<ScheduleResult, "">, { icon: LucideIcon; className: string }> = {
   ok: { icon: CheckCircle2, className: "text-emerald-600 dark:text-emerald-400" },
@@ -117,7 +117,7 @@ export function browserZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
 
-export function hhmm(minutes: number): string {
+function hhmm(minutes: number): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
 }
@@ -132,7 +132,7 @@ export function knownZone(zone: string): boolean {
 }
 
 // canonicalZone spells a zone as the IANA database does, since the API matches zone names case-sensitively.
-export function canonicalZone(zone: string): string {
+function canonicalZone(zone: string): string {
   try {
     return new Intl.DateTimeFormat("en-US", { timeZone: zone.trim() }).resolvedOptions().timeZone;
   } catch {
@@ -141,7 +141,7 @@ export function canonicalZone(zone: string): string {
 }
 
 // wallAsUTC reads the clock of `zone` at an instant as if it were UTC.
-export function wallAsUTC(at: number, zone: string): number {
+function wallAsUTC(at: number, zone: string): number {
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: zone,
     hourCycle: "h23",
@@ -165,10 +165,10 @@ export function localInput(iso: string, zone: string): string {
   return `${pad(w.getUTCFullYear(), 4)}-${pad(w.getUTCMonth() + 1)}-${pad(w.getUTCDate())}T${pad(w.getUTCHours())}:${pad(w.getUTCMinutes())}`;
 }
 
-export const LOCAL_INPUT = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)$/;
+const LOCAL_INPUT = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)$/;
 
 // instantAt is the instant at which the clock of `zone` reads a datetime-local value; null when it names none.
-export function instantAt(local: string, zone: string): number | null {
+function instantAt(local: string, zone: string): number | null {
   const m = LOCAL_INPUT.exec(local);
   if (!m || !knownZone(zone)) return null;
   const [year, month, day, hour, minute] = m.slice(1).map(Number);
@@ -340,7 +340,7 @@ export function runTimes(every: number): string {
   return times.length <= 4 ? times.join(", ") : `${times.slice(0, 3).join(", ")} … ${times[times.length - 1]}`;
 }
 
-export function stepName(step: ScheduleStep, t: TFunction): string {
+function stepName(step: ScheduleStep, t: TFunction): string {
   return step.type === "delay" ? t("step_delay_of", { count: step.seconds ?? 0 }) : t(`step_${step.type}`);
 }
 

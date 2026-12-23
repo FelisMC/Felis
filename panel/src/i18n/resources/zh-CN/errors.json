@@ -123,7 +123,6 @@
   "passkey_login_failed": "Passkey 验证失败——请重试。",
   "passkey_login_invalid": "Passkey 登录请求无效或已过期——请重新发起。",
   "too_many_challenges": "验证请求过于频繁——请稍后再试。",
-  "no_session": "只能在已登录 Felis 的浏览器中进行此操作。",
   "op_login_invalid": "本次管理员登录未能完成——请重新发起登录。",
   "op_login_not_found": "管理员登录请求不存在。",
   "op_login_mismatch": "该管理员登录请求属于另一个账户。",

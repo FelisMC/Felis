@@ -8,8 +8,8 @@ import type { FileOp, FileUploadSession } from "@/lib/types";
 type Sleep = (ms: number, signal?: AbortSignal) => Promise<void>;
 
 export const OP_POLL_MS = 2000;
-export const MAX_OP_MISSES = 5; // missed reads of the ops list before an op counts as lost
-export const STALE_SESSION_MS = 5 * 60 * 1000; // idle time before a remembered session may be given back; younger ones may still be sending
+const MAX_OP_MISSES = 5; // missed reads of the ops list before an op counts as lost
+const STALE_SESSION_MS = 5 * 60 * 1000; // idle time before a remembered session may be given back; younger ones may still be sending
 
 const KEY_PREFIX = "felis-file-upload:";
 

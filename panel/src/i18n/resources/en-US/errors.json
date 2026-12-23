@@ -123,7 +123,6 @@
   "passkey_login_failed": "Passkey verification failed — try again.",
   "passkey_login_invalid": "That Passkey sign-in request is invalid or expired — start it again.",
   "too_many_challenges": "Verification requests are rate-limited. Retry later.",
-  "no_session": "This operation requires an active Felis browser session.",
   "op_login_invalid": "Operator sign-in could not be completed. Restart the sign-in process.",
   "op_login_not_found": "No pending operator sign-in request matches this ID.",
   "op_login_mismatch": "That operator sign-in is for a different account.",

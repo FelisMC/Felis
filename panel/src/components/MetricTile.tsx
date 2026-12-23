@@ -1,10 +1,8 @@
 import type { ReactNode } from "react";
-import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /** MetricTile is one figure in a usage card: a labelled value with its chart or meter underneath. */
 export function MetricTile({ label, value, muted, tone, className, children }: {
-  icon?: LucideIcon;
   label: string;
   value: ReactNode;
   muted?: boolean;

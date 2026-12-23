@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Link2, UserRound } from "lucide-react";
+import { Link2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { PageHeader } from "@/components/PageHeader";
@@ -102,7 +102,7 @@ export function Account() {
 
   return (
     <>
-      <PageHeader icon={UserRound} title={t("title")} subtitle={t("subtitle")} />
+      <PageHeader title={t("title")} subtitle={t("subtitle")} />
 
       <Card>
         <CardHeader>

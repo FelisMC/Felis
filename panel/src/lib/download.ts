@@ -2,7 +2,7 @@ import { api } from "./api";
 import type { ExportStatus } from "./types";
 
 /** How often a ticket is read while its export Job gets the archive ready. */
-export const EXPORT_POLL_MS = 2000;
+const EXPORT_POLL_MS = 2000;
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 

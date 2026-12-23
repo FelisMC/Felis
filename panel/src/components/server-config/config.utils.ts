@@ -12,7 +12,7 @@ import type {
 } from "@/lib/types";
 
 /** cpuValid accepts cores ("2", "1.5"), millicores ("500m") or empty for no limit. */
-export function cpuValid(cpu: string): boolean {
+function cpuValid(cpu: string): boolean {
   if (cpu === "") return true;
   const m = /^(\d+(?:\.\d+)?)(m?)$/.exec(cpu);
   return m !== null && Number(m[1]) > 0 && (m[2] === "" || !m[1].includes("."));
@@ -60,7 +60,7 @@ export interface EditServerForm {
 
 export const MAX_CRASH_RESTARTS = 20;
 
-export function crashLimit(text: string): number | null {
+function crashLimit(text: string): number | null {
   const n = Number(text.trim());
   return /^\d+$/.test(text.trim()) && n >= 1 && n <= MAX_CRASH_RESTARTS ? n : null;
 }

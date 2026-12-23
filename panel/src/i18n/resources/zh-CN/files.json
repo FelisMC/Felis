@@ -1,7 +1,6 @@
 {
   "title": "服务器文件",
   "disk_cleanup_hint": "可先下载需要保留的文件，再删除不需要的文件。下一次成功采样后将更新启动限制。",
-  "back_to_console": "返回控制台",
   "root": "世界根目录",
   "up": "上级目录",
   "refresh": "刷新",
@@ -65,7 +64,6 @@
   "delete_folder_title": "删除文件夹 {{name}}？",
   "delete_file_body": "文件将被永久删除。请在删除前备份需要保留的内容。",
   "delete_folder_body": "文件夹及其全部内容将被永久删除。请在删除前备份需要保留的内容。",
-  "secret_config_unreadable": "config/paper-global.yml 包含共享代理转发秘密值。请使用配置表单，原始内容不可读取或下载。",
   "drop_here": "松开即可上传到 {{dir}}",
   "uploads_label": "上传",
   "uploads_title": "上传 · 已完成 {{done}}/{{total}}",

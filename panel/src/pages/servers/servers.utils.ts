@@ -75,7 +75,7 @@ export interface UnifiedServer {
   accessRole?: AccessRole;
 }
 
-export const labelOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+const labelOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
 export function isClaimable(server: UnifiedServer): boolean {
   return Boolean(server.claimable && !server.owned && !server.protected);
@@ -99,7 +99,7 @@ export function savedPageSize(): number {
   }
 }
 
-export function byName(a: UnifiedServer, b: UnifiedServer): number {
+function byName(a: UnifiedServer, b: UnifiedServer): number {
   const cmp = labelOrder.compare(a.displayName || a.name, b.displayName || b.name);
   if (cmp !== 0) return cmp;
   if (a.name < b.name) return -1;
@@ -108,7 +108,7 @@ export function byName(a: UnifiedServer, b: UnifiedServer): number {
 }
 
 // Use name as a stable tiebreaker between periodic list refreshes.
-export function compareBy(key: SortKey): (a: UnifiedServer, b: UnifiedServer) => number {
+function compareBy(key: SortKey): (a: UnifiedServer, b: UnifiedServer) => number {
   switch (key) {
     case "status":
       return (a, b) => PHASES.indexOf(shownPhase(a)) - PHASES.indexOf(shownPhase(b)) || byName(a, b);

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Network, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { SearchInput } from "@/components/SearchInput";
@@ -172,7 +172,6 @@ export function ServersPage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        icon={Network}
         title={isAdmin ? t("fleet_title") : t("servers:my_servers_title")}
         subtitle={isAdmin ? t("fleet_subtitle") : t("servers:my_servers_subtitle")}
         actions={
@@ -347,5 +346,3 @@ export function ServersPage() {
     </div>
   );
 }
-
-export default ServersPage;

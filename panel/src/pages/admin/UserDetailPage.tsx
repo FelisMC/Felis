@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useLocation, useParams, useNavigate } from "react-router-dom";
 import { RoleBadge } from "@/components/RoleBadge";
 import { UserStatusBadge } from "@/components/UserStatusBadge";
-import { UserRound, Mail, Calendar, CheckCircle2, Server, KeyRound } from "lucide-react";
+import { Mail, Calendar, CheckCircle2, Server, KeyRound } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { BackLink } from "@/components/BackLink";
 import { Button } from "@/components/ui/button";
@@ -58,7 +58,6 @@ export function UserDetailPage() {
     <div className="space-y-4">
       <PageHeader
         back={<BackLink to="/admin/users" label={t("users_back_to_list")} />}
-        icon={UserRound}
         title={user.username}
         subtitle={(
           <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">

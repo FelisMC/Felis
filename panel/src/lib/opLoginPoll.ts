@@ -5,9 +5,9 @@ import type { ApiError } from "@/lib/types";
 // The server hides invalid request states to prevent enumeration; expiry comes from the initial response.
 
 /** OP_LOGIN_TTL_MS mirrors otpTTL in handlers_email_otp.go: how long a request lives. */
-export const OP_LOGIN_TTL_MS = 10 * 60 * 1000;
-export const OP_POLL_BASE_MS = 3000;
-export const OP_POLL_MAX_MS = 30000;
+const OP_LOGIN_TTL_MS = 10 * 60 * 1000;
+const OP_POLL_BASE_MS = 3000;
+const OP_POLL_MAX_MS = 30000;
 
 // Use the request TTL when server/browser clock disagreement produces an impossible deadline.
 export function opLoginDeadline(expiresAt: string, now: number): number {
@@ -19,7 +19,7 @@ export function opLoginDeadline(expiresAt: string, now: number): number {
 }
 
 /** opPollDelay doubles the wait after each consecutive failure, capped at OP_POLL_MAX_MS. */
-export function opPollDelay(failures: number): number {
+function opPollDelay(failures: number): number {
   return Math.min(OP_POLL_BASE_MS * 2 ** failures, OP_POLL_MAX_MS);
 }
 

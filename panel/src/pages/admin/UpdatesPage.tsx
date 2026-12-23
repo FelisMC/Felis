@@ -1,4 +1,4 @@
-import { Activity, Archive, Clock, CloudUpload, PackageCheck, RefreshCw, Stethoscope } from "lucide-react";
+import { Activity, Archive, CloudUpload, PackageCheck, RefreshCw, Stethoscope } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
 import { useHostTask } from "@/components/HostTask";
@@ -43,7 +43,6 @@ export function UpdatesPage() {
     <RefreshContext.Provider value={cards.scope}>
       <div className="space-y-6">
         <PageHeader
-          icon={Clock}
           title={t("updates_title")}
           subtitle={t("updates_subtitle")}
           actions={

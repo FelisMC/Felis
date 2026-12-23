@@ -10,8 +10,6 @@
   "not_authorized_title": "无权访问",
   "not_authorized_body": "当前账户无平台管理权限，无法访问此页面。",
   "back_to_dashboard": "返回首页",
-  "not_wired_yet": "功能尚未接入",
-  "pending_backend_prefix": "待接入接口：",
   "checking_access": "正在验证权限…",
   "access_unknown_title": "无法确认账户权限",
   "access_unknown_body": "账户信息读取失败。确认访问权限前，页面内容不可用。",

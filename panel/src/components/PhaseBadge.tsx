@@ -3,8 +3,6 @@ import type { Phase } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useTranslation } from "react-i18next";
 
-export type BadgeVariant = "default" | "muted" | "destructive" | "outline";
-
 // Keep phase colors aligned with the voxel palette.
 export const PHASE_COLOR: Record<Phase, string> = {
   Running: "#2eb86b",
@@ -28,17 +26,6 @@ export const PHASE_KEY: Record<Phase, string> = {
   Hibernated: "servers:phase_hibernated",
 };
 
-const VARIANT: Record<Phase, BadgeVariant> = {
-  Running: "default",
-  Starting: "outline",
-  Stopping: "outline",
-  Stopped: "muted",
-  Failed: "destructive",
-  Unknown: "muted",
-  Hibernating: "outline",
-  Hibernated: "muted",
-};
-
 const STARTABLE_PHASES: ReadonlySet<Phase> = new Set([
   ServerPhase.Stopped,
   ServerPhase.Stopping,
@@ -55,10 +42,6 @@ const STOPPABLE_PHASES: ReadonlySet<Phase> = new Set([
 
 export function phaseColor(phase: Phase): string {
   return PHASE_COLOR[phase] ?? PHASE_COLOR.Unknown;
-}
-
-export function phaseVariant(phase: Phase): BadgeVariant {
-  return VARIANT[phase] ?? VARIANT.Unknown;
 }
 
 export const MAX_AUTO_RESTARTS = 3;

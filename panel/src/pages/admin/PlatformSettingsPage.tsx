@@ -1,6 +1,6 @@
 import { useSearchParams } from "react-router-dom";
 import { useEffect, useRef, useState } from "react";
-import { BellRing, Loader2, Network, RefreshCw, Route, Save, Settings, ShieldCheck, SlidersHorizontal } from "lucide-react";
+import { BellRing, Loader2, Network, RefreshCw, Route, Save, ShieldCheck, SlidersHorizontal } from "lucide-react";
 import { PageTabs } from "@/components/PageTabs";
 import { AccessCard } from "./platform/AccessCard";
 import { overviewErrorText } from "./platform/hostConfig.shared";
@@ -85,7 +85,6 @@ export function PlatformSettingsPage() {
   }
   return <RefreshContext.Provider value={cards.scope}><div className="space-y-6">
     <PageHeader
-      icon={Settings}
       title={t("platform_title")}
       subtitle={t("platform_subtitle")}
       actions={

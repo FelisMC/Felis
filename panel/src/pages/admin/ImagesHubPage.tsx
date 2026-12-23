@@ -60,7 +60,7 @@ export function ImagesHubPage() {
   if (loaded && !features.customImages) {
     return (
       <div className="space-y-4">
-        <PageHeader icon={Boxes} title={t("images_hub_title")} subtitle={t("images_hub_subtitle")} />
+        <PageHeader title={t("images_hub_title")} subtitle={t("images_hub_subtitle")} />
         <Card>
           <CardContent className="flex flex-col items-start gap-3 p-6 text-sm">
             <p className="font-medium text-foreground">{t("images_hub_disabled_title")}</p>
@@ -79,7 +79,6 @@ export function ImagesHubPage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        icon={Boxes}
         title={t("images_hub_title")}
         subtitle={t("images_hub_subtitle")}
         actions={hasTabAction ? <div ref={setActionsSlot} className="flex items-center gap-2 empty:hidden" /> : undefined}

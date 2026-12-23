@@ -61,17 +61,6 @@ export function canCancelRetire(
   return !who.isProtected && (who.isOwner || who.isAdmin || who.actualOwned);
 }
 
-export function canManage(
-  isAdmin: boolean,
-  mine: readonly MyServerView[] | null | undefined,
-  name: string,
-): boolean {
-  if (isAdmin) return true;
-  return (mine ?? []).some(
-    (s) => s.name === name && (s.owned === true || s.accessRole === AccessRoles.Owner || s.accessRole === AccessRoles.Manager),
-  );
-}
-
 /** Reports true while tier or non-admin server ownership has not yet resolved. */
 export function ownershipPending(
   tierLoading: boolean,

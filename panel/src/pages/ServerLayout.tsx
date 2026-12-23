@@ -305,7 +305,6 @@ export function ServerLayout() {
         </div>
       )}
       <PageHeader
-        icon={Terminal}
         title={data.displayName || data.name}
         subtitle={
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">

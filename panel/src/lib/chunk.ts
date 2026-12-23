@@ -17,7 +17,7 @@ export function isChunkLoadError(err: unknown): boolean {
 type Stamp = Pick<Storage, "getItem" | "setItem">;
 
 /** claimChunkReload declines without usable storage, because nothing would then stop a reload loop. */
-export function claimChunkReload(storage: Stamp | null, now: number): boolean {
+function claimChunkReload(storage: Stamp | null, now: number): boolean {
   if (!storage) return false;
   try {
     const last = Number(storage.getItem(RELOAD_KEY) ?? 0);

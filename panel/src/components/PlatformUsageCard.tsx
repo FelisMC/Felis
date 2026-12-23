@@ -1,4 +1,4 @@
-import { Activity, ArrowRight, Cpu, MemoryStick, type LucideIcon } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { AreaChart } from "@/components/AreaChart";
@@ -52,17 +52,15 @@ export function PlatformUsageCard({ distributed, className }: { distributed: boo
   const current = data?.current ?? null;
   const history = data?.history ?? [];
 
-  const metrics: { metric: ChartMetric; icon: LucideIcon; label: string; curve: string; value: string | null }[] = [
+  const metrics: { metric: ChartMetric; label: string; curve: string; value: string | null }[] = [
     {
       metric: "cpuMilli",
-      icon: Cpu,
       label: t("platform_cpu"),
       curve: t("platform_cpu_curve"),
       value: current && t("platform_cpu_value", { cores: cores(current.cpuMilli) }),
     },
     {
       metric: "memoryBytes",
-      icon: MemoryStick,
       label: t("platform_memory"),
       curve: t("platform_memory_curve"),
       value: current && formatBytes(current.memoryBytes),
@@ -89,10 +87,9 @@ export function PlatformUsageCard({ distributed, className }: { distributed: boo
           <>
             {usage.error != null && <RefreshError error={usage.error} className="m-3.5 mb-0" />}
             <div className="grid flex-1 grid-cols-1 divide-y divide-border/60 md:grid-cols-3 md:divide-x md:divide-y-0">
-              {metrics.map(({ metric, icon, label, curve, value }) => (
+              {metrics.map(({ metric, label, curve, value }) => (
                 <MetricTile
                   key={metric}
-                  icon={icon}
                   label={label}
                   value={value ?? t("platform_no_data")}
                   muted={value === null}
@@ -101,7 +98,6 @@ export function PlatformUsageCard({ distributed, className }: { distributed: boo
                 </MetricTile>
               ))}
               <MetricTile
-                icon={Activity}
                 label={t("platform_io_latency")}
                 muted={ioLatency == null}
                 tone={IO_TONE_VIEW[ioTone].metricTone}

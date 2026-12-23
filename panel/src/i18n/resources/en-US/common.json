@@ -10,8 +10,6 @@
   "not_authorized_title": "Not authorized",
   "not_authorized_body": "The current account lacks platform administration permissions and cannot access this page.",
   "back_to_dashboard": "Back to your dashboard",
-  "not_wired_yet": "Feature not integrated",
-  "pending_backend_prefix": "pending backend: ",
   "checking_access": "Checking access…",
   "access_unknown_title": "Unable to verify account permissions",
   "access_unknown_body": "Account information could not be loaded. Page content is unavailable until access permissions are verified.",

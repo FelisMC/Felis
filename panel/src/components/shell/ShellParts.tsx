@@ -21,7 +21,7 @@ import { PoweredBy } from "@/components/PoweredBy";
 import { phaseColor } from "@/components/PhaseBadge";
 import { type ActiveServerMeta } from "@/components/ShellContext";
 
-export const TOP_BTN = cn(
+const TOP_BTN = cn(
   "inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md border border-border bg-card px-2 text-xs font-medium text-foreground",
   "transition-[color,background-color,border-color,transform] duration-150 ease-out hover:border-muted-foreground/30 hover:bg-accent/70",
   "active:scale-[0.97] active:duration-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",

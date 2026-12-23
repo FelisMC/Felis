@@ -10,7 +10,7 @@ export function emptyCustomSource(): AuthSourceConfig {
   return { tag: "", prefix: "", url: "", api_url: "", enabled: true };
 }
 
-export function isValidEndpoint(value: string): boolean {
+function isValidEndpoint(value: string): boolean {
   try {
     const url = new URL(value);
     return value.trim() === value && ["http:", "https:"].includes(url.protocol) && !!url.hostname && !/[?#]/.test(value);

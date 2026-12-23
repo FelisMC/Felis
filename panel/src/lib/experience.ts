@@ -1,7 +1,7 @@
 import { api } from "./api";
 import type { ApiError } from "./types";
 
-export const EXPERIENCE_PATH = "felis-experience.json";
+const EXPERIENCE_PATH = "felis-experience.json";
 export type Experience = Record<string, unknown>;
 export type ExperienceField = {
   key: string;

@@ -180,7 +180,7 @@ function networkError(e: unknown): ApiError {
 }
 
 // Encode individual path segments and reject empty, dot, and parent segments before authenticated fetches.
-export function urlPath(strings: TemplateStringsArray, ...values: string[]): string {
+function urlPath(strings: TemplateStringsArray, ...values: string[]): string {
   let out = strings[0];
   values.forEach((v, i) => {
     const seg = String(v);

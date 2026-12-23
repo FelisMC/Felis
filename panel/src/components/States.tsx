@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Loader2, AlertTriangle, Inbox, ShieldX, ShieldQuestion, Construction, Moon, SearchX, RefreshCw, Snowflake } from "lucide-react";
+import { Loader2, AlertTriangle, Inbox, ShieldX, ShieldQuestion, Moon, SearchX, RefreshCw, Snowflake } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { MAX_AUTO_RESTARTS, shownPhase, type StartFailure } from "@/components/PhaseBadge";
@@ -147,22 +147,6 @@ export function NotFound({ title, body, linkTo = "/", linkLabel }: NotFoundProps
       <Link to={linkTo} className="text-xs font-medium text-primary hover:underline">
         {linkLabel ?? t("back_to_dashboard")}
       </Link>
-    </div>
-  );
-}
-
-export function PendingBackend({ endpoint, note }: { endpoint: string; note: string }) {
-  const { t } = useTranslation("common");
-  return (
-    <div className="flex flex-col items-center justify-center gap-2.5 rounded-xl border border-dashed border-border/80 bg-card/40 px-4 py-12 text-center">
-      <Construction className="h-5 w-5 text-muted-foreground" />
-      <div>
-        <p className="text-[13px] font-medium">{t("not_wired_yet")}</p>
-        <p className="mt-1 max-w-md text-xs text-muted-foreground">{note}</p>
-        <p className="mt-2 font-mono text-[11px] text-muted-foreground/80">
-          {t("pending_backend_prefix")}{endpoint}
-        </p>
-      </div>
     </div>
   );
 }

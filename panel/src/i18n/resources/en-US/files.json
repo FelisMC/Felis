@@ -1,6 +1,5 @@
 {
   "title": "Server Files",
-  "back_to_console": "Back to console",
   "disk_cleanup_hint": "Download any files to keep, then delete unneeded files. The next successful disk sample updates the startup restriction.",
   "root": "World root",
   "up": "Up",
@@ -65,7 +64,6 @@
   "delete_folder_title": "Delete the folder {{name}}?",
   "delete_file_body": "The file will be permanently deleted. Back up any required content before deletion.",
   "delete_folder_body": "The folder and all its contents will be permanently deleted. Back up any required content before deletion.",
-  "secret_config_unreadable": "config/paper-global.yml contains the shared proxy forwarding secret. Use its configuration form; raw content cannot be read or downloaded.",
   "drop_here": "Drop to upload into {{dir}}",
   "uploads_label": "Uploads",
   "uploads_title": "Uploads · {{done}} of {{total}} done",

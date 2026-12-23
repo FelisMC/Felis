@@ -1,7 +1,7 @@
 // Must match internal/naming, so the form refuses a name before the API answers 400.
 
 // RESERVED_SERVER_NAMES mirrors `reserved` in internal/naming/naming.go.
-export const RESERVED_SERVER_NAMES: readonly string[] = [
+const RESERVED_SERVER_NAMES: readonly string[] = [
   "login",
   "lobby",
   "admin",

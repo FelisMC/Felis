@@ -1,4 +1,3 @@
-import { Cpu, HardDrive, MemoryStick } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { AreaChart } from "@/components/AreaChart";
 import { MetricTile } from "@/components/MetricTile";
@@ -39,7 +38,7 @@ export function DiskUsage({ disk, diskFull = false }: { disk?: ServerDiskUsage; 
 
   return (
     <section aria-label={t("disk_title")} className="grid min-w-0">
-      <MetricTile icon={HardDrive} label={t("disk_title")} value={value} muted={!disk} tone={tone}>
+      <MetricTile label={t("disk_title")} value={value} muted={!disk} tone={tone}>
         <div className="space-y-2">
           {disk ? (
             <>
@@ -118,7 +117,7 @@ export function ResourceUsage({
       </CardHeader>
       <CardContent className="p-0">
         <div className="grid grid-cols-1 divide-y divide-border/60 md:grid-cols-3 md:divide-x md:divide-y-0">
-          <MetricTile icon={Cpu} label={t("usage_cpu")} value={cpuValue} muted={!current}>
+          <MetricTile label={t("usage_cpu")} value={cpuValue} muted={!current}>
             <AreaChart
               points={history.map((p) => ({ at: p.at, value: p.cpuMilli }))}
               label={t("usage_cpu_curve")}
@@ -126,7 +125,7 @@ export function ResourceUsage({
               idle={!running}
             />
           </MetricTile>
-          <MetricTile icon={MemoryStick} label={t("usage_memory")} value={memoryValue} muted={!current}>
+          <MetricTile label={t("usage_memory")} value={memoryValue} muted={!current}>
             <AreaChart
               points={history.map((p) => ({ at: p.at, value: p.memoryBytes }))}
               label={t("usage_memory_curve")}

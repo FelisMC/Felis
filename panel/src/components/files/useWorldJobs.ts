@@ -5,7 +5,7 @@ import type { ServerJob } from "@/lib/types";
 import { OP_POLL_MS } from "./sessionUpload";
 
 // Safety snapshots hold the world until restore starts; backup exports hold only the archive store.
-export function holdsWorld(j: ServerJob): boolean {
+function holdsWorld(j: ServerJob): boolean {
   return j.then_restore === "pending" || (j.state === "running" && j.kind !== "export_backup");
 }
 

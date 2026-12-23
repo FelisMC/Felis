@@ -1,6 +1,6 @@
 
 // Contiguous matches score highest, then tight early subsequences; -1 is no match.
-export function fuzzyScore(text: string, query: string): number {
+function fuzzyScore(text: string, query: string): number {
   const t = text.toLowerCase();
   const q = query.toLowerCase();
   if (!q) return 0;

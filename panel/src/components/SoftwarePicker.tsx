@@ -14,7 +14,7 @@ import { CustomJarField, jarPathValid } from "@/components/CustomJarField";
 export { jarPathValid };
 
 /** The order the platform offers server software in (internal/software Types). */
-export const SOFTWARE_TYPES: SoftwareType[] = ["paper", "purpur", "fabric", "quilt", "forge", "neoforge", "vanilla", "custom"];
+const SOFTWARE_TYPES: SoftwareType[] = ["paper", "purpur", "fabric", "quilt", "forge", "neoforge", "vanilla", "custom"];
 
 /** Types that pick a build (Paper, Purpur) or a loader version on top of the game version. */
 const WITH_BUILDS: SoftwareType[] = ["paper", "purpur", "fabric", "quilt", "forge", "neoforge"];

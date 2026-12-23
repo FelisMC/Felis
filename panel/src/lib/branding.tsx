@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import type { PublicBranding } from "@/lib/types";
 
-export const DEFAULT_BRANDING: PublicBranding = { name: "Felis", notice: "", show_powered_by: true, logo: null, background: null };
+const DEFAULT_BRANDING: PublicBranding = { name: "Felis", notice: "", show_powered_by: true, logo: null, background: null };
 
 type BrandingState = {
   branding: PublicBranding;

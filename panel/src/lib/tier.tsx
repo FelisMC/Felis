@@ -28,7 +28,7 @@ export interface TierState extends AuthState {
 // A tab returning to view re-checks /me at most this often.
 const REVALIDATE_EVERY_MS = 60_000;
 // A role refusal re-checks at most this often, so polling a refused route does not re-read /me every time.
-export const ACCESS_RECHECK_MS = 10_000;
+const ACCESS_RECHECK_MS = 10_000;
 
 const TierContext = createContext<TierState>({
   identity: null,

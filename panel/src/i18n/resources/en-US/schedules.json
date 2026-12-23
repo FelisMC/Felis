@@ -1,7 +1,6 @@
 {
   "title": "Scheduled tasks",
   "subtitle": "Run a sequence of steps on a schedule: console commands, delays, start, stop, restart, force stop and backup.",
-  "back_to_console": "Back to console",
   "not_yours_title": "No permission to manage scheduled tasks",
   "not_yours_body": "Only the owner or an admin can view and change this server's scheduled tasks.",
   "new_task": "New task",

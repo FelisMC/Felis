@@ -65,7 +65,6 @@ export function LobbyPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        icon={DoorOpen}
         title={t(noLobby ? "title_no_lobby" : "title")}
         subtitle={t(noLobby ? "subtitle_no_lobby" : "subtitle")}
         tabs={
