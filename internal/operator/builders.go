@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
@@ -174,15 +175,6 @@ func healthHandler(server *v1alpha1.MinecraftServer) corev1.ProbeHandler {
 	return corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromInt32(GamePort)}}
 }
 
-// buildStatefulSet supplies shutdown grace; the reconciler flushes over RCON before scaling down.
-func buildStatefulSet(server *v1alpha1.MinecraftServer, replicas int32, felisImage string, gateProbe ...string) (*appsv1.StatefulSet, error) {
-	o := podOptions{FelisImage: felisImage}
-	if len(gateProbe) > 0 {
-		o.GateProbe = gateProbe[0]
-	}
-	return buildStatefulSetWith(server, replicas, o)
-}
-
 var errNoFelisImage = errors.New("the operator has no FELIS_IMAGE, so the egress gate cannot be added to the game pod")
 
 type podOptions struct {
@@ -192,7 +184,8 @@ type podOptions struct {
 	ArtifactCache string
 }
 
-func buildStatefulSetWith(server *v1alpha1.MinecraftServer, replicas int32, o podOptions) (*appsv1.StatefulSet, error) {
+// buildStatefulSet supplies shutdown grace; the reconciler flushes over RCON before scaling down.
+func buildStatefulSet(server *v1alpha1.MinecraftServer, replicas int32, o podOptions) (*appsv1.StatefulSet, error) {
 	felisImage := o.FelisImage
 	if felisImage == "" {
 		return nil, errNoFelisImage
@@ -400,7 +393,7 @@ func buildEnv(server *v1alpha1.MinecraftServer) []corev1.EnvVar {
 		env = append(env, corev1.EnvVar{Name: "JAVA_MEMORY", Value: mem})
 	}
 	if len(server.Spec.JavaFlags) > 0 {
-		env = append(env, corev1.EnvVar{Name: "JAVA_FLAGS", Value: joinFlags(server.Spec.JavaFlags)})
+		env = append(env, corev1.EnvVar{Name: "JAVA_FLAGS", Value: strings.Join(server.Spec.JavaFlags, " ")})
 	}
 	for _, e := range server.Spec.Env {
 		env = append(env, corev1.EnvVar{Name: e.Name, Value: e.Value})
@@ -563,15 +556,4 @@ func initContainerResources() corev1.ResourceRequirements {
 			corev1.ResourceMemory: resource.MustParse("128Mi"),
 		},
 	}
-}
-
-func joinFlags(flags []string) string {
-	out := ""
-	for i, f := range flags {
-		if i > 0 {
-			out += " "
-		}
-		out += f
-	}
-	return out
 }

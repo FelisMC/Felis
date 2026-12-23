@@ -26,10 +26,10 @@ const maxLogLineBytes = 256 * 1024
 const sseHeartbeat = ": keepalive\n\n"
 
 // heartbeatInterval must stay below Cloudflare's approximately 100-second idle timeout.
-var heartbeatInterval = 25 * time.Second
+const heartbeatInterval = 25 * time.Second
 
 // writeTimeout bounds stalled clients, whose closed receive windows do not cancel r.Context().
-var writeTimeout = 30 * time.Second
+const writeTimeout = 30 * time.Second
 
 // Periodic authorization checks and a maximum lifetime bound access after revocation.
 var (

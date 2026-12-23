@@ -223,7 +223,7 @@ func connectDB(ctx context.Context, url string) error {
 
 // totpUnderFactorKey refuses while a TOTP secret still opens only with a key derived from the ops or proxy token.
 func (c *inClusterNodeControl) totpUnderFactorKey(ctx context.Context) error {
-	key := deriveFactorSecretKey(os.Getenv("FELIS_FACTOR_KEY"))
+	key := deriveFactorSecretKey()
 	if key == nil {
 		return errors.New("felis-api has no dedicated TOTP key (Secret felis-factor-key)")
 	}

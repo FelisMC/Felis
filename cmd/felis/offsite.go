@@ -210,7 +210,7 @@ func offsiteSync(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) int 
 	ifConfigured := fs.Bool("if-configured", false, "exit 0 without copying when no [offsite] bucket is configured")
 	dbDir := fs.String("db-dir", dbbackup.DefaultDir, `database bundle directory ("" copies no bundles)`)
 	stateDir := fs.String("state-dir", dbbackup.DefaultStateDir, `host state directory bundled into the database bundle taken after archives are copied ("" for none)`)
-	registry := fs.String("registry", "", `host[:port] of the registry whose user images are copied (default: the in-cluster registry's loopback hostPort; "off" copies none)`)
+	registry := fs.String("registry", "", `host[:port] of the registry whose user images are copied (default: the in-cluster registry's Service; "off" copies none)`)
 	uploadsDir := fs.String("uploads-dir", "", "host directory of the submission uploads volume (default: resolved from the uploads PVC through the cluster)")
 	uploadsPVC := fs.String("uploads-pvc", platform.UploadsPVCName, `the submission uploads PVC, in the control-plane namespace ("" copies no uploads)`)
 	statusFile := fs.String("status-file", offsite.DefaultStatusFile, "where the result of this run is recorded for the watchdog and `status`")
@@ -323,7 +323,7 @@ type offsiteSources struct {
 	uploadsDir, uploadsPVC            string
 }
 
-// Bound each sync pass below the systemd timeout; the timer prevents overlapping passes.
+// offsiteRunLimit ends a pass before the next daily run, which the CronJob would skip while this one is still going.
 const offsiteRunLimit = 23 * time.Hour
 
 func runOffsiteSync(cfg *config.Config, env *offsiteEnv, src offsiteSources, lease *offsite.Lease, log io.Writer) (offsite.Result, error) {
@@ -357,7 +357,7 @@ func runOffsiteSync(cfg *config.Config, env *offsiteEnv, src offsiteSources, lea
 		}
 		uploadsDir = dir
 	}
-	drv, err := openStore(ctx, cfg.Database.URL, false)
+	drv, err := openStore(ctx, cfg.Database.URL)
 	if err != nil {
 		return offsite.Result{}, fmt.Errorf("open database: %w", err)
 	}
@@ -419,7 +419,7 @@ func offsiteSnapshot(db config.DatabaseConfig, ns, dir, stateDir string, log io.
 		defer cancel()
 		path, err := dbbackup.Backup(ctx, dbbackup.BackupOptions{
 			DatabaseURL: db.URL, Tools: tools, Dir: dir, Label: dbbackup.LabelOffsite,
-			Keep: defaultKeep[dbbackup.LabelOffsite], StateDir: stateDir, Version: resolvedVersion(),
+			Keep: defaultKeep[dbbackup.LabelOffsite], StateDir: stateDir, Version: version,
 			ExportServers: serverExport(ns), RequireServers: true, FactorKey: os.Getenv("FELIS_FACTOR_KEY"), Log: log,
 		})
 		if err == nil {
@@ -489,7 +489,7 @@ func resolveVolumeDir(ctx context.Context, ns, pvcName string, kind volumeKind, 
 }
 
 // kubeletRoot is where the kubelet mounts pod volumes (k3s keeps the default).
-var kubeletRoot = "/var/lib/kubelet"
+const kubeletRoot = "/var/lib/kubelet"
 
 func csiMountDir(root, pv string) (string, error) {
 	matches, err := filepath.Glob(filepath.Join(root, "pods", "*", "volumes", "kubernetes.io~csi", pv, "mount"))
@@ -1001,7 +1001,7 @@ func offsiteFetchWorlds(fs *flag.FlagSet, args []string, stdout, stderr io.Write
 		}
 		archives, where = offsite.DirArchives(dir), dir
 	}
-	drv, err := openStore(ctx, cfg.Database.URL, false)
+	drv, err := openStore(ctx, cfg.Database.URL)
 	if err != nil {
 		fmt.Fprintf(stderr, "felis offsite fetch-worlds: open database: %v\n", err)
 		return 1

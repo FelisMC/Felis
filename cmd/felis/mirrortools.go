@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -22,9 +21,7 @@ import (
 // defaultBuildToolsStatus records mirror-build-tools' last run, from which the watchdog tells a stale vulnerability database.
 const defaultBuildToolsStatus = "/var/lib/felis/build-tools/status.json"
 
-var readCustomImages = readCustomImagesSetting
-
-// Mirror build tools and Java runtimes using platform credentials through the registry loopback port.
+// cmdMirrorBuildTools copies the build tools and Java runtimes into the registry with the platform credential.
 func cmdMirrorBuildTools(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("mirror-build-tools", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -54,7 +51,7 @@ func cmdMirrorBuildTools(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	withBuildTools, err := resolveIncludeBuildTools(ctx, *includeBuildTools, cfg, readCustomImages)
+	withBuildTools, err := resolveIncludeBuildTools(ctx, *includeBuildTools, cfg, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "felis mirror-build-tools: %v\n", err)
 		return 2
@@ -100,49 +97,37 @@ func cmdMirrorBuildTools(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func readCustomImagesSetting(ctx context.Context, dbURL string) (bool, bool) {
-	if dbURL == "" {
-		return false, false
+// effectiveCustomImages prefers the panel's choice; with an error it returns felis.toml's.
+func effectiveCustomImages(ctx context.Context, cfg *config.Config) (bool, error) {
+	def := cfg.Features.DefaultCustomImages()
+	if cfg.Database.URL == "" {
+		return def, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	drv, err := store.Open(ctx, dbURL)
+	drv, err := store.Open(ctx, cfg.Database.URL)
 	if err != nil {
-		return false, false
+		return def, err
 	}
 	defer drv.Close()
-	var raw []byte
-	if err := drv.DB().QueryRowContext(ctx, `SELECT value FROM platform_settings WHERE key = 'platform_features'`).Scan(&raw); err != nil {
-		return false, false
+	stored, err := readStoredFeatures(ctx, drv.DB())
+	if err != nil || stored == nil {
+		return def, err
 	}
-	var parsed struct {
-		CustomImages bool `json:"customImages"`
-	}
-	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return false, false
-	}
-	return parsed.CustomImages, true
+	return stored.CustomImages, nil
 }
 
-func effectiveCustomImages(ctx context.Context, cfg *config.Config, readSetting func(context.Context, string) (bool, bool)) bool {
-	if cfg == nil {
-		return false
-	}
-	if readSetting != nil && cfg.Database.URL != "" {
-		if enabled, found := readSetting(ctx, cfg.Database.URL); found {
-			return enabled
-		}
-	}
-	return cfg.Features.DefaultCustomImages()
-}
-
-func resolveIncludeBuildTools(ctx context.Context, mode string, cfg *config.Config, readSetting func(context.Context, string) (bool, bool)) (bool, error) {
+func resolveIncludeBuildTools(ctx context.Context, mode string, cfg *config.Config, stderr io.Writer) (bool, error) {
 	switch strings.TrimSpace(mode) {
 	case "", "auto":
 		if cfg == nil {
 			return true, nil
 		}
-		return effectiveCustomImages(ctx, cfg, readSetting), nil
+		enabled, err := effectiveCustomImages(ctx, cfg)
+		if err != nil {
+			fmt.Fprintf(stderr, "felis mirror-build-tools: the custom image setting is unreadable, felis.toml stands: %v\n", err)
+		}
+		return enabled, nil
 	case "true":
 		return true, nil
 	case "false":

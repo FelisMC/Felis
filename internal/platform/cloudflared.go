@@ -196,7 +196,7 @@ func apiPodSelector() metav1.LabelSelector {
 // apiInternalRule admits control, build, login, and maintenance callers to felis-api:8081; p must already carry defaults.
 func apiInternalRule(p Params) networkingv1.NetworkPolicyIngressRule {
 	tcp := corev1.ProtocolTCP
-	port := intstr.FromInt32(apiInternalPort)
+	port := intstr.FromInt32(APIInternalPort)
 	maintenanceSel := metav1.LabelSelector{
 		MatchExpressions: []metav1.LabelSelectorRequirement{{
 			Key:      v1alpha1.LabelManagedBy,

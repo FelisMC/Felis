@@ -16,6 +16,7 @@ import (
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/dbbackup"
+	"felis.lolicon.best/internal/offsite"
 	"felis.lolicon.best/internal/platform"
 	"felis.lolicon.best/internal/retention"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -170,7 +171,7 @@ func dbBackup(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.Wr
 	}
 	o := dbbackup.BackupOptions{
 		DatabaseURL: db.URL, Tools: tools, Dir: *dir, Label: *label, Keep: *keep,
-		StateDir: *stateDir, Version: resolvedVersion(), Log: stderr,
+		StateDir: *stateDir, Version: version, Log: stderr,
 		MetricsFile: *metrics, Record: true,
 	}
 	if !*noServers {
@@ -246,7 +247,7 @@ func dbRestore(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.W
 	_, safety, err := dbbackup.Restore(ctx, dbbackup.RestoreOptions{
 		DatabaseURL: db.URL, Tools: tools, Bundle: bundle, Dir: *dir, Force: *force, SkipSafetyBackup: *noSafety,
 		Safety: dbbackup.BackupOptions{Keep: defaultKeep[dbbackup.LabelPreRestore], StateDir: *stateDir,
-			Version: resolvedVersion(), ExportServers: serverExport(cfg.K8s.Namespace)},
+			Version: version, ExportServers: serverExport(cfg.K8s.Namespace)},
 		Log: stderr,
 	})
 	if err != nil {
@@ -323,7 +324,7 @@ func dbList(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.Writ
 	}
 	now := time.Now()
 	for _, b := range all {
-		fmt.Fprintf(stdout, "%-50s %-12s %10s  %s ago\n", b.Name, b.Label, humanBytes(b.Size), dbbackup.Age(now.Sub(b.Created)))
+		fmt.Fprintf(stdout, "%-50s %-12s %10s  %s ago\n", b.Name, b.Label, offsite.HumanBytes(b.Size), dbbackup.Age(now.Sub(b.Created)))
 	}
 	return 0
 }
@@ -386,7 +387,7 @@ func dbAuditExport(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) in
 }
 
 func exportAudit(ctx context.Context, url string, since, until time.Time, w io.Writer) (int, error) {
-	drv, err := openStore(ctx, url, false)
+	drv, err := openStore(ctx, url)
 	if err != nil {
 		return 0, fmt.Errorf("open database: %w", err)
 	}
@@ -406,19 +407,6 @@ func parseExportBound(v string) (time.Time, error) {
 		return t.UTC(), nil
 	}
 	return time.Time{}, fmt.Errorf("%q is neither a day (2026-01-31) nor an RFC 3339 instant (2026-01-31T12:00:00Z)", v)
-}
-
-func humanBytes(n int64) string {
-	const unit = 1024
-	if n < unit {
-		return fmt.Sprintf("%d B", n)
-	}
-	div, exp := int64(unit), 0
-	for m := n / unit; m >= unit; m /= unit {
-		div *= unit
-		exp++
-	}
-	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
 }
 
 // dbCheck exits 1 when the newest daily bundle is missing or older than -max-age.

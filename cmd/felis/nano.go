@@ -56,7 +56,7 @@ func cmdNano(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	drv, err := openStore(ctx, cfg.Database.URL, false)
+	drv, err := openStore(ctx, cfg.Database.URL)
 	if err != nil {
 		fmt.Fprintln(stderr, "felis nano:", err)
 		return 1
@@ -91,7 +91,7 @@ func cmdNano(args []string, stdout, stderr io.Writer) int {
 	panelSrv := newAPIServer("", a.WrapAdminEdgeGuard(panel.Handler(a.ExternalHandler(), cfg.Server.RootDomain,
 		defaultPanelHostname(cfg.Server.RootDomain, cfg.Auth.PanelHostname),
 		defaultAdminHostname(cfg.Server.RootDomain, cfg.Auth.AdminHostname),
-		cfg.Velocity.GamePort, cfg.Velocity.GameVersion, resolvedVersion(), panel.Topology{Nano: true})))
+		cfg.Velocity.GamePort, cfg.Velocity.GameVersion, version, panel.Topology{Nano: true})))
 	fmt.Fprintf(stderr, "felis nano: hasJoined and the proxy plugin on %s; panel on port %d, operators sign in at %s\n",
 		*listen, *panelPort, httpsOrigin(defaultAdminHostname(cfg.Server.RootDomain, cfg.Auth.AdminHostname), *publicPort))
 	defer a.WaitAsyncMail()
@@ -126,7 +126,7 @@ func nanoAPI(cfg *config.Config, repo api.Repo, publicPort int, auditExport func
 		Nano:                        true,
 		Repo:                        repo,
 		Internal:                    internal,
-		FactorSecretKey:             deriveFactorSecretKey(os.Getenv("FELIS_FACTOR_KEY")),
+		FactorSecretKey:             deriveFactorSecretKey(),
 		LegacyFactorKeys:            deriveLegacyFactorKeys(internal),
 		Mailer:                      mailer,
 		RootDomain:                  cfg.Server.RootDomain,
@@ -231,7 +231,7 @@ func cmdNanoSetup(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	drv, err := openStore(ctx, cfg.Database.URL, false)
+	drv, err := openStore(ctx, cfg.Database.URL)
 	if err != nil {
 		fmt.Fprintln(stderr, "felis nano setup:", err)
 		return 1

@@ -32,7 +32,7 @@ type statusEnv struct {
 }
 
 func printStatus(ctx context.Context, env statusEnv, out io.Writer) {
-	fmt.Fprintf(out, "felis %s on %s at %s\n", resolvedVersion(), env.host, env.now.UTC().Format("2006-01-02 15:04 UTC"))
+	fmt.Fprintf(out, "felis %s on %s at %s\n", version, env.host, env.now.UTC().Format("2006-01-02 15:04 UTC"))
 	statusCluster(ctx, env, out)
 	statusServers(ctx, env, out)
 }

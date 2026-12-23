@@ -14,8 +14,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// The file is the pure core, with no bubbletea, so it is unit tested against a controller-runtime fake client; tui_halt.go only calls into it.
-
 type haltableServer struct {
 	name   string
 	phase  string

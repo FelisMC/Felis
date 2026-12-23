@@ -185,10 +185,12 @@ func (a *API) handleSetEntryPolicy(w http.ResponseWriter, r *http.Request) {
 			writeLookupError(w, r, err)
 			return
 		}
-		if rec, err := a.Repo.ServerByName(r.Context(), name); err != nil {
+		rec, err := a.Repo.ServerByName(r.Context(), name)
+		if err != nil {
 			writeLookupError(w, r, err)
 			return
-		} else if rec.Retire != nil && rec.Retire.Delete {
+		}
+		if rec.Retire != nil && rec.Retire.Delete {
 			writeError(w, r, newError(http.StatusConflict, "entry_target_retiring", "%s is being deleted; choose another server", name))
 			return
 		}

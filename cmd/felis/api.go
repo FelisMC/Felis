@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -126,7 +127,7 @@ func cmdAPI(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	metrics.SetBuildInfo("api", resolvedVersion())
+	metrics.SetBuildInfo("api", version)
 
 	internalAuth, err := loadAPIInternalTokens(stderr)
 	if err != nil {
@@ -209,14 +210,19 @@ func cmdAPI(args []string, stdout, stderr io.Writer) int {
 	externalHandler := a.WrapAdminEdgeGuard(panel.Handler(a.ExternalHandler(), cfg.Server.RootDomain,
 		defaultPanelHostname(cfg.Server.RootDomain, cfg.Auth.PanelHostname),
 		defaultAdminHostname(cfg.Server.RootDomain, cfg.Auth.AdminHostname),
-		cfg.Velocity.GamePort, cfg.Velocity.GameVersion, resolvedVersion(), panel.Topology{Distributed: distribution != nil, ControllerHA: distribution != nil && os.Getenv("FELIS_CONTROLLER_HA") == "true", NoLobby: cfg.Velocity.LobbyImage == ""}))
+		cfg.Velocity.GamePort, cfg.Velocity.GameVersion, version, panel.Topology{Distributed: distribution != nil, ControllerHA: distribution != nil && os.Getenv("FELIS_CONTROLLER_HA") == "true", NoLobby: cfg.Velocity.LobbyImage == ""}))
 	servers, errc := startAPIListeners(*internalAddr, cfg.Server.Listen, *httpsAddr, *metricsAddr, *tlsCert, *tlsKey, a, externalHandler, stdout)
 
 	if fileStage != nil {
-		go expireFileSessions(ctx, fileStage, fileSessionSweep, stderr)
+		go every(ctx, 10*time.Minute, func() {
+			if n := fileStage.Expire(); n > 0 {
+				fmt.Fprintf(stderr, "felis api: dropped %d upload session(s) left idle for %s\n", n, fileedit.SessionIdle)
+			}
+		})
 	}
 	if exporter != nil {
-		go expireExports(ctx, a, exportSweep)
+		// A stalled export Job blocks its server's start until the Job's deadline.
+		go every(ctx, time.Minute, a.ExpireExports)
 	}
 	loops := newAPILeaderLoops(a, cfg, drv.DB(), cl, cluster, builder, submissions, archive, repo, jobStatus, rcfg, diskFiles, backuper, distribution, stderr)
 	go leadLoops(ctx, clientset, podNamespace(), loops, stderr)
@@ -471,7 +477,7 @@ func buildAPIHandler(d apiBuildDeps, stderr io.Writer) (*api.API, error) {
 		Logs:                    api.NewK8sLogStreamer(d.clientset, cfg.K8s.Namespace),
 		BuildLogs:               api.NewK8sBuildLogStreamer(d.clientset, cfg.Registry.BuildNamespace),
 		Internal:                d.internalAuth,
-		FactorSecretKey:         deriveFactorSecretKey(os.Getenv("FELIS_FACTOR_KEY")),
+		FactorSecretKey:         deriveFactorSecretKey(),
 		LegacyFactorKeys:        deriveLegacyFactorKeys(d.internalAuth),
 		Builder:                 d.builder,
 		Images:                  imagePinner(cfg.Registry.URL),
@@ -622,18 +628,29 @@ func startAPIListeners(internalAddr, externalAddr, httpsAddr, metricsAddr, tlsCe
 func newAPILeaderLoops(a *api.API, cfg *config.Config, db *sql.DB, cl client.Client, cluster *api.K8sCluster, builder *build.Builder, submissions *submit.Manager, archive *api.ArchivePolicy, repo *api.PGRepo, jobStatus *api.K8sJobStatus, rcfg reaper.Config, diskFiles *fileedit.Editor, backuper api.Backuper, distribution *distributed.Manager, stderr io.Writer) func(context.Context) {
 	// These loops run only in the felis-api instance holding the lease (leadLoops).
 	return func(ctx context.Context) {
+		loop := func(interval time.Duration, name string, run func(context.Context) error) {
+			go every(ctx, interval, func() {
+				if err := run(ctx); err != nil {
+					fmt.Fprintf(stderr, "felis api: %s: %v\n", name, err)
+				}
+			})
+		}
 		go keepPlayerEntry(ctx, cl, cfg, stderr)
 		go sampleUsage(ctx, a, stderr)
 		if diskFiles != nil {
 			go sampleDiskUsage(ctx, cluster, diskFiles, stderr)
 		}
-		go reconcileBuilds(ctx, builder, stderr)
-		go settleRestoreChains(ctx, a, stderr)
-		go settleLiveBackups(ctx, a, stderr)
-		go runSchedules(ctx, a, stderr)
-		go notifyServerEvents(ctx, a, stderr)
+		loop(15*time.Second, "build reconcile", func(ctx context.Context) error {
+			_, err := builder.SyncAll(ctx)
+			return err
+		})
+		loop(5*time.Second, "restore chains", a.SettleRestoreChains)
+		loop(2*time.Second, "live backups", a.SettleLiveBackups)
+		loop(15*time.Second, "scheduled tasks", a.RunSchedules)
+		loop(15*time.Second, "lifecycle mail", a.NotifyServerEvents)
 		if backuper != nil {
-			go scheduleBackups(ctx, &api.BackupScheduler{API: a, Store: repo, Jobs: jobStatus, Every: rcfg.ScheduledEvery}, stderr)
+			scheduler := &api.BackupScheduler{API: a, Store: repo, Jobs: jobStatus, Every: rcfg.ScheduledEvery}
+			loop(2*time.Minute, "scheduled backups", scheduler.Tick)
 		} else {
 			fmt.Fprintln(stderr, "felis api: scheduled backups off (needs the backup executor)")
 		}
@@ -646,7 +663,7 @@ func newAPILeaderLoops(a *api.API, cfg *config.Config, db *sql.DB, cl client.Cli
 		}, retentionInterval, slog.Default())
 		if distribution != nil {
 			go reconcileDistribution(ctx, distribution, stderr)
-			go runFailover(ctx, a, stderr)
+			loop(30*time.Second, "failover", a.FailoverTick)
 		}
 	}
 }
@@ -733,20 +750,22 @@ func probeBuildUserNamespaces(ctx context.Context, jobs *build.K8sJobs, cfg buil
 }
 
 // deriveFactorSecretKey loads only the dedicated factor key, never a rotatable service token; without it TOTP enrollment is refused.
-func deriveFactorSecretKey(explicit string) []byte {
-	if s := strings.TrimSpace(explicit); len(s) >= 32 {
-		return authfactor.DeriveKey([]byte(s))
-	}
-	keyFile := strings.TrimSpace(os.Getenv("FELIS_FACTOR_KEY_FILE"))
-	if keyFile == "" {
-		keyFile = "/etc/felis/factor.key"
-	}
-	if raw, err := os.ReadFile(keyFile); err == nil {
-		if s := strings.TrimSpace(string(raw)); len(s) >= 32 {
+func deriveFactorSecretKey() []byte {
+	for _, s := range []string{strings.TrimSpace(os.Getenv("FELIS_FACTOR_KEY")), readFactorKeyFile()} {
+		if len(s) >= 32 {
 			return authfactor.DeriveKey([]byte(s))
 		}
 	}
 	return nil
+}
+
+// readFactorKeyFile returns "" when this host or pod has no factor key file.
+func readFactorKeyFile() string {
+	raw, err := os.ReadFile(cmp.Or(strings.TrimSpace(os.Getenv("FELIS_FACTOR_KEY_FILE")), "/etc/felis/factor.key"))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(raw))
 }
 
 // reportTOTPMigration moves legacy TOTP secrets onto the factor key and names the users whose secrets no key opens.
@@ -851,125 +870,16 @@ func fileEditConfig(cfg *config.Config, image string) fileedit.Config {
 	}
 }
 
-func reconcileBuilds(ctx context.Context, b *build.Builder, stderr io.Writer) {
-	t := time.NewTicker(15 * time.Second)
+// every calls fn once per interval until ctx ends.
+func every(ctx context.Context, interval time.Duration, fn func()) {
+	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if _, err := b.SyncAll(ctx); err != nil {
-				fmt.Fprintf(stderr, "felis api: build reconcile: %v\n", err)
-			}
-		}
-	}
-}
-
-func settleLiveBackups(ctx context.Context, a *api.API, stderr io.Writer) {
-	t := time.NewTicker(2 * time.Second)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			if err := a.SettleLiveBackups(ctx); err != nil {
-				fmt.Fprintf(stderr, "felis api: live backups: %v\n", err)
-			}
-		}
-	}
-}
-
-func settleRestoreChains(ctx context.Context, a *api.API, stderr io.Writer) {
-	t := time.NewTicker(5 * time.Second)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			if err := a.SettleRestoreChains(ctx); err != nil {
-				fmt.Fprintf(stderr, "felis api: restore chains: %v\n", err)
-			}
-		}
-	}
-}
-
-func runSchedules(ctx context.Context, a *api.API, stderr io.Writer) {
-	t := time.NewTicker(15 * time.Second)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			if err := a.RunSchedules(ctx); err != nil {
-				fmt.Fprintf(stderr, "felis api: scheduled tasks: %v\n", err)
-			}
-		}
-	}
-}
-
-func notifyServerEvents(ctx context.Context, a *api.API, stderr io.Writer) {
-	t := time.NewTicker(15 * time.Second)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			if err := a.NotifyServerEvents(ctx); err != nil {
-				fmt.Fprintf(stderr, "felis api: lifecycle mail: %v\n", err)
-			}
-		}
-	}
-}
-
-func scheduleBackups(ctx context.Context, s *api.BackupScheduler, stderr io.Writer) {
-	t := time.NewTicker(2 * time.Minute)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			if err := s.Tick(ctx); err != nil {
-				fmt.Fprintf(stderr, "felis api: scheduled backups: %v\n", err)
-			}
-		}
-	}
-}
-
-const fileSessionSweep = 10 * time.Minute
-
-func expireFileSessions(ctx context.Context, s *fileedit.Stage, every time.Duration, stderr io.Writer) {
-	t := time.NewTicker(every)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			if n := s.Expire(); n > 0 {
-				fmt.Fprintf(stderr, "felis api: dropped %d upload session(s) left idle for %s\n", n, fileedit.SessionIdle)
-			}
-		}
-	}
-}
-
-const exportSweep = time.Minute
-
-// expireExports runs the export sweep (api.API.ExpireExports) on a ticker; a stalled export Job would otherwise block server start until its deadline.
-func expireExports(ctx context.Context, a interface{ ExpireExports() }, every time.Duration) {
-	t := time.NewTicker(every)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			a.ExpireExports()
+			fn()
 		}
 	}
 }

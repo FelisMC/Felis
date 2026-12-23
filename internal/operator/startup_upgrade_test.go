@@ -24,7 +24,7 @@ func TestRunningServerKeepsItsPodUntilRestart(t *testing.T) {
 			JavaMemory:   "4G",
 		},
 	}
-	existing, err := buildStatefulSetWith(server, 1, podOptions{FelisImage: "felis:old"})
+	existing, err := buildStatefulSet(server, 1, podOptions{FelisImage: "felis:old"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func TestRunningServerKeepsItsPodUntilRestart(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(existing.DeepCopy()).Build()
 			r := &Reconciler{Client: c, FelisImage: "felis:new"}
-			desired, err := buildStatefulSetWith(resized, 1, podOptions{FelisImage: "felis:new"})
+			desired, err := buildStatefulSet(resized, 1, podOptions{FelisImage: "felis:new"})
 			if err != nil {
 				t.Fatal(err)
 			}

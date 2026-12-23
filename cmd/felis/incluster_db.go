@@ -364,7 +364,7 @@ func restoreClusterDatabase(ctx context.Context, cl client.Client, ns, cfgPath, 
 	}
 	opts := dbbackup.RestoreOptions{
 		DatabaseURL: db.URL, Tools: tools, Bundle: bundle, Dir: dir, SkipSafetyBackup: skipSafety,
-		Safety: dbbackup.BackupOptions{Keep: defaultKeep[dbbackup.LabelPreRestore], Version: resolvedVersion()},
+		Safety: dbbackup.BackupOptions{Keep: defaultKeep[dbbackup.LabelPreRestore], Version: version},
 		Log:    out,
 	}
 	for try := 1; ; try++ {

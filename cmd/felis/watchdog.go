@@ -198,7 +198,12 @@ func watchdogProbes(ctx context.Context, w watchdogFlags, cfg *config.Config, no
 	if cfg.Offsite.Enabled() {
 		add(watchdog.OffsiteFinding(w.offsiteStatus, now))
 	}
-	if usesMirroredScanDB(cfg, effectiveCustomImages(ctx, cfg, readCustomImages)) {
+	customImages, err := effectiveCustomImages(ctx, cfg)
+	if err != nil && ownersErr == nil {
+		f := watchdog.PostgresDown(err)
+		add(&f)
+	}
+	if usesMirroredScanDB(cfg, customImages) {
 		switch {
 		case w.toolsStatus != "":
 			add(watchdog.ScanDBFinding(w.toolsStatus, now))

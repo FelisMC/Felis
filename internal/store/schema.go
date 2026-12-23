@@ -77,14 +77,6 @@ func ReadSchema(ctx context.Context, d Driver) (Schema, error) {
 	return CompareSchema(applied, migrations), nil
 }
 
-func CheckSchema(ctx context.Context, d Driver) error {
-	s, err := ReadSchema(ctx, d)
-	if err != nil {
-		return err
-	}
-	return s.Err()
-}
-
 func versionList(vs []int) string {
 	parts := make([]string, len(vs))
 	for i, v := range vs {

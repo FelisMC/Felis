@@ -66,7 +66,7 @@ func TestChartGamePoliciesSelectOperatorPods(t *testing.T) {
 			t.Errorf("the chart renders no %s", c.policy)
 			continue
 		}
-		sts, err := buildStatefulSet(c.server, 1, "felis:test")
+		sts, err := buildStatefulSet(c.server, 1, podOptions{FelisImage: "felis:test"})
 		if err != nil {
 			t.Fatalf("buildStatefulSet: %v", err)
 		}

@@ -12,8 +12,8 @@ import (
 	"felis.lolicon.best/internal/build"
 )
 
-// maxScanDocument bounds each document scan-gate reads, far above a modpack report; a variable so tests can shrink it.
-var maxScanDocument int64 = 64 << 20
+// maxScanDocument bounds each document scan-gate reads, far above a modpack report.
+const maxScanDocument int64 = 64 << 20
 
 // Exit 1 for blocking findings and 2 for unreadable reports; either prevents publishing.
 func cmdScanGate(args []string, stdout, stderr io.Writer) int {

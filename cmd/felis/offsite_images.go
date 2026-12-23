@@ -22,7 +22,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// Read registry data anonymously and restore with platform credentials over loopback.
+// registryImages reads the registry anonymously and restores with the platform credential.
 type registryImages struct {
 	host   string
 	index  *registryprune.Client
@@ -158,7 +158,7 @@ func registryWriteCredential(secrets string) (string, string, error) {
 func offsiteFetchImages(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) int {
 	cfgPath := fs.String("config", "/etc/felis/felis.toml", "path to felis.toml (the host copy)")
 	envFile := fs.String("env-file", defaultOffsiteEnvFile, "file with the [offsite] secrets, for variables not already set")
-	registry := fs.String("registry", "", "host[:port] of the registry to push into (default: the loopback hostPort of the in-cluster registry)")
+	registry := fs.String("registry", "", "host[:port] of the registry to push into (default: the in-cluster registry's Service)")
 	secrets := fs.String("secrets-env", "/etc/felis/secrets.env", "installer secrets file holding REGISTRY_PLATFORM_TOKEN, read when FELIS_REGISTRY_PASSWORD is unset")
 	at := fs.String("at", "", "registry index version to restore (default: the newest; `felis offsite list` shows them)")
 	if err := fs.Parse(args); err != nil {

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -44,13 +43,7 @@ func cmdSetup(args []string, stdout, stderr io.Writer) int {
 	}
 	defer setup.drv.Close()
 
-	// A failed login or lobby must not keep the operator from opening the panel to diagnose it.
-	var games bytes.Buffer
-	if err := provisionSystemServers(ctx, setup.cfg, &games); err != nil {
-		fmt.Fprintf(&games, "felis setup: Minecraft services need attention: %v\n", err)
-	}
-
-	stdout.Write(games.Bytes())
+	provisionSystemServers(ctx, setup.cfg, stdout)
 	panelURL := setupPanelURL(setup.cfg, *publicHost)
 	if err := runHeadlessSetup(ctx, setup.repo, panelURL, accountableOSUser(), setup.adminExists, *newLink, stdout); err != nil {
 		fmt.Fprintf(stderr, "felis setup: %v\n", err)
@@ -144,18 +137,16 @@ func firstNonLoopbackIPv4() string {
 	return ""
 }
 
-func provisionSystemServers(ctx context.Context, cfg *config.Config, out io.Writer) error {
-	fail := func(format string, args ...any) error {
-		fmt.Fprintf(out, "\nfelis setup: "+format+"\n", args...)
-		return nil
-	}
+// provisionSystemServers prints its failures, so setup still reaches the panel link.
+func provisionSystemServers(ctx context.Context, cfg *config.Config, out io.Writer) {
 	if cfg.Velocity.LoginImage == "" && cfg.Velocity.LobbyImage == "" {
-		return nil
+		return
 	}
 	cl, err := buildSystemServerClient()
 	if err != nil {
-		return fail("could not reach the cluster to provision the login/lobby system servers: %v\n"+
-			"Re-run `sudo felis setup` on the control-plane host once the cluster is reachable", err)
+		fmt.Fprintf(out, "\nfelis setup: could not reach the cluster to provision the login/lobby system servers: %v\n"+
+			"Re-run `sudo felis setup` on the control-plane host once the cluster is reachable\n", err)
+		return
 	}
 	// Secret references are namespace-local, so the login token is replicated before any workload Pod starts.
 	controlNS := platform.DefaultControlNamespace
@@ -184,7 +175,6 @@ func provisionSystemServers(ctx context.Context, cfg *config.Config, out io.Writ
 		}
 	}
 	printVelocityWiringGuidance(out, cfg.Server.RootDomain, cfg.Velocity.LobbyImage == "", !cfg.Velocity.DefaultUseLobby())
-	return nil
 }
 
 // The static proxy fallback names only login; login and lobby register dynamically, so every connection authenticates first.
@@ -239,7 +229,7 @@ func openConfiguredSetup(ctx context.Context, cfgPath string) (*configuredSetup,
 		return nil, &setupOpenError{stage: "load config", err: err}
 	}
 	// Pending migrations are the preflight's to apply; a newer schema means a rolled-back binary.
-	drv, err := openStore(ctx, cfg.Database.URL, true)
+	drv, err := openStoreBeforeMigration(ctx, cfg.Database.URL)
 	if err != nil {
 		return nil, &setupOpenError{stage: "open database", err: err}
 	}

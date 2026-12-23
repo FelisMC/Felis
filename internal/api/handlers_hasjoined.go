@@ -201,7 +201,7 @@ func canonicalProfileUUID(src AuthSource, nativeID string) (uuid.UUID, error) {
 	return uuid.NewMD5(felisAuthNS, []byte(src.Tag+":"+nativeID)), nil
 }
 
-var mojangProfileAPI = "https://api.mojang.com/users/profiles/minecraft/"
+const mojangProfileAPI = "https://api.mojang.com/users/profiles/minecraft/"
 
 // profileHTTPClient uses a shorter timeout for the second Mojang lookup; failures conservatively reserve the name.
 var profileHTTPClient = &http.Client{Timeout: 2 * time.Second, Transport: upstreamTransport}

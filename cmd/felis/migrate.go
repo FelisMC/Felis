@@ -75,17 +75,26 @@ func cmdMigrate(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// Reject unknown applied migrations and, unless allowPending, pending embedded migrations.
-func openStore(ctx context.Context, url string, allowPending bool) (*store.PostgresDriver, error) {
+// openStore refuses a schema with unknown or pending migrations.
+func openStore(ctx context.Context, url string) (*store.PostgresDriver, error) {
 	drv, err := store.Open(ctx, url)
 	if err != nil {
 		return nil, err
 	}
-	return checkSchema(ctx, drv, allowPending)
+	return checkSchema(ctx, drv, store.Schema.Err)
+}
+
+// openStoreBeforeMigration accepts pending migrations and refuses unknown ones.
+func openStoreBeforeMigration(ctx context.Context, url string) (*store.PostgresDriver, error) {
+	drv, err := store.Open(ctx, url)
+	if err != nil {
+		return nil, err
+	}
+	return checkSchema(ctx, drv, store.Schema.Newer)
 }
 
 // Retry initial database dials while startup NetworkPolicy rules converge.
-var (
+const (
 	podDBWindow   = time.Minute
 	podDBInterval = time.Second
 )
@@ -98,17 +107,14 @@ func openPodStore(ctx context.Context, url, prog string, stderr io.Writer) (*sto
 	if err != nil {
 		return nil, err
 	}
-	return checkSchema(ctx, drv, false)
+	return checkSchema(ctx, drv, store.Schema.Err)
 }
 
-// checkSchema closes drv when it fails.
-func checkSchema(ctx context.Context, drv *store.PostgresDriver, allowPending bool) (*store.PostgresDriver, error) {
+// checkSchema closes drv when the schema is unreadable or refused.
+func checkSchema(ctx context.Context, drv *store.PostgresDriver, refuse func(store.Schema) error) (*store.PostgresDriver, error) {
 	s, err := store.ReadSchema(ctx, drv)
 	if err == nil {
-		err = s.Err()
-		if allowPending {
-			err = s.Newer()
-		}
+		err = refuse(s)
 	}
 	if err != nil {
 		drv.Close()
@@ -118,9 +124,6 @@ func checkSchema(ctx context.Context, drv *store.PostgresDriver, allowPending bo
 }
 
 func isTransientDBStartupError(err error) bool {
-	if err == nil {
-		return false
-	}
 	if errors.Is(err, syscall.ECONNREFUSED) ||
 		errors.Is(err, syscall.ECONNRESET) ||
 		errors.Is(err, io.EOF) ||
@@ -143,23 +146,20 @@ func isTransientDBStartupError(err error) bool {
 	return false
 }
 
-var (
-	migrateOpenStore  = store.Open
-	migrateRetryDelay = 2 * time.Second
-)
+const migrateRetryDelay = 2 * time.Second
 
 func openDatabaseWithWait(ctx context.Context, dbURL string, maxWait time.Duration, log io.Writer) (*store.PostgresDriver, error) {
 	deadline := time.Now().Add(maxWait)
 	announced := false
 	for {
-		drv, err := migrateOpenStore(ctx, dbURL)
+		drv, err := store.Open(ctx, dbURL)
 		if err == nil {
 			return drv, nil
 		}
 		if maxWait <= 0 || !isTransientDBStartupError(err) || time.Now().After(deadline) {
 			return nil, err
 		}
-		if !announced && log != nil {
+		if !announced {
 			fmt.Fprintln(log, "felis migrate: waiting for database to become ready...")
 			announced = true
 		}

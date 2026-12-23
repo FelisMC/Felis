@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -88,9 +89,12 @@ func cmdReaper(args []string, stdout, stderr io.Writer) int {
 	if err := archivepolicy.ApplyFrom(ctx, drv.DB(), &rcfg); err != nil {
 		fmt.Fprintf(stderr, "felis reaper: the panel's retention policy is unreadable, [archive] stands: %v\n", err)
 	}
-	mode, err := storedPlatformMode(ctx, drv.DB(), cfg.Features.EffectiveMode())
+	mode := cfg.Features.EffectiveMode()
+	stored, err := readStoredFeatures(ctx, drv.DB())
 	if err != nil {
 		fmt.Fprintf(stderr, "felis reaper: the platform mode is unreadable, so idle worlds are kept this run: %v\n", err)
+	} else if stored != nil {
+		mode = cmp.Or(stored.Mode, mode)
 	}
 	rcfg.KeepIdle = err != nil || mode == config.ModeTeam
 
@@ -114,22 +118,26 @@ func cmdReaper(args []string, stdout, stderr io.Writer) int {
 	return reportReaperRun(sum, stdout, stderr)
 }
 
-// storedPlatformMode prefers the mode chosen in the panel over felis.toml's.
-func storedPlatformMode(ctx context.Context, db *sql.DB, def string) (string, error) {
+type storedFeatures struct {
+	Mode         string `json:"mode"`
+	CustomImages bool   `json:"customImages"`
+}
+
+// readStoredFeatures returns nil when the panel has never saved the platform features.
+func readStoredFeatures(ctx context.Context, db *sql.DB) (*storedFeatures, error) {
 	var raw []byte
-	switch err := db.QueryRowContext(ctx, `SELECT value FROM platform_settings WHERE key = 'platform_features'`).Scan(&raw); {
-	case errors.Is(err, sql.ErrNoRows):
-		return def, nil
-	case err != nil:
-		return def, err
+	err := db.QueryRowContext(ctx, `SELECT value FROM platform_settings WHERE key = 'platform_features'`).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
 	}
-	var f struct {
-		Mode string `json:"mode"`
+	if err != nil {
+		return nil, err
 	}
-	if err := json.Unmarshal(raw, &f); err != nil || f.Mode == "" {
-		return def, err
+	var f storedFeatures
+	if err := json.Unmarshal(raw, &f); err != nil {
+		return nil, err
 	}
-	return f.Mode, nil
+	return &f, nil
 }
 
 func buildReaperArchiver(ctx context.Context, cfg *config.Config, worldsRoot string, cl client.Client, retentionOnly bool) (backup.WorldArchiver, error) {
@@ -203,7 +211,7 @@ type mailWarner struct {
 	notifier    noticeNotifier
 }
 
-// noticeNotifier is the slice of mail.SMTP the warner needs (injected in tests).
+// noticeNotifier is the part of mail.SMTP the warner needs.
 type noticeNotifier interface {
 	SendNotice(ctx context.Context, email, subject, body string) error
 }

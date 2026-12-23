@@ -474,7 +474,7 @@ func configSummary(c *config.Config, path string) []byte {
 func (b *supportBundle) manifest(bw *bundleWriter) []byte {
 	control, build, minecraft := b.bundleNamespaces()
 	var buf bytes.Buffer
-	fmt.Fprintf(&buf, "Felis support bundle\nhost %s, collected %s, felis %s\n\n", b.host, b.now.UTC().Format(time.RFC3339), resolvedVersion())
+	fmt.Fprintf(&buf, "Felis support bundle\nhost %s, collected %s, felis %s\n\n", b.host, b.now.UTC().Format(time.RFC3339), version)
 	fmt.Fprintf(&buf, `What it holds:
   status.txt, doctor.txt   the cluster and the game servers, and felis doctor, at collection time
   version.txt              the release and the kernel
@@ -559,14 +559,7 @@ func (b *supportBundle) scrubber() *scrubber {
 			}
 		}
 	}
-	s.add(os.Getenv("FELIS_FACTOR_KEY"))
-	factorKeyFile := strings.TrimSpace(os.Getenv("FELIS_FACTOR_KEY_FILE"))
-	if factorKeyFile == "" {
-		factorKeyFile = "/etc/felis/factor.key"
-	}
-	if raw, err := os.ReadFile(factorKeyFile); err == nil {
-		s.add(string(raw))
-	}
+	s.add(readFactorKeyFile())
 	if st, err := watchdog.LoadState(watchdog.NewestState(b.w.statePath, b.w.fallbackState)); err == nil {
 		s.add(st.SMTPPassword)
 	}

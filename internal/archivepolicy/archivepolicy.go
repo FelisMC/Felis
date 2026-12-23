@@ -16,9 +16,9 @@ import (
 const Key = "archive_policy"
 
 type Policy struct {
-	// ManualCooldownMinutes bounds the shortest interval between owner backups.
-	ManualKeep            int `json:"manualKeep"`
-	ManualRetentionDays   int `json:"manualRetentionDays"`
+	ManualKeep          int `json:"manualKeep"`
+	ManualRetentionDays int `json:"manualRetentionDays"`
+	// ManualCooldownMinutes is the shortest interval between owner backups.
 	ManualCooldownMinutes int `json:"manualCooldownMinutes"`
 	// ScheduledEveryHours=0 disables scheduled restore points.
 	ScheduledEveryHours    int `json:"scheduledEveryHours"`

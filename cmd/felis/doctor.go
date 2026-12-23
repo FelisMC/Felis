@@ -244,7 +244,7 @@ const (
 // helmUpgradeHint re-applies the installed chart with its current values.
 func helmUpgradeHint(ns string) string {
 	return fmt.Sprintf("helm upgrade felis oci://ghcr.io/felismc/charts/felis --version %s -n %s --reuse-values",
-		strings.TrimPrefix(resolvedVersion(), "v"), ns)
+		strings.TrimPrefix(version, "v"), ns)
 }
 
 func collectDoctorConfigChecks(ctx context.Context, env doctorEnv, w watchdogFlags, report *watchdog.Report, skip map[string]string) bool {
@@ -276,7 +276,8 @@ func collectDoctorConfigChecks(ctx context.Context, env doctorEnv, w watchdogFla
 	if !cfg.Offsite.Enabled() {
 		skip["offsite"] = "not configured"
 	}
-	customImages := effectiveCustomImages(ctx, cfg, readCustomImages)
+	// watchdogProbes already reported an unreadable setting.
+	customImages, _ := effectiveCustomImages(ctx, cfg)
 	if !usesMirroredScanDB(cfg, customImages) {
 		if cfg.Registry.URL != "" && !customImages {
 			skip["scan-db"] = "custom images are disabled"

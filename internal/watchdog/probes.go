@@ -578,8 +578,7 @@ func DiskFindings(paths []string) []Finding {
 			continue
 		}
 		free := float64(fs.Bavail) / float64(fs.Blocks)
-		bsize := uint64(fs.Bsize) // uint32 on darwin
-		avail := humanBytes(uint64(fs.Bavail) * bsize)
+		avail := offsite.HumanBytes(int64(fs.Bavail) * int64(fs.Bsize))
 		switch {
 		case free < diskCriticalRatio:
 			out = append(out, Finding{
@@ -607,14 +606,14 @@ func MemoryFinding(meminfo string) *Finding {
 		return nil
 	}
 	defer f.Close()
-	vals := map[string]uint64{}
+	vals := map[string]int64{}
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		fields := strings.Fields(sc.Text())
 		if len(fields) < 2 {
 			continue
 		}
-		if v, err := strconv.ParseUint(fields[1], 10, 64); err == nil {
+		if v, err := strconv.ParseInt(fields[1], 10, 64); err == nil {
 			vals[strings.TrimSuffix(fields[0], ":")] = v * 1024
 		}
 	}
@@ -624,25 +623,12 @@ func MemoryFinding(meminfo string) *Finding {
 	}
 	return &Finding{
 		Key: "memory", Severity: Warning, For: memoryLowFor,
-		Summary:   fmt.Sprintf("主机可用内存只剩 %s / %s：有 OOM 风险", humanBytes(avail), humanBytes(total)),
-		SummaryEN: fmt.Sprintf("host memory available is %s of %s: processes risk being OOM-killed", humanBytes(avail), humanBytes(total)),
+		Summary:   fmt.Sprintf("主机可用内存只剩 %s / %s：有 OOM 风险", offsite.HumanBytes(avail), offsite.HumanBytes(total)),
+		SummaryEN: fmt.Sprintf("host memory available is %s of %s: processes risk being OOM-killed", offsite.HumanBytes(avail), offsite.HumanBytes(total)),
 		Hint:      "PostgreSQL, the control plane, the registry and game servers share this node; stop idle servers or lower their memory",
 	}
 }
 
 func roundHours(d time.Duration) string {
 	return strings.TrimSuffix(d.Round(time.Hour).String(), "0m0s")
-}
-
-func humanBytes(b uint64) string {
-	const unit = 1024
-	if b < unit {
-		return fmt.Sprintf("%d B", b)
-	}
-	div, exp := uint64(unit), 0
-	for n := b / unit; n >= unit; n /= unit {
-		div *= unit
-		exp++
-	}
-	return fmt.Sprintf("%.1f %ciB", float64(b)/float64(div), "KMGTPE"[exp])
 }

@@ -17,10 +17,6 @@ func writeHostCredential(path, value string) error {
 	}
 	tmpPath := tmp.Name()
 	defer os.Remove(tmpPath)
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		return err
-	}
 	if _, err := tmp.WriteString(value); err != nil {
 		_ = tmp.Close()
 		return err

@@ -11,7 +11,6 @@ import (
 
 var (
 	serverNameRE = regexp.MustCompile(`^[a-z0-9-]{3,32}$`)
-	dnsLabelRE   = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 )
 
 var reserved = map[string]struct{}{
@@ -70,6 +69,17 @@ const (
 
 // ValidateServerName applies the name format rule and the reserved-name list.
 func ValidateServerName(name string) error {
+	if err := ValidateSystemServerName(name); err != nil {
+		return err
+	}
+	if _, ok := reserved[name]; ok {
+		return fmt.Errorf("naming: server name %q is reserved", name)
+	}
+	return nil
+}
+
+// ValidateSystemServerName checks the format but skips the reserved-name list; only the setup provisioner calls it directly.
+func ValidateSystemServerName(name string) error {
 	if !serverNameRE.MatchString(name) {
 		return fmt.Errorf("naming: invalid server name %q: must match ^[a-z0-9-]{3,32}$", name)
 	}
@@ -78,23 +88,6 @@ func ValidateServerName(name string) error {
 	}
 	if strings.HasSuffix(name, "-hl") {
 		return fmt.Errorf("naming: server name %q uses reserved suffix '-hl'", name)
-	}
-	if _, ok := reserved[name]; ok {
-		return fmt.Errorf("naming: server name %q is reserved", name)
-	}
-	return nil
-}
-
-// ValidateSystemServerName checks the format but skips the reserved-name check; only the setup provisioner calls it.
-func ValidateSystemServerName(name string) error {
-	if !serverNameRE.MatchString(name) {
-		return fmt.Errorf("naming: invalid system server name %q: must match ^[a-z0-9-]{3,32}$", name)
-	}
-	if strings.HasPrefix(name, "-") || strings.HasSuffix(name, "-") {
-		return fmt.Errorf("naming: system server name %q must not start or end with '-'", name)
-	}
-	if strings.HasSuffix(name, "-hl") {
-		return fmt.Errorf("naming: system server name %q uses reserved suffix '-hl'", name)
 	}
 	return nil
 }
@@ -146,25 +139,6 @@ func Hostname(subdomain, rootDomain string) (string, error) {
 		return "", fmt.Errorf("naming: root domain is empty")
 	}
 	return subdomain + "." + rootDomain, nil
-}
-
-// ValidateHostname requires the host to be a single label directly under rootDomain.
-func ValidateHostname(host, rootDomain string) error {
-	if rootDomain == "" {
-		return fmt.Errorf("naming: root domain is empty")
-	}
-	suffix := "." + rootDomain
-	if !strings.HasSuffix(host, suffix) {
-		return fmt.Errorf("naming: hostname %q must be under %q", host, rootDomain)
-	}
-	label := strings.TrimSuffix(host, suffix)
-	if label == "" || strings.Contains(label, ".") {
-		return fmt.Errorf("naming: hostname %q must be a single label under %q", host, rootDomain)
-	}
-	if !dnsLabelRE.MatchString(label) {
-		return fmt.Errorf("naming: invalid hostname label %q", label)
-	}
-	return nil
 }
 
 // ValidateConsoleHosts requires the admin console host to be the player console host or a name under it, because passkeys are bound to the player console host.

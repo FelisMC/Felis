@@ -6,18 +6,17 @@ import (
 	"strings"
 
 	"felis.lolicon.best/internal/config"
+	"felis.lolicon.best/internal/platform"
 )
-
-const defaultPanelNodePort = 30443
 
 func setupPanelNodePort() int {
 	raw := strings.TrimSpace(os.Getenv("FELIS_PANEL_NODEPORT"))
 	if raw == "" {
-		return defaultPanelNodePort
+		return int(platform.DefaultPanelNodePort)
 	}
 	port, err := strconv.Atoi(raw)
 	if err != nil || port < 30000 || port > 32767 {
-		return defaultPanelNodePort
+		return int(platform.DefaultPanelNodePort)
 	}
 	return port
 }

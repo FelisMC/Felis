@@ -83,13 +83,13 @@ func cmdOperator(args []string, _, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "felis operator: register metrics: %v\n", err)
 		return 1
 	}
-	felismetrics.SetBuildInfo("operator", resolvedVersion())
+	felismetrics.SetBuildInfo("operator", version)
 
 	r := &operator.Reconciler{
 		Client: mgr.GetClient(),
 		Scheme: mgr.GetScheme(),
 		Prober: operator.NewRconProber(),
-		// The operator's own image, for the forwarding-config initContainer it injects into user servers (passed as FELIS_IMAGE); absent, that injection is skipped.
+		// Game pods run an init container from this image, and no server starts without it.
 		FelisImage: os.Getenv("FELIS_IMAGE"),
 		// The server-software download cache runtime-image servers install through; absent, they download directly.
 		ArtifactCache:  os.Getenv("FELIS_ARTIFACT_CACHE"),

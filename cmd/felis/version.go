@@ -7,28 +7,17 @@ import (
 	"runtime/debug"
 )
 
-// Stamp development commits as +gSHA metadata so they do not sort below their release tag.
+// version is stamped by the linker; a development commit carries +gSHA metadata, so it does not sort below its release tag.
 var version = "dev"
 
 // cmdVersion never touches the cluster, so any user can run it.
 func cmdVersion(args []string, stdout, stderr io.Writer) int {
-	fmt.Fprintf(stdout, "felis %s\n", resolvedVersion())
+	fmt.Fprintf(stdout, "felis %s\n", version)
 	fmt.Fprintf(stdout, "  go:       %s %s/%s\n", runtime.Version(), runtime.GOOS, runtime.GOARCH)
 	if rev, ok := vcsRevision(); ok {
 		fmt.Fprintf(stdout, "  revision: %s\n", rev)
 	}
 	return 0
-}
-
-// resolvedVersion prefers the linker stamp, then the module version `go install` records.
-func resolvedVersion() string {
-	if version != "" {
-		return version
-	}
-	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" {
-		return bi.Main.Version
-	}
-	return "unknown"
 }
 
 // Use Go VCS stamping for local builds; Docker builds obtain identity from ldflags.

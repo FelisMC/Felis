@@ -190,8 +190,12 @@ func (a AuthConfig) ParsedTrustedProxies() ([]netip.Prefix, error) {
 	return out, nil
 }
 
+// MustTrustedProxies panics on an entry Load would have refused.
 func (a AuthConfig) MustTrustedProxies() []netip.Prefix {
-	out, _ := a.ParsedTrustedProxies()
+	out, err := a.ParsedTrustedProxies()
+	if err != nil {
+		panic(err)
+	}
 	return out
 }
 

@@ -22,7 +22,7 @@ func (r *Reconciler) desiredStatefulSet(server *v1alpha1.MinecraftServer, passwo
 	if placed.Spec.NodeName == "" {
 		placed.Spec.NodeName = r.ControllerNode
 	}
-	desired, err := buildStatefulSetWith(placed, 1, podOptions{FelisImage: r.FelisImage, GateProbe: r.EgressProbe, ArtifactCache: r.ArtifactCache})
+	desired, err := buildStatefulSet(placed, 1, podOptions{FelisImage: r.FelisImage, GateProbe: r.EgressProbe, ArtifactCache: r.ArtifactCache})
 	if err != nil {
 		return nil, err
 	}

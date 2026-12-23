@@ -1141,7 +1141,7 @@ func (c *inClusterNodeControl) Host(ctx context.Context) (json.RawMessage, error
 	ov := hostOverview{
 		Host:            "kubernetes",
 		At:              time.Now().UTC(),
-		Version:         resolvedVersion(),
+		Version:         version,
 		Disks:           []hostDisk{},
 		Units:           units,
 		Alerts:          []hostAlert{},

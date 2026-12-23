@@ -19,50 +19,17 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
-type fakeProber struct {
-	err     error
-	players operator.PlayerCount
-	saveErr error
-	// saves, when set, records each Save's address.
-	saves *[]string
-	// broadcasts, when set, records each Broadcast's text.
-	broadcasts   *[]string
-	broadcastErr error
-	commands     *[]string
-	commandsErr  error
-	steps        *[]string
+type fakeProber struct{}
+
+func (fakeProber) Probe(context.Context, string, string) (operator.PlayerCount, error) {
+	return operator.PlayerCount{}, nil
 }
 
-func (f fakeProber) Probe(context.Context, string, string) (operator.PlayerCount, error) {
-	return f.players, f.err
-}
+func (fakeProber) Save(context.Context, string, string) error { return nil }
 
-func (f fakeProber) Save(_ context.Context, addr, _ string) error {
-	if f.steps != nil {
-		*f.steps = append(*f.steps, "save")
-	}
-	if f.saves != nil {
-		*f.saves = append(*f.saves, addr)
-	}
-	return f.saveErr
-}
+func (fakeProber) Commands(context.Context, string, string, []string) error { return nil }
 
-func (f fakeProber) Commands(_ context.Context, _, _ string, commands []string) error {
-	if f.steps != nil {
-		*f.steps = append(*f.steps, "commands")
-	}
-	if f.commands != nil {
-		*f.commands = append(*f.commands, commands...)
-	}
-	return f.commandsErr
-}
-
-func (f fakeProber) Broadcast(_ context.Context, _, _, text string) error {
-	if f.broadcasts != nil {
-		*f.broadcasts = append(*f.broadcasts, text)
-	}
-	return f.broadcastErr
-}
+func (fakeProber) Broadcast(context.Context, string, string, string) error { return nil }
 
 func newScheme(t *testing.T) *runtime.Scheme {
 	t.Helper()
@@ -76,7 +43,6 @@ func newScheme(t *testing.T) *runtime.Scheme {
 	return scheme
 }
 
-// fixedNow yields a deterministic timestamp so ReadySignalAt is assertable.
 func fixedNow() metav1.Time {
 	return metav1.Date(2026, 6, 25, 12, 0, 0, 0, time.UTC)
 }

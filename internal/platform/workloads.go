@@ -13,7 +13,6 @@ const (
 	configSecretKey  = "felis.toml"
 	felisBinaryPath  = "/usr/local/bin/felis"
 
-	apiInternalPort  int32 = 8081
 	apiHTTPSPort     int32 = 8443
 	apiTLSSecretName       = "felis-api-tls"
 
@@ -53,10 +52,10 @@ const ControlPlaneUID = int(nonRootUID)
 
 const APIInternalServiceName = SAAPI + "-internal"
 
-const APIInternalPort = apiInternalPort
+const APIInternalPort int32 = 8081
 
 func InternalAPIBaseURL(controlNamespace string) string {
-	return fmt.Sprintf("http://%s.%s.svc.cluster.local:%d", APIInternalServiceName, controlNamespace, apiInternalPort)
+	return fmt.Sprintf("http://%s.%s.svc.cluster.local:%d", APIInternalServiceName, controlNamespace, APIInternalPort)
 }
 
 // The built-in PriorityClass crosses the kubelet critical-pod eviction threshold, unlike user-defined classes.

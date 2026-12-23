@@ -81,14 +81,14 @@ type hostOffsite struct {
 	Region     string `json:"region,omitempty"`
 	Prefix     string `json:"prefix,omitempty"`
 	DBKeep     int    `json:"dbKeep,omitempty"`
-	// KeyKept says offsite.env holds the key that seals the copies.
+	// KeyKept says the cluster holds the key that seals the copies.
 	KeyKept bool            `json:"keyKept"`
 	Status  *offsite.Status `json:"status,omitempty"`
 	Error   string          `json:"error,omitempty"`
 }
 
 type hostSettingsView struct {
-	// DBBackupTime is the daily backup's HH:MM, empty when the timer says something else.
+	// DBBackupTime is the daily backup's HH:MM, empty when the CronJob's schedule is not a daily time.
 	DBBackupTime string `json:"dbBackupTime"`
 	DBBackupKeep int    `json:"dbBackupKeep"`
 	VelocityXmx  string `json:"velocityXmx"`

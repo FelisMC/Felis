@@ -19,8 +19,15 @@ func TestSchemaGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer main.Close()
-	if err := store.CheckSchema(ctx, main); err != nil {
-		t.Fatalf("CheckSchema on the migrated database: %v", err)
+	schemaErr := func(d store.Driver) error {
+		s, err := store.ReadSchema(ctx, d)
+		if err != nil {
+			return err
+		}
+		return s.Err()
+	}
+	if err := schemaErr(main); err != nil {
+		t.Fatalf("the migrated database is refused: %v", err)
 	}
 
 	const schema = "pgint_schema_guard"
@@ -39,8 +46,8 @@ func TestSchemaGuard(t *testing.T) {
 	}
 	defer other.Close()
 
-	if err := store.CheckSchema(ctx, other); !errors.Is(err, store.ErrSchemaBehind) {
-		t.Fatalf("CheckSchema on an unmigrated schema = %v, want ErrSchemaBehind", err)
+	if err := schemaErr(other); !errors.Is(err, store.ErrSchemaBehind) {
+		t.Fatalf("an unmigrated schema gives %v, want ErrSchemaBehind", err)
 	}
 
 	ms, err := store.LoadMigrations()
@@ -55,15 +62,15 @@ func TestSchemaGuard(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := store.CheckSchema(ctx, other); err != nil {
-		t.Fatalf("CheckSchema with every version recorded: %v", err)
+	if err := schemaErr(other); err != nil {
+		t.Fatalf("a schema with every version recorded is refused: %v", err)
 	}
 	if _, err := other.DB().ExecContext(ctx, "INSERT INTO schema_migrations (version, name) VALUES (9999, 'from_a_newer_release')"); err != nil {
 		t.Fatal(err)
 	}
-	err = store.CheckSchema(ctx, other)
+	err = schemaErr(other)
 	if !errors.Is(err, store.ErrSchemaNewer) || !strings.Contains(err.Error(), "9999") {
-		t.Fatalf("CheckSchema with a newer version recorded = %v, want ErrSchemaNewer naming 9999", err)
+		t.Fatalf("a schema with a newer version recorded gives %v, want ErrSchemaNewer naming 9999", err)
 	}
 	if _, err := store.Up(ctx, other, ms); !errors.Is(err, store.ErrSchemaNewer) {
 		t.Fatalf("Up on a newer schema = %v, want ErrSchemaNewer", err)
