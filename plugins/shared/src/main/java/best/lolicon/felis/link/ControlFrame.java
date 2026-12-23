@@ -92,11 +92,6 @@ public final class ControlFrame {
         return new ControlFrame(LIST_REQUEST, null, null, null, false, 0, 0, false, null, null);
     }
 
-    /** listUpdate carries the tile names; null entries are dropped, the list is copied. */
-    public static ControlFrame listUpdate(List<String> servers) {
-        return listUpdate(servers, null);
-    }
-
     // Keep verdicts aligned with names; missing verdicts are unknown and extras are discarded.
     public static ControlFrame listUpdate(List<String> servers, List<String> access) {
         List<String> names = new ArrayList<>();

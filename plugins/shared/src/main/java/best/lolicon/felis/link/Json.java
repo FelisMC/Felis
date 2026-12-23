@@ -40,6 +40,21 @@ final class Json {
         return b.append('"').toString();
     }
 
+    /** text is the string at key, or null when it is absent or of another type. */
+    static String text(Map<?, ?> o, String key) {
+        return o.get(key) instanceof String value ? value : null;
+    }
+
+    /** flag is true only when key holds true. */
+    static boolean flag(Map<?, ?> o, String key) {
+        return Boolean.TRUE.equals(o.get(key));
+    }
+
+    /** integer is the number at key, or 0 when it is absent or of another type. */
+    static int integer(Map<?, ?> o, String key) {
+        return o.get(key) instanceof Number value ? value.intValue() : 0;
+    }
+
     /** parse reads a single JSON value from text, rejecting trailing garbage. */
     static Object parse(String text) {
         Json p = new Json(text);

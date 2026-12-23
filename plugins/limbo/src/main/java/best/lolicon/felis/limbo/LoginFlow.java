@@ -4,7 +4,6 @@ import best.lolicon.felis.link.Control;
 import best.lolicon.felis.link.ControlFrame;
 import best.lolicon.felis.link.EntryPolicy;
 import best.lolicon.felis.link.FelisApiClient;
-import best.lolicon.felis.link.LinkClient;
 import best.lolicon.felis.link.LinkCode;
 import best.lolicon.felis.link.LinkException;
 import best.lolicon.felis.link.OutageTracker;
@@ -69,7 +68,6 @@ final class LoginFlow {
 
     private final Gate gate;
     private final FelisApiClient api;
-    private final LinkClient link;
     private final String consoleUrl; // null on an install reached by its address
     private final long timeoutMillis;
     private final boolean hasLobby;
@@ -79,14 +77,12 @@ final class LoginFlow {
     private final ConcurrentHashMap<UUID, Integer> tasks = new ConcurrentHashMap<>(); // current timer task per player
     // The async link poll can see "linked" twice before cancellation lands; the release must start once.
     private final Set<UUID> releasing = ConcurrentHashMap.newKeySet();
-    private final ConcurrentHashMap<UUID, Boolean> lobbyReleases = new ConcurrentHashMap<>();
     private final OutageTracker pollOutage; // shared by all polls: one felis-api outage is one event
 
-    LoginFlow(Gate gate, FelisApiClient api, LinkClient link, String consoleUrl, long timeoutMillis,
+    LoginFlow(Gate gate, FelisApiClient api, String consoleUrl, long timeoutMillis,
               boolean hasLobby, LongSupplier clock, Logger log) {
         this.gate = gate;
         this.api = api;
-        this.link = link;
         this.consoleUrl = consoleUrl;
         this.timeoutMillis = timeoutMillis;
         this.hasLobby = hasLobby;
@@ -97,7 +93,6 @@ final class LoginFlow {
 
     void join(UUID id) {
         releasing.remove(id); // a reconnect starts a fresh login
-        lobbyReleases.remove(id);
         long startedAt = clock.getAsLong();
         gate.runAsync(() -> begin(id, 0, startedAt));
     }
@@ -106,7 +101,6 @@ final class LoginFlow {
     void clear() {
         tasks.clear();
         releasing.clear();
-        lobbyReleases.clear();
     }
 
     private void begin(UUID id, int attempt, long startedAt) {
@@ -123,14 +117,14 @@ final class LoginFlow {
                 // The proxy owns routing and startup progress; this space is only a waiting room.
                 return;
             }
-            lobbyReleases.put(id, hasLobby && policy.useLobby());
+            boolean useLobby = hasLobby && policy.useLobby();
             // An already-linked player needs no bind code.
             if (api.linkStatus(id)) {
-                gate.runSync(() -> startRelease(id));
+                gate.runSync(() -> startRelease(id, useLobby));
                 return;
             }
-            LinkCode code = link.requestCode(id);
-            gate.runSync(() -> presentAndPoll(id, code));
+            LinkCode code = api.requestLinkCode(id);
+            gate.runSync(() -> presentAndPoll(id, code, useLobby));
         } catch (LinkException e) {
             boolean outage = e.statusCode() == 0 || e.statusCode() >= 500;
             if (!outage || clock.getAsLong() - startedAt > START_RETRY_WINDOW_MILLIS) {
@@ -156,7 +150,7 @@ final class LoginFlow {
         }
     }
 
-    private void presentAndPoll(UUID id, LinkCode code) {
+    private void presentAndPoll(UUID id, LinkCode code, boolean useLobby) {
         Seat seat = gate.player(id);
         if (seat == null) {
             return; // player left during the async mint
@@ -174,10 +168,10 @@ final class LoginFlow {
         seat.chat("§7Open " + (url == null ? "the Felis panel" : url) + " in your system browser (not WeChat/QQ) to finish.");
 
         long deadline = clock.getAsLong() + timeoutMillis;
-        track(id, gate.runTimerAsync(() -> pollOnce(id, deadline), POLL_PERIOD_TICKS, POLL_PERIOD_TICKS));
+        track(id, gate.runTimerAsync(() -> pollOnce(id, deadline, useLobby), POLL_PERIOD_TICKS, POLL_PERIOD_TICKS));
     }
 
-    private void pollOnce(UUID id, long deadline) {
+    private void pollOnce(UUID id, long deadline, boolean useLobby) {
         if (gate.player(id) == null) {
             cancel(id); // player left
             return;
@@ -208,18 +202,17 @@ final class LoginFlow {
                     + " failed polls over " + pollOutage.lastOutageMillis() / 1000 + " s");
         }
         if (linked) {
-            gate.runSync(() -> startRelease(id));
+            gate.runSync(() -> startRelease(id, useLobby));
         }
     }
 
     // Runs on the main thread once the player is linked: stops the link poll and starts the release.
-    private void startRelease(UUID id) {
+    private void startRelease(UUID id, boolean useLobby) {
         Seat seat = gate.player(id);
         if (seat == null || !releasing.add(id)) {
             return;
         }
         cancel(id);
-        boolean useLobby = lobbyReleases.getOrDefault(id, hasLobby);
         seat.chat(useLobby ? SIGNED_IN : SIGNED_IN_NO_LOBBY);
         // Without a lobby the proxy holds the player through the server's start and owns that timeout.
         releaseAttempt(id, 0, useLobby ? clock.getAsLong() + RELEASE_WINDOW_MILLIS : Long.MAX_VALUE);
@@ -230,13 +223,11 @@ final class LoginFlow {
         Seat seat = gate.player(id);
         if (seat == null) {
             releasing.remove(id);
-            lobbyReleases.remove(id);
             cancel(id);
             return;
         }
         if (clock.getAsLong() > deadline) {
             releasing.remove(id);
-            lobbyReleases.remove(id);
             log.warning("FelisLimbo: " + id + " was not released to the lobby within "
                     + (RELEASE_WINDOW_MILLIS / 1000) + "s");
             disconnect(id, NO_LOBBY);
@@ -275,7 +266,6 @@ final class LoginFlow {
     private void disconnect(UUID id, String reason) {
         gate.runSync(() -> {
             cancel(id);
-            lobbyReleases.remove(id);
             Seat seat = gate.player(id);
             if (seat != null) {
                 seat.disconnect(reason);

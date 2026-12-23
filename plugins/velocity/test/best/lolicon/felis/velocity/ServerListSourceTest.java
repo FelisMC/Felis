@@ -9,6 +9,7 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 
 public final class ServerListSourceTest {
@@ -18,10 +19,11 @@ public final class ServerListSourceTest {
     // What the stub felis-api does next: answer with this list, or fail when null.
     private static volatile List<ServerView> answer;
 
-    private static final ServerView LOGIN = new ServerView("login", null, "Running", true,
-            null, "Running", "direct", "10.43.0.17:25565", 0, 0);
-    private static final ServerView SURVIVAL = new ServerView("survival", "Survival", "Stopped", false,
-            "public", "Stopped", "fallback", "login", 3, 20);
+    private static final ServerView LOGIN = ServerView.fromJson(Map.of("name", "login", "ready", true,
+            "endpointMode", "direct", "endpointAddress", "10.43.0.17:25565"));
+    private static final ServerView SURVIVAL = ServerView.fromJson(Map.of("name", "survival", "subdomain", "Survival",
+            "phase", "Stopped", "autostartPolicy", "public", "desiredState", "Stopped",
+            "endpointMode", "fallback", "endpointAddress", "login", "playersOnline", 3, "playersMax", 20));
 
     public static void main(String[] args) throws Exception {
         Path dir = Files.createTempDirectory("felis-server-list");
@@ -140,8 +142,8 @@ public final class ServerListSourceTest {
     // A proxy restarted during an outage must keep forwarding a marked 1.8 backend the legacy way, so the mark rides the saved list like every other field.
     private static void theLegacyForwardingMarkIsSaved(Path dir) throws Exception {
         Path file = fresh(dir);
-        ServerView legacy = new ServerView("legacy18", "old", "Running", true,
-                null, "Running", "direct", "10.43.7.1:25565", 0, 20, true);
+        ServerView legacy = ServerView.fromJson(Map.of("name", "legacy18", "ready", true,
+                "endpointMode", "direct", "endpointAddress", "10.43.7.1:25565", "legacyForwarding", true));
         answer = List.of(legacy, SURVIVAL);
         new ServerListSource(ServerListSourceTest::fetch, file).next();
         answer = null;

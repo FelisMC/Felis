@@ -258,10 +258,6 @@ final class LobbyMenu implements Listener, PluginMessageListener {
         screen.close();
     }
 
-    static String title(boolean zh, int page, int pages) {
-        return title(zh ? "Felis 服务器" : "Felis Servers", page, pages);
-    }
-
     static String title(String title, int page, int pages) {
         if (pages > 1) {
             title += "  (" + (page + 1) + "/" + pages + ")";

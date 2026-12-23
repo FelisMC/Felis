@@ -1,7 +1,6 @@
 package best.lolicon.felis.limbo;
 
 import best.lolicon.felis.link.ExperienceConfig;
-import java.util.Map;
 import net.kyori.adventure.inventory.Book;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickEvent;
@@ -22,10 +21,6 @@ final class LoginBook {
             .build();
 
     private LoginBook() {
-    }
-
-    static Book book(String code, String url) {
-        return book(code, url, new ExperienceConfig(Map.of()));
     }
 
     static Book book(String code, String url, ExperienceConfig settings) {

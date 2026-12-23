@@ -4,7 +4,6 @@ import best.lolicon.felis.link.ExperienceConfig;
 import best.lolicon.felis.link.Control;
 import best.lolicon.felis.link.ControlFrame;
 import best.lolicon.felis.link.FelisApiClient;
-import best.lolicon.felis.link.LinkClient;
 import best.lolicon.felis.link.LinkCode;
 import best.lolicon.felis.link.LinkConfig;
 
@@ -27,6 +26,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -401,7 +401,7 @@ public final class LoginFlowTest {
         List<Component> customLinks = new ArrayList<>();
         collectLinks(customized.pages().get(0), customLinks);
         assertEq("custom book keeps the generated login URL", CONSOLE + "/link", customLinks.get(0).clickEvent().value());
-        Book book = LoginBook.book(CODE, CONSOLE + "/link");
+        Book book = LoginBook.book(CODE, CONSOLE + "/link", new ExperienceConfig(Map.of()));
         assertEq("book title", "Felis Login", plain(book.title()));
         Component page = book.pages().get(0);
         assertTrue("the page shows the code", plain(page).contains(CODE));
@@ -440,8 +440,8 @@ public final class LoginFlowTest {
 
         Rig(Stub stub, long timeoutMillis, boolean hasLobby) {
             this.stub = stub;
-            LinkConfig cfg = new LinkConfig(stub.base(), "gate-token");
-            flow = new LoginFlow(gate, new FelisApiClient(cfg), new LinkClient(cfg), CONSOLE, timeoutMillis,
+            LinkConfig cfg = new LinkConfig(stub.base(), "gate-token", Duration.ofSeconds(10), Duration.ofSeconds(10));
+            flow = new LoginFlow(gate, new FelisApiClient(cfg), CONSOLE, timeoutMillis,
                     hasLobby, gate::now, QUIET);
         }
 

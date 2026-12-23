@@ -3,6 +3,7 @@ package best.lolicon.felis.velocity;
 import best.lolicon.felis.link.ServerView;
 
 import java.util.List;
+import java.util.Map;
 
 // Detection must not initialize the proxy's connection class.
 public final class LegacyForwardingTest {
@@ -57,7 +58,8 @@ public final class LegacyForwardingTest {
         LegacyForwarding none = new LegacyForwarding(null, LegacyForwarding.Proxy.FORK_LIVE);
         assertEq("no floor and no marks is no change", null, none.apply(List.of(view("modern", false))));
         assertEq("the property stays unset", null, System.getProperty(LegacyForwarding.PROPERTY));
-        assertEq("a nameless marked entry is skipped", null, none.apply(List.of(view(null, true), view("", true))));
+        assertEq("a nameless marked entry is skipped", null,
+                none.apply(List.of(ServerView.fromJson(Map.of("legacyForwarding", true)), view("", true))));
     }
 
     private static void aForkThatReadsOnceTakesOnlyTheStartupList() {
@@ -147,7 +149,7 @@ public final class LegacyForwardingTest {
     }
 
     private static ServerView view(String name, boolean legacy) {
-        return new ServerView(name, name, "Running", true, null, "Running", "direct", "10.43.0.9:25565", 0, 20, legacy);
+        return ServerView.fromJson(Map.of("name", name, "ready", true, "legacyForwarding", legacy));
     }
 
     private static void assertEq(String what, Object want, Object got) {

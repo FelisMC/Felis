@@ -2,7 +2,6 @@ package best.lolicon.felis.velocity;
 
 import best.lolicon.felis.link.ConsoleUrls;
 import best.lolicon.felis.link.FelisApiClient;
-import best.lolicon.felis.link.LinkClient;
 import best.lolicon.felis.link.LinkCode;
 import best.lolicon.felis.link.LinkException;
 import best.lolicon.felis.link.OpLoginView;
@@ -77,7 +76,6 @@ public final class FelisVelocityPlugin {
             new OutageTracker(REFRESH_OUTAGE_REPEAT_MILLIS, System::currentTimeMillis);
 
     private FelisVelocityConfig config;
-    private LinkClient linkClient;
     private FelisApiClient apiClient;
     private ServerRegistry registry;
     private ServerListSource serverList;
@@ -104,7 +102,6 @@ public final class FelisVelocityPlugin {
             logger.error("Felis disabled: {}", e.getMessage());
             return;
         }
-        this.linkClient = new LinkClient(config.linkConfig());
         registerFelisCommand();
 
         warnIfBungeeChannelOpen();
@@ -116,17 +113,14 @@ public final class FelisVelocityPlugin {
                     + "spoofable identities. Set online-mode=true to enable Felis.");
             return;
         }
+        this.apiClient = new FelisApiClient(config.linkConfig());
         registerLinkCommand();
-        if (!config.nano()) {
-            registerInviteCommand();
-        }
         if (config.nano()) {
-            this.apiClient = new FelisApiClient(config.linkConfig());
             logger.info("Felis-nano: sign-in only — /link and /felis web op approve are registered; "
                     + "this proxy keeps its own servers and routing.");
             return;
         }
-        this.apiClient = new FelisApiClient(config.linkConfig());
+        registerInviteCommand();
         this.registry = new ServerRegistry(proxy, logger, config.rootDomain());
         this.serverList = new ServerListSource(apiClient::listServers, dataDirectory.resolve(SERVER_LIST_FILE));
         this.legacyForwarding = new LegacyForwarding(System.getProperty(LegacyForwarding.PROPERTY),
@@ -334,7 +328,7 @@ public final class FelisVelocityPlugin {
                 zh ? "正在获取绑定码……" : "Requesting a link code…", NamedTextColor.GRAY));
         async(player, () -> {
             try {
-                LinkCode code = linkClient.requestCode(player.getUniqueId());
+                LinkCode code = apiClient.requestLinkCode(player.getUniqueId());
                 for (Component line : LinkCodeCard.lines(code.code(), code.panelUrl(), zh)) {
                     player.sendMessage(line);
                 }
@@ -401,7 +395,7 @@ public final class FelisVelocityPlugin {
                     .then(BrigadierCommand.literalArgumentBuilder("go")
                             .then(BrigadierCommand.requiredArgumentBuilder("server", StringArgumentType.word())
                                     .executes(ctx -> {
-                                        doGo(ctx.getSource(), StringArgumentType.getString(ctx, "server"), false);
+                                        doGo(ctx.getSource(), StringArgumentType.getString(ctx, "server"));
                                         return Command.SINGLE_SUCCESS;
                                     })))
                     .then(BrigadierCommand.literalArgumentBuilder("claim")
@@ -551,8 +545,8 @@ public final class FelisVelocityPlugin {
         }
     }
 
-    /** Returns false when a guard refused (and told the player); {@code joinIfReady} is set only by an accepted invite. */
-    private boolean doGo(CommandSource source, String serverArg, boolean joinIfReady) {
+    /** Returns false when a guard refused (and told the player). */
+    private boolean doGo(CommandSource source, String serverArg) {
         Player player = requirePlayer(source);
         if (player == null || !ensureOutOfLimbo(player)) {
             return false;
@@ -591,11 +585,7 @@ public final class FelisVelocityPlugin {
         if (!withinBudget(player)) {
             return false;
         }
-        if (joinIfReady) {
-            router.enqueueFromInvite(player, match.name());
-        } else {
-            router.enqueueFromCommand(player, match.name());
-        }
+        router.enqueueFromCommand(player, match.name());
         return true;
     }
 
@@ -1018,7 +1008,7 @@ public final class FelisVelocityPlugin {
         }
         // doGo re-runs every guard; the inviter is told after the handoff, not on the click
         notifyInviter(invite, player.getUsername(),
-                doGo(player, invite.server(), true) ? Answer.ACCEPTED : Answer.FAILED);
+                doGo(player, invite.server()) ? Answer.ACCEPTED : Answer.FAILED);
     }
 
     private enum Answer { ACCEPTED, DECLINED, FAILED }

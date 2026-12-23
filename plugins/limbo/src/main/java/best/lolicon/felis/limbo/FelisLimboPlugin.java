@@ -2,7 +2,6 @@ package best.lolicon.felis.limbo;
 
 import best.lolicon.felis.link.Control;
 import best.lolicon.felis.link.FelisApiClient;
-import best.lolicon.felis.link.LinkClient;
 import best.lolicon.felis.link.LinkCode;
 import best.lolicon.felis.link.LinkConfig;
 import best.lolicon.felis.link.ExperienceConfig;
@@ -94,7 +93,7 @@ public final class FelisLimboPlugin extends LimboPlugin implements Listener {
         long timeoutMillis = GateConfig.loginTimeoutSeconds(System.getenv("FELIS_LOGIN_TIMEOUT_SECONDS") != null
                 ? System.getenv("FELIS_LOGIN_TIMEOUT_SECONDS")
                 : Long.toString(experience.number("loginTimeoutSeconds", GateConfig.DEFAULT_TIMEOUT_SECONDS))) * 1000L;
-        this.flow = new LoginFlow(new LimboGate(), new FelisApiClient(cfg), new LinkClient(cfg),
+        this.flow = new LoginFlow(new LimboGate(), new FelisApiClient(cfg),
                 consoleUrl, timeoutMillis, !lobby.isEmpty(), System::currentTimeMillis, LOG);
         LOG.info("FelisLimbo: login flow ON — console=" + (consoleUrl == null ? "from felis-api" : consoleUrl)
                 + ", lobby=" + (lobby.isEmpty() ? "none" : lobby) + ", window=" + (timeoutMillis / 1000) + "s");

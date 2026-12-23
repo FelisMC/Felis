@@ -71,7 +71,7 @@ public final class LobbyMenuTest {
         assertEq("the page is what the player sees", page.holder, s.shown);
 
         FakeScreen other = rig.screen("Alex", false);
-        rig.frame(other, ControlFrame.listUpdate(List.of("mine")));
+        rig.frame(other, ControlFrame.listUpdate(List.of("mine"), List.of()));
         assertEq("a list nobody asked for opens nothing", 0, other.opened.size());
     }
 
@@ -158,7 +158,7 @@ public final class LobbyMenuTest {
         rig.ticks.advance(1);
         assertEq("the player hears the list is down",
                 List.of("NOTICE The server list isn't available right now — please try again shortly."), s.chat);
-        rig.frame(s, ControlFrame.listUpdate(List.of("open")));
+        rig.frame(s, ControlFrame.listUpdate(List.of("open"), List.of()));
         assertEq("a list after that opens nothing", 0, s.opened.size());
 
         FakeScreen gone = rig.screen("Alex", true);
@@ -169,7 +169,7 @@ public final class LobbyMenuTest {
 
         FakeScreen answered = rig.screen("Kai", true);
         rig.menu.request(answered.player);
-        rig.frame(answered, ControlFrame.listUpdate(List.of("open")));
+        rig.frame(answered, ControlFrame.listUpdate(List.of("open"), List.of()));
         rig.ticks.advance(LobbyMenu.LIST_TIMEOUT_TICKS);
         assertEq("an answered /menu never says the list is down", List.of(), answered.chat);
     }
@@ -182,7 +182,7 @@ public final class LobbyMenuTest {
         rig.menu.request(s.player); // /menu again before the first gave up
         rig.ticks.advance(20);      // past the first request's deadline
         assertEq("the first timeout does not cut the second wait short", List.of(), s.chat);
-        rig.frame(s, ControlFrame.listUpdate(List.of("open")));
+        rig.frame(s, ControlFrame.listUpdate(List.of("open"), List.of()));
         assertEq("... so its list still opens", 1, s.opened.size());
         rig.ticks.advance(LobbyMenu.LIST_TIMEOUT_TICKS);
         assertEq("... and no timeout follows", List.of(), s.chat);
@@ -192,7 +192,7 @@ public final class LobbyMenuTest {
         Rig rig = new Rig();
         FakeScreen s = rig.screen("Steve", true);
         rig.menu.request(s.player);
-        rig.frame(s, ControlFrame.listUpdate(List.of()));
+        rig.frame(s, ControlFrame.listUpdate(List.of(), List.of()));
         assertEq("no servers: no menu", 0, s.opened.size());
         assertEq("... and a pointer to the console", List.of("NOTICE 还没有可加入的服务器——在网页控制台创建一个吧。"), s.chat);
         assertEq("a chest just big enough: 1, 9, 10, 45 tiles", List.of(9, 9, 18, 45),
@@ -301,11 +301,11 @@ public final class LobbyMenuTest {
         FakeScreen s = rig.screen("Steve", false);
         rig.menu.request(s.player);
         rig.menu.onPluginMessageReceived(Control.CHANNEL, s.player, new byte[]{1, 2, 3});
-        rig.menu.onPluginMessageReceived("minecraft:brand", s.player, Control.encode(ControlFrame.listUpdate(List.of("open"))));
+        rig.menu.onPluginMessageReceived("minecraft:brand", s.player, Control.encode(ControlFrame.listUpdate(List.of("open"), List.of())));
         assertEq("a malformed frame or another channel opens nothing", 0, s.opened.size());
         rig.frame(s, ControlFrame.wakeRequest("Steve", "open"));
         assertEq("an upstream-only frame does nothing", List.of(0, 0), List.of(s.opened.size(), s.chat.size()));
-        rig.frame(s, ControlFrame.listUpdate(List.of("open")));
+        rig.frame(s, ControlFrame.listUpdate(List.of("open"), List.of()));
         assertEq("... and the /menu still opens on its list", 1, s.opened.size());
     }
 
@@ -324,7 +324,7 @@ public final class LobbyMenuTest {
         FakeScreen openMenu(String name, boolean zh, List<String> servers, List<String> access) {
             FakeScreen s = screen(name, zh);
             menu.request(s.player);
-            frame(s, access.isEmpty() ? ControlFrame.listUpdate(servers) : ControlFrame.listUpdate(servers, access));
+            frame(s, ControlFrame.listUpdate(servers, access));
             return s;
         }
 

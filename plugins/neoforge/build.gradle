@@ -28,6 +28,7 @@ sourceSets {
     main {
         java {
             srcDir '../shared/src/main/java'
+            srcDir '../shared/src/minecraft/java'
         }
     }
 }

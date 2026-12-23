@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -28,29 +29,34 @@ public final class ModLinkTest {
         stub.start();
         String base = "http://127.0.0.1:" + stub.getAddress().getPort();
         try {
-            LinkClient client = new LinkClient(new LinkConfig(base, "mod-token"));
-            consoleIsRefused(client);
-            offlineModeIsRefused(client);
-            playerGetsTheCodeAndThePanelUrl(client);
-            codeWithoutPanelUrlPointsAtTheConsole(client);
-            refusalIsOneGenericLine(client);
+            FelisApiClient api = client(base);
+            consoleIsRefused(api);
+            offlineModeIsRefused(api);
+            playerGetsTheCodeAndThePanelUrl(api);
+            aSecondLinkWaitsForTheFirst(api);
+            codeWithoutPanelUrlPointsAtTheConsole(api);
+            refusalIsOneGenericLine(api);
         } finally {
             stub.stop(0);
         }
-        felisApiDownIsOneGenericLine(new LinkClient(new LinkConfig(base, "mod-token")));
+        felisApiDownIsOneGenericLine(client(base));
         System.out.println("ModLinkTest OK (" + checks + " checks)");
     }
 
-    private static void consoleIsRefused(LinkClient client) {
-        Rig rig = new Rig(client);
+    private static FelisApiClient client(String base) {
+        return new FelisApiClient(new LinkConfig(base, "mod-token", Duration.ofSeconds(10), Duration.ofSeconds(10)));
+    }
+
+    private static void consoleIsRefused(FelisApiClient api) {
+        Rig rig = new Rig(api);
         Caller console = new Caller(null, true);
         assertEq("the console's /link is refused", 0, rig.link.run(console));
         assertEq("... as players-only", List.of(ModLink.PLAYERS_ONLY), console.failures);
         assertEq("... and nothing is fetched", 0, rig.io.size());
     }
 
-    private static void offlineModeIsRefused(LinkClient client) {
-        Rig rig = new Rig(client);
+    private static void offlineModeIsRefused(FelisApiClient api) {
+        Rig rig = new Rig(api);
         Caller player = new Caller(UUID.randomUUID(), false);
         assertEq("/link on an offline-mode server is refused", 0, rig.link.run(player));
         assertEq("... with the reason", List.of(ModLink.OFFLINE_REPLY), player.failures);
@@ -59,8 +65,8 @@ public final class ModLinkTest {
         assertEq("... nor a line told", List.of(), player.told);
     }
 
-    private static void playerGetsTheCodeAndThePanelUrl(LinkClient client) {
-        Rig rig = new Rig(client);
+    private static void playerGetsTheCodeAndThePanelUrl(FelisApiClient api) {
+        Rig rig = new Rig(api);
         panelUrl = "https://panel.example.test/link";
         UUID id = UUID.randomUUID();
         Caller player = new Caller(id, true);
@@ -74,7 +80,7 @@ public final class ModLinkTest {
         assertEq("... and tells nothing itself", List.of(ModLink.REQUESTING), player.told);
         player.drainServerThread();
         assertEq("back on the server thread: the code, then the panel URL",
-                List.of(ModLink.REQUESTING, ModLink.codeLine(new LinkCode(CODE, null, panelUrl)),
+                List.of(ModLink.REQUESTING, ModLink.codeLine(new LinkCode(CODE, panelUrl)),
                         "在此完成绑定 / Finish linking at: " + panelUrl),
                 player.told);
         assertTrue("the code line shows the code", player.told.get(1).contains(CODE));
@@ -82,8 +88,18 @@ public final class ModLinkTest {
         panelUrl = null;
     }
 
-    private static void codeWithoutPanelUrlPointsAtTheConsole(LinkClient client) {
-        Rig rig = new Rig(client);
+    private static void aSecondLinkWaitsForTheFirst(FelisApiClient api) {
+        Rig rig = new Rig(api);
+        Caller player = new Caller(UUID.randomUUID(), true);
+        rig.link.run(player);
+        assertEq("a second /link while the first is pending is refused", 0, rig.link.run(player));
+        assertEq("... and fetches no second code", 1, rig.io.size());
+        rig.runIo(player);
+        assertEq("once answered, /link runs again", 1, rig.link.run(player));
+    }
+
+    private static void codeWithoutPanelUrlPointsAtTheConsole(FelisApiClient api) {
+        Rig rig = new Rig(api);
         Caller player = new Caller(UUID.randomUUID(), true);
         rig.link.run(player);
         rig.runIo(player);
@@ -91,8 +107,8 @@ public final class ModLinkTest {
         assertEq("an older felis-api's code points at the console", ModLink.CONSOLE_HINT, last(player.told));
     }
 
-    private static void refusalIsOneGenericLine(LinkClient client) {
-        Rig rig = new Rig(client);
+    private static void refusalIsOneGenericLine(FelisApiClient api) {
+        Rig rig = new Rig(api);
         status = 429;
         UUID id = UUID.randomUUID();
         Caller player = new Caller(id, true);
@@ -108,8 +124,8 @@ public final class ModLinkTest {
         status = 201;
     }
 
-    private static void felisApiDownIsOneGenericLine(LinkClient client) {
-        Rig rig = new Rig(client);
+    private static void felisApiDownIsOneGenericLine(FelisApiClient api) {
+        Rig rig = new Rig(api);
         Caller player = new Caller(UUID.randomUUID(), true);
         rig.link.run(player);
         rig.runIo(player);
@@ -123,8 +139,8 @@ public final class ModLinkTest {
         final List<String> warnings = new ArrayList<>();
         final ModLink link;
 
-        Rig(LinkClient client) {
-            link = new ModLink(client, io::add, warnings::add);
+        Rig(FelisApiClient api) {
+            link = new ModLink(api, io::add, warnings::add);
         }
 
         /** runIo runs the queued felis-api calls, off the caller's server thread. */

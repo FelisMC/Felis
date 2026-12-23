@@ -16,9 +16,7 @@ public final class Control {
 
     /** encode renders frame as the channel's raw UTF-8 JSON bytes, writing only the fields its type defines, so a decode round-trip reproduces an equal frame. */
     public static byte[] encode(ControlFrame frame) {
-        StringBuilder sb = new StringBuilder(96);
-        sb.append("{\"type\":");
-        jsonString(sb, frame.type());
+        StringBuilder sb = new StringBuilder(96).append("{\"type\":").append(Json.quote(frame.type()));
         switch (frame.type()) {
             case ControlFrame.WAKE_REQUEST:
             case ControlFrame.CLAIM_REQUEST:
@@ -68,49 +66,43 @@ public final class Control {
         Object root;
         try {
             root = Json.parse(new String(data, StandardCharsets.UTF_8));
-        } catch (RuntimeException e) {
+        } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException("control: malformed frame", e);
         }
-        if (!(root instanceof Map)) {
+        if (!(root instanceof Map<?, ?> o)) {
             throw new IllegalArgumentException("control: frame is not a JSON object");
         }
-        Map<?, ?> o = (Map<?, ?>) root;
-        String type = str(o, "type");
+        String type = Json.text(o, "type");
         if (type == null) {
             throw new IllegalArgumentException("control: frame missing 'type'");
         }
         switch (type) {
             case ControlFrame.WAKE_REQUEST:
-                return ControlFrame.wakeRequest(str(o, "player"), str(o, "server"));
+                return ControlFrame.wakeRequest(Json.text(o, "player"), Json.text(o, "server"));
             case ControlFrame.CLAIM_REQUEST:
-                return ControlFrame.claimRequest(str(o, "player"), str(o, "server"));
+                return ControlFrame.claimRequest(Json.text(o, "player"), Json.text(o, "server"));
             case ControlFrame.STATUS_QUERY:
-                return ControlFrame.statusQuery(str(o, "server"));
+                return ControlFrame.statusQuery(Json.text(o, "server"));
             case ControlFrame.STATUS_UPDATE:
-                return ControlFrame.statusUpdate(str(o, "server"), str(o, "phase"), bool(o, "ready"),
-                        intval(o, "playersOnline"), intval(o, "playersMax"), bool(o, "claimable"));
+                return ControlFrame.statusUpdate(Json.text(o, "server"), Json.text(o, "phase"), Json.flag(o, "ready"),
+                        Json.integer(o, "playersOnline"), Json.integer(o, "playersMax"), Json.flag(o, "claimable"));
             case ControlFrame.TRANSFER_READY:
-                return ControlFrame.transferReady(str(o, "player"), str(o, "server"));
+                return ControlFrame.transferReady(Json.text(o, "player"), Json.text(o, "server"));
             case ControlFrame.ERROR:
-                return ControlFrame.error(str(o, "code"), str(o, "message"), str(o, "server"));
+                return ControlFrame.error(Json.text(o, "code"), Json.text(o, "message"), Json.text(o, "server"));
             case ControlFrame.LIST_REQUEST:
                 return ControlFrame.listRequest();
             case ControlFrame.LIST_UPDATE:
                 return listUpdate(o);
             case ControlFrame.LOGIN_RELEASE:
-                return ControlFrame.loginRelease(str(o, "player"));
+                return ControlFrame.loginRelease(Json.text(o, "player"));
             default:
                 throw new IllegalArgumentException("control: unknown frame type '" + type + "'");
         }
     }
 
     private static void kv(StringBuilder sb, String key, String value) {
-        sb.append(",\"").append(key).append("\":");
-        if (value == null) {
-            sb.append("null");
-        } else {
-            jsonString(sb, value);
-        }
+        sb.append(",\"").append(key).append("\":").append(value == null ? "null" : Json.quote(value));
     }
 
     private static void kvList(StringBuilder sb, String key, List<String> values) {
@@ -119,7 +111,7 @@ public final class Control {
             if (i > 0) {
                 sb.append(',');
             }
-            jsonString(sb, values.get(i));
+            sb.append(Json.quote(values.get(i)));
         }
         sb.append(']');
     }
@@ -130,48 +122,6 @@ public final class Control {
 
     private static void kvInt(StringBuilder sb, String key, int value) {
         sb.append(",\"").append(key).append("\":").append(value);
-    }
-
-    private static void jsonString(StringBuilder sb, String s) {
-        sb.append('"');
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            switch (c) {
-                case '"':
-                    sb.append("\\\"");
-                    break;
-                case '\\':
-                    sb.append("\\\\");
-                    break;
-                case '\n':
-                    sb.append("\\n");
-                    break;
-                case '\r':
-                    sb.append("\\r");
-                    break;
-                case '\t':
-                    sb.append("\\t");
-                    break;
-                case '\b':
-                    sb.append("\\b");
-                    break;
-                case '\f':
-                    sb.append("\\f");
-                    break;
-                default:
-                    if (c < 0x20) {
-                        sb.append(String.format("\\u%04x", (int) c));
-                    } else {
-                        sb.append(c);
-                    }
-            }
-        }
-        sb.append('"');
-    }
-
-    private static String str(Map<?, ?> o, String key) {
-        Object v = o.get(key);
-        return v instanceof String ? (String) v : null;
     }
 
     // "access" is read by the same index as "servers", so a skipped name takes its verdict with it.
@@ -187,16 +137,5 @@ public final class Control {
             }
         }
         return ControlFrame.listUpdate(names, access);
-    }
-
-    private static boolean bool(Map<?, ?> o, String key) {
-        Object v = o.get(key);
-        return v instanceof Boolean && (Boolean) v;
-    }
-
-    private static int intval(Map<?, ?> o, String key) {
-        Object v = o.get(key);
-        // Json parses every number as Double; the player counts are int32 server-side.
-        return v instanceof Number ? ((Number) v).intValue() : 0;
     }
 }

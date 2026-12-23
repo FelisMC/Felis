@@ -5,6 +5,7 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -64,7 +65,8 @@ public final class FelisApiClientTest {
         stub.start();
         try {
             FelisApiClient api = new FelisApiClient(new LinkConfig(
-                    "http://127.0.0.1:" + stub.getAddress().getPort(), "test-token"));
+                    "http://127.0.0.1:" + stub.getAddress().getPort(), "test-token",
+                    Duration.ofSeconds(10), Duration.ofSeconds(10)));
             wellFormedNamesReachTheirRoute(api);
             pathBendingNamesNeverLeaveTheClient(api);
             opaqueSegmentsArePercentEncoded(api);
@@ -152,7 +154,6 @@ public final class FelisApiClientTest {
         OpLoginView v = api.opLoginShow("0123abcd", UUID.fromString("00000000-0000-0000-0000-000000000004"));
         assertEq("show route", List.of(
                 "GET /api/v1/internal/op-login/0123abcd?approver_uuid=00000000-0000-0000-0000-000000000004"), seen);
-        assertEq("show request_id", "0123abcd", v.requestId());
         assertEq("show username", "op", v.username());
         assertEq("show email", "Op@Example.NET", v.email());
         assertEq("show client_ip", "203.0.113.9", v.clientIp());

@@ -19,6 +19,7 @@ import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -45,7 +46,7 @@ public final class ControlChannelTest {
         log = new Fakes.Log();
         api = new Fakes.Api();
         try {
-            FelisApiClient client = new FelisApiClient(new LinkConfig(api.url(), "t"));
+            FelisApiClient client = new FelisApiClient(new LinkConfig(api.url(), "t", Duration.ofSeconds(10), Duration.ofSeconds(10)));
             ServerRegistry reg = new ServerRegistry(net.proxy, log.logger, "mc.test");
             // Deliberately unsorted: the tile list must come back sorted.
             reg.refresh(List.of(
@@ -252,7 +253,8 @@ public final class ControlChannelTest {
         try (ServerSocket probe = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
             closed = probe.getLocalPort();
         }
-        FelisApiClient dead = new FelisApiClient(new LinkConfig("http://127.0.0.1:" + closed, "t"));
+        FelisApiClient dead = new FelisApiClient(new LinkConfig("http://127.0.0.1:" + closed, "t",
+                Duration.ofSeconds(10), Duration.ofSeconds(10)));
         ControlChannel cut = new ControlChannel(net.proxy, log.logger, dead, router, reg, plugin, "login", "lobby");
         Fakes.FakePlayer t = player(true);
         cut.onPluginMessage(new PluginMessageEvent(t.on(lobby), t.player, ControlChannel.CHANNEL,
@@ -405,8 +407,10 @@ public final class ControlChannelTest {
     private static ServerView view(String name, boolean ready, String addr) {
         api.ready.put(name, ready);
         api.address.put(name, addr);
-        return new ServerView(name, name, ready ? "Running" : "Stopped", ready, "public",
-                "Running", ready ? "direct" : "fallback", ready ? addr : "login", 0, 20);
+        return ServerView.fromJson(Map.of("name", name, "subdomain", name, "ready", ready,
+                "phase", ready ? "Running" : "Stopped", "autostartPolicy", "public", "desiredState", "Running",
+                "endpointMode", ready ? "direct" : "fallback", "endpointAddress", ready ? addr : "login",
+                "playersMax", 20));
     }
 
     private static void assertEq(String what, Object want, Object got) {

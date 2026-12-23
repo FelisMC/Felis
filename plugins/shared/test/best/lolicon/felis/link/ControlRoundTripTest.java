@@ -30,8 +30,8 @@ public final class ControlRoundTripTest {
         roundTrip(ControlFrame.error("quota_exceeded", "server quota exhausted", "survival"));
         roundTrip(ControlFrame.error("not_linked", "link your account first", null));
         roundTrip(ControlFrame.listRequest());
-        roundTrip(ControlFrame.listUpdate(Arrays.asList("alpha", "beta-2", "gamma")));
-        roundTrip(ControlFrame.listUpdate(List.of()));
+        roundTrip(ControlFrame.listUpdate(Arrays.asList("alpha", "beta-2", "gamma"), List.of()));
+        roundTrip(ControlFrame.listUpdate(List.of(), List.of()));
         roundTrip(ControlFrame.listUpdate(List.of("mine", "theirs"), List.of("owner", "owner_only")));
         roundTrip(ControlFrame.loginRelease("Notch"));
     }
@@ -45,15 +45,15 @@ public final class ControlRoundTripTest {
         assertContains(ControlFrame.transferReady("p", "s"), "\"type\":\"TransferReady\"");
         assertContains(ControlFrame.error("c", "m", null), "\"type\":\"Error\"");
         assertContains(ControlFrame.listRequest(), "\"type\":\"ListRequest\"");
-        assertContains(ControlFrame.listUpdate(List.of("a")), "\"type\":\"ListUpdate\"");
+        assertContains(ControlFrame.listUpdate(List.of("a"), List.of()), "\"type\":\"ListUpdate\"");
         assertContains(ControlFrame.loginRelease("p"), "\"type\":\"LoginRelease\"");
     }
 
     // Preserve list order and empty lists; skip malformed entries without discarding valid names.
     private static void listUpdateCarriesNamesInOrder() {
-        ControlFrame f = decode(ControlFrame.listUpdate(Arrays.asList("zeta", "alpha", null, "mid")));
+        ControlFrame f = decode(ControlFrame.listUpdate(Arrays.asList("zeta", "alpha", null, "mid"), List.of()));
         assertEq("list order (null dropped)", List.of("zeta", "alpha", "mid"), f.servers());
-        assertEq("empty list", List.of(), decode(ControlFrame.listUpdate(null)).servers());
+        assertEq("empty list", List.of(), decode(ControlFrame.listUpdate(null, null)).servers());
         assertEq("servers on a non-list frame", List.of(), decode(ControlFrame.statusQuery("s")).servers());
         ControlFrame mixed = Control.decode(
                 "{\"type\":\"ListUpdate\",\"servers\":[\"a\",1,true,\"b\"]}".getBytes(StandardCharsets.UTF_8));
@@ -67,7 +67,7 @@ public final class ControlRoundTripTest {
                 Arrays.asList("owner", "wake", "owner_only")));
         assertEq("names", List.of("mine", "theirs", "fresh"), f.servers());
         assertEq("verdicts follow their names", List.of("owner", "owner_only", ""), f.access());
-        assertEq("names only: no verdicts", List.of(), decode(ControlFrame.listUpdate(List.of("a"))).access());
+        assertEq("names only: no verdicts", List.of(), decode(ControlFrame.listUpdate(List.of("a"), List.of())).access());
         assertEq("all unknown: no verdicts", List.of(),
                 decode(ControlFrame.listUpdate(List.of("a", "b"), Arrays.asList("", null))).access());
         assertEq("names only: nothing extra on the wire",

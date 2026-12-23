@@ -35,10 +35,6 @@ public final class LinkConfig {
         }
     }
 
-    public LinkConfig(String apiBaseUrl, String serviceToken) {
-        this(apiBaseUrl, serviceToken, Duration.ofSeconds(10), Duration.ofSeconds(10));
-    }
-
     public String apiBaseUrl() {
         return apiBaseUrl;
     }

@@ -24,7 +24,7 @@ public final class LinkException extends Exception {
         return statusCode;
     }
 
-    /** errorCode is the server's stable error.code, or null when unavailable. */
+    /** errorCode is the server's stable error.code, or a local one such as transport_error; never null. */
     public String errorCode() {
         return errorCode;
     }

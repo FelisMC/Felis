@@ -1,6 +1,8 @@
 package best.lolicon.felis.link;
 
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 
@@ -45,13 +47,14 @@ public final class ModLink {
         void onServerThread(Runnable task);
     }
 
-    private final LinkClient client;
+    private final FelisApiClient api;
     private final Executor io;
     private final Consumer<String> warn;
+    private final Set<UUID> requesting = ConcurrentHashMap.newKeySet();
 
     /** io runs the felis-api call (the mods pass one daemon thread); warn writes a warning to the server log. */
-    public ModLink(LinkClient client, Executor io, Consumer<String> warn) {
-        this.client = client;
+    public ModLink(FelisApiClient api, Executor io, Consumer<String> warn) {
+        this.api = api;
         this.io = io;
         this.warn = warn;
     }
@@ -68,10 +71,14 @@ public final class ModLink {
             source.fail(OFFLINE_REPLY);
             return 0;
         }
+        if (!requesting.add(id)) {
+            source.fail(REQUESTING);
+            return 0;
+        }
         source.tell(REQUESTING);
         io.execute(() -> {
             try {
-                LinkCode code = client.requestCode(id);
+                LinkCode code = api.requestLinkCode(id);
                 source.onServerThread(() -> {
                     source.tell(codeLine(code));
                     source.tell(code.panelUrl() != null ? "在此完成绑定 / Finish linking at: " + code.panelUrl() : CONSOLE_HINT);
@@ -80,6 +87,8 @@ public final class ModLink {
                 warn.accept("Felis link: link code request failed for " + id + " (status=" + e.statusCode()
                         + ", code=" + e.errorCode() + "): " + e.getMessage());
                 source.onServerThread(() -> source.tell(FAILED));
+            } finally {
+                requesting.remove(id);
             }
         });
         return 1;

@@ -2,74 +2,16 @@ package best.lolicon.felis.link;
 
 import java.util.Map;
 
-// Keep menu and routing projections separate; missing fields default safely for partial responses.
-public final class MenuStatus {
-    private final String name;
-    private final String phase;
-    private final boolean ready;
-    private final int playersOnline;
-    private final int playersMax;
-    private final boolean claimable;
+/** One server as the lobby menu shows it; a claimable server has no owner yet. */
+public record MenuStatus(String name, String phase, boolean ready, int playersOnline, int playersMax, boolean claimable) {
 
-    public MenuStatus(String name, String phase, boolean ready,
-                      int playersOnline, int playersMax, boolean claimable) {
-        this.name = name;
-        this.phase = phase;
-        this.ready = ready;
-        this.playersOnline = playersOnline;
-        this.playersMax = playersMax;
-        this.claimable = claimable;
-    }
-
-    /** fromJson builds a status from a parsed menu object, tolerating absent fields. */
-    public static MenuStatus fromJson(Map<?, ?> o) {
+    static MenuStatus fromJson(Map<?, ?> o) {
         return new MenuStatus(
-                str(o, "name"),
-                str(o, "phase"),
-                bool(o, "ready"),
-                intval(o, "playersOnline"),
-                intval(o, "playersMax"),
-                bool(o, "claimable"));
-    }
-
-    public String name() {
-        return name;
-    }
-
-    public String phase() {
-        return phase;
-    }
-
-    public boolean ready() {
-        return ready;
-    }
-
-    public int playersOnline() {
-        return playersOnline;
-    }
-
-    public int playersMax() {
-        return playersMax;
-    }
-
-    /** claimable is true when the server has no owner yet (the menu's `Claim & Start`). */
-    public boolean claimable() {
-        return claimable;
-    }
-
-    private static String str(Map<?, ?> o, String key) {
-        Object v = o.get(key);
-        return v instanceof String ? (String) v : null;
-    }
-
-    private static boolean bool(Map<?, ?> o, String key) {
-        Object v = o.get(key);
-        return v instanceof Boolean && (Boolean) v;
-    }
-
-    private static int intval(Map<?, ?> o, String key) {
-        Object v = o.get(key);
-        // Json parses every number as Double; the player counts are int32 server-side.
-        return v instanceof Number ? ((Number) v).intValue() : 0;
+                Json.text(o, "name"),
+                Json.text(o, "phase"),
+                Json.flag(o, "ready"),
+                Json.integer(o, "playersOnline"),
+                Json.integer(o, "playersMax"),
+                Json.flag(o, "claimable"));
     }
 }

@@ -56,18 +56,14 @@ public final class FelisApiClient {
 
     // Wake returns asynchronous lifecycle state; expose structured HTTP refusals through LinkException.
     public ServerView wake(String name, UUID mcUuid) throws LinkException {
-        Objects.requireNonNull(name, "name");
-        Objects.requireNonNull(mcUuid, "mcUuid");
-        String body = "{\"mc_uuid\":\"" + mcUuid + "\"}";
-        return ServerView.fromJson(postObject("/api/v1/internal/servers/" + serverSegment(name) + "/wake", body, 202));
+        return ServerView.fromJson(
+                postObject("/api/v1/internal/servers/" + serverSegment(name) + "/wake", uuidBody(mcUuid), 202));
     }
 
     /** reportJoin counts as activity for the reaper and adds the UUID to the server's allowlist. */
     public void reportJoin(String name, UUID mcUuid) throws LinkException {
-        Objects.requireNonNull(name, "name");
-        Objects.requireNonNull(mcUuid, "mcUuid");
-        String body = "{\"mc_uuid\":\"" + mcUuid + "\"}";
-        HttpResponse<String> res = send(post("/api/v1/internal/servers/" + serverSegment(name) + "/join-event", body));
+        HttpResponse<String> res = send(
+                post("/api/v1/internal/servers/" + serverSegment(name) + "/join-event", uuidBody(mcUuid)));
         int status = res.statusCode();
         if (status != 204 && status != 200) {
             throw parseError(status, res.body());
@@ -76,19 +72,14 @@ public final class FelisApiClient {
 
     // Pass the connection's verified UUID, never one the client supplied; the later wake enforces the start policy separately.
     public void claim(String name, UUID mcUuid) throws LinkException {
-        Objects.requireNonNull(name, "name");
-        Objects.requireNonNull(mcUuid, "mcUuid");
-        String body = "{\"mc_uuid\":\"" + mcUuid + "\"}";
-        Map<?, ?> res = postObject("/api/v1/internal/servers/" + serverSegment(name) + "/claim", body, 200);
-        Object claimed = res.get("claimed");
-        if (!(claimed instanceof Boolean) || !((Boolean) claimed)) {
+        Map<?, ?> res = postObject("/api/v1/internal/servers/" + serverSegment(name) + "/claim", uuidBody(mcUuid), 200);
+        if (!Json.flag(res, "claimed")) {
             // Every refusal already threw above, so a 200 without the claim must not wake a server the caller does not own.
             throw new LinkException(200, "bad_response", "claim returned 200 without claimed=true");
         }
     }
 
     public MenuStatus menuStatus(String name) throws LinkException {
-        Objects.requireNonNull(name, "name");
         return MenuStatus.fromJson(getObject("/api/v1/internal/servers/" + serverSegment(name) + "/menu", 200));
     }
 
@@ -110,32 +101,38 @@ public final class FelisApiClient {
     /** consoleUrls reads the console addresses, with the panel port the current access method needs. */
     public ConsoleUrls consoleUrls() throws LinkException {
         Map<?, ?> obj = getObject("/api/v1/internal/console-urls", 200);
-        return new ConsoleUrls(nonEmpty(obj.get("panel_url")), nonEmpty(obj.get("admin_url")));
+        return new ConsoleUrls(nonEmpty(obj, "panel_url"), nonEmpty(obj, "admin_url"));
     }
 
-    private static String nonEmpty(Object value) {
-        return value instanceof String s && !s.isEmpty() ? s : null;
+    private static String nonEmpty(Map<?, ?> obj, String key) {
+        String value = Json.text(obj, key);
+        return value == null || value.isEmpty() ? null : value;
+    }
+
+    /** requestLinkCode mints a one-time code; the UUID must be the connection's verified one, never player input. */
+    public LinkCode requestLinkCode(UUID mcUuid) throws LinkException {
+        Map<?, ?> res = postObject("/api/v1/internal/account/link/code", uuidBody(mcUuid), 201);
+        String code = nonEmpty(res, "code");
+        if (code == null) {
+            throw new LinkException(201, "bad_response", "link code returned 201 without a code");
+        }
+        return new LinkCode(code, nonEmpty(res, "panel_url"));
     }
 
     // Anything but linked:true, including a missing field, reads as not yet linked: the caller keeps waiting rather than admitting on an ambiguous body.
     public boolean linkStatus(UUID mcUuid) throws LinkException {
         Objects.requireNonNull(mcUuid, "mcUuid");
-        Map<?, ?> obj = getObject("/api/v1/internal/account/link/status/" + mcUuid, 200);
-        Object linked = obj.get("linked");
-        return linked instanceof Boolean && (Boolean) linked;
+        return Json.flag(getObject("/api/v1/internal/account/link/status/" + mcUuid, 200), "linked");
     }
 
     // Blacklist only explicit UUID matches; transport errors fail closed and mint/link checks remain authoritative.
     public boolean isBlacklisted(UUID mcUuid) throws LinkException {
         Objects.requireNonNull(mcUuid, "mcUuid");
-        Map<?, ?> obj = getObject("/api/v1/internal/player/blacklist/" + mcUuid, 200);
-        Object barred = obj.get("blacklisted");
-        return barred instanceof Boolean && (Boolean) barred;
+        return Json.flag(getObject("/api/v1/internal/player/blacklist/" + mcUuid, 200), "blacklisted");
     }
 
     // Only linked administrators can inspect pending staff sign-ins.
     public OpLoginView opLoginShow(String requestId, UUID approverUuid) throws LinkException {
-        Objects.requireNonNull(requestId, "requestId");
         Objects.requireNonNull(approverUuid, "approverUuid");
         return OpLoginView.fromJson(getObject("/api/v1/internal/op-login/" + segment(requestId)
                 + "?approver_uuid=" + approverUuid, 200));
@@ -143,13 +140,11 @@ public final class FelisApiClient {
 
     // A successful approval response must affirm approved:true; mismatched account names leave the request pending.
     public OpLoginView opLoginApprove(String requestId, UUID approverUuid, String username) throws LinkException {
-        Objects.requireNonNull(requestId, "requestId");
         Objects.requireNonNull(approverUuid, "approverUuid");
         Objects.requireNonNull(username, "username");
         String body = "{\"approver_uuid\":\"" + approverUuid + "\",\"username\":" + Json.quote(username) + "}";
         Map<?, ?> res = postObject("/api/v1/internal/op-login/" + segment(requestId) + "/approve", body, 200);
-        Object approved = res.get("approved");
-        if (!(approved instanceof Boolean) || !((Boolean) approved)) {
+        if (!Json.flag(res, "approved")) {
             throw new LinkException(200, "bad_response", "approve returned 200 without approved=true");
         }
         return OpLoginView.fromJson(res);
@@ -157,13 +152,14 @@ public final class FelisApiClient {
 
     // The in-game UUID only begins a migration; web step-up and code redemption supply further proof.
     public void migrateStart(UUID mcUuid) throws LinkException {
-        Objects.requireNonNull(mcUuid, "mcUuid");
-        String body = "{\"mc_uuid\":\"" + mcUuid + "\"}";
-        Map<?, ?> res = postObject("/api/v1/internal/account/migrate/start", body, 201);
-        Object started = res.get("started");
-        if (!(started instanceof Boolean) || !((Boolean) started)) {
+        Map<?, ?> res = postObject("/api/v1/internal/account/migrate/start", uuidBody(mcUuid), 201);
+        if (!Json.flag(res, "started")) {
             throw new LinkException(201, "bad_response", "migrate start returned 201 without started=true");
         }
+    }
+
+    private static String uuidBody(UUID mcUuid) {
+        return "{\"mc_uuid\":\"" + Objects.requireNonNull(mcUuid, "mcUuid") + "\"}";
     }
 
     // Reject invalid server segments without echoing untrusted names.
@@ -224,7 +220,7 @@ public final class FelisApiClient {
         try {
             uri = URI.create(config.apiBaseUrl() + path);
         } catch (IllegalArgumentException e) {
-            // Unreachable for paths built from the segment helpers; kept so a malformed base URL surfaces as a LinkException rather than an unchecked throw out of a scheduler task.
+            // Only a malformed base URL gets here, and it must not throw unchecked out of a scheduler task.
             throw new LinkException(0, "bad_request", "could not build the felis-api request URL", e);
         }
         return HttpRequest.newBuilder()
@@ -268,7 +264,7 @@ public final class FelisApiClient {
         return new LinkException(0, "interrupted", "felis-api request interrupted", e);
     }
 
-    private Map<?, ?> expectObject(HttpResponse<String> res, int expect) throws LinkException {
+    private static Map<?, ?> expectObject(HttpResponse<String> res, int expect) throws LinkException {
         int status = res.statusCode();
         if (status != expect) {
             throw parseError(status, res.body());
@@ -276,35 +272,25 @@ public final class FelisApiClient {
         Object root;
         try {
             root = Json.parse(res.body());
-        } catch (RuntimeException e) {
+        } catch (IllegalArgumentException e) {
             throw new LinkException(status, "bad_response", "malformed body from felis-api", e);
         }
-        if (!(root instanceof Map)) {
-            throw new LinkException(status, "bad_response", "expected a JSON object from felis-api");
+        if (root instanceof Map<?, ?> object) {
+            return object;
         }
-        return (Map<?, ?>) root;
+        throw new LinkException(status, "bad_response", "expected a JSON object from felis-api");
     }
 
-    private LinkException parseError(int status, String text) {
+    private static LinkException parseError(int status, String text) {
         String code = "error";
         String message = "felis-api returned HTTP " + status;
         try {
-            Object root = Json.parse(text);
-            if (root instanceof Map) {
-                Object err = ((Map<?, ?>) root).get("error");
-                if (err instanceof Map) {
-                    Object c = ((Map<?, ?>) err).get("code");
-                    Object m = ((Map<?, ?>) err).get("message");
-                    if (c instanceof String && !((String) c).isEmpty()) {
-                        code = (String) c;
-                    }
-                    if (m instanceof String && !((String) m).isEmpty()) {
-                        message = (String) m;
-                    }
-                }
+            if (Json.parse(text) instanceof Map<?, ?> root && root.get("error") instanceof Map<?, ?> error) {
+                code = Objects.requireNonNullElse(nonEmpty(error, "code"), code);
+                message = Objects.requireNonNullElse(nonEmpty(error, "message"), message);
             }
-        } catch (RuntimeException ignored) {
-            // Non-JSON error body (proxy 502, plain text, etc.): keep the fallback.
+        } catch (IllegalArgumentException ignored) {
+            // A gateway's plain-text error page keeps the status message.
         }
         return new LinkException(status, code, message);
     }
