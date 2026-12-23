@@ -75,42 +75,15 @@ func (k *K8sCluster) DiskUsageTarget(ctx context.Context, name string) (DiskUsag
 	return DiskUsageTarget{Name: name, ServerUID: server.UID, PVCName: world.Claim, PVCUID: claim.UID, Node: world.Node}, nil
 }
 
-// PublishDiskUsage writes only an annotation because the operator owns status.
 func (k *K8sCluster) PublishDiskUsage(ctx context.Context, target DiskUsageTarget, usedBytes int64, sampledAt time.Time) error {
 	if usedBytes < 0 || sampledAt.IsZero() || sampledAt.After(k.clock()) {
 		return errors.New("invalid disk usage sample")
 	}
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		var server v1alpha1.MinecraftServer
-		if err := k.getServer(ctx, target.Name, &server); err != nil {
-			return err
+	return k.patchDiskUsage(ctx, target, func(old v1alpha1.DiskUsageSample, ok bool) (v1alpha1.DiskUsageSample, error) {
+		if ok && old.FailedScans == 0 && !sampledAt.After(old.SampledAt) {
+			return old, ErrConflict
 		}
-		current, err := k.DiskUsageTarget(ctx, target.Name)
-		if err != nil {
-			return err
-		}
-		if current != target {
-			return ErrConflict
-		}
-		if server.UID != target.ServerUID || server.WorldPVC() != target.PVCName {
-			return ErrConflict
-		}
-		if old, ok := v1alpha1.ParseDiskUsage(server.Annotations[v1alpha1.AnnotationDiskUsage]); ok &&
-			old.ServerUID == target.ServerUID && old.PVCName == target.PVCName && old.PVCUID == target.PVCUID &&
-			!old.SampledAt.After(k.clock()) && old.FailedScans == 0 && !sampledAt.After(old.SampledAt) {
-			return ErrConflict
-		}
-		sample := v1alpha1.DiskUsageSample{ServerUID: target.ServerUID, PVCName: target.PVCName, PVCUID: target.PVCUID, UsedBytes: usedBytes, SampledAt: sampledAt.UTC()}
-		raw, err := json.Marshal(sample)
-		if err != nil {
-			return err
-		}
-		patch := client.MergeFromWithOptions(server.DeepCopy(), client.MergeFromWithOptimisticLock{})
-		if server.Annotations == nil {
-			server.Annotations = map[string]string{}
-		}
-		server.Annotations[v1alpha1.AnnotationDiskUsage] = string(raw)
-		return k.c.Patch(ctx, &server, patch)
+		return v1alpha1.DiskUsageSample{UsedBytes: usedBytes, SampledAt: sampledAt.UTC()}, nil
 	})
 }
 
@@ -118,6 +91,17 @@ func (k *K8sCluster) RecordDiskUsageFailure(ctx context.Context, target DiskUsag
 	if failedAt.IsZero() || failedAt.After(k.clock()) {
 		return errors.New("invalid disk usage failure timestamp")
 	}
+	return k.patchDiskUsage(ctx, target, func(old v1alpha1.DiskUsageSample, ok bool) (v1alpha1.DiskUsageSample, error) {
+		if !ok {
+			return v1alpha1.DiskUsageSample{SampledAt: failedAt.UTC(), FailedScans: 1}, nil
+		}
+		old.FailedScans++
+		return old, nil
+	})
+}
+
+// patchDiskUsage writes only an annotation because the operator owns status; next receives the last valid sample of the same volume.
+func (k *K8sCluster) patchDiskUsage(ctx context.Context, target DiskUsageTarget, next func(old v1alpha1.DiskUsageSample, ok bool) (v1alpha1.DiskUsageSample, error)) error {
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		var server v1alpha1.MinecraftServer
 		if err := k.getServer(ctx, target.Name, &server); err != nil {
@@ -130,24 +114,13 @@ func (k *K8sCluster) RecordDiskUsageFailure(ctx context.Context, target DiskUsag
 		if current != target {
 			return ErrConflict
 		}
-		if server.UID != target.ServerUID || server.WorldPVC() != target.PVCName {
-			return ErrConflict
+		old, ok := v1alpha1.ParseDiskUsage(server.Annotations[v1alpha1.AnnotationDiskUsage])
+		ok = ok && old.ServerUID == target.ServerUID && old.PVCName == target.PVCName && old.PVCUID == target.PVCUID && !old.SampledAt.After(k.clock())
+		sample, err := next(old, ok)
+		if err != nil {
+			return err
 		}
-		sample := v1alpha1.DiskUsageSample{
-			ServerUID:   target.ServerUID,
-			PVCName:     target.PVCName,
-			PVCUID:      target.PVCUID,
-			UsedBytes:   0,
-			SampledAt:   failedAt.UTC(),
-			FailedScans: 1,
-		}
-		if old, ok := v1alpha1.ParseDiskUsage(server.Annotations[v1alpha1.AnnotationDiskUsage]); ok &&
-			old.ServerUID == target.ServerUID && old.PVCName == target.PVCName && old.PVCUID == target.PVCUID &&
-			!old.SampledAt.After(k.clock()) {
-			sample.UsedBytes = old.UsedBytes
-			sample.SampledAt = old.SampledAt
-			sample.FailedScans = old.FailedScans + 1
-		}
+		sample.ServerUID, sample.PVCName, sample.PVCUID = target.ServerUID, target.PVCName, target.PVCUID
 		raw, err := json.Marshal(sample)
 		if err != nil {
 			return err

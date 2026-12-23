@@ -82,10 +82,7 @@ func (k *K8sCluster) Ping(ctx context.Context) error {
 
 func (k *K8sCluster) GetServer(ctx context.Context, name string) (*ServerInfo, error) {
 	var ms v1alpha1.MinecraftServer
-	if err := k.c.Get(ctx, types.NamespacedName{Namespace: k.namespace, Name: name}, &ms); err != nil {
-		if apierrors.IsNotFound(err) {
-			return nil, ErrNotFound
-		}
+	if err := k.getServer(ctx, name, &ms); err != nil {
 		return nil, err
 	}
 	info := serverInfo(&ms, k.clock())
@@ -298,10 +295,8 @@ func (k *K8sCluster) EnsureSystemLobby(ctx context.Context, image string) error 
 		if image == "" {
 			return ErrNotFound
 		}
-		if k.NodeMaintenanceGuard != nil {
-			if err := k.NodeMaintenanceGuard(ctx); err != nil {
-				return err
-			}
+		if err := k.checkNodeMaintenance(ctx); err != nil {
+			return err
 		}
 		createErr := k.c.Create(ctx, systemLobbyServerObject(k.namespace, image))
 		if createErr == nil {
@@ -446,19 +441,15 @@ func (k *K8sCluster) startAttempt(ctx context.Context, name, annotation string) 
 		}
 		ms.Annotations[annotation] = k.clock().UTC().Format(time.RFC3339Nano)
 	}
-	if k.NodeMaintenanceGuard != nil {
-		if err := k.NodeMaintenanceGuard(ctx); err != nil {
-			return err
-		}
+	if err := k.checkNodeMaintenance(ctx); err != nil {
+		return err
 	}
 	return k.c.Patch(ctx, &ms, patch)
 }
 
 func (k *K8sCluster) startWith(ctx context.Context, name, annotation string) error {
-	if k.NodeMaintenanceGuard != nil {
-		if err := k.NodeMaintenanceGuard(ctx); err != nil {
-			return err
-		}
+	if err := k.checkNodeMaintenance(ctx); err != nil {
+		return err
 	}
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		return k.startAttempt(ctx, name, annotation)
@@ -467,10 +458,8 @@ func (k *K8sCluster) startWith(ctx context.Context, name, annotation string) err
 
 // AcquireMaintenance persists the admission lock; after Job creation and ReleaseMaintenance, the Job holds the volume.
 func (k *K8sCluster) AcquireMaintenance(ctx context.Context, name, kind string) error {
-	if k.NodeMaintenanceGuard != nil {
-		if err := k.NodeMaintenanceGuard(ctx); err != nil {
-			return err
-		}
+	if err := k.checkNodeMaintenance(ctx); err != nil {
+		return err
 	}
 
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
@@ -590,6 +579,13 @@ func (k *K8sCluster) getServer(ctx context.Context, name string, ms *v1alpha1.Mi
 	return nil
 }
 
+func (k *K8sCluster) checkNodeMaintenance(ctx context.Context) error {
+	if k.NodeMaintenanceGuard == nil {
+		return nil
+	}
+	return k.NodeMaintenanceGuard(ctx)
+}
+
 func (k *K8sCluster) clock() time.Time {
 	if k.now != nil {
 		return k.now()
@@ -678,10 +674,7 @@ func (k *K8sCluster) PatchServerSpec(ctx context.Context, name string, p ServerS
 	)
 	apply := func() error {
 		var ms v1alpha1.MinecraftServer
-		if err := k.c.Get(ctx, types.NamespacedName{Namespace: k.namespace, Name: name}, &ms); err != nil {
-			if apierrors.IsNotFound(err) {
-				return ErrNotFound
-			}
+		if err := k.getServer(ctx, name, &ms); err != nil {
 			return err
 		}
 		if sized {

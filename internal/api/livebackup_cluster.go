@@ -55,10 +55,8 @@ type LiveBackupCluster interface {
 var ErrNotRunning = errors.New("server is not running")
 
 func (k *K8sCluster) AcquireLiveBackup(ctx context.Context, name string) (LiveFreeze, error) {
-	if k.NodeMaintenanceGuard != nil {
-		if err := k.NodeMaintenanceGuard(ctx); err != nil {
-			return LiveFreeze{}, err
-		}
+	if err := k.checkNodeMaintenance(ctx); err != nil {
+		return LiveFreeze{}, err
 	}
 	var f LiveFreeze
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
