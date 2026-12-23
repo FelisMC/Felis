@@ -58,22 +58,27 @@ func (a *API) authorizeMigrationServer(w http.ResponseWriter, r *http.Request, a
 	return rec, ok
 }
 
-func (a *API) handleMigration(w http.ResponseWriter, r *http.Request) {
-	if a.NodeControl != nil {
-		if err := NodeMaintenanceGuard(a.NodeControl)(r.Context()); err != nil {
-			writeError(w, r, err)
-			return
-		}
-	}
-
+// migrationTarget admits a node move by an administrator while no node maintenance is running.
+func (a *API) migrationTarget(w http.ResponseWriter, r *http.Request) (*ServerRecord, bool) {
 	if !a.distributedReady(w, r) {
-		return
+		return nil, false
 	}
 	rec, ok := a.authorizeMigrationServer(w, r, ActionAdminDestructive)
+	if !ok || a.NodeControl == nil {
+		return rec, ok
+	}
+	if err := NodeMaintenanceGuard(a.NodeControl)(r.Context()); err != nil {
+		writeError(w, r, err)
+		return nil, false
+	}
+	return rec, true
+}
+
+func (a *API) handleMigration(w http.ResponseWriter, r *http.Request) {
+	rec, ok := a.migrationTarget(w, r)
 	if !ok {
 		return
 	}
-	server := rec.Name
 	if rec.Retire != nil {
 		writeError(w, r, errServerRetiring)
 		return
@@ -89,11 +94,12 @@ func (a *API) handleMigration(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(400, "bad_node", "%v", err))
 		return
 	}
-	op, err := a.Distribution.BeginMigration(r.Context(), server, body.TargetNode, rec.OwnerID)
+	op, err := a.Distribution.BeginMigration(r.Context(), rec.Name, body.TargetNode, rec.OwnerID)
 	if err != nil {
 		writeMigrationError(w, r, err)
 		return
 	}
+	a.auditDetail(r, "server.migrate", rec.Name, map[string]any{"target_node": body.TargetNode, "migration": op.ID})
 	writeJSON(w, http.StatusAccepted, op)
 }
 
@@ -113,17 +119,7 @@ func (a *API) handleMigrationStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleMigrationRetry(w http.ResponseWriter, r *http.Request) {
-	if a.NodeControl != nil {
-		if err := NodeMaintenanceGuard(a.NodeControl)(r.Context()); err != nil {
-			writeError(w, r, err)
-			return
-		}
-	}
-
-	if !a.distributedReady(w, r) {
-		return
-	}
-	rec, ok := a.authorizeMigrationServer(w, r, ActionAdminDestructive)
+	rec, ok := a.migrationTarget(w, r)
 	if !ok {
 		return
 	}
@@ -136,20 +132,12 @@ func (a *API) handleMigrationRetry(w http.ResponseWriter, r *http.Request) {
 		writeMigrationError(w, r, err)
 		return
 	}
+	a.auditDetail(r, "server.migrate.retry", rec.Name, map[string]any{"migration": op.ID})
 	writeJSON(w, http.StatusAccepted, op)
 }
 
 func (a *API) handleMigrationAbort(w http.ResponseWriter, r *http.Request) {
-	if a.NodeControl != nil {
-		if err := NodeMaintenanceGuard(a.NodeControl)(r.Context()); err != nil {
-			writeError(w, r, err)
-			return
-		}
-	}
-	if !a.distributedReady(w, r) {
-		return
-	}
-	rec, ok := a.authorizeMigrationServer(w, r, ActionAdminDestructive)
+	rec, ok := a.migrationTarget(w, r)
 	if !ok {
 		return
 	}
@@ -158,6 +146,7 @@ func (a *API) handleMigrationAbort(w http.ResponseWriter, r *http.Request) {
 		writeMigrationError(w, r, err)
 		return
 	}
+	a.auditDetail(r, "server.migrate.abort", rec.Name, map[string]any{"migration": op.ID})
 	writeJSON(w, http.StatusOK, op)
 }
 

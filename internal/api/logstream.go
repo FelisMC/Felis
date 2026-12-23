@@ -83,6 +83,8 @@ func logEvent(raw string, since, now time.Time) (string, bool) {
 	if !since.IsZero() && !ts.After(since) {
 		return "", false
 	}
+	// A carriage return ends an SSE line, so output could otherwise forge event fields.
+	text = strings.ReplaceAll(text, "\r", "")
 	return "id: " + strconv.FormatInt(ts.UnixNano(), 10) + "\ndata: " + text + "\n\n", true
 }
 

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"strconv"
 	"time"
 
 	"felis.lolicon.best/internal/build"
@@ -77,8 +76,7 @@ func (a *API) handleListBuilds(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	limit, _ := strconv.Atoi(q.Get("limit"))
-	offset, _ := strconv.Atoi(q.Get("offset"))
+	limit, offset := pageParams(q)
 	builds, total, err := a.Builder.ListBuilds(r.Context(), build.ListOpts{
 		Query: q.Get("query"), Limit: limit, Offset: offset,
 	})

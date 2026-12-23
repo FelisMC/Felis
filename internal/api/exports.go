@@ -599,7 +599,7 @@ func (a *API) handleExportDownload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	defer reg.finish(e.ticket, a.now())
+	defer func() { reg.finish(e.ticket, a.now()) }()
 
 	h := w.Header()
 	h.Set("Content-Type", e.contentType)

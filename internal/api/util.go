@@ -5,6 +5,8 @@ import (
 	"errors"
 	"mime"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -18,6 +20,13 @@ func requireJSONContentType(r *http.Request) error {
 			"Content-Type must be application/json")
 	}
 	return nil
+}
+
+// pageParams reads a missing or malformed limit or offset as 0, which every list treats as its default.
+func pageParams(q url.Values) (limit, offset int) {
+	limit, _ = strconv.Atoi(q.Get("limit"))
+	offset, _ = strconv.Atoi(q.Get("offset"))
+	return limit, offset
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, v any) error {

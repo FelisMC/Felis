@@ -67,7 +67,11 @@ func (a *API) resolveDiscoverableAccount(ctx context.Context, userHandle []byte)
 		return nil, nil, PasskeyUser{}, err
 	}
 	// UserByID is unfiltered; reject disabled or deleted accounts with the same opaque failure.
-	if d, err := a.Repo.UserDetail(ctx, u.ID); err != nil || d.Disabled || d.DeletedAt != nil {
+	d, err := a.Repo.UserDetail(ctx, u.ID)
+	if err != nil {
+		return nil, nil, PasskeyUser{}, err
+	}
+	if d.Disabled || d.DeletedAt != nil {
 		return nil, nil, PasskeyUser{}, ErrNotFound
 	}
 	creds, err := a.Repo.PasskeyCredentialsForUser(ctx, u.ID)
@@ -119,15 +123,17 @@ func (a *API) handlePasskeyLoginDiscoverableFinish(w http.ResponseWriter, r *htt
 
 	var resolved *StaffUser
 	var resolvedCreds []PasskeyCredential
+	var lookupErr error
 	resolve := func(userHandle []byte) (PasskeyUser, error) {
 		u, creds, pu, err := a.resolveDiscoverableAccount(r.Context(), userHandle)
-		if err != nil {
-			return PasskeyUser{}, err
-		}
-		resolved, resolvedCreds = u, creds
-		return pu, nil
+		resolved, resolvedCreds, lookupErr = u, creds, err
+		return pu, err
 	}
 	va, err := a.Passkey.FinishDiscoverableLogin(resolve, sessionData, bytes.NewReader(req.Assertion))
+	if lookupErr != nil && !errors.Is(lookupErr, ErrNotFound) {
+		writeError(w, r, lookupErr)
+		return
+	}
 	if err != nil {
 		a.authFailure(r, "passkey_discoverable", "bad_assertion", resolved)
 		writeError(w, r, errPasskeyLoginInvalid)

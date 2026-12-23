@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"iter"
+	"log"
 	"net/http"
 	"slices"
 	"sync"
@@ -153,6 +154,7 @@ func readNodeIO(ctx context.Context, read func(context.Context) ([]nodecontrol.N
 	}
 	samples, err := read(ctx)
 	if err != nil {
+		log.Printf("api: node disk and network usage: %v", err)
 		return nil
 	}
 	return samples

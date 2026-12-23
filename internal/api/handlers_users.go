@@ -6,7 +6,6 @@ import (
 	"math"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -16,10 +15,7 @@ import (
 
 func (a *API) handleListUsers(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-
-	limit, _ := strconv.Atoi(q.Get("limit"))
-	offset, _ := strconv.Atoi(q.Get("offset"))
-
+	limit, offset := pageParams(q)
 	opts := ListUsersOpts{
 		Query:  q.Get("query"),
 		Role:   q.Get("role"),
@@ -203,6 +199,22 @@ func (a *API) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, u)
 }
 
+// requireNotOwner admits only an existing account other than the Owner.
+func (a *API) requireNotOwner(w http.ResponseWriter, r *http.Request, id, refusal string) bool {
+	d, err := a.Repo.UserDetail(r.Context(), id)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		writeError(w, r, newError(http.StatusNotFound, "not_found", "user not found"))
+	case err != nil:
+		writeError(w, r, err)
+	case isOwnerRole(d.Role):
+		writeError(w, r, newError(http.StatusForbidden, codeOwnerProtected, "%s", refusal))
+	default:
+		return true
+	}
+	return false
+}
+
 func (a *API) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
 	if !requireNoAPIKey(w, r, p) {
@@ -221,9 +233,7 @@ func (a *API) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Only local break-glass recovery may retire the owner identity.
-	if d, err := a.Repo.UserDetail(r.Context(), id); err == nil && isOwnerRole(d.Role) {
-		writeError(w, r, newError(http.StatusForbidden, codeOwnerProtected,
-			"the owner account cannot be deleted from the panel"))
+	if !a.requireNotOwner(w, r, id, "the owner account cannot be deleted from the panel") {
 		return
 	}
 	if err := a.Repo.DeleteUser(r.Context(), id, p.Email, a.retireDeletedUserServer); err != nil {
@@ -285,12 +295,8 @@ func (a *API) handleDisableUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Disabling the owner revokes its sessions, so the panel permits only re-enabling it.
-	if body.Disabled {
-		if d, err := a.Repo.UserDetail(r.Context(), id); err == nil && isOwnerRole(d.Role) {
-			writeError(w, r, newError(http.StatusForbidden, codeOwnerProtected,
-				"the owner account cannot be disabled from the panel"))
-			return
-		}
+	if body.Disabled && !a.requireNotOwner(w, r, id, "the owner account cannot be disabled from the panel") {
+		return
 	}
 
 	if err := a.Repo.SetUserDisabled(r.Context(), id, body.Disabled); err != nil {

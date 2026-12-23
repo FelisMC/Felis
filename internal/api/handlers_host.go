@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -137,7 +138,10 @@ func (a *API) handleNodeTaskArtifact(w http.ResponseWriter, r *http.Request) {
 	}
 	a.audit(r, "platform.host.download", id)
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(30 * time.Minute))
-	_, _ = io.Copy(w, body)
+	if _, err := io.Copy(w, body); err != nil {
+		log.Printf("api: download of host task %s ended early: %v", id, err)
+		panic(http.ErrAbortHandler)
+	}
 }
 
 func (a *API) handleAuditExport(w http.ResponseWriter, r *http.Request) {
@@ -185,5 +189,8 @@ func (a *API) handleAuditExport(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name+".jsonl"))
 	w.Header().Set("Cache-Control", "no-store")
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(30 * time.Minute))
-	_, _ = a.AuditExport(r.Context(), since, until, w)
+	if _, err := a.AuditExport(r.Context(), since, until, w); err != nil {
+		log.Printf("api: audit export ended early: %v", err)
+		panic(http.ErrAbortHandler)
+	}
 }

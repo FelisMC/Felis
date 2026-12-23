@@ -266,8 +266,7 @@ func (a *API) handleListSubmissions(w http.ResponseWriter, r *http.Request) {
 
 func submissionListOpts(r *http.Request) submit.ListOpts {
 	q := r.URL.Query()
-	limit, _ := strconv.Atoi(q.Get("limit"))
-	offset, _ := strconv.Atoi(q.Get("offset"))
+	limit, offset := pageParams(q)
 	return submit.ListOpts{
 		Status: submit.Status(q.Get("status")), Query: q.Get("query"),
 		Limit: limit, Offset: offset,

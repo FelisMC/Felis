@@ -301,9 +301,10 @@ func publicServerInfo(s *ServerInfo) *ServerInfo {
 
 func (a *API) handleMe(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
-	emailVerified := false
-	if u, err := a.Repo.UserByID(r.Context(), p.UserID); err == nil {
-		emailVerified = u.EmailVerified
+	u, err := a.Repo.UserByID(r.Context(), p.UserID)
+	if err != nil {
+		writeError(w, r, err)
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"user_id":           p.UserID,
@@ -311,7 +312,7 @@ func (a *API) handleMe(w http.ResponseWriter, r *http.Request) {
 		"role":              p.Role,
 		"is_admin":          p.IsAdmin(),
 		"is_owner":          p.IsOwner(),
-		"email_verified":    emailVerified,
+		"email_verified":    u.EmailVerified,
 		"passkey_available": a.Passkey != nil,
 		"mail_available":    a.mailer(r.Context()) != nil,
 	})
@@ -397,14 +398,18 @@ func (a *API) handleFleet(w http.ResponseWriter, r *http.Request) {
 	}
 	owners, err := a.Repo.ServerOwners(r.Context())
 	unknown := err != nil
+	if unknown {
+		log.Printf("api: fleet owners (request_id=%s): %v", requestIDFromContext(r.Context()), err)
+	}
 	tags, err := a.Repo.ServerTags(r.Context())
 	if err != nil {
 		log.Printf("api: fleet tags (request_id=%s): %v", requestIDFromContext(r.Context()), err)
 	}
 	var collabRoles map[string]string
 	if !p.IsOwner() && p.UserID != "" {
-		if roles, cerr := a.Repo.UserCollaboratorRoles(r.Context(), p.UserID); cerr == nil {
-			collabRoles = roles
+		collabRoles, err = a.Repo.UserCollaboratorRoles(r.Context(), p.UserID)
+		if err != nil {
+			log.Printf("api: fleet collaborator roles (request_id=%s): %v", requestIDFromContext(r.Context()), err)
 		}
 	}
 	views := make([]fleetServerView, 0, len(servers))

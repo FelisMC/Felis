@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"log"
 	"net/http"
 	"time"
 )
@@ -20,10 +21,11 @@ func (a *API) handleFleetUsage(w http.ResponseWriter, r *http.Request) {
 	view.LoginFailures24h = failures
 	if a.FreeMemory != nil && r.URL.Query().Get("include") == "free_memory" {
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
-		if free, err := a.FreeMemory(ctx); err == nil {
-			view.FreeMemory = free
-		}
+		view.FreeMemory, err = a.FreeMemory(ctx)
 		cancel()
+		if err != nil {
+			log.Printf("api: free node memory (request_id=%s): %v", requestIDFromContext(r.Context()), err)
+		}
 	}
 	writeJSON(w, http.StatusOK, view)
 }
