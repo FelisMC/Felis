@@ -11,6 +11,7 @@ updates:
       - /deploy/limbo
       - /deploy/lobby
       - /deploy/paper
+      - /deploy/velocity
     schedule:
       interval: weekly
     # A new major changes the runtime, so only digests and minors are proposed and majors move by hand.

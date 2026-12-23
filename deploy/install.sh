@@ -854,7 +854,7 @@ configure_ha_k3s() {
   if [ "$HA_MODE" = "init" ]; then
     printf 'cluster-init: true\n' > "$tmp"
   else
-    head -n1 "$JOIN_TOKEN_FILE" > "${tmp}.token"
+    (umask 077 && head -n1 "$JOIN_TOKEN_FILE" > "${tmp}.token")
     install -m 0600 "${tmp}.token" "${dir}/felis-server-token"
     rm -f "${tmp}.token"
     printf 'server: "%s"\ntoken-file: "%s"\n' "$JOIN_SERVER" "${dir}/felis-server-token" > "$tmp"
@@ -1025,7 +1025,7 @@ if ha_installed; then
   install_longhorn
 fi
 
-# A failed release upgrades in place; uninstalling it would delete the database, backup and world volumes.
+# recover_stuck_helm_release clears a Helm release that an interrupted install or upgrade left pending.
 recover_stuck_helm_release() {
   local status
   status="$(helm status felis -n "$NAMESPACE" -o json 2>/dev/null | sed -n 's/.*"status":"\([^"]*\)".*/\1/p' || true)"
@@ -1042,27 +1042,26 @@ recover_stuck_helm_release() {
   esac
 }
 
-# host_cidr_set_args prints one Helm --set per address on stdin, as a single-host CIDR in the list $1.
-host_cidr_set_args() {
-  local key="$1" i=0 addr
-  while read -r addr; do
-    case "$addr" in
-      *:*) addr="${addr}/128" ;;
-      *) addr="${addr}/32" ;;
-    esac
-    printf '%s\n' --set "${key}[${i}]=${addr}"
-    i=$((i + 1))
-  done
+# host_cidrs prints a single-host CIDR for each IP address on stdin and drops other lines.
+host_cidrs() {
+  sed -nE -e 's|^([0-9]{1,3}\.){3}[0-9]{1,3}$|&/32|p' -e 's|^[0-9A-Fa-f]*:[0-9A-Fa-f:]*$|&/128|p'
 }
 
-# server_egress_deny_args prints Helm flags that keep game servers off every address of this host and of each node, public ones included.
+# list_set_args prints one Helm --set per line on stdin, which together fill the list $1 without duplicates.
+list_set_args() {
+  sort -u | awk -v key="$1" 'NF { printf "--set\n%s[%d]=%s\n", key, n++, $0 }'
+}
+
+# server_egress_deny_args prints Helm flags that keep game servers off every address of this host and of each node, public ones included, and off the ranges the release already denies.
 server_egress_deny_args() {
-  host_cidr_set_args networkPolicies.serverEgressDenyCIDRs < <(
+  {
+    helm get values felis -n "$NAMESPACE" -o json 2>/dev/null \
+      | sed -n 's/.*"serverEgressDenyCIDRs":\[\([^]]*\)\].*/\1/p' | tr -d '" ' | tr ',' '\n' || true
     {
       ip -o addr show scope global 2>/dev/null | awk '$3 == "inet" || $3 == "inet6" { split($4, a, "/"); print a[1] }'
       /usr/local/bin/k3s kubectl get nodes -o jsonpath='{range .items[*]}{range .status.addresses[*]}{.address}{"\n"}{end}{end}' 2>/dev/null
-    } | grep -E '^([0-9]{1,3}\.){3}[0-9]{1,3}$|^[0-9A-Fa-f]*:[0-9A-Fa-f:]*$' | sort -u
-  )
+    } | host_cidrs
+  } | list_set_args networkPolicies.serverEgressDenyCIDRs
 }
 
 # distributed_args prints Helm flags that turn on multi-node mode once a worker has joined or the controllers are highly available, and let every node pull server images.
@@ -1073,10 +1072,8 @@ distributed_args() {
   printf '%s\n' --set distributed.enabled=true
   ! ha_installed || printf '%s\n' --set controllerHA.enabled=true
   # A node reaches the registry Pod from its flannel address, the network address of its Pod range, or from its own address.
-  host_cidr_set_args networkPolicies.registryNodeCIDRs < <(
-    /usr/local/bin/k3s kubectl get nodes -o jsonpath='{range .items[*]}{.spec.podCIDR}{"\n"}{range .status.addresses[?(@.type=="InternalIP")]}{.address}{"\n"}{end}{end}' 2>/dev/null \
-      | sed 's|/.*||' | grep -E '^([0-9]{1,3}\.){3}[0-9]{1,3}$|^[0-9A-Fa-f]*:[0-9A-Fa-f:]*$' | sort -u
-  )
+  /usr/local/bin/k3s kubectl get nodes -o jsonpath='{range .items[*]}{.spec.podCIDR}{"\n"}{range .status.addresses[?(@.type=="InternalIP")]}{.address}{"\n"}{end}{end}' 2>/dev/null \
+    | sed 's|/.*||' | host_cidrs | list_set_args networkPolicies.registryNodeCIDRs
 }
 
 # Helm applies a chart's crds/ only on the first install, so every run applies them before upgrading.

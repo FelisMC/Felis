@@ -221,7 +221,7 @@ jobs:
           # GitHub ubuntu-latest ships with Docker enabled, which sets iptables FORWARD policy to DROP and blocks k3s pod-to-Service traffic.
           sudo iptables -P FORWARD ACCEPT || true
           sudo ip6tables -P FORWARD ACCEPT || true
-          curl -sfL https://get.k3s.io | sh -s - --write-kubeconfig-mode 644 --disable=traefik
+          bash scripts/install-k3s.sh --write-kubeconfig-mode 644 --disable=traefik
           export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
           for _ in $(seq 1 60); do
             if k3s kubectl get nodes 2>/dev/null | grep -q " Ready "; then break; fi
@@ -1329,7 +1329,7 @@ jobs:
             eval "$(sed -n "/^configure_ha_k3s() {/,/^}/p" deploy/install.sh)"
             configure_ha_k3s
           '
-          curl -sfL https://get.k3s.io | sh -s - --write-kubeconfig-mode 644 --disable=traefik
+          bash scripts/install-k3s.sh --write-kubeconfig-mode 644 --disable=traefik
           for _ in $(seq 1 60); do
             if k3s kubectl get nodes 2>/dev/null | grep -q " Ready "; then break; fi
             sleep 2
@@ -1351,7 +1351,7 @@ jobs:
               log() { echo "$*" >&2; }
               die() { echo "$*" >&2; exit 1; }
               eval "$(grep -E "^((K3S_ETCD_DIR|LONGHORN_VERSION|LONGHORN_CHART_SHA256|WORK_DIR)=|trap )" deploy/install.sh)"
-              for f in sha256_file verify_sha256 ha_installed label_controller_nodes install_iscsi install_longhorn host_cidr_set_args distributed_args; do
+              for f in sha256_file verify_sha256 ha_installed label_controller_nodes install_iscsi install_longhorn host_cidrs list_set_args distributed_args; do
                 eval "$(sed -n "/^${f}() {/,/^}/p" deploy/install.sh)"
               done
               "$@"
