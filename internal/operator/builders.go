@@ -281,7 +281,7 @@ func buildStatefulSetWith(server *v1alpha1.MinecraftServer, replicas int32, o po
 					InitContainers:                initContainers,
 					Containers:                    []corev1.Container{container},
 					// Disable service-account token automount because game plugins must not authenticate to Kubernetes.
-					AutomountServiceAccountToken: boolPtr(false),
+					AutomountServiceAccountToken: new(false),
 					SecurityContext:              gamePodSecurityContext(),
 				},
 			},
@@ -339,8 +339,8 @@ func applySoftware(pod *corev1.PodSpec, server *v1alpha1.MinecraftServer, o podO
 		return err
 	}
 	pod.Volumes = append(pod.Volumes,
-		corev1.Volume{Name: felisBinVolume, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: quantityPtr("256Mi")}}},
-		corev1.Volume{Name: installTmp, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: quantityPtr("2Gi")}}},
+		corev1.Volume{Name: felisBinVolume, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: new(resource.MustParse("256Mi"))}}},
+		corev1.Volume{Name: installTmp, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: new(resource.MustParse("2Gi"))}}},
 	)
 	binRO := corev1.VolumeMount{Name: felisBinVolume, MountPath: felisBinDir, ReadOnly: true}
 	data := corev1.VolumeMount{Name: dataVolumeName, MountPath: dataMountPath}
@@ -392,11 +392,6 @@ func applySoftware(pod *corev1.PodSpec, server *v1alpha1.MinecraftServer, o podO
 	}
 	main.VolumeMounts = append(main.VolumeMounts, binRO)
 	return nil
-}
-
-func quantityPtr(s string) *resource.Quantity {
-	q := resource.MustParse(s)
-	return &q
 }
 
 func buildEnv(server *v1alpha1.MinecraftServer) []corev1.EnvVar {
@@ -458,7 +453,7 @@ func forwardingSecretEnvVar() corev1.EnvVar {
 			SecretKeyRef: &corev1.SecretKeySelector{
 				LocalObjectReference: corev1.LocalObjectReference{Name: naming.ForwardingSecretName},
 				Key:                  naming.ForwardingSecretKey,
-				Optional:             boolPtr(true),
+				Optional:             new(true),
 			},
 		},
 	}
@@ -517,12 +512,12 @@ func prepareDataInitContainer(felisImage string) corev1.Container {
 		TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
 		Resources:                initContainerResources(),
 		SecurityContext: &corev1.SecurityContext{
-			RunAsUser:                int64Ptr(0),
-			RunAsGroup:               int64Ptr(0),
-			RunAsNonRoot:             boolPtr(false),
-			Privileged:               boolPtr(false),
-			AllowPrivilegeEscalation: boolPtr(false),
-			ReadOnlyRootFilesystem:   boolPtr(true),
+			RunAsUser:                new(int64(0)),
+			RunAsGroup:               new(int64(0)),
+			RunAsNonRoot:             new(false),
+			Privileged:               new(false),
+			AllowPrivilegeEscalation: new(false),
+			ReadOnlyRootFilesystem:   new(true),
 			Capabilities: &corev1.Capabilities{
 				Drop: []corev1.Capability{"ALL"},
 				Add:  []corev1.Capability{"CHOWN", "DAC_OVERRIDE"},
@@ -535,10 +530,10 @@ func prepareDataInitContainer(felisImage string) corev1.Container {
 func gamePodSecurityContext() *corev1.PodSecurityContext {
 	onRootMismatch := corev1.FSGroupChangeOnRootMismatch
 	return &corev1.PodSecurityContext{
-		RunAsNonRoot:        boolPtr(true),
-		RunAsUser:           int64Ptr(naming.GameUID),
-		RunAsGroup:          int64Ptr(naming.GameGID),
-		FSGroup:             int64Ptr(naming.GameGID),
+		RunAsNonRoot:        new(true),
+		RunAsUser:           new(naming.GameUID),
+		RunAsGroup:          new(naming.GameGID),
+		FSGroup:             new(naming.GameGID),
 		FSGroupChangePolicy: &onRootMismatch,
 		SeccompProfile:      &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 	}
@@ -547,12 +542,12 @@ func gamePodSecurityContext() *corev1.PodSecurityContext {
 // hardenedContainerSecurityContext drops capabilities and blocks privilege gain; read-only root applies to platform init containers.
 func hardenedContainerSecurityContext(readOnlyRoot bool) *corev1.SecurityContext {
 	sc := &corev1.SecurityContext{
-		Privileged:               boolPtr(false),
-		AllowPrivilegeEscalation: boolPtr(false),
+		Privileged:               new(false),
+		AllowPrivilegeEscalation: new(false),
 		Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 	}
 	if readOnlyRoot {
-		sc.ReadOnlyRootFilesystem = boolPtr(true)
+		sc.ReadOnlyRootFilesystem = new(true)
 	}
 	return sc
 }
@@ -569,10 +564,6 @@ func initContainerResources() corev1.ResourceRequirements {
 		},
 	}
 }
-
-func boolPtr(b bool) *bool { return &b }
-
-func int64Ptr(i int64) *int64 { return &i }
 
 func joinFlags(flags []string) string {
 	out := ""

@@ -116,8 +116,8 @@ func (k *K8sJobs) ownSecret(ctx context.Context, secret *corev1.Secret, job *bat
 		Kind:               "Job",
 		Name:               job.Name,
 		UID:                job.UID,
-		Controller:         boolPtr(true),
-		BlockOwnerDeletion: boolPtr(true),
+		Controller:         new(true),
+		BlockOwnerDeletion: new(true),
 	}}
 	return k.c.Patch(ctx, secret, patch)
 }

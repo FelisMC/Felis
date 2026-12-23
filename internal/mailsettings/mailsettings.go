@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/mail"
+	"slices"
 	"strings"
 
 	felismail "felis.lolicon.best/internal/mail"
@@ -20,13 +21,12 @@ const Key = "smtp"
 var AllowedPorts = []int{25, 465, 587, 2525}
 
 type Settings struct {
-	Host     string `json:"host"`
-	Port     int    `json:"port"`
-	From     string `json:"from"`
-	Username string `json:"username,omitempty"`
-	Password string `json:"password,omitempty"`
-	// RequireTLS refuses a relay on a port other than 465 that does not offer STARTTLS, and a relay whose certificate does not verify.
-	RequireTLS bool `json:"require_tls"`
+	Host       string `json:"host"`
+	Port       int    `json:"port"`
+	From       string `json:"from"`
+	Username   string `json:"username,omitempty"`
+	Password   string `json:"password,omitempty"`
+	RequireTLS bool   `json:"require_tls"`
 	// MaxPerHour caps the mail felis-api sends install-wide; 0 is the default cap.
 	MaxPerHour int `json:"max_per_hour,omitempty"`
 }
@@ -36,12 +36,8 @@ func (s Settings) Validate() error {
 	if host == "" || host != s.Host || strings.ContainsAny(host, " /\\@") || len(host) > 253 {
 		return errors.New("the relay host must be a bare host name or address")
 	}
-	allowed := false
-	for _, p := range AllowedPorts {
-		allowed = allowed || p == s.Port
-	}
-	if !allowed {
-		return fmt.Errorf("the relay port must be one of 25, 465, 587 or 2525")
+	if !slices.Contains(AllowedPorts, s.Port) {
+		return errors.New("the relay port must be one of 25, 465, 587 or 2525")
 	}
 	addr, err := mail.ParseAddress(s.From)
 	if err != nil || addr.Address != s.From || addr.Name != "" {

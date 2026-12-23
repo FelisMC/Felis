@@ -146,8 +146,8 @@ func (e *Exporter) Start(ctx context.Context, r Request) (string, error) {
 					Kind:               "Job",
 					Name:               created.Name,
 					UID:                created.UID,
-					Controller:         boolPtr(true),
-					BlockOwnerDeletion: boolPtr(true),
+					Controller:         new(true),
+					BlockOwnerDeletion: new(true),
 				}},
 			},
 		})

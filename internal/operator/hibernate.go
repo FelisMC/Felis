@@ -402,7 +402,7 @@ func hibernateContainer(image, action, containerID string, expect int64) corev1.
 		RunAsUser:                &root,
 		RunAsNonRoot:             &no,
 		AllowPrivilegeEscalation: &no,
-		ReadOnlyRootFilesystem:   ptrBool(true),
+		ReadOnlyRootFilesystem:   new(true),
 		Capabilities: &corev1.Capabilities{
 			Drop: []corev1.Capability{"ALL"},
 			Add:  []corev1.Capability{"SYS_PTRACE", "SYS_NICE"},
@@ -456,8 +456,6 @@ func hibernateJob(namespace, image, server string, h *v1alpha1.HibernationStatus
 		},
 	}
 }
-
-func ptrBool(b bool) *bool { return &b }
 
 // hibernateJobResult reads the node Job's verdict from its pod's termination message.
 func (r *Reconciler) hibernateJobResult(ctx context.Context, name string) (bool, hibernate.Result, error) {

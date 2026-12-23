@@ -72,7 +72,7 @@ func VolumeBinderPod(ns, pvc, image string) *corev1.Pod {
 		},
 		Spec: corev1.PodSpec{
 			RestartPolicy:                corev1.RestartPolicyNever,
-			AutomountServiceAccountToken: boolPtr(false),
+			AutomountServiceAccountToken: new(false),
 			SecurityContext:              hardenedPodSecurityContext(),
 			Containers: []corev1.Container{{
 				Name:            "bind",
@@ -95,26 +95,22 @@ func VolumeBinderPod(ns, pvc, image string) *corev1.Pod {
 
 func hardenedPodSecurityContext() *corev1.PodSecurityContext {
 	return &corev1.PodSecurityContext{
-		RunAsNonRoot:   boolPtr(true),
-		RunAsUser:      int64Ptr(nonRootUID),
-		RunAsGroup:     int64Ptr(nonRootUID),
-		FSGroup:        int64Ptr(nonRootUID),
+		RunAsNonRoot:   new(true),
+		RunAsUser:      new(nonRootUID),
+		RunAsGroup:     new(nonRootUID),
+		FSGroup:        new(nonRootUID),
 		SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 	}
 }
 
 func hardenedContainerSecurityContext() *corev1.SecurityContext {
 	return &corev1.SecurityContext{
-		Privileged:               boolPtr(false),
-		AllowPrivilegeEscalation: boolPtr(false),
-		ReadOnlyRootFilesystem:   boolPtr(true),
+		Privileged:               new(false),
+		AllowPrivilegeEscalation: new(false),
+		ReadOnlyRootFilesystem:   new(true),
 		Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 	}
 }
-
-func boolPtr(b bool) *bool    { return &b }
-func int32Ptr(i int32) *int32 { return &i }
-func int64Ptr(i int64) *int64 { return &i }
 
 func controllerSelector(p Params) map[string]string {
 	if p.ControllerHA {

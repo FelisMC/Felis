@@ -1,10 +1,12 @@
 package build
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 	"time"
 
+	"felis.lolicon.best/internal/jobpod"
 	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/placement"
 	batchv1 "k8s.io/api/batch/v1"
@@ -116,8 +118,8 @@ func buildLabels(p JobParams) map[string]string {
 
 func buildSecurityContexts() (base, kaniko, gate, push *corev1.SecurityContext) {
 	base = &corev1.SecurityContext{
-		Privileged:               boolPtr(false),
-		AllowPrivilegeEscalation: boolPtr(false),
+		Privileged:               new(false),
+		AllowPrivilegeEscalation: new(false),
 		Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 	}
 	// Unpacking base-image layers must chown/chmod files, which fails under drop-ALL.
@@ -127,12 +129,12 @@ func buildSecurityContexts() (base, kaniko, gate, push *corev1.SecurityContext) 
 		Add:  []corev1.Capability{"CHOWN", "DAC_OVERRIDE", "FOWNER"},
 	}
 	gate = base.DeepCopy()
-	gate.ReadOnlyRootFilesystem = boolPtr(true)
-	gate.RunAsNonRoot = boolPtr(true)
-	gate.RunAsUser = int64Ptr(nonRootUID)
+	gate.ReadOnlyRootFilesystem = new(true)
+	gate.RunAsNonRoot = new(true)
+	gate.RunAsUser = new(int64(nonRootUID))
 
 	push = base.DeepCopy()
-	push.ReadOnlyRootFilesystem = boolPtr(true)
+	push.ReadOnlyRootFilesystem = new(true)
 	return base, kaniko, gate, push
 }
 
@@ -140,7 +142,7 @@ func emptyDirVolume(name string, size resource.Quantity) corev1.Volume {
 	return corev1.Volume{
 		Name: name,
 		VolumeSource: corev1.VolumeSource{
-			EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: quantityPtr(size)},
+			EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: new(size)},
 		},
 	}
 }
@@ -172,8 +174,8 @@ func buildGateContainer(p JobParams, gateSec *corev1.SecurityContext) corev1.Con
 func buildFetchContainer(p JobParams, limits corev1.ResourceList, baseSec *corev1.SecurityContext) corev1.Container {
 	// Fetch runs as root like kaniko: kaniko chowns its copy of the Dockerfile to the source file's owner, which fails for any other uid.
 	fetchSec := baseSec.DeepCopy()
-	fetchSec.RunAsUser = int64Ptr(0)
-	fetchSec.RunAsGroup = int64Ptr(0)
+	fetchSec.RunAsUser = new(int64(0))
+	fetchSec.RunAsGroup = new(int64(0))
 	tokenEnv := corev1.EnvVar{
 		Name: "FELIS_SERVICE_TOKEN",
 		ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
@@ -302,9 +304,9 @@ func buildPushContainer(p JobParams, limits corev1.ResourceList, pushSec *corev1
 
 // Publish only after scanning passes; registry credentials belong exclusively to the push container.
 func BuildJob(p JobParams) (*batchv1.Job, error) {
-	limits, err := resourceLimits(p.CPULimit, p.MemLimit)
+	limits, err := jobpod.Limits(cmp.Or(p.CPULimit, defaultCPULimit), cmp.Or(p.MemLimit, defaultMemLimit))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("build: %w", err)
 	}
 	diskCap := p.DiskLimit
 	if diskCap == "" {
@@ -349,7 +351,7 @@ func BuildJob(p JobParams) (*batchv1.Job, error) {
 	podSpec := corev1.PodSpec{
 		RestartPolicy:                corev1.RestartPolicyNever,
 		ServiceAccountName:           p.ServiceAccount,
-		AutomountServiceAccountToken: boolPtr(false),
+		AutomountServiceAccountToken: new(false),
 		SecurityContext: &corev1.PodSecurityContext{
 			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 		},
@@ -370,7 +372,7 @@ func BuildJob(p JobParams) (*batchv1.Job, error) {
 		podSpec.Tolerations = append([]corev1.Toleration(nil), p.Tolerations...)
 	}
 	if p.UserNamespaces {
-		podSpec.HostUsers = boolPtr(false)
+		podSpec.HostUsers = new(false)
 	}
 	if p.RuntimeClass != "" {
 		rc := p.RuntimeClass
@@ -383,9 +385,9 @@ func BuildJob(p JobParams) (*batchv1.Job, error) {
 			Labels:    buildLabels(p),
 		},
 		Spec: batchv1.JobSpec{
-			BackoffLimit:            int32Ptr(0),
-			ActiveDeadlineSeconds:   int64Ptr(deadline),
-			TTLSecondsAfterFinished: int32Ptr(int32(buildJobTTL / time.Second)),
+			BackoffLimit:            new(int32(0)),
+			ActiveDeadlineSeconds:   new(deadline),
+			TTLSecondsAfterFinished: new(int32(buildJobTTL / time.Second)),
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{Labels: buildLabels(p)},
 				Spec:       podSpec,
@@ -400,7 +402,7 @@ const nonRootUID = 65532
 func withDisk(limits corev1.ResourceList, d diskBounds) corev1.ResourceRequirements {
 	lim := limits.DeepCopy()
 	lim[corev1.ResourceEphemeralStorage] = d.limit
-	req := buildRequests(limits)
+	req := jobpod.Requests(limits, "250m", "512Mi")
 	req[corev1.ResourceEphemeralStorage] = d.request
 	return corev1.ResourceRequirements{Limits: lim, Requests: req}
 }
@@ -427,48 +429,3 @@ func ClusterDNSPeer() networkingv1.NetworkPolicyPeer {
 		},
 	}
 }
-
-func resourceLimits(cpu, mem string) (corev1.ResourceList, error) {
-	if cpu == "" {
-		cpu = defaultCPULimit
-	}
-	if mem == "" {
-		mem = defaultMemLimit
-	}
-	cpuQty, err := resource.ParseQuantity(cpu)
-	if err != nil {
-		return nil, fmt.Errorf("build: invalid cpu limit %q: %w", cpu, err)
-	}
-	memQty, err := resource.ParseQuantity(mem)
-	if err != nil {
-		return nil, fmt.Errorf("build: invalid memory limit %q: %w", mem, err)
-	}
-	return corev1.ResourceList{
-		corev1.ResourceCPU:    cpuQty,
-		corev1.ResourceMemory: memQty,
-	}, nil
-}
-
-// buildRequests is the scheduler floor of a build container; requesting the full limit would leave a small node unable to schedule any build.
-func buildRequests(limits corev1.ResourceList) corev1.ResourceList {
-	req := corev1.ResourceList{}
-	for res, floor := range map[corev1.ResourceName]resource.Quantity{
-		corev1.ResourceCPU:    resource.MustParse("250m"),
-		corev1.ResourceMemory: resource.MustParse("512Mi"),
-	} {
-		limit, ok := limits[res]
-		if ok && limit.Cmp(floor) < 0 {
-			floor = limit // never ask for more than the cap
-		}
-		req[res] = floor
-	}
-	return req
-}
-
-func boolPtr(b bool) *bool    { return &b }
-func int32Ptr(i int32) *int32 { return &i }
-
-func quantityPtr(q resource.Quantity) *resource.Quantity {
-	return &q
-}
-func int64Ptr(i int64) *int64 { return &i }

@@ -1,10 +1,12 @@
 package fileedit
 
 import (
+	"cmp"
 	"fmt"
 	"strconv"
 	"time"
 
+	"felis.lolicon.best/internal/jobpod"
 	"felis.lolicon.best/internal/placement"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -209,11 +211,11 @@ func buildFilesContainer(p JobParams, limits corev1.ResourceList, readOnlyWorld 
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: worldVolume, MountPath: p.WorldsRoot, ReadOnly: readOnlyWorld},
 		},
-		Resources: corev1.ResourceRequirements{Limits: limits, Requests: jobRequests(limits)},
+		Resources: corev1.ResourceRequirements{Limits: limits, Requests: jobpod.Requests(limits, "10m", "64Mi")},
 		SecurityContext: &corev1.SecurityContext{
-			Privileged:               boolPtr(false),
-			AllowPrivilegeEscalation: boolPtr(false),
-			ReadOnlyRootFilesystem:   boolPtr(true),
+			Privileged:               new(false),
+			AllowPrivilegeEscalation: new(false),
+			ReadOnlyRootFilesystem:   new(true),
 			Capabilities: &corev1.Capabilities{
 				Drop: []corev1.Capability{"ALL"},
 				Add:  filesCapabilities(p.Op),
@@ -235,9 +237,9 @@ func FilesJob(p JobParams) (*batchv1.Job, error) {
 	if err := validateFilesJobParams(&p); err != nil {
 		return nil, err
 	}
-	limits, err := resourceLimits(p.CPULimit, p.MemLimit)
+	limits, err := jobpod.Limits(cmp.Or(p.CPULimit, defaultCPULimit), cmp.Or(p.MemLimit, defaultMemLimit))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("fileedit: %w", err)
 	}
 	deadline := int64(p.Deadline / time.Second)
 	if deadline <= 0 {
@@ -260,12 +262,12 @@ func FilesJob(p JobParams) (*batchv1.Job, error) {
 	}
 	podSpec := corev1.PodSpec{
 		RestartPolicy:                corev1.RestartPolicyNever,
-		ActiveDeadlineSeconds:        int64Ptr(deadline),
-		NodeSelector:                 jobNodeSelector(p.NodeName),
+		ActiveDeadlineSeconds:        new(deadline),
+		NodeSelector:                 placement.NodeSelector(p.NodeName),
 		Affinity:                     placement.ApprovedExecutionNodeAffinity(),
 		ServiceAccountName:           p.ServiceAccount,
-		AutomountServiceAccountToken: boolPtr(false),
-		SecurityContext:              filesPodSecurityContext(p),
+		AutomountServiceAccountToken: new(false),
+		SecurityContext:              jobpod.SecurityContext(p.RunAsUser, p.RunAsGroup, p.FSGroup),
 		Containers:                   []corev1.Container{buildFilesContainer(p, limits, readOnlyWorld)},
 		Volumes:                      []corev1.Volume{volume},
 	}
@@ -278,9 +280,9 @@ func FilesJob(p JobParams) (*batchv1.Job, error) {
 		},
 		Spec: batchv1.JobSpec{
 			// Disable retries so a failed write is not repeated behind the caller's request.
-			BackoffLimit:            int32Ptr(0),
-			ActiveDeadlineSeconds:   int64Ptr(deadline),
-			TTLSecondsAfterFinished: int32Ptr(ttl),
+			BackoffLimit:            new(int32(0)),
+			ActiveDeadlineSeconds:   new(deadline),
+			TTLSecondsAfterFinished: new(ttl),
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{Labels: filesLabels(p)},
 				Spec:       podSpec,
@@ -288,42 +290,6 @@ func FilesJob(p JobParams) (*batchv1.Job, error) {
 		},
 	}, nil
 }
-
-func resourceLimits(cpu, mem string) (corev1.ResourceList, error) {
-	if cpu == "" {
-		cpu = defaultCPULimit
-	}
-	if mem == "" {
-		mem = defaultMemLimit
-	}
-	cpuQty, err := resource.ParseQuantity(cpu)
-	if err != nil {
-		return nil, fmt.Errorf("fileedit: invalid cpu limit %q: %w", cpu, err)
-	}
-	memQty, err := resource.ParseQuantity(mem)
-	if err != nil {
-		return nil, fmt.Errorf("fileedit: invalid memory limit %q: %w", mem, err)
-	}
-	return corev1.ResourceList{
-		corev1.ResourceCPU:    cpuQty,
-		corev1.ResourceMemory: memQty,
-	}, nil
-}
-
-// jobRequests reserves what a file operation needs, so it schedules beside servers on a nearly full node; the limits still bound it.
-func jobRequests(limits corev1.ResourceList) corev1.ResourceList {
-	requests := corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("10m"), corev1.ResourceMemory: resource.MustParse("64Mi")}
-	for name, limit := range limits {
-		if limit.Cmp(requests[name]) < 0 {
-			requests[name] = limit
-		}
-	}
-	return requests
-}
-
-func boolPtr(b bool) *bool    { return &b }
-func int32Ptr(i int32) *int32 { return &i }
-func int64Ptr(i int64) *int64 { return &i }
 
 // filesCapabilities permits DAC_OVERRIDE for game-owned private files and CHOWN only for operations that create files.
 func filesCapabilities(op string) []corev1.Capability {
@@ -333,29 +299,9 @@ func filesCapabilities(op string) []corev1.Capability {
 	return []corev1.Capability{"DAC_OVERRIDE"}
 }
 
-// filesPodSecurityContext defaults to root for private game files and omits FSGroup unless configured to avoid changing volume ownership.
-func filesPodSecurityContext(p JobParams) *corev1.PodSecurityContext {
-	sc := &corev1.PodSecurityContext{
-		RunAsNonRoot: boolPtr(false),
-		RunAsUser:    int64Ptr(p.RunAsUser),
-		RunAsGroup:   int64Ptr(p.RunAsGroup),
-	}
-	if p.FSGroup > 0 {
-		sc.FSGroup = int64Ptr(p.FSGroup)
-	}
-	return sc
-}
-
 func filesAnnotations(p JobParams) map[string]string {
 	if !p.Async {
 		return nil
 	}
 	return map[string]string{AnnotationPath: p.Path}
-}
-
-func jobNodeSelector(name string) map[string]string {
-	if name == "" {
-		return nil
-	}
-	return map[string]string{placement.LabelIdentity: name}
 }

@@ -1,13 +1,14 @@
 package worldexport
 
 import (
+	"cmp"
 	"fmt"
 	"time"
 
+	"felis.lolicon.best/internal/jobpod"
 	"felis.lolicon.best/internal/placement"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -143,11 +144,11 @@ func buildExportContainer(p JobParams, args []string, mount corev1.VolumeMount, 
 		Args:         args,
 		Env:          []corev1.EnvVar{tokenEnv},
 		VolumeMounts: []corev1.VolumeMount{mount},
-		Resources:    corev1.ResourceRequirements{Limits: limits, Requests: jobRequests(limits)},
+		Resources:    corev1.ResourceRequirements{Limits: limits, Requests: jobpod.Requests(limits, "100m", "128Mi")},
 		SecurityContext: &corev1.SecurityContext{
-			Privileged:               boolPtr(false),
-			AllowPrivilegeEscalation: boolPtr(false),
-			ReadOnlyRootFilesystem:   boolPtr(true),
+			Privileged:               new(false),
+			AllowPrivilegeEscalation: new(false),
+			ReadOnlyRootFilesystem:   new(true),
 			Capabilities: &corev1.Capabilities{
 				Drop: []corev1.Capability{"ALL"},
 				Add:  []corev1.Capability{"DAC_OVERRIDE"},
@@ -170,9 +171,9 @@ func ExportJob(p JobParams) (*batchv1.Job, error) {
 	if err != nil {
 		return nil, err
 	}
-	limits, err := resourceLimits(p.CPULimit, p.MemLimit)
+	limits, err := jobpod.Limits(cmp.Or(p.CPULimit, defaultCPULimit), cmp.Or(p.MemLimit, defaultMemLimit))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("worldexport: %w", err)
 	}
 	deadline := int64(p.Deadline / time.Second)
 	if deadline <= 0 {
@@ -182,21 +183,13 @@ func ExportJob(p JobParams) (*batchv1.Job, error) {
 	if ttl <= 0 {
 		ttl = int32(defaultTTL / time.Second)
 	}
-	sc := &corev1.PodSecurityContext{
-		RunAsNonRoot: boolPtr(false),
-		RunAsUser:    int64Ptr(p.RunAsUser),
-		RunAsGroup:   int64Ptr(p.RunAsGroup),
-	}
-	if p.FSGroup > 0 {
-		sc.FSGroup = int64Ptr(p.FSGroup)
-	}
 	podSpec := corev1.PodSpec{
 		RestartPolicy:                corev1.RestartPolicyNever,
-		NodeSelector:                 jobNodeSelector(p.NodeName),
+		NodeSelector:                 placement.NodeSelector(p.NodeName),
 		Affinity:                     placement.ApprovedExecutionNodeAffinity(),
 		ServiceAccountName:           p.ServiceAccount,
-		AutomountServiceAccountToken: boolPtr(false),
-		SecurityContext:              sc,
+		AutomountServiceAccountToken: new(false),
+		SecurityContext:              jobpod.SecurityContext(p.RunAsUser, p.RunAsGroup, p.FSGroup),
 		Containers:                   []corev1.Container{buildExportContainer(p, args, mount, limits)},
 		Volumes:                      []corev1.Volume{volume},
 	}
@@ -207,9 +200,9 @@ func ExportJob(p JobParams) (*batchv1.Job, error) {
 			Labels:    exportLabels(p),
 		},
 		Spec: batchv1.JobSpec{
-			BackoffLimit:            int32Ptr(0),
-			ActiveDeadlineSeconds:   int64Ptr(deadline),
-			TTLSecondsAfterFinished: int32Ptr(ttl),
+			BackoffLimit:            new(int32(0)),
+			ActiveDeadlineSeconds:   new(deadline),
+			TTLSecondsAfterFinished: new(ttl),
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{Labels: exportLabels(p)},
 				Spec:       podSpec,
@@ -225,44 +218,4 @@ func readOnlyClaim(name, claim string) corev1.Volume {
 			PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: claim, ReadOnly: true},
 		},
 	}
-}
-
-// jobRequests reserves what a world copy needs, so the job schedules beside a server on a small host; the limits still bound it.
-func jobRequests(limits corev1.ResourceList) corev1.ResourceList {
-	requests := corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m"), corev1.ResourceMemory: resource.MustParse("128Mi")}
-	for name, limit := range limits {
-		if limit.Cmp(requests[name]) < 0 {
-			requests[name] = limit
-		}
-	}
-	return requests
-}
-
-func resourceLimits(cpu, mem string) (corev1.ResourceList, error) {
-	if cpu == "" {
-		cpu = defaultCPULimit
-	}
-	if mem == "" {
-		mem = defaultMemLimit
-	}
-	cpuQty, err := resource.ParseQuantity(cpu)
-	if err != nil {
-		return nil, fmt.Errorf("worldexport: invalid cpu limit %q: %w", cpu, err)
-	}
-	memQty, err := resource.ParseQuantity(mem)
-	if err != nil {
-		return nil, fmt.Errorf("worldexport: invalid memory limit %q: %w", mem, err)
-	}
-	return corev1.ResourceList{corev1.ResourceCPU: cpuQty, corev1.ResourceMemory: memQty}, nil
-}
-
-func boolPtr(b bool) *bool    { return &b }
-func int32Ptr(i int32) *int32 { return &i }
-func int64Ptr(i int64) *int64 { return &i }
-
-func jobNodeSelector(name string) map[string]string {
-	if name == "" {
-		return nil
-	}
-	return map[string]string{placement.LabelIdentity: name}
 }

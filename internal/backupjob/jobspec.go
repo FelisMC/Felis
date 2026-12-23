@@ -1,9 +1,11 @@
 package backupjob
 
 import (
+	"cmp"
 	"fmt"
 	"time"
 
+	"felis.lolicon.best/internal/jobpod"
 	"felis.lolicon.best/internal/placement"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -147,11 +149,11 @@ func buildBackupContainer(p JobParams, limits corev1.ResourceList) corev1.Contai
 			{Name: configVolume, MountPath: p.ConfigMount, ReadOnly: true},
 			{Name: tmpVolume, MountPath: "/tmp"},
 		},
-		Resources: corev1.ResourceRequirements{Limits: limits, Requests: jobRequests(limits)},
+		Resources: corev1.ResourceRequirements{Limits: limits, Requests: jobpod.Requests(limits, "10m", "128Mi")},
 		SecurityContext: &corev1.SecurityContext{
-			Privileged:               boolPtr(false),
-			AllowPrivilegeEscalation: boolPtr(false),
-			ReadOnlyRootFilesystem:   boolPtr(true),
+			Privileged:               new(false),
+			AllowPrivilegeEscalation: new(false),
+			ReadOnlyRootFilesystem:   new(true),
 			// DAC_OVERRIDE permits reading mode-0600 world files regardless of the game UID.
 			Capabilities: &corev1.Capabilities{
 				Drop: []corev1.Capability{"ALL"},
@@ -219,9 +221,9 @@ func BackupJob(p JobParams) (*batchv1.Job, error) {
 	if err := validateBackupJobParams(p); err != nil {
 		return nil, err
 	}
-	limits, err := resourceLimits(p.CPULimit, p.MemLimit)
+	limits, err := jobpod.Limits(cmp.Or(p.CPULimit, defaultCPULimit), cmp.Or(p.MemLimit, defaultMemLimit))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("backup: %w", err)
 	}
 	deadline := int64(p.Deadline / time.Second)
 	if deadline <= 0 {
@@ -235,17 +237,17 @@ func BackupJob(p JobParams) (*batchv1.Job, error) {
 		RestartPolicy:                corev1.RestartPolicyNever,
 		Affinity:                     placement.ApprovedExecutionNodeAffinity(),
 		ServiceAccountName:           p.ServiceAccount,
-		AutomountServiceAccountToken: boolPtr(false),
-		SecurityContext:              backupPodSecurityContext(p),
+		AutomountServiceAccountToken: new(false),
+		SecurityContext:              jobpod.SecurityContext(p.RunAsUser, p.RunAsGroup, p.FSGroup),
 		Containers:                   []corev1.Container{buildBackupContainer(p, limits)},
 		Volumes:                      buildBackupVolumes(p),
 	}
 	job := &batchv1.Job{
 		ObjectMeta: buildBackupJobMeta(p),
 		Spec: batchv1.JobSpec{
-			BackoffLimit:            int32Ptr(0),
-			ActiveDeadlineSeconds:   int64Ptr(deadline),
-			TTLSecondsAfterFinished: int32Ptr(ttl),
+			BackoffLimit:            new(int32(0)),
+			ActiveDeadlineSeconds:   new(deadline),
+			TTLSecondsAfterFinished: new(ttl),
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{Labels: backupLabels(p)},
 				Spec:       podSpec,
@@ -258,55 +260,6 @@ func BackupJob(p JobParams) (*batchv1.Job, error) {
 		}
 	}
 	return job, nil
-}
-
-// jobRequests reserves what a world copy needs, so the job schedules beside a server on a small host; the limits still bound it.
-func jobRequests(limits corev1.ResourceList) corev1.ResourceList {
-	requests := corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("10m"), corev1.ResourceMemory: resource.MustParse("128Mi")}
-	for name, limit := range limits {
-		if limit.Cmp(requests[name]) < 0 {
-			requests[name] = limit
-		}
-	}
-	return requests
-}
-
-func resourceLimits(cpu, mem string) (corev1.ResourceList, error) {
-	if cpu == "" {
-		cpu = defaultCPULimit
-	}
-	if mem == "" {
-		mem = defaultMemLimit
-	}
-	cpuQty, err := resource.ParseQuantity(cpu)
-	if err != nil {
-		return nil, fmt.Errorf("backup: invalid cpu limit %q: %w", cpu, err)
-	}
-	memQty, err := resource.ParseQuantity(mem)
-	if err != nil {
-		return nil, fmt.Errorf("backup: invalid memory limit %q: %w", mem, err)
-	}
-	return corev1.ResourceList{
-		corev1.ResourceCPU:    cpuQty,
-		corev1.ResourceMemory: memQty,
-	}, nil
-}
-
-func boolPtr(b bool) *bool    { return &b }
-func int32Ptr(i int32) *int32 { return &i }
-func int64Ptr(i int64) *int64 { return &i }
-
-// backupPodSecurityContext defaults to root and omits FSGroup unless configured to avoid a volume-wide ownership change.
-func backupPodSecurityContext(p JobParams) *corev1.PodSecurityContext {
-	sc := &corev1.PodSecurityContext{
-		RunAsNonRoot: boolPtr(false),
-		RunAsUser:    int64Ptr(p.RunAsUser),
-		RunAsGroup:   int64Ptr(p.RunAsGroup),
-	}
-	if p.FSGroup > 0 {
-		sc.FSGroup = int64Ptr(p.FSGroup)
-	}
-	return sc
 }
 
 // MakeLive replaces archival input with a staged copy and marks the Job so recovery knows when game saving can resume.

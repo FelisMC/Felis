@@ -56,6 +56,14 @@ func controlPlaneTerms() []corev1.NodeSelectorTerm {
 	}
 }
 
+// NodeSelector pins a Pod to the named node; an empty name leaves the choice to the scheduler.
+func NodeSelector(node string) map[string]string {
+	if node == "" {
+		return nil
+	}
+	return map[string]string{LabelIdentity: node}
+}
+
 // ApprovedExecutionNodeAffinity permits Pods only on control-plane nodes, controller nodes, or approved workers.
 func ApprovedExecutionNodeAffinity() *corev1.Affinity {
 	return requiredNodeAffinity(append(controlPlaneTerms(),

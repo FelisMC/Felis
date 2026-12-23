@@ -99,17 +99,17 @@ func cloudflaredDeployment(p Params) *appsv1.Deployment {
 		SecurityContext: hardenedContainerSecurityContext(),
 	}
 	podSec := &corev1.PodSecurityContext{
-		RunAsNonRoot:   boolPtr(true),
-		RunAsUser:      int64Ptr(cloudflaredUID),
-		RunAsGroup:     int64Ptr(cloudflaredUID),
-		FSGroup:        int64Ptr(cloudflaredUID),
+		RunAsNonRoot:   new(true),
+		RunAsUser:      new(cloudflaredUID),
+		RunAsGroup:     new(cloudflaredUID),
+		FSGroup:        new(cloudflaredUID),
 		SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 	}
 	podSpec := corev1.PodSpec{
 		NodeSelector:                 controllerSelector(p),
 		ServiceAccountName:           "default",
-		AutomountServiceAccountToken: boolPtr(false),
-		EnableServiceLinks:           boolPtr(false),
+		AutomountServiceAccountToken: new(false),
+		EnableServiceLinks:           new(false),
 		PriorityClassName:            controlPlanePriorityName,
 		SecurityContext:              podSec,
 		Containers:                   []corev1.Container{container},
@@ -128,7 +128,7 @@ func cloudflaredDeployment(p Params) *appsv1.Deployment {
 		TypeMeta:   metav1.TypeMeta{APIVersion: "apps/v1", Kind: "Deployment"},
 		ObjectMeta: metav1.ObjectMeta{Name: CloudflaredName, Namespace: p.ControlNamespace, Labels: labels},
 		Spec: appsv1.DeploymentSpec{
-			Replicas: int32Ptr(replicas),
+			Replicas: new(replicas),
 			Selector: &metav1.LabelSelector{MatchLabels: labels},
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{Labels: labels},

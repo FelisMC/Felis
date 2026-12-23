@@ -36,9 +36,9 @@ func usernsProbeContainer(image string) corev1.Container {
 		},
 	}
 	sec := &corev1.SecurityContext{
-		Privileged:               boolPtr(false),
-		AllowPrivilegeEscalation: boolPtr(false),
-		RunAsUser:                int64Ptr(0),
+		Privileged:               new(false),
+		AllowPrivilegeEscalation: new(false),
+		RunAsUser:                new(int64(0)),
 		Capabilities: &corev1.Capabilities{
 			Drop: []corev1.Capability{"ALL"},
 			Add:  []corev1.Capability{"CHOWN", "DAC_OVERRIDE", "FOWNER"},
@@ -60,14 +60,14 @@ func UsernsProbeJob(namespace, serviceAccount, image, name string) *batchv1.Job 
 	scratchVol := corev1.Volume{
 		Name: "scratch",
 		VolumeSource: corev1.VolumeSource{
-			EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: quantityPtr(resource.MustParse("16Mi"))},
+			EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: new(resource.MustParse("16Mi"))},
 		},
 	}
 	podSpec := corev1.PodSpec{
 		RestartPolicy:                corev1.RestartPolicyNever,
 		ServiceAccountName:           serviceAccount,
-		AutomountServiceAccountToken: boolPtr(false),
-		HostUsers:                    boolPtr(false),
+		AutomountServiceAccountToken: new(false),
+		HostUsers:                    new(false),
 		SecurityContext: &corev1.PodSecurityContext{
 			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 		},
@@ -77,9 +77,9 @@ func UsernsProbeJob(namespace, serviceAccount, image, name string) *batchv1.Job 
 	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, Labels: labels},
 		Spec: batchv1.JobSpec{
-			BackoffLimit:            int32Ptr(0),
-			ActiveDeadlineSeconds:   int64Ptr(int64(usernsProbeTimeout / time.Second)),
-			TTLSecondsAfterFinished: int32Ptr(300),
+			BackoffLimit:            new(int32(0)),
+			ActiveDeadlineSeconds:   new(int64(usernsProbeTimeout / time.Second)),
+			TTLSecondsAfterFinished: new(int32(300)),
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{Labels: labels},
 				Spec:       podSpec,
