@@ -6,6 +6,7 @@ import { MAX_AUTO_RESTARTS, shownPhase, type StartFailure } from "@/components/p
 import { PowerButton } from "@/components/PowerButton";
 import { Button } from "@/components/ui/button";
 import { humanizeError } from "@/lib/api";
+import { isServerTransient } from "@/lib/domain";
 import { useTier } from "@/lib/tier";
 import type { DesiredState, Phase, RetireState } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -206,7 +207,7 @@ export function NotRunning({
 }: NotRunningProps) {
   const { t } = useTranslation("servers");
   const shown = shownPhase({ phase, desiredState });
-  const transitional = failure === null && (shown === "Starting" || shown === "Stopping" || shown === "Hibernating");
+  const transitional = failure === null && isServerTransient(shown);
 
   let icon = <Moon className="h-6 w-6 text-muted-foreground/70" />;
   let copy = { title, body };

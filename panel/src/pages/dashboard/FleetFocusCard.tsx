@@ -6,11 +6,12 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { PhaseBadge } from "@/components/PhaseBadge";
 import { startFailure } from "@/components/phase.utils";
-import type { RuntimeConfig } from "@/lib/config";
+import { joinAddress, type RuntimeConfig } from "@/lib/config";
 import { cpuUsage, memoryUsage } from "@/lib/resourceUsage";
 import { useEnterAnimation, useSlidingIndicator } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import type { MyServerView } from "@/lib/types";
+import { isLive } from "../servers/servers.utils";
 
 type FocusTab = "attention" | "running" | "all";
 
@@ -134,12 +135,6 @@ export function FleetFocusCard({
             >
               {rows.map((s) => {
                 const phase = s.phase ?? "Unknown";
-                const host = s.subdomain && cfg.rootDomain ? `${s.subdomain}.${cfg.rootDomain}` : s.name;
-                const address =
-                  s.subdomain && cfg.rootDomain && cfg.gamePort && cfg.gamePort !== 25565
-                    ? `${host}:${cfg.gamePort}`
-                    : host;
-                const live = phase === "Running" || phase === "Starting" || phase === "Stopping";
                 const cpu = cpuUsage(t, s.cpuMilli, s.cpu);
                 const mem = memoryUsage(s.memoryBytes, s.memory);
                 const resource = cpu !== "—" || mem !== "—" ? `${cpu} · ${mem}` : "—";
@@ -159,13 +154,13 @@ export function FleetFocusCard({
                       >
                         {s.displayName || s.name}
                       </Link>
-                      <div className="truncate font-mono text-[10.5px] text-muted-foreground">{address}</div>
+                      <div className="truncate font-mono text-[10.5px] text-muted-foreground">{joinAddress(s.subdomain, cfg) || s.name}</div>
                     </div>
                     <div>
                       <PhaseBadge phase={phase} failure={startFailure(s)} autoRestarts={s.autoRestarts} />
                     </div>
                     <div className="font-mono text-muted-foreground tabular-nums">
-                      {live ? `${s.playersOnline} / ${s.playersMax}` : "—"}
+                      {isLive(phase) ?`${s.playersOnline} / ${s.playersMax}` : "—"}
                     </div>
                     <div
                       className={cn("truncate font-mono text-[11px] text-muted-foreground tabular-nums", resourceColClass)}

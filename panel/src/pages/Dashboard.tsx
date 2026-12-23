@@ -8,12 +8,10 @@ import { Loading, ErrorState, RefreshError } from "@/components/States";
 import { shownPhase } from "@/components/phase.utils";
 import { PageHeader } from "@/components/PageHeader";
 import { api } from "@/lib/api";
-import { useCapabilities } from "@/lib/features";
+import { useCapabilities, useFeatures } from "@/lib/features";
 import { useAsync, useConfig, usePolling } from "@/lib/hooks";
-import { useFeatures } from "@/lib/features";
 import { useTier } from "@/lib/tier";
 import { PlatformHealthBanner } from "@/components/PlatformHealthBanner";
-import type { Phase } from "@/lib/types";
 import { FleetView } from "./dashboard/FleetOverview";
 
 const SERVERS_POLL_MS = 10_000;
@@ -42,15 +40,6 @@ export function Dashboard() {
       })),
     [servers.data],
   );
-
-  const counts = useMemo(() => {
-    const by = (p: Phase) => list.filter((s) => s.phase === p).length;
-    return {
-      total: list.length,
-      running: by("Running"),
-      players: list.reduce((n, s) => n + (s.playersOnline ?? 0), 0),
-    };
-  }, [list]);
 
   const selfCreate = !isAdmin && quota.data?.canCreate ? quota.data : null;
   const showOnboarding = cfg != null && (creating || (list.length === 0 && (isAdmin || selfCreate !== null)));
@@ -110,7 +99,6 @@ export function Dashboard() {
             <FleetView
               cfg={cfg}
               servers={list}
-              counts={counts}
               link={link}
               images={images.error ? null : images.data}
               customImages={features.customImages}

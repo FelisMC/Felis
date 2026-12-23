@@ -217,7 +217,9 @@ export interface FleetStats {
   total: number;
 }
 
-export function computeFleetStats(servers: UnifiedServer[]): FleetStats {
+export function computeFleetStats(
+  servers: readonly Pick<UnifiedServer, "phase" | "desiredState" | "playersOnline" | "playersMax">[],
+): FleetStats {
   const counts: Record<Phase, number> = {
     Running: 0,
     Starting: 0,

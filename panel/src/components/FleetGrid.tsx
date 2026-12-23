@@ -2,10 +2,9 @@ import { Link } from "react-router-dom";
 import { Info } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { PHASE_KEY, phaseColor } from "@/components/phase.utils";
+import { isServerTransient } from "@/lib/domain";
 import { cn } from "@/lib/utils";
-import type { Phase, MyServerView } from "@/lib/types";
-
-const TRANSIENT: ReadonlySet<Phase> = new Set<Phase>(["Starting", "Stopping", "Hibernating"]);
+import type { MyServerView } from "@/lib/types";
 
 export type FleetGridReason = "webgl" | "error";
 
@@ -28,7 +27,7 @@ export function FleetGrid({
             const phase = s.phase ?? "Unknown";
             const color = phaseColor(phase);
             const label = `${s.displayName || s.name} · ${t(PHASE_KEY[phase] ?? PHASE_KEY.Unknown)}`;
-            const transient = TRANSIENT.has(phase);
+            const transient = isServerTransient(phase);
             return (
               <Link
                 key={s.name}

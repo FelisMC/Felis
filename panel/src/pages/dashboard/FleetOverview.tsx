@@ -7,14 +7,14 @@ import { FleetGrid } from "@/components/FleetGrid";
 import type { RuntimeConfig } from "@/lib/config";
 import type { AsyncState } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
-import type { MyServerView, WhitelistImage } from "@/lib/types";
+import type { MyServerView, Phase, WhitelistImage } from "@/lib/types";
+import { computeFleetStats } from "../servers/servers.utils";
 import { LinkRow, RecentAudit, SummaryMetric } from "./DashboardWidgets";
 import { FleetFocusCard } from "./FleetFocusCard";
 
 export function FleetView({
   cfg,
   servers,
-  counts,
   link,
   images,
   customImages,
@@ -25,8 +25,7 @@ export function FleetView({
   onboarding,
 }: {
   cfg: RuntimeConfig;
-  servers: MyServerView[];
-  counts: { total: number; running: number; players: number };
+  servers: (MyServerView & { phase: Phase })[];
   link: AsyncState<{ linked: boolean }>;
   images: WhitelistImage[] | null;
   customImages: boolean;
@@ -38,33 +37,8 @@ export function FleetView({
 }) {
   const { t } = useTranslation("dashboard");
 
-  const statusStats = useMemo(() => {
-    let running = 0;
-    let starting = 0;
-    let stopping = 0;
-    let stopped = 0;
-    let hibernated = 0;
-    let failed = 0;
-    let unknown = 0;
-    let maxPlayers = 0;
-
-    servers.forEach((s) => {
-      if (s.phase === "Running") running++;
-      else if (s.phase === "Starting") starting++;
-      else if (s.phase === "Stopping") stopping++;
-      else if (s.phase === "Stopped") stopped++;
-      else if (s.phase === "Hibernated" || s.phase === "Hibernating") hibernated++;
-      else if (s.phase === "Failed") failed++;
-      else unknown++;
-
-      maxPlayers += s.playersMax ?? 0;
-    });
-
-    return { running, starting, stopping, stopped, hibernated, failed, unknown, maxPlayers };
-  }, [servers]);
-
-  const loadPercentage =
-    statusStats.maxPlayers > 0 ? Math.round((counts.players / statusStats.maxPlayers) * 100) : 0;
+  const { counts, playersOnline, playersMax, total } = useMemo(() => computeFleetStats(servers), [servers]);
+  const loadPercentage = playersMax > 0 ? Math.round((playersOnline / playersMax) * 100) : 0;
 
   const imageCount = (keep: (img: WhitelistImage) => boolean) => (images ? images.filter(keep).length : "—");
   const totalImagesCount = imageCount(() => true);
@@ -74,19 +48,20 @@ export function FleetView({
   const ownedServersCount = useMemo(() => servers.filter((s) => s.owned).length, [servers]);
   const claimableServersCount = useMemo(() => servers.filter((s) => s.claimable).length, [servers]);
 
-  const share = (n: number) => (servers.length > 0 ? Math.round((n / servers.length) * 100) : 0);
-  const runningRatio = share(statusStats.running);
-  const stoppedRatio = share(statusStats.stopped);
-  const failedRatio = share(statusStats.failed);
+  const share = (n: number) => (total > 0 ? Math.round((n / total) * 100) : 0);
+  const runningRatio = share(counts.Running);
+  const stoppedRatio = share(counts.Stopped);
+  const failedRatio = share(counts.Failed);
+  const hibernated = counts.Hibernated + counts.Hibernating;
 
   const legendItems = [
-    { key: "legend_running", count: statusStats.running, color: PHASE_COLOR.Running, pulse: false, always: true },
-    { key: "legend_starting", count: statusStats.starting, color: PHASE_COLOR.Starting, pulse: true, always: true },
-    { key: "legend_stopping", count: statusStats.stopping, color: PHASE_COLOR.Stopping, pulse: true, always: false },
-    { key: "legend_failed", count: statusStats.failed, color: PHASE_COLOR.Failed, pulse: false, always: true },
-    { key: "legend_hibernated", count: statusStats.hibernated, color: PHASE_COLOR.Hibernated, pulse: false, always: false },
-    { key: "legend_stopped", count: statusStats.stopped, color: PHASE_COLOR.Stopped, pulse: false, always: true },
-    { key: "legend_unknown", count: statusStats.unknown, color: PHASE_COLOR.Unknown, pulse: false, always: false },
+    { key: "legend_running", count: counts.Running, color: PHASE_COLOR.Running, pulse: false, always: true },
+    { key: "legend_starting", count: counts.Starting, color: PHASE_COLOR.Starting, pulse: true, always: true },
+    { key: "legend_stopping", count: counts.Stopping, color: PHASE_COLOR.Stopping, pulse: true, always: false },
+    { key: "legend_failed", count: counts.Failed, color: PHASE_COLOR.Failed, pulse: false, always: true },
+    { key: "legend_hibernated", count: hibernated, color: PHASE_COLOR.Hibernated, pulse: false, always: false },
+    { key: "legend_stopped", count: counts.Stopped, color: PHASE_COLOR.Stopped, pulse: false, always: true },
+    { key: "legend_unknown", count: counts.Unknown, color: PHASE_COLOR.Unknown, pulse: false, always: false },
   ].filter((item) => item.always || item.count > 0);
 
   const specs = [
@@ -97,7 +72,7 @@ export function FleetView({
           { label: t("spec_images_external"), value: externalImagesCount, tone: "text-foreground" },
         ]
       : []),
-    { label: t("spec_servers_total"), value: counts.total, tone: "text-foreground" },
+    { label: t("spec_servers_total"), value: total, tone: "text-foreground" },
     ...(!teamMode
       ? [
           { label: t("spec_servers_owned"), value: ownedServersCount, tone: "text-foreground" },
@@ -109,7 +84,7 @@ export function FleetView({
     {
       label: t("spec_failed_ratio"),
       value: `${failedRatio}%`,
-      tone: statusStats.failed > 0 ? "text-destructive" : "text-muted-foreground",
+      tone: counts.Failed > 0 ? "text-destructive" : "text-muted-foreground",
     },
   ];
 
@@ -118,7 +93,7 @@ export function FleetView({
       <CardHeader className="min-h-10 flex-row items-center justify-between gap-2 py-2">
         <CardTitle>{t("fleet")}</CardTitle>
         <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-          {t("instances_count", { count: servers.length })}
+          {t("instances_count", { count: total })}
         </span>
       </CardHeader>
       <CardContent className="flex flex-1 flex-col p-0">
@@ -137,7 +112,7 @@ export function FleetView({
               </span>
               <span className="font-mono text-foreground tabular-nums">
                 {count}
-                {servers.length > 0 && (
+                {total > 0 && (
                   <span className="ml-1.5 inline-block w-8 text-right text-[10.5px] text-muted-foreground">{share(count)}%</span>
                 )}
               </span>
@@ -184,25 +159,25 @@ export function FleetView({
     <div className="flex flex-col gap-4 lg:flex-1">
       {onboarding}
       <div className="grid shrink-0 grid-cols-2 gap-4 py-0.5 sm:grid-cols-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_320px]">
-        <SummaryMetric label={t("stat_servers")} value={counts.total} pct={counts.total > 0 ? 100 : 0} />
+        <SummaryMetric label={t("stat_servers")} value={total} pct={total > 0 ? 100 : 0} />
         <SummaryMetric
           label={t("stat_running")}
-          value={counts.running}
-          suffix={`/ ${counts.total}`}
+          value={counts.Running}
+          suffix={`/ ${total}`}
           pct={runningRatio}
           tone="accent"
         />
         <SummaryMetric
           label={t("legend_failed")}
-          value={statusStats.failed}
-          suffix={counts.total > 0 ? `/ ${counts.total}` : undefined}
+          value={counts.Failed}
+          suffix={total > 0 ? `/ ${total}` : undefined}
           pct={failedRatio}
-          tone={statusStats.failed > 0 ? "danger" : "default"}
+          tone={counts.Failed > 0 ? "danger" : "default"}
         />
         <SummaryMetric
           label={t("stat_players_online")}
-          value={counts.players}
-          suffix={statusStats.maxPlayers > 0 ? `/ ${statusStats.maxPlayers}` : undefined}
+          value={playersOnline}
+          suffix={playersMax > 0 ? `/ ${playersMax}` : undefined}
           pct={loadPercentage}
           tone="accent"
         />
