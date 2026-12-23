@@ -18,6 +18,7 @@ import (
 
 	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/randid"
+	"felis.lolicon.best/internal/safeopen"
 )
 
 // World owners can upload executable plugins inside their server mount; all paths remain contained by os.Root.
@@ -220,7 +221,7 @@ func Execute(root string, req Request) (Result, error) {
 }
 
 func list(r *os.Root, rootPath, path string) Result {
-	f, err := r.Open(path)
+	f, err := r.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return failure(err, path)
 	}
@@ -266,19 +267,11 @@ func read(r *os.Root, name string) Result {
 			"%s holds the proxy forwarding secret, which is shared cluster-wide, and is not readable through the editor", name)}
 	}
 
-	f, err := r.Open(name)
+	f, info, err := safeopen.Regular(r, name)
 	if err != nil {
 		return failure(err, name)
 	}
 	defer f.Close()
-
-	info, err := f.Stat()
-	if err != nil {
-		return failure(err, name)
-	}
-	if info.IsDir() {
-		return Result{Code: CodeBadPath, Error: fmt.Sprintf("%s is a directory, not a file", name)}
-	}
 	withhold, redact := NewGuard(r).Rule(info)
 	if withhold {
 		return Result{Code: CodeBadPath, Error: fmt.Sprintf(
@@ -648,7 +641,7 @@ func checkUnchanged(r *os.Root, name, target, expect string) Result {
 		return Result{Code: CodeConflict, SHA256: now, Error: fmt.Sprintf(
 			"%s %s since it was opened; reload it, or save again to overwrite", name, why)}
 	}
-	f, err := r.Open(target)
+	f, info, err := safeopen.Regular(r, target)
 	if errors.Is(err, fs.ErrNotExist) {
 		return conflict("", "was deleted")
 	}
@@ -656,10 +649,6 @@ func checkUnchanged(r *os.Root, name, target, expect string) Result {
 		return failure(err, name)
 	}
 	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return failure(err, name)
-	}
 	if info.Size() > MaxReadBytes {
 		return conflict("", "has changed")
 	}

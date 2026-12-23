@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"felis.lolicon.best/internal/safeopen"
 	"felis.lolicon.best/internal/software"
 )
 
@@ -95,11 +96,9 @@ func buildExtensionEntry(r *os.Root, folder, filename string, info fs.FileInfo) 
 	if folder == "mods" {
 		entry.Kind = "mod"
 	}
-	if f, err := r.Open(entry.Path); err == nil {
-		if current, statErr := f.Stat(); statErr == nil && os.SameFile(info, current) {
-			if metadata, readErr := software.ReadJarMetadata(f, current.Size()); readErr == nil && len(metadata) > 0 {
-				entry.Metadata, entry.MetadataStatus = metadata, "ok"
-			}
+	if f, err := safeopen.Same(r, entry.Path, info); err == nil {
+		if metadata, err := software.ReadJarMetadata(f, info.Size()); err == nil && len(metadata) > 0 {
+			entry.Metadata, entry.MetadataStatus = metadata, "ok"
 		}
 		f.Close()
 	}

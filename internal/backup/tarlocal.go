@@ -19,12 +19,18 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"felis.lolicon.best/internal/safeopen"
 )
 
 const (
-	defaultMaxRestoreBytes   int64 = 128 << 30 // 128 GiB
-	defaultMaxRestoreEntries       = 500_000
+	defaultMaxRestoreBytes int64 = 128 << 30 // 128 GiB
+	// maxArchiveEntries bounds the path set a restore keeps in memory.
+	maxArchiveEntries = 2_000_000
 )
+
+// ErrTooManyEntries means a world holds more files than a restore could put back.
+var ErrTooManyEntries = fmt.Errorf("backup: more than %d files and folders", maxArchiveEntries)
 
 func limitPlusOne(remaining int64) int64 {
 	if remaining == math.MaxInt64 {
@@ -164,8 +170,8 @@ func verifyArchive(ctx context.Context, p, want string, maxBytes int64) (int, st
 		if err != nil {
 			return corrupt(err)
 		}
-		if entries >= defaultMaxRestoreEntries {
-			return corrupt(fmt.Errorf("archive entry count exceeds limit (%d)", defaultMaxRestoreEntries))
+		if entries >= maxArchiveEntries {
+			return corrupt(ErrTooManyEntries)
 		}
 		n, err := io.Copy(io.Discard, io.LimitReader(tr, limitPlusOne(remaining)))
 		if err != nil {
@@ -391,7 +397,7 @@ func writeTarRegularFile(root *os.Root, tw *tar.Writer, rel, name string, info o
 		st.entries++
 		return nil
 	}
-	src, err := root.Open(rel)
+	src, _, err := safeopen.Regular(root, rel)
 	if err != nil {
 		return err
 	}
@@ -522,15 +528,11 @@ func extractTarReg(root *os.Root, rel string, hdr *tar.Header, tr *tar.Reader, r
 		return err
 	}
 	native := filepath.FromSlash(rel)
-	if info, err := root.Lstat(native); err == nil && !info.Mode().IsRegular() {
-		if err := root.RemoveAll(native); err != nil {
-			return err
-		}
-	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	// Writing into an existing file would also change every other hard link to it.
+	if err := root.RemoveAll(native); err != nil {
 		return err
 	}
-
-	out, err := root.OpenFile(native, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	out, err := root.OpenFile(native, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
@@ -545,7 +547,7 @@ func extractTarReg(root *os.Root, rel string, hdr *tar.Header, tr *tar.Reader, r
 		return fmt.Errorf("backup: decompressed size exceeds limit (%d bytes)", maxBytes)
 	}
 	*remaining -= n
-	// Chmod on the open handle because umask filters creation permissions and truncation retains existing modes.
+	// Chmod on the open handle because umask filters creation permissions.
 	if err := out.Chmod(fs.FileMode(hdr.Mode).Perm()); err != nil {
 		out.Close()
 		return err
@@ -591,8 +593,8 @@ func readTarGz(ctx context.Context, r io.Reader, root *os.Root, maxBytes int64, 
 		if err != nil {
 			return nil, nil, fmt.Errorf("backup: read tar: %w", err)
 		}
-		if entries >= defaultMaxRestoreEntries {
-			return nil, nil, fmt.Errorf("backup: archive entry count exceeds limit (%d)", defaultMaxRestoreEntries)
+		if entries >= maxArchiveEntries {
+			return nil, nil, ErrTooManyEntries
 		}
 		entries++
 

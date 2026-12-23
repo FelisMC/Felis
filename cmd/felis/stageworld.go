@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+
+	"felis.lolicon.best/internal/safeopen"
 )
 
 // The world is copied while saving is disabled and compressed after saving resumes, when the staging container exits.
@@ -36,91 +38,58 @@ type stageStats struct {
 	bytes         int64
 }
 
-// Require an empty destination with enough space; copy regular files, directories, and symlinks only.
-func stageWorld(from, to string) (stageStats, error) {
-	return copyTree(from, to, copyOptions{})
-}
-
-// Owner preservation needs root; replace empties the destination so interrupted copies can restart.
-type copyOptions struct {
-	owner, replace bool
-}
-
-type stagedDirTime struct {
+type stagedDir struct {
 	path string
 	mod  time.Time
-	perm fs.FileMode
 }
 
-func copyTree(from, to string, opt copyOptions) (stageStats, error) {
+// stageWorld copies regular files, directories and symlinks into the empty directory to.
+func stageWorld(from, to string) (stageStats, error) {
 	var st stageStats
-	if err := prepareStageDest(to, opt.replace); err != nil {
-		return st, err
-	}
-	need, err := treeSize(from)
+	src, err := os.OpenRoot(from)
 	if err != nil {
 		return st, err
 	}
-	if free, err := stageFreeBytes(to); err == nil && free < need {
+	defer src.Close()
+	present, err := os.ReadDir(to)
+	if err != nil {
+		return st, err
+	}
+	if len(present) > 0 {
+		return st, fmt.Errorf("%s is not empty", to)
+	}
+	need, err := treeSize(src.FS())
+	if err != nil {
+		return st, err
+	}
+	if free, err := freeBytes(to); err == nil && free < need {
 		return st, fmt.Errorf("the scratch space has %d bytes free and the world holds %d", free, need)
 	}
-	var dirs []stagedDirTime
-	err = filepath.WalkDir(from, func(path string, d fs.DirEntry, err error) error {
-		return copyTreeEntry(from, to, path, d, err, opt, &st, &dirs)
+	var dirs []stagedDir
+	err = fs.WalkDir(src.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
+		if err == nil {
+			err = stageEntry(src, rel, filepath.Join(to, filepath.FromSlash(rel)), d, &st, &dirs)
+		}
+		// A file gone since the listing is not part of the frozen world: the server only deletes while saving is on.
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
 	})
 	if err != nil {
 		return st, err
 	}
-	// Directory modes and times go last: creating children needs write access and changes the times.
-	for i := len(dirs) - 1; i >= 0; i-- {
-		if opt.owner {
-			if err := os.Chmod(dirs[i].path, dirs[i].perm); err != nil {
-				return st, err
-			}
-		}
-		if err := os.Chtimes(dirs[i].path, dirs[i].mod, dirs[i].mod); err != nil {
+	// Creating the children changed the directory times, so those go last.
+	for _, d := range dirs {
+		if err := os.Chtimes(d.path, d.mod, d.mod); err != nil {
 			return st, err
 		}
 	}
 	return st, nil
 }
 
-func prepareStageDest(to string, replace bool) error {
-	entries, err := os.ReadDir(to)
-	if err != nil {
-		return err
-	}
-	if len(entries) == 0 {
-		return nil
-	}
-	if !replace {
-		return fmt.Errorf("%s is not empty", to)
-	}
-	for _, e := range entries {
-		if err := os.RemoveAll(filepath.Join(to, e.Name())); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func copyTreeEntry(from, to, path string, d fs.DirEntry, walkErr error, opt copyOptions, st *stageStats, dirs *[]stagedDirTime) error {
-	if walkErr != nil {
-		// A file gone since the listing is not part of the frozen world: the server only deletes while saving is on.
-		if errors.Is(walkErr, fs.ErrNotExist) {
-			return nil
-		}
-		return walkErr
-	}
-	rel, err := filepath.Rel(from, path)
-	if err != nil {
-		return err
-	}
-	dest := filepath.Join(to, rel)
+func stageEntry(src *os.Root, rel, dest string, d fs.DirEntry, st *stageStats, dirs *[]stagedDir) error {
 	info, err := d.Info()
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
 	if err != nil {
 		return err
 	}
@@ -131,88 +100,55 @@ func copyTreeEntry(from, to, path string, d fs.DirEntry, walkErr error, opt copy
 				return err
 			}
 		}
-		if opt.owner {
-			if err := keepOwner(dest, info); err != nil {
-				return err
-			}
-		}
-		*dirs = append(*dirs, stagedDirTime{dest, info.ModTime(), mode.Perm()})
+		*dirs = append(*dirs, stagedDir{dest, info.ModTime()})
 	case mode&fs.ModeSymlink != 0:
-		target, err := os.Readlink(path)
+		target, err := src.Readlink(rel)
 		if err != nil {
 			return err
 		}
-		if err := os.Symlink(target, dest); err != nil || !opt.owner {
-			return err
-		}
-		return keepOwner(dest, info)
+		return os.Symlink(target, dest)
 	case mode.IsRegular():
-		cloned, n, err := copyFile(path, dest, mode.Perm())
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		st.files++
-		st.bytes += n
-		if cloned {
-			st.cloned++
-		}
-		if opt.owner {
-			if err := keepOwner(dest, info); err != nil {
-				return err
-			}
-		}
-		return os.Chtimes(dest, info.ModTime(), info.ModTime())
+		return stageFile(src, rel, dest, st)
 	}
 	return nil
 }
 
-// keepOwner gives dest the owner of the entry info describes (not following a link).
-func keepOwner(dest string, info fs.FileInfo) error {
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return nil
-	}
-	return os.Lchown(dest, int(st.Uid), int(st.Gid))
-}
-
-// copyFile copies src to a new dest, cloning it when the filesystem can.
-func copyFile(src, dest string, perm fs.FileMode) (cloned bool, n int64, err error) {
-	in, err := os.Open(src)
+// stageFile copies as many bytes as the file held when it was opened, so one that keeps growing cannot fill the scratch space.
+func stageFile(src *os.Root, rel, dest string, st *stageStats) error {
+	in, info, err := safeopen.Regular(src, rel)
 	if err != nil {
-		return false, 0, err
+		return err
 	}
 	defer in.Close()
-	out, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm|0o600)
+	out, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm()|0o600)
 	if err != nil {
-		return false, 0, err
+		return err
 	}
-	defer func() {
-		if cerr := out.Close(); err == nil {
-			err = cerr
-		}
-	}()
+	n := info.Size()
 	if cloneFile(out, in) == nil {
-		info, err := out.Stat()
-		if err != nil {
-			return true, 0, err
-		}
-		return true, info.Size(), nil
+		st.cloned++
+	} else {
+		n, err = io.Copy(out, io.LimitReader(in, n))
 	}
-	n, err = io.Copy(out, in)
-	return false, n, err
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	st.files++
+	st.bytes += n
+	return os.Chtimes(dest, info.ModTime(), info.ModTime())
 }
 
-// treeSize is the bytes of every regular file under root.
-func treeSize(root string) (int64, error) {
+// treeSize is the bytes of every regular file in the tree.
+func treeSize(tree fs.FS) (int64, error) {
 	var total int64
-	err := filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(tree, ".", func(_ string, d fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil
-			}
 			return err
 		}
 		if d.Type().IsRegular() {
@@ -224,9 +160,6 @@ func treeSize(root string) (int64, error) {
 	})
 	return total, err
 }
-
-// stageFreeBytes measures the scratch space; tests replace it.
-var stageFreeBytes = freeBytes
 
 // freeBytes is the space an unprivileged writer may still use under dir.
 func freeBytes(dir string) (int64, error) {

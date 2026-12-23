@@ -9,6 +9,8 @@ import (
 	"io"
 	"io/fs"
 	"os"
+
+	"felis.lolicon.best/internal/safeopen"
 )
 
 // Filter runs on exported data only; info=nil means an archive entry without live file identity, and backups remain complete on-platform copies.
@@ -92,7 +94,7 @@ func FilterTarGz(ctx context.Context, w io.Writer, r io.Reader, filter Filter) (
 }
 
 func readRewritable(root *os.Root, rel string) ([]byte, bool, error) {
-	f, err := root.Open(rel)
+	f, _, err := safeopen.Regular(root, rel)
 	if err != nil {
 		return nil, false, err
 	}

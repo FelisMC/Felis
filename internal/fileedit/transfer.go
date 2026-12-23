@@ -3,7 +3,6 @@ package fileedit
 import (
 	"bytes"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -12,6 +11,7 @@ import (
 	"strings"
 
 	"felis.lolicon.best/internal/randid"
+	"felis.lolicon.best/internal/safeopen"
 )
 
 const MaxSelectedPaths = 500
@@ -70,28 +70,13 @@ func sourceEntries(r *os.Root, names []string, moving bool) archiveWalk {
 	return walkSources(r, names, moving, NewGuard(r))
 }
 
-func openVerifiedSource(r *os.Root, at string, info fs.FileInfo) (io.ReadCloser, error) {
-	f, err := r.Open(at)
-	if err != nil {
-		return nil, err
-	}
-	current, err := f.Stat()
-	if err != nil || !os.SameFile(info, current) {
-		f.Close()
-		return nil, fmt.Errorf("%s changed during the operation", at)
-	}
-	return f, nil
-}
-
 func redactSourceEntry(r *os.Root, at string, info fs.FileInfo, entry archiveEntry) (archiveEntry, Result) {
-	f, err := r.Open(at)
+	f, err := safeopen.Same(r, at, info)
+	if errors.Is(err, safeopen.ErrChanged) {
+		return archiveEntry{}, Result{Code: CodeConflict, Error: "source changed during the operation"}
+	}
 	if err != nil {
 		return archiveEntry{}, failure(err, at)
-	}
-	current, err := f.Stat()
-	if err != nil || !os.SameFile(info, current) {
-		f.Close()
-		return archiveEntry{}, Result{Code: CodeConflict, Error: "source changed during the operation"}
 	}
 	body, err := io.ReadAll(io.LimitReader(f, MaxReadBytes+1))
 	f.Close()
@@ -134,7 +119,7 @@ func buildSourceEntry(r *os.Root, rootName, at string, de fs.DirEntry, moving bo
 		name: archiveName,
 		mode: info.Mode(),
 		size: info.Size(),
-		open: func() (io.ReadCloser, error) { return openVerifiedSource(r, at, info) },
+		open: func() (io.ReadCloser, error) { return safeopen.Same(r, at, info) },
 	}
 	if !redact {
 		return entry, Result{}

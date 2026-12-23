@@ -13,6 +13,8 @@ import (
 	"os"
 	"path"
 	"strings"
+
+	"felis.lolicon.best/internal/safeopen"
 )
 
 const (
@@ -108,14 +110,9 @@ func (d *Download) open(dir bool) error {
 	if withhold {
 		return fmt.Errorf("%s is the file holding the proxy forwarding secret, which is shared cluster-wide, and cannot be downloaded", d.name)
 	}
-	f, err := d.root.Open(d.name)
+	f, err := safeopen.Same(d.root, d.name, info)
 	if err != nil {
 		return err
-	}
-	current, err := f.Stat()
-	if err != nil || !os.SameFile(info, current) {
-		f.Close()
-		return fmt.Errorf("%s changed during the download", d.name)
 	}
 	d.ContentType = DownloadFileType
 	if !redact {
@@ -191,15 +188,11 @@ func (d *Download) writeZipEntry(ctx context.Context, zw *zip.Writer, name, base
 		d.Withheld++
 		return nil
 	}
-	f, err := d.root.Open(p)
+	f, err := safeopen.Same(d.root, p, info)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	current, err := f.Stat()
-	if err != nil || !os.SameFile(info, current) {
-		return fmt.Errorf("%s changed during the download", p)
-	}
 	var src io.Reader = ctxReader{ctx, f}
 	if redact {
 		b, err := io.ReadAll(io.LimitReader(f, MaxReadBytes+1))

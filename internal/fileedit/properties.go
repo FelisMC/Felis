@@ -8,6 +8,8 @@ import (
 	"iter"
 	"os"
 	"syscall"
+
+	"felis.lolicon.best/internal/safeopen"
 )
 
 func preserveSecretProps(r *os.Root, name, target string, content []byte, expect string) ([]byte, Result) {
@@ -31,15 +33,11 @@ func preserveSecretProps(r *os.Root, name, target string, content []byte, expect
 	if _, redact := NewGuard(r).Rule(info); !redact {
 		return content, Result{}
 	}
-	f, err := r.Open(target)
+	f, current, err := safeopen.Regular(r, target)
 	if err != nil {
 		return nil, failure(err, name)
 	}
 	defer f.Close()
-	current, err := f.Stat()
-	if err != nil {
-		return nil, failure(err, name)
-	}
 	_, redact := NewGuard(r).Rule(current)
 	if !redact || !os.SameFile(info, current) {
 		return nil, Result{Code: CodeConflict, Error: "server.properties changed while its redacted values were being preserved"}

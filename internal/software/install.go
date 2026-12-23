@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"felis.lolicon.best/internal/safeopen"
 )
 
 // Fetcher succeeds only when dest matches the requested digest.
@@ -47,17 +49,28 @@ func (in *Installer) abs(rel string) string {
 	return filepath.Join(in.DataDir, filepath.FromSlash(rel))
 }
 
-// ReadRecord returns (nil,nil) when no installation record exists.
+const maxRecordBytes = 4 << 20
+
+// ReadRecord returns (nil,nil) when no installation record exists; the server can change the record, so it is opened inside dataDir and read up to maxRecordBytes.
 func ReadRecord(dataDir string) (*Record, error) {
-	b, err := os.ReadFile(filepath.Join(dataDir, filepath.FromSlash(RecordPath)))
+	root, err := os.OpenRoot(dataDir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	defer root.Close()
+	f, _, err := safeopen.Regular(root, RecordPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
 	var rec Record
-	if err := json.Unmarshal(b, &rec); err != nil {
+	if err := json.NewDecoder(io.LimitReader(f, maxRecordBytes)).Decode(&rec); err != nil {
 		return nil, fmt.Errorf("software: parse %s: %w", RecordPath, err)
 	}
 	return &rec, nil
