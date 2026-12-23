@@ -25,7 +25,7 @@ collect() {
   # A push during the collection would lose blobs, so the window is renewed for as long as it runs.
   while sleep 1200; do wget -q -O /dev/null --post-data '' "$maint/readonly?lease=3600"; done &
   renewal=$!
-  if registry garbage-collect /etc/docker/registry/config.yml > /tmp/gc.log 2>&1; then
+  if registry garbage-collect /etc/felis-registry/config.yml > /tmp/gc.log 2>&1; then
     date +%s > "$stamp"
     echo "felis-gc: done ($(grep -c 'blob eligible for deletion' /tmp/gc.log) blob(s) deleted)"
   else

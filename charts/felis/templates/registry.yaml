@@ -18,6 +18,30 @@ spec:
     requests:
       storage: {{ .Values.registry.storageSize }}
 ---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: felis-registry-config
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "felis.labels" . | nindent 4 }}
+    app.kubernetes.io/component: registry
+data:
+  config.yml: |
+    version: 0.1
+    storage:
+      filesystem:
+        rootdirectory: /var/lib/registry
+      delete:
+        enabled: true
+    http:
+      addr: 127.0.0.1:5001
+    health:
+      storagedriver:
+        enabled: true
+        interval: 10s
+        threshold: 3
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -52,14 +76,11 @@ spec:
       containers:
         - name: registry
           image: {{ .Values.registry.image }}
-          env:
-            - name: REGISTRY_HTTP_ADDR
-              value: "127.0.0.1:5001"
-            - name: REGISTRY_STORAGE_DELETE_ENABLED
-              value: "true"
-            - name: REGISTRY_STORAGE_CACHE_BLOBDESCRIPTOR
-              value: "none"
+          command: ["registry", "serve", "/etc/felis-registry/config.yml"]
           volumeMounts:
+            - name: config
+              mountPath: /etc/felis-registry
+              readOnly: true
             - name: data
               mountPath: /var/lib/registry
             - name: tmp
@@ -126,6 +147,9 @@ spec:
             - name: FELIS_GC_INTERVAL_SECONDS
               value: "86400"
           volumeMounts:
+            - name: config
+              mountPath: /etc/felis-registry
+              readOnly: true
             - name: data
               mountPath: /var/lib/registry
             - name: tmp
@@ -140,6 +164,9 @@ spec:
               cpu: 500m
               memory: 512Mi
       volumes:
+        - name: config
+          configMap:
+            name: felis-registry-config
         - name: data
           persistentVolumeClaim:
             claimName: felis-registry-data
