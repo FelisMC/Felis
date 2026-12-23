@@ -15,7 +15,7 @@ type sizeable interface {
 type ownerResultMsg struct {
 	username      string
 	setupTokenURL string
-	mode          string
+	mode          breakGlassMode
 	accountable   string
 	auditWarning  string
 	isOperator    bool // true when an Operator was added rather than the Owner provisioned
@@ -70,9 +70,9 @@ func (m *rootModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case menuChoiceMsg:
 		return m.handleMenuChoice(msg)
-	case haltResultMsg:
+	case pickResultMsg[haltOutcome]:
 		return m.handleHaltResult(msg)
-	case backupResultMsg:
+	case pickResultMsg[backupNowOutcome]:
 		return m.handleBackupResult(msg)
 	case ownerResultMsg:
 		return m.handleOwnerResult(msg)
@@ -99,7 +99,7 @@ func (m *rootModel) handleMenuChoice(msg menuChoiceMsg) (tea.Model, tea.Cmd) {
 	}
 }
 
-func (m *rootModel) handleHaltResult(msg haltResultMsg) (tea.Model, tea.Cmd) {
+func (m *rootModel) handleHaltResult(msg pickResultMsg[haltOutcome]) (tea.Model, tea.Cmd) {
 	if msg.err != nil {
 		m.err = msg.err
 		return m, tea.Quit
@@ -117,7 +117,7 @@ func (m *rootModel) handleHaltResult(msg haltResultMsg) (tea.Model, tea.Cmd) {
 	return m, tea.Quit
 }
 
-func (m *rootModel) handleBackupResult(msg backupResultMsg) (tea.Model, tea.Cmd) {
+func (m *rootModel) handleBackupResult(msg pickResultMsg[backupNowOutcome]) (tea.Model, tea.Cmd) {
 	if msg.err != nil {
 		m.err = msg.err
 		return m, tea.Quit

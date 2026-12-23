@@ -18,19 +18,13 @@ const (
 type menuChoiceMsg struct{ op bgOperation }
 
 type menuModel struct {
-	form          *huh.Form
-	choice        bgOperation
-	width, height int
+	sizedForm
+	choice bgOperation
 }
 
 func newMenuModel() *menuModel {
 	m := &menuModel{}
-	m.form = m.build()
-	return m
-}
-
-func (m *menuModel) build() *huh.Form {
-	return m.sized(newFelisForm(huh.NewGroup(
+	m.form = newFelisForm(huh.NewGroup(
 		huh.NewSelect[bgOperation]().
 			Title("Break-glass console").
 			Description("Local root recovery. Choose an operation.").
@@ -45,21 +39,8 @@ func (m *menuModel) build() *huh.Form {
 		huh.NewNote().Description(
 			"Owner reset re-enables local session sign-in. Adding an Operator mints an "+
 				"additional staff admin and leaves the global auth toggle untouched."),
-	)))
-}
-
-func (m *menuModel) sized(f *huh.Form) *huh.Form {
-	if m.width > 0 {
-		return f.WithWidth(m.width).WithHeight(m.height)
-	}
-	return f
-}
-
-func (m *menuModel) setSize(w, h int) {
-	m.width, m.height = w, h
-	if m.form != nil {
-		m.form = m.form.WithWidth(w).WithHeight(h)
-	}
+	))
+	return m
 }
 
 func (m *menuModel) Init() tea.Cmd { return m.form.Init() }
@@ -73,11 +54,8 @@ func (m *menuModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 
-	form, cmd := m.form.Update(msg)
-	if f, ok := form.(*huh.Form); ok {
-		m.form = f
-	}
-	switch m.form.State {
+	state, cmd := m.drive(msg)
+	switch state {
 	case huh.StateCompleted:
 		op := m.choice
 		return m, func() tea.Msg { return menuChoiceMsg{op: op} }

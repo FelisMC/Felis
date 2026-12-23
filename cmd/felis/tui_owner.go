@@ -42,7 +42,7 @@ type ownerModel struct {
 	osUser      string
 	adminExists bool
 	operation   bgOperation
-	mode        string // "bootstrap", "recovery", "root_override"
+	mode        breakGlassMode
 	accountable string
 	attempt     string
 	recovery    recoveryConfig
@@ -56,13 +56,11 @@ type ownerModel struct {
 	skip       string // otpSkip*
 	skipDetail string
 
+	sizedForm
 	step         owStep
-	form         *huh.Form
 	sp           spinner.Model
 	working      string
 	provisionErr error // last provision failure routed back to the form (operator name clash)
-
-	width, height int
 
 	// huh-bound form values
 	authUser    string
@@ -77,23 +75,19 @@ type ownerModel struct {
 }
 
 func newOwnerModel(ctx context.Context, store ownerStore, osUser string, adminExists bool) *ownerModel {
-	sp := spinner.New()
-	sp.Spinner = spinner.Dot
-	sp.Style = tuiLabel
-
 	m := &ownerModel{
 		ctx:         ctx,
 		store:       store,
 		osUser:      osUser,
 		adminExists: adminExists,
-		sp:          sp,
+		sp:          newTUISpinner(),
 		ownerUser:   "owner",
 	}
 	if adminExists {
 		m.step = owAuth
 		m.form = m.buildAuthForm()
 	} else {
-		m.mode = "bootstrap"
+		m.mode = modeBootstrap
 		m.accountable = osUser
 		m.step = owProvision
 		m.form = m.buildProvisionForm()
@@ -103,17 +97,13 @@ func newOwnerModel(ctx context.Context, store ownerStore, osUser string, adminEx
 
 // Adding operators requires administrator authentication and an explicit username.
 func newOperatorModel(ctx context.Context, store ownerStore, osUser string) *ownerModel {
-	sp := spinner.New()
-	sp.Spinner = spinner.Dot
-	sp.Style = tuiLabel
-
 	m := &ownerModel{
 		ctx:         ctx,
 		store:       store,
 		osUser:      osUser,
 		adminExists: true,
 		operation:   bgAddOperator,
-		sp:          sp,
+		sp:          newTUISpinner(),
 	}
 	m.step = owAuth
 	m.form = m.buildAuthForm()
@@ -136,21 +126,6 @@ func (m *ownerModel) subject() string {
 	return "Owner"
 }
 
-func (m *ownerModel) setSize(w, h int) {
-	m.width, m.height = w, h
-	if m.form != nil {
-		m.form = m.form.WithWidth(w).WithHeight(h)
-	}
-}
-
-// sized applies the terminal's size, so a new form does not fall back to huh's 80 columns.
-func (m *ownerModel) sized(f *huh.Form) *huh.Form {
-	if m.width > 0 {
-		return f.WithWidth(m.width).WithHeight(m.height)
-	}
-	return f
-}
-
 func (m *ownerModel) isFormStep() bool {
 	return m.step == owAuth || m.step == owOverride || m.step == owCode || m.step == owProvision
 }
@@ -166,8 +141,7 @@ func (m *ownerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.code = msg.start.code
 			m.codeNote = ""
 			m.step = owCode
-			m.form = m.sized(m.buildCodeForm())
-			return m, m.form.Init()
+			return m, m.show(m.buildCodeForm())
 		}
 		return m.toOverride(msg.start.skip, msg.start.detail)
 
@@ -177,8 +151,7 @@ func (m *ownerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if errors.Is(msg.err, api.ErrConflict) {
 				m.provisionErr = msg.err
 				m.step = owProvision
-				m.form = m.sized(m.buildProvisionForm())
-				return m, m.form.Init()
+				return m, m.show(m.buildProvisionForm())
 			}
 			return m, ownerFailCmd(msg.err)
 		}
@@ -204,12 +177,9 @@ func (m *ownerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 
 	// Drive the active form.
-	if m.isFormStep() && m.form != nil {
-		form, cmd := m.form.Update(msg)
-		if f, ok := form.(*huh.Form); ok {
-			m.form = f
-		}
-		switch m.form.State {
+	if m.isFormStep() {
+		state, cmd := m.drive(msg)
+		switch state {
 		case huh.StateCompleted:
 			return m.onFormComplete()
 		case huh.StateAborted:
@@ -242,8 +212,7 @@ func (m *ownerModel) handleKey(msg tea.KeyMsg) (bool, tea.Model, tea.Cmd) {
 				// Start over: a code mailed for the old attempt dies with it.
 				m.admin, m.code, m.skip, m.skipDetail = nil, nil, "", ""
 				m.step = owAuth
-				m.form = m.sized(m.buildAuthForm())
-				return true, m, m.form.Init()
+				return true, m, m.show(m.buildAuthForm())
 			}
 			return true, m, tea.Quit
 		}
@@ -272,18 +241,16 @@ func (m *ownerModel) onFormComplete() (tea.Model, tea.Cmd) {
 		}
 		switch m.code.check(typed, m.recovery.clock()) {
 		case codeAccepted:
-			m.mode = "recovery"
+			m.mode = modeRecovery
 			m.accountable = m.admin.Username
 			m.verifiedBy = verifiedByEmailOTP
 			m.codeSentTo = m.admin.Email
 			m.code = nil
 			m.step = owProvision
-			m.form = m.sized(m.buildProvisionForm())
-			return m, m.form.Init()
+			return m, m.show(m.buildProvisionForm())
 		case codeWrong:
 			m.codeNote = fmt.Sprintf("That code is wrong. %d attempts left.", m.code.attemptsLeft())
-			m.form = m.sized(m.buildCodeForm())
-			return m, m.form.Init()
+			return m, m.show(m.buildCodeForm())
 		case codeExpired:
 			return m.toOverride(otpSkipCodeExpired, "")
 		default:
@@ -305,17 +272,15 @@ func (m *ownerModel) toOverride(skip, detail string) (tea.Model, tea.Cmd) {
 	m.skip, m.skipDetail = skip, detail
 	m.code = nil
 	m.step = owOverride
-	m.form = m.sized(m.buildOverrideForm())
-	return m, m.form.Init()
+	return m, m.show(m.buildOverrideForm())
 }
 
 // proceedAsRoot is the typed OVERRIDE: the run goes on as the OS user, unverified.
 func (m *ownerModel) proceedAsRoot() (tea.Model, tea.Cmd) {
-	m.mode = "root_override"
+	m.mode = modeRootOverride
 	m.accountable = m.osUser
 	m.step = owProvision
-	m.form = m.sized(m.buildProvisionForm())
-	return m, m.form.Init()
+	return m, m.show(m.buildProvisionForm())
 }
 
 func (m *ownerModel) provisionCmd() tea.Cmd {
@@ -361,7 +326,7 @@ func (m *ownerModel) ownerResultCmd() tea.Cmd {
 }
 
 func (m *ownerModel) buildAuthForm() *huh.Form {
-	return m.sized(newFelisForm(huh.NewGroup(
+	return newFelisForm(huh.NewGroup(
 		huh.NewNote().
 			Title("Admin authentication").
 			Description("A staff account already exists. Name yours: a one-time code goes to its verified email address."),
@@ -369,7 +334,7 @@ func (m *ownerModel) buildAuthForm() *huh.Form {
 			Title("Admin username").
 			Value(&m.authUser).
 			Validate(requiredField("admin username")),
-	)))
+	))
 }
 
 func (m *ownerModel) buildCodeForm() *huh.Form {
@@ -379,7 +344,7 @@ func (m *ownerModel) buildCodeForm() *huh.Form {
 	if m.codeNote != "" {
 		desc = m.codeNote + "\n\n" + desc
 	}
-	return m.sized(newFelisForm(huh.NewGroup(
+	return newFelisForm(huh.NewGroup(
 		huh.NewNote().Title("Email verification").Description(desc),
 		huh.NewInput().
 			Title("Recovery code").
@@ -391,7 +356,7 @@ func (m *ownerModel) buildCodeForm() *huh.Form {
 				}
 				return errors.New("enter the 6-digit code, or " + breakGlassOverrideToken)
 			}),
-	)))
+	))
 }
 
 func isRecoveryCodeShape(s string) bool {
@@ -426,7 +391,7 @@ func (m *ownerModel) overrideReason() string {
 }
 
 func (m *ownerModel) buildOverrideForm() *huh.Form {
-	return m.sized(newFelisForm(huh.NewGroup(
+	return newFelisForm(huh.NewGroup(
 		huh.NewNote().
 			Title("Root override").
 			Description(m.overrideReason()+"\n\n"+fmt.Sprintf("Proceed as OS user %q with root authority by typing the confirmation token. The audit log records this run as an unverified root override and the reason above. Esc starts over.", m.osUser)),
@@ -439,7 +404,7 @@ func (m *ownerModel) buildOverrideForm() *huh.Form {
 				}
 				return nil
 			}),
-	)))
+	))
 }
 
 func (m *ownerModel) buildProvisionForm() *huh.Form {
@@ -448,16 +413,16 @@ func (m *ownerModel) buildProvisionForm() *huh.Form {
 
 	desc := fmt.Sprintf("Create the first Owner — recorded as OS user %q.", m.osUser)
 	switch m.mode {
-	case "recovery":
+	case modeRecovery:
 		desc = fmt.Sprintf("Verified as %q by an email code.", m.accountable)
-	case "root_override":
+	case modeRootOverride:
 		desc = "Root override — the Owner will be reset."
 	}
 	if m.operation == bgAddOperator {
 		switch m.mode {
-		case "recovery":
+		case modeRecovery:
 			desc = fmt.Sprintf("Add an Operator — verified as %q by an email code.", m.accountable)
-		case "root_override":
+		case modeRootOverride:
 			desc = "Add an Operator (root override)."
 		}
 	}
@@ -483,7 +448,7 @@ func (m *ownerModel) buildProvisionForm() *huh.Form {
 			Placeholder("you@example.com").
 			Value(&m.ownerEmail),
 	}
-	return m.sized(newFelisForm(huh.NewGroup(fields...)))
+	return newFelisForm(huh.NewGroup(fields...))
 }
 
 func requiredField(name string) func(string) error {
@@ -498,17 +463,10 @@ func requiredField(name string) func(string) error {
 func (m *ownerModel) View() string {
 	switch m.step {
 	case owWorking:
-		msg := m.working
-		if msg == "" {
-			msg = "Working…"
-		}
-		return "  " + m.sp.View() + " " + tuiHint.Render(msg) + "\n"
+		return tuiBusy(m.sp, m.working)
 	case owDone:
 		return m.doneView()
 	default:
-		if m.form == nil {
-			return ""
-		}
 		return m.form.View()
 	}
 }
