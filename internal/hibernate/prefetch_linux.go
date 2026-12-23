@@ -61,8 +61,8 @@ func privateRanges(path string) ([]iovec, error) {
 		if !ok {
 			continue
 		}
-		start, err1 := strconv.ParseUint(lo, 16, 64)
-		end, err2 := strconv.ParseUint(hi, 16, 64)
+		start, err1 := strconv.ParseUint(lo, 16, strconv.IntSize)
+		end, err2 := strconv.ParseUint(hi, 16, strconv.IntSize)
 		if err1 != nil || err2 != nil || end <= start {
 			continue
 		}
