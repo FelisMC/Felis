@@ -14,6 +14,7 @@ import (
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/naming"
+	"felis.lolicon.best/internal/software"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -152,7 +153,7 @@ func buildMinecraftServerFromApplyRequest(req applyRequest, namespace string) (*
 			Subdomain:       req.Subdomain,
 			DisplayName:     displayName,
 			Image:           req.Image,
-			JavaMemory:      deriveApplyJavaHeap(memLim),
+			JavaMemory:      software.JavaHeap(memLim.Value()),
 			DesiredState:    v1alpha1.DesiredStopped,
 			AutostartPolicy: policy,
 			Storage:         v1alpha1.StorageSpec{Size: storageQ.String()},
@@ -268,23 +269,4 @@ func parseApplyPositiveQuantity(s, field string) (resource.Quantity, error) {
 		return resource.Quantity{}, fmt.Errorf("%s must be a positive quantity", field)
 	}
 	return q, nil
-}
-
-func deriveApplyJavaHeap(limit resource.Quantity) string {
-	const mib = int64(1024 * 1024)
-	bytes := limit.Value()
-
-	reserve := bytes / 4
-	if floor := 512 * mib; reserve < floor {
-		reserve = floor
-	}
-	if half := bytes / 2; reserve > half {
-		reserve = half
-	}
-
-	heapMiB := (bytes - reserve) / mib
-	if heapMiB < 1 {
-		heapMiB = 1
-	}
-	return fmt.Sprintf("%dM", heapMiB)
 }

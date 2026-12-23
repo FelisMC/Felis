@@ -9,6 +9,7 @@ import (
 	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/platform"
+	"felis.lolicon.best/internal/software"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -115,7 +116,7 @@ func buildSystemServer(in systemServerSpec, namespace string) (*v1alpha1.Minecra
 			Subdomain:       in.subdomain,
 			DisplayName:     in.displayName,
 			Image:           in.image,
-			JavaMemory:      deriveApplyJavaHeap(memQ),
+			JavaMemory:      software.JavaHeap(memQ.Value()),
 			DesiredState:    desiredState,
 			AutostartPolicy: v1alpha1.AutostartPublic,
 			ReaperExempt:    true,

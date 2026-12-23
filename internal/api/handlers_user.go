@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log"
 	"net/http"
 	"strings"
@@ -11,6 +10,7 @@ import (
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/naming"
+	"felis.lolicon.best/internal/software"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 )
@@ -714,7 +714,7 @@ func resolveResources(memory string, rr *resourceRequest) (string, corev1.Resour
 		return "", corev1.ResourceRequirements{}, err
 	}
 
-	return deriveJavaHeap(memLim), corev1.ResourceRequirements{Limits: limits, Requests: requests}, nil
+	return software.JavaHeap(memLim.Value()), corev1.ResourceRequirements{Limits: limits, Requests: requests}, nil
 }
 
 // Upper bounds keep MiB and millicore values inside the int4 accounting columns.
@@ -827,7 +827,7 @@ func mergeResources(cur corev1.ResourceRequirements, memory *string, rr *patchRe
 			return fail(err)
 		}
 	}
-	return deriveJavaHeap(memLim), moved, out, nil
+	return software.JavaHeap(memLim.Value()), moved, out, nil
 }
 
 // minServerMemory is the smallest memory ceiling a player server is created or resized to; below it Paper fills its container and pages the whole host.
@@ -838,26 +838,6 @@ func checkMemoryFloor(limit resource.Quantity) error {
 		return newError(http.StatusBadRequest, "bad_request", "memory must be at least %s", minServerMemory.String())
 	}
 	return nil
-}
-
-// deriveJavaHeap emits JVM-compatible MiB and reserves the larger of 512 MiB or 25% for off-heap use, capped at half the pod limit.
-func deriveJavaHeap(limit resource.Quantity) string {
-	const mib = int64(1024 * 1024)
-	bytes := limit.Value()
-
-	reserve := bytes / 4
-	if floor := 512 * mib; reserve < floor {
-		reserve = floor
-	}
-	if half := bytes / 2; reserve > half {
-		reserve = half
-	}
-
-	heapMiB := (bytes - reserve) / mib
-	if heapMiB < 1 {
-		heapMiB = 1
-	}
-	return fmt.Sprintf("%dM", heapMiB)
 }
 
 func parseStorageQuantity(s string) (resource.Quantity, error) {
