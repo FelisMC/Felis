@@ -21,7 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { MessageLine } from "@/components/MessageLine";
-import { api, humanizeError } from "@/lib/api";
+import { api, errorCode, humanizeError } from "@/lib/api";
 
 interface Props {
   onCreated: (id: string) => void;
@@ -63,12 +63,8 @@ export function CreateUserDialog({ onCreated }: Props) {
       setOpen(false);
       reset();
       onCreated(u.id);
-    } catch (e: any) {
-      if (e && e.code === "already_exists") {
-        setErr(t("users_create_validation_username_taken"));
-      } else {
-        setErr(humanizeError(e));
-      }
+    } catch (e) {
+      setErr(errorCode(e) === "already_exists" ? t("users_create_validation_username_taken") : humanizeError(e));
     } finally {
       setSubmitting(false);
     }

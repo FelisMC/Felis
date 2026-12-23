@@ -10,6 +10,10 @@ interface LuckPermsProfile {
   output?: string;
 }
 
+function undoTo(value: boolean | undefined): ActionHistoryItem["undo"] {
+  return value === undefined ? { action: "unset" } : { action: "set", value };
+}
+
 export function useLuckPermsEditor({
   name,
   selectedPlayer,
@@ -70,14 +74,14 @@ export function useLuckPermsEditor({
   // Returns whether the server took the change, so the typed form can clear itself.
   async function mutate(
     run: () => Promise<{ output?: string }>,
-    item: Omit<ActionHistoryItem, "id" | "timestamp" | "player" | "status" | "output">,
+    item: Omit<ActionHistoryItem, "id" | "timestamp" | "player" | "output">,
   ): Promise<boolean> {
     if (!selectedPlayer || submitting) return false;
     setSubmitting(true);
     setFormFeedback(null);
     try {
       const res = await run();
-      addHistoryItem({ ...item, player: selectedPlayer, status: "success", output: res.output || t("luckperms_no_output") });
+      addHistoryItem({ ...item, player: selectedPlayer, output: res.output || t("luckperms_no_output") });
       reloadLp();
       return true;
     } catch (err) {
@@ -152,7 +156,7 @@ export function useLuckPermsEditor({
         target: node,
         value: permValueInput,
         world: world || undefined,
-        undo: prior ? (prior.value === undefined ? { action: "unset" } : { action: "set", value: prior.value }) : undefined,
+        undo: prior ? undoTo(prior.value) : undefined,
       },
     );
     if (done) {

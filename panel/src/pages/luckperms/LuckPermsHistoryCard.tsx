@@ -6,7 +6,6 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import {
   formatHistoryActionLabel,
-  historyActionTextClass,
   historyRevertTitle,
   type ActionHistoryItem,
 } from "./luckperms.utils";
@@ -52,10 +51,7 @@ export function LuckPermsHistoryCard({
         ) : (
           <div className="divide-y divide-border/60 max-h-[320px] overflow-y-auto pr-1">
             {history.map((h) => {
-              const isSuccess = h.status === "success";
-              const actionLabel = formatHistoryActionLabel(h, t);
               const revertible = !!h.undo;
-              const revertTitle = historyRevertTitle(h, t);
 
               return (
                 <div
@@ -70,28 +66,33 @@ export function LuckPermsHistoryCard({
                       <span className="font-mono bg-muted border border-border px-1.5 py-0.5 rounded font-semibold text-foreground">
                         {h.player}
                       </span>
-                      <span className={cn("font-mono break-all", historyActionTextClass(h))}>
-                        {actionLabel}
+                      <span
+                        className={cn(
+                          "font-mono break-all",
+                          h.reverted ? "line-through text-muted-foreground" : "text-foreground font-medium",
+                        )}
+                      >
+                        {formatHistoryActionLabel(h, t)}
                       </span>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       <span className="text-[10px] text-muted-foreground font-mono select-none">
                         {h.timestamp}
                       </span>
-                      {isSuccess && !h.reverted && revertible && (
+                      {!h.reverted && revertible && (
                         <Button
                           variant="outline"
                           size="sm"
                           disabled={submitting}
                           onClick={() => onRevert(h)}
-                          title={revertTitle}
+                          title={historyRevertTitle(h, t)}
                           className="h-6 text-[10px] text-muted-foreground hover:text-primary py-0 px-2 gap-1 focus:outline-none"
                         >
                           <Undo className="h-3 w-3" />
                           {t("luckperms_revert")}
                         </Button>
                       )}
-                      {isSuccess && !h.reverted && !revertible && (
+                      {!h.reverted && !revertible && (
                         <span className="text-[10px] text-muted-foreground select-none">
                           {t("luckperms_revert_unknown")}
                         </span>

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { api, humanizeError } from "@/lib/api";
+import { cn } from "@/lib/utils";
 import { StepBadge } from "./MinecraftLinkCards";
 
 interface EmailIdentity {
@@ -35,6 +36,7 @@ export function EmailCard({
   const [sentEmailAddress, setSentEmailAddress] = useState("");
   const [initializedEmail, setInitializedEmail] = useState(false);
   const [changingEmail, setChangingEmail] = useState(false);
+  const verified = !!identity?.email_verified && !changingEmail;
 
   useEffect(() => {
     if (identity?.email && !initializedEmail) {
@@ -106,7 +108,7 @@ export function EmailCard({
         </CardTitle>
       </CardHeader>
       <CardContent className="text-sm">
-        {identity?.email_verified && !changingEmail ? (
+        {verified && (
           <div className="space-y-3">
             <div className="flex items-center gap-2 font-medium text-foreground">
               <CheckCircle2 className="h-4 w-4 text-emerald-500" />
@@ -115,7 +117,7 @@ export function EmailCard({
             <p className="text-muted-foreground">{t("email_desc")}</p>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
               <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
-                {identity.email}
+                {identity?.email}
               </code>
               {mailAvailable && (
                 <Button variant="link" size="sm" onClick={startChangeEmail} className="h-auto p-0 font-normal">
@@ -123,11 +125,10 @@ export function EmailCard({
                 </Button>
               )}
             </div>
-            {!mailAvailable && <p className="text-muted-foreground">{t("email_mail_unavailable")}</p>}
           </div>
-        ) : !mailAvailable ? (
-          <p className="text-muted-foreground">{t("email_mail_unavailable")}</p>
-        ) : (
+        )}
+        {!mailAvailable && <p className={cn("text-muted-foreground", verified && "mt-3")}>{t("email_mail_unavailable")}</p>}
+        {!verified && mailAvailable && (
           <ol className="space-y-4">
             <li className="flex gap-3">
               <StepBadge n={1} />
