@@ -1,8 +1,6 @@
 {
-  "title": "SysAdmin",
-  "subtitle": "Platform observability cockpit — a window, not a lever.",
   "fleet_title": "Fleet",
-  "fleet_subtitle": "Every server on the platform — phase, owner, players online; start, stop and open a console inline.",
+  "fleet_subtitle": "Lists the phase, owner and online players of every server on the platform, with actions to start, stop or open a console.",
   "fleet_live": "Live",
   "fleet_refresh": "Refresh now",
   "fleet_stat_running": "Running",
@@ -33,7 +31,7 @@
   "policy_public": "Public",
   "policy_allowlist": "Wake list",
   "fleet_empty_title": "No servers",
-  "fleet_empty_hint": "The cluster contains no MinecraftServer resources.",
+  "fleet_empty_hint": "No servers have been created on the platform.",
   "fleet_no_match_title": "No matches",
   "fleet_no_match_hint": "No server matches the current search or filter."
 }

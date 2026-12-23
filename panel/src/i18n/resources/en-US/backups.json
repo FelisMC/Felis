@@ -1,5 +1,4 @@
 {
-  "title": "Backups & restore",
   "not_yours_title": "No permission to access backups",
   "not_yours_body": "Only the owner or an admin can view, restore and delete this server's backups.",
   "latest_title": "Latest backup",
@@ -33,7 +32,6 @@
   "download_btn": "Download backup",
   "expires_in": "Expires {{when}}",
   "expired": "Expired",
-  "former_owner": "Former owner: {{owner}}",
   "empty_title": "No backups for this server",
   "empty_hint": "Once a player has joined, the world is backed up automatically each day. Select Back up now to create a manual backup.",
   "jobs_title": "Recent operations",

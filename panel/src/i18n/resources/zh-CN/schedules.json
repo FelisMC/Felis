@@ -1,5 +1,4 @@
 {
-  "title": "计划任务",
   "subtitle": "按计划依次执行控制台命令、延时、启动、停止、重启、强制结束与备份等步骤。",
   "not_yours_title": "无权管理计划任务",
   "not_yours_body": "只有所有者或管理员才能查看和修改该服务器的计划任务。",
@@ -165,7 +164,7 @@
   "detail_no_world": "服务器尚未创建世界存档。",
   "detail_missed": "计划时间点平台服务未在运行。",
   "detail_started_meanwhile": "任务结束前，服务器已被其他操作启动。",
-  "detail_interrupted": "平台服务在执行过程中停止了。",
+  "detail_interrupted": "平台服务在执行过程中停止。",
   "detail_store_full": "备份存储已满，请联系管理员清理空间。",
   "detail_console": "无法连接服务器控制台。",
   "detail_cap": "集群运行中的服务器数量已达上限。",

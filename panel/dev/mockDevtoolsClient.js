@@ -749,7 +749,7 @@ function initMockDevtools() {
         el("div", { class: "kv" },
           el("label", { class: "toggle" },
             el("input", { type: "checkbox", checked: curSrv.protected, onChange: async (e) => { await postMock("server", { name: selectedServer, protected: e.target.checked }); location.reload(); } }),
-            "重点服务器保护",
+            "服务器保护",
           ),
         ),
         ["user", "admin"].map((accId) =>

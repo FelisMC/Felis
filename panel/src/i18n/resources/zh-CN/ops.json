@@ -1,8 +1,6 @@
 {
-  "title": "系统管理",
-  "subtitle": "平台可观测性看板——观察视角，非管理入口。",
   "fleet_title": "全平台服务器",
-  "fleet_subtitle": "平台所有服务器——运行状态、所有者、在线人数，可直接启停与进入控制台。",
+  "fleet_subtitle": "列出平台所有服务器的运行状态、所有者和在线人数，并可启动、停止或打开控制台。",
   "fleet_live": "实时刷新",
   "fleet_refresh": "立即刷新",
   "fleet_stat_running": "运行中",
@@ -33,7 +31,7 @@
   "policy_public": "公开",
   "policy_allowlist": "唤醒名单",
   "fleet_empty_title": "暂无服务器",
-  "fleet_empty_hint": "集群中尚未创建任何 MinecraftServer。",
+  "fleet_empty_hint": "平台尚未创建任何服务器。",
   "fleet_no_match_title": "无匹配结果",
   "fleet_no_match_hint": "没有服务器符合当前的搜索或筛选条件。"
 }

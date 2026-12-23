@@ -31,8 +31,8 @@
   "prefix_hint": "1–4 letters or digits, used when Mojang is enabled and a player has an official account’s name.",
   "url": "Authentication endpoint (hasJoined)",
   "url_hint": "Use HTTPS. HTTP is allowed only for localhost or private IPs. Do not include a query or fragment.",
-  "api_url": "Role lookup API root (optional)",
-  "api_hint": "Leave empty for a standard hasJoined URL; otherwise provide the Yggdrasil API root for role lookup.",
+  "api_url": "Profile lookup API root (optional)",
+  "api_hint": "Leave empty for a standard hasJoined URL; otherwise provide the Yggdrasil API root for profile lookup.",
   "test": "Test connection",
   "testing": "Testing…",
   "test_hint": "Checks whether the login endpoint rejects an unused session correctly.",
@@ -45,11 +45,11 @@
   "disable_all_desc": "No authentication sources are currently enabled. After saving, all new in-game player logins are rejected until a source is re-enabled; online players stay connected.",
   "disable_all_confirm": "Disable & save",
   "invalid": "Check source IDs, unique prefixes and complete HTTP(S) addresses without queries or fragments.",
-  "unsaved": "Unsaved changes · saving applies to the next login and role lookup",
+  "unsaved": "Unsaved changes · saving applies to the next login and profile lookup",
   "active": "Saved sources are active; no restart is required.",
   "defaults": "Using installation defaults. Saved panel configuration takes precedence.",
   "discard": "Discard changes",
   "save": "Save & apply",
   "saving": "Saving…",
-  "saved": "Saved and active. New logins and role lookups use this configuration; online players stay connected."
+  "saved": "Saved and active. New logins and profile lookups use this configuration; online players stay connected."
 }

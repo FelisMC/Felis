@@ -150,7 +150,7 @@
   "staff_lookup_unsupported": "此认证源须配置 api_url 才能查询角色。面板管理功能不受影响。",
   "staff_confirm_desc": "将此角色关联至当前管理员账户，加入游戏时将识别对应的管理身份。",
   "staff_confirm": "确认关联此角色",
-  "staff_source_help": "“世界树”（Yggdrasil）是 Minecraft 的账号认证协议。正版与第三方认证站都通过它提供角色信息；请选择实际登录游戏所用的认证源，输入的是角色名或 UUID，不是邮箱。",
+  "staff_source_help": "“世界树”（Yggdrasil）是 Minecraft 的账号认证协议。正版与第三方认证站都通过它提供角色信息；请选择实际登录游戏所用的认证源，并输入角色名或 UUID；此处不接受邮箱。",
   "game_guide": "准备进入 Minecraft",
   "game_version": "使用 Minecraft Java 版 {{version}} 连接登录服务和大厅。目标服务器可能需要其他版本或模组，请查看对应说明。",
   "game_version_unknown": "登录服务的客户端版本未配置。请由运维确认并填写 game_version；面板版本不代表游戏版本。",

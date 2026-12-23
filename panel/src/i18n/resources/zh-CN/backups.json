@@ -1,5 +1,4 @@
 {
-  "title": "备份与恢复",
   "not_yours_title": "无权访问备份",
   "not_yours_body": "只有所有者或管理员才能查看、恢复和删除该服务器的备份。",
   "latest_title": "最新备份",
@@ -15,7 +14,7 @@
   "backup_in_progress": "正在启动备份……",
   "backup_started": "备份任务已启动，可在「最近操作」中查看进度。",
   "backup_world_busy": "备份、恢复或世界导出任务进行中。请等待当前操作结束后再备份。",
-  "backup_requires_settled": "服务器正在启动或停止，请等它运行起来或完全停止后再备份。",
+  "backup_requires_settled": "服务器正在启动或停止。启动完成或完全停止后方可备份。",
   "backup_live_hint": "服务器运行中也可以备份：复制世界期间存档会暂停几秒钟，玩家不受影响。",
   "backup_hibernated_hint": "备份读取休眠前保存的世界，服务器保持休眠。",
   "export_world": "导出世界",
@@ -33,7 +32,6 @@
   "download_btn": "下载备份",
   "expires_in": "{{when}}过期",
   "expired": "已过期",
-  "former_owner": "原世界所有者：{{owner}}",
   "empty_title": "暂无备份",
   "empty_hint": "有玩家进入后，世界每天自动备份一次；也可以选择「立即备份」手动创建。",
   "jobs_title": "最近操作",
