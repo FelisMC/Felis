@@ -210,7 +210,7 @@ func TestReadRedactsRconPassword(t *testing.T) {
 	}
 	got := string(res.Content)
 	if strings.Contains(got, "hunter2") {
-		t.Fatalf("read returned the RCON password (spec §286):\n%s", got)
+		t.Fatalf("read returned the RCON password:\n%s", got)
 	}
 	if !strings.Contains(got, redactedValue) {
 		t.Fatalf("read did not mark the password as withheld:\n%s", got)

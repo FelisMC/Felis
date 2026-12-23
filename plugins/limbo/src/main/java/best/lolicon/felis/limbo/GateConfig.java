@@ -4,7 +4,7 @@ package best.lolicon.felis.limbo;
 final class GateConfig {
 
     static final int DEFAULT_HEALTH_PORT = 8080;
-    static final long DEFAULT_TIMEOUT_SECONDS = 600L; // matches the Bind Code TTL
+    static final long DEFAULT_TIMEOUT_SECONDS = 600L; // matches the binding code TTL
     static final long MIN_TIMEOUT_SECONDS = 30L;
     static final long MAX_TIMEOUT_SECONDS = 3600L;
     static final String DEFAULT_LOBBY = "lobby";

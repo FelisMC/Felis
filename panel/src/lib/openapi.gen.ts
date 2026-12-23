@@ -139,7 +139,7 @@ export interface paths {
         };
         /**
          * Prometheus metrics (felis_* collectors) on the internal face.
-         * @description Scrape-only infrastructure route, not a product API: the internal listener is ClusterIP-only and a Prometheus scrape carries no token, the same stance as the probes. Serves the felis_* exposition documented in troubleshooting §14; the external face never serves it.
+         * @description Scrape-only infrastructure route, not a product API: the internal listener is ClusterIP-only and a Prometheus scrape carries no token, the same stance as the probes. Serves the felis_* exposition documented in the monitoring guide; the external face never serves it.
          */
         get: operations["metrics"];
         put?: never;
@@ -343,7 +343,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Domain-autostart wake driven by velocity for a joining player (spec §9.1).
+         * Domain-autostart wake driven by velocity for a joining player.
          * @description velocity holds no web Principal, so it drives the wake lever with its service token, identifying the player by online-mode UUID. Gated by the server's autostartPolicy and the per-server wake cooldown. A server whose start failed with its automatic retries spent, or that stopped after crashing, answers 409 start_failed: a join never resets the retry budget, so velocity queues no one for it.
          */
         post: operations["internalWake"];
@@ -380,7 +380,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Lobby "Claim & Start" by online-mode UUID (spec §12).
+         * Lobby "Claim & Start" by online-mode UUID.
          * @description The felis-paper lobby holds no token, so velocity claims on its behalf, binding the unowned server to the player's linked account.
          */
         post: operations["internalClaim"];
@@ -437,7 +437,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Mint a one-time account-link code for a verified online-mode UUID (spec §10).
+         * Mint a one-time account-link code for a verified online-mode UUID.
          * @description Internal-only — the code is born from a UUID the web never holds.
          */
         post: operations["createLinkCode"];
@@ -455,7 +455,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Poll whether an in-game UUID has finished linking — the QR scan-to-login completion check (spec §B3).
+         * Poll whether an in-game UUID has finished linking — the QR scan-to-login completion check.
          * @description Internal-only, read-only. After a new player scans the QR-encoded link code and the web verify writes the durable account_links row, velocity polls this for the UUID it minted against and admits the player on linked:true. Keyed by the verified UUID (not the scanned code), so it consumes nothing and is safe to poll repeatedly; an unlinked or never-seen UUID returns linked:false. The response is deliberately just the boolean — the plugin keys everything on the UUID it already holds, so no identity detail crosses back.
          */
         get: operations["linkStatus"];
@@ -477,7 +477,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Put the account linked to a verified in-game UUID into migrate mode (spec §B3 inherit, in-game side).
+         * Put the account linked to a verified in-game UUID into migrate mode.
          * @description Internal-only. The in-game /felis migrate command calls this for the running player's verified UUID: it resolves the linked account and opens a fresh migration in the initiated state, superseding any earlier unfinished attempt by the same source. The web side then drives a fresh step-up confirmation. The transfer itself moves server ownership only — never the mc_uuid link nor web credentials — so this endpoint starts a flow, it does not move anything.
          */
         post: operations["migrateStart"];
@@ -497,7 +497,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Record a Mojang-priority username reclaim — bar the squatter UUID and stash its data (spec §B3).
+         * Record a Mojang-priority username reclaim — bar the squatter UUID and stash its data.
          * @description Internal-only. Velocity records a username-collision reclaim: the non-genuine squatter UUID is barred and its world/player data stashed for a 30-day window so a new account can inherit it. Idempotent — a repeat reclaim of an already-barred UUID is a no-op. The bar is keyed by UUID, never the contested name, so the genuine Mojang player always passes.
          */
         post: operations["reclaimUsername"];
@@ -515,7 +515,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Report whether an in-game UUID was barred by a prior reclaim (spec §B3).
+         * Report whether an in-game UUID was barred by a prior reclaim.
          * @description Internal-only. The velocity login gate calls it to reject a barred squatter before letting them in; the genuine Mojang UUID — same username, different UUID — is never on the list and always passes.
          */
         get: operations["checkUsernameBlacklist"];
@@ -535,7 +535,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List live pending op.console login requests, oldest first (spec §B).
+         * List live pending op.console login requests, oldest first.
          * @description Internal-only. Lists the requests awaiting an in-game vouch. Today no plugin consumes it — the staff member reads the request id off the op.console page and an admin approves it with /felis web op approve <id>; the route exists so velocity can later push the waiting list to online admins. No pending request is secret to the operator crew.
          */
         get: operations["opLoginPending"];
@@ -555,8 +555,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Show an in-game admin whose op.console login a request is (spec §B).
-         * @description Internal-only. velocity's /felis web op approve <code> reads this and shows the admin the account, its address, and when and from where the sign-in was started, then asks them to confirm by typing the account name (see approve). The approver's online-mode UUID gets the same check as approve (a linked admin or owner, else 403 not_admin), since the command runs for any player and a staff address must not be readable by one. A request that is unknown, expired, approved or consumed is 404.
+         * Show an in-game admin whose op.console login a request is.
+         * @description Internal-only. velocity's /felis web op approve <code> reads this and shows the admin the account, its address, and when and from where the sign-in was started, then asks them to confirm by typing the account name and the confirmation number it shows (see approve). The approver's online-mode UUID gets the same check as approve (a linked admin or owner, else 403 not_admin), since the command runs for any player and a staff address must not be readable by one. A request that is unknown, expired, approved or consumed is 404.
          */
         get: operations["opLoginShow"];
         put?: never;
@@ -577,8 +577,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Record an in-game admin's vouch for a pending op.console login (spec §B).
-         * @description Internal-only second factor: velocity submits the online-mode UUID of the in-game admin running /felis web op approve <code> <username>, and the account name they typed after seeing the request (GET /api/v1/internal/op-login/{id}). The API resolves the UUID to a linked admin or owner account (else 403 not_admin), requires the typed name to match the request's account ignoring case (else 409 op_login_mismatch, audited, request left pending) and flips the request approved. A missing or no-longer-pending request is 404. Self-approval is allowed — an online staff member vouching as their own admin identity is a genuine second factor distinct from the mailbox.
+         * Record an in-game admin's vouch for a pending op.console login.
+         * @description Internal-only second factor: velocity submits the online-mode UUID of the in-game admin running /felis web op approve <code> <account> <number>, and the account name they typed after seeing the request (GET /api/v1/internal/op-login/{id}). The API resolves the UUID to a linked admin or owner account (else 403 not_admin), requires the typed name to match the request's account ignoring case (else 409 op_login_mismatch, audited, request left pending) and flips the request approved. A missing or no-longer-pending request is 404. Self-approval is allowed — an online staff member vouching as their own admin identity is a genuine second factor distinct from the mailbox.
          */
         post: operations["opLoginApprove"];
         delete?: never;
@@ -865,7 +865,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Stream the running pod's log over SSE (spec §8 read, §262). Owner/admin only. */
+        /** Stream the running pod's log over SSE. Owner/admin only. */
         get: operations["serverConsole"];
         put?: never;
         post?: never;
@@ -947,8 +947,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List online players via RCON (spec §7). Owner/admin only.
-         * @description Runs "list" against the live server and returns the online/max tally, a best-effort parse of the online player names, and the raw reply. This is the only source of WHO is online — Status.Players carries the count alone. The RCON password is never accepted or returned (spec §286).
+         * List online players via RCON. Owner/admin only.
+         * @description Runs "list" against the live server and returns the online/max tally, a best-effort parse of the online player names, and the raw reply. This is the only source of WHO is online — Status.Players carries the count alone. The RCON password is never accepted or returned.
          */
         get: operations["accessPlayers"];
         put?: never;
@@ -993,8 +993,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Kick a player off the running server (spec §7). Owner/admin only.
-         * @description Translates to the RCON "kick <player>" command. Unlike ban it does not block rejoining. Carries no reason field (a free-text reason would be an injection vector; the audit log records intent). The RCON password is never accepted or returned (spec §286).
+         * Kick a player off the running server. Owner/admin only.
+         * @description Translates to the RCON "kick <player>" command. Unlike ban it does not block rejoining. Carries no reason field (a free-text reason would be an injection vector; the audit log records intent). The RCON password is never accepted or returned.
          */
         post: operations["accessKick"];
         delete?: never;
@@ -1013,8 +1013,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Set or unset a LuckPerms permission node (spec §7). Owner/admin only.
-         * @description Translates to "lp user <player> permission set <node> <true|false> [world=<world>]" (or unset). An omitted value defaults to true (grant), not false (deny). Player, node and world are charset-validated before the command is assembled. The RCON password is never accepted or returned (spec §286).
+         * Set or unset a LuckPerms permission node. Owner/admin only.
+         * @description Translates to "lp user <player> permission set <node> <true|false> [world=<world>]" (or unset). An omitted value defaults to true (grant), not false (deny). Player, node and world are charset-validated before the command is assembled. The RCON password is never accepted or returned.
          */
         post: operations["accessPermission"];
         delete?: never;
@@ -1033,8 +1033,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Add or remove a player's LuckPerms parent group (spec §7). Owner/admin only.
-         * @description Translates to "lp user <player> parent add|remove <group>". Player and group are charset-validated before the command is assembled. The RCON password is never accepted or returned (spec §286).
+         * Add or remove a player's LuckPerms parent group. Owner/admin only.
+         * @description Translates to "lp user <player> parent add|remove <group>". Player and group are charset-validated before the command is assembled. The RCON password is never accepted or returned.
          */
         post: operations["accessGroup"];
         delete?: never;
@@ -1051,7 +1051,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Read a player's LuckPerms groups and permission nodes (spec §7). Owner/admin only.
+         * Read a player's LuckPerms groups and permission nodes. Owner/admin only.
          * @description Translates to "lp user <player> permission info" over RCON and parses the paginated, colour-coded reply (up to 10 pages) into structured entries. Parent groups (granted group.<name> nodes without a world context) are split out from plain permission nodes. The raw concatenated RCON output is echoed back for anything the parser cannot represent.
          */
         get: operations["accessLuckPermsInfo"];
@@ -1217,7 +1217,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Identifier-first login discovery — which methods can this email use (spec §B,
+         * Identifier-first login discovery — which methods can this email use.
          * @description Public, pre-session discovery for the SPA's identifier-first form: given a typed email, report which console login methods the account can use (passkey and/or email-OTP) so the UI prompts for the right authenticator. This is the deliberate counter-slice to the anti-enumeration login doors — the ONE sanctioned place account existence is disclosed, so an unknown address returns an empty methods array. It never reveals staffness: methods are computed identically for every resolved account (no role branch), so a staff and a player address in the same credential state return byte-identical bodies. passkey is offered only when a verifier is wired. Sends no mail and mutates nothing; bounded by the per-address sign-in rate limit (429 rate_limited). Gated on local_auth_enabled.
          */
         post: operations["authOptions"];
@@ -1237,7 +1237,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Begin a passwordless passkey (WebAuthn) login (spec §14, §B).
+         * Begin a passwordless passkey (WebAuthn) login.
          * @description First leg of the public, pre-session passkey assertion door: the caller supplies the email that selects the account and, on success, receives the raw PublicKeyCredentialRequestOptions to hand to navigator.credentials.get(). The matching challenge is stashed server-side and redeemed by finish. Mounted Public (no prior principal) and gated on local_auth_enabled. An unknown address and an account with no enrolled passkey receive options of the same shape with a stand-in credential, so the answer never tells which addresses have a passkey. Each begin stashes a ceremony of its own beside the account's other live ones, so a begin by anyone who knows the address never cancels its owner's. One network (an IPv4 address or IPv6 /48) holds at most 32 live login challenges (429 too_many_challenges past that).
          */
         post: operations["passkeyLoginBegin"];
@@ -1257,7 +1257,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Complete a passkey (WebAuthn) login and mint a session (spec §14, §B).
+         * Complete a passkey (WebAuthn) login and mint a session.
          * @description Second leg of the public passkey door: the caller returns the email (to re-select the account) and the raw navigator.credentials.get() assertion. The live login challenge whose value the assertion signed (response.clientDataJSON) is consumed atomically and the assertion is verified against it; on success a host-only __Host-felis_session cookie is minted. Both players and staff may log in this way — a passkey is a two-factor authenticator (possession + user verification), strong enough to stand alone without the in-game approval op-login requires. User verification is checked per credential: the passkey must have verified the user when it was bound, and this assertion must verify the user now. Every failure mode (unknown address, no live challenge for the signed value, expired challenge, bad assertion, a credential or assertion without user verification, a cloned authenticator) collapses into one uniform passkey_login_invalid, so the door reveals nothing.
          */
         post: operations["passkeyLoginFinish"];
@@ -1277,7 +1277,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Begin a usernameless (discoverable) passkey login (spec §14, §B, task
+         * Begin a usernameless (discoverable) passkey login.
          * @description First leg of the truly from-zero passkey door: unlike the email-first sibling above, the caller supplies NO identifier — the request has no body (only the application/json Content-Type is required as the cross-origin CSRF guard). The response is the WebAuthn PublicKeyCredentialRequestOptions with an EMPTY allowCredentials, plus an opaque login_id: the authenticator picks a resident credential it holds for this RP and the account is revealed only by the userHandle inside the signed assertion at finish. The challenge cannot be user-keyed, so it is stashed under login_id in a non-user-keyed store and echoed back at finish. Mounted Public and gated on local_auth_enabled. One client is bounded by the per-address sign-in rate limit (429 rate_limited), one network (an IPv4 address or IPv6 /48) to 32 live challenges, and the table by a hard global cap of 16384 (both 429 too_many_challenges). Inert for a credential until its owner enrolls a resident passkey; email-OTP and username-first passkey remain the fallbacks, so no authenticator is ever locked out.
          */
         post: operations["passkeyLoginDiscoverableBegin"];
@@ -1297,7 +1297,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Complete a usernameless (discoverable) passkey login and mint a session (spec §14, §B, task
+         * Complete a usernameless (discoverable) passkey login and mint a session.
          * @description Second leg of the from-zero door: the caller returns the opaque login_id from begin (the only link to the stashed challenge, since it is not user-keyed) and the raw navigator.credentials.get() assertion — and NOTHING that names an account. The stashed challenge is consumed atomically and the assertion is verified against it; the account is resolved from the authenticator-revealed userHandle (the account's stable id), never from anything the client supplied, and the session is minted for the account the assertion actually resolved AND verified to. Both players and staff may log in this way, with the same per-credential user-verification check as the username-first door. Every failure mode — a missing/expired/consumed login_id, a bad assertion, no user verification, a cloned authenticator, AND a userHandle that resolves to no account — collapses into one uniform passkey_login_invalid, so the door reveals nothing (not even whether the handle was well-formed).
          */
         post: operations["passkeyLoginDiscoverableFinish"];
@@ -1317,7 +1317,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Begin a passwordless email-OTP login — mail a one-time code (spec §B).
+         * Begin a passwordless email-OTP login — mail a one-time code.
          * @description Public, pre-session console door: the caller supplies an email and, if it resolves to a verified account, a one-time code is mailed under the login purpose. An address with no account returns the SAME 202 with no code minted, and the per-recipient cooldown is kept on that path too, so probing reveals nothing (existence is learnt only at the sanctioned /auth/options oracle). One code is mailed per recipient per minute: a start inside that window gets the same 202 (expires_at of the live code) and mails nothing. A start never cancels the codes already mailed; the three newest live codes all work, and signing in with one spends the rest. An account that spent its daily wrong-code budget (10 per 24h, across every code) also gets the same 202 and no mail until the window ends. Gated on local_auth_enabled.
          */
         post: operations["loginEmailStart"];
@@ -1337,7 +1337,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Redeem an email-OTP login code into a session (spec §B).
+         * Redeem an email-OTP login code into a session.
          * @description Public, pre-session: resolves the address to an account, verifies the code under the login purpose, and on success mints a host-only __Host-felis_session. An unknown address, a wrong or expired code, and an attempt-exhausted code all return the IDENTICAL 400 invalid_code, so the door is not an existence or lockout oracle. The 10th wrong code in 24h locks the door for that account until the window ends (the right code then also reads as invalid_code); the owner is told by mail once, and the lock is audited as auth.otp.locked. Staff are refused (403) — but only AFTER a valid code is redeemed, so only the account owner can ever reach that refusal.
          */
         post: operations["loginEmailVerify"];
@@ -1357,7 +1357,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Begin an op.console staff login — mail an OTP, open an approval request (spec §B).
+         * Begin an op.console staff login — mail an OTP, open an approval request.
          * @description Public, pre-session first leg of the two-factor operator door: resolves the staff address, opens an op_login request, and mails a one-time code under the op_login purpose, returning the request handle the browser polls. A non-staff or unknown address gets the SAME 202 with a random, non-persisted handle and no mail, so this never becomes a staff-enumeration oracle. A staff account that spent its daily wrong-code budget gets the same neutral 202. One code is mailed per recipient per minute: a staff start inside that window opens a real request but mails nothing, and the code already in the inbox finishes it. The same client asking for the same address again within that minute gets 429 rate_limited, whatever the address. A start never cancels the codes already mailed (the three newest live codes all work). Gated on local_auth_enabled.
          */
         post: operations["opLoginStart"];
@@ -1375,7 +1375,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Poll whether an op.console login request has been approved in-game (spec §B).
+         * Poll whether an op.console login request has been approved in-game.
          * @description Public, pre-session read the browser polls after start. Returns approved:true only for a genuinely approved, live, unconsumed request; every other case — unknown, expired, denied, or already-consumed handle — reads approved:false, so a fabricated handle polls false forever and only an in-game admin vouch can flip it true.
          */
         get: operations["opLoginStatus"];
@@ -1397,7 +1397,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Redeem an approved op.console request plus its mailed code into a staff session (spec §B).
+         * Redeem an approved op.console request plus its mailed code into a staff session.
          * @description Public, pre-session final leg: mints a host-only staff session only when BOTH factors have landed — the request is approved-and-live AND the mailed code verifies. Every failure (unknown handle, not-yet-approved, wrong or locked code, an account past its daily wrong-code budget, an account disabled or deleted since the start, lost race) collapses into one uniform 400 op_login_invalid, so a code-less caller learns nothing. Admin is re-asserted before the session is issued.
          */
         post: operations["opLoginFinish"];
@@ -1417,7 +1417,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Redeem a one-time setup token into a lockdown session (spec §B).
+         * Redeem a one-time setup token into a lockdown session.
          * @description Public, pre-session first-run door: consumes the one-time setup token minted by the felis TUI (stored and looked up by SHA-256 hash, like session cookies), mints a host-only __Host-felis_session, and returns the remaining setup steps so the SPA can drive the wizard. An unknown, consumed, or expired token returns a uniform 400 setup_token_invalid. Gated on local_auth_enabled. The token is spent in the same transaction that stores the session, so a redemption that fails with 500 leaves the link working for another try.
          */
         post: operations["setupRedeem"];
@@ -1435,7 +1435,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Report the caller's own setup progress (spec §B).
+         * Report the caller's own setup progress.
          * @description App-tier read the SPA polls after each setup wizard step (email verify, passkey enroll) to decide whether the first-run lockdown can lift. It reads only the principal's own state and is reachable during setup lockdown (the rest of the API is fenced until setup completes).
          */
         get: operations["setupStatus"];
@@ -1558,7 +1558,7 @@ export interface paths {
         put?: never;
         /**
          * Revoke the current local session and clear the cookie.
-         * @description Revokes the presented session and clears the cookie (spec §B). Mounted Public and idempotent: it reads the cookie directly, so it works even when the session has already expired and never errors on a missing one.
+         * @description Revokes the presented session and clears the cookie. Mounted Public and idempotent: it reads the cookie directly, so it works even when the session has already expired and never errors on a missing one.
          */
         post: operations["logout"];
         delete?: never;
@@ -1577,8 +1577,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Redeem a Bind Code into a player account + session (public console bootstrap, spec §10/§B).
-         * @description The one public, pre-account entrypoint of the player console (console.<root_domain>): an account-less player redeems the one-time Bind Code they generated in the in-game Login Lobby, and the platform creates their player account (role=user), binds it to the verified in-game UUID, and mints a host-only session cookie. Safe to expose unauthenticated because the code is minted internal-face only, against an online-mode-verified UUID, with a short TTL and single use — possession already proves control of a Minecraft identity. An already-linked player UUID logs that player back in (idempotent); a UUID that belongs to staff is refused (403) — operators authenticate at op.console behind Zero Trust, so this never mints a session for an admin identity. Requires local sessions to be enabled (same toggle as login).
+         * Redeem a binding code into a player account + session (public console bootstrap).
+         * @description The one public, pre-account entrypoint of the player console (console.<root_domain>): an account-less player redeems the one-time binding code they generated in the in-game Login Lobby, and the platform creates their player account (role=user), binds it to the verified in-game UUID, and mints a host-only session cookie. Safe to expose unauthenticated because the code is minted internal-face only, against an online-mode-verified UUID, with a short TTL and single use — possession already proves control of a Minecraft identity. An already-linked player UUID logs that player back in (idempotent); a UUID that belongs to staff is refused (403) — operators authenticate at op.console behind Zero Trust, so this never mints a session for an admin identity. Requires local sessions to be enabled (same toggle as login).
          */
         post: operations["bindRedeem"];
         delete?: never;
@@ -2352,8 +2352,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The SysAdmin cockpit's fleet-wide server list (admin; cockpit extension, not a spec §7 route).
-         * @description Every MinecraftServer's CRD+status lifecycle view, for the SysAdmin FleetTable. Admin-tier — it reads every owner's server. A path distinct from the internal velocity GET /api/v1/servers because one {method, path} cannot carry both the service and admin tiers. Lifecycle is CRD truth (§1); the owner is the only business field, joined READ-ONLY from Postgres (§6) for display — best-effort, so a Postgres blip degrades to owner-less rows.
+         * List every server on the platform (admin).
+         * @description Every MinecraftServer's CRD+status lifecycle view, for the SysAdmin FleetTable. Admin-tier — it reads every owner's server. A path distinct from the internal velocity GET /api/v1/servers because one {method, path} cannot carry both the service and admin tiers. Lifecycle comes from the custom resource; the owner is the only business field, joined read-only from Postgres for display — best-effort, so a Postgres blip degrades to owner-less rows.
          */
         get: operations["fleet"];
         put?: never;
@@ -3233,7 +3233,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Report account-link status and in-game instructions (web side, spec §10). */
+        /** Report account-link status and in-game instructions (web side). */
         post: operations["linkStart"];
         delete?: never;
         options?: never;
@@ -3302,7 +3302,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Mint and deliver an email one-time code for the caller (web onboarding, spec §B2).
+         * Mint and deliver an email one-time code for the caller (web onboarding).
          * @description Generates a one-time code bound to the authenticated principal and the supplied address, persists only its hash, and delivers it out of band. The code is never returned in the response. A re-request supersedes the prior unconsumed code.
          */
         post: operations["emailOtpStart"];
@@ -3322,7 +3322,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Redeem an email one-time code and mark the caller's email verified (spec §B2).
+         * Redeem an email one-time code and mark the caller's email verified.
          * @description Consumes a previously delivered code for the authenticated principal. On success the user's email is written and email_verified is set true. When the new address replaces a different verified one, every other session of the caller is signed out: sign-in codes now go to the new address, so a session opened through the old one ends; the old address is mailed a notice with the new one masked. Too many incorrect attempts lock the code (429 otp_locked); 10 wrong codes in 24h, counted across every code, lock the account's email-code door until the window ends (429 otp_account_locked with Retry-After). An unknown, expired, consumed, or mismatched code is a 400.
          */
         post: operations["emailOtpVerify"];
@@ -3342,7 +3342,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Record the caller's email WITHOUT verifying it (setup bootstrap, spec §B2).
+         * Record the caller's email WITHOUT verifying it (setup bootstrap).
          * @description Writes the supplied address to the authenticated principal's user row and clears email_verified (already false for a fresh Owner). The setup bootstrap has no SMTP, so the Owner cannot receive an emailed code; a later Settings/SMTP flow proves control of the address via /account/email/verify.
          */
         post: operations["setEmail"];
@@ -3362,7 +3362,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Begin a passkey (WebAuthn) registration ceremony for the caller (spec §14, Phase 6 bind).
+         * Begin a passkey (WebAuthn) registration ceremony for the caller.
          * @description Mints a credential-creation challenge bound to the authenticated principal, stashes the server-side ceremony state under a short TTL, and returns the WebAuthn publicKey creation options for navigator.credentials.create(). The challenge is never echoed by the client. 503 when the WebAuthn verifier is not configured on this instance.
          */
         post: operations["passkeyRegisterBegin"];
@@ -3382,7 +3382,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Finish a passkey registration ceremony and bind the credential (spec §14, Phase 6 bind).
+         * Finish a passkey registration ceremony and bind the credential.
          * @description Consumes the caller's live registration challenge (single-use), verifies the authenticator's attestation against the server-stashed ceremony state, and persists the public credential. A missing or expired ceremony is a 400; an attestation that fails verification is a 400; a credential already bound to any account is a 409. The verified email is mailed a notice. 503 when the WebAuthn verifier is not configured.
          */
         post: operations["passkeyRegisterFinish"];
@@ -3400,7 +3400,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List the passkeys the caller has bound (spec §14, Phase 6 bind).
+         * List the passkeys the caller has bound.
          * @description Returns the authenticated principal's own bound passkeys, newest first, as display projections (never the public key). Reading the credential list does not need the WebAuthn verifier, so it succeeds even where begin/finish report 503.
          */
         get: operations["passkeyList"];
@@ -3423,7 +3423,7 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Unbind one of the caller's passkeys (spec §14, Phase 6 bind).
+         * Unbind one of the caller's passkeys.
          * @description Removes a passkey scoped to the authenticated principal, so a caller can only unbind their OWN credential. An unknown or cross-user id is a 404; it never silently no-ops as success. The account's only passkey cannot be removed while its email is unverified (409 last_passkey): it is then the account's only durable way in. Removing a passkey signs out every other session of the caller, so a session opened with that passkey ends with it, and mails the verified email a notice.
          */
         delete: operations["passkeyDelete"];
@@ -3541,7 +3541,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Report the caller's active account-migration and where it is in the flow (spec §B3 inherit, web side).
+         * Report the caller's active account-migration and where it is in the flow.
          * @description Read-only. Returns the live migration whose source is the authenticated principal, if any, so the web onboarding can resume the flow: whether a confirmation step-up is still needed, which factor confirmed it and until when, the named target, and the one-time code's expiry once issued. The step-up counts only for the session that gave it and for 10 minutes, so a confirmation made in another session, one that lapsed, and a code that expired unspent all read as initiated. active:false when the caller has no live migration.
          */
         get: operations["migrateStatus"];
@@ -3563,7 +3563,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Send a fresh email one-time code to confirm control of the migrating source account (spec §B3 step-up).
+         * Send a fresh email one-time code to confirm control of the migrating source account.
          * @description Opens the email-OTP confirmation factor for the caller's initiated migration. This is a FRESH step-up bound to the migrate purpose, never mere session possession. If the account has ANY passkey enrolled, email-OTP is refused with 409 passkey_required — the stronger factor is forced. The code is delivered out of band and never returned; requires a verified email on the account.
          */
         post: operations["migrateConfirmOtpStart"];
@@ -3583,7 +3583,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Redeem the email one-time code and confirm the migration (spec §B3 step-up).
+         * Redeem the email one-time code and confirm the migration.
          * @description Consumes the fresh migrate-purpose email code for the caller's initiated migration and advances it to confirmed with confirm_factor email_otp. Too many wrong attempts lock the code (429 otp_locked), and 10 wrong codes in 24h lock the account's email-code door (429 otp_account_locked with Retry-After); an unknown, expired, consumed, or mismatched code is a 400 invalid_code.
          */
         post: operations["migrateConfirmOtpVerify"];
@@ -3603,7 +3603,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Begin a fresh passkey assertion to confirm control of the migrating source account (spec §B3 step-up).
+         * Begin a fresh passkey assertion to confirm control of the migrating source account.
          * @description Returns WebAuthn assertion request options for the caller's own enrolled passkeys, bound to a fresh migrate-purpose challenge. This is the forced factor whenever a passkey exists. The finish call proves the assertion and, exactly as the login door does, runs the clone-signal (sign-count) check before confirming.
          */
         post: operations["migrateConfirmPasskeyBegin"];
@@ -3623,7 +3623,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Finish the passkey assertion and confirm the migration (spec §B3 step-up).
+         * Finish the passkey assertion and confirm the migration.
          * @description Verifies the WebAuthn assertion against the fresh migrate-purpose challenge and, like the login door, applies the per-credential user-verification check and the authenticator sign-count clone check: either refusal fails closed (400 passkey_login_invalid) and is audited. On success the migration advances to confirmed with confirm_factor passkey.
          */
         post: operations["migrateConfirmPasskeyFinish"];
@@ -3643,7 +3643,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Name the target account and mint the one-time migration code (spec §B3 inherit).
+         * Name the target account and mint the one-time migration code.
          * @description For a migration confirmed by a step-up in this same session within the last 10 minutes, binds the named target account and mints a single one-time code (only its hash is stored) that the target must redeem while logged in AS that target — an intercepted code is useless to anyone else. The target must exist and be neither disabled nor soft-deleted, and cannot be the source. The source's verified address is sent a notice naming the target and the expiry, and another when the code is redeemed.
          */
         post: operations["migrateIssueCode"];
@@ -3663,7 +3663,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Redeem a migration code as the named target and inherit the source's owned servers (spec §B3 inherit).
+         * Redeem a migration code as the named target and inherit the source's owned servers.
          * @description The authenticated caller — who must be the target named at issue time — spends the one-time code. In a single atomic step the source's owned servers are re-pointed to the caller and the source account is retired (disabled and soft-deleted), which also spends the code so it cannot be replayed. The caller keeps its own in-game identity and credentials; only server ownership moves.
          */
         post: operations["migrateRedeem"];
@@ -3680,10 +3680,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List the caller's own modpack submissions with each linked build's outcome (user-directed lane over §16). */
+        /** List the caller's own modpack submissions with each linked build's outcome. */
         get: operations["mySubmissions"];
         put?: never;
-        /** Submit a modpack for admin review (user side; user-directed lane over §16). Starts no build. */
+        /** Submit a modpack for admin review (user side). Starts no build. */
         post: operations["createSubmission"];
         delete?: never;
         options?: never;
@@ -3721,7 +3721,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Upload the modpack build context for your own pending submission (user side; user-directed lane over §16).
+         * Upload the modpack build context for your own pending submission (user side).
          * @description The request body IS the raw gzip build context (context.tar.gz) — not JSON, not multipart — streamed to the platform-derived, id-namespaced location Kaniko reads via --context. The submitter is taken from the principal; a submission the caller does not own is reported as 404, so this endpoint cannot upload to or probe another user's submission. Only a pending_review submission accepts a context (409 otherwise), and one withdrawn or deleted while its context streams in answers 404 with the bytes discarded; a wrong-format or oversize body is rejected with 400 (the per-upload cap is [registry] context_max_bytes, 1 GiB by default; GET /api/v1/me/submissions/limits reports it so a client can check a file before sending it). This request carries the whole context, so behind the Cloudflare edge, whose proxy refuses bodies over 100 MB with its own HTML 413 before they reach the API, a larger context goes through the chunked upload at /api/v1/me/submissions/{id}/context/upload instead. An upload that would push the caller past their per-user stored-context budget is refused with 403 before the excess is persisted. The body's SHA-256 is required as Content-Digest; bytes that do not hash to it were changed on the way, and none of them replace the context stored before. Returns 503 when the deployment's context store has no implemented upload transport.
          */
         post: operations["uploadSubmissionContext"];
@@ -3786,7 +3786,7 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Withdraw your own pending submission (user side; user-directed lane over §16).
+         * Withdraw your own pending submission (user side).
          * @description Retracts the caller's own submission while it is still pending review: the row and its uploaded build context are deleted, freeing the pending slot and the per-user storage budget for a fresh submission. A reviewed submission is frozen (409 — its build may already be consuming the context), and a submission the caller does not own reads back as 404, so this endpoint cannot probe or clear another user's uploads.
          */
         delete: operations["withdrawSubmission"];
@@ -3857,7 +3857,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Stream a build's Job log over SSE (admin, spec §16 / §416). */
+        /** Stream a build's Job log over SSE (admin). */
         get: operations["buildLogs"];
         put?: never;
         post?: never;
@@ -3961,7 +3961,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The admin review queue — every user's modpack submissions (admin; user-directed lane over §16). */
+        /** The admin review queue — every user's modpack submissions (admin). */
         get: operations["listSubmissions"];
         put?: never;
         post?: never;
@@ -3980,7 +3980,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Approve a submission and start its Trivy-gated build (admin; user-directed lane over §16). Approval is layered in front of the scan, never instead of it. */
+        /** Approve a submission and start its Trivy-gated build (admin). Approval is layered in front of the scan, never instead of it. */
         post: operations["approveSubmission"];
         delete?: never;
         options?: never;
@@ -3996,7 +3996,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Download a submission's uploaded build context (admin; user-directed lane over §16).
+         * Download a submission's uploaded build context (admin).
          * @description The reviewer's read path to the artifact they are about to approve: the executed Dockerfile lives inside this tarball (Kaniko runs the context's root `Dockerfile`), so without it the human gate would be blind. Streams the stored context.tar.gz verbatim with an attachment disposition — the same bytes the build Pod fetches over the internal face. A complete, digest-verified GET counts as this admin account's download for approval unless a browser marks it as started by another site (Sec-Fetch-Site cross-site or same-site); HEAD never counts. 404 when the submission is unknown or has no uploaded context; 503 when the deployment's context store has no implemented transport.
          */
         get: operations["downloadSubmissionContext"];
@@ -4017,7 +4017,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Reject a submission with a required reason (admin; user-directed lane over §16). Starts no build. */
+        /** Reject a submission with a required reason (admin). Starts no build. */
         post: operations["rejectSubmission"];
         delete?: never;
         options?: never;
@@ -4036,7 +4036,7 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Retire a submission outright — row and uploaded context (admin; user-directed lane over §16).
+         * Retire a submission outright — row and uploaded context (admin).
          * @description Removes the submission and its uploaded build context, any status — the lane's only lifecycle valve, and the path that reclaims a rejected or consumed upload from the uploads PVC. The reviewer identity is recorded in the audit event, not on the (now deleted) row. Deleting an approved submission whose build is still running fails that build's context fetch; the admin has explicitly chosen to retire the artifact.
          */
         delete: operations["deleteSubmission"];
@@ -4332,7 +4332,7 @@ export interface components {
             revision: string;
             managed: boolean;
         };
-        /** @description One audit log row (internal/api/repo.go AuditRecord). Columns without a value are null. */
+        /** @description One audit log row. Columns without a value are null. */
         AuditEntryView: {
             /** Format: int64 */
             id: number;
@@ -4401,7 +4401,7 @@ export interface components {
             /** @description True when stored in platform_settings; false while using installation TOML defaults. */
             managed: boolean;
         };
-        /** @description Uniform error envelope emitted by every handler (internal/api/errors.go). */
+        /** @description Uniform error envelope emitted by every handler. */
         Error: {
             error: {
                 /** @description Stable machine-readable code (e.g. not_found, conflict, forbidden, bad_request). */
@@ -4411,7 +4411,7 @@ export interface components {
                 request_id?: string;
             };
         };
-        /** @description The optional Owner-set maintenance window (internal/api/handlers_updates.go updateWindow). An absolute [start,end) interval; while it is set, an update starts only inside it. Both ends null means unset, and an update then starts as soon as it is requested. Keys are always present; their values are null when unset. */
+        /** @description The optional Owner-set maintenance window. An absolute [start,end) interval; while it is set, an update starts only inside it. Both ends null means unset, and an update then starts as soon as it is requested. Keys are always present; their values are null when unset. */
         UpdateWindow: {
             /**
              * Format: date-time
@@ -4424,7 +4424,7 @@ export interface components {
              */
             end: string | null;
         };
-        /** @description The newest control-plane database backup the host recorded (internal/api/handlers_dbbackup.go dbBackupView; the record itself is internal/dbbackup Status, written by `felis db backup`). */
+        /** @description The newest control-plane database backup the host recorded, written by `felis db backup`. */
         DBBackupStatus: {
             /** @description Null until the first backup has been recorded. */
             last: {
@@ -4463,9 +4463,9 @@ export interface components {
              */
             max_age_seconds: number;
         };
-        /** @description The newest version check the host recorded (internal/api/handlers_updates.go updateReportView; the record is internal/updates StatusReport, written by `felis update --record`, which the felis-update-check CronJob runs daily). */
+        /** @description The newest version check the host recorded, written by `felis update --record`, which the felis-update-check CronJob runs daily. */
         UpdateReport: {
-            /** @description Null until the first check has been recorded (internal/updates StatusReport). */
+            /** @description Null until the first check has been recorded. */
             report: {
                 /** Format: date-time */
                 checked_at: string;
@@ -4497,7 +4497,7 @@ export interface components {
             /** @description Why a version is missing; omitted otherwise. */
             error?: string;
         };
-        /** @description Display projection of one bound passkey (internal/api/handlers_passkey.go passkeyCredentialView). Carries no secret — the public key is never returned. */
+        /** @description Display projection of one bound passkey. Carries no secret — the public key is never returned. */
         PasskeyCredential: {
             /** @description Opaque passkey row id (used to unbind it). */
             id: string;
@@ -4514,7 +4514,7 @@ export interface components {
             last_used_at?: string;
         };
         /**
-         * @description MinecraftServer lifecycle phase (internal/apis/felis/v1alpha1).
+         * @description MinecraftServer lifecycle phase.
          * @enum {string}
          */
         Phase: "Unknown" | "Stopped" | "Starting" | "Running" | "Stopping" | "Failed" | "Hibernating" | "Hibernated";
@@ -4824,7 +4824,7 @@ export interface components {
             /** @description The measurement is not confirmed as current, including when it is more than three minutes old or a new below-quota result is awaiting confirmation after cleanup. Use diskFull to determine whether startup is blocked. An unavailable or incomplete scan never replaces the previous successful measurement with zero. */
             stale: boolean;
         };
-        /** @description Status projection of one server (internal/api/cluster.go ServerInfo). */
+        /** @description Status projection of one server. */
         ServerInfo: {
             /** @description Additional ports; private to the server owner and administrators. */
             extraPorts?: components["schemas"]["ServerExtraPort"][];
@@ -5009,7 +5009,7 @@ export interface components {
             /** @description Why a wake is waiting */
             message?: string;
         };
-        /** @description One row of the fleet-wide admin read (internal/api/handlers_user.go fleetServerView). */
+        /** @description One row of the fleet-wide admin read. */
         FleetServer: components["schemas"]["ServerInfo"] & {
             /** @description The owner's display identity (email, or username when the address is absent). Absent for an unclaimed server or when the best-effort owner lookup failed. */
             owner?: string;
@@ -5022,13 +5022,13 @@ export interface components {
             /** @description True for a platform-provisioned system service (the login gate, the lobby). Staff can manage them through the existing server routes; players see them read-only. Creating, claiming and deleting these reserved names remain prohibited. */
             system?: boolean;
         };
-        /** @description A pending retirement (internal/api/repo.go RetireState): the owner gave the server up, or with delete an admin is deleting it. The reaper carries it out on its next daily run: it archives the world as a released backup, deletes the world volume and releases the server, and for a deletion also removes it. Until then the server stays stopped and cannot be woken or claimed. */
+        /** @description A pending retirement: the owner gave the server up, or with delete an admin is deleting it. The reaper carries it out on its next daily run: it archives the world as a released backup, deletes the world volume and releases the server, and for a deletion also removes it. Until then the server stays stopped and cannot be woken or claimed. */
         RetireState: {
             /** Format: date-time */
             requested_at: string;
             delete: boolean;
         };
-        /** @description One player on a server's wake allowlist (internal/api/repo.go AllowlistEntry): someone who joined the server, and so may wake it under autostartPolicy=allowlist unless the owner took that away. */
+        /** @description One player on a server's wake allowlist: someone who joined the server, and so may wake it under autostartPolicy=allowlist unless the owner took that away. */
         AllowlistEntry: {
             /** Format: uuid */
             mc_uuid: string;
@@ -5111,7 +5111,7 @@ export interface components {
                 capacity?: number;
             }[];
         };
-        /** @description One row of the caller's server list (internal/api/repo.go MyServerView). */
+        /** @description One row of the caller's server list. */
         MyServerView: {
             /** @description Additional ports; owned rows only. */
             extraPorts?: components["schemas"]["ServerExtraPort"][];
@@ -5180,17 +5180,17 @@ export interface components {
             /** @description Owned rows only. Present when the server carries tags. */
             tags?: string[];
         };
-        /** @description The complete tag set of a server (internal/api/handlers_tags.go serverTagsRequest). */
+        /** @description The complete tag set of a server. */
         ServerTagsRequest: {
             /** @description Each tag has 1 to 20 characters after surrounding space is removed and no comma or control character. Tags that differ only in letter case count as one and keep their first spelling. At most 6 tags remain. An empty list removes every tag. */
             tags: string[];
         };
-        /** @description The tag set a server holds after a change (internal/api/handlers_tags.go serverTagsView). */
+        /** @description The tag set a server holds after a change. */
         ServerTags: {
             name: string;
             tags: string[];
         };
-        /** @description One step of a scheduled task (internal/api/schedules.go ScheduleStep). */
+        /** @description One step of a scheduled task. */
         ScheduleStep: {
             /**
              * @description command sends a console command, delay waits, start, stop, restart and kill change the power state, and backup backs the world up. A running server is backed up live when that is possible, and otherwise stopped for the backup and started again afterwards; a stopped server stays stopped.
@@ -5202,7 +5202,7 @@ export interface components {
             /** @description Only on a delay step. */
             seconds?: number;
         };
-        /** @description One scheduled task of a server (internal/api/schedules.go Schedule). A run carries out the steps in order. It starts at minute_of_day on the weekdays, or with every_minutes set at every multiple of it since midnight on those days, in timezone; with run_once_at set it starts once, at that moment. */
+        /** @description One scheduled task of a server. A run carries out the steps in order. It starts at minute_of_day on the weekdays, or with every_minutes set at every multiple of it since midnight on those days, in timezone; with run_once_at set it starts once, at that moment. */
         Schedule: {
             /** Format: int64 */
             id: number;
@@ -5301,7 +5301,7 @@ export interface components {
              */
             updated_at?: string;
         };
-        /** @description One world backup (internal/api/repo.go BackupView). backup_ref is withheld (spec §286). */
+        /** @description One world backup. backup_ref is withheld. */
         BackupView: {
             id: string;
             server_name: string;
@@ -5336,7 +5336,7 @@ export interface components {
                 build?: string;
             };
         };
-        /** @description An export just started (internal/api/exports.go exportTicketView). The ticket opens GET /exports/{ticket} and its download for the user who started it, and nobody else. */
+        /** @description An export just started. The ticket opens GET /exports/{ticket} and its download for the user who started it, and nobody else. */
         ExportTicket: {
             /** @description 64 hex characters. */
             ticket: string;
@@ -5345,7 +5345,7 @@ export interface components {
             /** @description What the download saves as. */
             filename: string;
         };
-        /** @description Where an upload session stands (internal/api/handlers_fileops.go fileSessionView). */
+        /** @description Where an upload session stands. */
         FileUploadSession: {
             /** @description 32 hex characters. */
             id: string;
@@ -5518,7 +5518,7 @@ export interface components {
             /** @description The 256 KiB page bound was reached before collecting 200 lines; a long line may span pages. */
             byte_limited: boolean;
         };
-        /** @description One background file operation (internal/api/handlers_fileops.go fileOpView). */
+        /** @description One background file operation. */
         FileOp: {
             id: string;
             /** @enum {string} */
@@ -5553,7 +5553,7 @@ export interface components {
             bytes?: number;
             error?: components["schemas"]["FileOpError"];
         };
-        /** @description Why an op failed (internal/api/handlers_fileops.go fileOpError). code is what the synchronous file routes answer for the same refusal (file_exists, volume_full, file_changed, not_found, bad_path), an extraction's own (archive_invalid, archive_unsafe, archive_symlink, type_conflict), rollback_incomplete when retained files need review, or job_failed for a Job that ended without saying why. */
+        /** @description Why an op failed. code is what the synchronous file routes answer for the same refusal (file_exists, volume_full, file_changed, not_found, bad_path), an extraction's own (archive_invalid, archive_unsafe, archive_symlink, type_conflict), rollback_incomplete when retained files need review, or job_failed for a Job that ended without saying why. */
         FileOpError: {
             code: string;
             message: string;
@@ -5576,7 +5576,7 @@ export interface components {
              */
             avail?: number;
         };
-        /** @description Where an export stands (internal/api/exports.go exportStatusView). */
+        /** @description Where an export stands. */
         ExportStatus: {
             /**
              * @description pending while its Job starts; ready once the archive waits for the download, which must begin within 90 seconds; failed when the Job died first.
@@ -5586,7 +5586,7 @@ export interface components {
             /** @description Why a failed export's Job died. Omitted otherwise. */
             message?: string;
         };
-        /** @description One image build (internal/build Build). */
+        /** @description One image build. */
         Build: {
             id: string;
             image_ref: string;
@@ -5620,7 +5620,7 @@ export interface components {
             /** @description The CycloneDX SBOM is kept (GET .../sbom). */
             has_sbom: boolean;
         };
-        /** @description The verdict scan-gate reached on one Trivy report (internal/build ScanSummary). */
+        /** @description The verdict scan-gate reached on one Trivy report. */
         ScanSummary: {
             policy: components["schemas"]["ScanPolicy"];
             /** @description A finding blocked the image, so it was never pushed. */
@@ -5648,7 +5648,7 @@ export interface components {
             /** @description Vulnerability ids and secret rule ids accepted as known risks; findings under them never block. Omitted when none. */
             accept?: string[];
         };
-        /** @description One vulnerability or leaked secret (internal/build ScanFinding). */
+        /** @description One vulnerability or leaked secret. */
         ScanFinding: {
             /** @description The CVE/GHSA id, or the secret rule id. */
             id: string;
@@ -5667,7 +5667,7 @@ export interface components {
             /** @description The policy accepts this id, so it never blocks. Omitted when false. */
             accepted?: boolean;
         };
-        /** @description One whitelisted image (internal/build Image). */
+        /** @description One whitelisted image. */
         Image: {
             image_ref: string;
             source: string;
@@ -5694,7 +5694,7 @@ export interface components {
              */
             max_context_bytes: number;
         };
-        /** @description One user-submitted modpack in the approval lane (internal/submit Submission — a user-directed extension over the §16 build subsystem). The user supplies only display_name; submitted_by comes from the principal and context_ref/image_ref/build_id/reviewed_by are platform-controlled, never client input. */
+        /** @description One user-submitted modpack in the approval lane. The user supplies only display_name; submitted_by comes from the principal and context_ref/image_ref/build_id/reviewed_by are platform-controlled, never client input. */
         Submission: {
             id: string;
             submitted_by: string;
@@ -5733,7 +5733,7 @@ export interface components {
              */
             reviewed_at?: string;
         };
-        /** @description One row of the admin user list (internal/api/repo.go UserView). */
+        /** @description One row of the admin user list. */
         UserView: {
             id: string;
             username: string;
@@ -5748,7 +5748,7 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
-        /** @description Full admin view of one user (internal/api/repo.go UserDetail). */
+        /** @description Full admin view of one user. */
         UserDetail: {
             id: string;
             username: string;
@@ -5778,7 +5778,7 @@ export interface components {
                 confirmed: boolean;
             }[];
         };
-        /** @description A user's quotas row (internal/api/repo.go QuotaView). custom is true when the user has a row of their own: an absent or null field in it is unlimited, and 0 grants none of that resource. Without one (custom false) every cap is absent and the user is held to the default quota (GET /settings/self-service) when it is on, and unlimited otherwise. */
+        /** @description A user's quotas row. custom is true when the user has a row of their own: an absent or null field in it is unlimited, and 0 grants none of that resource. Without one (custom false) every cap is absent and the user is held to the default quota (GET /settings/self-service) when it is on, and unlimited otherwise. */
         QuotaView: {
             user_id: string;
             custom: boolean;
@@ -5787,14 +5787,14 @@ export interface components {
             max_memory_mb?: number | null;
             max_storage_gb?: number | null;
         };
-        /** @description The caps of a quota (internal/api/repo.go QuotaInput). An absent field is unlimited; 0 grants none of that resource. */
+        /** @description The caps of a quota. An absent field is unlimited; 0 grants none of that resource. */
         QuotaLimits: {
             max_servers?: number;
             max_cpu_milli?: number;
             max_memory_mb?: number;
             max_storage_gb?: number;
         };
-        /** @description The quota in force for the caller and what their servers use of it (internal/api/selfservice.go serverQuotaView). source is user for their own quota, default for the Owner's default quota, and empty when neither applies: claims are then unlimited and the caller cannot create servers. */
+        /** @description The quota in force for the caller and what their servers use of it. source is user for their own quota, default for the Owner's default quota, and empty when neither applies: claims are then unlimited and the caller cannot create servers. */
         ServerQuota: {
             /** @enum {string} */
             source: "" | "user" | "default";
@@ -5812,7 +5812,7 @@ export interface components {
              */
             reason?: "not_linked" | "self_service_disabled" | "software_unavailable" | "quota_full";
         };
-        /** @description The Owner's default quota (internal/api/selfservice.go selfServiceQuota): once enabled, the caps of every user without a quota of their own, for creating, claiming and resizing servers. A null cap is unlimited; 0 grants none. Off, users without their own quota cannot create servers and their claims stay unlimited. */
+        /** @description The Owner's default quota: once enabled, the caps of every user without a quota of their own, for creating, claiming and resizing servers. A null cap is unlimited; 0 grants none. Off, users without their own quota cannot create servers and their claims stay unlimited. */
         SelfServiceQuotaSettings: {
             enabled: boolean;
             max_servers: number | null;
@@ -5821,7 +5821,7 @@ export interface components {
             max_storage_gb: number | null;
             revision: string;
         };
-        /** @description The server software of a runtime-image server (internal/api/cluster.go ServerSoftware). forwarding is velocity when the server takes the proxy's player identity, none when players join it under offline-mode UUIDs. */
+        /** @description The server software of a runtime-image server. forwarding is velocity when the server takes the proxy's player identity, none when players join it under offline-mode UUIDs. */
         ServerSoftware: {
             /** @enum {string} */
             type: "paper" | "purpur" | "fabric" | "quilt" | "forge" | "neoforge" | "vanilla" | "custom";
@@ -5835,7 +5835,7 @@ export interface components {
             /** @enum {string} */
             forwarding: "velocity" | "none";
         };
-        /** @description Server software to build a server from (internal/api/software.go softwareRequest). Every type but custom names a Minecraft version the upstream offers; build defaults to the recommended one, java to the runtime the version needs (a lower one is refused with 400 java_too_old). custom names a jar already in the server's files, relative to its directory. */
+        /** @description Server software to build a server from. Every type but custom names a Minecraft version the upstream offers; build defaults to the recommended one, java to the runtime the version needs (a lower one is refused with 400 java_too_old). custom names a jar already in the server's files, relative to its directory. */
         SoftwareRequest: {
             /** @enum {string} */
             type: "paper" | "purpur" | "fabric" | "quilt" | "forge" | "neoforge" | "vanilla" | "custom";
@@ -5856,7 +5856,7 @@ export interface components {
             /** @description Present and true for the build preselected when none is picked. */
             recommended?: boolean;
         };
-        /** @description One live session, as the account holder and an admin see it (internal/api/repo.go SessionView). */
+        /** @description One live session, as the account holder and an admin see it. */
         SessionView: {
             /** @description The sha-256 of the session cookie; the id the revoke routes take. */
             token_hash: string;
@@ -7048,7 +7048,7 @@ export interface operations {
                 "application/json": {
                     mc_uuid: string;
                     /**
-                     * @description Which Yggdrasil authenticated the in-game UUID (spec §10 dual-Yggdrasil). Optional; when omitted it is derived from the UUID's version nibble (felis-nano rewrites third-party profiles to UUIDv3; Mojang profiles are v4), defaulting to mojang. Captured here because only the in-game side sees the authentication; it is copied onto the link at verify.
+                     * @description Which Yggdrasil authenticated the in-game UUID. Optional; when omitted it is derived from the UUID's version nibble (felis-nano rewrites third-party profiles to UUIDv3; Mojang profiles are v4), defaulting to mojang. Captured here because only the in-game side sees the authentication; it is copied onto the link at verify.
                      * @enum {string}
                      */
                     auth_source?: "mojang" | "thirdparty";

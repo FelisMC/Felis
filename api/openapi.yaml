@@ -538,7 +538,7 @@ components:
 
     AuditEntryView:
       type: object
-      description: One audit log row (internal/api/repo.go AuditRecord). Columns without a value are null.
+      description: One audit log row. Columns without a value are null.
       required: [id, created_at, actor, actor_user_id, source, action, server_name, request_id, client_ip, user_agent, payload]
       properties:
         id: { type: integer, format: int64 }
@@ -617,7 +617,7 @@ components:
 
     Error:
       type: object
-      description: Uniform error envelope emitted by every handler (internal/api/errors.go).
+      description: Uniform error envelope emitted by every handler.
       required: [error]
       properties:
         error:
@@ -636,10 +636,10 @@ components:
     UpdateWindow:
       type: object
       description: >
-        The optional Owner-set maintenance window (internal/api/handlers_updates.go
-        updateWindow). An absolute [start,end) interval; while it is set, an update starts
-        only inside it. Both ends null means unset, and an update then starts as soon as
-        it is requested. Keys are always present; their values are null when unset.
+        The optional Owner-set maintenance window. An absolute [start,end) interval; while
+        it is set, an update starts only inside it. Both ends null means unset, and an
+        update then starts as soon as it is requested. Keys are always present; their
+        values are null when unset.
       required: [start, end]
       properties:
         start:
@@ -656,9 +656,8 @@ components:
     DBBackupStatus:
       type: object
       description: >
-        The newest control-plane database backup the host recorded
-        (internal/api/handlers_dbbackup.go dbBackupView; the record itself is
-        internal/dbbackup Status, written by `felis db backup`).
+        The newest control-plane database backup the host recorded, written
+        by `felis db backup`.
       required: [last, stale, max_age_seconds]
       properties:
         last:
@@ -716,17 +715,15 @@ components:
     UpdateReport:
       type: object
       description: >
-        The newest version check the host recorded (internal/api/handlers_updates.go
-        updateReportView; the record is internal/updates StatusReport, written by
-        `felis update --record`, which the felis-update-check CronJob runs daily).
+        The newest version check the host recorded, written by `felis update
+        --record`, which the felis-update-check CronJob runs daily.
       required: [report, stale, max_age_seconds]
       properties:
         report:
           type: object
           nullable: true
           description: >
-            Null until the first check has been recorded (internal/updates
-            StatusReport).
+            Null until the first check has been recorded.
           required: [checked_at, felis, components]
           properties:
             checked_at: { type: string, format: date-time }
@@ -763,8 +760,8 @@ components:
     PasskeyCredential:
       type: object
       description: >
-        Display projection of one bound passkey (internal/api/handlers_passkey.go
-        passkeyCredentialView). Carries no secret — the public key is never returned.
+        Display projection of one bound passkey. Carries no secret — the public key
+        is never returned.
       required: [id, name, created_at]
       properties:
         id: { type: string, description: Opaque passkey row id (used to unbind it). }
@@ -778,7 +775,7 @@ components:
 
     Phase:
       type: string
-      description: MinecraftServer lifecycle phase (internal/apis/felis/v1alpha1).
+      description: MinecraftServer lifecycle phase.
       enum: [Unknown, Stopped, Starting, Running, Stopping, Failed, Hibernating, Hibernated]
 
     ExecutionNode:
@@ -1154,7 +1151,7 @@ components:
 
     ServerInfo:
       type: object
-      description: Status projection of one server (internal/api/cluster.go ServerInfo).
+      description: Status projection of one server.
       required: [name, subdomain, phase, ready, playersOnline, playersMax, idleStopSeconds, resumeAfterHostRestart, restartOnCrash, maxCrashRestarts, notify]
       properties:
         extraPorts:
@@ -1356,7 +1353,7 @@ components:
         swappedBytes: { type: integer, format: int64, description: Memory moved to swap by the freeze. }
         message: { type: string, description: Why a wake is waiting, such as too little free memory on the node. }
     FleetServer:
-      description: One row of the fleet-wide admin read (internal/api/handlers_user.go fleetServerView).
+      description: One row of the fleet-wide admin read.
       allOf:
         - $ref: '#/components/schemas/ServerInfo'
         - type: object
@@ -1395,11 +1392,11 @@ components:
     RetireState:
       type: object
       description: >-
-        A pending retirement (internal/api/repo.go RetireState): the owner gave the
-        server up, or with delete an admin is deleting it. The reaper carries it out
-        on its next daily run: it archives the world as a released backup, deletes
-        the world volume and releases the server, and for a deletion also removes
-        it. Until then the server stays stopped and cannot be woken or claimed.
+        A pending retirement: the owner gave the server up, or with delete an admin
+        is deleting it. The reaper carries it out on its next daily run: it archives
+        the world as a released backup, deletes the world volume and releases the
+        server, and for a deletion also removes it. Until then the server stays
+        stopped and cannot be woken or claimed.
       required: [requested_at, delete]
       properties:
         requested_at: { type: string, format: date-time }
@@ -1408,9 +1405,9 @@ components:
     AllowlistEntry:
       type: object
       description: >-
-        One player on a server's wake allowlist (internal/api/repo.go
-        AllowlistEntry): someone who joined the server, and so may wake it under
-        autostartPolicy=allowlist unless the owner took that away.
+        One player on a server's wake allowlist: someone who joined the server,
+        and so may wake it under autostartPolicy=allowlist unless the owner took
+        that away.
       required: [mc_uuid, added_at, can_wake]
       properties:
         mc_uuid: { type: string, format: uuid }
@@ -1507,7 +1504,7 @@ components:
 
     MyServerView:
       type: object
-      description: One row of the caller's server list (internal/api/repo.go MyServerView).
+      description: One row of the caller's server list.
       required: [name, subdomain, owned, claimable, playersOnline, playersMax]
       properties:
         extraPorts:
@@ -1572,7 +1569,7 @@ components:
 
     ServerTagsRequest:
       type: object
-      description: The complete tag set of a server (internal/api/handlers_tags.go serverTagsRequest).
+      description: The complete tag set of a server.
       required: [tags]
       properties:
         tags:
@@ -1586,7 +1583,7 @@ components:
 
     ServerTags:
       type: object
-      description: The tag set a server holds after a change (internal/api/handlers_tags.go serverTagsView).
+      description: The tag set a server holds after a change.
       required: [name, tags]
       properties:
         name: { type: string }
@@ -1597,7 +1594,7 @@ components:
 
     ScheduleStep:
       type: object
-      description: One step of a scheduled task (internal/api/schedules.go ScheduleStep).
+      description: One step of a scheduled task.
       required: [type]
       additionalProperties: false
       properties:
@@ -1615,10 +1612,10 @@ components:
     Schedule:
       type: object
       description: >-
-        One scheduled task of a server (internal/api/schedules.go Schedule). A run
-        carries out the steps in order. It starts at minute_of_day on the weekdays,
-        or with every_minutes set at every multiple of it since midnight on those
-        days, in timezone; with run_once_at set it starts once, at that moment.
+        One scheduled task of a server. A run carries out the steps in order. It
+        starts at minute_of_day on the weekdays, or with every_minutes set at every
+        multiple of it since midnight on those days, in timezone; with run_once_at
+        set it starts once, at that moment.
       required: [id, server, label, steps, every_minutes, minute_of_day, weekdays, timezone, run_once_at, max_runs, run_count, warn_minutes, enabled, next_run_at, run_state, run_step, last_run_at, last_result, last_detail, created_by, created_at, updated_at]
       properties:
         id: { type: integer, format: int64 }
@@ -1701,7 +1698,7 @@ components:
 
     BackupView:
       type: object
-      description: One world backup (internal/api/repo.go BackupView). backup_ref is withheld (spec §286).
+      description: One world backup. backup_ref is withheld.
       required: [id, server_name, size_bytes, reason, status, created_at, expires_at]
       properties:
         id: { type: string }
@@ -1741,9 +1738,8 @@ components:
     ExportTicket:
       type: object
       description: >-
-        An export just started (internal/api/exports.go exportTicketView). The
-        ticket opens GET /exports/{ticket} and its download for the user who
-        started it, and nobody else.
+        An export just started. The ticket opens GET /exports/{ticket} and its
+        download for the user who started it, and nobody else.
       required: [ticket, state, filename]
       properties:
         ticket: { type: string, description: 64 hex characters. }
@@ -1752,7 +1748,7 @@ components:
 
     FileUploadSession:
       type: object
-      description: Where an upload session stands (internal/api/handlers_fileops.go fileSessionView).
+      description: Where an upload session stands.
       required: [id, path, size, received, part_max_bytes, parts]
       properties:
         id: { type: string, description: 32 hex characters. }
@@ -1984,7 +1980,7 @@ components:
 
     FileOp:
       type: object
-      description: One background file operation (internal/api/handlers_fileops.go fileOpView).
+      description: One background file operation.
       required: [id, op, path, state, started_at, done, total]
       properties:
         id: { type: string }
@@ -2002,12 +1998,11 @@ components:
     FileOpError:
       type: object
       description: >-
-        Why an op failed (internal/api/handlers_fileops.go fileOpError). code is
-        what the synchronous file routes answer for the same refusal
-        (file_exists, volume_full, file_changed, not_found, bad_path), an
-        extraction's own (archive_invalid, archive_unsafe, archive_symlink,
-        type_conflict), rollback_incomplete when retained files need review,
-        or job_failed for a Job that ended without saying why.
+        Why an op failed. code is what the synchronous file routes answer for
+        the same refusal (file_exists, volume_full, file_changed, not_found,
+        bad_path), an extraction's own (archive_invalid, archive_unsafe,
+        archive_symlink, type_conflict), rollback_incomplete when retained files
+        need review, or job_failed for a Job that ended without saying why.
       required: [code, message]
       properties:
         code: { type: string }
@@ -2027,7 +2022,7 @@ components:
 
     ExportStatus:
       type: object
-      description: Where an export stands (internal/api/exports.go exportStatusView).
+      description: Where an export stands.
       required: [state]
       properties:
         state:
@@ -2043,7 +2038,7 @@ components:
 
     Build:
       type: object
-      description: One image build (internal/build Build).
+      description: One image build.
       required: [id, image_ref, status, requested_by, created_at]
       properties:
         id: { type: string }
@@ -2087,7 +2082,7 @@ components:
 
     ScanSummary:
       type: object
-      description: The verdict scan-gate reached on one Trivy report (internal/build ScanSummary).
+      description: The verdict scan-gate reached on one Trivy report.
       required: [policy, blocked, packages, counts, blocking_counts, findings]
       properties:
         policy: { $ref: '#/components/schemas/ScanPolicy' }
@@ -2132,7 +2127,7 @@ components:
 
     ScanFinding:
       type: object
-      description: One vulnerability or leaked secret (internal/build ScanFinding).
+      description: One vulnerability or leaked secret.
       required: [id, kind, severity, target, blocking]
       properties:
         id:
@@ -2156,7 +2151,7 @@ components:
 
     Image:
       type: object
-      description: One whitelisted image (internal/build Image).
+      description: One whitelisted image.
       required: [image_ref, source, added_by, enabled, added_at]
       properties:
         image_ref: { type: string }
@@ -2185,11 +2180,10 @@ components:
     Submission:
       type: object
       description: >-
-        One user-submitted modpack in the approval lane (internal/submit
-        Submission — a user-directed extension over the §16 build subsystem).
-        The user supplies only display_name; submitted_by
-        comes from the principal and context_ref/image_ref/build_id/reviewed_by
-        are platform-controlled, never client input.
+        One user-submitted modpack in the approval lane. The user supplies only
+        display_name; submitted_by comes from the principal and
+        context_ref/image_ref/build_id/reviewed_by are platform-controlled,
+        never client input.
       required: [id, submitted_by, display_name, context_ref, status, created_at]
       properties:
         id: { type: string }
@@ -2242,7 +2236,7 @@ components:
 
     UserView:
       type: object
-      description: One row of the admin user list (internal/api/repo.go UserView).
+      description: One row of the admin user list.
       required: [id, username, role, disabled, email_verified, server_count, created_at, updated_at]
       properties:
         id: { type: string }
@@ -2257,7 +2251,7 @@ components:
 
     UserDetail:
       type: object
-      description: Full admin view of one user (internal/api/repo.go UserDetail).
+      description: Full admin view of one user.
       required: [id, username, role, disabled, email_verified, server_count, created_at, updated_at]
       properties:
         id: { type: string }
@@ -2290,11 +2284,11 @@ components:
     QuotaView:
       type: object
       description: >-
-        A user's quotas row (internal/api/repo.go QuotaView). custom is true when
-        the user has a row of their own: an absent or null field in it is unlimited,
-        and 0 grants none of that resource. Without one (custom false) every cap is
-        absent and the user is held to the default quota (GET /settings/self-service)
-        when it is on, and unlimited otherwise.
+        A user's quotas row. custom is true when the user has a row of their own: an
+        absent or null field in it is unlimited, and 0 grants none of that resource.
+        Without one (custom false) every cap is absent and the user is held to the
+        default quota (GET /settings/self-service) when it is on, and unlimited
+        otherwise.
       required: [user_id, custom]
       properties:
         user_id: { type: string }
@@ -2306,7 +2300,7 @@ components:
 
     QuotaLimits:
       type: object
-      description: The caps of a quota (internal/api/repo.go QuotaInput). An absent field is unlimited; 0 grants none of that resource.
+      description: The caps of a quota. An absent field is unlimited; 0 grants none of that resource.
       properties:
         max_servers: { type: integer }
         max_cpu_milli: { type: integer }
@@ -2316,10 +2310,10 @@ components:
     ServerQuota:
       type: object
       description: >-
-        The quota in force for the caller and what their servers use of it
-        (internal/api/selfservice.go serverQuotaView). source is user for their own
-        quota, default for the Owner's default quota, and empty when neither applies:
-        claims are then unlimited and the caller cannot create servers.
+        The quota in force for the caller and what their servers use of it. source is
+        user for their own quota, default for the Owner's default quota, and empty
+        when neither applies: claims are then unlimited and the caller cannot create
+        servers.
       required: [source, limits, usage, canCreate]
       properties:
         source: { type: string, enum: ['', user, default] }
@@ -2343,11 +2337,10 @@ components:
     SelfServiceQuotaSettings:
       type: object
       description: >-
-        The Owner's default quota (internal/api/selfservice.go selfServiceQuota): once
-        enabled, the caps of every user without a quota of their own, for creating,
-        claiming and resizing servers. A null cap is unlimited; 0 grants none. Off,
-        users without their own quota cannot create servers and their claims stay
-        unlimited.
+        The Owner's default quota: once enabled, the caps of every user without a
+        quota of their own, for creating, claiming and resizing servers. A null cap is
+        unlimited; 0 grants none. Off, users without their own quota cannot create
+        servers and their claims stay unlimited.
       required: [enabled, max_servers, max_cpu_milli, max_memory_mb, max_storage_gb, revision]
       properties:
         enabled: { type: boolean }
@@ -2360,9 +2353,9 @@ components:
     ServerSoftware:
       type: object
       description: >-
-        The server software of a runtime-image server (internal/api/cluster.go
-        ServerSoftware). forwarding is velocity when the server takes the proxy's
-        player identity, none when players join it under offline-mode UUIDs.
+        The server software of a runtime-image server. forwarding is velocity
+        when the server takes the proxy's player identity, none when players join
+        it under offline-mode UUIDs.
       required: [type, java, forwarding]
       properties:
         type: { type: string, enum: [paper, purpur, fabric, quilt, forge, neoforge, vanilla, custom] }
@@ -2375,11 +2368,11 @@ components:
     SoftwareRequest:
       type: object
       description: >-
-        Server software to build a server from (internal/api/software.go
-        softwareRequest). Every type but custom names a Minecraft version the
-        upstream offers; build defaults to the recommended one, java to the runtime
-        the version needs (a lower one is refused with 400 java_too_old). custom
-        names a jar already in the server's files, relative to its directory.
+        Server software to build a server from. Every type but custom names a
+        Minecraft version the upstream offers; build defaults to the recommended
+        one, java to the runtime the version needs (a lower one is refused with 400
+        java_too_old). custom names a jar already in the server's files, relative
+        to its directory.
       required: [type]
       properties:
         type: { type: string, enum: [paper, purpur, fabric, quilt, forge, neoforge, vanilla, custom] }
@@ -2406,8 +2399,8 @@ components:
     SessionView:
       type: object
       description: >-
-        One live session, as the account holder and an admin see it
-        (internal/api/repo.go SessionView).
+        One live session, as the account holder and an admin see
+        it.
       required: [token_hash, created_at, expires_at, last_seen_at, user_agent, client_ip]
       properties:
         token_hash:
@@ -2789,7 +2782,7 @@ paths:
       description: >-
         Scrape-only infrastructure route, not a product API: the internal listener is
         ClusterIP-only and a Prometheus scrape carries no token, the same stance as the
-        probes. Serves the felis_* exposition documented in troubleshooting §14; the
+        probes. Serves the felis_* exposition documented in the monitoring guide; the
         external face never serves it.
       x-felis-face: [internal]
       x-felis-tier: public
@@ -3283,7 +3276,7 @@ paths:
     post:
       tags: [servers-internal]
       operationId: internalWake
-      summary: Domain-autostart wake driven by velocity for a joining player (spec §9.1).
+      summary: Domain-autostart wake driven by velocity for a joining player.
       description: >-
         velocity holds no web Principal, so it drives the wake lever with its
         service token, identifying the player by online-mode UUID. Gated by the
@@ -3379,7 +3372,7 @@ paths:
     post:
       tags: [lobby]
       operationId: internalClaim
-      summary: Lobby "Claim & Start" by online-mode UUID (spec §12).
+      summary: Lobby "Claim & Start" by online-mode UUID.
       description: >-
         The felis-paper lobby holds no token, so velocity claims on its behalf,
         binding the unowned server to the player's linked account.
@@ -3496,7 +3489,7 @@ paths:
     post:
       tags: [account-internal]
       operationId: createLinkCode
-      summary: Mint a one-time account-link code for a verified online-mode UUID (spec §10).
+      summary: Mint a one-time account-link code for a verified online-mode UUID.
       description: Internal-only — the code is born from a UUID the web never holds.
       x-felis-face: [internal]
       x-felis-tier: service
@@ -3515,12 +3508,12 @@ paths:
                   type: string
                   enum: [mojang, thirdparty]
                   description: >
-                    Which Yggdrasil authenticated the in-game UUID (spec §10
-                    dual-Yggdrasil). Optional; when omitted it is derived from the
-                    UUID's version nibble (felis-nano rewrites third-party profiles
-                    to UUIDv3; Mojang profiles are v4), defaulting to mojang.
-                    Captured here because only the in-game side sees the
-                    authentication; it is copied onto the link at verify.
+                    Which Yggdrasil authenticated the in-game UUID. Optional; when
+                    omitted it is derived from the UUID's version nibble
+                    (felis-nano rewrites third-party profiles to UUIDv3; Mojang
+                    profiles are v4), defaulting to mojang. Captured here because
+                    only the in-game side sees the authentication; it is copied
+                    onto the link at verify.
       responses:
         '201':
           description: Code minted.
@@ -3552,7 +3545,7 @@ paths:
     get:
       tags: [account-internal]
       operationId: linkStatus
-      summary: Poll whether an in-game UUID has finished linking — the QR scan-to-login completion check (spec §B3).
+      summary: Poll whether an in-game UUID has finished linking — the QR scan-to-login completion check.
       description: >
         Internal-only, read-only. After a new player scans the QR-encoded link code
         and the web verify writes the durable account_links row, velocity polls this
@@ -3586,7 +3579,7 @@ paths:
     post:
       tags: [account-internal]
       operationId: migrateStart
-      summary: Put the account linked to a verified in-game UUID into migrate mode (spec §B3 inherit, in-game side).
+      summary: Put the account linked to a verified in-game UUID into migrate mode.
       description: >
         Internal-only. The in-game /felis migrate command calls this for the running
         player's verified UUID: it resolves the linked account and opens a fresh
@@ -3637,7 +3630,7 @@ paths:
     post:
       tags: [account-internal]
       operationId: reclaimUsername
-      summary: Record a Mojang-priority username reclaim — bar the squatter UUID and stash its data (spec §B3).
+      summary: Record a Mojang-priority username reclaim — bar the squatter UUID and stash its data.
       description: >
         Internal-only. Velocity records a username-collision reclaim: the
         non-genuine squatter UUID is barred and its world/player data stashed for
@@ -3690,7 +3683,7 @@ paths:
     get:
       tags: [account-internal]
       operationId: checkUsernameBlacklist
-      summary: Report whether an in-game UUID was barred by a prior reclaim (spec §B3).
+      summary: Report whether an in-game UUID was barred by a prior reclaim.
       description: >
         Internal-only. The velocity login gate calls it to reject a barred
         squatter before letting them in; the genuine Mojang UUID — same username,
@@ -3720,7 +3713,7 @@ paths:
     get:
       tags: [account-internal]
       operationId: opLoginPending
-      summary: List live pending op.console login requests, oldest first (spec §B).
+      summary: List live pending op.console login requests, oldest first.
       description: >
         Internal-only. Lists the requests awaiting an in-game vouch. Today no plugin
         consumes it — the staff member reads the request id off the op.console page
@@ -3760,15 +3753,15 @@ paths:
     get:
       tags: [account-internal]
       operationId: opLoginShow
-      summary: Show an in-game admin whose op.console login a request is (spec §B).
+      summary: Show an in-game admin whose op.console login a request is.
       description: >
         Internal-only. velocity's /felis web op approve <code> reads this and shows the
         admin the account, its address, and when and from where the sign-in was started,
-        then asks them to confirm by typing the account name (see approve). The
-        approver's online-mode UUID gets the same check as approve (a linked admin or
-        owner, else 403 not_admin), since the command runs for any player and a staff
-        address must not be readable by one. A request that is unknown, expired,
-        approved or consumed is 404.
+        then asks them to confirm by typing the account name and the confirmation number
+        it shows (see approve). The approver's online-mode UUID gets the same check as
+        approve (a linked admin or owner, else 403 not_admin), since the command runs
+        for any player and a staff address must not be readable by one. A request that
+        is unknown, expired, approved or consumed is 404.
       x-felis-face: [internal]
       x-felis-tier: service
       x-felis-callers: [velocity]
@@ -3818,17 +3811,17 @@ paths:
     post:
       tags: [account-internal]
       operationId: opLoginApprove
-      summary: Record an in-game admin's vouch for a pending op.console login (spec §B).
+      summary: Record an in-game admin's vouch for a pending op.console login.
       description: >
         Internal-only second factor: velocity submits the online-mode UUID of the
-        in-game admin running /felis web op approve <code> <username>, and the account
-        name they typed after seeing the request (GET /api/v1/internal/op-login/{id}).
-        The API resolves the UUID to a linked admin or owner account (else 403
-        not_admin), requires the typed name to match the request's account ignoring
-        case (else 409 op_login_mismatch, audited, request left pending) and flips the
-        request approved. A missing or no-longer-pending request is 404. Self-approval
-        is allowed — an online staff member vouching as their own admin identity is a
-        genuine second factor distinct from the mailbox.
+        in-game admin running /felis web op approve <code> <account> <number>, and the
+        account name they typed after seeing the request (GET
+        /api/v1/internal/op-login/{id}). The API resolves the UUID to a linked admin
+        or owner account (else 403 not_admin), requires the typed name to match the
+        request's account ignoring case (else 409 op_login_mismatch, audited, request
+        left pending) and flips the request approved. A missing or no-longer-pending
+        request is 404. Self-approval is allowed — an online staff member vouching as
+        their own admin identity is a genuine second factor distinct from the mailbox.
       x-felis-face: [internal]
       x-felis-tier: service
       x-felis-callers: [velocity]
@@ -4542,7 +4535,7 @@ paths:
     get:
       tags: [console]
       operationId: serverConsole
-      summary: Stream the running pod's log over SSE (spec §8 read, §262). Owner/admin only.
+      summary: Stream the running pod's log over SSE. Owner/admin only.
       x-felis-face: [external]
       x-felis-tier: app
       security: [{ sessionCookie: [] }]
@@ -4781,12 +4774,12 @@ paths:
     get:
       tags: [access]
       operationId: accessPlayers
-      summary: List online players via RCON (spec §7). Owner/admin only.
+      summary: List online players via RCON. Owner/admin only.
       description: >-
         Runs "list" against the live server and returns the online/max tally, a
         best-effort parse of the online player names, and the raw reply. This is
         the only source of WHO is online — Status.Players carries the count alone.
-        The RCON password is never accepted or returned (spec §286).
+        The RCON password is never accepted or returned.
       x-felis-face: [external]
       x-felis-tier: app
       security: [{ sessionCookie: [] }]
@@ -4920,12 +4913,12 @@ paths:
     post:
       tags: [access]
       operationId: accessKick
-      summary: Kick a player off the running server (spec §7). Owner/admin only.
+      summary: Kick a player off the running server. Owner/admin only.
       description: >-
         Translates to the RCON "kick <player>" command. Unlike ban it does not
         block rejoining. Carries no reason field (a free-text reason would be an
         injection vector; the audit log records intent). The RCON password is
-        never accepted or returned (spec §286).
+        never accepted or returned.
       x-felis-face: [external]
       x-felis-tier: app
       security: [{ sessionCookie: [] }]
@@ -4972,13 +4965,12 @@ paths:
     post:
       tags: [access]
       operationId: accessPermission
-      summary: Set or unset a LuckPerms permission node (spec §7). Owner/admin only.
+      summary: Set or unset a LuckPerms permission node. Owner/admin only.
       description: >-
         Translates to "lp user <player> permission set <node> <true|false>
         [world=<world>]" (or unset). An omitted value defaults to true (grant),
         not false (deny). Player, node and world are charset-validated before the
-        command is assembled. The RCON password is never accepted or returned
-        (spec §286).
+        command is assembled. The RCON password is never accepted or returned.
       x-felis-face: [external]
       x-felis-tier: app
       security: [{ sessionCookie: [] }]
@@ -5023,11 +5015,11 @@ paths:
     post:
       tags: [access]
       operationId: accessGroup
-      summary: Add or remove a player's LuckPerms parent group (spec §7). Owner/admin only.
+      summary: Add or remove a player's LuckPerms parent group. Owner/admin only.
       description: >-
         Translates to "lp user <player> parent add|remove <group>". Player and
         group are charset-validated before the command is assembled. The RCON
-        password is never accepted or returned (spec §286).
+        password is never accepted or returned.
       x-felis-face: [external]
       x-felis-tier: app
       security: [{ sessionCookie: [] }]
@@ -5070,7 +5062,7 @@ paths:
     get:
       tags: [access]
       operationId: accessLuckPermsInfo
-      summary: Read a player's LuckPerms groups and permission nodes (spec §7). Owner/admin only.
+      summary: Read a player's LuckPerms groups and permission nodes. Owner/admin only.
       description: >-
         Translates to "lp user <player> permission info" over RCON and parses the
         paginated, colour-coded reply (up to 10 pages) into structured entries.
@@ -5436,7 +5428,7 @@ paths:
     post:
       tags: [auth]
       operationId: authOptions
-      summary: Identifier-first login discovery — which methods can this email use (spec §B, #71).
+      summary: Identifier-first login discovery — which methods can this email use.
       description: >-
         Public, pre-session discovery for the SPA's identifier-first form: given a typed
         email, report which console login methods the account can use (passkey and/or
@@ -5499,7 +5491,7 @@ paths:
     post:
       tags: [auth]
       operationId: passkeyLoginBegin
-      summary: Begin a passwordless passkey (WebAuthn) login (spec §14, §B).
+      summary: Begin a passwordless passkey (WebAuthn) login.
       description: >-
         First leg of the public, pre-session passkey assertion door: the caller
         supplies the email that selects the account and, on success, receives the raw
@@ -5567,7 +5559,7 @@ paths:
     post:
       tags: [auth]
       operationId: passkeyLoginFinish
-      summary: Complete a passkey (WebAuthn) login and mint a session (spec §14, §B).
+      summary: Complete a passkey (WebAuthn) login and mint a session.
       description: >-
         Second leg of the public passkey door: the caller returns the email (to
         re-select the account) and the raw navigator.credentials.get() assertion. The
@@ -5641,7 +5633,7 @@ paths:
     post:
       tags: [auth]
       operationId: passkeyLoginDiscoverableBegin
-      summary: Begin a usernameless (discoverable) passkey login (spec §14, §B, task #40).
+      summary: Begin a usernameless (discoverable) passkey login.
       description: >-
         First leg of the truly from-zero passkey door: unlike the email-first sibling
         above, the caller supplies NO identifier — the request has no body (only the
@@ -5716,7 +5708,7 @@ paths:
     post:
       tags: [auth]
       operationId: passkeyLoginDiscoverableFinish
-      summary: Complete a usernameless (discoverable) passkey login and mint a session (spec §14, §B, task #40).
+      summary: Complete a usernameless (discoverable) passkey login and mint a session.
       description: >-
         Second leg of the from-zero door: the caller returns the opaque login_id from
         begin (the only link to the stashed challenge, since it is not user-keyed) and
@@ -5794,7 +5786,7 @@ paths:
     post:
       tags: [auth]
       operationId: loginEmailStart
-      summary: Begin a passwordless email-OTP login — mail a one-time code (spec §B).
+      summary: Begin a passwordless email-OTP login — mail a one-time code.
       description: >-
         Public, pre-session console door: the caller supplies an email and, if it
         resolves to a verified account, a one-time code is mailed under the login
@@ -5865,7 +5857,7 @@ paths:
     post:
       tags: [auth]
       operationId: loginEmailVerify
-      summary: Redeem an email-OTP login code into a session (spec §B).
+      summary: Redeem an email-OTP login code into a session.
       description: >-
         Public, pre-session: resolves the address to an account, verifies the code
         under the login purpose, and on success mints a host-only __Host-felis_session. An
@@ -5926,7 +5918,7 @@ paths:
     post:
       tags: [auth]
       operationId: opLoginStart
-      summary: Begin an op.console staff login — mail an OTP, open an approval request (spec §B).
+      summary: Begin an op.console staff login — mail an OTP, open an approval request.
       description: >-
         Public, pre-session first leg of the two-factor operator door: resolves the
         staff address, opens an op_login request, and mails a one-time code under the
@@ -5997,7 +5989,7 @@ paths:
     get:
       tags: [auth]
       operationId: opLoginStatus
-      summary: Poll whether an op.console login request has been approved in-game (spec §B).
+      summary: Poll whether an op.console login request has been approved in-game.
       description: >-
         Public, pre-session read the browser polls after start. Returns approved:true
         only for a genuinely approved, live, unconsumed request; every other case —
@@ -6029,7 +6021,7 @@ paths:
     post:
       tags: [auth]
       operationId: opLoginFinish
-      summary: Redeem an approved op.console request plus its mailed code into a staff session (spec §B).
+      summary: Redeem an approved op.console request plus its mailed code into a staff session.
       description: >-
         Public, pre-session final leg: mints a host-only staff session only when BOTH
         factors have landed — the request is approved-and-live AND the mailed code
@@ -6089,7 +6081,7 @@ paths:
     post:
       tags: [auth]
       operationId: setupRedeem
-      summary: Redeem a one-time setup token into a lockdown session (spec §B).
+      summary: Redeem a one-time setup token into a lockdown session.
       description: >-
         Public, pre-session first-run door: consumes the one-time setup token minted by
         the felis TUI (stored and looked up by SHA-256 hash, like session cookies),
@@ -6160,7 +6152,7 @@ paths:
     get:
       tags: [auth]
       operationId: setupStatus
-      summary: Report the caller's own setup progress (spec §B).
+      summary: Report the caller's own setup progress.
       description: >-
         App-tier read the SPA polls after each setup wizard step (email verify, passkey
         enroll) to decide whether the first-run lockdown can lift. It reads only the
@@ -6349,9 +6341,9 @@ paths:
       operationId: logout
       summary: Revoke the current local session and clear the cookie.
       description: >-
-        Revokes the presented session and clears the cookie (spec §B). Mounted
-        Public and idempotent: it reads the cookie directly, so it works even when
-        the session has already expired and never errors on a missing one.
+        Revokes the presented session and clears the cookie. Mounted Public and
+        idempotent: it reads the cookie directly, so it works even when the
+        session has already expired and never errors on a missing one.
       x-felis-face: [external]
       x-felis-tier: public
       security: []
@@ -6370,11 +6362,11 @@ paths:
     post:
       tags: [auth]
       operationId: bindRedeem
-      summary: Redeem a Bind Code into a player account + session (public console bootstrap, spec §10/§B).
+      summary: Redeem a binding code into a player account + session (public console bootstrap).
       description: >-
         The one public, pre-account entrypoint of the player console
-        (console.<root_domain>): an account-less player redeems the one-time Bind
-        Code they generated in the in-game Login Lobby, and the platform creates their
+        (console.<root_domain>): an account-less player redeems the one-time
+        binding code they generated in the in-game Login Lobby, and the platform creates their
         player account (role=user), binds it to the verified in-game UUID, and mints a
         host-only session cookie. Safe to expose unauthenticated because the code is
         minted internal-face only, against an online-mode-verified UUID, with a short
@@ -8021,14 +8013,15 @@ paths:
     get:
       tags: [admin-servers]
       operationId: fleet
-      summary: The SysAdmin cockpit's fleet-wide server list (admin; cockpit extension, not a spec §7 route).
+      summary: List every server on the platform (admin).
       description: >-
         Every MinecraftServer's CRD+status lifecycle view, for the SysAdmin
         FleetTable. Admin-tier — it reads every owner's server. A path distinct
         from the internal velocity GET /api/v1/servers because one {method, path}
-        cannot carry both the service and admin tiers. Lifecycle is CRD truth (§1);
-        the owner is the only business field, joined READ-ONLY from Postgres (§6)
-        for display — best-effort, so a Postgres blip degrades to owner-less rows.
+        cannot carry both the service and admin tiers. Lifecycle comes from the
+        custom resource; the owner is the only business field, joined read-only
+        from Postgres for display — best-effort, so a Postgres blip degrades to
+        owner-less rows.
       x-felis-face: [external]
       x-felis-tier: admin
       security: [{ sessionCookie: [] }]
@@ -10943,7 +10936,7 @@ paths:
     post:
       tags: [account]
       operationId: linkStart
-      summary: Report account-link status and in-game instructions (web side, spec §10).
+      summary: Report account-link status and in-game instructions (web side).
       x-felis-face: [external]
       x-felis-tier: app
       x-felis-setup-allowed: true
@@ -11097,7 +11090,7 @@ paths:
     post:
       tags: [account]
       operationId: emailOtpStart
-      summary: Mint and deliver an email one-time code for the caller (web onboarding, spec §B2).
+      summary: Mint and deliver an email one-time code for the caller (web onboarding).
       description: >
         Generates a one-time code bound to the authenticated principal and the
         supplied address, persists only its hash, and delivers it out of band. The
@@ -11154,7 +11147,7 @@ paths:
     post:
       tags: [account]
       operationId: emailOtpVerify
-      summary: Redeem an email one-time code and mark the caller's email verified (spec §B2).
+      summary: Redeem an email one-time code and mark the caller's email verified.
       description: >
         Consumes a previously delivered code for the authenticated principal. On
         success the user's email is written and email_verified is set true. When the
@@ -11214,7 +11207,7 @@ paths:
     post:
       tags: [account]
       operationId: setEmail
-      summary: Record the caller's email WITHOUT verifying it (setup bootstrap, spec §B2).
+      summary: Record the caller's email WITHOUT verifying it (setup bootstrap).
       description: >
         Writes the supplied address to the authenticated principal's user row and
         clears email_verified (already false for a fresh Owner). The setup bootstrap
@@ -11262,7 +11255,7 @@ paths:
     post:
       tags: [account]
       operationId: passkeyRegisterBegin
-      summary: Begin a passkey (WebAuthn) registration ceremony for the caller (spec §14, Phase 6 bind).
+      summary: Begin a passkey (WebAuthn) registration ceremony for the caller.
       description: >
         Mints a credential-creation challenge bound to the authenticated principal,
         stashes the server-side ceremony state under a short TTL, and returns the
@@ -11295,7 +11288,7 @@ paths:
     post:
       tags: [account]
       operationId: passkeyRegisterFinish
-      summary: Finish a passkey registration ceremony and bind the credential (spec §14, Phase 6 bind).
+      summary: Finish a passkey registration ceremony and bind the credential.
       description: >
         Consumes the caller's live registration challenge (single-use), verifies the
         authenticator's attestation against the server-stashed ceremony state, and
@@ -11347,7 +11340,7 @@ paths:
     get:
       tags: [account]
       operationId: passkeyList
-      summary: List the passkeys the caller has bound (spec §14, Phase 6 bind).
+      summary: List the passkeys the caller has bound.
       description: >
         Returns the authenticated principal's own bound passkeys, newest first, as
         display projections (never the public key). Reading the credential list does
@@ -11375,7 +11368,7 @@ paths:
     delete:
       tags: [account]
       operationId: passkeyDelete
-      summary: Unbind one of the caller's passkeys (spec §14, Phase 6 bind).
+      summary: Unbind one of the caller's passkeys.
       description: >
         Removes a passkey scoped to the authenticated principal, so a caller can only
         unbind their OWN credential. An unknown or cross-user id is a 404; it never
@@ -11609,7 +11602,7 @@ paths:
     get:
       tags: [account]
       operationId: migrateStatus
-      summary: Report the caller's active account-migration and where it is in the flow (spec §B3 inherit, web side).
+      summary: Report the caller's active account-migration and where it is in the flow.
       description: >
         Read-only. Returns the live migration whose source is the authenticated
         principal, if any, so the web onboarding can resume the flow: whether a
@@ -11652,7 +11645,7 @@ paths:
     post:
       tags: [account]
       operationId: migrateConfirmOtpStart
-      summary: Send a fresh email one-time code to confirm control of the migrating source account (spec §B3 step-up).
+      summary: Send a fresh email one-time code to confirm control of the migrating source account.
       description: >
         Opens the email-OTP confirmation factor for the caller's initiated migration.
         This is a FRESH step-up bound to the migrate purpose, never mere session
@@ -11706,7 +11699,7 @@ paths:
     post:
       tags: [account]
       operationId: migrateConfirmOtpVerify
-      summary: Redeem the email one-time code and confirm the migration (spec §B3 step-up).
+      summary: Redeem the email one-time code and confirm the migration.
       description: >
         Consumes the fresh migrate-purpose email code for the caller's initiated
         migration and advances it to confirmed with confirm_factor email_otp. Too many
@@ -11765,7 +11758,7 @@ paths:
     post:
       tags: [account]
       operationId: migrateConfirmPasskeyBegin
-      summary: Begin a fresh passkey assertion to confirm control of the migrating source account (spec §B3 step-up).
+      summary: Begin a fresh passkey assertion to confirm control of the migrating source account.
       description: >
         Returns WebAuthn assertion request options for the caller's own enrolled
         passkeys, bound to a fresh migrate-purpose challenge. This is the forced factor
@@ -11799,7 +11792,7 @@ paths:
     post:
       tags: [account]
       operationId: migrateConfirmPasskeyFinish
-      summary: Finish the passkey assertion and confirm the migration (spec §B3 step-up).
+      summary: Finish the passkey assertion and confirm the migration.
       description: >
         Verifies the WebAuthn assertion against the fresh migrate-purpose challenge and,
         like the login door, applies the per-credential user-verification check and the
@@ -11849,7 +11842,7 @@ paths:
     post:
       tags: [account]
       operationId: migrateIssueCode
-      summary: Name the target account and mint the one-time migration code (spec §B3 inherit).
+      summary: Name the target account and mint the one-time migration code.
       description: >
         For a migration confirmed by a step-up in this same session within the last
         10 minutes, binds the named target account and mints a single one-time code
@@ -11907,7 +11900,7 @@ paths:
     post:
       tags: [account]
       operationId: migrateRedeem
-      summary: Redeem a migration code as the named target and inherit the source's owned servers (spec §B3 inherit).
+      summary: Redeem a migration code as the named target and inherit the source's owned servers.
       description: >
         The authenticated caller — who must be the target named at issue time — spends
         the one-time code. In a single atomic step the source's owned servers are
@@ -11960,7 +11953,7 @@ paths:
     post:
       tags: [submissions]
       operationId: createSubmission
-      summary: Submit a modpack for admin review (user side; user-directed lane over §16). Starts no build.
+      summary: Submit a modpack for admin review (user side). Starts no build.
       x-felis-face: [external]
       x-felis-tier: app
       security: [{ sessionCookie: [] }]
@@ -12003,7 +11996,7 @@ paths:
     get:
       tags: [submissions]
       operationId: mySubmissions
-      summary: List the caller's own modpack submissions with each linked build's outcome (user-directed lane over §16).
+      summary: List the caller's own modpack submissions with each linked build's outcome.
       x-felis-face: [external]
       x-felis-tier: app
       security: [{ sessionCookie: [] }]
@@ -12078,7 +12071,7 @@ paths:
     post:
       tags: [submissions]
       operationId: uploadSubmissionContext
-      summary: Upload the modpack build context for your own pending submission (user side; user-directed lane over §16).
+      summary: Upload the modpack build context for your own pending submission (user side).
       description: >-
         The request body IS the raw gzip build context (context.tar.gz) — not
         JSON, not multipart — streamed to the platform-derived, id-namespaced
@@ -12305,7 +12298,7 @@ paths:
     delete:
       tags: [submissions]
       operationId: withdrawSubmission
-      summary: Withdraw your own pending submission (user side; user-directed lane over §16).
+      summary: Withdraw your own pending submission (user side).
       description: >-
         Retracts the caller's own submission while it is still pending review:
         the row and its uploaded build context are deleted, freeing the pending
@@ -12585,7 +12578,7 @@ paths:
     get:
       tags: [images]
       operationId: buildLogs
-      summary: Stream a build's Job log over SSE (admin, spec §16 / §416).
+      summary: Stream a build's Job log over SSE (admin).
       x-felis-face: [external]
       x-felis-tier: admin
       security: [{ sessionCookie: [] }]
@@ -12815,7 +12808,7 @@ paths:
     get:
       tags: [submissions]
       operationId: listSubmissions
-      summary: The admin review queue — every user's modpack submissions (admin; user-directed lane over §16).
+      summary: The admin review queue — every user's modpack submissions (admin).
       x-felis-face: [external]
       x-felis-tier: admin
       security: [{ sessionCookie: [] }]
@@ -12863,8 +12856,8 @@ paths:
       tags: [submissions]
       operationId: approveSubmission
       summary: >-
-        Approve a submission and start its Trivy-gated build (admin; user-directed lane over §16).
-        Approval is layered in front of the scan, never instead of it.
+        Approve a submission and start its Trivy-gated build (admin). Approval is layered in front
+        of the scan, never instead of it.
       x-felis-face: [external]
       x-felis-tier: admin
       security: [{ sessionCookie: [] }]
@@ -12912,7 +12905,7 @@ paths:
     get:
       tags: [submissions]
       operationId: downloadSubmissionContext
-      summary: Download a submission's uploaded build context (admin; user-directed lane over §16).
+      summary: Download a submission's uploaded build context (admin).
       description: >-
         The reviewer's read path to the artifact they are about to approve: the
         executed Dockerfile lives inside this tarball (Kaniko runs the context's
@@ -12948,7 +12941,7 @@ paths:
     post:
       tags: [submissions]
       operationId: rejectSubmission
-      summary: Reject a submission with a required reason (admin; user-directed lane over §16). Starts no build.
+      summary: Reject a submission with a required reason (admin). Starts no build.
       x-felis-face: [external]
       x-felis-tier: admin
       security: [{ sessionCookie: [] }]
@@ -12989,7 +12982,7 @@ paths:
     delete:
       tags: [submissions]
       operationId: deleteSubmission
-      summary: Retire a submission outright — row and uploaded context (admin; user-directed lane over §16).
+      summary: Retire a submission outright — row and uploaded context (admin).
       description: >-
         Removes the submission and its uploaded build context, any status — the
         lane's only lifecycle valve, and the path that reclaims a rejected or
