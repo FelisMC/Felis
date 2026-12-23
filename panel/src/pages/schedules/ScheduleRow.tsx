@@ -7,7 +7,7 @@ import { formatAbsolute, formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { Schedule } from "@/lib/types";
 import { commandsOf, detailText, progress, RESULT_STYLE, STEP_ICONS, stepsText, summary, titleOf } from "./schedule.utils";
-import { Why } from "./ScheduleDialog";
+import { Why } from "./ScheduleStepsFieldset";
 
 export function ScheduleRow({
   s,

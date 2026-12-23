@@ -20,7 +20,6 @@ import { cn } from "@/lib/utils";
 import type { FileTask, Naming } from "./serverFiles.utils";
 
 export function FileBrowserToolbar({
-  name,
   dir,
   readOnly,
   segments,
@@ -47,7 +46,6 @@ export function FileBrowserToolbar({
   onOpenUrlDialog,
   onRefresh,
 }: {
-  name: string;
   dir: string;
   readOnly: boolean;
   segments: string[];
@@ -63,7 +61,7 @@ export function FileBrowserToolbar({
   onSearch: (e: FormEvent) => void;
   onLoadDir: (path: string, cached?: boolean) => void;
   onAddFiles: (files: readonly File[]) => void;
-  clipboard: { server: string; op: "copy" | "move"; paths: string[] } | null;
+  clipboard: { op: "copy" | "move"; paths: string[] } | null;
   onBeginTask: (request: FileTask) => void;
   checked: ReadonlySet<string>;
   onCopyPaths: (op: "copy" | "move", paths: string[]) => void;
@@ -237,7 +235,7 @@ export function FileBrowserToolbar({
             {t("clear_search")}
           </Button>
         )}
-        {!readOnly && clipboard?.server === name && (
+        {!readOnly && clipboard && (
           <Button
             size="sm"
             variant="outline"

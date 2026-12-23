@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { FolderOpen, Info, Loader2, RefreshCw, Trash2, Upload } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -19,28 +19,18 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { api, errorCode, humanizeError } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
 import { STATUS_POLL_FAST_MS, useAsync, usePolling, useUnsavedGuard, type ActionMessage } from "@/lib/hooks";
-import { canManageRole, ownershipPending, resolveServerAccessRole } from "@/lib/ownership";
-import { useTier } from "@/lib/tier";
 import type { ServerExtension } from "@/lib/types";
+import { useServer } from "@/pages/ServerLayout";
 
 const LOADER_LABELS: Record<string, string> = { bukkit: "Bukkit", paper: "Paper", fabric: "Fabric", quilt: "Quilt", forge: "Forge", neoforge: "NeoForge", velocity: "Velocity" };
 
 export function ServerExtensions() {
-  const { name = "" } = useParams();
-  return <InstalledExtensions key={name} name={name} />;
-}
-
-function InstalledExtensions({ name }: { name: string }) {
+  const { name, data: status, error: statusError, reload: reloadStatus, canManage } = useServer();
   const { t } = useTranslation("servers");
-  const { isAdmin, loading: tierLoading } = useTier();
-  const status = useAsync(() => api.status(name), [name]);
-  const mine = useAsync(() => isAdmin ? Promise.resolve([]) : api.myServers(), [name, isAdmin]);
-  const pending = ownershipPending(tierLoading, isAdmin, mine.data, mine.error);
-  const owned = status.data ? canManageRole(resolveServerAccessRole(isAdmin, status.data, mine.data, name)) : false;
-  const live = status.data?.phase === "Running" && status.data.desiredState === "Running";
-  const accessible = status.data?.phase === "Stopped" || live;
-  const enabled = owned && !pending && accessible;
-  const world = useFileWorldConfirmation(name, owned, live);
+  const live = status.phase === "Running" && status.desiredState === "Running";
+  const accessible = status.phase === "Stopped" || live;
+  const enabled = canManage && accessible;
+  const world = useFileWorldConfirmation(name, canManage, live);
   const listing = useAsync(() => enabled ? api.listServerExtensions(name) : Promise.resolve(null), [name, enabled]);
   const { reload: reloadExtensions } = listing;
   const { reload: reloadWorlds } = world;
@@ -52,7 +42,7 @@ function InstalledExtensions({ name }: { name: string }) {
   const landed = useRef(false);
   const fileOps = useFileOps(name, enabled, listing.reload);
   const jobs = useWorldJobs(name, enabled, listing.reload);
-  const held = !enabled || status.error != null || changing !== null || fileOps.running || jobs.holder !== null;
+  const held = !enabled || statusError != null || changing !== null || fileOps.running || jobs.holder !== null;
   const uploads = useUploads(name, {
     onLanded: () => { landed.current = true; },
     onOp: fileOps.ignore,
@@ -64,7 +54,7 @@ function InstalledExtensions({ name }: { name: string }) {
   });
   const busy = held || uploads.busy;
   useUnsavedGuard(uploads.busy);
-  usePolling(status.reload, STATUS_POLL_FAST_MS);
+  usePolling(reloadStatus, STATUS_POLL_FAST_MS);
   useEffect(() => {
     if (uploads.busy || !landed.current) return;
     landed.current = false;
@@ -132,16 +122,10 @@ function InstalledExtensions({ name }: { name: string }) {
   }
 
   const entries = listing.data?.entries ?? [];
-  if (status.loading && !status.data) return <Loading />;
-  if (status.error && !status.data) return <ErrorState error={status.error} onRetry={status.reload} />;
-  if (!status.data) return null;
   function renderBody() {
-    if (pending) return <Loading />;
-    if (mine.error) return <ErrorState error={mine.error} onRetry={mine.reload} />;
-    if (!owned) return <NotYours title={t("extensions_not_yours_title")} body={t("extensions_not_yours_body")} />;
+    if (!canManage) return <NotYours title={t("extensions_not_yours_title")} body={t("extensions_not_yours_body")} />;
     return (
       <div className="space-y-4">
-        {status.error != null && <RefreshError error={status.error} />}
         {live && (
           <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
             <Info className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />

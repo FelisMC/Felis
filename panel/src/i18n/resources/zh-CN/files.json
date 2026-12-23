@@ -35,7 +35,6 @@
   "discard_prompt": "放弃未保存的修改？",
   "discard": "放弃修改",
   "keep_editing": "继续编辑",
-  "status_refresh_failed": "刷新服务器状态失败，页面显示的可能不是最新状态：{{reason}}",
   "col_actions": "操作",
   "new_file": "新建文件",
   "new_folder": "新建文件夹",

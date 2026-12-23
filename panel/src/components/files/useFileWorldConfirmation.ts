@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { base64ToBytes } from "@/lib/base64";
@@ -40,10 +40,6 @@ export function useFileWorldConfirmation(server: string, owned: boolean, live: b
     },
     [server],
   );
-  useEffect(() => {
-    confirmedRef.current = remembered(server);
-    setConfirmedState(confirmedRef.current);
-  }, [server]);
   const [pending, setPending] = useState<(() => void) | null>(null);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- Retain observed directory names until the next server run.
   const known = useMemo(() => new Set<string>(), [server, live]);

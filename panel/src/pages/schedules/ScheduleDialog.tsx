@@ -11,7 +11,7 @@ import { InlineError } from "@/components/MessageLine";
 import { api, humanizeError } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { Schedule, ScheduleStep, ScheduleStepType, ScheduleWarnMinutes } from "@/lib/types";
-import { FieldNote, ScheduleStepsFieldset, Why } from "./ScheduleStepsFieldset";
+import { FieldNote, ScheduleStepsFieldset } from "./ScheduleStepsFieldset";
 import { ScheduleTimingFields } from "./ScheduleTimingFields";
 import {
   browserZone,
@@ -33,8 +33,6 @@ import {
   type Form,
   type StepDraft,
 } from "./schedule.utils";
-
-export { Why };
 
 /** ScheduleDialog stays open on a refusal and shows the server's reason above its buttons. */
 export function ScheduleDialog({

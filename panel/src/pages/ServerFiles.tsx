@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { useParams, useSearchParams } from "react-router-dom";
+import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Info, Snowflake, Square, Upload } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { FileActionDialogs } from "@/components/files/FileActionDialogs";
@@ -22,30 +22,25 @@ import { TabHeader } from "@/components/TabHeader";
 import { MessageLine } from "@/components/MessageLine";
 import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
-import { api, humanizeError } from "@/lib/api";
-import { STATUS_POLL_FAST_MS, useAsync, usePolling, type ActionMessage } from "@/lib/hooks";
-import { canManageRole, loginOwnerOnly, ownershipPending, resolveServerAccessRole } from "@/lib/ownership";
+import { STATUS_POLL_FAST_MS, usePolling, type ActionMessage } from "@/lib/hooks";
+import { loginOwnerOnly } from "@/lib/ownership";
 import { useTier } from "@/lib/tier";
 import { cn } from "@/lib/utils";
+import { useServer } from "@/pages/ServerLayout";
 
 export function ServerFiles() {
-  const { name = "" } = useParams();
+  const { name, data: status, error: statusError, reload: reloadStatus, canManage } = useServer();
   const [params] = useSearchParams();
   const { t, i18n } = useTranslation("files");
   const locale = i18n.language;
-  const { isAdmin, isOwner, loading: tierLoading } = useTier();
+  const { isOwner } = useTier();
   const readOnly = loginOwnerOnly(name, isOwner);
 
-  const statusQ = useAsync(() => api.status(name), [name]);
-  const mineQ = useAsync(() => (isAdmin ? Promise.resolve([]) : api.myServers()), [isAdmin, name]);
-  const pending = ownershipPending(tierLoading, isAdmin, mineQ.data, mineQ.error);
-  const owned = statusQ.data ? canManageRole(resolveServerAccessRole(isAdmin, statusQ.data, mineQ.data, name)) : false;
-  const stopped = statusQ.data?.phase === "Stopped";
-  const live = statusQ.data?.phase === "Running" && statusQ.data.desiredState === "Running";
-  const accessible = stopped || live;
-  const hibernated = statusQ.data?.desiredState === "Hibernated";
+  const live = status.phase === "Running" && status.desiredState === "Running";
+  const accessible = status.phase === "Stopped" || live;
+  const hibernated = status.desiredState === "Hibernated";
 
-  const world = useFileWorldConfirmation(name, owned, live);
+  const world = useFileWorldConfirmation(name, canManage, live);
   const { confirmed: worldConfirmed, setConfirmed: setWorldConfirmed,
     requireConfirmation: requireWorldConfirmation, reload: reloadWorlds } = world;
 
@@ -67,18 +62,18 @@ export function ServerFiles() {
   const listing = useDirectoryListing({
     name,
     initialDir: params.get("path") ?? "",
-    owned,
+    owned: canManage,
     accessible,
     setChecked,
     setMenuPath,
     setMsg,
   });
-  usePolling(statusQ.reload, STATUS_POLL_FAST_MS);
+  usePolling(reloadStatus, STATUS_POLL_FAST_MS);
 
   const actions = useFileActions({
     name,
     dir: listing.dir,
-    owned,
+    owned: canManage,
     accessible,
     entries: listing.entries,
     free: listing.free,
@@ -93,11 +88,9 @@ export function ServerFiles() {
   const editor = useFileEditor({
     name,
     dir: listing.dir,
-    owned,
     readOnly,
-    pending,
     accessible,
-    statusError: !!statusQ.error,
+    statusError: statusError != null,
     changing: actions.changing,
     waitTitle: actions.waitTitle,
     load: listing.load,
@@ -119,16 +112,6 @@ export function ServerFiles() {
     setMsg,
   });
 
-  const { resetActionsOnServerChange } = actions;
-  const { resetEditorOnServerChange } = editor;
-  useEffect(() => {
-    resetActionsOnServerChange();
-    resetEditorOnServerChange();
-    setChecked(new Set());
-    setMenuPath(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- Reset only when switching servers; hook reset callbacks are intentionally excluded.
-  }, [name]);
-
   const draggingFiles = (e: React.DragEvent) => !readOnly && Array.from(e.dataTransfer.types).includes("Files");
 
   function selectAll(value: boolean) {
@@ -137,15 +120,10 @@ export function ServerFiles() {
     if (value && entries.length > 500) setMsg({ kind: "error", text: t("selection_limit") });
   }
 
-  if (statusQ.loading && !statusQ.data) return <Loading />;
-  if (statusQ.error && !statusQ.data) return <ErrorState error={statusQ.error} onRetry={statusQ.reload} />;
-  if (!statusQ.data) return null;
-  const statusData = statusQ.data;
-  const header = <TabHeader description={t("servers:files_link_desc")} />;
   const diskCard = (
     <div className="space-y-2">
-      <DiskUsage disk={statusQ.error && statusData.disk ? { ...statusData.disk, stale: true } : statusData.disk} diskFull={statusData.diskFull} />
-      {statusData.diskFull && <p className="text-xs text-muted-foreground">{t("disk_cleanup_hint")}</p>}
+      <DiskUsage disk={statusError && status.disk ? { ...status.disk, stale: true } : status.disk} diskFull={status.diskFull} />
+      {status.diskFull && <p className="text-xs text-muted-foreground">{t("disk_cleanup_hint")}</p>}
     </div>
   );
 
@@ -163,15 +141,15 @@ export function ServerFiles() {
             </div>
             <PowerButton
               name={name}
-              phase={statusData.phase}
-              desiredState={statusData.desiredState}
-              failed={startFailure(statusData) !== null}
-              playersOnline={statusData.playersOnline}
-              playerCountUnknown={statusData.playerCountUnknown}
-              retiring={statusData.retiring}
-              diskFull={statusData.diskFull}
+              phase={status.phase}
+              desiredState={status.desiredState}
+              failed={startFailure(status) !== null}
+              playersOnline={status.playersOnline}
+              playerCountUnknown={status.playerCountUnknown}
+              retiring={status.retiring}
+              diskFull={status.diskFull}
               stopOnly={!hibernated}
-              onChanged={statusQ.reload}
+              onChanged={reloadStatus}
               className="items-center"
             />
           </CardContent>
@@ -201,7 +179,6 @@ export function ServerFiles() {
         )}
         <CardContent className="p-0">
           <FileBrowserToolbar
-            name={name}
             dir={listing.dir}
             readOnly={readOnly}
             segments={listing.dir === "" ? [] : listing.dir.split("/")}
@@ -267,12 +244,10 @@ export function ServerFiles() {
   }
 
   function renderFilesPageContent() {
-    if (pending) return <Loading />;
-    if (mineQ.error) return <ErrorState error={mineQ.error} onRetry={mineQ.reload} />;
-    if (!owned) return <NotYours title={t("not_yours_title")} body={t("not_yours_body")} />;
+    if (!canManage) return <NotYours title={t("not_yours_title")} body={t("not_yours_body")} />;
     return (
       <div className="space-y-4">
-        {statusData.diskFull && diskCard}
+        {status.diskFull && diskCard}
         {readOnly && (
           <p role="status" className="flex items-start gap-2 text-xs text-muted-foreground">
             <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -286,18 +261,15 @@ export function ServerFiles() {
           </p>
         )}
         {msg && <MessageLine kind={msg.kind} message={msg.text} />}
-        {statusQ.error != null && (
-          <MessageLine kind="error" message={t("status_refresh_failed", { reason: humanizeError(statusQ.error) })} />
-        )}
         {renderAccessibleFiles()}
-        {!statusData.diskFull && diskCard}
+        {!status.diskFull && diskCard}
       </div>
     );
   }
 
   return (
     <>
-      {header}
+      <TabHeader description={t("servers:files_link_desc")} />
       {renderFilesPageContent()}
       <FileEditorDialog
         name={name}
@@ -332,10 +304,9 @@ export function ServerFiles() {
         name={name}
         dir={listing.dir}
         live={live}
-        pending={pending}
-        owned={owned}
+        owned={canManage}
         accessible={accessible}
-        statusError={!!statusQ.error}
+        statusError={statusError != null}
         changing={actions.changing}
         entries={listing.entries}
         checked={checked}

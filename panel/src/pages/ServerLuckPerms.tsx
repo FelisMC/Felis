@@ -1,17 +1,15 @@
 import { useState } from "react";
-import { useParams } from "react-router-dom";
 import { Shield } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Callout } from "@/components/ui/callout";
 import { Card } from "@/components/ui/card";
 import { shownPhase, startFailure } from "@/components/phase.utils";
-import { Loading, ErrorState, NotYours, NotRunning, RefreshError } from "@/components/States";
+import { NotYours, NotRunning } from "@/components/States";
 import { TabHeader } from "@/components/TabHeader";
 import { api, humanizeError } from "@/lib/api";
 import { STATUS_POLL_SLOW_MS, STATUS_POLL_FAST_MS, useAsync, usePolling } from "@/lib/hooks";
-import { useTier } from "@/lib/tier";
-import { canManageRole, ownershipPending, resolveServerAccessRole } from "@/lib/ownership";
 import { cn } from "@/lib/utils";
+import { useServer } from "@/pages/ServerLayout";
 import { LuckPermsGroupsCard } from "./luckperms/LuckPermsGroupsCard";
 import { LuckPermsHistoryCard } from "./luckperms/LuckPermsHistoryCard";
 import { LuckPermsPermissionsCard } from "./luckperms/LuckPermsPermissionsCard";
@@ -19,21 +17,13 @@ import { LuckPermsPlayerSidebar } from "./luckperms/LuckPermsPlayerSidebar";
 import { useLuckPermsEditor } from "./luckperms/useLuckPermsEditor";
 
 export function ServerLuckPerms() {
-  const { name = "" } = useParams();
+  const { name, data, reload, canManage } = useServer();
   const { t } = useTranslation("servers");
-  const { isAdmin, loading: tierLoading } = useTier();
-
-  const { data, error, loading, reload } = useAsync(() => api.status(name), [name]);
+  const phase = shownPhase(data);
   // Switching back to NotRunning relies on periodic polling when the server stops out-of-band.
-  usePolling(reload, data && shownPhase(data) === "Running" ? STATUS_POLL_SLOW_MS : STATUS_POLL_FAST_MS);
+  usePolling(reload, phase === "Running" ? STATUS_POLL_SLOW_MS : STATUS_POLL_FAST_MS);
 
-  const {
-    data: mine,
-    error: mineError,
-    reload: reloadMine,
-  } = useAsync(() => (isAdmin ? Promise.resolve([]) : api.myServers()), [isAdmin, name]);
-
-  const running = data?.phase === "Running";
+  const running = canManage && phase === "Running";
   const { data: playersData, loading: playersLoading } = useAsync(
     () => (running ? api.accessPlayers(name) : Promise.resolve(null)),
     [name, running],
@@ -65,60 +55,31 @@ export function ServerLuckPerms() {
     reloadLp,
   });
 
-  if (loading && !data) {
+  const header = <TabHeader description={t("luckperms_desc")} />;
+  if (!canManage) {
     return (
       <>
-        <Loading />
+        {header}
+        <NotYours title={t("players_not_yours_title")} body={t("players_not_yours_body")} />
       </>
     );
   }
-  if (error && !data) {
+  if (phase !== "Running") {
     return (
       <>
-        <ErrorState error={error} onRetry={reload} />
-      </>
-    );
-  }
-  if (!data) return null;
-  const serverData = data;
-
-  const pending = ownershipPending(tierLoading, isAdmin, mine, mineError);
-  const owned = canManageRole(resolveServerAccessRole(isAdmin, data, mine, name));
-  const phase = shownPhase(data);
-  const failure = startFailure(data);
-
-  const header = <TabHeader description={t("servers:luckperms_desc")} />;
-
-  function renderDirectoryAndEditor() {
-    if (pending) return <Loading />;
-    if (mineError) return <ErrorState error={mineError} onRetry={reloadMine} />;
-    if (!owned) return <NotYours title={t("players_not_yours_title")} body={t("players_not_yours_body")} />;
-    if (phase !== "Running") {
-      return (
+        {header}
         <NotRunning
           title={t("players_not_running_title")}
           body={t("luckperms_not_running_body")}
           serverName={name}
-          phase={serverData.phase}
-          desiredState={serverData.desiredState}
-          failure={failure}
-          autoRestarts={serverData.autoRestarts}
-          retiring={serverData.retiring}
-          diskFull={serverData.diskFull}
+          phase={data.phase}
+          desiredState={data.desiredState}
+          failure={startFailure(data)}
+          autoRestarts={data.autoRestarts}
+          retiring={data.retiring}
+          diskFull={data.diskFull}
           onWoken={reload}
         />
-      );
-    }
-    return null;
-  }
-
-  const blockedView = renderDirectoryAndEditor();
-  if (blockedView) {
-    return (
-      <>
-        {header}
-        {error && <RefreshError error={error} className="mb-4" />}
-        {blockedView}
       </>
     );
   }
@@ -126,7 +87,6 @@ export function ServerLuckPerms() {
   return (
     <>
       {header}
-      {error && <RefreshError error={error} className="mb-4" />}
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 items-start">
         <LuckPermsPlayerSidebar
           searchQuery={editor.searchQuery}

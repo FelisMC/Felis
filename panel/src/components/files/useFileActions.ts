@@ -54,7 +54,7 @@ export function useFileActions({
   const toast = useToast();
   const { requireConfirmation: requireWorldConfirmation, guard: guardWorld, reload: reloadWorlds } = world;
 
-  const [clipboard, setClipboard] = useState<{ server: string; op: "copy" | "move"; paths: string[] } | null>(null);
+  const [clipboard, setClipboard] = useState<{ op: "copy" | "move"; paths: string[] } | null>(null);
   const startedHere = useRef(new Set<string>());
   const taskRequests = useRef(new Map<string, FileTask>());
   const [conflicts, setConflicts] = useState<FileOp | null>(null);
@@ -134,14 +134,6 @@ export function useFileActions({
       window.removeEventListener("drop", refuse);
     };
   }, []);
-
-  function resetActionsOnServerChange() {
-    startedHere.current.clear();
-    taskRequests.current.clear();
-    setConflicts(null);
-    setConflictsOpen(false);
-    setClipboard(null);
-  }
 
   function addFiles(files: readonly File[], paths?: readonly string[]) {
     if (files.length === 0) return;
@@ -246,7 +238,7 @@ export function useFileActions({
   }
 
   function copyPaths(op: "copy" | "move", paths: string[]) {
-    setClipboard({ server: name, op, paths });
+    setClipboard({ op, paths });
     setMsg({ kind: "success", text: t(op === "copy" ? "copied_selection" : "cut_selection", { count: paths.length }) });
   }
 
@@ -296,7 +288,6 @@ export function useFileActions({
     held,
     uploads,
     showConflicts,
-    resetActionsOnServerChange,
     addFiles,
     addDropped,
     startUnzip,

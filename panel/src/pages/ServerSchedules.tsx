@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { useParams } from "react-router-dom";
 import { AlertTriangle, Archive, CalendarClock, Info, Megaphone, Plus, RotateCw, type LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -10,27 +9,22 @@ import { EmptyState, ErrorState, Loading, NotYours, RefreshError } from "@/compo
 import { TabHeader } from "@/components/TabHeader";
 import { api, errorCode, humanizeError } from "@/lib/api";
 import { useAsync, usePolling, STATUS_POLL_FAST_MS, STATUS_POLL_SLOW_MS, type ActionMessage } from "@/lib/hooks";
-import { useTier } from "@/lib/tier";
-import { canManageRole, ownershipPending, resolveServerAccessRole } from "@/lib/ownership";
 import type { Schedule } from "@/lib/types";
-import { ScheduleDialog, Why } from "./schedules/ScheduleDialog";
+import { useServer } from "@/pages/ServerLayout";
+import { ScheduleDialog } from "./schedules/ScheduleDialog";
+import { Why } from "./schedules/ScheduleStepsFieldset";
 import { ScheduleRow } from "./schedules/ScheduleRow";
 import { browserZone, commandsOf, draftsOf, fromSchedule, newForm, stepsText, titleOf, toInput, warns, type Form } from "./schedules/schedule.utils";
 
 export function ServerSchedules() {
-  const { name = "" } = useParams();
+  const { name, reload: reloadStatus, canManage } = useServer();
   const { t, i18n } = useTranslation("schedules");
-  const { isAdmin, loading: tierLoading } = useTier();
-  const statusQ = useAsync(() => api.status(name), [name]);
-  const mineQ = useAsync(() => (isAdmin ? Promise.resolve([]) : api.myServers()), [isAdmin, name]);
-  // The list is read only once the viewer is known to own the server, because the route answers 403 otherwise.
-  const pending = ownershipPending(tierLoading, isAdmin, mineQ.data, mineQ.error);
-  const owned = statusQ.data ? canManageRole(resolveServerAccessRole(isAdmin, statusQ.data, mineQ.data, name)) : false;
-  const listQ = useAsync(() => (owned ? api.listSchedules(name) : Promise.resolve(null)), [name, owned]);
+  // The route answers 403 to anyone who may not manage the server.
+  const listQ = useAsync(() => (canManage ? api.listSchedules(name) : Promise.resolve(null)), [name, canManage]);
   // A run in progress advances every few seconds and takes the server with it, so both reads follow it closely.
   const running = (listQ.data?.schedules ?? []).some((s) => s.run_state !== "");
   const pollMs = running ? STATUS_POLL_FAST_MS : STATUS_POLL_SLOW_MS;
-  usePolling(statusQ.reload, pollMs);
+  usePolling(reloadStatus, pollMs);
   usePolling(listQ.reload, pollMs);
 
   const [msg, setMsg] = useState<ActionMessage | null>(null);
@@ -69,22 +63,6 @@ export function ServerSchedules() {
     }
   }
 
-  if (statusQ.loading && !statusQ.data) {
-    return (
-      <>
-        <Loading />
-      </>
-    );
-  }
-  if (statusQ.error && !statusQ.data) {
-    return (
-      <>
-        <ErrorState error={statusQ.error} onRetry={statusQ.reload} />
-      </>
-    );
-  }
-  if (!statusQ.data) return null;
-
   const now = Date.now();
   const locale = i18n.language;
   const browser = browserZone();
@@ -110,12 +88,12 @@ export function ServerSchedules() {
       description={t("subtitle")}
       actions={
         <div className="flex items-center gap-3">
-          {owned && list && (
+          {list && (
             <span className="text-xs tabular-nums text-muted-foreground">
               {t("count", { count: list.schedules.length, limit: list.limit })}
             </span>
           )}
-          {owned && list && (
+          {list && (
             <Why why={full ? t("limit_reached", { limit: list.limit }) : undefined}>
               <Button size="sm" onClick={() => openCreate()} disabled={full}>
                 <Plus className="h-4 w-4" />
@@ -202,9 +180,7 @@ export function ServerSchedules() {
   }
 
   function renderScheduleBody() {
-    if (pending) return <Loading />;
-    if (mineQ.error) return <ErrorState error={mineQ.error} onRetry={mineQ.reload} />;
-    if (!owned) return <NotYours title={t("not_yours_title")} body={t("not_yours_body")} />;
+    if (!canManage) return <NotYours title={t("not_yours_title")} body={t("not_yours_body")} />;
     return (
       <div className="space-y-4">
         {msg && <MessageLine kind={msg.kind} message={msg.text} />}
@@ -216,7 +192,6 @@ export function ServerSchedules() {
   return (
     <>
       {header}
-      {!!statusQ.error && <RefreshError error={statusQ.error} className="mb-4" />}
       {renderScheduleBody()}
 
       {editor && (

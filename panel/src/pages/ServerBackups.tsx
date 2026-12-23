@@ -1,31 +1,25 @@
 import { useEffect, useRef, useState } from "react";
-import { useParams } from "react-router-dom";
 import { Archive, Download, Info, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { MessageLine } from "@/components/MessageLine";
-import { pendingPower, shownPhase, startFailure } from "@/components/phase.utils";
-import { ErrorState, Loading, NotYours, RefreshError } from "@/components/States";
+import { shownPhase } from "@/components/phase.utils";
+import { NotYours } from "@/components/States";
 import { TabHeader } from "@/components/TabHeader";
 import { api, errorCode, humanizeError } from "@/lib/api";
 import { wait } from "@/lib/clock";
 import { awaitExport, saveDownload } from "@/lib/download";
-import {
-  STATUS_POLL_FAST_MS,
-  STATUS_POLL_SLOW_MS,
-  useAsync,
-  usePolling,
-  useStepBackOnEmptyPage,
-  type ActionMessage,
-} from "@/lib/hooks";
-import { canManageRole, canOperateRole, loginOwnerOnly, ownershipPending, resolveServerAccessRole } from "@/lib/ownership";
+import { useAsync, usePolling, useStepBackOnEmptyPage, type ActionMessage } from "@/lib/hooks";
+import { loginOwnerOnly } from "@/lib/ownership";
 import { useTier } from "@/lib/tier";
 import type { BackupView } from "@/lib/types";
+import { useServer } from "@/pages/ServerLayout";
 import { BackupJobHistoryCard } from "./backups/BackupJobHistoryCard";
 import type { ExportTarget } from "./backups/BackupRow";
 import { BackupsTableCard } from "./backups/BackupsTableCard";
 import { BACKUP_PAGE_SIZE, liveBackupTitle, worldExportTitle } from "./backups/backups.utils";
 
+const JOBS_POLL_MS = 5000;
 const PACK_POLL_MS = 3000;
 const PACK_UNSEEN_LIMIT = 10;
 
@@ -44,26 +38,11 @@ function exportError(t: (key: string, opts?: Record<string, unknown>) => string,
 }
 
 export function ServerBackups() {
-  const { name = "" } = useParams();
+  const { name, data: status, reload: reloadStatus, canOperate, canManage } = useServer();
   const { t, i18n } = useTranslation("backups");
-  const { isAdmin, isOwner, loading: tierLoading } = useTier();
+  const { isAdmin, isOwner } = useTier();
   const restoreLocked = loginOwnerOnly(name, isOwner);
-  const statusQ = useAsync(() => api.status(name), [name]);
-  const moving =
-    !!statusQ.data &&
-    (statusQ.data.phase === "Starting" ||
-      statusQ.data.phase === "Stopping" ||
-      statusQ.data.phase === "Hibernating" ||
-      pendingPower(statusQ.data) !== null ||
-      startFailure(statusQ.data) === "retrying");
-  usePolling(statusQ.reload, moving ? STATUS_POLL_FAST_MS : STATUS_POLL_SLOW_MS);
-  const mineQ = useAsync(() => (isAdmin ? Promise.resolve([]) : api.myServers()), [isAdmin, name]);
   const [page, setPage] = useState(1);
-  useEffect(() => setPage(1), [name]);
-  const pending = ownershipPending(tierLoading, isAdmin, mineQ.data, mineQ.error);
-  const accessRole = statusQ.data ? resolveServerAccessRole(isAdmin, statusQ.data, mineQ.data, name) : "none";
-  const canOperate = canOperateRole(accessRole);
-  const canManage = canManageRole(accessRole);
 
   const backupsQ = useAsync(
     () =>
@@ -77,11 +56,8 @@ export function ServerBackups() {
 
   // Job history is read only for callers allowed to operate this server.
   const jobsQ = useAsync(() => (canOperate ? api.serverJobs(name) : Promise.resolve([])), [name, canOperate]);
-  useEffect(() => {
-    if (!(jobsQ.data ?? []).some((j) => j.state === "running" || j.then_restore === "pending")) return;
-    const id = setInterval(jobsQ.reload, 5000);
-    return () => clearInterval(id);
-  }, [jobsQ.data, jobsQ.reload]);
+  const jobActive = (jobsQ.data ?? []).some((j) => j.state === "running" || j.then_restore === "pending");
+  usePolling(jobsQ.reload, jobActive ? JOBS_POLL_MS : null);
   const runningBackups = useRef<Set<string>>(new Set());
   const reloadBackups = backupsQ.reload;
   useEffect(() => {
@@ -199,18 +175,14 @@ export function ServerBackups() {
     }
   }
 
-  if (statusQ.loading && !statusQ.data) return <Loading />;
-  if (statusQ.error && !statusQ.data) return <ErrorState error={statusQ.error} onRetry={statusQ.reload} />;
-  if (!statusQ.data) return null;
-
   const now = Date.now();
   const locale = i18n.language;
   const all = [...(backupsQ.data?.backups ?? [])].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
   const total = backupsQ.data?.total ?? 0;
   const latestID = page === 1 ? all.find((b) => !b.corrupt)?.id : undefined;
   // Gate by desired state as well as phase and world holders; backup downloads do not hold the world.
-  const phase = shownPhase(statusQ.data);
-  const backupReady = phase === "Stopped" || phase === "Hibernated" || (phase === "Running" && !!statusQ.data?.ready);
+  const phase = shownPhase(status);
+  const backupReady = phase === "Stopped" || phase === "Hibernated" || (phase === "Running" && status.ready);
   const worldBusy = (jobsQ.data ?? []).some(
     (j) => (j.state === "running" && j.kind !== "export_backup") || j.then_restore === "pending",
   );
@@ -250,8 +222,6 @@ export function ServerBackups() {
   );
 
   function renderBackupsContent() {
-    if (pending) return <Loading />;
-    if (mineQ.error) return <ErrorState error={mineQ.error} onRetry={mineQ.reload} />;
     if (!canOperate) return <NotYours title={t("not_yours_title")} body={t("not_yours_body")} />;
     return (
       <div className="space-y-4">
@@ -290,7 +260,7 @@ export function ServerBackups() {
           onRetry={backupsQ.reload}
           onPageChange={setPage}
           onReloadStatus={() => {
-            statusQ.reload();
+            reloadStatus();
             jobsQ.reload();
           }}
           onDeleted={handleDeleted}
@@ -310,7 +280,6 @@ export function ServerBackups() {
   return (
     <>
       {header}
-      {!!statusQ.error && <RefreshError error={statusQ.error} className="mb-4" />}
       {renderBackupsContent()}
     </>
   );

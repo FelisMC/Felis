@@ -19,7 +19,7 @@ import { CommandInput, type Echo } from "./console/CommandInput";
 import { FailedStartNotice, HibernationStrip, LiveTelemetryStrip, NotStreaming, StartupStrip } from "./console/ConsolePanels";
 
 export function ServerConsole() {
-  const { name, data, error, accessRole, canOperate, canManage, actualOwned, reload } = useServer();
+  const { name, data, error, accessRole, canOperate, canManage, reload } = useServer();
   const writer = useRef<LogWriter | null>(null);
   const onWriter = useCallback((write: LogWriter | null) => { writer.current = write; }, []);
   const echo = useCallback<Echo>((raw, input) => {
@@ -44,7 +44,7 @@ export function ServerConsole() {
       name={name}
       retiring={data.retiring}
       isAdmin={isAdmin}
-      canCancel={canCancelRetire(data.retiring, { isOwner, isAdmin, actualOwned, isProtected: data.protected })}
+      canCancel={canCancelRetire(data.retiring, { isOwner, isAdmin, accessRole, isProtected: data.protected })}
       onChanged={reload}
     />
   );

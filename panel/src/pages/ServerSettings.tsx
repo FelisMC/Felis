@@ -7,18 +7,19 @@ import { SettingRow, SettingsSection } from "@/components/server-config/Settings
 import { EmptyState } from "@/components/States";
 import { Button } from "@/components/ui/button";
 import { useFeatures } from "@/lib/features";
-import { canCancelRetire, canDeleteServer } from "@/lib/ownership";
+import { isSystemServer } from "@/lib/capabilities";
+import { canCancelRetire, canDeleteServer, canReleaseServer } from "@/lib/ownership";
 import { useTier } from "@/lib/tier";
 import type { AutostartPolicy } from "@/lib/types";
 import { useServer } from "@/pages/ServerLayout";
 
 /** ServerSettings edits a server's parameters in place, with the danger zone below them. */
 export function ServerSettings() {
-  const { name, data, error, reload, canOperate, canManage, actualOwned } = useServer();
+  const { name, data, error, reload, canOperate, canManage, accessRole } = useServer();
   const { isAdmin, isOwner } = useTier();
   const { features } = useFeatures();
   const { t } = useTranslation("servers");
-  const system = name === "login" || name === "lobby";
+  const system = isSystemServer(name);
   const teamMode = features.mode === "team";
   const editable = canManage;
   const forwarding = isOwner && !system;
@@ -84,7 +85,7 @@ export function ServerSettings() {
           name={name}
           retiring={data.retiring}
           isAdmin={isAdmin}
-          canCancel={canCancelRetire(data.retiring, { isOwner, isAdmin, actualOwned, isProtected: data.protected })}
+          canCancel={canCancelRetire(data.retiring, { isOwner, isAdmin, accessRole, isProtected: data.protected })}
           onChanged={reload}
         />
       )}
@@ -96,7 +97,7 @@ export function ServerSettings() {
           isAdmin={isAdmin}
           isOwner={isOwner}
           canKill={canOperate && !error && (data.phase !== "Stopped" || data.desiredState === "Running")}
-          canRelease={!teamMode && !data.reaperExempt && !data.retiring && !data.protected && (isOwner || isAdmin || actualOwned)}
+          canRelease={!teamMode && !data.reaperExempt && !data.retiring && canReleaseServer(accessRole, data.protected)}
           canDelete={!data.reaperExempt && !data.retiring && canDeleteServer(isOwner, isAdmin, data.protected)}
           onChanged={reload}
         />

@@ -18,11 +18,12 @@ import { ErrorState, Loading } from "@/components/States";
 import { TechnicalDetails } from "@/components/TechnicalDetails";
 import { Button } from "@/components/ui/button";
 import { api, humanizeError } from "@/lib/api";
-import { isDisabledLobbyServer, isSystemServer } from "@/lib/capabilities";
+import { isDisabledLobbyServer } from "@/lib/capabilities";
 import { useCapabilities } from "@/lib/features";
 import { joinAddress } from "@/lib/config";
+import { AccessRoles, isServerTransient } from "@/lib/domain";
 import { STATUS_POLL_FAST_MS, STATUS_POLL_SLOW_MS, useAsync, useConfig, usePolling } from "@/lib/hooks";
-import { canManageRole, canOperateRole, isReadonlyRole, resolveServerAccessRole, type EffectiveAccessRole } from "@/lib/ownership";
+import { canManageRole, canOperateRole, isReadonlyRole, type EffectiveAccessRole } from "@/lib/ownership";
 import { extractErrorTechnicalDetails } from "@/lib/serverDiagnosis";
 import { useTier } from "@/lib/tier";
 import type { ServerStatus } from "@/lib/types";
@@ -36,8 +37,6 @@ export interface ServerContext {
   /** error is the last refresh failure while data still holds the previous answer. */
   error: unknown;
   reload: () => void;
-  owned: boolean;
-  actualOwned: boolean;
   accessRole: EffectiveAccessRole;
   canOperate: boolean;
   canManage: boolean;
@@ -155,22 +154,21 @@ export function ServerLayout() {
   const cfg = useConfig();
   const caps = useCapabilities();
   const lobbyDisabled = isDisabledLobbyServer(name, caps);
-  const { isAdmin, isOwner } = useTier();
+  const { isOwner } = useTier();
   const { t } = useTranslation("servers");
   const shell = useContext(ShellContext);
   const setActiveServer = shell?.setActiveServer;
   const { data, error, loading, reload, updatedAt } = useAsync(() => api.status(name), [name], { coalesce: true });
   useEnterAnimation(outletRef, pathname, -6, 200, 0.4);
   // Poll faster during power transitions and retry backoff.
-  const moving = !!data && (data.phase === "Starting" || data.phase === "Stopping" || data.phase === "Hibernating" ||
+  const moving = !!data && (isServerTransient(data.phase) ||
     (!!data.hibernation && data.hibernation.stage !== "Frozen") || pendingPower(data) !== null || startFailure(data) === "retrying");
   usePolling(reload, moving ? STATUS_POLL_FAST_MS : STATUS_POLL_SLOW_MS);
-  const { data: mine } = useAsync(() => (isAdmin ? Promise.resolve([]) : api.myServers()), [isAdmin, name]);
-  const actualOwned = (mine ?? []).some((s) => s.name === name && s.owned === true);
-  const accessRole = data ? resolveServerAccessRole(isAdmin, data, mine, name) : "none";
+  const accessRole = data?.accessRole ?? AccessRoles.None;
   const canOperate = canOperateRole(accessRole);
-  const canManageAccess = canManageRole(accessRole);
+  const canManage = canManageRole(accessRole);
   const readonly = isReadonlyRole(accessRole);
+  // Only the console fills the window; the other tabs grow with their content so the page keeps its bottom spacing.
   const onConsole = useMatch({ path: "/servers/:name", end: true }) !== null;
 
   const currentPhase = data ? shownPhase(data) : undefined;
@@ -202,31 +200,19 @@ export function ServerLayout() {
   const startup = data.startup;
   const startupBlocked = startup?.stage === "failed" || startup?.reason === "Unschedulable";
   const base = `/servers/${name}`;
-  const allTabs: LinkTab[] = [
+  const tabs: LinkTab[] = readonly ? [{ to: base, end: true, label: t("tab_overview"), icon: Terminal }] : [
     { to: base, end: true, label: t("tab_console"), icon: Terminal },
     { to: `${base}/monitor`, label: t("tab_monitor"), icon: Activity },
-    { to: `${base}/files`, label: t("tab_files"), icon: FolderOpen },
+    ...(canManage ? [{ to: `${base}/files`, label: t("tab_files"), icon: FolderOpen }] : []),
     { to: `${base}/players`, label: t("tab_players"), icon: Users },
     { to: `${base}/backups`, label: t("tab_backups"), icon: Archive },
-    { to: `${base}/schedules`, label: t("tab_schedules"), icon: CalendarClock },
-    ...(canManageAccess ? [
+    ...(canManage ? [
+      { to: `${base}/schedules`, label: t("tab_schedules"), icon: CalendarClock },
       { to: `${base}/extensions`, label: t("tab_extensions"), icon: Puzzle },
       { to: `${base}/luckperms`, label: t("tab_luckperms"), icon: Shield },
+      { to: `${base}/settings`, label: t("tab_settings"), icon: Settings },
     ] : []),
-    ...(canManageAccess || (isOwner && !isSystemServer(name)) ? [{ to: `${base}/settings`, label: t("tab_settings"), icon: Settings }] : []),
   ];
-  const operatorTabs: LinkTab[] = [
-    { to: base, end: true, label: t("tab_console"), icon: Terminal },
-    { to: `${base}/monitor`, label: t("tab_monitor"), icon: Activity },
-    { to: `${base}/players`, label: t("tab_players"), icon: Users },
-    { to: `${base}/backups`, label: t("tab_backups"), icon: Archive },
-  ];
-  let tabs: LinkTab[] = allTabs;
-  if (readonly) {
-    tabs = [{ to: base, end: true, label: t("tab_overview"), icon: Terminal }];
-  } else if (accessRole === "operator") {
-    tabs = operatorTabs;
-  }
   const facts = [
     data.software && softwareSummary(t, data.software),
     data.phase === "Running" && !data.playerCountUnknown && t("header_players", { online: data.playersOnline, max: data.playersMax }),
@@ -236,15 +222,12 @@ export function ServerLayout() {
     data,
     error,
     reload,
-    owned: canManageAccess,
-    actualOwned,
     accessRole,
     canOperate,
-    canManage: canManageAccess,
+    canManage,
   };
   const inShellRail = Boolean(shell?.sidebarSlot);
 
-  // Only the console fills the window; the other tabs grow with their content so the page keeps its bottom spacing.
   function renderPhaseStatus() {
     if (error != null) {
       return <span role="status" className="text-xs font-medium text-destructive">{t("status_stale")}</span>;

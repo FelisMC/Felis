@@ -18,7 +18,6 @@ export function FileActionDialogs({
   name,
   dir,
   live,
-  pending,
   owned,
   accessible,
   statusError,
@@ -60,7 +59,6 @@ export function FileActionDialogs({
   name: string;
   dir: string;
   live: boolean;
-  pending: boolean;
   owned: boolean;
   accessible: boolean;
   statusError: boolean;
@@ -172,7 +170,7 @@ export function FileActionDialogs({
           name={name}
           onClose={onClosePaperGlobal}
           onSaved={onPaperGlobalSaved}
-          disabled={pending || !owned || !accessible || statusError || changing}
+          disabled={!owned || !accessible || statusError || changing}
           needsWorldConfirmation={needsWorldConfirmation([SECRET_CONFIG_PATH])}
           beforeSave={() => requireWorldConfirmation([SECRET_CONFIG_PATH])}
           worldConfirmation={

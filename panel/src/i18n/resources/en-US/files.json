@@ -35,7 +35,6 @@
   "discard_prompt": "Discard unsaved changes?",
   "discard": "Discard",
   "keep_editing": "Keep editing",
-  "status_refresh_failed": "Server status refresh failed. The displayed state may be outdated: {{reason}}",
   "col_actions": "Actions",
   "new_file": "New file",
   "new_folder": "New folder",

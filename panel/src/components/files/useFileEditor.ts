@@ -13,9 +13,7 @@ import { MAX_READ_BYTES, MAX_WRITE_BYTES, type OpenFile } from "./serverFiles.ut
 export function useFileEditor({
   name,
   dir,
-  owned,
   readOnly,
-  pending,
   accessible,
   statusError,
   changing,
@@ -28,9 +26,7 @@ export function useFileEditor({
 }: {
   name: string;
   dir: string;
-  owned: boolean;
   readOnly: boolean;
-  pending: boolean;
   accessible: boolean;
   statusError: boolean;
   changing: boolean;
@@ -60,14 +56,6 @@ export function useFileEditor({
   const dirtyBytes = open ? new TextEncoder().encode(open.text).length : 0;
   const tooLarge = dirtyBytes > MAX_WRITE_BYTES;
   useUnsavedGuard(dirty);
-
-  function resetEditorOnServerChange() {
-    setImage(null);
-    setOpen(null);
-    setPaperGlobalOpen(false);
-    setOpening(null);
-    ++openingSeq.current;
-  }
 
   function requestClose() {
     if (saving || reloading) return;
@@ -115,7 +103,6 @@ export function useFileEditor({
     setSelected(p);
     setMsg(null);
     if (p === SECRET_CONFIG_PATH) {
-      if (!owned || pending) return;
       if (readOnly) {
         setMsg({ kind: "error", text: t("login_owner_only") });
         return;
@@ -223,7 +210,6 @@ export function useFileEditor({
     dirty,
     dirtyBytes,
     tooLarge,
-    resetEditorOnServerChange,
     requestClose,
     discardEdits,
     openCreatedFile,

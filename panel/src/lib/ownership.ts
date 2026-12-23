@@ -1,6 +1,6 @@
 import { SystemSpace } from "./capabilities";
 import { AccessRoles } from "./domain";
-import type { AccessRole, MyServerView, RetireState, ServerStatus } from "./types";
+import type { AccessRole, RetireState } from "./types";
 
 export type EffectiveAccessRole = AccessRole | "none";
 
@@ -16,20 +16,6 @@ const MANAGEABLE_ROLES: ReadonlySet<EffectiveAccessRole> = new Set([
   AccessRoles.Admin,
   AccessRoles.Manager,
 ]);
-
-/** Resolves the caller's effective role on a server from status first, then /me/servers. */
-export function resolveServerAccessRole(
-  isAdmin: boolean,
-  status: Pick<ServerStatus, "accessRole"> | null | undefined,
-  mine: readonly MyServerView[] | null | undefined,
-  name: string,
-): EffectiveAccessRole {
-  if (status?.accessRole) return status.accessRole;
-  const entry = (mine ?? []).find((s) => s.name === name);
-  if (entry?.accessRole) return entry.accessRole;
-  if (entry?.owned) return AccessRoles.Owner;
-  return isAdmin ? AccessRoles.Admin : AccessRoles.None;
-}
 
 export function canOperateRole(role: EffectiveAccessRole): boolean {
   return OPERABLE_ROLES.has(role);
@@ -52,21 +38,16 @@ export function canDeleteServer(isOwner: boolean, isAdmin: boolean, isProtected?
   return isOwner || (isAdmin && !isProtected);
 }
 
+/** Reports whether the caller may give the server up: its owner and the platform's staff, unless it is protected. */
+export function canReleaseServer(role: EffectiveAccessRole, isProtected?: boolean): boolean {
+  return !isProtected && (role === AccessRoles.Owner || role === AccessRoles.Admin);
+}
+
 /** Reports whether the caller may withdraw a pending release or deletion. */
 export function canCancelRetire(
   retiring: RetireState,
-  who: { isOwner: boolean; isAdmin: boolean; actualOwned: boolean; isProtected?: boolean },
+  who: { isOwner: boolean; isAdmin: boolean; accessRole: EffectiveAccessRole; isProtected?: boolean },
 ): boolean {
   if (retiring.delete) return canDeleteServer(who.isOwner, who.isAdmin, who.isProtected);
-  return !who.isProtected && (who.isOwner || who.isAdmin || who.actualOwned);
-}
-
-/** Reports true while tier or non-admin server ownership has not yet resolved. */
-export function ownershipPending(
-  tierLoading: boolean,
-  isAdmin: boolean,
-  mine: readonly MyServerView[] | null | undefined,
-  mineError: unknown,
-): boolean {
-  return tierLoading || (!isAdmin && mine == null && !mineError);
+  return canReleaseServer(who.accessRole, who.isProtected);
 }
