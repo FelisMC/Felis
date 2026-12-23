@@ -5,7 +5,6 @@ import (
 	"net/http"
 )
 
-// Cache only an existing owner; the probe must work before local authentication is enabled.
 type ownerStatusView struct {
 	OwnerBound bool   `json:"owner_bound"`
 	Mode       string `json:"mode,omitempty"`

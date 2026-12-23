@@ -84,7 +84,7 @@ func cloneSchedule(s *Schedule) *Schedule {
 	c.Steps = slices.Clone(s.Steps)
 	for _, p := range []**time.Time{&c.RunOnceAt, &c.NextRunAt, &c.WarnedFor, &c.RunStepAt, &c.LastRunAt} {
 		if *p != nil {
-			*p = ptrTime(**p)
+			*p = new(**p)
 		}
 	}
 	return &c
@@ -211,7 +211,7 @@ func (f *fakeSchedules) ClaimScheduleRun(_ context.Context, id int64, due, next 
 		}
 		r.NextRunAt, r.WarnedFor = nil, nil
 		if next != nil {
-			r.NextRunAt = ptrTime(*next)
+			r.NextRunAt = new(*next)
 		}
 	}
 	f.claims++
@@ -219,8 +219,8 @@ func (f *fakeSchedules) ClaimScheduleRun(_ context.Context, id int64, due, next 
 	if r.final() {
 		r.NextRunAt = nil
 	}
-	r.RunStep, r.RunState, r.RunResume, r.RunStepAt = 0, phaseClaimed, false, ptrTime(now)
-	r.LastRunAt, r.LastResult, r.LastDetail = ptrTime(now), "", ""
+	r.RunStep, r.RunState, r.RunResume, r.RunStepAt = 0, phaseClaimed, false, new(now)
+	r.LastRunAt, r.LastResult, r.LastDetail = new(now), "", ""
 	return true, nil
 }
 
@@ -237,7 +237,7 @@ func (f *fakeSchedules) AdvanceScheduleRun(_ context.Context, id int64, from, to
 	if !ok {
 		return false, nil
 	}
-	r.RunStep, r.RunState, r.RunResume, r.RunStepAt = to.Step, to.Phase, resume, ptrTime(now)
+	r.RunStep, r.RunState, r.RunResume, r.RunStepAt = to.Step, to.Phase, resume, new(now)
 	if result != "" {
 		r.LastResult, r.LastDetail = result, detail
 	}
@@ -255,7 +255,7 @@ func (f *fakeSchedules) FinishScheduleRun(_ context.Context, id int64, from RunP
 	case r.Enabled && r.NextRunAt != nil && r.NextRunAt.Before(now):
 		r.NextRunAt = nil
 		if next != nil {
-			r.NextRunAt = ptrTime(*next)
+			r.NextRunAt = new(*next)
 		}
 	}
 	r.RunStep, r.RunState, r.RunResume, r.RunStepAt = 0, "", false, nil
@@ -270,9 +270,9 @@ func (f *fakeSchedules) MissScheduleRun(_ context.Context, id int64, due time.Ti
 	}
 	r.NextRunAt, r.WarnedFor, r.Enabled = nil, nil, next != nil
 	if next != nil {
-		r.NextRunAt = ptrTime(*next)
+		r.NextRunAt = new(*next)
 	}
-	r.LastRunAt, r.LastResult, r.LastDetail = ptrTime(due), ScheduleMissed, detail
+	r.LastRunAt, r.LastResult, r.LastDetail = new(due), ScheduleMissed, detail
 	return true, nil
 }
 
@@ -281,7 +281,7 @@ func (f *fakeSchedules) WarnScheduleRun(_ context.Context, id int64, due time.Ti
 	if !ok || r.RunState != "" || !r.Enabled || !sameTime(r.NextRunAt, due) || sameTime(r.WarnedFor, due) {
 		return false, nil
 	}
-	r.WarnedFor = ptrTime(due)
+	r.WarnedFor = new(due)
 	return true, nil
 }
 

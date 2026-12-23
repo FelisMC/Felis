@@ -279,7 +279,7 @@ func (in *scheduleInput) apply(s *Schedule, now time.Time) error {
 	s.Timezone, s.WarnMinutes, s.MaxRuns = tz, in.WarnMinutes, in.MaxRuns
 	s.RunOnceAt = nil
 	if in.RunOnceAt != nil {
-		s.RunOnceAt = ptrTime(in.RunOnceAt.UTC())
+		s.RunOnceAt = new(in.RunOnceAt.UTC())
 	}
 	s.Enabled = enabled
 	return nil

@@ -65,11 +65,8 @@ func (s *bucketSet) refill(b *tokenBucket, now time.Time) {
 	b.at = now
 }
 
-// sweep requires mu; force bypasses the sweep interval.
-func (s *bucketSet) sweep(now time.Time, force bool) {
-	if !force && now.Sub(s.swept) < bucketSweepEvery {
-		return
-	}
+// sweep requires mu.
+func (s *bucketSet) sweep(now time.Time) {
 	s.swept = now
 	for k, b := range s.buckets {
 		s.refill(b, now)
@@ -81,13 +78,15 @@ func (s *bucketSet) sweep(now time.Time, force bool) {
 
 // bucket requires mu and creates missing buckets full.
 func (s *bucketSet) bucket(key string, now time.Time) *tokenBucket {
-	s.sweep(now, false)
+	if now.Sub(s.swept) >= bucketSweepEvery {
+		s.sweep(now)
+	}
 	if b, ok := s.buckets[key]; ok {
 		s.refill(b, now)
 		return b
 	}
 	if len(s.buckets) >= s.maxKeys {
-		s.sweep(now, true)
+		s.sweep(now)
 		if len(s.buckets) >= s.maxKeys {
 			key = bucketOverflow
 			if b, ok := s.buckets[key]; ok {

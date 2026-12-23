@@ -82,9 +82,6 @@ func (a *API) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 			"role must be 'admin' or 'user', got %q", body.Role))
 		return
 	}
-	if staffRole(body.Role) && !requireNoAPIKey(w, r, p) {
-		return
-	}
 
 	u, err := a.Repo.CreateUser(r.Context(), CreateUserInput(body), p.Email)
 	if err != nil {
@@ -164,9 +161,6 @@ func (a *API) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 	if body.Role != nil && !isAssignableRole(*body.Role) {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_request",
 			"role must be 'admin' or 'user', got %q", *body.Role))
-		return
-	}
-	if ((body.Email != nil && id == p.UserID) || (body.Role != nil && staffRole(*body.Role))) && !requireNoAPIKey(w, r, p) {
 		return
 	}
 
@@ -482,9 +476,6 @@ func (a *API) handleUnbindUserPasskeys(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if id == "" {
 		writeError(w, r, errBadRequest)
-		return
-	}
-	if p := principalFromContext(r.Context()); id == p.UserID && !requireNoAPIKey(w, r, p) {
 		return
 	}
 

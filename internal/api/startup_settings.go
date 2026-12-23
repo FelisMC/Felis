@@ -105,18 +105,10 @@ func applyStartupSettings(spec *v1alpha1.MinecraftServerSpec, p ServerSpecPatch)
 	}
 	if p.StopCommands != nil {
 		commands := append([]string(nil), (*p.StopCommands)...)
-		if len(commands) > maxStartupStopCommands {
-			return startupSettingsError("stop_commands exceeds 16 commands")
-		}
 		for i, command := range commands {
-			if !startupTextValid(command, maxConsoleCommandLen) {
-				return startupSettingsError("stop_commands must contain valid single-line commands of at most 1024 bytes")
+			if normalized, err := normalizeConsoleCommand(command); err == nil {
+				commands[i] = normalized
 			}
-			normalized, err := normalizeConsoleCommand(command)
-			if err != nil {
-				return startupSettingsError("stop_commands must contain valid single-line commands of at most 1024 bytes")
-			}
-			commands[i] = normalized
 		}
 		spec.Lifecycle.StopCommands = commands
 	}

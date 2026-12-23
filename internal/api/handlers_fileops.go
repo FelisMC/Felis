@@ -396,7 +396,7 @@ func loginFileAccessAllowed(r *http.Request, name string, p *Principal) bool {
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		return true
 	}
-	if strings.HasSuffix(r.URL.Path, "/files/download") || strings.HasSuffix(r.URL.Path, "/world/export") {
+	if strings.HasSuffix(r.URL.Path, "/files/download") {
 		return true
 	}
 	return liveExperienceFile(r, name)

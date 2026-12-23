@@ -30,15 +30,7 @@ func (a *API) notifyFactorLockout(r *http.Request, u *StaffUser, factor lockoutF
 	if u == nil || !u.EmailVerified || u.Email == "" {
 		return
 	}
-	sender, ok := a.mailer(r.Context()).(noticeSender)
-	if !ok {
-		return
-	}
 	if _, ok := a.otpLimiter().reserve("notice:factor-lockout:"+string(factor)+":"+u.ID, factorLockoutNoticeCooldown); !ok {
-		return
-	}
-	if ok, _ := a.mailGate().take(accountNoticeGateKey); !ok {
-		metrics.MailTotal.WithLabelValues("notice", "throttled").Inc()
 		return
 	}
 	zhLabel, enLabel := "动态口令（TOTP）", "authenticator code (TOTP)"
@@ -52,16 +44,13 @@ func (a *API) notifyFactorLockout(r *http.Request, u *StaffUser, factor lockoutF
 		"检查并撤销未知的登录设备、重置相关认证凭据",
 		"review your sessions, revoke unfamiliar devices, and update your sign-in factors",
 		a.now(), a.noticeIP(r))
+	sender := a.noticeSenderFor(r, subject)
+	if sender == nil {
+		return
+	}
 	to := u.Email
 	reqID := requestIDFromContext(r.Context())
-	if !a.dispatchAsyncMail(func(ctx context.Context) {
-		if err := sender.SendNotice(ctx, to, subject, body); err != nil {
-			metrics.MailTotal.WithLabelValues("notice", "failed").Inc()
-			log.Printf("auth: factor lockout notice failed (request_id=%s): %v", reqID, err)
-			return
-		}
-		metrics.MailTotal.WithLabelValues("notice", "sent").Inc()
-	}) {
+	if !a.dispatchAsyncMail(func(ctx context.Context) { sendNotice(ctx, sender, to, subject, body, reqID) }) {
 		metrics.MailTotal.WithLabelValues("notice", "throttled").Inc()
 	}
 }
@@ -70,21 +59,30 @@ func (a *API) notifyAccountChange(r *http.Request, to, subject, body string) {
 	if to == "" {
 		return
 	}
+	if sender := a.noticeSenderFor(r, subject); sender != nil {
+		sendNotice(r.Context(), sender, to, subject, body, requestIDFromContext(r.Context()))
+	}
+}
+
+// noticeSenderFor returns nil when this install sends no notices or the shared mail budget is spent.
+func (a *API) noticeSenderFor(r *http.Request, subject string) noticeSender {
 	sender, ok := a.mailer(r.Context()).(noticeSender)
 	if !ok {
-		log.Printf("auth: no notice mailer; account change notice %q was not sent (request_id=%s)",
-			subject, requestIDFromContext(r.Context()))
-		return
+		log.Printf("auth: no notice mailer; account notice %q was not sent (request_id=%s)", subject, requestIDFromContext(r.Context()))
+		return nil
 	}
 	if ok, _ := a.mailGate().take(accountNoticeGateKey); !ok {
 		metrics.MailTotal.WithLabelValues("notice", "throttled").Inc()
-		log.Printf("auth: mail budget spent; account change notice %q was not sent (request_id=%s)",
-			subject, requestIDFromContext(r.Context()))
-		return
+		log.Printf("auth: mail budget spent; account notice %q was not sent (request_id=%s)", subject, requestIDFromContext(r.Context()))
+		return nil
 	}
-	if err := sender.SendNotice(r.Context(), to, subject, body); err != nil {
+	return sender
+}
+
+func sendNotice(ctx context.Context, sender noticeSender, to, subject, body, reqID string) {
+	if err := sender.SendNotice(ctx, to, subject, body); err != nil {
 		metrics.MailTotal.WithLabelValues("notice", "failed").Inc()
-		log.Printf("auth: account change notice failed (request_id=%s): %v", requestIDFromContext(r.Context()), err)
+		log.Printf("auth: account notice failed (request_id=%s): %v", reqID, err)
 		return
 	}
 	metrics.MailTotal.WithLabelValues("notice", "sent").Inc()

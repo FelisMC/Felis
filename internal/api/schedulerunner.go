@@ -101,7 +101,7 @@ func (a *API) tickSchedule(ctx context.Context, d *DueSchedule, now time.Time) e
 
 // markClaimed mirrors a successful ClaimScheduleRun in memory.
 func markClaimed(s *Schedule, now time.Time) {
-	s.RunStep, s.RunState, s.RunResume, s.RunStepAt = 0, phaseClaimed, false, ptrTime(now)
+	s.RunStep, s.RunState, s.RunResume, s.RunStepAt = 0, phaseClaimed, false, new(now)
 	s.RunCount++
 	s.LastResult, s.LastDetail = "", ""
 }
@@ -287,7 +287,7 @@ func (a *API) moveRun(ctx context.Context, s *Schedule, from, to RunPos, result,
 	if err != nil || !ok {
 		return err
 	}
-	s.RunStep, s.RunState, s.RunStepAt = to.Step, to.Phase, ptrTime(now)
+	s.RunStep, s.RunState, s.RunStepAt = to.Step, to.Phase, new(now)
 	if result != "" {
 		s.LastResult, s.LastDetail = result, detail
 	}
@@ -590,8 +590,6 @@ func stripFormatting(s string) string {
 	}
 	return strings.TrimSpace(b.String())
 }
-
-func ptrTime(t time.Time) *time.Time { return &t }
 
 // backUpRunning falls back to stop-backup-start when live backup support, console access or volume access is unavailable.
 func (a *API) backUpRunning(ctx context.Context, s *Schedule, pos RunPos) error {

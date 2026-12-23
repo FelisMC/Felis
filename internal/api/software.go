@@ -98,7 +98,7 @@ func (a *API) resolveManagedSoftware(ctx context.Context, req softwareRequest, s
 }
 
 func (a *API) resolveSoftware(ctx context.Context, req softwareRequest) (*v1alpha1.SoftwareSpec, string, error) {
-	if a.Software == nil {
+	if a.Software == nil || a.RuntimeRegistry == "" {
 		return nil, "", errSoftwareUnavailable
 	}
 	t := software.Type(req.Type)
@@ -122,7 +122,7 @@ func (a *API) resolveSoftware(ctx context.Context, req softwareRequest) (*v1alph
 		}
 	}
 	ref := build.RuntimeImageRef(a.RuntimeRegistry, s.Java)
-	if ref == "" || a.RuntimeRegistry == "" {
+	if ref == "" {
 		return nil, "", errSoftwareUnavailable
 	}
 	image, err := a.pinImage(ctx, ref)
