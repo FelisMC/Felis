@@ -819,7 +819,6 @@
   "offsite_key_hide": "Hide",
   "offsite_key_copy": "Copy key",
   "offsite_key_hint": "Without this key the copies in the bucket cannot be read. Keep it somewhere other than this host.",
-  "offsite_saved_reload": "The configuration is saved. Reload to see the new status.",
   "offsite_disable_title": "Turn off the off-site copy",
   "offsite_disable_confirm": "The hourly copy stops, and new backups stay on this host only. Copies already in the bucket and the encryption key are kept.",
   "offsite_take_over_title": "Take over the bucket",

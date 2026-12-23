@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Archive, Loader2, RotateCcw, Save, ShieldCheck, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
@@ -32,7 +32,7 @@ const BUNDLE_PAGE_SIZE = 10;
 export function DatabaseBundlesCard({ overview, db }: { overview: AsyncState<HostOverview>; db: HostTask }) {
   const { t, i18n } = useTranslation("admin");
   const locale = i18n.language;
-  const schedule = useHostTask(["host-settings"]);
+  const schedule = useHostTask(["host-settings"], overview.reload);
   const bundles = overview.data?.databaseBackups ?? [];
   const settings = overview.data?.settings;
   const [restore, setRestore] = useState<string | null>(null);
@@ -42,31 +42,26 @@ export function DatabaseBundlesCard({ overview, db }: { overview: AsyncState<Hos
   const current = Math.min(page, pages);
   const shown = bundles.slice((current - 1) * BUNDLE_PAGE_SIZE, current * BUNDLE_PAGE_SIZE);
   const newest = bundles[0]?.name;
-  // A finished deletion or manual backup changes the list; read it again once.
-  const finished = db.task?.state === "succeeded" && ["db-delete", "db-backup"].includes(db.task.request.action) ? db.task.id : null;
-  useEffect(() => {
-    if (finished) overview.reload();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- Reload once per finished task id; overview identity changes on render.
-  }, [finished]);
   const [typed, setTyped] = useState("");
   const [time, setTime] = useState("");
   const [keep, setKeep] = useState("");
-  useEffect(() => {
-    if (settings) {
-      setTime(settings.dbBackupTime);
-      setKeep(settings.dbBackupKeep ? String(settings.dbBackupKeep) : "");
-    }
-  }, [settings]);
-  const dirty = !!settings && (time !== settings.dbBackupTime || keep !== String(settings.dbBackupKeep || ""));
+  const savedTime = settings?.dbBackupTime ?? "";
+  const savedKeep = settings?.dbBackupKeep ? String(settings.dbBackupKeep) : "";
+  const discard = useCallback(() => {
+    setTime(savedTime);
+    setKeep(savedKeep);
+  }, [savedTime, savedKeep]);
+  useEffect(discard, [discard]);
+  const dirty = time !== savedTime || keep !== savedKeep;
   useUnsavedGuard(dirty);
   const validTime = /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(time);
   const keepNumber = Number(keep);
   const validKeep = /^\d+$/.test(keep) && keepNumber >= 1 && keepNumber <= 365;
   async function saveSchedule() {
     const params: Record<string, string> = {};
-    if (time !== settings?.dbBackupTime) params.dbBackupTime = time;
-    if (keep !== String(settings?.dbBackupKeep || "")) params.dbBackupKeep = keep;
-    if (await schedule.start({ action: "host-settings", params, confirmMaintenance: false })) overview.reload();
+    if (time !== savedTime) params.dbBackupTime = time;
+    if (keep !== savedKeep) params.dbBackupKeep = keep;
+    await schedule.start({ action: "host-settings", params, confirmMaintenance: false });
   }
   return (
     <Card>
@@ -137,14 +132,7 @@ export function DatabaseBundlesCard({ overview, db }: { overview: AsyncState<Hos
               {schedule.starting ? <Loader2 className="animate-spin" /> : <Save />}{t("db_schedule_save")}
             </Button>
             {dirty && (
-              <Button
-                variant="outline"
-                disabled={schedule.busy}
-                onClick={() => {
-                  setTime(settings?.dbBackupTime ?? "");
-                  setKeep(settings?.dbBackupKeep ? String(settings.dbBackupKeep) : "");
-                }}
-              >
+              <Button variant="outline" disabled={schedule.busy} onClick={discard}>
                 {t("platform_discard")}
               </Button>
             )}

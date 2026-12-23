@@ -9,10 +9,9 @@ import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { HostTaskStatus, useHostTask } from "@/components/HostTask";
-import { MessageLine } from "@/components/MessageLine";
+import { useHostTask } from "@/components/HostTask";
 import type { SetupState } from "@/lib/api";
-import { isJobFailed, isJobSucceeded } from "@/lib/domain";
+import { useStable } from "@/lib/hooks";
 import {
   ACCESS_MODES,
   adminHostAfterDomain,
@@ -26,6 +25,7 @@ import {
   type HostOverviewState,
 } from "@/pages/admin/platform/hostConfig.shared";
 import { SetupOptionCard } from "./SetupOptionCard";
+import { SetupTaskMessage } from "./SetupTaskMessage";
 
 export function SetupAccessForm({
   overview,
@@ -38,8 +38,8 @@ export function SetupAccessForm({
 }) {
   const { t } = useTranslation(["auth", "admin"]);
   const navigate = useNavigate();
-  const host = useHostTask(["connection-configure", "domain-set", "domain-check"]);
-  const conn = overview.data?.connection;
+  const host = useHostTask(["connection-configure", "domain-set", "domain-check"], overview.reload);
+  const conn = useStable(overview.data?.connection);
   const [mode, setMode] = useState<AccessMode>("local");
   const [panelHost, setPanelHost] = useState("");
   const [adminHost, setAdminHost] = useState("");
@@ -47,29 +47,18 @@ export function SetupAccessForm({
   const [tunnelToken, setTunnelToken] = useState("");
   const [domain, setDomain] = useState("");
   const [confirm, setConfirm] = useState<"connection" | "domain" | null>(null);
-  const [triggeredId, setTriggeredId] = useState<string | null>(null);
 
   const changed =
     conn !== undefined &&
     (mode !== conn.mode || panelHost !== conn.panelHost || adminHost !== conn.adminHost || tunnelToken !== "");
-  const [hydratedConn, setHydratedConn] = useState(false);
 
   useEffect(() => {
-    if (!conn || (hydratedConn && changed)) return;
+    if (!conn) return;
     setMode(conn.mode);
     setPanelHost(conn.panelHost);
     setAdminHost(conn.adminHost);
     if (conn.panelHost || conn.adminHost) setHostsOpen(true);
-    setHydratedConn(true);
-  }, [conn, hydratedConn, changed]);
-
-  const triggered = triggeredId && host.task?.id === triggeredId ? host.task : null;
-  const triggeredCheck = triggered?.request.action === "domain-check";
-  const reloadOverview = overview.reload;
-  const triggeredDone = triggered !== null && isJobSucceeded(triggered.state);
-  useEffect(() => {
-    if (triggeredDone) reloadOverview();
-  }, [triggeredDone, reloadOverview]);
+  }, [conn]);
 
   const rootDomain = overview.data?.rootDomain ?? "";
   const firstDomain = overview.data != null && rootDomain === "";
@@ -96,7 +85,6 @@ export function SetupAccessForm({
     const secrets = mode === "cloudflare" && tunnelToken ? { tunnelToken } : undefined;
     const created = await host.start({ action: "connection-configure", params, secrets, confirmMaintenance: true });
     if (created) {
-      setTriggeredId(created.id);
       setTunnelToken("");
       followMove(effectiveAdmin, mode, created.id);
     }
@@ -233,10 +221,7 @@ export function SetupAccessForm({
               variant="outline"
               size="sm"
               disabled={!host.available || host.busy}
-              onClick={async () => {
-                const created = await host.start({ action: "domain-check", confirmMaintenance: false });
-                if (created) setTriggeredId(created.id);
-              }}
+              onClick={() => void host.start({ action: "domain-check", confirmMaintenance: false })}
             >
               <SearchCheck />
               {t("admin:domain_check")}
@@ -259,14 +244,7 @@ export function SetupAccessForm({
         )}
       </section>
 
-      {host.error && <MessageLine kind="error" message={host.error} />}
-      {triggered && triggeredCheck && <HostTaskStatus task={triggered} />}
-      {triggered && !triggeredCheck && isJobSucceeded(triggered.state) && (
-        <MessageLine kind="success" message={t("admin:node_control_stage_complete")} />
-      )}
-      {triggered && !triggeredCheck && isJobFailed(triggered.state) && (
-        <MessageLine kind="error" message={triggered.error || t("admin:node_control_state_failed")} />
-      )}
+      <SetupTaskMessage host={host} />
 
       <ConfirmDialog
         open={confirm !== null}
@@ -280,7 +258,7 @@ export function SetupAccessForm({
           if (confirm === "domain") {
             const created = await host.start({ action: "domain-set", params: { domain }, confirmMaintenance: true });
             if (created) {
-              setTriggeredId(created.id);
+              setDomain("");
               followMove(domainAdmin, conn?.mode || mode, created.id);
             }
           } else {

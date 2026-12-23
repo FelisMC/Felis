@@ -1,7 +1,5 @@
 import type { MailSettings, PlatformFeaturesSettings } from "@/lib/types";
 
-export type StorageMode = "local" | "s3";
-
 export const PORTS = [587, 465, 25, 2525] as const;
 export type Port = (typeof PORTS)[number];
 

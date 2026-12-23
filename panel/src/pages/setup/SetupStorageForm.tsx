@@ -1,82 +1,18 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { HardDrive, Loader2, Save } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { useHostTask } from "@/components/HostTask";
-import { MessageLine } from "@/components/MessageLine";
-import { isJobFailed, isJobSucceeded } from "@/lib/domain";
-import { BUCKET_RE, S3_ENDPOINT_RE, type HostOverviewState } from "@/pages/admin/platform/hostConfig.shared";
+import type { HostOverviewState } from "@/pages/admin/platform/hostConfig.shared";
+import { S3Fields, STORAGE_MODES, useStorageForm } from "@/pages/admin/platform/storageForm";
 import { SetupOptionCard } from "./SetupOptionCard";
-import type { StorageMode } from "./setupForms.utils";
+import { SetupTaskMessage } from "./SetupTaskMessage";
 
 export function SetupStorageForm({ overview }: { overview: HostOverviewState }) {
   const { t } = useTranslation(["auth", "admin"]);
-  const host = useHostTask(["storage-configure"]);
-  const current = overview.data?.storage;
-  const [mode, setMode] = useState<StorageMode>("local");
-  const [endpoint, setEndpoint] = useState("");
-  const [bucket, setBucket] = useState("");
-  const [region, setRegion] = useState("");
-  const [accessKey, setAccessKey] = useState("");
-  const [secretKey, setSecretKey] = useState("");
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const [triggeredId, setTriggeredId] = useState<string | null>(null);
-
-  const changed =
-    current !== undefined &&
-    (mode !== current.mode ||
-      (mode === "s3" &&
-        (endpoint.trim() !== (current.endpoint ?? "") ||
-          bucket.trim() !== (current.bucket ?? "") ||
-          region.trim() !== (current.region ?? "") ||
-          accessKey.trim() !== "" ||
-          secretKey.trim() !== "")));
-  const [hydratedStorage, setHydratedStorage] = useState(false);
-
-  useEffect(() => {
-    if (!current || (hydratedStorage && changed)) return;
-    setMode(current.mode);
-    setEndpoint(current.endpoint ?? "");
-    setBucket(current.bucket ?? "");
-    setRegion(current.region ?? "");
-    setHydratedStorage(true);
-  }, [current, hydratedStorage, changed]);
-
-  const reloadOverview = overview.reload;
-  useEffect(() => {
-    if (triggeredId && host.task?.id === triggeredId && isJobSucceeded(host.task.state)) {
-      reloadOverview();
-    }
-  }, [triggeredId, host.task?.id, host.task?.state, reloadOverview]);
-
-  const endpointInvalid = mode === "s3" && endpoint.trim() !== "" && !S3_ENDPOINT_RE.test(endpoint.trim());
-  const bucketInvalid = mode === "s3" && bucket.trim() !== "" && !BUCKET_RE.test(bucket.trim());
-  const s3Ready =
-    mode === "local" ||
-    (S3_ENDPOINT_RE.test(endpoint.trim()) &&
-      BUCKET_RE.test(bucket.trim()) &&
-      accessKey.trim() !== "" &&
-      secretKey.trim() !== "");
-
-  async function applyStorage() {
-    const params: Record<string, string> = { mode };
-    let secrets: Record<string, string> | undefined;
-    if (mode === "s3") {
-      params.endpoint = endpoint.trim();
-      params.bucket = bucket.trim();
-      if (region.trim()) params.region = region.trim();
-      secrets = { accessKey: accessKey.trim(), secretKey: secretKey.trim() };
-    }
-    const created = await host.start({ action: "storage-configure", params, secrets, confirmMaintenance: true });
-    if (created) {
-      setTriggeredId(created.id);
-      setAccessKey("");
-      setSecretKey("");
-    }
-  }
+  const form = useStorageForm(overview);
+  const { host, draft } = form;
+  const [confirming, setConfirming] = useState(false);
 
   return (
     <div className="space-y-5">
@@ -85,101 +21,37 @@ export function SetupStorageForm({ overview }: { overview: HostOverviewState }) 
       </p>
 
       <div role="radiogroup" aria-label={t("admin:storage_title")} className="grid gap-3 md:grid-cols-2">
-        {(["local", "s3"] as const).map((opt) => (
+        {STORAGE_MODES.map((mode) => (
           <SetupOptionCard
-            key={opt}
-            active={mode === opt}
+            key={mode}
+            active={draft.mode === mode}
             icon={HardDrive}
-            title={t(`admin:storage_${opt}`)}
-            description={t(`auth:setup_storage_${opt}_desc`)}
+            title={t(`admin:storage_${mode}`)}
+            description={t(`auth:setup_storage_${mode}_desc`)}
             disabled={host.busy}
-            onSelect={() => setMode(opt)}
+            onSelect={() => form.set({ mode })}
           />
         ))}
       </div>
 
-      {mode === "s3" && (
-        <div className="grid gap-4 border-t border-border/70 pt-5 md:grid-cols-2">
-          <div className="space-y-1.5">
-            <Label htmlFor="setup-storage-endpoint">{t("admin:offsite_endpoint")}</Label>
-            <Input
-              id="setup-storage-endpoint"
-              value={endpoint}
-              disabled={host.busy}
-              aria-invalid={endpointInvalid || undefined}
-              onChange={(e) => setEndpoint(e.target.value)}
-              placeholder="https://s3.example.com"
-            />
-            {endpointInvalid && <p className="text-xs text-destructive">{t("admin:storage_endpoint_invalid")}</p>}
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="setup-storage-bucket">{t("admin:offsite_bucket")}</Label>
-            <Input
-              id="setup-storage-bucket"
-              value={bucket}
-              disabled={host.busy}
-              aria-invalid={bucketInvalid || undefined}
-              onChange={(e) => setBucket(e.target.value)}
-              placeholder="felis-uploads"
-            />
-            {bucketInvalid && <p className="text-xs text-destructive">{t("admin:storage_bucket_invalid")}</p>}
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="setup-storage-region">{t("admin:offsite_region")}</Label>
-            <Input
-              id="setup-storage-region"
-              value={region}
-              disabled={host.busy}
-              onChange={(e) => setRegion(e.target.value)}
-              placeholder="us-east-1"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="setup-storage-ak">{t("admin:offsite_access_key")}</Label>
-            <Input
-              id="setup-storage-ak"
-              value={accessKey}
-              autoComplete="off"
-              disabled={host.busy}
-              onChange={(e) => setAccessKey(e.target.value)}
-            />
-          </div>
-          <div className="space-y-1.5 md:col-span-2">
-            <Label htmlFor="setup-storage-sk">{t("admin:offsite_secret_key")}</Label>
-            <Input
-              id="setup-storage-sk"
-              type="password"
-              value={secretKey}
-              autoComplete="off"
-              disabled={host.busy}
-              onChange={(e) => setSecretKey(e.target.value)}
-            />
-          </div>
-        </div>
-      )}
+      {draft.mode === "s3" && <S3Fields idPrefix="setup-storage" form={form} className="border-t border-border/70 pt-5" />}
 
       <div className="flex justify-end border-t border-border/70 pt-4">
-        <Button size="sm" disabled={!host.available || host.busy || !changed || !s3Ready} onClick={() => setConfirmOpen(true)}>
+        <Button size="sm" disabled={!host.available || host.busy || !form.valid} onClick={() => setConfirming(true)}>
           {host.starting ? <Loader2 className="animate-spin" /> : <Save />}
           {t("admin:storage_apply")}
         </Button>
       </div>
 
-      {host.error && <MessageLine kind="error" message={host.error} />}
-      {triggeredId && host.task?.id === triggeredId && isJobSucceeded(host.task.state) && (
-        <MessageLine kind="success" message={t("admin:node_control_stage_complete")} />
-      )}
-      {triggeredId && host.task?.id === triggeredId && isJobFailed(host.task.state) && (
-        <MessageLine kind="error" message={host.task.error || t("admin:node_control_state_failed")} />
-      )}
+      <SetupTaskMessage host={host} />
 
       <ConfirmDialog
-        open={confirmOpen}
-        onOpenChange={setConfirmOpen}
+        open={confirming}
+        onOpenChange={setConfirming}
         title={t("admin:storage_confirm_title")}
         description={t("admin:storage_confirm")}
         confirmLabel={t("admin:storage_apply")}
-        onConfirm={applyStorage}
+        onConfirm={form.apply}
       />
     </div>
   );

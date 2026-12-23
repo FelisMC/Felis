@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Download, ExternalLink, Loader2, RefreshCw, type LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
@@ -34,12 +34,13 @@ function supportsFrom(offered: NodeControlRequest["action"][] | undefined) {
   return (action: HostTaskAction) => !offered || offered.includes(action);
 }
 
-// Any active task makes the host busy.
-export function useHostTask(actions: HostTaskAction[]) {
+/** useHostTask starts and follows the host task of one card; onSucceeded runs once when a followed task succeeds. */
+export function useHostTask(actions: HostTaskAction[], onSucceeded?: () => void) {
   const list = useAsync(api.nodeTasks, [], { coalesce: true });
   const [chosen, setChosen] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const awaited = useRef<string | null>(null);
   const supports = supportsFrom(list.data?.actions);
   const unsupported = actions.some((a) => !supports(a));
   const latest = list.data?.tasks.find((t) => (actions as string[]).includes(t.request.action));
@@ -61,11 +62,19 @@ export function useHostTask(actions: HostTaskAction[]) {
   }, pollIntervalMs);
   useRefreshSignal(list.reload);
   useRefreshSignal(detail.reload);
+  useEffect(() => {
+    if (!task) return;
+    if (task.state === JobStatus.Running) awaited.current = task.id;
+    if (awaited.current !== task.id || !isJobSucceeded(task.state)) return;
+    awaited.current = null;
+    onSucceeded?.();
+  }, [task, onSucceeded]);
   async function start(request: NodeControlRequest): Promise<NodeControlTask | null> {
     setStarting(true);
     setError(null);
     try {
       const created = await api.startNodeTask(request);
+      awaited.current = created.id;
       setChosen(created.id);
       list.reload();
       return created;
@@ -83,6 +92,8 @@ export function useHostTask(actions: HostTaskAction[]) {
     listError: list.error,
     detailError: detail.error,
     task,
+    /** The task this card started, once its detail has been read. */
+    started: task?.id === chosen ? task : null,
     running,
     otherRunning,
     busy: starting || running || otherRunning,
@@ -183,15 +194,14 @@ export function HostTaskNotice({ otherRunning, available, loading }: { otherRunn
 
 type HostTaskState = Pick<ReturnType<typeof useHostTask>, "otherRunning" | "available" | "loading" | "error" | "task">;
 
-/** HostTaskCard is the shell of a card that runs a host task; tail renders after the task status. */
-export function HostTaskCard({ icon: Icon, title, badge, description, host, children, tail }: {
+/** HostTaskCard is the shell of a card that runs a host task. */
+export function HostTaskCard({ icon: Icon, title, badge, description, host, children }: {
   icon: LucideIcon;
   title: string;
   badge?: ReactNode;
   description: string;
   host: HostTaskState;
   children?: ReactNode;
-  tail?: ReactNode;
 }) {
   return (
     <Card>
@@ -208,7 +218,6 @@ export function HostTaskCard({ icon: Icon, title, badge, description, host, chil
         {children}
         {host.error && <MessageLine kind="error" message={host.error} />}
         {host.task && <HostTaskStatus task={host.task} />}
-        {tail}
       </CardContent>
     </Card>
   );

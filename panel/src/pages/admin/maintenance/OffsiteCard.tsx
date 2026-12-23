@@ -1,12 +1,14 @@
-import { useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, CloudUpload, Copy, Eye, KeyRound, ListTree, Loader2, Play, Power, Save, ShieldCheck, Undo2 } from "lucide-react";
+import { useState } from "react";
+import { AlertTriangle, CloudUpload, Eye, KeyRound, ListTree, Loader2, Play, Power, Save, ShieldCheck, Undo2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { CopyField } from "@/components/CopyButton";
 import { HostTaskCard, useHostTask } from "@/components/HostTask";
 import { MessageLine } from "@/components/MessageLine";
 import { api, humanizeError } from "@/lib/api";
@@ -32,7 +34,10 @@ function writerNoticeKey(displaced: boolean, writerKnown: boolean) {
 export function OffsiteCard({ overview }: { overview: AsyncState<HostOverview> }) {
   const { t, i18n } = useTranslation("admin");
   const locale = i18n.language;
-  const host = useHostTask(["offsite-sync", "offsite-list", "offsite-check-key", "offsite-take-over", "offsite-configure", "offsite-disable"]);
+  const host = useHostTask(
+    ["offsite-sync", "offsite-list", "offsite-check-key", "offsite-take-over", "offsite-configure", "offsite-disable"],
+    overview.reload,
+  );
   const offsite = overview.data?.offsite;
   const status = offsite?.status as OffsiteStatus | undefined;
   const [editing, setEditing] = useState(false);
@@ -40,22 +45,26 @@ export function OffsiteCard({ overview }: { overview: AsyncState<HostOverview> }
   const [key, setKey] = useState<string | null>(null);
   const [keyError, setKeyError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<"take-over" | "disable" | null>(null);
-  useEffect(() => {
-    if (!offsite || !editing) return;
-    setForm((f) => ({
-      ...f,
-      endpoint: offsite.endpoint ?? "",
-      bucket: offsite.bucket ?? "",
-      region: offsite.region ?? "",
-      prefix: offsite.prefix ?? "",
-      dbKeep: offsite.dbKeep ? String(offsite.dbKeep) : "",
-    }));
-  }, [offsite, editing]);
   useUnsavedGuard(editing && (form.accessKey !== "" || form.secretKey !== "" || form.key !== ""));
   const needsKeys = !offsite?.configured;
   const valid = S3_ENDPOINT_RE.test(form.endpoint) && BUCKET_RE.test(form.bucket)
     && (!form.dbKeep || (/^\d+$/.test(form.dbKeep) && Number(form.dbKeep) >= 1 && Number(form.dbKeep) <= 1000))
     && (needsKeys ? !!form.accessKey && !!form.secretKey : (!form.accessKey) === (!form.secretKey));
+  function edit() {
+    setForm({
+      ...blank,
+      endpoint: offsite?.endpoint ?? "",
+      bucket: offsite?.bucket ?? "",
+      region: offsite?.region ?? "",
+      prefix: offsite?.prefix ?? "",
+      dbKeep: offsite?.dbKeep ? String(offsite.dbKeep) : "",
+    });
+    setEditing(true);
+  }
+  function stopEditing() {
+    setEditing(false);
+    setForm(blank);
+  }
   async function save() {
     const params: Record<string, string> = { endpoint: form.endpoint.trim(), bucket: form.bucket.trim() };
     if (form.region.trim()) params.region = form.region.trim();
@@ -65,11 +74,7 @@ export function OffsiteCard({ overview }: { overview: AsyncState<HostOverview> }
     if (form.accessKey) secrets.accessKey = form.accessKey.trim();
     if (form.secretKey) secrets.secretKey = form.secretKey.trim();
     if (form.key) secrets.key = form.key.trim();
-    if (await host.start({ action: "offsite-configure", params, secrets, confirmMaintenance: false })) {
-      setEditing(false);
-      setForm(blank);
-      overview.reload();
-    }
+    if (await host.start({ action: "offsite-configure", params, secrets, confirmMaintenance: false })) stopEditing();
   }
   async function reveal() {
     setKeyError(null);
@@ -81,12 +86,18 @@ export function OffsiteCard({ overview }: { overview: AsyncState<HostOverview> }
     }
   }
   const field = (name: keyof typeof blank, label: string, extra: { type?: string; placeholder?: string; hint?: string } = {}) => (
-    <div className="space-y-2">
-      <Label htmlFor={`offsite-${name}`}>{label}</Label>
-      <Input id={`offsite-${name}`} type={extra.type ?? "text"} value={form[name]} placeholder={extra.placeholder} autoComplete="off" spellCheck={false}
-        disabled={host.busy} onChange={(e) => setForm((f) => ({ ...f, [name]: e.target.value }))} />
-      {extra.hint && <p className="text-xs leading-relaxed text-muted-foreground">{extra.hint}</p>}
-    </div>
+    <FormField id={`offsite-${name}`} label={label} hint={extra.hint}>
+      <Input
+        id={`offsite-${name}`}
+        type={extra.type ?? "text"}
+        value={form[name]}
+        placeholder={extra.placeholder}
+        autoComplete="off"
+        spellCheck={false}
+        disabled={host.busy}
+        onChange={(e) => setForm((f) => ({ ...f, [name]: e.target.value }))}
+      />
+    </FormField>
   );
   const healthy = !!status?.last_success && !status.key_mismatch && !status.standby && !status.displaced && (!status.last_attempt || status.last_attempt <= status.last_success);
   const badge = offsiteBadge(!!offsite?.configured, healthy);
@@ -98,12 +109,6 @@ export function OffsiteCard({ overview }: { overview: AsyncState<HostOverview> }
         badge={offsite && <Badge variant={badge.variant}>{t(badge.key)}</Badge>}
         description={t("offsite_description")}
         host={host}
-        tail={host.task?.state === "succeeded" && host.task.request.action === "offsite-configure" && !offsite?.keyKept && (
-          <p className="flex items-center gap-2 text-sm text-muted-foreground">
-            <CheckCircle2 className="h-4 w-4 text-primary" />
-            {t("offsite_saved_reload")}
-          </p>
-        )}
       >
         {offsite?.configured && !editing && (
           <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
@@ -171,7 +176,7 @@ export function OffsiteCard({ overview }: { overview: AsyncState<HostOverview> }
             </div>
             <div className="flex flex-wrap gap-3">
               <Button disabled={!valid || host.busy} onClick={() => void save()}>{host.starting ? <Loader2 className="animate-spin" /> : <Save />}{t("offsite_save")}</Button>
-              <Button variant="outline" disabled={host.busy} onClick={() => { setEditing(false); setForm(blank); }}>{t("platform_discard")}</Button>
+              <Button variant="outline" disabled={host.busy} onClick={stopEditing}>{t("platform_discard")}</Button>
             </div>
           </section>
         ) : (
@@ -204,7 +209,7 @@ export function OffsiteCard({ overview }: { overview: AsyncState<HostOverview> }
                 {t("offsite_list")}
               </Button>
             </>}
-            <Button size="sm" variant="outline" disabled={!host.available || host.busy} onClick={() => setEditing(true)}>
+            <Button size="sm" variant="outline" disabled={!host.available || host.busy} onClick={edit}>
               <CloudUpload />
               {t(offsite?.configured ? "offsite_change" : "offsite_configure")}
             </Button>
@@ -220,20 +225,7 @@ export function OffsiteCard({ overview }: { overview: AsyncState<HostOverview> }
                 : <Button size="sm" variant="outline" onClick={() => void reveal()}><Eye />{t("offsite_key_show")}</Button>}
             </div>
             <p className="text-xs leading-relaxed text-muted-foreground">{t("offsite_key_hint")}</p>
-            {key && (
-              <div className="flex items-center gap-2 rounded-md border border-border bg-muted/40 py-1 pl-3 pr-1">
-                <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap py-1 font-mono text-xs">{key}</code>
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  className="h-7 w-7"
-                  aria-label={t("offsite_key_copy")}
-                  onClick={() => void navigator.clipboard?.writeText(key)}
-                >
-                  <Copy className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-            )}
+            {key && <CopyField text={key} label={t("offsite_key_copy")} />}
             {keyError && <MessageLine kind="error" message={keyError} />}
           </section>
         )}
@@ -245,7 +237,7 @@ export function OffsiteCard({ overview }: { overview: AsyncState<HostOverview> }
         description={t(confirm === "disable" ? "offsite_disable_confirm" : "offsite_take_over_confirm")}
         confirmLabel={t(confirm === "disable" ? "offsite_disable" : "offsite_take_over")}
         onConfirm={async () => {
-          if (await host.start({ action: confirm === "disable" ? "offsite-disable" : "offsite-take-over", confirmMaintenance: true })) overview.reload();
+          await host.start({ action: confirm === "disable" ? "offsite-disable" : "offsite-take-over", confirmMaintenance: true });
         }}
       />
     </>

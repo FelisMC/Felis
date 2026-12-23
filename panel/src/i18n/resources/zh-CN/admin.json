@@ -809,7 +809,6 @@
   "offsite_key_hide": "隐藏",
   "offsite_key_copy": "复制密钥",
   "offsite_key_hint": "没有此密钥将无法读取存储桶中的副本，请保存在本机以外的位置。",
-  "offsite_saved_reload": "配置已保存，重新读取后可查看新状态。",
   "offsite_disable_title": "关闭异地副本",
   "offsite_disable_confirm": "每小时同步将停止，新备份仅保存在当前主机。存储桶中已有的副本和加密密钥会保留。",
   "offsite_take_over_title": "接管存储桶",

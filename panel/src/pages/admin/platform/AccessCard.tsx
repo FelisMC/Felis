@@ -10,7 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { HostTaskCard, useHostTask } from "@/components/HostTask";
-import { useUnsavedGuard } from "@/lib/hooks";
+import { useStable, useUnsavedGuard } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 import {
   ACCESS_MODES,
@@ -48,8 +48,8 @@ const proxyEntries = (text: string) => text.split(/[\s,]+/).filter(Boolean);
 export function AccessCard({ overview }: { overview: HostOverviewState }) {
   const { t } = useTranslation("admin");
   const navigate = useNavigate();
-  const host = useHostTask(["connection-configure", "domain-check", "domain-set"]);
-  const current = overview.data?.connection;
+  const host = useHostTask(["connection-configure", "domain-check", "domain-set"], overview.reload);
+  const current = useStable(overview.data?.connection);
   const [mode, setMode] = useState<AccessMode>("local");
   const [panelHost, setPanelHost] = useState("");
   const [adminHost, setAdminHost] = useState("");
@@ -314,7 +314,10 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
         onConfirm={async () => {
           if (confirm === "domain") {
             const task = await host.start({ action: "domain-set", params: { domain }, confirmMaintenance: true });
-            if (task) followMove(domainAdmin, current?.mode ?? mode, task.id);
+            if (task) {
+              setDomain("");
+              followMove(domainAdmin, current?.mode ?? mode, task.id);
+            }
           } else {
             await apply();
           }

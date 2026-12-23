@@ -55,7 +55,7 @@ export function CredentialsCard() {
 /** ProxyCard sets the game proxy's heap ceiling. */
 export function ProxyCard({ overview }: { overview: HostOverviewState }) {
   const { t } = useTranslation("admin");
-  const host = useHostTask(["host-settings"]);
+  const host = useHostTask(["host-settings"], overview.reload);
   const current = overview.data?.settings.velocityXmx ?? "";
   const [xmx, setXmx] = useState("");
   const [confirming, setConfirming] = useState(false);
@@ -100,12 +100,7 @@ export function ProxyCard({ overview }: { overview: HostOverviewState }) {
         description={t("proxy_confirm")}
         confirmLabel={t("proxy_apply")}
         onConfirm={async () => {
-          const started = await host.start({
-            action: "host-settings",
-            params: { velocityXmx: xmx },
-            confirmMaintenance: true,
-          });
-          if (started) overview.reload();
+          await host.start({ action: "host-settings", params: { velocityXmx: xmx }, confirmMaintenance: true });
         }}
       />
     </>

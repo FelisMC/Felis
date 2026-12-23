@@ -327,7 +327,7 @@ export function UpdatesPage() {
   const requested = params.get("tab");
   const cards = usePageRefresh();
   const overview = useAsync(api.hostOverview, []);
-  const db = useHostTask(["db-backup", "db-verify", "db-delete", "db-restore"]);
+  const db = useHostTask(["db-backup", "db-verify", "db-delete", "db-restore"], overview.reload);
   const { supports } = db;
   const cluster = overview.data?.host === "kubernetes";
   const shown = tabs.filter(({ key }) => (key !== "offsite" || supports("offsite-sync")) && (key !== "diagnostics" || supports("doctor")));
@@ -359,8 +359,12 @@ export function UpdatesPage() {
           <HostStatusCard overview={overview} />
         </div>
         <div role="tabpanel" id="maintenance-panel-backups" aria-labelledby="maintenance-tab-backups" hidden={tab !== "backups"} className="space-y-6">
-          <DBBackupCard offsite={overview.data?.offsite.configured} backupBusy={db.busy} cluster={cluster}
-            onBackup={db.available ? () => void db.start({ action: "db-backup", confirmMaintenance: false }).then((task) => task && overview.reload()) : undefined} />
+          <DBBackupCard
+            offsite={overview.data?.offsite.configured}
+            backupBusy={db.busy}
+            cluster={cluster}
+            onBackup={db.available ? () => void db.start({ action: "db-backup", confirmMaintenance: false }) : undefined}
+          />
           {!db.unsupported && <DatabaseBundlesCard overview={overview} db={db} />}
           {supports("backup-now") && <WorldBackupCard />}
           <AuditExportCard />
