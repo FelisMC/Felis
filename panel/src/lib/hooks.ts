@@ -170,7 +170,7 @@ export function usePageRefresh(): { scope: RefreshScope; refresh: () => void; di
   return { scope, refresh, dirty: dirtyCards.size > 0 };
 }
 
-// Outside a page refresh scope, this hook does nothing.
+/** useRefreshSignal reloads a card when its page refreshes; a dirty card waits until its edits are saved or discarded. */
 export function useRefreshSignal(reload: () => void, dirty = false): void {
   const scope = useContext(RefreshContext);
   const card = useId();
@@ -183,10 +183,10 @@ export function useRefreshSignal(reload: () => void, dirty = false): void {
   const signal = scope?.signal;
   const seen = useRef(signal);
   useEffect(() => {
-    if (signal === undefined || signal === seen.current) return;
+    if (dirty || signal === undefined || signal === seen.current) return;
     seen.current = signal;
     reload();
-  }, [signal, reload]);
+  }, [dirty, signal, reload]);
 }
 
 export interface ActionMessage {
