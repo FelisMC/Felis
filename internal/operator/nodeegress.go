@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
+	"felis.lolicon.best/internal/placement"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -34,7 +35,12 @@ func (r *Reconciler) nodeReachableFromServers(ctx context.Context, server *v1alp
 		return "", err
 	}
 	for i := range nodes.Items {
-		if addrs := AdmittedNodeAddresses(&np, &nodes.Items[i]); len(addrs) > 0 {
+		n := &nodes.Items[i]
+		// A node reports its own addresses, so one nobody approved must not hold every start.
+		if !placement.IsControlPlaneNode(n) && n.Labels[placement.LabelApproved] != "true" {
+			continue
+		}
+		if addrs := AdmittedNodeAddresses(&np, n); len(addrs) > 0 {
 			return addrs[0], nil
 		}
 	}

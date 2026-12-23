@@ -7,6 +7,7 @@ import (
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/operator"
+	"felis.lolicon.best/internal/placement"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -18,12 +19,16 @@ import (
 
 func TestServersStartOnlyWhenEgressKeepsThemOffEveryNode(t *testing.T) {
 	node := &corev1.Node{
-		ObjectMeta: metav1.ObjectMeta{Name: "worker"},
+		ObjectMeta: metav1.ObjectMeta{Name: "worker", Labels: map[string]string{placement.LabelApproved: "true"}},
 		Status: corev1.NodeStatus{Addresses: []corev1.NodeAddress{
 			{Type: corev1.NodeHostName, Address: "worker"},
 			{Type: corev1.NodeInternalIP, Address: "10.0.0.7"},
 			{Type: corev1.NodeExternalIP, Address: "203.0.113.7"},
 		}},
+	}
+	stranger := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{Name: "stranger"},
+		Status:     corev1.NodeStatus{Addresses: []corev1.NodeAddress{{Type: corev1.NodeExternalIP, Address: "198.51.100.9"}}},
 	}
 	for _, tc := range []struct {
 		name        string
@@ -32,11 +37,11 @@ func TestServersStartOnlyWhenEgressKeepsThemOffEveryNode(t *testing.T) {
 	}{
 		{"a public node address left open", nil, nil, "203.0.113.7"},
 		{"an allowed LAN range that holds a node", []string{"203.0.113.7/32"}, []string{"10.0.0.0/24"}, "10.0.0.7"},
-		{"every node address denied", []string{"203.0.113.7/32"}, nil, ""},
+		{"only a node nobody approved left open", []string{"203.0.113.7/32"}, nil, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := runningServer()
-			r, c := newReconciler(t, fakeProber{}, server, rconSecret(), node)
+			r, c := newReconciler(t, fakeProber{}, server, rconSecret(), node, stranger)
 			r.NodeLister = c
 			var sets []string
 			if len(tc.deny) > 0 {
@@ -64,7 +69,7 @@ func TestServersStartOnlyWhenEgressKeepsThemOffEveryNode(t *testing.T) {
 			err := c.Get(context.Background(), client.ObjectKeyFromObject(server), &sts)
 			if tc.reachable == "" {
 				if err != nil {
-					t.Fatalf("StatefulSet with every node address denied: %v", err)
+					t.Fatalf("StatefulSet with every approved node's address denied: %v", err)
 				}
 				return
 			}

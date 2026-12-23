@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 )
 
 type Severity string
@@ -106,6 +107,7 @@ func (s *State) Observe(r Report, now time.Time) Plan {
 	seen := map[string]bool{}
 	var plan Plan
 	for _, f := range r.Findings {
+		f.Summary, f.SummaryEN = singleLine(f.Summary), singleLine(f.SummaryEN)
 		seen[f.Key] = true
 		a, ok := s.Alerts[f.Key]
 		if !ok {
@@ -161,6 +163,22 @@ func (s *State) Commit(plan Plan, now time.Time) {
 	for _, a := range plan.Resolved {
 		delete(s.Alerts, a.Key)
 	}
+}
+
+const maxSummaryRunes = 600
+
+// singleLine keeps text a node chose, such as its Ready message, from forging further lines in the alert mail.
+func singleLine(s string) string {
+	line := []rune(strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return ' '
+	}, s))
+	if len(line) > maxSummaryRunes {
+		return string(line[:maxSummaryRunes]) + "…"
+	}
+	return string(line)
 }
 
 func underAny(key string, prefixes []string) bool {
