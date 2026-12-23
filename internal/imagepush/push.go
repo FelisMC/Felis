@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -124,7 +125,35 @@ func (p *Pusher) Push(ctx context.Context, tarPath, ref string) (string, error) 
 	return digest, nil
 }
 
+// refuseRepeatedEntries keeps the scanner and the push from reading different files under one name.
+func refuseRepeatedEntries(tarPath string) error {
+	f, err := os.Open(tarPath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	seen := map[string]bool{}
+	tr := tar.NewReader(f)
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("imagepush: reading %s: %w", tarPath, err)
+		}
+		name := path.Clean(h.Name)
+		if seen[name] {
+			return fmt.Errorf("imagepush: %s holds %q more than once", tarPath, name)
+		}
+		seen[name] = true
+	}
+}
+
 func describeTarImage(tarPath string) (*manifest, error) {
+	if err := refuseRepeatedEntries(tarPath); err != nil {
+		return nil, err
+	}
 	raw, err := readEntry(tarPath, "manifest.json", 1<<20)
 	if err != nil {
 		return nil, err
@@ -392,7 +421,7 @@ func openEntry(tarPath, name string) (*os.File, io.Reader, error) {
 			f.Close()
 			return nil, nil, fmt.Errorf("imagepush: reading %s: %w", tarPath, err)
 		}
-		if h.Name == name || strings.TrimPrefix(h.Name, "./") == name {
+		if h.Name == name {
 			if h.Typeflag != tar.TypeReg {
 				f.Close()
 				return nil, nil, fmt.Errorf("imagepush: entry %q is not a regular file", name)

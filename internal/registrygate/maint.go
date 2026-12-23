@@ -61,16 +61,25 @@ func (m *maintenance) acquire(lease time.Duration) error {
 			return fmt.Errorf("last write %s ago, waiting for %s of quiet", idle.Round(time.Second), m.quiet)
 		}
 	}
-	m.until = now.Add(lease)
-	m.persist()
+	until := now.Add(lease)
+	if err := m.persist(until); err != nil {
+		return fmt.Errorf("record the read-only window: %w", err)
+	}
+	m.until = until
 	return nil
 }
 
-func (m *maintenance) release() {
+func (m *maintenance) release() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.until = time.Time{}
-	m.persist()
+	if m.stateFile == "" {
+		return nil
+	}
+	if err := os.Remove(m.stateFile); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 func (m *maintenance) readOnly() (bool, time.Time) {
@@ -79,21 +88,16 @@ func (m *maintenance) readOnly() (bool, time.Time) {
 	return m.now().Before(m.until), m.until
 }
 
-// Persist the lease across gate restarts; caller holds mu.
-func (m *maintenance) persist() {
+// persist keeps the lease across gate restarts; the caller holds mu.
+func (m *maintenance) persist(until time.Time) error {
 	if m.stateFile == "" {
-		return
-	}
-	if m.until.IsZero() {
-		_ = os.Remove(m.stateFile)
-		return
+		return nil
 	}
 	tmp := m.stateFile + ".tmp"
-	if err := os.WriteFile(tmp, []byte(strconv.FormatInt(m.until.Unix(), 10)), 0o600); err == nil {
-		if err := os.Rename(tmp, m.stateFile); err != nil {
-			_ = os.Remove(tmp)
-		}
+	if err := os.WriteFile(tmp, []byte(strconv.FormatInt(until.Unix(), 10)), 0o600); err != nil {
+		return err
 	}
+	return os.Rename(tmp, m.stateFile)
 }
 
 // SetMaintenanceState restores and persists the read-only lease on a durable volume.
@@ -148,7 +152,10 @@ func (g *Gate) MaintHandler() http.Handler {
 		fmt.Fprintf(w, "read-only until %s\n", until.UTC().Format(time.RFC3339))
 	})
 	mux.HandleFunc("POST /readwrite", func(w http.ResponseWriter, r *http.Request) {
-		g.maint.release()
+		if err := g.maint.release(); err != nil {
+			http.Error(w, "writable, but a restart would restore the read-only window: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
 		if g.Log != nil {
 			g.Log.Info("registry writable again")
 		}

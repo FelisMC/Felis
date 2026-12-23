@@ -22,6 +22,9 @@ collect() {
   echo "felis-gc: registry is read-only; collecting"
   # garbage-collect fails on a registry that has not stored anything yet.
   mkdir -p /var/lib/registry/docker/registry/v2/repositories /var/lib/registry/docker/registry/v2/blobs
+  # A push during the collection would lose blobs, so the window is renewed for as long as it runs.
+  while sleep 1200; do wget -q -O /dev/null --post-data '' "$maint/readonly?lease=3600"; done &
+  renewal=$!
   if registry garbage-collect /etc/docker/registry/config.yml > /tmp/gc.log 2>&1; then
     date +%s > "$stamp"
     echo "felis-gc: done ($(grep -c 'blob eligible for deletion' /tmp/gc.log) blob(s) deleted)"
@@ -30,6 +33,7 @@ collect() {
     # Its last line has no newline, which the container log would hold back.
     { tail -n 20 /tmp/gc.log; echo; } >&2
   fi
+  kill "$renewal"
   wget -q -O /dev/null --post-data '' "$maint/readwrite" \
     || echo "felis-gc: could not hand the read-only window back; it lapses with its lease" >&2
 }

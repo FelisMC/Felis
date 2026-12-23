@@ -259,12 +259,12 @@ const MaxEnvelopeBytes = 6 << 20
 // envelopeBudget is MaxEnvelopeBytes, shrunk by tests.
 var envelopeBudget = MaxEnvelopeBytes
 
-// maxEnvelopeJSON bounds the decompressed envelope a reader accepts.
-const maxEnvelopeJSON = 128 << 20
+// maxEnvelopeJSON bounds the decompressed envelope, which the API holds in memory.
+const maxEnvelopeJSON = 32 << 20
 
 var ErrNoScanEnvelope = errors.New("build: no scan envelope in the log")
 
-// Drop SBOM, then report, to fit MaxEnvelopeBytes and record omissions in the returned summary.
+// WriteScanEnvelope drops the SBOM, then the report, to fit MaxEnvelopeBytes and maxEnvelopeJSON, and records what it left out in the returned summary.
 func WriteScanEnvelope(w io.Writer, env ScanEnvelope) (ScanEnvelope, error) {
 	var payload []byte
 	for {
@@ -281,7 +281,7 @@ func WriteScanEnvelope(w io.Writer, env ScanEnvelope) (ScanEnvelope, error) {
 			return env, err
 		}
 		payload = buf.Bytes()
-		if len(payload) <= envelopeBudget {
+		if len(payload) <= envelopeBudget && len(raw) <= maxEnvelopeJSON {
 			break
 		}
 		switch {
@@ -292,7 +292,7 @@ func WriteScanEnvelope(w io.Writer, env ScanEnvelope) (ScanEnvelope, error) {
 			env.Report = nil
 			env.Summary.Omitted = append(env.Summary.Omitted, "report")
 		default:
-			return env, fmt.Errorf("build: scan summary alone compresses to %d bytes", len(payload))
+			return env, fmt.Errorf("build: scan summary alone takes %d bytes, %d compressed", len(raw), len(payload))
 		}
 	}
 	sum := sha256.Sum256(payload)

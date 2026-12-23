@@ -85,15 +85,16 @@ func (s *PGStore) SetBuildJob(ctx context.Context, id, jobName string) error {
 	return nil
 }
 
+// FinishBuild returns ErrAlreadyTerminal when another writer finished the build first.
 func (s *PGStore) FinishBuild(ctx context.Context, id string, status Status, errMsg string, at time.Time) error {
 	const q = `UPDATE image_builds SET status = $2, error = NULLIF($3, ''), finished_at = $4
-		WHERE id = $1`
+		WHERE id = $1 AND status IN ('pending', 'building')`
 	res, err := s.db.ExecContext(ctx, q, id, string(status), errMsg, at)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
+		return ErrAlreadyTerminal
 	}
 	return nil
 }

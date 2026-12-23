@@ -280,7 +280,7 @@ func (c Config) withDefaults() Config {
 	return c
 }
 
-// startMu serializes Job starts, so two submissions cannot take the last free slot.
+// startMu serializes Job starts and cancellations, so two submissions cannot take the last free slot and no build starts while it is being cancelled.
 type Builder struct {
 	Store  Store
 	Jobs   Jobs
@@ -359,7 +359,7 @@ func (b *Builder) start(ctx context.Context, bld *Build, cfg Config) (*Build, er
 	}
 
 	if err := b.Store.SetBuildJob(ctx, bld.ID, jobName); err != nil {
-		return nil, err
+		return nil, errors.Join(err, b.Jobs.CancelBuildJob(context.WithoutCancel(ctx), jobName))
 	}
 	bld.JobName = jobName
 	bld.Status = StatusBuilding
@@ -424,8 +424,17 @@ func (b *Builder) ListBuilds(ctx context.Context, opts ListOpts) ([]Build, int, 
 	return b.Store.ListBuilds(ctx, opts)
 }
 
-// Store scan results before settling terminal Jobs; success admits the image and failures retain their reasons.
+// Sync settles a build whose Job has ended and returns the stored build when another caller settled it first.
 func (b *Builder) Sync(ctx context.Context, id string) (*Build, error) {
+	bld, err := b.settle(ctx, id)
+	if errors.Is(err, ErrAlreadyTerminal) {
+		return b.Store.GetBuild(ctx, id)
+	}
+	return bld, err
+}
+
+// settle stores scan results before it finishes a build; success admits the image and failures retain their reasons.
+func (b *Builder) settle(ctx context.Context, id string) (*Build, error) {
 	bld, err := b.Store.GetBuild(ctx, id)
 	if err != nil {
 		return nil, err
@@ -540,7 +549,7 @@ func (b *Builder) Scan(ctx context.Context, id string) (*Scan, error) {
 	return b.Store.GetScan(ctx, id)
 }
 
-// Reconcile running builds, then start queued builds oldest first; collect errors without blocking other builds.
+// SyncAll settles running builds, then starts queued builds oldest first; one failing build does not block the others.
 func (b *Builder) SyncAll(ctx context.Context) (int, error) {
 	builds, err := b.Store.ListUnfinishedBuilds(ctx)
 	if err != nil {
@@ -608,6 +617,8 @@ func (b *Builder) startQueued(ctx context.Context) (int, error) {
 
 // Cancel deletes the build's Job and marks it cancelled; a finished build returns ErrAlreadyTerminal.
 func (b *Builder) Cancel(ctx context.Context, id string) (*Build, error) {
+	b.startMu.Lock()
+	defer b.startMu.Unlock()
 	bld, err := b.Store.GetBuild(ctx, id)
 	if err != nil {
 		return nil, err
