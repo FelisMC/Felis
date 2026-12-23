@@ -2,8 +2,8 @@ import { useState, useCallback } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { RoleBadge } from "@/components/RoleBadge";
 import { UserStatusBadge } from "@/components/UserStatusBadge";
+import { SearchInput } from "@/components/SearchInput";
 import {
-  Search,
   Server,
   Mail,
   ChevronRight,
@@ -11,7 +11,6 @@ import {
 import { useTranslation } from "react-i18next";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
@@ -95,15 +94,7 @@ export function UsersPage() {
       {showOwnership && <SelfServiceQuotaCard />}
 
       <form onSubmit={handleSearch} className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-[200px] flex-1">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            placeholder={t("users_search_placeholder")}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            className="pl-8"
-          />
-        </div>
+        <SearchInput value={query} onChange={setQuery} placeholder={t("users_search_placeholder")} />
         <Select value={roleFilter} onValueChange={(v) => { setRoleFilter(v); setPage(0); }}>
           <SelectTrigger className="w-[124px]" aria-label={t("users_filter_role")}>
             <SelectValue placeholder={t("users_filter_role_all")} />

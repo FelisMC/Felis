@@ -118,6 +118,7 @@ export function FileTable({
             {(entries ?? []).map((e) => {
               const p = joinPath(dir, e.name);
               const managed = isManaged(p);
+              const rename = () => onAskNaming({ kind: "rename", dir: parentOf(p), entry: { ...e, name: p.split("/").pop()! } });
               return (
                 <tr
                   key={e.name}
@@ -227,7 +228,7 @@ export function FileTable({
                           <Button
                             size="icon-sm"
                             variant="ghost"
-                            onClick={() => onAskNaming({ kind: "rename", dir: parentOf(p), entry: { ...e, name: p.split("/").pop()! } })}
+                            onClick={rename}
                             disabled={managed || changing}
                             aria-label={t("rename_item", { name: e.name })}
                             title={renameTooltipTitle(t, managed, changing, waitTitle, e.name)}
@@ -256,11 +257,7 @@ export function FileTable({
                               { label: t("copy"), disabled: changing || managed, run: () => onCopyPaths("copy", [p]) },
                               { label: t("cut"), disabled: changing || managed, run: () => onCopyPaths("move", [p]) },
                               { label: t("download_file"), disabled: changing || p === SECRET_CONFIG_PATH, run: () => onDownload(e) },
-                              {
-                                label: t("rename"),
-                                disabled: changing || managed,
-                                run: () => onAskNaming({ kind: "rename", dir: parentOf(p), entry: { ...e, name: p.split("/").pop()! } }),
-                              },
+                              { label: t("rename"), disabled: changing || managed, run: rename },
                               { label: t("delete"), disabled: changing, run: () => onRequestDelete(e) },
                             ]}
                           />

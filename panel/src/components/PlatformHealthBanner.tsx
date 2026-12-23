@@ -76,28 +76,31 @@ export function PlatformHealthBanner({ inline = false }: { inline?: boolean }) {
       : []),
   ];
 
+  const links = items.map(({ key, dot, bad, text, tab }) => (
+    <Link
+      key={key}
+      to={`/admin/updates?tab=${tab}`}
+      className={cn(
+        "inline-flex items-center gap-1.5 transition-colors hover:underline",
+        bad ? "text-destructive" : "text-muted-foreground hover:text-foreground",
+        bad && !inline && "font-medium",
+        inline && key === "disk" && "font-mono",
+      )}
+    >
+      {dot && (
+        <span
+          aria-hidden="true"
+          className={cn("h-[5.5px] w-[5.5px] shrink-0 rounded-full", bad ? "bg-destructive" : "bg-primary")}
+        />
+      )}
+      <span>{text}</span>
+    </Link>
+  ));
+
   if (inline) {
     return (
       <section aria-label={t("health_title")} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-        {items.map(({ key, dot, bad, text, tab }) => (
-          <Link
-            key={key}
-            to={`/admin/updates?tab=${tab}`}
-            className={cn(
-              "inline-flex items-center gap-1.5 transition-colors hover:underline",
-              bad ? "text-destructive" : "text-muted-foreground hover:text-foreground",
-              key === "disk" && "font-mono",
-            )}
-          >
-            {dot && (
-              <span
-                aria-hidden="true"
-                className={cn("h-[5.5px] w-[5.5px] shrink-0 rounded-full", bad ? "bg-destructive" : "bg-primary")}
-              />
-            )}
-            <span>{text}</span>
-          </Link>
-        ))}
+        {links}
       </section>
     );
   }
@@ -107,24 +110,7 @@ export function PlatformHealthBanner({ inline = false }: { inline?: boolean }) {
       aria-label={t("health_title")}
       className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-border bg-card px-3.5 py-2 text-xs"
     >
-      {items.map(({ key, dot, bad, text, tab }) => (
-        <Link
-          key={key}
-          to={`/admin/updates?tab=${tab}`}
-          className={cn(
-            "inline-flex items-center gap-1.5 transition-colors hover:underline",
-            bad ? "font-medium text-destructive" : "text-muted-foreground hover:text-foreground",
-          )}
-        >
-          {dot && (
-            <span
-              aria-hidden="true"
-              className={cn("h-[5.5px] w-[5.5px] shrink-0 rounded-full", bad ? "bg-destructive" : "bg-primary")}
-            />
-          )}
-          <span>{text}</span>
-        </Link>
-      ))}
+      {links}
       <Link
         to="/admin/updates"
         className={cn(

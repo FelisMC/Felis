@@ -1,7 +1,6 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, Outlet, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { cn } from "@/lib/utils";
 import { useTier } from "@/lib/tier";
 import { useCapabilities } from "@/lib/features";
 import { visibleSections } from "@/lib/nav";
@@ -19,6 +18,7 @@ import {
   ConnectionBanner,
   LangToggle,
   MobileNav,
+  RailIndicator,
   SectionGroup,
   ThemeToggle,
   TopbarBreadcrumb,
@@ -115,21 +115,7 @@ export function AppShell() {
               {/* Contextual slot: ServerLayout portals single-server navigation here. */}
               <div ref={setSidebarSlot} className="empty:hidden [&:not(:empty)+nav]:hidden" />
               <nav ref={navRef} className="relative flex flex-col gap-0.5 px-2">
-                {navIndicator.ready && (
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      "pointer-events-none absolute inset-x-2 top-0 z-0 rounded-md bg-accent",
-                      "before:absolute before:inset-y-1.5 before:left-1 before:w-[2.5px] before:rounded-full before:bg-primary",
-                      "motion-reduce:transition-none",
-                      navIndicator.animate && "transition-glide-y",
-                    )}
-                    style={{
-                      transform: `translateY(${navIndicator.start}px)`,
-                      height: `${navIndicator.size}px`,
-                    }}
-                  />
-                )}
+                <RailIndicator indicator={navIndicator} />
                 {sections.map((section, i) => (
                   <SectionGroup key={section.id} section={section} isFirst={i === 0} sliding={navIndicator.ready} />
                 ))}

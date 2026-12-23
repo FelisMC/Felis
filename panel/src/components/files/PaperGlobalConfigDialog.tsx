@@ -11,6 +11,7 @@ import type { PaperGlobalConfig, PaperGlobalValues } from "@/lib/types";
 import { ConfigField } from "./ConfigField";
 import { configProblem, configScalar, type ConfigFieldSpec } from "./configFields";
 import { PAPER_GLOBAL_FIELDS } from "./paperGlobalFields";
+import { onSaveShortcut } from "./saveShortcut";
 
 const fieldKey = (field: ConfigFieldSpec) => field.path.join(".") as keyof PaperGlobalValues;
 
@@ -106,11 +107,7 @@ export function PaperGlobalConfigDialog({ name, onClose, onSaved, disabled = fal
   }
 
   return <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
-    <DialogContent className="max-w-4xl" onKeyDown={(event) => {
-      if (event.defaultPrevented || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "s") return;
-      event.preventDefault();
-      void save();
-    }}>
+    <DialogContent className="max-w-4xl" onKeyDown={onSaveShortcut(() => void save())}>
       <DialogHeader><DialogTitle>{t("paper_global_title")}</DialogTitle></DialogHeader>
       <code className="break-all text-xs text-muted-foreground">config/paper-global.yml</code>
       <p className="text-sm leading-relaxed text-muted-foreground">{t("paper_global_managed_hint")}</p>

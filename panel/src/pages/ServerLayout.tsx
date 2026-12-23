@@ -13,6 +13,7 @@ import { LinkTabs, type LinkTab } from "@/components/PageTabs";
 import { PhaseBadge } from "@/components/PhaseBadge";
 import { pendingPower, phaseColor, shownPhase, startFailure } from "@/components/phase.utils";
 import { PowerButton } from "@/components/PowerButton";
+import { RailIndicator } from "@/components/shell/ShellParts";
 import { ShellContext } from "@/components/ShellContext";
 import { ErrorState, Loading } from "@/components/States";
 import { TechnicalDetails } from "@/components/TechnicalDetails";
@@ -91,21 +92,7 @@ function ServerSidebarRail({
         </div>
       </div>
       <nav ref={navRef} aria-label={navLabel} className="relative mt-1 flex flex-col gap-0.5 px-2">
-        {indicator.ready && (
-          <span
-            aria-hidden="true"
-            className={cn(
-              "pointer-events-none absolute inset-x-2 top-0 z-0 rounded-md bg-accent",
-              "before:absolute before:inset-y-1.5 before:left-1 before:w-[2.5px] before:rounded-full before:bg-primary",
-              "motion-reduce:transition-none",
-              indicator.animate && "transition-glide-y",
-            )}
-            style={{
-              transform: `translateY(${indicator.start}px)`,
-              height: `${indicator.size}px`,
-            }}
-          />
-        )}
+        <RailIndicator indicator={indicator} />
         {tabs.map(({ to, label, icon: Icon, end }) => (
           <NavLink
             key={to}

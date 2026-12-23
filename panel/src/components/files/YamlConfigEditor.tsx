@@ -5,6 +5,7 @@ import { Loading } from "@/components/States";
 import { Callout } from "@/components/ui/callout";
 import { ConfigField } from "./ConfigField";
 import { configProblem, configScalar, yamlCompatible } from "./configFields";
+import { onSaveShortcut } from "./saveShortcut";
 import { YAML_FIELDS } from "./yamlFields";
 import { getYamlScalar, readYamlConfig, setYamlScalar, YamlConfigParseError } from "./yamlConfig";
 
@@ -90,11 +91,7 @@ export function YamlConfigEditor({ path, value, original, onChange, onSave, onVa
     );
   }
 
-  return <div className="grid min-w-0 gap-3" onKeyDown={(event) => {
-    if (event.defaultPrevented || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "s") return;
-    event.preventDefault();
-    if (valid && !disabled) onSave();
-  }}>
+  return <div className="grid min-w-0 gap-3" onKeyDown={onSaveShortcut(() => { if (valid && !disabled) onSave(); })}>
     <SegmentedControl label={t("properties_mode")} value={mode}
       segments={[{ key: "form", label: t("properties_form") }, { key: "text", label: t("properties_text") }]}
       onChange={(next) => { if (!disabled) setMode(next); }} />

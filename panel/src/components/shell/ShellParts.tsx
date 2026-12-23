@@ -6,6 +6,7 @@ import * as SelectPrimitive from "@radix-ui/react-select";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { cn } from "@/lib/utils";
 import { useSignOut, useTier } from "@/lib/tier";
+import type { IndicatorRect } from "@/lib/motion";
 import { type NavSection } from "@/lib/nav";
 import { Select, SelectContent, SelectItem } from "@/components/ui/select";
 import { useTheme, type ThemePreference } from "@/lib/theme";
@@ -33,6 +34,25 @@ export function BrandMark({ size = 19 }: { size?: number }) {
     <span className="inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center overflow-hidden rounded-[5px] border border-border bg-white">
       <BrandLogo size={size} />
     </span>
+  );
+}
+
+export function RailIndicator({ indicator }: { indicator: IndicatorRect }) {
+  if (!indicator.ready) return null;
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "pointer-events-none absolute inset-x-2 top-0 z-0 rounded-md bg-accent",
+        "before:absolute before:inset-y-1.5 before:left-1 before:w-[2.5px] before:rounded-full before:bg-primary",
+        "motion-reduce:transition-none",
+        indicator.animate && "transition-glide-y",
+      )}
+      style={{
+        transform: `translateY(${indicator.start}px)`,
+        height: `${indicator.size}px`,
+      }}
+    />
   );
 }
 

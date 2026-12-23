@@ -3,7 +3,7 @@ import { NavLink, useLocation } from "react-router-dom";
 import type { LucideIcon } from "lucide-react";
 import { cn, nextRovingIndex } from "@/lib/utils";
 import { useScrollToTop } from "@/components/MainScroll";
-import { useSlidingIndicator } from "@/lib/motion";
+import { useSlidingIndicator, type IndicatorRect } from "@/lib/motion";
 
 export interface PageTab<K extends string> {
   key: K;
@@ -40,19 +40,7 @@ export function PageTabs<K extends string>({ tabs, value, onChange, label, idPre
 
   return (
     <div ref={list} role="tablist" aria-label={label} onKeyDown={move} className={ROW}>
-      {indicator.ready && (
-        <span
-          aria-hidden="true"
-          className={cn(
-            "pointer-events-none absolute bottom-0 left-0 h-[1.5px] rounded-full bg-primary motion-reduce:transition-none",
-            indicator.animate && "transition-glide-x",
-          )}
-          style={{
-            transform: `translateX(${indicator.start + 6}px)`,
-            width: `${Math.max(0, indicator.size - 12)}px`,
-          }}
-        />
-      )}
+      <TabUnderline indicator={indicator} />
       {tabs.map(({ key, label: text, icon }) => {
         const selected = key === value;
         return (
@@ -91,19 +79,7 @@ export function LinkTabs({ tabs, label }: { tabs: readonly LinkTab[]; label: str
   }, [pathname, tabs.length]);
   return (
     <nav ref={navRef} aria-label={label} className={ROW}>
-      {indicator.ready && (
-        <span
-          aria-hidden="true"
-          className={cn(
-            "pointer-events-none absolute bottom-0 left-0 h-[1.5px] rounded-full bg-primary motion-reduce:transition-none",
-            indicator.animate && "transition-glide-x",
-          )}
-          style={{
-            transform: `translateX(${indicator.start + 6}px)`,
-            width: `${Math.max(0, indicator.size - 12)}px`,
-          }}
-        />
-      )}
+      <TabUnderline indicator={indicator} />
       {tabs.map(({ to, label: text, icon, end }) => (
         <NavLink key={to} to={to} end={end} className={({ isActive }) => tabClass(isActive)}>
           {({ isActive }) => <TabFace icon={icon} text={text} selected={isActive} sliding={indicator.ready} />}
@@ -122,6 +98,23 @@ function tabClass(selected: boolean) {
   return cn(
     "group relative inline-flex shrink-0 whitespace-nowrap pb-2 pt-0.5 text-[13px] transition-colors duration-150 focus-visible:outline-none",
     selected ? "font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
+  );
+}
+
+function TabUnderline({ indicator }: { indicator: IndicatorRect }) {
+  if (!indicator.ready) return null;
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "pointer-events-none absolute bottom-0 left-0 h-[1.5px] rounded-full bg-primary motion-reduce:transition-none",
+        indicator.animate && "transition-glide-x",
+      )}
+      style={{
+        transform: `translateX(${indicator.start + 6}px)`,
+        width: `${Math.max(0, indicator.size - 12)}px`,
+      }}
+    />
   );
 }
 

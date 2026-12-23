@@ -6,7 +6,8 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronLeft, ChevronRight, RotateCw, Search } from "lucide-react";
+import { ChevronLeft, ChevronRight, RotateCw } from "lucide-react";
+import { SearchInput } from "@/components/SearchInput";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -213,27 +214,16 @@ export function usePagedNames<T = string>(names: T[], label: (item: T) => string
   };
 }
 
-/** SearchBox is the shared roster filter input — a search-icon-prefixed field. */
-export function SearchBox({
-  value,
-  onChange,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-}) {
+export function SearchBox({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const { t } = useTranslation("servers");
   return (
-    <div className="relative">
-      <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-      <Input
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={t("access_search_placeholder")}
-        autoComplete="off"
-        spellCheck={false}
-        className="pl-8"
-      />
-    </div>
+    <SearchInput
+      value={value}
+      onChange={onChange}
+      placeholder={t("access_search_placeholder")}
+      autoComplete="off"
+      spellCheck={false}
+    />
   );
 }
 

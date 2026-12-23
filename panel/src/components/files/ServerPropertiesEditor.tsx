@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { PropertiesParseError, readProperties, setProperty } from "./properties";
+import { onSaveShortcut } from "./saveShortcut";
 import { PROPERTY_FIELDS, PROPERTY_GROUPS, propertyManaged, propertyProblem } from "./serverPropertiesFields";
 
 const TextFileEditor = lazy(() => import("./TextFileEditor").then((m) => ({ default: m.TextFileEditor })));
@@ -151,11 +152,7 @@ export function ServerPropertiesEditor({ server, value, original, onChange, onSa
   }
 
   return (
-    <div className="grid min-w-0 gap-3" onKeyDown={(event) => {
-      if (event.defaultPrevented || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "s") return;
-      event.preventDefault();
-      if (valid && !disabled) onSave();
-    }}>
+    <div className="grid min-w-0 gap-3" onKeyDown={onSaveShortcut(() => { if (valid && !disabled) onSave(); })}>
       <SegmentedControl label={t("properties_mode")} value={mode}
         segments={[{ key: "form", label: t("properties_form") }, { key: "text", label: t("properties_text") }]}
         onChange={(next) => { if (!disabled) setMode(next); }} />
