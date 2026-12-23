@@ -88,7 +88,7 @@ func ValidateImageRef(ref string) error {
 	if ref == "" {
 		return invalidf("image reference is required")
 	}
-	host, rest, ok := splitRegistryHost(ref)
+	_, rest, ok := splitRegistryHost(ref)
 	if !ok {
 		return invalidf("image reference %q must be host-qualified (host/path:tag)", ref)
 	}
@@ -98,7 +98,6 @@ func ValidateImageRef(ref string) error {
 	if !imageNameRE.MatchString(rest) {
 		return invalidf("invalid image path/tag %q", rest)
 	}
-	_ = host
 	return nil
 }
 

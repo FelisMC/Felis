@@ -3,6 +3,8 @@ package build
 import (
 	"cmp"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -359,24 +361,12 @@ func BuildJob(p JobParams) (*batchv1.Job, error) {
 		Containers:     []corev1.Container{buildPushContainer(p, limits, pushSec)},
 		Volumes:        podVolumes,
 	}
-	if len(p.NodeSelector) > 0 {
-		sel := make(map[string]string, len(p.NodeSelector))
-		for k, v := range p.NodeSelector {
-			sel[k] = v
-		}
-		podSpec.NodeSelector = sel
-	} else {
-		podSpec.Affinity = placement.ControlPlaneNodeAffinity()
-	}
-	if len(p.Tolerations) > 0 {
-		podSpec.Tolerations = append([]corev1.Toleration(nil), p.Tolerations...)
-	}
+	placePod(&podSpec, p.NodeSelector, p.Tolerations)
 	if p.UserNamespaces {
 		podSpec.HostUsers = new(false)
 	}
 	if p.RuntimeClass != "" {
-		rc := p.RuntimeClass
-		podSpec.RuntimeClassName = &rc
+		podSpec.RuntimeClassName = new(p.RuntimeClass)
 	}
 	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
@@ -398,6 +388,16 @@ func BuildJob(p JobParams) (*batchv1.Job, error) {
 
 // nonRootUID is the distroless nonroot user the platform image ships as.
 const nonRootUID = 65532
+
+// placePod runs the Pod on the control plane unless the config selects other nodes.
+func placePod(spec *corev1.PodSpec, selector map[string]string, tolerations []corev1.Toleration) {
+	if len(selector) > 0 {
+		spec.NodeSelector = maps.Clone(selector)
+	} else {
+		spec.Affinity = placement.ControlPlaneNodeAffinity()
+	}
+	spec.Tolerations = slices.Clone(tolerations)
+}
 
 func withDisk(limits corev1.ResourceList, d diskBounds) corev1.ResourceRequirements {
 	lim := limits.DeepCopy()
