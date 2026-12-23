@@ -15,6 +15,7 @@ import (
 	"felis.lolicon.best/internal/backupjob"
 	"felis.lolicon.best/internal/maintenance"
 	"felis.lolicon.best/internal/placement"
+	"felis.lolicon.best/internal/randid"
 	"felis.lolicon.best/internal/restore"
 	"felis.lolicon.best/internal/worldexport"
 	batchv1 "k8s.io/api/batch/v1"
@@ -307,7 +308,7 @@ func (a *RemoteArchiver) Archive(ctx context.Context, server, pvc string) (backu
 	if world.Claim != pvc {
 		return backup.Archived{}, errors.New("active PVC changed")
 	}
-	id := archivetransfer.ID()
+	id := randid.Hex(16)
 	name := "reap-" + id[:16]
 	j, t, secretName, token, err := m.uploadJob(server, pvc, world.Node, name)
 	if err != nil {

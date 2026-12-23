@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"flag"
 	"fmt"
 	"io"
@@ -15,6 +13,7 @@ import (
 	"felis.lolicon.best/internal/backupjob"
 	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/naming"
+	"felis.lolicon.best/internal/randid"
 	"felis.lolicon.best/internal/reaper"
 	"felis.lolicon.best/internal/software"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -73,11 +72,7 @@ func cmdBackup(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "felis backup: %v\n", err)
 		return 1
 	}
-	id, err := newBackupID()
-	if err != nil {
-		fmt.Fprintf(stderr, "felis backup: %v\n", err)
-		return 1
-	}
+	id := "bk-" + randid.Hex(16)
 
 	a, err := archiver.Archive(ctx, *server, naming.WorldPVCName(*server))
 	if err != nil {
@@ -180,12 +175,4 @@ func pruneBackups(ctx context.Context, st *reaper.PGStore, archiver interface {
 		}
 		fmt.Fprintf(stdout, "felis backup: removed older %s backup %s of %s (keeping the newest %d)\n", reason, b.ID, server, keep)
 	}
-}
-
-func newBackupID() (string, error) {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", fmt.Errorf("crypto/rand: %w", err)
-	}
-	return "bk-" + hex.EncodeToString(b[:]), nil
 }

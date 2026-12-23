@@ -3,13 +3,12 @@ package backupjob
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"time"
 
 	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/placement"
+	"felis.lolicon.best/internal/randid"
 )
 
 // ErrAlreadyExists is treated as a successful enqueue on a Job-name collision.
@@ -174,19 +173,11 @@ func (b *Backuper) BackupLive(ctx context.Context, serverName, formerOwner, reas
 	return p.JobName, nil
 }
 
-func jobNameSuffix() string {
-	var b [4]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		panic("backupjob: crypto/rand: " + err.Error())
-	}
-	return hex.EncodeToString(b[:])
-}
-
 func (b *Backuper) jobParams(serverName, formerOwner string) JobParams {
 	cfg := b.Config.withDefaults()
 	return JobParams{
 		Server:           serverName,
-		JobName:          BackupJobName(serverName) + "-" + jobNameSuffix(),
+		JobName:          BackupJobName(serverName) + "-" + randid.Hex(4),
 		FormerOwner:      formerOwner,
 		WorldPVC:         naming.WorldPVCName(serverName),
 		BackupPVC:        cfg.BackupPVC,

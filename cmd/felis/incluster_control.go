@@ -3,9 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,6 +27,7 @@ import (
 	"felis.lolicon.best/internal/nodecontrol"
 	"felis.lolicon.best/internal/placement"
 	"felis.lolicon.best/internal/platform"
+	"felis.lolicon.best/internal/randid"
 	"felis.lolicon.best/internal/submit"
 	"felis.lolicon.best/internal/watchdog"
 
@@ -124,14 +123,6 @@ func (c *inClusterNodeControl) Get(ctx context.Context, id string) (nodecontrol.
 	return t, nil
 }
 
-func newInClusterTaskID() (string, error) {
-	var raw [8]byte
-	if _, err := rand.Read(raw[:]); err != nil {
-		return "", fmt.Errorf("generate task id: %w", err)
-	}
-	return "k8s-" + hex.EncodeToString(raw[:]), nil
-}
-
 func pruneCompletedTasks(tasks map[string]nodecontrol.Task, limit int) {
 	if limit <= 0 || len(tasks) <= limit {
 		return
@@ -172,16 +163,11 @@ func (c *inClusterNodeControl) Start(ctx context.Context, req nodecontrol.Reques
 		c.mu.Unlock()
 		return nodecontrol.Task{}, nodecontrol.ErrBusy
 	}
-	id, err := newInClusterTaskID()
-	if err != nil {
-		c.mu.Unlock()
-		return nodecontrol.Task{}, err
-	}
 	c.running = true
 	sanitized := req
 	sanitized.Secrets = nil
 	task := nodecontrol.Task{
-		ID:        id,
+		ID:        "k8s-" + randid.Hex(8),
 		Request:   sanitized,
 		Actor:     actor,
 		State:     nodecontrol.TaskStateRunning,

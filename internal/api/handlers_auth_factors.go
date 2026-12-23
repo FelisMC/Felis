@@ -318,11 +318,7 @@ func (a *API) handleTOTPEnrollBegin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusServiceUnavailable, "totp_unavailable", "TOTP enrollment is unavailable on this host"))
 		return
 	}
-	secret, err := authfactor.GenerateTOTPSecret()
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
+	secret := authfactor.GenerateTOTPSecret()
 	enc, err := authfactor.EncryptSecret(key, p.UserID, secret)
 	if err != nil {
 		writeError(w, r, err)
@@ -578,17 +574,10 @@ func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
 	// Clear only the bucket this caller consumed so Owner logins never refresh an external attacker's daily anonymous quota.
 	a.identFails.clear(identKey)
 	a.completeLoginFactorAttempt(r.Context(), attempt)
-	token, session, err := a.mintSession(r, u.ID)
-	if err != nil {
+	if err := a.startSession(w, r, u.ID, provenSignIn); err != nil {
 		writeError(w, r, err)
 		return
 	}
-	if err := a.Repo.CreateSession(r.Context(), session); err != nil {
-		writeError(w, r, err)
-		return
-	}
-	setSessionCookie(w, token, session.ExpiresAt)
-	a.setDeviceCookie(w, r, u.ID)
 	a.auditAccount(r, u, "auth.totp_login", "")
 	writeJSON(w, http.StatusOK, map[string]any{"user_id": u.ID, "role": u.Role})
 }
@@ -779,17 +768,10 @@ func (a *API) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	a.identFails.clear(identKey)
 	a.completeLoginFactorAttempt(r.Context(), attempt)
-	token, session, err := a.mintSession(r, u.ID)
-	if err != nil {
+	if err := a.startSession(w, r, u.ID, provenSignIn); err != nil {
 		writeError(w, r, err)
 		return
 	}
-	if err := a.Repo.CreateSession(r.Context(), session); err != nil {
-		writeError(w, r, err)
-		return
-	}
-	setSessionCookie(w, token, session.ExpiresAt)
-	a.setDeviceCookie(w, r, u.ID)
 	a.auditAccount(r, u, "auth.password_login", "")
 	writeJSON(w, http.StatusOK, map[string]any{"user_id": u.ID, "role": u.Role})
 }

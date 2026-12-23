@@ -3,13 +3,14 @@ package api
 import (
 	"context"
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"log"
 	"net/http"
 	"strings"
 	"time"
+
+	"felis.lolicon.best/internal/randid"
 )
 
 const (
@@ -84,11 +85,7 @@ func (a *API) setDeviceCookie(w http.ResponseWriter, r *http.Request, userID str
 	}
 	devID, ok := a.knownDeviceID(r, userID)
 	if !ok {
-		var raw [16]byte
-		if _, err := rand.Read(raw[:]); err != nil {
-			return
-		}
-		devID = hex.EncodeToString(raw[:])
+		devID = randid.Hex(16)
 	}
 	now := a.now()
 	expires := now.Add(deviceCookieTTL)

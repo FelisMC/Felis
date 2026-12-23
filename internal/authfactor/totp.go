@@ -40,12 +40,10 @@ func DeriveKey(material []byte) []byte {
 }
 
 // GenerateTOTPSecret returns 160 bits of random secret encoded as unpadded uppercase Base32.
-func GenerateTOTPSecret() (string, error) {
+func GenerateTOTPSecret() string {
 	raw := make([]byte, totpSecretBytes)
-	if _, err := rand.Read(raw); err != nil {
-		return "", fmt.Errorf("authfactor: generate totp secret: %w", err)
-	}
-	return base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(raw), nil
+	rand.Read(raw)
+	return base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(raw)
 }
 
 func TOTPUri(issuer, account, secret string) string {
@@ -73,9 +71,7 @@ func EncryptSecret(key []byte, userID, secret string) ([]byte, error) {
 		return nil, err
 	}
 	nonce := make([]byte, gcm.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
-		return nil, err
-	}
+	rand.Read(nonce)
 	aad := []byte(totpAADPrefix + userID)
 	return gcm.Seal(nonce, nonce, []byte(secret), aad), nil
 }

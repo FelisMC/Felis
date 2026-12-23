@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+
+	"felis.lolicon.best/internal/randid"
 )
 
 // requireNoAPIKey refuses API keys for changes that only the signed-in account holder may make.
@@ -51,11 +53,7 @@ func (a *API) beginStepUpPasskey(w http.ResponseWriter, r *http.Request, p *Prin
 			"could not start passkey confirmation"))
 		return
 	}
-	id, err := newPasskeyID()
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
+	id := randid.Hex(16)
 	expiresAt := a.now().Add(passkeyChallengeTTL)
 	if err := a.Repo.CreatePasskeyChallenge(r.Context(), id, p.UserID, purpose, sessionData, expiresAt); err != nil {
 		writeError(w, r, err)

@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"felis.lolicon.best/internal/metrics"
+	"felis.lolicon.best/internal/randid"
 )
 
 const (
@@ -47,14 +47,6 @@ func newEmailOTP() (string, error) {
 		return "", err
 	}
 	return fmt.Sprintf("%0*d", otpCodeDigits, n.Int64()), nil
-}
-
-func newOTPID() (string, error) {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(b[:]), nil
 }
 
 func otpCodeHash(code string) string { return hashCookie(code) }
@@ -113,11 +105,7 @@ func (a *API) issueEmailOTP(ctx context.Context, userID, email, purpose string, 
 	if err != nil {
 		return err
 	}
-	id, err := newOTPID()
-	if err != nil {
-		return err
-	}
-	if err := a.Repo.CreateEmailOTP(ctx, id, userID, email, otpCodeHash(code), purpose, expiresAt); err != nil {
+	if err := a.Repo.CreateEmailOTP(ctx, randid.Hex(16), userID, email, otpCodeHash(code), purpose, expiresAt); err != nil {
 		return err
 	}
 	return a.deliverOTP(ctx, email, code)

@@ -2,10 +2,6 @@ package api
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"math"
 	"net/http"
@@ -539,15 +535,9 @@ func (a *API) handleUserSetupLink(w http.ResponseWriter, r *http.Request) {
 			"in team mode the account can sign in only as an admin or a server's owner or collaborator"))
 		return
 	}
-	var b [32]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		writeError(w, r, err)
-		return
-	}
-	token := base64.RawURLEncoding.EncodeToString(b[:])
-	sum := sha256.Sum256([]byte(token))
+	token := newSessionToken()
 	expires := a.now().Add(userSetupLinkTTL)
-	if err := a.Repo.CreateSetupToken(r.Context(), hex.EncodeToString(sum[:]), d.ID, expires); err != nil {
+	if err := a.Repo.CreateSetupToken(r.Context(), hashCookie(token), d.ID, expires); err != nil {
 		writeError(w, r, err)
 		return
 	}

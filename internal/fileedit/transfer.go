@@ -10,6 +10,8 @@ import (
 	"path"
 	"sort"
 	"strings"
+
+	"felis.lolicon.best/internal/randid"
 )
 
 const MaxSelectedPaths = 500
@@ -232,10 +234,7 @@ func moveSelected(r *os.Root, dest string, names []string, p unzipPlan, overwrit
 	if len(replaced) > 0 && !overwrite {
 		return conflictResult(dest, replaced)
 	}
-	suffix, err := randomHex(6)
-	if err != nil {
-		return failure(err, dest)
-	}
+	suffix := randid.Hex(6)
 	tmp := path.Join(dest, ".felis-move-"+suffix)
 	staged, old := path.Join(tmp, "new"), path.Join(tmp, "old")
 	for _, name := range []string{tmp, staged, old} {

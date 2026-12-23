@@ -4,7 +4,6 @@ package archivetransfer
 import (
 	"context"
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -24,6 +23,7 @@ import (
 	"felis.lolicon.best/internal/backup"
 	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/podnet"
+	"felis.lolicon.best/internal/randid"
 	"felis.lolicon.best/internal/worldexport"
 )
 
@@ -66,19 +66,11 @@ type Client struct {
 	Limit          int64
 }
 
-func ID() string {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		panic(err)
-	}
-	return hex.EncodeToString(b[:])
-}
-
 func (c Client) Issue(server, method, ref, sum string, ttl time.Duration) (Ticket, string, string, error) {
 	if len(c.Key) < 32 || c.URL == "" || ttl <= 0 || ttl > 24*time.Hour {
 		return Ticket{}, "", "", errors.New("archive transport is not configured or ticket lifetime is invalid")
 	}
-	id := ID()
+	id := randid.Hex(16)
 	if method == http.MethodPut {
 		ref = filepath.Join(c.Root, fmt.Sprintf("%s-%d.tar.gz", server, time.Now().UnixNano()))
 	}

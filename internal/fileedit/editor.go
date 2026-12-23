@@ -3,8 +3,6 @@ package fileedit
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +10,7 @@ import (
 
 	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/placement"
+	"felis.lolicon.best/internal/randid"
 )
 
 var (
@@ -292,10 +291,7 @@ func (e *Editor) run(ctx context.Context, server string, p JobParams) (Result, e
 	if p.Op == OpDiskUsage {
 		cfg.Timeout = min(cfg.Timeout, diskUsageTimeout)
 	}
-	p, err := cfg.params(server, p)
-	if err != nil {
-		return Result{}, err
-	}
+	p = cfg.params(server, p)
 
 	if cfg.ResolveWorld != nil {
 		world, err := cfg.ResolveWorld(ctx, server)
@@ -324,13 +320,9 @@ func (e *Editor) run(ctx context.Context, server string, p JobParams) (Result, e
 	return res, resultError(res)
 }
 
-func (c Config) params(server string, p JobParams) (JobParams, error) {
-	opID, err := newOpID()
-	if err != nil {
-		return JobParams{}, err
-	}
+func (c Config) params(server string, p JobParams) JobParams {
 	p.Server = server
-	p.OpID = opID
+	p.OpID = randid.Hex(8)
 	p.WorldPVC = naming.WorldPVCName(server)
 	p.Namespace = c.Namespace
 	p.ServiceAccount = c.ServiceAccount
@@ -343,7 +335,7 @@ func (c Config) params(server string, p JobParams) (JobParams, error) {
 	p.RunAsGroup = c.RunAsGroup
 	p.FSGroup = c.FSGroup
 	p.TTLAfterFinished = c.TTLAfterFinished
-	return p, nil
+	return p
 }
 
 const (
@@ -396,10 +388,7 @@ func (e *Editor) Ops(ctx context.Context, server string) ([]OpState, error) {
 
 func (e *Editor) start(ctx context.Context, server string, p JobParams) (OpState, error) {
 	cfg := e.Config.withDefaults()
-	p, err := cfg.params(server, p)
-	if err != nil {
-		return OpState{}, err
-	}
+	p = cfg.params(server, p)
 	if cfg.ResolveWorld != nil {
 		world, err := cfg.ResolveWorld(ctx, server)
 		if err != nil {
@@ -440,12 +429,4 @@ func resultError(res Result) error {
 	default:
 		return fmt.Errorf("fileedit: file operation failed (%s): %s", res.Code, res.Error)
 	}
-}
-
-func newOpID() (string, error) {
-	var b [8]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", fmt.Errorf("fileedit: generate op id: %w", err)
-	}
-	return hex.EncodeToString(b[:]), nil
 }

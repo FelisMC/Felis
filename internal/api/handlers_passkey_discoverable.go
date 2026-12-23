@@ -7,6 +7,8 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+
+	"felis.lolicon.best/internal/randid"
 )
 
 // Discoverable login stores challenges by opaque login_id because no account is known until the assertion resolves it.
@@ -35,11 +37,7 @@ func (a *API) handlePasskeyLoginDiscoverableBegin(w http.ResponseWriter, r *http
 			"could not start passkey login"))
 		return
 	}
-	id, err := newPasskeyID()
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
+	id := randid.Hex(16)
 	now := a.now()
 	if err := a.Repo.CreateDiscoverableChallenge(r.Context(), id, challengeSource(a.clientIP(r)), sessionData, now, now.Add(passkeyChallengeTTL)); err != nil {
 		if errors.Is(err, ErrTooManyPasskeyChallenges) {

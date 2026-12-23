@@ -95,10 +95,7 @@ func TestSignInLinkLiftsTheLockoutOnTheNetworkThatRedeemsIt(t *testing.T) {
 	repo.staff["helper"] = &StaffUser{ID: "u-helper", Username: "helper", Role: "user"}
 	a := newTestAPI(repo, newFakeCluster())
 	a.FactorSecretKey = bytes.Repeat([]byte{7}, 32)
-	secret, err := authfactor.GenerateTOTPSecret()
-	if err != nil {
-		t.Fatal(err)
-	}
+	secret := authfactor.GenerateTOTPSecret()
 	enc, err := authfactor.EncryptSecret(a.FactorSecretKey, "u-helper", secret)
 	if err != nil {
 		t.Fatal(err)

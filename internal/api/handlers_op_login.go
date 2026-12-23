@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"felis.lolicon.best/internal/randid"
 )
 
 // Staff op-login requires a mailbox code and approval from an in-game staff identity.
@@ -18,15 +20,12 @@ type opLoginStartRequest struct {
 }
 
 func (a *API) createOpLoginRecord(r *http.Request, u *StaffUser, expiresAt time.Time) (string, error) {
-	id, err := newOTPID()
-	if err != nil {
-		return "", err
-	}
 	origin := ""
 	if addr := a.clientIP(r); addr.IsValid() {
 		origin = addr.String()
 	}
-	err = a.Repo.CreateOpLoginRequest(r.Context(), NewOpLoginRequest{
+	id := randid.Hex(16)
+	err := a.Repo.CreateOpLoginRequest(r.Context(), NewOpLoginRequest{
 		ID: id, UserID: u.ID, Email: u.Email, ExpiresAt: expiresAt,
 		ClientIP: origin, UserAgent: truncateUTF8(r.UserAgent(), maxSessionUserAgent),
 	})
@@ -38,12 +37,8 @@ func (a *API) issueOpLoginOTP(r *http.Request, u *StaffUser, expiresAt time.Time
 	if err != nil {
 		return err
 	}
-	otpID, err := newOTPID()
-	if err != nil {
-		return err
-	}
 	// Deliver to the stored address; lookup is case-insensitive.
-	if err := a.Repo.AddLoginEmailOTP(r.Context(), otpID, u.ID, u.Email, otpCodeHash(code), otpPurposeOpLogin, a.now(), expiresAt); err != nil {
+	if err := a.Repo.AddLoginEmailOTP(r.Context(), randid.Hex(16), u.ID, u.Email, otpCodeHash(code), otpPurposeOpLogin, a.now(), expiresAt); err != nil {
 		return err
 	}
 	return a.enqueueUnauthOTP(r, u, code, "auth.op_login.otp_sent", releaseCooldown, "op_login")
@@ -108,13 +103,8 @@ func (a *API) handleOpLoginStart(w http.ResponseWriter, r *http.Request) {
 
 	// Unknown addresses retain the cooldown and receive a random, unpersisted handle to prevent enumeration.
 	neutral := func() {
-		fakeID, err := newOTPID()
-		if err != nil {
-			writeError(w, r, err)
-			return
-		}
 		committed = true
-		writeJSON(w, http.StatusAccepted, map[string]any{"request_id": fakeID, "expires_at": expiresAt.UTC()})
+		writeJSON(w, http.StatusAccepted, map[string]any{"request_id": randid.Hex(16), "expires_at": expiresAt.UTC()})
 	}
 
 	u, err := a.Repo.UserByEmail(r.Context(), email)

@@ -2,7 +2,6 @@ package fileedit
 
 import (
 	"bytes"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -18,6 +17,7 @@ import (
 	"time"
 
 	"felis.lolicon.best/internal/naming"
+	"felis.lolicon.best/internal/randid"
 )
 
 // World owners can upload executable plugins inside their server mount; all paths remain contained by os.Root.
@@ -411,11 +411,7 @@ func land(r *os.Root, name, target string, mode fs.FileMode, fill func(io.Writer
 }
 
 func landChecked(r *os.Root, name, target string, mode fs.FileMode, fill func(io.Writer) error, check func() Result) (Result, error) {
-	var suffix [6]byte
-	if _, err := rand.Read(suffix[:]); err != nil {
-		return Result{Code: CodeBadPath, Error: fmt.Sprintf("generate a temporary name: %v", err)}, nil
-	}
-	tmp := path.Join(path.Dir(target), ".felis-edit-"+hex.EncodeToString(suffix[:]))
+	tmp := path.Join(path.Dir(target), ".felis-edit-"+randid.Hex(6))
 	f, err := r.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return writeFailure(err, name), nil

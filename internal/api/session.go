@@ -33,12 +33,10 @@ const (
 const LocalAuthEnabledKey = "local_auth_enabled"
 
 // newSessionToken returns a 256-bit cookie value; only its hash is persisted.
-func newSessionToken() (string, error) {
+func newSessionToken() string {
 	var b [32]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", fmt.Errorf("generate session token: %w", err)
-	}
-	return base64.RawURLEncoding.EncodeToString(b[:]), nil
+	rand.Read(b[:])
+	return base64.RawURLEncoding.EncodeToString(b[:])
 }
 
 func hashCookie(value string) string {
@@ -56,10 +54,7 @@ const (
 )
 
 func (a *API) startSession(w http.ResponseWriter, r *http.Request, userID string, proof signInProof) error {
-	token, s, err := a.mintSession(r, userID)
-	if err != nil {
-		return err
-	}
+	token, s := a.mintSession(r, userID)
 	if err := a.Repo.CreateSession(r.Context(), s); err != nil {
 		return err
 	}
@@ -71,11 +66,8 @@ func (a *API) startSession(w http.ResponseWriter, r *http.Request, userID string
 }
 
 // mintSession returns the cookie value and an unpersisted session row.
-func (a *API) mintSession(r *http.Request, userID string) (string, NewSession, error) {
-	token, err := newSessionToken()
-	if err != nil {
-		return "", NewSession{}, err
-	}
+func (a *API) mintSession(r *http.Request, userID string) (string, NewSession) {
+	token := newSessionToken()
 	now := a.now()
 	expires := now.Add(sessionTTL)
 	ip := ""
@@ -89,7 +81,7 @@ func (a *API) mintSession(r *http.Request, userID string) (string, NewSession, e
 		ExpiresAt: expires,
 		UserAgent: truncateUTF8(r.UserAgent(), maxSessionUserAgent),
 		ClientIP:  ip,
-	}, nil
+	}
 }
 
 func singleSessionCookie(r *http.Request) (string, bool) {

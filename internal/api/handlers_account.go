@@ -58,15 +58,13 @@ func deriveAuthSource(mcUUID string) string {
 	}
 }
 
-func newLinkCode() (string, error) {
+func newLinkCode() string {
 	buf := make([]byte, LinkCodeLen)
-	if _, err := rand.Read(buf); err != nil {
-		return "", err
-	}
+	rand.Read(buf)
 	for i, b := range buf {
 		buf[i] = LinkCodeAlphabet[int(b)%len(LinkCodeAlphabet)]
 	}
-	return string(buf), nil
+	return string(buf)
 }
 
 type createLinkCodeRequest struct {
@@ -100,11 +98,7 @@ func (a *API) handleCreateLinkCode(w http.ResponseWriter, r *http.Request) {
 			"auth_source must be %q or %q", authSourceMojang, authSourceThirdParty))
 		return
 	}
-	code, err := newLinkCode()
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
+	code := newLinkCode()
 	expiresAt := a.now().Add(LinkCodeTTL)
 	if err := a.Repo.CreateLinkCode(r.Context(), code, mcUUID, authSource, expiresAt); err != nil {
 		writeError(w, r, err)

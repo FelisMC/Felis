@@ -21,6 +21,7 @@ import (
 	"felis.lolicon.best/internal/mailsettings"
 	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/platform"
+	"felis.lolicon.best/internal/randid"
 	"felis.lolicon.best/internal/store"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -171,14 +172,7 @@ func accountableOSUser() string {
 }
 
 // newOwnerID returns 16 random bytes as hex; UpsertOwner keeps the existing id on a username conflict.
-func newOwnerID() string {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		// Never mint a predictable id for a privileged account.
-		return ""
-	}
-	return "usr-" + hex.EncodeToString(b[:])
-}
+func newOwnerID() string { return "usr-" + randid.Hex(16) }
 
 // provisionOwner requires an occupied seat to be named, or the upsert would mint a second owner the panel cannot delete.
 func provisionOwner(ctx context.Context, s ownerStore, username, email string) error {
@@ -191,11 +185,7 @@ func provisionOwner(ctx context.Context, s ownerStore, username, email string) e
 	} else if seat != "" && seat != username {
 		return &ownerSeatTakenError{seat: seat}
 	}
-	id := newOwnerID()
-	if id == "" {
-		return errors.New("generate owner id: entropy source failed")
-	}
-	if err := s.UpsertOwner(ctx, id, username, strings.TrimSpace(email)); err != nil {
+	if err := s.UpsertOwner(ctx, newOwnerID(), username, strings.TrimSpace(email)); err != nil {
 		return fmt.Errorf("write owner: %w", err)
 	}
 	return nil
@@ -216,11 +206,7 @@ func provisionOperator(ctx context.Context, s ownerStore, username, email string
 	if username == "" {
 		return errors.New("operator username is required")
 	}
-	id := newOwnerID()
-	if id == "" {
-		return errors.New("generate operator id: entropy source failed")
-	}
-	if err := s.InsertOperator(ctx, id, username, strings.TrimSpace(email)); err != nil {
+	if err := s.InsertOperator(ctx, newOwnerID(), username, strings.TrimSpace(email)); err != nil {
 		if errors.Is(err, api.ErrConflict) {
 			return fmt.Errorf("operator %q already exists: %w", username, err)
 		}
@@ -281,10 +267,7 @@ func mintSignInLink(ctx context.Context, s ownerStore, consoleURL, username stri
 	if err != nil {
 		return "", fmt.Errorf("look up %q: %w", username, err)
 	}
-	raw, hash, err := newSetupToken()
-	if err != nil {
-		return "", err
-	}
+	raw, hash := newSetupToken()
 	if err := s.CreateSetupToken(ctx, hash, u.ID, time.Now().Add(setupTokenTTL)); err != nil {
 		return "", fmt.Errorf("mint sign-in link: %w", err)
 	}
@@ -294,14 +277,12 @@ func mintSignInLink(ctx context.Context, s ownerStore, consoleURL, username stri
 const setupTokenTTL = 30 * time.Minute // one-time setup URL lifetime
 
 // newSetupToken returns a 256-bit URL-safe token and its sha-256 hex hash; only the hash is stored.
-func newSetupToken() (raw, hash string, err error) {
+func newSetupToken() (raw, hash string) {
 	var b [32]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", "", fmt.Errorf("generate setup token: %w", err)
-	}
+	rand.Read(b[:])
 	raw = base64.RawURLEncoding.EncodeToString(b[:])
 	sum := sha256.Sum256([]byte(raw))
-	return raw, hex.EncodeToString(sum[:]), nil
+	return raw, hex.EncodeToString(sum[:])
 }
 
 func performSetupOwner(ctx context.Context, s ownerStore, panelURL, osUser string) (breakGlassOutcome, error) {
@@ -309,16 +290,9 @@ func performSetupOwner(ctx context.Context, s ownerStore, panelURL, osUser strin
 	if err != nil || base.Scheme != "https" || base.Host == "" {
 		return breakGlassOutcome{}, errors.New("a configured HTTPS operator console is required")
 	}
-	newID := newOwnerID()
-	if newID == "" {
-		return breakGlassOutcome{}, errors.New("generate owner id: entropy source failed")
-	}
-	raw, hash, err := newSetupToken()
-	if err != nil {
-		return breakGlassOutcome{}, err
-	}
+	raw, hash := newSetupToken()
 	now := time.Now()
-	userID, username, err := s.CompleteOwnerSetup(ctx, newID, now, hash, now.Add(setupTokenTTL))
+	userID, username, err := s.CompleteOwnerSetup(ctx, newOwnerID(), now, hash, now.Add(setupTokenTTL))
 	out := breakGlassOutcome{ownerUsername: username}
 	if err != nil {
 		return out, err

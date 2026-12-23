@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
@@ -21,6 +20,7 @@ import (
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/fileedit"
 	"felis.lolicon.best/internal/maintenance"
+	"felis.lolicon.best/internal/randid"
 	"felis.lolicon.best/internal/worldexport"
 )
 
@@ -206,12 +206,6 @@ func (g *exportRegistry) sweepLocked(now time.Time) {
 	}
 }
 
-func randomHex(n int) string {
-	b := make([]byte, n)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
-}
-
 func (g *exportRegistry) admit(e *exportEntry, now time.Time) (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -234,8 +228,8 @@ func (g *exportRegistry) admit(e *exportEntry, now time.Time) (string, error) {
 	case len(starts) >= c.perHour:
 		return "", newError(http.StatusTooManyRequests, "export_busy", c.busyHour, c.perHour).retryAfter(starts[0].Add(time.Hour).Sub(now))
 	}
-	token := randomHex(32)
-	e.ticket, e.id, e.tokenHash = randomHex(32), randomHex(8), sha256.Sum256([]byte(token))
+	token := randid.Hex(32)
+	e.ticket, e.id, e.tokenHash = randid.Hex(32), randid.Hex(8), sha256.Sum256([]byte(token))
 	e.state, e.at = exportPending, now
 	g.byTicket[e.ticket] = e
 	g.byID[e.id] = e

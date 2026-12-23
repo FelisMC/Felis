@@ -44,9 +44,7 @@ func HashPassword(password string) (string, error) {
 		return "", ErrPasswordTooLong
 	}
 	salt := make([]byte, argonSaltLen)
-	if _, err := rand.Read(salt); err != nil {
-		return "", fmt.Errorf("authfactor: generate salt: %w", err)
-	}
+	rand.Read(salt)
 	sum := argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
 	return fmt.Sprintf(
 		"$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s",

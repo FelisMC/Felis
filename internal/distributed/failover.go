@@ -11,6 +11,7 @@ import (
 	"felis.lolicon.best/internal/archivetransfer"
 	"felis.lolicon.best/internal/maintenance"
 	"felis.lolicon.best/internal/placement"
+	"felis.lolicon.best/internal/randid"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -209,7 +210,7 @@ func (m *Manager) BeginFailover(ctx context.Context, server, target, owner strin
 		case err != nil && !errors.Is(err, ErrNotFound):
 			return err
 		}
-		id := archivetransfer.ID()
+		id := randid.Hex(16)
 		now := time.Now().UTC()
 		op = Operation{ID: id, Kind: KindFailover, Server: server, State: "fencing", Stage: "fencing", SourceNode: source, TargetNode: target, SourcePVC: s.WorldPVC(), TargetPVC: "world-" + server + "-f" + id[:12], Backup: backup, Owner: owner, Started: now, Updated: now}
 		if s.Spec.DesiredState == v1alpha1.DesiredRunning {

@@ -7,7 +7,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +22,7 @@ import (
 	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/operator"
 	"felis.lolicon.best/internal/platform"
+	"felis.lolicon.best/internal/randid"
 	"felis.lolicon.best/internal/registrygate"
 
 	"github.com/jackc/pgx/v5"
@@ -70,10 +70,7 @@ func (c *inClusterNodeControl) rotateCallerToken(ctx context.Context, ct naming.
 			return err
 		}
 	}
-	tok, err := randomToken()
-	if err != nil {
-		return fmt.Errorf("generate a token: %w", err)
-	}
+	tok := randid.Hex(32)
 	replicaNS := map[string]string{"minecraft": c.worldNamespace(), "build": c.buildNamespace()}[ct.Replica]
 	if err := c.patchReplicatedSecret(ctx, replicaNS, ct.Secret, map[string][]byte{naming.ServiceTokenSecretKey: []byte(tok)}, out); err != nil {
 		return err
@@ -110,11 +107,7 @@ func (c *inClusterNodeControl) patchReplicatedSecret(ctx context.Context, replic
 func (c *inClusterNodeControl) rotateRegistryAuth(ctx context.Context, out io.Writer) error {
 	tokens := map[string][]byte{}
 	for _, p := range registrygate.Principals {
-		tok, err := randomToken()
-		if err != nil {
-			return fmt.Errorf("generate a token: %w", err)
-		}
-		tokens[p] = []byte(tok)
+		tokens[p] = []byte(randid.Hex(32))
 	}
 	if err := c.patchSecret(ctx, c.controlNS, naming.RegistryAuthSecretName, tokens, out); err != nil {
 		return err
@@ -132,10 +125,7 @@ func (c *inClusterNodeControl) rotateForwardingSecret(ctx context.Context, out i
 	if err != nil {
 		return err
 	}
-	tok, err := randomToken()
-	if err != nil {
-		return fmt.Errorf("generate a secret: %w", err)
-	}
+	tok := randid.Hex(32)
 	if err := c.patchReplicatedSecret(ctx, ns, naming.ForwardingSecretName, map[string][]byte{naming.ForwardingSecretKey: []byte(tok)}, out); err != nil {
 		return err
 	}
@@ -170,10 +160,7 @@ func (c *inClusterNodeControl) rotateDBPassword(ctx context.Context, out io.Writ
 	}
 	role := u.User.Username()
 	old, hasOld := u.User.Password()
-	password, err := randomToken()
-	if err != nil {
-		return fmt.Errorf("generate a password: %w", err)
-	}
+	password := randid.Hex(32)
 	u.User = neturl.UserPassword(role, password)
 	next := u.String()
 	if err := c.setRolePassword(ctx, role, password); err != nil {
@@ -201,9 +188,7 @@ func (c *inClusterNodeControl) rotateDBPassword(ctx context.Context, out io.Writ
 
 func (c *inClusterNodeControl) setRolePassword(ctx context.Context, role, password string) error {
 	salt := make([]byte, 16)
-	if _, err := rand.Read(salt); err != nil {
-		return err
-	}
+	rand.Read(salt)
 	verifier, err := scramVerifier(password, salt, scramIterations)
 	if err != nil {
 		return err
@@ -353,15 +338,6 @@ func rotationKinds() []string {
 		kinds = append(kinds, ct.Caller)
 	}
 	return append(kinds, kindRegistry, kindForwarding, kindDB)
-}
-
-// randomToken is 32 random bytes in hex, the shape the installer generates.
-func randomToken() (string, error) {
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(b), nil
 }
 
 // scramVerifier is a SCRAM-SHA-256 verifier (RFC 5802/7677), so ALTER ROLE never carries the password.

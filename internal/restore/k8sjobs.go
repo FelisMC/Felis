@@ -2,10 +2,10 @@ package restore
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"time"
+
+	"felis.lolicon.best/internal/randid"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -31,7 +31,7 @@ func (k *K8sJobs) CreateRestoreJob(ctx context.Context, p JobParams) error {
 			return fmt.Errorf("restore: remote archive token is required")
 		}
 		if p.TokenSecretName == "" {
-			p.TokenSecretName = randomRestoreTokenSecretName()
+			p.TokenSecretName = "restore-tok-" + randid.Hex(8)
 		}
 	}
 	job, err := RestoreJob(p)
@@ -98,12 +98,6 @@ func (k *K8sJobs) CreateRestoreJob(ctx context.Context, p JobParams) error {
 		return err
 	}
 	return k.recreate(ctx, job, secret)
-}
-
-func randomRestoreTokenSecretName() string {
-	var b [8]byte
-	_, _ = rand.Read(b[:])
-	return "restore-tok-" + hex.EncodeToString(b[:])
 }
 
 func (k *K8sJobs) ownSecret(ctx context.Context, secret *corev1.Secret, job *batchv1.Job) error {

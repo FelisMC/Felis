@@ -3,9 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"felis.lolicon.best/internal/randid"
 )
 
 // Passkey (WebAuthn) enrollment and login handlers.
@@ -79,14 +79,6 @@ func (a *API) applyAssertion(ctx context.Context, va VerifiedAssertion, creds []
 		return errPasskeyClonedAuthenticator
 	}
 	return a.Repo.AdvanceCredentialSignCount(ctx, va.CredentialID, va.SignCount, a.now())
-}
-
-func newPasskeyID() (string, error) {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(b[:]), nil
 }
 
 func passkeyUserFor(p *Principal, creds []PasskeyCredential) PasskeyUser {
@@ -172,11 +164,7 @@ func (a *API) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Request)
 		writeError(w, r, err)
 		return
 	}
-	id, err := newPasskeyID()
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
+	id := randid.Hex(16)
 	expiresAt := a.now().Add(passkeyChallengeTTL)
 	if err := a.Repo.CreatePasskeyChallenge(r.Context(), id, p.UserID, passkeyPurposeRegister, sessionData, expiresAt); err != nil {
 		writeError(w, r, err)
@@ -236,13 +224,8 @@ func (a *API) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Request
 			"passkey registration requires user verification"))
 		return
 	}
-	id, err := newPasskeyID()
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
 	cred := PasskeyCredential{
-		ID:             id,
+		ID:             randid.Hex(16),
 		UserID:         p.UserID,
 		CredentialID:   vc.CredentialID,
 		PublicKey:      vc.PublicKey,
@@ -401,11 +384,7 @@ func (a *API) handlePasskeyLoginBegin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, fmt.Errorf("passkey login options carry no challenge: %w", err))
 		return
 	}
-	id, err := newPasskeyID()
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
+	id := randid.Hex(16)
 	now := a.now()
 	if err := a.Repo.AddPasskeyLoginChallenge(r.Context(), id, u.ID, passkeyPurposeLogin,
 		challengeSource(a.clientIP(r)), challenge, sessionData, now, now.Add(passkeyChallengeTTL)); err != nil {

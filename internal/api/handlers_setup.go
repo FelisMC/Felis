@@ -1,8 +1,6 @@
 package api
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"net/http"
 	"strings"
@@ -35,16 +33,9 @@ func (a *API) handleSetupRedeem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sum := sha256.Sum256([]byte(token))
-	tokenHash := hex.EncodeToString(sum[:])
-
 	// Consume the setup token and persist the session atomically so a storage failure does not invalidate the setup link.
-	sessionToken, session, err := a.mintSession(r, "")
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	userID, err := a.Repo.RedeemSetupToken(r.Context(), tokenHash, a.now(), session)
+	sessionToken, session := a.mintSession(r, "")
+	userID, err := a.Repo.RedeemSetupToken(r.Context(), hashCookie(token), a.now(), session)
 	switch {
 	case errors.Is(err, ErrNotFound):
 		// Return the same 400 for unknown, consumed and expired tokens.

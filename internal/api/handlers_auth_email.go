@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"felis.lolicon.best/internal/randid"
 )
 
 // otpPurposeLogin isolates login codes from onboarding codes.
@@ -19,12 +21,8 @@ func (a *API) issueLoginEmailOTP(r *http.Request, u *StaffUser, expiresAt time.T
 	if err != nil {
 		return err
 	}
-	id, err := newOTPID()
-	if err != nil {
-		return err
-	}
 	// Deliver to the stored address; lookup is case-insensitive.
-	if err := a.Repo.AddLoginEmailOTP(r.Context(), id, u.ID, u.Email, otpCodeHash(code), otpPurposeLogin, a.now(), expiresAt); err != nil {
+	if err := a.Repo.AddLoginEmailOTP(r.Context(), randid.Hex(16), u.ID, u.Email, otpCodeHash(code), otpPurposeLogin, a.now(), expiresAt); err != nil {
 		return err
 	}
 	return a.enqueueUnauthOTP(r, u, code, "auth.login_email.otp_sent", releaseCooldown, "login_email")

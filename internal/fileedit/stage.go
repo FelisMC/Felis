@@ -1,7 +1,6 @@
 package fileedit
 
 import (
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
@@ -14,6 +13,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"felis.lolicon.best/internal/randid"
 )
 
 // Stage serves uploads once by token hash; its in-memory index does not survive restart, so Sweep clears leftover files at startup.
@@ -152,10 +153,7 @@ func (s *Stage) Put(user string, body io.Reader, size int64, want []byte) (Stage
 	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
 		return Staged{}, nil, fmt.Errorf("fileedit: create the upload stage: %w", err)
 	}
-	hold, err := randomHex(16)
-	if err != nil {
-		return Staged{}, nil, fmt.Errorf("fileedit: generate an upload id: %w", err)
-	}
+	hold := randid.Hex(16)
 	if err := s.reserve(hold, user, size); err != nil {
 		return Staged{}, nil, err
 	}
@@ -183,10 +181,7 @@ func (s *Stage) Receive(user, server, path string, body io.Reader, size int64) (
 	if size < -1 || size == math.MaxInt64 {
 		return Staged{}, nil, fmt.Errorf("fileedit: an upload of %d bytes", size)
 	}
-	id, err := randomHex(16)
-	if err != nil {
-		return Staged{}, nil, fmt.Errorf("fileedit: generate an upload id: %w", err)
-	}
+	id := randid.Hex(16)
 	avail, total, err := s.prepare()
 	if err != nil {
 		return Staged{}, nil, err
@@ -312,11 +307,8 @@ func stageToFile(dir string, body io.Reader, size, budget int64, exceedErr error
 		os.Remove(f.Name())
 		return Staged{}, "", nil, err
 	}
-	st, _, err := newHandle(h, n)
-	if err != nil {
-		os.Remove(f.Name())
-	}
-	return st, f.Name(), h, err
+	st, _ := newHandle(h, n)
+	return st, f.Name(), h, nil
 }
 
 // stageFailure rejects both short bodies and oversized direct callers, even though net/http caps bodies at Content-Length.
@@ -342,25 +334,9 @@ func stageFailure(readErr, copyErr, closeErr error, n, size int64) error {
 	return fmt.Errorf("fileedit: stage the upload: %w", err)
 }
 
-func newHandle(h hash.Hash, size int64) (Staged, [sha256.Size]byte, error) {
-	id, err := randomHex(16)
-	if err != nil {
-		return Staged{}, [sha256.Size]byte{}, fmt.Errorf("fileedit: generate an upload id: %w", err)
-	}
-	token, err := randomHex(32)
-	if err != nil {
-		return Staged{}, [sha256.Size]byte{}, fmt.Errorf("fileedit: generate an upload token: %w", err)
-	}
-	st := Staged{ID: id, Token: token, SHA256: hex.EncodeToString(h.Sum(nil)), Size: size}
-	return st, sha256.Sum256([]byte(st.Token)), nil
-}
-
-func randomHex(n int) (string, error) {
-	b := make([]byte, n)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(b), nil
+func newHandle(h hash.Hash, size int64) (Staged, [sha256.Size]byte) {
+	st := Staged{ID: randid.Hex(16), Token: randid.Hex(32), SHA256: hex.EncodeToString(h.Sum(nil)), Size: size}
+	return st, sha256.Sum256([]byte(st.Token))
 }
 
 // reserve holds disk and the account's staging budget under hold until Put files the upload, so concurrent uploads cannot overcommit either.

@@ -2,9 +2,7 @@ package api
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -14,6 +12,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"felis.lolicon.best/internal/randid"
 )
 
 const (
@@ -42,26 +42,14 @@ type APIToken struct {
 	UserID     string     `json:"-"`
 }
 
-func newAPIToken() (key, prefix, hash string, err error) {
-	var b [32]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", "", "", err
-	}
-	key = apiTokenPrefix + base64.RawURLEncoding.EncodeToString(b[:])
-	return key, key[:len(apiTokenPrefix)+apiTokenShown], hashAPIToken(key), nil
+func newAPIToken() (key, prefix, hash string) {
+	key = apiTokenPrefix + newSessionToken()
+	return key, key[:len(apiTokenPrefix)+apiTokenShown], hashAPIToken(key)
 }
 
 func hashAPIToken(key string) string {
 	sum := sha256.Sum256([]byte(key))
 	return hex.EncodeToString(sum[:])
-}
-
-func newTokenID() (string, error) {
-	var b [12]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(b[:]), nil
 }
 
 func bearerAPIToken(r *http.Request) (string, bool) {
@@ -226,17 +214,8 @@ func (a *API) handleCreateAPIToken(w http.ResponseWriter, r *http.Request) {
 	if !requireNoAPIKey(w, r, p) {
 		return
 	}
-	key, prefix, hash, err := newAPIToken()
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	id, err := newTokenID()
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	tok := APIToken{ID: id, UserID: p.UserID, Name: name, Prefix: prefix, Admin: body.Admin}
+	key, prefix, hash := newAPIToken()
+	tok := APIToken{ID: randid.Hex(12), UserID: p.UserID, Name: name, Prefix: prefix, Admin: body.Admin}
 	if body.ExpiresAt != nil {
 		tok.ExpiresAt = ptrTime(body.ExpiresAt.UTC())
 	}

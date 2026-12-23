@@ -2,8 +2,6 @@ package offsite
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +11,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"felis.lolicon.best/internal/randid"
 )
 
 // writerMark prevents a restored spare host from overwriting and pruning production backups until explicit take-over.
@@ -188,11 +188,7 @@ func (l Lease) ID() (string, error) {
 }
 
 func (l Lease) newID() (string, error) {
-	var b [8]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
-	id := hex.EncodeToString(b[:])
+	id := randid.Hex(8)
 	if err := os.MkdirAll(filepath.Dir(l.IDFile), 0o700); err != nil {
 		return "", fmt.Errorf("record this host's id: %w", err)
 	}

@@ -29,12 +29,10 @@ const (
 // ErrAuth covers incorrect keys and corrupted encrypted segments.
 var ErrAuth = errors.New("offsite: object does not decrypt with this key (wrong key, or the object is damaged)")
 
-func NewKey() (string, error) {
+func NewKey() string {
 	k := make([]byte, KeySize)
-	if _, err := rand.Read(k); err != nil {
-		return "", err
-	}
-	return base64.StdEncoding.EncodeToString(k), nil
+	rand.Read(k)
+	return base64.StdEncoding.EncodeToString(k)
 }
 
 // ParseKey accepts standard base64 of exactly 32 bytes.
@@ -105,9 +103,7 @@ func encrypt(dst io.Writer, src io.Reader, key []byte, hdrMagic string, aad []by
 		return err
 	}
 	prefix := make([]byte, prefixSize)
-	if _, err := rand.Read(prefix); err != nil {
-		return err
-	}
+	rand.Read(prefix)
 	if _, err := io.WriteString(dst, hdrMagic); err != nil {
 		return err
 	}

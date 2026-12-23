@@ -12,6 +12,7 @@ import (
 	"felis.lolicon.best/internal/archivetransfer"
 	"felis.lolicon.best/internal/maintenance"
 	"felis.lolicon.best/internal/placement"
+	"felis.lolicon.best/internal/randid"
 	"felis.lolicon.best/internal/restore"
 	"felis.lolicon.best/internal/worldexport"
 	appsv1 "k8s.io/api/apps/v1"
@@ -223,7 +224,7 @@ func (m *Manager) BeginMigration(ctx context.Context, server, target, owner stri
 		if err := m.volumeOnNode(ctx, pvc.Spec.VolumeName, source); err != nil {
 			return err
 		}
-		id := archivetransfer.ID()
+		id := randid.Hex(16)
 		now := time.Now().UTC()
 		op = Operation{ID: id, Server: server, State: "backing_up", Stage: "backing_up", SourceNode: source, TargetNode: target, SourcePVC: world.Claim, TargetPVC: "world-" + server + "-m" + id[:12], Owner: owner, Started: now, Updated: now}
 		return m.save(ctx, &s, op, true)

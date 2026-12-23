@@ -12,6 +12,8 @@ import (
 	"os"
 	"slices"
 	"time"
+
+	"felis.lolicon.best/internal/randid"
 )
 
 const (
@@ -148,10 +150,7 @@ func (s *Stage) Begin(user, server, path string, size int64) (Session, error) {
 	if size < 0 {
 		return Session{}, fmt.Errorf("fileedit: an upload of %d bytes", size)
 	}
-	id, err := randomHex(16)
-	if err != nil {
-		return Session{}, fmt.Errorf("fileedit: generate an upload id: %w", err)
-	}
+	id := randid.Hex(16)
 	avail, total, err := s.prepare()
 	if err != nil {
 		return Session{}, err
@@ -305,10 +304,7 @@ func (s *Stage) seal(user, server, id string) (Staged, []string, error) {
 	if ss.received != ss.size {
 		return Staged{}, nil, fmt.Errorf("%w: %d of %d bytes are here", ErrUploadIncomplete, ss.received, ss.size)
 	}
-	st, tokenHash, err := newHandle(ss.h, ss.size)
-	if err != nil {
-		return Staged{}, nil, err
-	}
+	st, tokenHash := newHandle(ss.h, ss.size)
 	st.ID = id
 	ss.armed, ss.tokenHash = true, tokenHash
 	ss.touched = s.now()

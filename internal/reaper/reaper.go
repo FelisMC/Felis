@@ -3,8 +3,6 @@ package reaper
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -15,6 +13,7 @@ import (
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/backup"
 	"felis.lolicon.best/internal/metrics"
+	"felis.lolicon.best/internal/randid"
 )
 
 const Day = 24 * time.Hour
@@ -289,11 +288,7 @@ func (r *Reaper) id() string {
 	if r.IDGen != nil {
 		return r.IDGen()
 	}
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "bk-" + strconv.FormatInt(r.now().UnixNano(), 16)
-	}
-	return "bk-" + hex.EncodeToString(b[:])
+	return "bk-" + randid.Hex(16)
 }
 
 func (r *Reaper) RunOnce(ctx context.Context) (Summary, error) {

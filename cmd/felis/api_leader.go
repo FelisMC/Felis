@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -11,6 +9,7 @@ import (
 	"time"
 
 	"felis.lolicon.best/internal/platform"
+	"felis.lolicon.best/internal/randid"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/leaderelection"
@@ -61,9 +60,7 @@ func leadLoops(ctx context.Context, cs kubernetes.Interface, namespace string, l
 // leaseIdentity adds a random tag to the pod name, so a pod that restarts in place is a new holder.
 func leaseIdentity() string {
 	host, _ := os.Hostname()
-	var b [4]byte
-	_, _ = rand.Read(b[:])
-	return host + "-" + hex.EncodeToString(b[:])
+	return host + "-" + randid.Hex(4)
 }
 
 // podNamespace reads the service account mount, else falls back to the control namespace.

@@ -3,7 +3,6 @@ package operator
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -19,6 +18,7 @@ import (
 	"felis.lolicon.best/internal/metrics"
 	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/placement"
+	"felis.lolicon.best/internal/randid"
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -847,10 +847,7 @@ func (r *Reconciler) ensureRconSecret(ctx context.Context, server *v1alpha1.Mine
 		return "", err
 	}
 
-	password, err := randomRconPassword()
-	if err != nil {
-		return "", err
-	}
+	password := randid.Hex(16)
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      ref.Name,
@@ -878,14 +875,6 @@ func (r *Reconciler) ensureRconSecret(ctx context.Context, server *v1alpha1.Mine
 	log.FromContext(ctx).Info("provisioned the RCON password Secret", "secret", ref.Name)
 	r.event(server, corev1.EventTypeNormal, "RconSecretCreated", "created the RCON password Secret "+ref.Name)
 	return rconStamp([]byte(password)), nil
-}
-
-func randomRconPassword() (string, error) {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", fmt.Errorf("generate rcon password: %w", err)
-	}
-	return hex.EncodeToString(b[:]), nil
 }
 
 func (r *Reconciler) secretReader() client.Reader {

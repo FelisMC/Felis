@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"felis.lolicon.best/internal/metrics"
+	"felis.lolicon.best/internal/randid"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -289,8 +290,7 @@ type Builder struct {
 
 	startMu sync.Mutex
 
-	Now   func() time.Time // defaults to time.Now
-	IDGen func() string    // defaults to a time-based id
+	Now func() time.Time // defaults to time.Now
 }
 
 func (b *Builder) now() time.Time {
@@ -298,13 +298,6 @@ func (b *Builder) now() time.Time {
 		return b.Now()
 	}
 	return time.Now()
-}
-
-func (b *Builder) newID() string {
-	if b.IDGen != nil {
-		return b.IDGen()
-	}
-	return fmt.Sprintf("bld-%d", time.Now().UnixNano())
 }
 
 // Queue builds beyond concurrency limits; failed Job creation marks them failed.
@@ -316,7 +309,7 @@ func (b *Builder) Submit(ctx context.Context, req Request) (*Build, error) {
 
 	now := b.now()
 	bld := &Build{
-		ID:          b.newID(),
+		ID:          "bld-" + randid.Hex(8),
 		ImageRef:    req.ImageRef,
 		Status:      StatusPending,
 		Dockerfile:  req.Dockerfile,

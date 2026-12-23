@@ -1,22 +1,14 @@
 package api
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"net/http"
 	"strings"
+
+	"felis.lolicon.best/internal/randid"
 )
 
 // Bind codes can create player sessions only when the internal caller minted them from an authenticated in-game UUID.
-
-func newUserID() (string, error) {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(b[:]), nil
-}
 
 type bindRedeemRequest struct {
 	Code string `json:"code"`
@@ -44,11 +36,7 @@ func (a *API) handleBindRedeem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	uid, err := newUserID()
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
+	newUserID := randid.Hex(16)
 	if !a.Nano {
 		mode, err := a.effectiveMode(r.Context())
 		if err != nil {
@@ -56,10 +44,10 @@ func (a *API) handleBindRedeem(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if mode == ModeTeam {
-			uid = ""
+			newUserID = ""
 		}
 	}
-	userID, mcUUID, authSource, err := a.Repo.RedeemPlayerBindCode(r.Context(), uid, code, a.now())
+	userID, mcUUID, authSource, err := a.Repo.RedeemPlayerBindCode(r.Context(), newUserID, code, a.now())
 	switch {
 	case errors.Is(err, ErrPlayerNotLinked):
 		a.authFailure(r, "bind_redeem", "team_mode_staff_only", nil)

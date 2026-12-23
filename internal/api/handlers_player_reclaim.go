@@ -1,10 +1,10 @@
 package api
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"net/http"
 	"time"
+
+	"felis.lolicon.best/internal/randid"
 )
 
 // Reclaim bans the displaced UUID rather than the contested name, preserving access for the distinct Mojang identity.
@@ -12,14 +12,6 @@ import (
 const (
 	reclaimHoldTTL = 30 * 24 * time.Hour
 )
-
-func newHoldID() (string, error) {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(b[:]), nil
-}
 
 type reclaimRequest struct {
 	SquatterUUID string `json:"squatter_uuid"`
@@ -59,14 +51,9 @@ func (a *API) handleReclaimUsername(w http.ResponseWriter, r *http.Request) {
 			"that username belongs to a linked administrator on the login server and cannot be reclaimed"))
 		return
 	}
-	id, err := newHoldID()
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
 	proposedExpiry := a.now().Add(reclaimHoldTTL)
 	// Echo the persisted expiry so retries cannot advertise a longer hold than the original request created.
-	heldUntil, err := a.Repo.ReclaimUsername(r.Context(), id, req.SquatterUUID, req.Username, req.DataRef, proposedExpiry)
+	heldUntil, err := a.Repo.ReclaimUsername(r.Context(), randid.Hex(16), req.SquatterUUID, req.Username, req.DataRef, proposedExpiry)
 	if err != nil {
 		writeError(w, r, err)
 		return

@@ -2,7 +2,6 @@ package fileedit
 
 import (
 	"archive/zip"
-	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -16,6 +15,8 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf8"
+
+	"felis.lolicon.best/internal/randid"
 
 	"golang.org/x/text/encoding/simplifiedchinese"
 )
@@ -92,11 +93,8 @@ func applyPlan(r *os.Root, rootPath, dest string, p unzipPlan, overwrite bool, s
 			"the operation needs %d bytes and the server has %d free; nothing was changed", need, free)}
 	}
 
-	var suffix [6]byte
-	if _, err := rand.Read(suffix[:]); err != nil {
-		return Result{Code: CodeBadPath, Error: fmt.Sprintf("generate a temporary name: %v", err)}
-	}
-	tmp := path.Join(dest, unzipTempPrefix+hex.EncodeToString(suffix[:]))
+	suffix := randid.Hex(6)
+	tmp := path.Join(dest, unzipTempPrefix+suffix)
 	staged, old := path.Join(tmp, "new"), path.Join(tmp, "old")
 	for _, d := range []string{tmp, staged, old} {
 		if err := r.Mkdir(d, 0o700); err != nil {
@@ -118,7 +116,7 @@ func applyPlan(r *os.Root, rootPath, dest string, p unzipPlan, overwrite bool, s
 	if res, rolledBack := placeAll(r, dest, staged, old, p, present, replaced); res.Code != "" {
 		if !rolledBack {
 			cleanup = false
-			return preservePlacement(r, dest, tmp, staged, old, hex.EncodeToString(suffix[:]), "file-recovery-", guard, res)
+			return preservePlacement(r, dest, tmp, staged, old, suffix, "file-recovery-", guard, res)
 		}
 		return res
 	}

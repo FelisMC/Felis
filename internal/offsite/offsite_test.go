@@ -20,11 +20,7 @@ import (
 
 func testKey(t *testing.T) []byte {
 	t.Helper()
-	s, err := NewKey()
-	if err != nil {
-		t.Fatal(err)
-	}
-	k, err := ParseKey(s)
+	k, err := ParseKey(NewKey())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,7 +4,6 @@ package submit
 import (
 	"bufio"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	"felis.lolicon.best/internal/build"
+	"felis.lolicon.best/internal/randid"
 )
 
 type Status string
@@ -178,8 +178,7 @@ type Manager struct {
 	Parts        *PartStore
 	PartMaxBytes int64
 
-	Now   func() time.Time
-	IDGen func() string
+	Now func() time.Time
 
 	// sizes caches blob sizes to avoid scanning the store before every upload part.
 	sizesMu sync.Mutex
@@ -238,17 +237,6 @@ func (m *Manager) now() time.Time {
 	return time.Now()
 }
 
-func (m *Manager) newID() string {
-	if m.IDGen != nil {
-		return m.IDGen()
-	}
-	var b [8]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return fmt.Sprintf("sub-%d", time.Now().UnixNano())
-	}
-	return "sub-" + hex.EncodeToString(b[:])
-}
-
 func (m *Manager) deriveImageRef(id string) string {
 	return fmt.Sprintf("%s/user-uploads/%s:latest", strings.TrimRight(m.Registry, "/"), id)
 }
@@ -305,7 +293,7 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (*Submission, e
 		return nil, invalidf("submitter identity is required")
 	}
 
-	id := m.newID()
+	id := "sub-" + randid.Hex(8)
 	s := &Submission{
 		ID:          id,
 		SubmittedBy: req.SubmittedBy,

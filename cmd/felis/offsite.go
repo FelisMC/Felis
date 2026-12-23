@@ -95,12 +95,7 @@ func cmdOffsite(args []string, stdout, stderr io.Writer) int {
 	case "take-over":
 		return offsiteTakeOver(fs, rest, stdout, stderr)
 	case "keygen":
-		k, err := offsite.NewKey()
-		if err != nil {
-			fmt.Fprintf(stderr, "felis offsite keygen: %v\n", err)
-			return 1
-		}
-		fmt.Fprintln(stdout, k)
+		fmt.Fprintln(stdout, offsite.NewKey())
 		return 0
 	case "-h", "--help", "help":
 		fmt.Fprint(stdout, offsiteUsage)

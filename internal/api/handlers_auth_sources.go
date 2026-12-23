@@ -9,10 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"time"
 
 	"felis.lolicon.best/internal/config"
+	"felis.lolicon.best/internal/randid"
 )
 
 const authSourcesKey = "auth_sources"
@@ -305,15 +305,10 @@ func (a *API) handleTestAuthSource(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "%s", err))
 		return
 	}
-	probeID, err := newPasskeyID()
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
 	// A healthy hasJoined endpoint returns 204 for a fresh random serverId that never joined.
 	started := time.Now()
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet,
-		source.URL+"?username=FelisProbe&serverId="+url.QueryEscape(probeID), nil)
+		source.URL+"?username=FelisProbe&serverId="+randid.Hex(16), nil)
 	if err != nil {
 		writeError(w, r, err)
 		return

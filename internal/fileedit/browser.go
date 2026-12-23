@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"felis.lolicon.best/internal/podnet"
+	"felis.lolicon.best/internal/randid"
 )
 
 // Browse reuses Execute but independently refuses mutating commands from its peer.
@@ -155,10 +156,7 @@ func (b *Browser) session(ctx context.Context, p JobParams, start func(context.C
 	if len(b.sessions) >= maxBrowsers {
 		return nil, errBrowserFull
 	}
-	token, err := randomHex(32)
-	if err != nil {
-		return nil, err
-	}
+	token := randid.Hex(32)
 	s := &browseSession{id: p.OpID, key: key, tokenHash: sha256.Sum256([]byte(token)),
 		commands: make(chan BrowseCommand, 1), answers: make(chan BrowseAnswer, 1), serial: make(chan struct{}, 1), done: make(chan struct{})}
 	if b.sessions == nil {

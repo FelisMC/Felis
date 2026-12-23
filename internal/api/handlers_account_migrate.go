@@ -2,12 +2,12 @@ package api
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"net/http"
 	"strings"
 	"time"
+
+	"felis.lolicon.best/internal/randid"
 )
 
 // Migration transfers server ownership and retires the source; game links, email and passkeys remain with their accounts.
@@ -49,14 +49,6 @@ func migrationStage(m *MigrationView, session string, now time.Time) migrationSt
 	}
 }
 
-func newMigrationID() (string, error) {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(b[:]), nil
-}
-
 type migrateStartRequest struct {
 	MCUUID string `json:"mc_uuid"`
 }
@@ -83,12 +75,7 @@ func (a *API) handleMigrateStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	id, err := newMigrationID()
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	if err := a.Repo.StartMigration(r.Context(), id, sourceUserID, a.now()); err != nil {
+	if err := a.Repo.StartMigration(r.Context(), randid.Hex(16), sourceUserID, a.now()); err != nil {
 		if errors.Is(err, ErrNotFound) {
 			writeError(w, r, newError(http.StatusConflict, "account_retired",
 				"the linked account can no longer start a migration"))
@@ -352,11 +339,7 @@ func (a *API) handleMigrateIssueCode(w http.ResponseWriter, r *http.Request) {
 			"the target account is not available"))
 		return
 	}
-	code, err := newLinkCode()
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
+	code := newLinkCode()
 	expiresAt := now.Add(migrateCodeTTL)
 	if err := a.Repo.IssueMigrationCode(r.Context(), p.UserID, targetID, session, otpCodeHash(code), now, expiresAt); err != nil {
 		if errors.Is(err, ErrConflict) {

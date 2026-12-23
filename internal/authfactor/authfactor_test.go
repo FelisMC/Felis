@@ -6,10 +6,7 @@ import (
 )
 
 func TestTOTPRoundTripAndAADBinding(t *testing.T) {
-	secret, err := GenerateTOTPSecret()
-	if err != nil {
-		t.Fatalf("GenerateTOTPSecret: %v", err)
-	}
+	secret := GenerateTOTPSecret()
 	key := DeriveKey([]byte("unit-test-secret-material"))
 	blob, err := EncryptSecret(key, "user-1", secret)
 	if err != nil {

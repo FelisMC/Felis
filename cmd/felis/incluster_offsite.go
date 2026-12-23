@@ -162,11 +162,7 @@ func (c *inClusterNodeControl) configureOffsite(ctx context.Context, taskID stri
 		}
 		data[offsiteKeyKey] = []byte(key)
 	case len(data[offsiteKeyKey]) == 0:
-		generated, err := offsite.NewKey()
-		if err != nil {
-			return err
-		}
-		data[offsiteKeyKey] = []byte(generated)
+		data[offsiteKeyKey] = []byte(offsite.NewKey())
 		fmt.Fprintln(out, "generated an encryption key; keep a copy of it away from this install (the off-site copy card shows it)")
 	}
 	if err := c.keepOffsiteSecret(ctx, data); err != nil {
