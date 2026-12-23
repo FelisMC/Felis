@@ -1,13 +1,12 @@
 import { useState } from "react";
-import { Clock, Loader2, RefreshCw, X } from "lucide-react";
+import { Clock, RefreshCw, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { ConfirmFooter } from "@/components/ConfirmFooter";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { MessageLine } from "@/components/MessageLine";
 import { ErrorState, Loading } from "@/components/States";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { api, errorCode, humanizeError } from "@/lib/api";
+import { api, errorCode } from "@/lib/api";
 import { deviceLabel } from "@/lib/device";
 import { formatAbsolute, formatRelative } from "@/lib/format";
 import { useAsync } from "@/lib/hooks";
@@ -20,51 +19,28 @@ export function SessionsCard({ userId, onChanged }: { userId: string; onChanged:
     [userId],
   );
   const [revoking, setRevoking] = useState<string | null>(null);
-  const [revokingAll, setRevokingAll] = useState(false);
-  const [revokeOneDlg, setRevokeOneDlg] = useState<string | null>(null);
-  const [revokeAllDlg, setRevokeAllDlg] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const [ok, setOk] = useState<string | null>(null);
+  const [confirmAll, setConfirmAll] = useState(false);
+  const [revokedAll, setRevokedAll] = useState(false);
   const now = Date.now();
 
-  async function handleRevokeOne() {
-    if (!revokeOneDlg) return;
-    const hash = revokeOneDlg;
-    setRevoking(hash);
-    setErr(null);
+  async function revokeOne() {
+    if (!revoking) return;
     try {
-      await api.revokeUserSession(userId, hash);
-      setRevokeOneDlg(null);
-      await reload();
-      onChanged();
+      await api.revokeUserSession(userId, revoking);
     } catch (e) {
-      // Session already expired or ended concurrently, so closing and reloading removes the stale entry.
-      if (errorCode(e) === "session_not_found") {
-        setRevokeOneDlg(null);
-        reload();
-      } else {
-        setErr(humanizeError(e));
-      }
-    } finally {
-      setRevoking(null);
+      // A session that already ended needs only the reload that drops its row.
+      if (errorCode(e) !== "session_not_found") throw e;
     }
+    reload();
+    onChanged();
   }
 
-  async function handleRevokeAll() {
-    setRevokingAll(true);
-    setErr(null);
-    setOk(null);
-    try {
-      await api.revokeUserSessions(userId);
-      setRevokeAllDlg(false);
-      setOk(t("users_sessions_revoked"));
-      await reload();
-      onChanged();
-    } catch (e) {
-      setErr(humanizeError(e));
-    } finally {
-      setRevokingAll(false);
-    }
+  async function revokeAll() {
+    setRevokedAll(false);
+    await api.revokeUserSessions(userId);
+    setRevokedAll(true);
+    reload();
+    onChanged();
   }
 
   return (
@@ -78,18 +54,15 @@ export function SessionsCard({ userId, onChanged }: { userId: string; onChanged:
             variant="outline"
             size="sm"
             className="gap-1 text-xs text-destructive hover:text-destructive hover:bg-destructive/10"
-            disabled={!sessions || sessions.length === 0 || revokingAll}
-            onClick={() => {
-              setErr(null);
-              setRevokeAllDlg(true);
-            }}
+            disabled={!sessions || sessions.length === 0}
+            onClick={() => setConfirmAll(true)}
           >
-            {revokingAll ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+            <RefreshCw className="h-3.5 w-3.5" />
             {t("users_sessions_revoke_all")}
           </Button>
         </CardHeader>
         <CardContent>
-          {ok && <MessageLine kind="success" message={ok} />}
+          {revokedAll && <MessageLine kind="success" message={t("users_sessions_revoked")} />}
           {(() => {
             if (loading) return <Loading label="" />;
             if (error) return <ErrorState error={error} onRetry={reload} />;
@@ -124,15 +97,11 @@ export function SessionsCard({ userId, onChanged }: { userId: string; onChanged:
                         variant="outline"
                         size="icon-sm"
                         className="ml-2 mr-0.5 shrink-0 text-muted-foreground hover:text-destructive"
-                        disabled={revoking === s.token_hash}
-                        onClick={() => {
-                          setErr(null);
-                          setRevokeOneDlg(s.token_hash);
-                        }}
+                        onClick={() => setRevoking(s.token_hash)}
                         aria-label={t("users_session_revoke_device", { device })}
                         title={t("users_session_revoke_device", { device })}
                       >
-                        {revoking === s.token_hash ? <Loader2 className="animate-spin" /> : <X />}
+                        <X />
                       </Button>
                     </div>
                   );
@@ -143,49 +112,22 @@ export function SessionsCard({ userId, onChanged }: { userId: string; onChanged:
         </CardContent>
       </Card>
 
-      <Dialog
-        open={!!revokeOneDlg}
-        onOpenChange={(open) => {
-          if (!open && !revoking) setRevokeOneDlg(null);
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t("users_session_revoke_one_dlg_title")}</DialogTitle>
-            <DialogDescription>{t("users_session_revoke_one_dlg_desc")}</DialogDescription>
-          </DialogHeader>
-          {err && <MessageLine kind="error" message={err} />}
-          <ConfirmFooter
-            onCancel={() => setRevokeOneDlg(null)}
-            onConfirm={() => void handleRevokeOne()}
-            loading={revoking !== null}
-            cancelLabel={t("common:cancel")}
-            confirmLabel={t("users_session_revoke_confirm")}
-          />
-        </DialogContent>
-      </Dialog>
-
-      <Dialog
-        open={revokeAllDlg}
-        onOpenChange={(open) => {
-          if (!open && !revokingAll) setRevokeAllDlg(false);
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t("users_session_revoke_all_dlg_title")}</DialogTitle>
-            <DialogDescription>{t("users_session_revoke_all_dlg_desc")}</DialogDescription>
-          </DialogHeader>
-          {err && <MessageLine kind="error" message={err} />}
-          <ConfirmFooter
-            onCancel={() => setRevokeAllDlg(false)}
-            onConfirm={() => void handleRevokeAll()}
-            loading={revokingAll}
-            cancelLabel={t("common:cancel")}
-            confirmLabel={t("users_session_revoke_confirm")}
-          />
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        open={revoking !== null}
+        onOpenChange={(open) => !open && setRevoking(null)}
+        title={t("users_session_revoke_one_dlg_title")}
+        description={t("users_session_revoke_one_dlg_desc")}
+        confirmLabel={t("users_session_revoke_confirm")}
+        onConfirm={revokeOne}
+      />
+      <ConfirmDialog
+        open={confirmAll}
+        onOpenChange={setConfirmAll}
+        title={t("users_session_revoke_all_dlg_title")}
+        description={t("users_session_revoke_all_dlg_desc")}
+        confirmLabel={t("users_session_revoke_confirm")}
+        onConfirm={revokeAll}
+      />
     </>
   );
 }

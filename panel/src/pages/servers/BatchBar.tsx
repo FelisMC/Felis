@@ -2,8 +2,7 @@ import { useState } from "react";
 import { Play, RotateCcw, Square } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
-import { ConfirmFooter } from "@/components/ConfirmFooter";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { cn } from "@/lib/utils";
 import { type UnifiedServer } from "./servers.utils";
 
@@ -85,37 +84,29 @@ export function BatchBar({
         </div>
       )}
 
-      <Dialog open={confirming !== null} onOpenChange={(open) => !open && setConfirming(null)}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>{t(`batch_${kind}_title`)}</DialogTitle>
-            <DialogDescription>{t(`batch_${kind}_summary`, { count: picked.length })}</DialogDescription>
-          </DialogHeader>
-          {withPlayers.length > 0 && (
-            <div className="space-y-2 text-sm">
-              <p>{t("batch_players_intro")}</p>
-              <ul className="list-disc space-y-0.5 pl-5">
-                {withPlayers.map((s) => (
-                  <li key={s.name}>
-                    {s.playersOnline > 0
-                      ? t("batch_player_item", { name: s.displayName || s.name, count: s.playersOnline })
-                      : t("batch_player_unknown_item", { name: s.displayName || s.name })}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          <ConfirmFooter
-            onCancel={() => setConfirming(null)}
-            onConfirm={() => {
-              setConfirming(null);
-              onRun(kind);
-            }}
-            cancelLabel={t("common:cancel")}
-            confirmLabel={t(kind)}
-          />
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        open={confirming !== null}
+        onOpenChange={(open) => !open && setConfirming(null)}
+        title={t(`batch_${kind}_title`)}
+        description={t(`batch_${kind}_summary`, { count: picked.length })}
+        confirmLabel={t(kind)}
+        onConfirm={async () => onRun(kind)}
+      >
+        {withPlayers.length > 0 && (
+          <div className="space-y-2 text-sm">
+            <p>{t("batch_players_intro")}</p>
+            <ul className="list-disc space-y-0.5 pl-5">
+              {withPlayers.map((s) => (
+                <li key={s.name}>
+                  {s.playersOnline > 0
+                    ? t("batch_player_item", { name: s.displayName || s.name, count: s.playersOnline })
+                    : t("batch_player_unknown_item", { name: s.displayName || s.name })}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </ConfirmDialog>
     </section>
   );
 }

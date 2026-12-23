@@ -84,7 +84,6 @@ export function ServerSettings() {
         <RetireNotice
           name={name}
           retiring={data.retiring}
-          isAdmin={isAdmin}
           canCancel={canCancelRetire(data.retiring, { isOwner, isAdmin, accessRole, isProtected: data.protected })}
           onChanged={reload}
         />

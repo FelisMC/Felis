@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Hourglass, Loader2 } from "lucide-react";
+import { Hourglass } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,10 +10,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ConfirmFooter } from "@/components/ConfirmFooter";
 import { MessageLine } from "@/components/MessageLine";
-import { api, humanizeError } from "@/lib/api";
+import { api } from "@/lib/api";
 import { formatAbsolute, formatRelative } from "@/lib/format";
+import { useAsyncAction } from "@/lib/hooks";
 import type { RetireState } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -38,33 +40,23 @@ export function RetiringBadge({ retiring, className }: { retiring: RetireState; 
 export function RetireNotice({
   name,
   retiring,
-  isAdmin,
   canCancel,
   onChanged,
 }: {
   name: string;
   retiring: RetireState;
-  isAdmin: boolean;
-  canCancel?: boolean;
+  canCancel: boolean;
   onChanged: () => void;
 }) {
   const { t, i18n } = useTranslation("servers");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const allowCancel = canCancel ?? (isAdmin || !retiring.delete);
+  const { run, busy, message } = useAsyncAction();
   const when = formatRelative(retiring.requested_at, Date.now(), i18n.language);
 
-  async function cancel() {
-    setBusy(true);
-    setError(null);
-    try {
+  function cancel() {
+    void run(async () => {
       await api.cancelRetire(name);
       onChanged();
-    } catch (e) {
-      setError(humanizeError(e));
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   return (
@@ -80,12 +72,11 @@ export function RetireNotice({
         <p className="text-muted-foreground" title={formatAbsolute(retiring.requested_at, i18n.language)}>
           {retiring.delete ? t("retiring_body_delete", { when }) : t("retiring_body_release", { when })}
         </p>
-        {!allowCancel && <p className="text-xs text-muted-foreground">{t("retiring_cancel_admin_only")}</p>}
-        {error && <MessageLine kind="error" message={error} compact />}
+        {!canCancel && <p className="text-xs text-muted-foreground">{t("retiring_cancel_admin_only")}</p>}
+        {message && <MessageLine kind="error" message={message.text} compact />}
       </div>
-      {allowCancel && (
-        <Button size="sm" variant="outline" className="shrink-0 self-start" onClick={() => void cancel()} disabled={busy}>
-          {busy && <Loader2 className="animate-spin" />}
+      {canCancel && (
+        <Button size="sm" variant="outline" className="shrink-0 self-start" onClick={cancel} loading={busy}>
           {t("retiring_cancel")}
         </Button>
       )}
@@ -100,35 +91,36 @@ export function DangerZone({
   name,
   label,
   isAdmin,
-  isOwner = false,
-  canRetire = true,
+  isOwner,
   canRelease,
   canDelete,
-  canKill = false,
+  canKill,
   onChanged,
 }: {
   name: string;
   /** What the dialog calls the server: its display name, else its name. */
   label: string;
   isAdmin: boolean;
-  isOwner?: boolean;
-  canRetire?: boolean;
-  canRelease?: boolean;
-  canDelete?: boolean;
-  canKill?: boolean;
+  isOwner: boolean;
+  canRelease: boolean;
+  canDelete: boolean;
+  canKill: boolean;
   onChanged: () => void;
 }) {
   const { t } = useTranslation("servers");
   const [mode, setMode] = useState<Mode | null>(null);
-  const allowRelease = canRelease ?? canRetire;
-  const allowDelete = canDelete ?? (canRetire && isAdmin);
   const rows: { mode: Mode; title: string; body: string; destructive?: boolean }[] = [
     ...(canKill ? [{ mode: "kill" as const, title: t("kill"), body: t("kill_desc"), destructive: true }] : []),
     ...(isOwner ? [{ mode: "stop" as const, title: t("emergency_stop"), body: t("emergency_stop_desc") }] : []),
-    ...(allowRelease ? [{ mode: "release" as const, title: t("retire_release"), body: t("retire_card_desc") }] : []),
-    ...(allowDelete ? [{ mode: "delete" as const, title: t("retire_delete"), body: t("retire_delete_desc"), destructive: true }] : []),
+    ...(canRelease ? [{ mode: "release" as const, title: t("retire_release"), body: t("retire_card_desc") }] : []),
+    ...(canDelete ? [{ mode: "delete" as const, title: t("retire_delete"), body: t("retire_delete_desc"), destructive: true }] : []),
   ];
   if (rows.length === 0) return null;
+
+  async function kill() {
+    await api.kill(name);
+    onChanged();
+  }
 
   return (
     <section aria-labelledby="server-danger-zone" className="overflow-hidden rounded-xl border border-destructive/40 bg-card">
@@ -151,47 +143,19 @@ export function DangerZone({
           </div>
         ))}
       </div>
-      {mode === "kill" && (
-        <KillDialog name={name} label={label} onClose={() => setMode(null)} onDone={() => { setMode(null); onChanged(); }} />
-      )}
+      <ConfirmDialog
+        open={mode === "kill"}
+        onOpenChange={(open) => !open && setMode(null)}
+        title={t("kill_title", { name: label })}
+        description={t("kill_warning")}
+        confirmLabel={t("kill")}
+        onConfirm={kill}
+      />
       {mode === "stop" && <EmergencyStopDialog name={name} onClose={() => setMode(null)} onDone={onChanged} />}
       {(mode === "release" || mode === "delete") && (
         <RetireDialog name={name} label={label} mode={mode} isAdmin={isAdmin} onClose={() => setMode(null)} onDone={onChanged} />
       )}
     </section>
-  );
-}
-
-function KillDialog({ name, label, onClose, onDone }: { name: string; label: string; onClose: () => void; onDone: () => void }) {
-  const { t } = useTranslation("servers");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function confirm() {
-    if (busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await api.kill(name);
-      onDone();
-    } catch (e) {
-      setError(humanizeError(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>{t("kill_title", { name: label })}</DialogTitle>
-          <DialogDescription>{t("kill_warning")}</DialogDescription>
-        </DialogHeader>
-        {error && <MessageLine kind="error" message={error} compact />}
-        <ConfirmFooter onCancel={onClose} onConfirm={() => void confirm()} loading={busy} cancelLabel={t("common:cancel")} confirmLabel={t("kill")} />
-      </DialogContent>
-    </Dialog>
   );
 }
 
@@ -211,28 +175,21 @@ function RetireDialog({
   onDone: () => void;
 }) {
   const { t } = useTranslation("servers");
+  const { run, busy, message } = useAsyncAction();
   const [typed, setTyped] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const del = mode === "delete";
 
   function setOpen(open: boolean) {
     if (!open && !busy) onClose();
   }
 
-  async function confirm() {
+  function confirm() {
     if (typed !== name || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
+    void run(async () => {
       await api.retireServer(name, { confirm: typed, delete: del });
-      setBusy(false);
       onClose();
       onDone();
-    } catch (e) {
-      setError(humanizeError(e));
-      setBusy(false);
-    }
+    });
   }
 
   return (
@@ -257,17 +214,17 @@ function RetireDialog({
             value={typed}
             onChange={(e) => setTyped(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") void confirm();
+              if (e.key === "Enter") confirm();
             }}
             autoComplete="off"
             spellCheck={false}
             className="font-mono"
           />
         </div>
-        {error && <MessageLine kind="error" message={error} compact />}
+        {message && <MessageLine kind="error" message={message.text} compact />}
         <ConfirmFooter
           onCancel={() => setOpen(false)}
-          onConfirm={() => void confirm()}
+          onConfirm={confirm}
           disabled={typed !== name}
           loading={busy}
           cancelLabel={t("access_cancel")}
@@ -280,23 +237,15 @@ function RetireDialog({
 
 function EmergencyStopDialog({ name, onClose, onDone }: { name: string; onClose: () => void; onDone: () => void }) {
   const { t } = useTranslation("servers");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [accepted, setAccepted] = useState(false);
+  const { run, busy, message } = useAsyncAction();
+  const accepted = message?.kind === "success";
+  const failed = message?.kind === "error";
 
-  async function confirm() {
-    if (busy || accepted) return;
-    setBusy(true);
-    setError(null);
-    try {
+  function confirm() {
+    void run(async () => {
       await api.emergencyStop(name);
-      setAccepted(true);
       onDone();
-    } catch (e) {
-      setError(humanizeError(e));
-    } finally {
-      setBusy(false);
-    }
+    }, t("emergency_stop_accepted"));
   }
 
   return (
@@ -306,12 +255,11 @@ function EmergencyStopDialog({ name, onClose, onDone }: { name: string; onClose:
           <DialogTitle>{t("emergency_stop")}</DialogTitle>
           <DialogDescription>{t("emergency_stop_warning")}</DialogDescription>
         </DialogHeader>
-        {accepted && <MessageLine kind="success" message={t("emergency_stop_accepted")} />}
-        {error && <MessageLine kind="error" message={error} compact />}
-        {error && <p className="text-sm text-muted-foreground">{t("emergency_stop_unknown")}</p>}
+        {message && <MessageLine kind={message.kind} message={message.text} compact={failed} />}
+        {failed && <p className="text-sm text-muted-foreground">{t("emergency_stop_unknown")}</p>}
         <ConfirmFooter
           onCancel={onClose}
-          onConfirm={() => void confirm()}
+          onConfirm={confirm}
           disabled={accepted}
           loading={busy}
           cancelLabel={accepted ? t("common:close_sr") : t("access_cancel")}
