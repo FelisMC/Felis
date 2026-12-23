@@ -37,7 +37,6 @@ import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.vehicle.VehicleDestroyEvent;
 import org.bukkit.event.world.WorldLoadEvent;
 
-import java.util.Map;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -49,20 +48,31 @@ final class LobbyGuard implements Listener {
 
     private static final long NOON = 6000L;
 
-    boolean guarded(Player player) {
-        return settings.flag("protectBuild", true) && !player.hasPermission(BUILD_PERMISSION);
-    }
-
     private final Logger log;
     private final ExperienceConfig settings;
-
-    LobbyGuard(Logger log) {
-        this(log, new ExperienceConfig(Map.of()));
-    }
+    private final Difficulty difficulty;
+    private final GameMode gameMode;
 
     LobbyGuard(Logger log, ExperienceConfig settings) {
         this.log = log;
         this.settings = settings;
+        this.difficulty = choice(Difficulty.class, "difficulty", Difficulty.PEACEFUL);
+        this.gameMode = choice(GameMode.class, "gameMode", GameMode.ADVENTURE);
+    }
+
+    private <E extends Enum<E>> E choice(Class<E> type, String key, E fallback) {
+        String name = settings.text(key, fallback.name());
+        for (E value : type.getEnumConstants()) {
+            if (value.name().equals(name)) {
+                return value;
+            }
+        }
+        log.warning("unknown " + key + " '" + name + "' in the lobby settings; using " + fallback);
+        return fallback;
+    }
+
+    boolean guarded(Player player) {
+        return settings.flag("protectBuild", true) && !player.hasPermission(BUILD_PERMISSION);
     }
 
     /** Applies the world rules; a rule the server version refuses is logged and never disables the plugin. */
@@ -76,7 +86,7 @@ final class LobbyGuard implements Listener {
     }
 
     void applyRules(World world) {
-        world.setDifficulty(Difficulty.valueOf(settings.text("difficulty", "PEACEFUL")));
+        world.setDifficulty(difficulty);
         // The nether and the end have no time of day and refuse setTime.
         if (settings.flag("freezeTime", true) && !world.isFixedTime()) {
             world.setTime(Math.floorMod(settings.number("time", NOON), 24000L));
@@ -109,7 +119,7 @@ final class LobbyGuard implements Listener {
             player.setFoodLevel(20);
         }
         if (!player.hasPermission(BUILD_PERMISSION)) {
-            player.setGameMode(GameMode.valueOf(settings.text("gameMode", "ADVENTURE")));
+            player.setGameMode(gameMode);
             if (settings.flag("teleportOnJoin", true)) {
                 player.teleport(player.getWorld().getSpawnLocation());
             }

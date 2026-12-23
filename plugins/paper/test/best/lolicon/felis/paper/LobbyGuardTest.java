@@ -55,7 +55,7 @@ import java.util.logging.Logger;
 public final class LobbyGuardTest {
 
     private static final List<LogRecord> WARNINGS = new ArrayList<>();
-    private static final LobbyGuard GUARD = new LobbyGuard(capturingLogger());
+    private static final LobbyGuard GUARD = new LobbyGuard(capturingLogger(), new ExperienceConfig(Map.of()));
     private static final DamageSource HIT = Fakes.bare(DamageSource.class);
 
     private static int checks;
