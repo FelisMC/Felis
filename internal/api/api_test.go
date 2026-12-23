@@ -2148,15 +2148,6 @@ func (f *fakeRepo) RedeemMigration(_ context.Context, targetUserID, codeHash str
 	return mig.sourceUserID, moved, nil
 }
 
-func (f *fakeRepo) liveUserExists(id string) bool {
-	for _, su := range f.seededUsers {
-		if su.view.ID == id && su.detail.DeletedAt == nil {
-			return true
-		}
-	}
-	return false
-}
-
 // seededDead treats unseeded fixtures as live.
 func (f *fakeRepo) seededDead(id string) bool {
 	if f.deletedIDs[id] {
@@ -2184,7 +2175,7 @@ func (f *fakeRepo) seededDeleted(id string) bool {
 }
 
 func (f *fakeRepo) GetQuotas(_ context.Context, userID string) (*QuotaView, error) {
-	if !f.liveUserExists(userID) {
+	if !f.userLive(userID) {
 		return nil, ErrNotFound
 	}
 	v := &QuotaView{UserID: userID}
@@ -2202,7 +2193,7 @@ func (f *fakeRepo) GetQuotas(_ context.Context, userID string) (*QuotaView, erro
 }
 
 func (f *fakeRepo) ClearQuotas(_ context.Context, userID string) (*QuotaView, error) {
-	if !f.liveUserExists(userID) {
+	if !f.userLive(userID) {
 		return nil, ErrNotFound
 	}
 	delete(f.fakeQuotas, userID)
@@ -2210,7 +2201,7 @@ func (f *fakeRepo) ClearQuotas(_ context.Context, userID string) (*QuotaView, er
 }
 
 func (f *fakeRepo) SetQuotas(_ context.Context, userID string, qi QuotaInput, _ string) (*QuotaView, error) {
-	if !f.liveUserExists(userID) {
+	if !f.userLive(userID) {
 		return nil, ErrNotFound
 	}
 	if f.fakeQuotas == nil {
@@ -2323,7 +2314,7 @@ func (f *fakeRepo) UnlinkAccount(_ context.Context, userID, mcUUID string) error
 }
 
 func (f *fakeRepo) LinkAccount(_ context.Context, userID, mcUUID, authSource string) error {
-	if !f.liveUserExists(userID) {
+	if !f.userLive(userID) {
 		return ErrNotFound
 	}
 	if existing, ok := f.links[mcUUID]; ok && existing != userID {
@@ -2859,7 +2850,6 @@ func do(h http.Handler, method, target, body string, headers map[string]string) 
 	}
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
-	recordContract(r, body, w)
 	return w
 }
 

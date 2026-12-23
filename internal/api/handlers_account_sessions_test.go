@@ -198,17 +198,8 @@ func TestTheOnlySignInMethodCannotBeReplaced(t *testing.T) {
 
 func TestAPIKeyCannotRevokeSessions(t *testing.T) {
 	f := newSessionsFixture(t)
-	f.repo.settings[APITokensEnabledKey] = []byte("true")
 	rawKey := "felis_pat_testkey0123456789abcdef"
-	if err := f.repo.CreateAPIToken(t.Context(), &APIToken{
-		ID:        "tok-id-1",
-		UserID:    "u1",
-		Name:      "ci",
-		Prefix:    rawKey[:18],
-		CreatedAt: f.api.now(),
-	}, hashCookie(rawKey), 10, f.api.now()); err != nil {
-		t.Fatalf("CreateAPIToken: %v", err)
-	}
+	f.addKey(t, "u1", rawKey)
 	authHdr := map[string]string{"Authorization": "Bearer " + rawKey}
 
 	w := do(f.eh, "POST", "/api/v1/account/sessions/revoke-others", "", authHdr)

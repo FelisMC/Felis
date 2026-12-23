@@ -135,7 +135,19 @@ jobs:
           diff -u THIRD_PARTY_NOTICES.md /tmp/THIRD_PARTY_NOTICES.md
           rm -f /tmp/THIRD_PARTY_NOTICES.md
 
-
+      # The exempt codes have their own copy in the panel or never reach it.
+      - name: Every API error code has a panel message
+        env:
+          LC_ALL: C
+          EXEMPT: internal method_not_allowed not_ready panic player_not_joined start_failed unauthorized world_reclaiming wrong_caller
+        run: |
+          git grep -hoE 'newError\([^,]+, "[a-z0-9_]+"|code[A-Z][A-Za-z]+ += "[a-z0-9_]+"' -- 'internal/api/*.go' ':!*_test.go' |
+            cut -d'"' -f2 | sort -u >codes.txt
+          [ "$(wc -l <codes.txt)" -ge 100 ]
+          for locale in zh-CN en-US; do
+            missing="$({ printf '%s\n' $EXEMPT; jq -r 'keys[]' "panel/src/i18n/resources/$locale/errors.json"; } | sort | comm -23 codes.txt -)"
+            [ -z "$missing" ] || { echo "$locale errors.json lacks:"; echo "$missing"; exit 1; }
+          done
 
   alerts:
     runs-on: ubuntu-latest
@@ -183,8 +195,6 @@ jobs:
       # Rules of hooks and effect dependency lists, with --max-warnings 0.
       - run: npm run lint
         working-directory: panel
-
-
 
   plugins:
     runs-on: ubuntu-latest

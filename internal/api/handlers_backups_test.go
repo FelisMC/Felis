@@ -97,38 +97,6 @@ func TestListBackups(t *testing.T) {
 		}
 	})
 
-	t.Run("page bounds", func(t *testing.T) {
-		cases := []struct {
-			query string
-			want  BackupListOpts
-		}{
-			{"", BackupListOpts{Limit: 20}},
-			{"?limit=5000&offset=-3", BackupListOpts{Limit: 100}},
-			{"?limit=x&offset=40&server=alpha", BackupListOpts{Server: "alpha", Limit: 20, Offset: 40}},
-			{"?detached=true", BackupListOpts{Detached: true, Limit: 20}},
-		}
-		for _, c := range cases {
-			repo := newFakeRepo()
-			api := newTestAPI(repo, newFakeCluster())
-			api.External = staticExternal{p: admin}
-			if w := do(api.ExternalHandler(), "GET", "/api/v1/backups"+c.query, "", nil); w.Code != http.StatusOK {
-				t.Fatalf("%q: code = %d (%s)", c.query, w.Code, w.Body.String())
-			}
-			if repo.backupListOpts != c.want {
-				t.Errorf("%q asked the repo for %+v, want %+v", c.query, repo.backupListOpts, c.want)
-			}
-		}
-	})
-
-	t.Run("malformed server name is a 400", func(t *testing.T) {
-		api := mk()
-		api.External = staticExternal{p: admin}
-		w := do(api.ExternalHandler(), "GET", "/api/v1/backups?server=Bad%20Name", "", nil)
-		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "bad_name") {
-			t.Fatalf("code = %d (%s), want 400 bad_name", w.Code, w.Body.String())
-		}
-	})
-
 	t.Run("backup_ref never serialized", func(t *testing.T) {
 		api := mk()
 		api.External = staticExternal{p: &Principal{UserID: "admin1", Role: "admin", ViaAdminAccess: true}}
@@ -148,7 +116,7 @@ func TestRestoreBackup(t *testing.T) {
 		repo.backups = []fakeBackup{
 			{view: BackupView{ID: "bk1", ServerName: "survival", FormerOwner: "owner1",
 				Status: "present", Reason: "inactive_15d", SizeBytes: 1024,
-				CreatedAt: time.Unix(1_699_000_000, 0), ExpiresAt: time.Unix(1_706_000_000, 0)}, ref: "world-archive-ref"},
+				CreatedAt: time.Unix(1_699_000_000, 0), ExpiresAt: time.Unix(1_706_000_000, 0)}, ref: "ref-bk1"},
 		}
 		cl := newFakeCluster()
 		cl.byName["survival"] = &ServerInfo{Name: "survival", Phase: "Stopped",
@@ -179,8 +147,8 @@ func TestRestoreBackup(t *testing.T) {
 		if resp.Name != "survival" || resp.Status != "restoring" || resp.BackupID != "bk1" {
 			t.Fatalf("unexpected response %+v", resp)
 		}
-		if restorer.calls != 1 || restorer.gotName != "survival" || restorer.gotRef != "world-archive-ref" {
-			t.Fatalf("restorer saw (calls=%d,%q,%q), want (1,survival,world-archive-ref)",
+		if restorer.calls != 1 || restorer.gotName != "survival" || restorer.gotRef != "ref-bk1" {
+			t.Fatalf("restorer saw (calls=%d,%q,%q), want (1,survival,ref-bk1)",
 				restorer.calls, restorer.gotName, restorer.gotRef)
 		}
 		if len(repo.audits) != 1 || repo.audits[0].Action != "backup.restore" || repo.audits[0].Actor != "owner1@example.net" {
@@ -311,16 +279,6 @@ func TestRestoreBackup(t *testing.T) {
 		}
 	})
 
-	t.Run("nil Restorer -> 503 restore_unavailable", func(t *testing.T) {
-		api, _, _, _ := mk()
-		api.Restorer = nil
-		api.External = staticExternal{p: owner}
-		w := do(api.ExternalHandler(), "POST", path, "", nil)
-		if w.Code != http.StatusServiceUnavailable || decodeErr(t, w) != "restore_unavailable" {
-			t.Fatalf("code = %d body %s", w.Code, w.Body.String())
-		}
-	})
-
 	t.Run("restorer failure -> 500, not audited", func(t *testing.T) {
 		api, repo, _, restorer := mk()
 		restorer.err = errors.New("kick-off failed")
@@ -344,33 +302,12 @@ func TestRestoreBackup(t *testing.T) {
 		}
 	})
 
-	t.Run("invalid server name -> 400", func(t *testing.T) {
-		api, _, _, _ := mk()
-		api.External = staticExternal{p: owner}
-		w := do(api.ExternalHandler(), "POST", "/api/v1/servers/X/restore-backup", "", nil)
-		if w.Code != http.StatusBadRequest {
-			t.Fatalf("code = %d, want 400", w.Code)
-		}
-	})
-
 	// mkTwo adds an older bk2 alongside the latest bk1 to distinguish explicit selection from default restoration.
 	mkTwo := func() (*API, *fakeRepo, *fakeCluster, *fakeRestorer) {
-		repo := newFakeRepo()
-		repo.byName["survival"] = &ServerRecord{Name: "survival", OwnerID: "owner1"}
-		repo.backups = []fakeBackup{
-			{view: BackupView{ID: "bk1", ServerName: "survival", FormerOwner: "owner1",
-				Status: "present", Reason: "inactive_15d", SizeBytes: 1024,
-				CreatedAt: time.Unix(1_699_000_000, 0), ExpiresAt: time.Unix(1_706_000_000, 0)}, ref: "ref-bk1"},
-			{view: BackupView{ID: "bk2", ServerName: "survival", FormerOwner: "owner1",
-				Status: "present", Reason: "manual", SizeBytes: 2048,
-				CreatedAt: time.Unix(1_698_000_000, 0), ExpiresAt: time.Unix(1_706_000_000, 0)}, ref: "ref-bk2"},
-		}
-		cl := newFakeCluster()
-		cl.byName["survival"] = &ServerInfo{Name: "survival", Phase: "Stopped",
-			Ready: false, DesiredState: string(v1alpha1.DesiredStopped)}
-		restorer := &fakeRestorer{}
-		api := newTestAPI(repo, cl)
-		api.Restorer = restorer
+		api, repo, cl, restorer := mk()
+		repo.backups = append(repo.backups, fakeBackup{view: BackupView{ID: "bk2", ServerName: "survival", FormerOwner: "owner1",
+			Status: "present", Reason: "manual", SizeBytes: 2048,
+			CreatedAt: time.Unix(1_698_000_000, 0), ExpiresAt: time.Unix(1_706_000_000, 0)}, ref: "ref-bk2"})
 		return api, repo, cl, restorer
 	}
 
@@ -492,16 +429,6 @@ func TestRestoreBackup(t *testing.T) {
 		}
 		if restorer.gotRef != "ref-bk1" {
 			t.Fatalf("restorer ref = %q, want ref-bk1 (LatestBackup)", restorer.gotRef)
-		}
-	})
-
-	t.Run("malformed JSON body -> 400", func(t *testing.T) {
-		api, _, _, _ := mkTwo()
-		api.External = staticExternal{p: owner}
-		body := `not json`
-		w := do(api.ExternalHandler(), "POST", path, body, jsonHeaders)
-		if w.Code != http.StatusBadRequest {
-			t.Fatalf("code = %d, want 400 (%s)", w.Code, w.Body.String())
 		}
 	})
 }

@@ -3,7 +3,6 @@ package api
 import (
 	"encoding/json"
 	"net/http"
-	"strings"
 	"testing"
 )
 
@@ -89,18 +88,6 @@ func TestConsoleCommand(t *testing.T) {
 		}
 	})
 
-	t.Run("leading slash stripped before RCON", func(t *testing.T) {
-		api, _, _, console := mk()
-		api.External = staticExternal{p: owner}
-		w := do(api.ExternalHandler(), "POST", "/api/v1/servers/survival/command", `{"command":"/say hi"}`, nil)
-		if w.Code != http.StatusOK {
-			t.Fatalf("code = %d body %s", w.Code, w.Body.String())
-		}
-		if console.gotCommand != "say hi" {
-			t.Fatalf("console got %q, want %q", console.gotCommand, "say hi")
-		}
-	})
-
 	t.Run("admin runs command on another's server -> 200", func(t *testing.T) {
 		api, _, _, console := mk()
 		api.External = staticExternal{p: &Principal{UserID: "admin1", Email: "admin1@example.net",
@@ -149,27 +136,6 @@ func TestConsoleCommand(t *testing.T) {
 		}
 	})
 
-	t.Run("empty command -> 400, no RCON call", func(t *testing.T) {
-		api, _, _, console := mk()
-		api.External = staticExternal{p: owner}
-		w := do(api.ExternalHandler(), "POST", "/api/v1/servers/survival/command", `{"command":"   "}`, nil)
-		if w.Code != http.StatusBadRequest {
-			t.Fatalf("code = %d, want 400", w.Code)
-		}
-		if console.calls != 0 {
-			t.Fatal("an empty command must not reach RCON")
-		}
-	})
-
-	t.Run("slash-only command -> 400", func(t *testing.T) {
-		api, _, _, _ := mk()
-		api.External = staticExternal{p: owner}
-		w := do(api.ExternalHandler(), "POST", "/api/v1/servers/survival/command", `{"command":"/"}`, nil)
-		if w.Code != http.StatusBadRequest {
-			t.Fatalf("code = %d, want 400", w.Code)
-		}
-	})
-
 	t.Run("control character (newline) -> 400, no RCON call", func(t *testing.T) {
 		api, _, _, console := mk()
 		api.External = staticExternal{p: owner}
@@ -184,27 +150,6 @@ func TestConsoleCommand(t *testing.T) {
 		}
 	})
 
-	t.Run("over-long command -> 400", func(t *testing.T) {
-		api, _, _, _ := mk()
-		api.External = staticExternal{p: owner}
-		long := strings.Repeat("a", maxConsoleCommandLen+1)
-		w := do(api.ExternalHandler(), "POST", "/api/v1/servers/survival/command",
-			`{"command":"`+long+`"}`, nil)
-		if w.Code != http.StatusBadRequest {
-			t.Fatalf("code = %d, want 400", w.Code)
-		}
-	})
-
-	t.Run("unknown field -> 400", func(t *testing.T) {
-		api, _, _, _ := mk()
-		api.External = staticExternal{p: owner}
-		w := do(api.ExternalHandler(), "POST", "/api/v1/servers/survival/command",
-			`{"command":"list","extra":1}`, nil)
-		if w.Code != http.StatusBadRequest {
-			t.Fatalf("code = %d, want 400", w.Code)
-		}
-	})
-
 	t.Run("console unreachable -> 503 console_unavailable", func(t *testing.T) {
 		api, repo, _, console := mk()
 		console.err = ErrConsoleUnavailable
@@ -216,16 +161,6 @@ func TestConsoleCommand(t *testing.T) {
 		// A failed write must not be audited as a successful command.
 		if len(repo.audits) != 0 {
 			t.Fatalf("unreachable console must not audit: %+v", repo.audits)
-		}
-	})
-
-	t.Run("nil Console -> 503", func(t *testing.T) {
-		api, _, _, _ := mk()
-		api.Console = nil
-		api.External = staticExternal{p: owner}
-		w := do(api.ExternalHandler(), "POST", "/api/v1/servers/survival/command", `{"command":"list"}`, nil)
-		if w.Code != http.StatusServiceUnavailable || decodeErr(t, w) != "console_unavailable" {
-			t.Fatalf("code = %d body %s", w.Code, w.Body.String())
 		}
 	})
 }

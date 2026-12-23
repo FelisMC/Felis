@@ -43,7 +43,7 @@ func TestLoginDoorLocksAfterDailyWrongCodeBudget(t *testing.T) {
 		t.Helper()
 		w := do(eh, "POST", "/api/v1/auth/email/verify", `{"email":"player@example.net","code":"`+code+`"}`, jsonHeader)
 		if w.Code != http.StatusOK {
-			if c, _ := errEnvelope(t, w); c != "invalid_code" {
+			if c := decodeErr(t, w); c != "invalid_code" {
 				t.Fatalf("verify answered %d %s; the login door must only ever say invalid_code", w.Code, c)
 			}
 		}
@@ -184,7 +184,7 @@ func TestOnboardDoorLockAnswers429(t *testing.T) {
 		w := do(eh, "POST", "/api/v1/account/email/verify", `{"code":"not-the-code"}`, nil)
 		last = w.Code
 		if i == otpFailureBudget-1 {
-			if c, _ := errEnvelope(t, w); w.Code != http.StatusTooManyRequests || c != "otp_account_locked" {
+			if c := decodeErr(t, w); w.Code != http.StatusTooManyRequests || c != "otp_account_locked" {
 				t.Fatalf("10th wrong code = %d %s, want 429 otp_account_locked", w.Code, c)
 			}
 			if w.Header().Get("Retry-After") == "" {
@@ -201,7 +201,7 @@ func TestOnboardDoorLockAnswers429(t *testing.T) {
 	clock = clock.Add(otpResendCooldown + time.Second)
 	sends := mailer.calls
 	w := do(eh, "POST", "/api/v1/account/email/start", `{"email":"player@example.net"}`, nil)
-	if c, _ := errEnvelope(t, w); w.Code != http.StatusTooManyRequests || c != "otp_account_locked" || mailer.calls != sends {
+	if c := decodeErr(t, w); w.Code != http.StatusTooManyRequests || c != "otp_account_locked" || mailer.calls != sends {
 		t.Fatalf("start while locked = %d %s (sends %d→%d), want 429 and no mail", w.Code, c, sends, mailer.calls)
 	}
 }

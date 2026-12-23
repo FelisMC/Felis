@@ -74,7 +74,7 @@ func TestUntrustedPeerCannotBypassAuthRateLimitWithXFF(t *testing.T) {
 	}
 	w := do(eh, "POST", "/api/v1/auth/options", `{"email":"x@example.net"}`,
 		map[string]string{"Content-Type": "application/json", "X-Forwarded-For": "203.0.113.3"})
-	if c, _ := errEnvelope(t, w); w.Code != http.StatusTooManyRequests || c != "rate_limited" {
+	if c := decodeErr(t, w); w.Code != http.StatusTooManyRequests || c != "rate_limited" {
 		t.Fatalf("3rd call with rotated XFF from untrusted peer = %d %s, want 429 rate_limited", w.Code, c)
 	}
 }
@@ -94,7 +94,7 @@ func TestAuthDoorsThrottlePerClientAddress(t *testing.T) {
 		}
 	}
 	w := do(eh, "POST", "/api/v1/auth/email/verify", `{"email":"x@example.net","code":"000000"}`, from("203.0.113.9"))
-	if c, _ := errEnvelope(t, w); w.Code != http.StatusTooManyRequests || c != "rate_limited" {
+	if c := decodeErr(t, w); w.Code != http.StatusTooManyRequests || c != "rate_limited" {
 		t.Fatalf("4th call = %d %s, want 429 rate_limited", w.Code, c)
 	}
 	if ra := w.Header().Get("Retry-After"); ra != "20" {

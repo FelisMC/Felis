@@ -136,8 +136,8 @@ func TestRetireRequest(t *testing.T) {
 				tc.setup(repo, cl)
 			}
 			res := putRetire(a, tc.body)
-			if res.code != tc.code || res.errCode() != tc.err {
-				t.Fatalf("code = %d %q, want %d %q (%s)", res.code, res.errCode(), tc.code, tc.err, res.body)
+			if res.code != tc.code || errCode([]byte(res.body)) != tc.err {
+				t.Fatalf("code = %d %q, want %d %q (%s)", res.code, errCode([]byte(res.body)), tc.code, tc.err, res.body)
 			}
 			if _, set := cl.desired["survival"]; set {
 				t.Fatal("a refused request stopped the server")
@@ -200,8 +200,8 @@ func TestRetiringServerIsFrozen(t *testing.T) {
 		cl.byName["survival"].Phase, cl.byName["survival"].Ready = "Stopped", false
 		repo.byName["survival"].Retire = &RetireState{RequestedAt: time.Now()}
 		res := result(do(a.ExternalHandler(), "POST", "/api/v1/servers/survival/wake", "", nil))
-		if res.code != http.StatusConflict || res.errCode() != "server_retiring" {
-			t.Fatalf("code = %d %q (%s)", res.code, res.errCode(), res.body)
+		if res.code != http.StatusConflict || errCode([]byte(res.body)) != "server_retiring" {
+			t.Fatalf("code = %d %q (%s)", res.code, errCode([]byte(res.body)), res.body)
 		}
 		if _, set := cl.desired["survival"]; set {
 			t.Fatal("the wake went through")
@@ -214,8 +214,8 @@ func TestRetiringServerIsFrozen(t *testing.T) {
 		cl.byName["survival"].Phase, cl.byName["survival"].Ready = "Stopped", false
 		repo.byName["survival"].Retire = &RetireState{RequestedAt: time.Now()}
 		res := result(internalWake(a, `{"mc_uuid":"`+wakeUUID+`"}`))
-		if res.code != http.StatusConflict || res.errCode() != "server_retiring" {
-			t.Fatalf("code = %d %q (%s)", res.code, res.errCode(), res.body)
+		if res.code != http.StatusConflict || errCode([]byte(res.body)) != "server_retiring" {
+			t.Fatalf("code = %d %q (%s)", res.code, errCode([]byte(res.body)), res.body)
 		}
 		if _, set := cl.desired["survival"]; set {
 			t.Fatal("the wake went through")
@@ -227,8 +227,8 @@ func TestRetiringServerIsFrozen(t *testing.T) {
 		repo.byName["survival"] = &ServerRecord{Name: "survival", Retire: &RetireState{RequestedAt: time.Now(), Delete: true}}
 		repo.linked["other"], repo.quota["other"], repo.claimOK["survival"] = true, true, true
 		res := result(do(a.ExternalHandler(), "POST", "/api/v1/servers/survival/claim", "", nil))
-		if res.code != http.StatusConflict || res.errCode() != "server_retiring" {
-			t.Fatalf("code = %d %q (%s)", res.code, res.errCode(), res.body)
+		if res.code != http.StatusConflict || errCode([]byte(res.body)) != "server_retiring" {
+			t.Fatalf("code = %d %q (%s)", res.code, errCode([]byte(res.body)), res.body)
 		}
 		if len(repo.audits) != 0 {
 			t.Fatalf("audits = %+v", repo.audits)
@@ -286,15 +286,4 @@ type httpResult struct {
 
 func result(w *httptest.ResponseRecorder) *httpResult {
 	return &httpResult{code: w.Code, body: w.Body.String()}
-}
-
-// errCode is the error envelope's code, "" for a body that is not one.
-func (r *httpResult) errCode() string {
-	var env struct {
-		Error struct {
-			Code string `json:"code"`
-		} `json:"error"`
-	}
-	_ = json.Unmarshal([]byte(r.body), &env)
-	return env.Error.Code
 }

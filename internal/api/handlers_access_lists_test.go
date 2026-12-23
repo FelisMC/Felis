@@ -226,7 +226,7 @@ func TestRunningBanRefusesAmbiguousName(t *testing.T) {
 			api.External = staticExternal{p: accessOwner}
 			w := do(api.ExternalHandler(), "POST", "/api/v1/servers/survival/access/ban",
 				`{"action":"pardon","uuid":"`+steveUUID+`"}`, nil)
-			if w.Code != http.StatusConflict || contractErrorCode(w.Body.Bytes()) != "ban_needs_stop" {
+			if w.Code != http.StatusConflict || errCode(w.Body.Bytes()) != "ban_needs_stop" {
 				t.Fatalf("code = %d body %s, want 409 ban_needs_stop", w.Code, w.Body.String())
 			}
 			if console.calls != 0 {
