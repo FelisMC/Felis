@@ -546,8 +546,12 @@ func Backup(ctx context.Context, o BackupOptions) (string, error) {
 	if out, err := run(o.Tools.command(ctx, c, o.Tools.pgDump(), "--version")); err == nil {
 		m.PGDumpVersion = strings.TrimSpace(string(out))
 	}
-	m.SchemaVersion = schemaVersion(ctx, c, o.Tools)
-	m.Counts = counts(ctx, c, o.Tools)
+	if m.SchemaVersion, err = schemaVersion(ctx, c, o.Tools); err != nil {
+		return "", fmt.Errorf("read the schema version: %w", err)
+	}
+	if m.Counts, err = counts(ctx, c, o.Tools); err != nil {
+		return "", fmt.Errorf("count the accounts and servers: %w", err)
+	}
 
 	members, err := collectBackupMembers(ctx, o, dump, &m, logw)
 	if err != nil {
@@ -643,29 +647,27 @@ felis_db_backup_last_size_bytes{label=%q} %d
 	return os.Chmod(path, 0o644)
 }
 
-func schemaVersion(ctx context.Context, c conn, t Tools) int {
+func schemaVersion(ctx context.Context, c conn, t Tools) (int, error) {
 	out, err := run(t.command(ctx, c, t.psql(), "-X", "-q", "-t", "-A", "-w", "-d", t.dsn(c),
 		"-c", "SELECT coalesce(max(version), 0) FROM schema_migrations"))
 	if err != nil {
-		return 0
+		return 0, err
 	}
-	v, _ := strconv.Atoi(strings.TrimSpace(string(out)))
-	return v
+	return strconv.Atoi(strings.TrimSpace(string(out)))
 }
 
-func counts(ctx context.Context, c conn, t Tools) *Counts {
+// counts must succeed: a bundle without them passes for a full one when a restore picks the newest.
+func counts(ctx context.Context, c conn, t Tools) (*Counts, error) {
 	out, err := run(t.command(ctx, c, t.psql(), "-X", "-q", "-t", "-A", "-w", "-d", t.dsn(c),
 		"-c", "SELECT (SELECT count(*) FROM users WHERE deleted_at IS NULL), (SELECT count(*) FROM servers WHERE deleted_at IS NULL)"))
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	users, servers, _ := strings.Cut(strings.TrimSpace(string(out)), "|")
-	u, uerr := strconv.Atoi(users)
-	s, serr := strconv.Atoi(servers)
-	if uerr != nil || serr != nil {
-		return nil
+	var n Counts
+	if _, err := fmt.Sscanf(string(out), "%d|%d", &n.Users, &n.Servers); err != nil {
+		return nil, fmt.Errorf("psql answered %q: %w", out, err)
 	}
-	return &Counts{Users: u, Servers: s}
+	return &n, nil
 }
 
 type member struct {
