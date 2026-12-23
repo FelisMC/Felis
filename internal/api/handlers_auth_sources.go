@@ -3,8 +3,6 @@ package api
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -167,12 +165,10 @@ func (s *AuthSourceSettings) read(ctx context.Context) (authSourcesView, []byte,
 }
 
 func authSourcesRevision(mojang mojangAuthSource, sources []authSourceEntry) string {
-	canonical, _ := json.Marshal(struct {
+	return revisionOf(struct {
 		Mojang  mojangAuthSource  `json:"mojang"`
 		Sources []authSourceEntry `json:"sources"`
 	}{Mojang: mojang, Sources: sources})
-	sum := sha256.Sum256(canonical)
-	return hex.EncodeToString(sum[:])
 }
 
 func retireAuthSources(view authSourcesView, next []authSourceEntry) ([]retiredAuthSource, error) {

@@ -2,8 +2,6 @@ package api
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log"
@@ -141,14 +139,11 @@ type mailSettingsRequest struct {
 	Revision   string  `json:"revision"`
 }
 
-// revisionOf hashes canonicalized relay JSON because Postgres jsonb does not preserve byte spacing or key order.
-func revisionOf(panel *mailsettings.Settings) string {
+func mailRevision(panel *mailsettings.Settings) string {
 	if panel == nil {
 		return ""
 	}
-	canonical, _ := json.Marshal(panel)
-	sum := sha256.Sum256(canonical)
-	return hex.EncodeToString(sum[:])
+	return revisionOf(panel)
 }
 
 func (a *API) mailSettingsReady(w http.ResponseWriter, r *http.Request) bool {
@@ -161,7 +156,7 @@ func (a *API) mailSettingsReady(w http.ResponseWriter, r *http.Request) bool {
 
 func (a *API) mailSettingsView(res resolvedMail) mailSettingsView {
 	relay, source := a.MailSettings.effective(res)
-	view := mailSettingsView{Source: source, Revision: revisionOf(res.panel)}
+	view := mailSettingsView{Source: source, Revision: mailRevision(res.panel)}
 	if relay != nil {
 		view.Host, view.Port, view.From, view.Username = relay.Host, relay.Port, relay.From, relay.Username
 		view.PasswordSet, view.RequireTLS, view.MaxPerHour = relay.Password != "", relay.RequireTLS, relay.MaxPerHour
@@ -229,7 +224,7 @@ func (a *API) handleSetMailSettings(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if body.Revision != revisionOf(res.panel) {
+	if body.Revision != mailRevision(res.panel) {
 		writeError(w, r, newError(http.StatusConflict, "mail_settings_changed", "the mail settings changed; reload before saving"))
 		return
 	}

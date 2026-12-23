@@ -2,8 +2,6 @@ package api
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -60,9 +58,7 @@ func (a *API) readFailoverPolicy(ctx context.Context) (failoverPolicyView, []byt
 		}
 		view.Managed = true
 	}
-	canonical, _ := json.Marshal(view.FailoverPolicy)
-	sum := sha256.Sum256(canonical)
-	view.Revision = hex.EncodeToString(sum[:])
+	view.Revision = revisionOf(view.FailoverPolicy)
 	return view, raw, nil
 }
 
@@ -258,19 +254,13 @@ func (a *API) handleFailover(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_node", "%v", err))
 		return
 	}
-	p := principalFromContext(r.Context())
-	actor := auditActor(p)
-	res, err := a.failOver(r.Context(), node, body.TargetNode, actor)
+	res, err := a.failOver(r.Context(), node, body.TargetNode, auditActor(principalFromContext(r.Context())))
 	if err != nil {
 		writeFailoverError(w, r, err)
 		return
 	}
-	payload := auditPayload(map[string]any{"target": body.TargetNode, "operations": len(res.Operations), "skipped": res.Skipped})
-	e := AuditEntry{Actor: actor, Action: "platform.node.failover", ServerName: node, Payload: payload}
-	if p != nil {
-		e.ActorUserID = p.UserID
-	}
-	a.auditEntry(r, e)
+	a.auditDetail(r, "platform.node.failover", node,
+		map[string]any{"target": body.TargetNode, "operations": len(res.Operations), "skipped": res.Skipped})
 	writeJSON(w, http.StatusAccepted, res)
 }
 

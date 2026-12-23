@@ -2,8 +2,6 @@ package api
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log"
@@ -46,9 +44,7 @@ func (a *API) readDefaultLanguage(ctx context.Context) (defaultLanguageView, []b
 			return view, nil, errors.New("invalid persisted default language")
 		}
 	}
-	canonical, _ := json.Marshal(view.defaultLanguage)
-	sum := sha256.Sum256(canonical)
-	view.Revision = hex.EncodeToString(sum[:])
+	view.Revision = revisionOf(view.defaultLanguage)
 	return view, raw, nil
 }
 
@@ -92,17 +88,7 @@ func (a *API) handleSetDefaultLanguage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	p := principalFromContext(r.Context())
-	entry := AuditEntry{
-		Actor:      auditActor(p),
-		Action:     "platform.default_language",
-		ServerName: "platform",
-		Payload:    auditPayload(map[string]any{"from": current.Language, "to": body.Language}),
-	}
-	if p != nil {
-		entry.ActorUserID = p.UserID
-	}
-	a.auditEntry(r, entry)
+	a.auditDetail(r, "platform.default_language", "platform", map[string]any{"from": current.Language, "to": body.Language})
 	view, _, err := a.readDefaultLanguage(r.Context())
 	if err != nil {
 		writeError(w, r, err)

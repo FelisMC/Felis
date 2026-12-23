@@ -2,8 +2,6 @@ package api
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log"
@@ -63,7 +61,7 @@ func defaultPlatformFeatures(mode string, customImages, allowSubmissions bool) p
 }
 
 func featuresRevision(f platformFeatures, useLobby, requireAccountLink bool) string {
-	canonical, _ := json.Marshal(struct {
+	return revisionOf(struct {
 		Mode               string `json:"mode"`
 		CustomImages       bool   `json:"customImages"`
 		AllowSubmissions   bool   `json:"allowSubmissions"`
@@ -76,8 +74,6 @@ func featuresRevision(f platformFeatures, useLobby, requireAccountLink bool) str
 		UseLobby:           useLobby,
 		RequireAccountLink: requireAccountLink,
 	})
-	sum := sha256.Sum256(canonical)
-	return hex.EncodeToString(sum[:])
 }
 
 func applyEntryPolicySync(p entryPolicy, noLobby bool, useLobby, requireLink *bool) (entryPolicy, bool) {

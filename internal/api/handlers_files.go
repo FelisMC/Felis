@@ -447,15 +447,7 @@ func errDigestMismatch() error {
 
 // auditFile uses <server>:<path> as the target and extra as the optional payload.
 func (a *API) auditFile(r *http.Request, action, server, path string, extra map[string]any) {
-	p := principalFromContext(r.Context())
-	e := AuditEntry{Actor: auditActor(p), Action: action, ServerName: server + ":" + path}
-	if p != nil {
-		e.ActorUserID = p.UserID
-	}
-	if extra != nil {
-		e.Payload = auditPayload(extra)
-	}
-	a.auditEntry(r, e)
+	a.auditDetail(r, action, server+":"+path, extra)
 }
 
 var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)

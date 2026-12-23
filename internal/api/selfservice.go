@@ -2,8 +2,6 @@ package api
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"math"
@@ -105,9 +103,7 @@ func (a *API) readSelfServiceQuota(ctx context.Context) (selfServiceQuotaView, [
 			return view, nil, err
 		}
 	}
-	canonical, _ := json.Marshal(view.selfServiceQuota)
-	sum := sha256.Sum256(canonical)
-	view.Revision = hex.EncodeToString(sum[:])
+	view.Revision = revisionOf(view.selfServiceQuota)
 	return view, raw, nil
 }
 

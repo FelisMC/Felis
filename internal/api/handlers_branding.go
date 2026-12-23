@@ -145,9 +145,7 @@ func (a *API) readBranding(ctx context.Context) (brandingView, []byte, error) {
 			return view, nil, errors.New("invalid persisted branding")
 		}
 	}
-	canonical, _ := json.Marshal(view.brandingSettings)
-	sum := sha256.Sum256(canonical)
-	view.Revision = hex.EncodeToString(sum[:])
+	view.Revision = revisionOf(view.brandingSettings)
 	return view, raw, nil
 }
 

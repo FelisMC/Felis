@@ -52,7 +52,6 @@ func cleanServerTags(in []string) ([]string, error) {
 
 // handleSetServerTags refuses system services, which have no row to hold tags.
 func (a *API) handleSetServerTags(w http.ResponseWriter, r *http.Request) {
-	p := principalFromContext(r.Context())
 	rec, _, ok := a.authorizeServer(w, r, ActionManage)
 	if !ok {
 		return
@@ -86,7 +85,6 @@ func (a *API) handleSetServerTags(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	a.auditEntry(r, AuditEntry{Actor: auditActor(p), ActorUserID: p.UserID, Action: "server.tags", ServerName: name,
-		Payload: auditPayload(map[string]any{"tags": tags})})
+	a.auditDetail(r, "server.tags", name, map[string]any{"tags": tags})
 	writeJSON(w, http.StatusOK, serverTagsView{Name: name, Tags: tags})
 }

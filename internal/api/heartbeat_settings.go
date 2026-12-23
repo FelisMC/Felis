@@ -2,8 +2,6 @@ package api
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -36,9 +34,7 @@ func (a *API) heartbeatView(ctx context.Context) (HeartbeatView, []byte, error) 
 		v.Set, v.Display = true, heartbeatsettings.Redact(s.URL)
 	}
 	// Hash the complete URL so changes to the hidden path still invalidate the revision.
-	canonical, _ := json.Marshal(s)
-	sum := sha256.Sum256(canonical)
-	v.Revision = hex.EncodeToString(sum[:])
+	v.Revision = revisionOf(s)
 	return v, raw, nil
 }
 

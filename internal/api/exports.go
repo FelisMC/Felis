@@ -389,8 +389,7 @@ func (a *API) handleExportBackup(w http.ResponseWriter, r *http.Request) {
 	if !a.startExport(w, r, e, token, worldexport.Request{BackupRef: backup.BackupRef, BackupSHA256: backup.SHA256}) {
 		return
 	}
-	a.auditEntry(r, AuditEntry{Actor: auditActor(p), ActorUserID: p.UserID, Action: "backup.export", ServerName: rec.Name,
-		Payload: auditPayload(map[string]any{"backup_id": backup.ID, "size_bytes": backup.SizeBytes})})
+	a.auditDetail(r, "backup.export", rec.Name, map[string]any{"backup_id": backup.ID, "size_bytes": backup.SizeBytes})
 	writeJSON(w, http.StatusAccepted, exportTicketView{Ticket: e.ticket, State: exportPending, Filename: e.filename})
 }
 
@@ -440,7 +439,7 @@ func (a *API) handleExportWorld(w http.ResponseWriter, r *http.Request) {
 	if !a.startExport(w, r, e, token, worldexport.Request{}) {
 		return
 	}
-	a.auditEntry(r, AuditEntry{Actor: auditActor(p), ActorUserID: p.UserID, Action: "world.export", ServerName: rec.Name})
+	a.audit(r, "world.export", rec.Name)
 	writeJSON(w, http.StatusAccepted, exportTicketView{Ticket: e.ticket, State: exportPending, Filename: e.filename})
 }
 

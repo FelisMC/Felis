@@ -64,15 +64,10 @@ func (a *API) handleAllowlistSetWake(w http.ResponseWriter, r *http.Request) {
 		writeLookupError(w, r, err)
 		return
 	}
-	p := principalFromContext(r.Context())
-	e := AuditEntry{Actor: auditActor(p), Action: "allowlist.revoke", ServerName: name}
+	action := "allowlist.revoke"
 	if *req.CanWake {
-		e.Action = "allowlist.restore"
+		action = "allowlist.restore"
 	}
-	if p != nil {
-		e.ActorUserID = p.UserID
-	}
-	e.Payload = auditPayload(map[string]any{"mc_uuid": id.String()})
-	a.auditEntry(r, e)
+	a.auditDetail(r, action, name, map[string]any{"mc_uuid": id.String()})
 	w.WriteHeader(http.StatusNoContent)
 }

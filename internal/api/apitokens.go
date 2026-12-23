@@ -211,13 +211,10 @@ func (a *API) handleCreateAPIToken(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusForbidden, "forbidden", "only staff on the operator console create admin keys"))
 		return
 	}
-	if !requireNoAPIKey(w, r, p) {
-		return
-	}
 	key, prefix, hash := newAPIToken()
 	tok := APIToken{ID: randid.Hex(12), UserID: p.UserID, Name: name, Prefix: prefix, Admin: body.Admin}
 	if body.ExpiresAt != nil {
-		tok.ExpiresAt = ptrTime(body.ExpiresAt.UTC())
+		tok.ExpiresAt = new(body.ExpiresAt.UTC())
 	}
 	switch err := a.Repo.CreateAPIToken(r.Context(), &tok, hash, maxAPITokensPerUser, now); {
 	case errors.Is(err, ErrAPITokenLimit):
@@ -227,8 +224,7 @@ func (a *API) handleCreateAPIToken(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	a.auditEntry(r, AuditEntry{Actor: auditActor(p), ActorUserID: p.UserID, Action: "account.api_token.create",
-		Payload: auditPayload(map[string]any{"id": tok.ID, "prefix": tok.Prefix, "admin": tok.Admin})})
+	a.auditDetail(r, "account.api_token.create", "", map[string]any{"id": tok.ID, "prefix": tok.Prefix, "admin": tok.Admin})
 	writeJSON(w, http.StatusCreated, struct {
 		APIToken
 		Token string `json:"token"`
@@ -245,8 +241,7 @@ func (a *API) handleRevokeAPIToken(w http.ResponseWriter, r *http.Request) {
 		writeLookupError(w, r, err)
 		return
 	}
-	a.auditEntry(r, AuditEntry{Actor: auditActor(p), ActorUserID: p.UserID, Action: "account.api_token.revoke",
-		Payload: auditPayload(map[string]any{"id": id})})
+	a.auditDetail(r, "account.api_token.revoke", "", map[string]any{"id": id})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -267,9 +262,7 @@ func (a *API) readAPITokenSettings(ctx context.Context) (apiTokenSettingsView, [
 	if err != nil {
 		return apiTokenSettingsView{}, nil, err
 	}
-	canonical, _ := json.Marshal(enabled)
-	sum := sha256.Sum256(canonical)
-	return apiTokenSettingsView{Enabled: enabled, Revision: hex.EncodeToString(sum[:])}, raw, nil
+	return apiTokenSettingsView{Enabled: enabled, Revision: revisionOf(enabled)}, raw, nil
 }
 
 func (a *API) handleGetAPITokenSettings(w http.ResponseWriter, r *http.Request) {
@@ -308,9 +301,7 @@ func (a *API) handleSetAPITokenSettings(w http.ResponseWriter, r *http.Request) 
 		writeError(w, r, err)
 		return
 	}
-	p := principalFromContext(r.Context())
-	a.auditEntry(r, AuditEntry{Actor: auditActor(p), ActorUserID: p.UserID, Action: "platform.api_tokens",
-		ServerName: "platform", Payload: auditPayload(map[string]any{"enabled": body.Enabled})})
+	a.auditDetail(r, "platform.api_tokens", "platform", map[string]any{"enabled": body.Enabled})
 	view, _, err := a.readAPITokenSettings(r.Context())
 	if err != nil {
 		writeError(w, r, err)

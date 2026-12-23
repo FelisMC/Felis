@@ -2,8 +2,6 @@ package api
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log"
@@ -111,13 +109,10 @@ func (a *API) archivePolicyView(ctx context.Context) (ArchivePolicyView, []byte,
 	if saved != nil {
 		view.Policy, view.Source = *saved, "panel"
 	}
-	// Hash canonical JSON because Postgres jsonb does not preserve input bytes.
-	canonical, _ := json.Marshal(struct {
+	view.Revision = revisionOf(struct {
 		archivepolicy.Policy
 		Source string
 	}{view.Policy, view.Source})
-	sum := sha256.Sum256(canonical)
-	view.Revision = hex.EncodeToString(sum[:])
 	return view, raw, nil
 }
 

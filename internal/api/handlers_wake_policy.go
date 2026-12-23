@@ -2,8 +2,6 @@ package api
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -39,9 +37,7 @@ func (a *API) readWakePolicy(ctx context.Context) (wakePolicyView, []byte, error
 		}
 		view.Managed = true
 	}
-	canonical, _ := json.Marshal(view.wakePolicy)
-	sum := sha256.Sum256(canonical)
-	view.Revision = hex.EncodeToString(sum[:])
+	view.Revision = revisionOf(view.wakePolicy)
 	return view, raw, nil
 }
 

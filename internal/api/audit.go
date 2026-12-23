@@ -40,19 +40,17 @@ func auditActor(p *Principal) string {
 
 // audit stores target in server_name, including non-server object IDs.
 func (a *API) audit(r *http.Request, action, target string) {
+	a.auditDetail(r, action, target, nil)
+}
+
+func (a *API) auditDetail(r *http.Request, action, target string, payload map[string]any) {
 	p := principalFromContext(r.Context())
 	e := AuditEntry{Actor: auditActor(p), Action: action, ServerName: target}
 	if p != nil {
 		e.ActorUserID = p.UserID
 	}
-	a.auditEntry(r, e)
-}
-
-func (a *API) auditDetail(r *http.Request, action, target string, payload map[string]any) {
-	p := principalFromContext(r.Context())
-	e := AuditEntry{Actor: auditActor(p), Action: action, ServerName: target, Payload: auditPayload(payload)}
-	if p != nil {
-		e.ActorUserID = p.UserID
+	if payload != nil {
+		e.Payload = auditPayload(payload)
 	}
 	a.auditEntry(r, e)
 }

@@ -57,17 +57,11 @@ func writeScheduleError(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 func (a *API) auditSchedule(r *http.Request, action string, s *Schedule) {
-	p := principalFromContext(r.Context())
 	types := make([]string, len(s.Steps))
 	for i, st := range s.Steps {
 		types[i] = st.Type
 	}
-	e := AuditEntry{Actor: auditActor(p), Action: action, ServerName: s.Server,
-		Payload: auditPayload(map[string]any{"schedule": s.ID, "steps": types})}
-	if p != nil {
-		e.ActorUserID = p.UserID
-	}
-	a.auditEntry(r, e)
+	a.auditDetail(r, action, s.Server, map[string]any{"schedule": s.ID, "steps": types})
 }
 
 func (a *API) handleListSchedules(w http.ResponseWriter, r *http.Request) {

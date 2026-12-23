@@ -104,9 +104,8 @@ func (a *API) handleDeleteBackup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	e := AuditEntry{Actor: auditActor(p), ActorUserID: p.UserID, Action: "backup.delete", ServerName: backup.ServerName}
-	e.Payload = auditPayload(map[string]any{"backup_id": backup.ID, "former_owner": backup.FormerOwner, "size_bytes": backup.SizeBytes})
-	a.auditEntry(r, e)
+	a.auditDetail(r, "backup.delete", backup.ServerName,
+		map[string]any{"backup_id": backup.ID, "former_owner": backup.FormerOwner, "size_bytes": backup.SizeBytes})
 	writeJSON(w, http.StatusOK, map[string]any{"id": backup.ID, "status": "expired"})
 }
 

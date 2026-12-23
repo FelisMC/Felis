@@ -117,13 +117,12 @@ func (a *API) handleAssignServer(w http.ResponseWriter, r *http.Request) {
 		writeAssignError(w, r, err, over)
 		return
 	}
-	p := principalFromContext(r.Context())
 	var from any
 	if previous != "" {
 		from = previous
 	}
-	a.auditEntry(r, AuditEntry{Actor: auditActor(p), ActorUserID: p.UserID, Action: "server.assign", ServerName: name,
-		Payload: auditPayload(map[string]any{"owner_from": from, "owner_to": body.UserID, "over_quota": nonNilExcess(over)})})
+	a.auditDetail(r, "server.assign", name,
+		map[string]any{"owner_from": from, "owner_to": body.UserID, "over_quota": nonNilExcess(over)})
 	writeJSON(w, http.StatusOK, assignmentView{Name: name, OwnerID: body.UserID, Over: nonNilExcess(over)})
 }
 

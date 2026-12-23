@@ -2,8 +2,6 @@ package api
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -116,9 +114,7 @@ func (a *API) readEntryPolicyForMode(ctx context.Context, teamMode bool) (entryP
 	if !view.entryPolicy.valid(a.NoLobby) {
 		return view, nil, errors.New("invalid player entry policy")
 	}
-	canonical, _ := json.Marshal(view.entryPolicy)
-	sum := sha256.Sum256(canonical)
-	view.Revision = hex.EncodeToString(sum[:])
+	view.Revision = revisionOf(view.entryPolicy)
 	return view, raw, nil
 }
 
