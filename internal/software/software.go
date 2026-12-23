@@ -225,10 +225,6 @@ func AtLeast(v, min string) bool {
 	return a.cmp(b) >= 0
 }
 
-func Between(v, lo, hi string) bool {
-	return AtLeast(v, lo) && AtLeast(hi, v)
-}
-
 func stableVersion(v string) bool {
 	m, ok := parseMC(v)
 	return ok && !m.pre

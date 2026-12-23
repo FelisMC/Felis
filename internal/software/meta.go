@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -209,8 +208,6 @@ func (r *Resolver) sidecarDigest(ctx context.Context, artifactURL string) (Diges
 	return Digest{}, firstErr
 }
 
-func jsonUnmarshal(body []byte, v any) error { return json.Unmarshal(body, v) }
-
 func bytesMatch(body []byte, d Digest) bool {
 	h, err := NewHash(d.Algo)
 	if err != nil {
@@ -219,5 +216,3 @@ func bytesMatch(body []byte, d Digest) bool {
 	h.Write(body)
 	return fmt.Sprintf("%x", h.Sum(nil)) == d.Hex
 }
-
-func asNotFound(err error, target **NotFoundError) bool { return errors.As(err, target) }

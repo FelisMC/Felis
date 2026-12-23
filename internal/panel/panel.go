@@ -81,18 +81,14 @@ func parseBuildVersion(raw string) buildInfo {
 }
 
 // Handler serves the SPA and exposes build, host, and game-port configuration through /config.json.
-func Handler(api http.Handler, rootDomain, panelHost, adminHost string, gamePort int, gameVersion, version string, topology ...Topology) http.Handler {
+func Handler(api http.Handler, rootDomain, panelHost, adminHost string, gamePort int, gameVersion, version string, topology Topology) http.Handler {
 	files, err := fs.Sub(static, "static")
 	if err != nil {
 		panic(err)
 	}
-	var shape Topology
-	if len(topology) > 0 {
-		shape = topology[0]
-	}
 	return &handler{
 		api:           api,
-		topology:      shape,
+		topology:      topology,
 		rootDomain:    rootDomain,
 		panelHostname: panelHost,
 		adminHostname: adminHost,

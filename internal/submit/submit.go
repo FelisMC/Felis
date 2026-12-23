@@ -381,7 +381,7 @@ func (m *Manager) ownPending(ctx context.Context, id, submittedBy string) (*Subm
 	return sub, nil
 }
 
-// uploadLimit is read-then-write and can overshoot across replicas; each blob stays capped and final completion checks fresh sizes.
+// uploadLimit is read-then-write and can overshoot under concurrent uploads; each blob stays capped and final completion checks fresh sizes.
 func (m *Manager) uploadLimit(ctx context.Context, submittedBy, id string, fresh bool) (int64, error, error) {
 	used, total, err := m.storedBytes(ctx, submittedBy, id, fresh)
 	if err != nil {

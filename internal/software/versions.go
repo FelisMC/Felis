@@ -2,6 +2,7 @@ package software
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"sort"
@@ -320,49 +321,6 @@ func (r *Resolver) Builds(ctx context.Context, t Type, mc string) ([]Build, erro
 	return out, nil
 }
 
-func (r *Resolver) RecommendedBuild(ctx context.Context, t Type, mc string) (string, error) {
-	builds, err := r.Builds(ctx, t, mc)
-	if err != nil {
-		return "", err
-	}
-	for _, b := range builds {
-		if b.Recommended {
-			return b.ID, nil
-		}
-	}
-	return builds[0].ID, nil
-}
-
-func (r *Resolver) HasVersion(ctx context.Context, t Type, mc string) (bool, error) {
-	vs, err := r.Versions(ctx, t)
-	if err != nil {
-		return false, err
-	}
-	for _, v := range vs {
-		if v.ID == mc {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-func (r *Resolver) HasBuild(ctx context.Context, t Type, mc, b string) (bool, error) {
-	builds, err := r.Builds(ctx, t, mc)
-	if err != nil {
-		var nf *NotFoundError
-		if asNotFound(err, &nf) {
-			return false, nil
-		}
-		return false, err
-	}
-	for _, x := range builds {
-		if x.ID == b {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
 func (r *Resolver) RequiredJava(ctx context.Context, t Type, mc string) (int, error) {
 	if t == Custom {
 		return 0, nil
@@ -455,7 +413,7 @@ func (r *Resolver) mojangVersion(ctx context.Context, mc string) (*mojangVersion
 			}
 		}
 		var out mojangVersionJSON
-		if err := jsonUnmarshal(body, &out); err != nil {
+		if err := json.Unmarshal(body, &out); err != nil {
 			return nil, &UpstreamError{URL: v.URL, Err: err}
 		}
 		return &out, nil

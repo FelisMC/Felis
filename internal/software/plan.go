@@ -2,6 +2,7 @@ package software
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"path"
@@ -465,7 +466,7 @@ func (r *Resolver) modrinthLatest(ctx context.Context, project, loader, mc strin
 	}
 	if err := r.getJSON(ctx, u, &versions); err != nil {
 		var nf *NotFoundError
-		if asNotFound(err, &nf) {
+		if errors.As(err, &nf) {
 			return nil, nil
 		}
 		return nil, err

@@ -812,8 +812,9 @@ func TestSubmitPendingCapHoldsUnderConcurrency(t *testing.T) {
 	if admitted != limit || refused != tries-limit {
 		t.Fatalf("admitted %d, refused %d; want %d and %d", admitted, refused, limit, tries-limit)
 	}
-	if n, err := s.CountPendingSubmissionsBy(ctx, u.ID); err != nil || n != limit {
-		t.Fatalf("pending = (%d, %v), want %d", n, err, limit)
+	var pending int
+	if err := db.QueryRow(`SELECT count(*) FROM image_submissions WHERE submitted_by = $1 AND status = 'pending_review'`, u.ID).Scan(&pending); err != nil || pending != limit {
+		t.Fatalf("pending = (%d, %v), want %d", pending, err, limit)
 	}
 }
 
