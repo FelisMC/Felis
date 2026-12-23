@@ -3,6 +3,10 @@ import { api, humanizeError } from "@/lib/api";
 import type { ServerExtraPort, ServerStartupSettings } from "@/lib/types";
 import { extraPortsValid, STARTUP_KEYS, type ExtraPortDraft } from "./config.utils";
 
+function portDraftOf(portsKey: string): ExtraPortDraft[] {
+  return (JSON.parse(portsKey) as ServerExtraPort[]).map(({ protocol, port }) => ({ protocol, port: String(port) }));
+}
+
 export function useStartupDraft(serverName: string, currentExtraPorts?: ServerExtraPort[]) {
   const portsId = useId();
   const portsKey = JSON.stringify((currentExtraPorts ?? []).map(({ protocol, port }) => ({ protocol, port })));
@@ -36,14 +40,7 @@ export function useStartupDraft(serverName: string, currentExtraPorts?: ServerEx
     setPorts((previous) =>
       previous?.name === serverName
         ? previous
-        : {
-            name: serverName,
-            original: portsKey,
-            draft: (JSON.parse(portsKey) as ServerExtraPort[]).map(({ protocol, port }) => ({
-              protocol,
-              port: String(port),
-            })),
-          },
+        : { name: serverName, original: portsKey, draft: portDraftOf(portsKey) },
     );
   }, [serverName, portsKey]);
 
@@ -92,7 +89,7 @@ export function useStartupDraft(serverName: string, currentExtraPorts?: ServerEx
   }
 
   function discardDrafts() {
-    setPorts(null);
+    setPorts((previous) => previous && { ...previous, draft: portDraftOf(previous.original) });
     setStartup((previous) => previous && { ...previous, draft: previous.original });
   }
 

@@ -79,6 +79,12 @@ export function FileEditorDialog({
 }) {
   const { t } = useTranslation("files");
 
+  function sizeText(file: OpenFile) {
+    if (tooLarge) return t("too_large", { limit: formatBytes(MAX_WRITE_BYTES) });
+    if (file.editable && !readOnly) return `${formatBytes(dirtyBytes)} · UTF-8 · Ctrl/⌘ S`;
+    return formatBytes(file.size ?? 0);
+  }
+
   function renderEditorBody(file: OpenFile) {
     const writable = file.editable && !readOnly;
     if (writable && file.path === "server.properties") {
@@ -116,7 +122,7 @@ export function FileEditorDialog({
             path={file.path}
             value={file.text}
             label={t("file_content")}
-            readOnly={readOnly}
+            readOnly={readOnly || saving || reloading}
             onChange={onTextChange}
             onSave={() => onSave()}
           />
@@ -195,11 +201,7 @@ export function FileEditorDialog({
             {!open.editable && msg && <MessageLine kind={msg.kind} message={msg.text} />}
             <DialogFooter className="items-center gap-2 sm:justify-between">
               <span className={cn("text-xs", tooLarge ? "text-destructive" : "text-muted-foreground")}>
-                {(() => {
-                  if (tooLarge) return t("too_large", { limit: formatBytes(MAX_WRITE_BYTES) });
-                  if (open.editable && !readOnly) return `${formatBytes(dirtyBytes)} · UTF-8 · Ctrl/⌘ S`;
-                  return formatBytes(open.size ?? 0);
-                })()}
+                {sizeText(open)}
               </span>
               {confirmDiscard ? (
                 <div role="alert" className="flex flex-wrap items-center justify-end gap-2">

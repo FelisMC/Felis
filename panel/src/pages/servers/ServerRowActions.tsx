@@ -3,12 +3,11 @@ import { Link } from "react-router-dom";
 import { BookOpen, DoorOpen, Eye, Hand, Terminal } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
-import { ConfirmFooter } from "@/components/ConfirmFooter";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { MigrationDialog } from "@/components/DistributedNodes";
 import { startFailure } from "@/components/PhaseBadge";
 import { PowerButton } from "@/components/PowerButton";
-import { api, humanizeError } from "@/lib/api";
+import { api } from "@/lib/api";
 import { useCapabilities } from "@/lib/features";
 import { canOperateRole, isReadonlyRole } from "@/lib/ownership";
 import { cn } from "@/lib/utils";
@@ -34,9 +33,7 @@ export function ClaimAction({
   inline?: boolean;
 }) {
   const { t: ts } = useTranslation("servers");
-  const [busy, setBusy] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [linked, setLinked] = useState<boolean | null>(null);
 
   function openConfirm() {
@@ -45,18 +42,9 @@ export function ClaimAction({
     api.listMyLinks().then((r) => setLinked(r.links.length > 0), () => setLinked(null));
   }
 
-  async function confirmClaim() {
-    setBusy(true);
-    setError(null);
-    try {
-      await api.claim(server.name);
-      onChanged();
-      setConfirmOpen(false);
-    } catch (e) {
-      setError(humanizeError(e));
-    } finally {
-      setBusy(false);
-    }
+  async function claim() {
+    await api.claim(server.name);
+    onChanged();
   }
 
   return (
@@ -64,12 +52,10 @@ export function ClaimAction({
       {inline ? (
         <button
           type="button"
-          disabled={busy}
           onClick={openConfirm}
           className={cn(
             "rounded px-1.5 py-0.5 text-[11px] font-medium text-primary/90 transition-[color,background-color,transform] duration-150",
             "hover:bg-primary/12 hover:text-primary active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
-            "disabled:opacity-45",
           )}
         >
           {ts("claim")}
@@ -78,7 +64,6 @@ export function ClaimAction({
         <Button
           size="sm"
           variant="outline"
-          disabled={busy}
           onClick={openConfirm}
           className="border-primary/35 text-primary hover:bg-primary/10 hover:text-primary"
         >
@@ -86,36 +71,23 @@ export function ClaimAction({
         </Button>
       )}
 
-      <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>{ts("claim_server_title")}</DialogTitle>
-            <DialogDescription>
-              {ts("claim_server_desc", { name: server.displayName || server.name })}
-            </DialogDescription>
-          </DialogHeader>
-          {linked === false && (
-            <p className="text-sm text-muted-foreground">
-              {ts("claim_needs_link")}{" "}
-              <Link to="/account" className="font-medium text-primary hover:underline">{ts("claim_go_link")}</Link>
-            </p>
-          )}
-          {error && (
-            <p role="alert" className="text-xs text-destructive">
-              {error}
-            </p>
-          )}
-          <ConfirmFooter
-            onCancel={() => setConfirmOpen(false)}
-            onConfirm={confirmClaim}
-            disabled={busy || linked === false}
-            loading={busy}
-            cancelLabel={ts("access_cancel")}
-            confirmLabel={ts("claim")}
-            confirmVariant="default"
-          />
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        title={ts("claim_server_title")}
+        description={ts("claim_server_desc", { name: server.displayName || server.name })}
+        confirmLabel={ts("claim")}
+        confirmVariant="default"
+        confirmDisabled={linked === false}
+        onConfirm={claim}
+      >
+        {linked === false && (
+          <p className="text-sm text-muted-foreground">
+            {ts("claim_needs_link")}{" "}
+            <Link to="/account" className="font-medium text-primary hover:underline">{ts("claim_go_link")}</Link>
+          </p>
+        )}
+      </ConfirmDialog>
     </>
   );
 }

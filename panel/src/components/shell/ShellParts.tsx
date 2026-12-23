@@ -5,17 +5,18 @@ import { useTranslation } from "react-i18next";
 import * as SelectPrimitive from "@radix-ui/react-select";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { cn } from "@/lib/utils";
-import { useTier } from "@/lib/tier";
+import { useSignOut, useTier } from "@/lib/tier";
 import { type NavSection } from "@/lib/nav";
 import { Select, SelectContent, SelectItem } from "@/components/ui/select";
 import { useTheme, type ThemePreference } from "@/lib/theme";
 import { useBranding } from "@/lib/branding";
-import { api, CONNECTION_EVENT, isConnectionLost } from "@/lib/api";
+import { CONNECTION_EVENT, isConnectionLost } from "@/lib/api";
 import { chooseLanguage } from "@/i18n/language";
 import { Button } from "@/components/ui/button";
 import { VersionBadge } from "@/components/RuntimeStatus";
 import { ROLE_LABEL_KEY } from "@/components/RoleBadge";
 import { BrandLogo } from "@/components/BrandLogo";
+import { InlineError } from "@/components/MessageLine";
 import { PoweredBy } from "@/components/PoweredBy";
 import { phaseColor } from "@/components/PhaseBadge";
 import { type ActiveServerMeta } from "@/components/ShellContext";
@@ -98,25 +99,20 @@ export function SectionGroup({
 }
 
 export function UserStrip({ compact = false }: { compact?: boolean }) {
-  const { identity, refresh } = useTier();
+  const { identity } = useTier();
+  const { signOut, signingOut, error } = useSignOut();
   const { t } = useTranslation("account");
-  const [signingOut, setSigningOut] = useState(false);
   const email = identity?.email;
   const roleLabel = identity ? t(`admin:${ROLE_LABEL_KEY[identity.role]}`) : null;
-
-  async function signOut() {
-    if (signingOut) return;
-    setSigningOut(true);
-    try {
-      await api.logout();
-    } finally {
-      await refresh();
-    }
-  }
 
   if (compact) {
     return (
       <div className="flex min-w-0 items-center gap-1.5">
+        {error && (
+          <span role="alert" className="max-w-[180px] truncate text-xs text-destructive" title={error}>
+            {error}
+          </span>
+        )}
         <Link
           to="/account"
           className={cn(
@@ -137,7 +133,7 @@ export function UserStrip({ compact = false }: { compact?: boolean }) {
         </Link>
         <button
           type="button"
-          onClick={signOut}
+          onClick={() => void signOut()}
           disabled={signingOut || !identity}
           className={cn(TOP_BTN, "w-7 px-0 text-muted-foreground hover:border-destructive/40 hover:text-destructive")}
           aria-label={t("sign_out")}
@@ -150,27 +146,30 @@ export function UserStrip({ compact = false }: { compact?: boolean }) {
   }
 
   return (
-    <div className="flex min-w-0 items-center gap-2 px-3 py-1.5">
-      <Link to="/account" className="min-w-0 flex-1 leading-tight">
-        {email && (
-          <div className="truncate text-xs font-medium text-foreground" title={email}>
-            {email}
+    <div className="px-3 py-1.5">
+      <div className="flex min-w-0 items-center gap-2">
+        <Link to="/account" className="min-w-0 flex-1 leading-tight">
+          {email && (
+            <div className="truncate text-xs font-medium text-foreground" title={email}>
+              {email}
+            </div>
+          )}
+          <div className={email ? "mt-0.5 text-[11px] text-muted-foreground" : "text-xs font-medium text-foreground"}>
+            {roleLabel ?? <span className="text-muted-foreground/50">—</span>}
           </div>
-        )}
-        <div className={email ? "mt-0.5 text-[11px] text-muted-foreground" : "text-xs font-medium text-foreground"}>
-          {roleLabel ?? <span className="text-muted-foreground/50">—</span>}
-        </div>
-      </Link>
-      <button
-        type="button"
-        onClick={signOut}
-        disabled={signingOut || !identity}
-        className={cn(TOP_BTN, "h-8 w-8 px-0 text-muted-foreground hover:border-destructive/40 hover:text-destructive")}
-        aria-label={t("sign_out")}
-        title={t("sign_out")}
-      >
-        <LogOut className="h-3.5 w-3.5" />
-      </button>
+        </Link>
+        <button
+          type="button"
+          onClick={() => void signOut()}
+          disabled={signingOut || !identity}
+          className={cn(TOP_BTN, "h-8 w-8 px-0 text-muted-foreground hover:border-destructive/40 hover:text-destructive")}
+          aria-label={t("sign_out")}
+          title={t("sign_out")}
+        >
+          <LogOut className="h-3.5 w-3.5" />
+        </button>
+      </div>
+      <InlineError message={error} className="mt-1 text-xs" />
     </div>
   );
 }

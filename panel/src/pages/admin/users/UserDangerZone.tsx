@@ -1,12 +1,10 @@
 import { useState, useId } from "react";
-import { InlineError } from "@/components/MessageLine";
-import { Trash2, Power, PowerOff, AlertTriangle, Fingerprint, Lock } from "lucide-react";
+import { Trash2, Power, PowerOff, Fingerprint, Lock } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { ConfirmFooter } from "@/components/ConfirmFooter";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { api, humanizeError } from "@/lib/api";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { UserDetail } from "@/lib/types";
 
@@ -70,7 +68,6 @@ export function DangerZone({
           blocked={blocked}
         />
 
-        {/* Unbind passkeys — credential remediation, not a lockout */}
         <DangerRow
           icon={Fingerprint}
           title={t("users_danger_passkeys")}
@@ -133,7 +130,7 @@ function DangerRow({
   );
 }
 
-export function DangerDialogs({
+function DangerDialogs({
   dlg,
   setDlg,
   user,
@@ -147,109 +144,44 @@ export function DangerDialogs({
   navigate: (path: string) => void;
 }) {
   const { t } = useTranslation("admin");
-  const [loading, setLoading] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-
-  function close() {
-    setDlg(null);
-    setErr(null);
-    setLoading(false);
-  }
-
-  async function handleDisable() {
-    setLoading(true);
-    setErr(null);
-    try {
-      await api.disableUser(user.id, !user.disabled);
-      close();
-      onChanged();
-    } catch (e) {
-      setErr(humanizeError(e));
-      setLoading(false);
-    }
-  }
-
-  async function handleDelete() {
-    setLoading(true);
-    setErr(null);
-    try {
-      await api.deleteUser(user.id);
-      navigate("/admin/users");
-    } catch (e) {
-      setErr(humanizeError(e));
-      setLoading(false);
-    }
-  }
-
-  async function handleUnbindPasskeys() {
-    setLoading(true);
-    setErr(null);
-    try {
-      await api.unbindUserPasskeys(user.id);
-      close();
-      onChanged();
-    } catch (e) {
-      setErr(humanizeError(e));
-      setLoading(false);
-    }
-  }
+  const toggle = user.disabled ? "enable" : "disable";
 
   return (
     <>
-      <Dialog open={dlg === "disable"} onOpenChange={(v) => { if (!v) close(); }}>
-        <DialogContent className="sm:max-w-sm">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-destructive">
-              <AlertTriangle className="h-5 w-5" />
-              {user.disabled ? t("users_danger_enable_dlg_title") : t("users_danger_disable_dlg_title")}
-            </DialogTitle>
-            <DialogDescription>
-              {user.disabled ? t("users_danger_enable_dlg_desc") : t("users_danger_disable_dlg_desc")}
-            </DialogDescription>
-          </DialogHeader>
-          <InlineError message={err} />
-          <ConfirmFooter
-            onCancel={close}
-            onConfirm={handleDisable}
-            loading={loading}
-            cancelLabel={t("common:cancel")}
-            confirmLabel={user.disabled ? t("users_danger_enable_btn") : t("users_danger_disable_btn")}
-            confirmVariant={user.disabled ? "default" : "destructive"}
-          />
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={dlg === "delete"} onOpenChange={(v) => { if (!v) close(); }}>
-        <DialogContent className="sm:max-w-sm">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-destructive">
-              <AlertTriangle className="h-5 w-5" />
-              {t("users_danger_delete_dlg_title")}
-            </DialogTitle>
-            <DialogDescription>
-              {t("users_danger_delete_dlg_desc")}
-            </DialogDescription>
-          </DialogHeader>
-          <InlineError message={err} />
-          <ConfirmFooter onCancel={close} onConfirm={handleDelete} loading={loading} cancelLabel={t("common:cancel")} confirmLabel={t("users_danger_delete_yes")} />
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={dlg === "passkeys"} onOpenChange={(v) => { if (!v) close(); }}>
-        <DialogContent className="sm:max-w-sm">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-destructive">
-              <AlertTriangle className="h-5 w-5" />
-              {t("users_danger_passkeys_dlg_title")}
-            </DialogTitle>
-            <DialogDescription>
-              {t("users_danger_passkeys_dlg_desc")}
-            </DialogDescription>
-          </DialogHeader>
-          <InlineError message={err} />
-          <ConfirmFooter onCancel={close} onConfirm={handleUnbindPasskeys} loading={loading} cancelLabel={t("common:cancel")} confirmLabel={t("users_danger_passkeys_yes")} />
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        open={dlg === "disable"}
+        onOpenChange={() => setDlg(null)}
+        title={t(`users_danger_${toggle}_dlg_title`)}
+        description={t(`users_danger_${toggle}_dlg_desc`)}
+        confirmLabel={t(`users_danger_${toggle}_btn`)}
+        confirmVariant={user.disabled ? "default" : "destructive"}
+        onConfirm={async () => {
+          await api.disableUser(user.id, !user.disabled);
+          onChanged();
+        }}
+      />
+      <ConfirmDialog
+        open={dlg === "delete"}
+        onOpenChange={() => setDlg(null)}
+        title={t("users_danger_delete_dlg_title")}
+        description={t("users_danger_delete_dlg_desc")}
+        confirmLabel={t("users_danger_delete_yes")}
+        onConfirm={async () => {
+          await api.deleteUser(user.id);
+          navigate("/admin/users");
+        }}
+      />
+      <ConfirmDialog
+        open={dlg === "passkeys"}
+        onOpenChange={() => setDlg(null)}
+        title={t("users_danger_passkeys_dlg_title")}
+        description={t("users_danger_passkeys_dlg_desc")}
+        confirmLabel={t("users_danger_passkeys_yes")}
+        onConfirm={async () => {
+          await api.unbindUserPasskeys(user.id);
+          onChanged();
+        }}
+      />
     </>
   );
 }

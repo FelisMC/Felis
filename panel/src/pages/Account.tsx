@@ -1,12 +1,10 @@
 import { useState, type FormEvent } from "react";
 import { Link2, UserRound } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { ConfirmFooter } from "@/components/ConfirmFooter";
-import { MessageLine } from "@/components/MessageLine";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { PageHeader } from "@/components/PageHeader";
 import { ErrorState, Loading } from "@/components/States";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { api, humanizeError } from "@/lib/api";
 import { useAsync, useConfig } from "@/lib/hooks";
@@ -28,15 +26,12 @@ export function Account() {
   const { t } = useTranslation("account");
 
   const [sessionsVersion, setSessionsVersion] = useState(0);
-  const [signingOut, setSigningOut] = useState(false);
   const [code, setCode] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Keep the verification response UUID locally because later status reads omit it.
   const [verifiedUUID, setVerifiedUUID] = useState<string | null>(null);
   const [pendingUnlink, setPendingUnlink] = useState<string | null>(null);
-  const [unlinking, setUnlinking] = useState(false);
-  const [unlinkError, setUnlinkError] = useState<string | null>(null);
 
   const credentials = passkeys.data?.credentials ?? [];
   const passkeyAvailable = identity?.passkey_available !== false;
@@ -46,14 +41,9 @@ export function Account() {
   const keepLastLink =
     identity?.is_admin !== true && links.length <= 1 && !identity?.email_verified && credentials.length === 0;
 
-  async function signOut() {
-    if (signingOut) return;
-    setSigningOut(true);
-    try {
-      await api.logout();
-    } finally {
-      await refresh();
-    }
+  function reloadLinks() {
+    myLinks.reload();
+    status.reload();
   }
 
   async function submit(e: FormEvent) {
@@ -66,8 +56,7 @@ export function Account() {
       const res = await api.linkVerify(trimmed);
       setVerifiedUUID(res.mc_uuid);
       setCode("");
-      myLinks.reload();
-      status.reload();
+      reloadLinks();
     } catch (err) {
       setError(humanizeError(err));
     } finally {
@@ -75,25 +64,41 @@ export function Account() {
     }
   }
 
-  async function confirmUnlink() {
-    if (!pendingUnlink || unlinking) return;
-    setUnlinking(true);
-    setUnlinkError(null);
-    try {
-      await api.unlinkMyAccount(pendingUnlink);
-      if (verifiedUUID === pendingUnlink) setVerifiedUUID(null);
-      setPendingUnlink(null);
-      setSessionsVersion((v) => v + 1);
-      myLinks.reload();
-      status.reload();
-    } catch (err) {
-      setUnlinkError(humanizeError(err));
-    } finally {
-      setUnlinking(false);
-    }
+  async function unlink() {
+    if (!pendingUnlink) return;
+    await api.unlinkMyAccount(pendingUnlink);
+    if (verifiedUUID === pendingUnlink) setVerifiedUUID(null);
+    setSessionsVersion((v) => v + 1);
+    reloadLinks();
   }
 
   const codeForm = <LinkForm code={code} setCode={setCode} submitting={submitting} error={error} onSubmit={submit} />;
+
+  function renderLink() {
+    if (linked) {
+      return (
+        <LinkedState
+          uuid={verifiedUUID}
+          links={links}
+          staff={identity?.is_admin === true}
+          keepLastLink={keepLastLink}
+          onRequestUnlink={setPendingUnlink}
+        />
+      );
+    }
+    if (status.loading && !status.data) return <Loading label={t("checking_link")} />;
+    if (status.error) return <ErrorState error={status.error} onRetry={status.reload} />;
+    if (!identity?.is_admin) return codeForm;
+    return (
+      <StaffLinkForm
+        onLinked={(uuid) => {
+          setVerifiedUUID(uuid);
+          reloadLinks();
+          void refresh();
+        }}
+      />
+    );
+  }
 
   return (
     <>
@@ -106,41 +111,7 @@ export function Account() {
           </CardTitle>
         </CardHeader>
         <CardContent className="text-sm">
-          {(() => {
-            if (linked) {
-              return (
-                <LinkedState
-                  uuid={verifiedUUID}
-                  links={links}
-                  staff={identity?.is_admin === true}
-                  keepLastLink={keepLastLink}
-                  onRequestUnlink={(mcUUID) => {
-                    setUnlinkError(null);
-                    setPendingUnlink(mcUUID);
-                  }}
-                />
-              );
-            }
-            if (status.loading && !status.data) {
-              return <Loading label={t("checking_link")} />;
-            }
-            if (status.error) {
-              return <ErrorState error={status.error} onRetry={status.reload} />;
-            }
-            if (identity?.is_admin) {
-              return (
-                <StaffLinkForm
-                  onLinked={(uuid) => {
-                    setVerifiedUUID(uuid);
-                    myLinks.reload();
-                    status.reload();
-                    void refresh();
-                  }}
-                />
-              );
-            }
-            return codeForm;
-          })()}
+          {renderLink()}
           {identity?.is_admin && !linked && (
             <details className="group mt-4 space-y-3">
               <DisclosureSummary>{t("staff_code_alternative")}</DisclosureSummary>
@@ -153,28 +124,6 @@ export function Account() {
               {codeForm}
             </div>
           )}
-          <Dialog
-            open={pendingUnlink !== null}
-            onOpenChange={(open) => {
-              if (!open && !unlinking) setPendingUnlink(null);
-            }}
-          >
-            <DialogContent hideClose={unlinking}>
-              <DialogHeader>
-                <DialogTitle>{t("unlink_title")}</DialogTitle>
-                <DialogDescription>{pendingUnlink && t("unlink_desc", { uuid: pendingUnlink })}</DialogDescription>
-              </DialogHeader>
-              {unlinkError && <MessageLine kind="error" message={unlinkError} />}
-              <ConfirmFooter
-                onCancel={() => setPendingUnlink(null)}
-                onConfirm={() => void confirmUnlink()}
-                loading={unlinking}
-                disabled={unlinking || keepLastLink}
-                cancelLabel={t("common:cancel")}
-                confirmLabel={t("unlink_confirm")}
-              />
-            </DialogContent>
-          </Dialog>
           <MinecraftGuide />
         </CardContent>
       </Card>
@@ -200,13 +149,19 @@ export function Account() {
         <MigrationCard userId={identity?.user_id} hasPasskey={passkeyAvailable && credentials.length > 0} />
       )}
 
-      <AccountSessionsCard
-        version={sessionsVersion}
-        onSignOut={() => void signOut()}
-        signingOut={signingOut}
-      />
+      <AccountSessionsCard version={sessionsVersion} />
 
       <AccountAPITokensCard />
+
+      <ConfirmDialog
+        open={pendingUnlink !== null}
+        onOpenChange={() => setPendingUnlink(null)}
+        title={t("unlink_title")}
+        description={pendingUnlink && t("unlink_desc", { uuid: pendingUnlink })}
+        confirmLabel={t("unlink_confirm")}
+        confirmDisabled={keepLastLink}
+        onConfirm={unlink}
+      />
     </>
   );
 }

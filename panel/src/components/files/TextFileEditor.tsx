@@ -31,6 +31,7 @@ export function TextFileEditor({ path, value, onChange, onSave, label, readOnly 
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const themeConfig = useRef(new Compartment());
+  const readOnlyConfig = useRef(new Compartment());
   const callbacks = useRef({ onChange, onSave });
   const { theme } = useTheme();
   useEffect(() => { callbacks.current = { onChange, onSave }; }, [onChange, onSave]);
@@ -48,7 +49,7 @@ export function TextFileEditor({ path, value, onChange, onSave, label, readOnly 
           language ? StreamLanguage.define(language) : [],
           EditorState.tabSize.of(2),
           EditorState.lineSeparator.of(lineBreak),
-          EditorState.readOnly.of(readOnly),
+          readOnlyConfig.current.of(EditorState.readOnly.of(readOnly)),
           EditorView.contentAttributes.of({ "aria-label": label }),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) callbacks.current.onChange(update.state.sliceDoc());
@@ -61,8 +62,8 @@ export function TextFileEditor({ path, value, onChange, onSave, label, readOnly 
     view.current = editor;
     editor.focus();
     return () => { editor.destroy(); view.current = null; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- Recreate editor only on file change; text and theme update in place.
-  }, [path, label, readOnly]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Recreate editor only on file change; text, theme and read-only state update in place.
+  }, [path, label]);
 
   useEffect(() => {
     const editor = view.current;
@@ -73,6 +74,9 @@ export function TextFileEditor({ path, value, onChange, onSave, label, readOnly 
   useEffect(() => {
     view.current?.dispatch({ effects: themeConfig.current.reconfigure(editorTheme(theme === "dark")) });
   }, [theme]);
+  useEffect(() => {
+    view.current?.dispatch({ effects: readOnlyConfig.current.reconfigure(EditorState.readOnly.of(readOnly)) });
+  }, [readOnly]);
 
   return <div ref={host} className="min-w-0 overflow-hidden rounded-md border border-input" />;
 }

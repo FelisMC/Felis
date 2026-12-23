@@ -1,11 +1,10 @@
 import { useState } from "react";
-import { Link, Loader2, Unlink } from "lucide-react";
+import { Link, Unlink } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { ConfirmFooter } from "@/components/ConfirmFooter";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { InlineError } from "@/components/MessageLine";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -20,28 +19,17 @@ export function LinkedAccountsCard({ user, onChanged }: { user: UserDetail; onCh
   const sourceLabel = (source: string) =>
     source === "mojang" || source === "thirdparty" ? t(`users_link_source_${source}`) : source;
   const accounts = user.linked_accounts ?? [];
-  const [unlinking, setUnlinking] = useState<string | null>(null);
-  const [unlinkDlg, setUnlinkDlg] = useState<string | null>(null);
+  const [pendingUnlink, setPendingUnlink] = useState<string | null>(null);
   const [showAdd, setShowAdd] = useState(false);
   const [newUUID, setNewUUID] = useState("");
   const [newSource, setNewSource] = useState<LinkSource>("mojang");
   const [adding, setAdding] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  async function handleUnlinkConfirm() {
-    if (!unlinkDlg) return;
-    const mcUuid = unlinkDlg;
-    setUnlinking(mcUuid);
-    setErr(null);
-    try {
-      await api.unlinkAccount(user.id, mcUuid);
-      setUnlinkDlg(null);
-      onChanged();
-    } catch (e) {
-      setErr(humanizeError(e));
-    } finally {
-      setUnlinking(null);
-    }
+  async function unlink() {
+    if (!pendingUnlink) return;
+    await api.unlinkAccount(user.id, pendingUnlink);
+    onChanged();
   }
 
   async function handleAdd(e: React.FormEvent) {
@@ -135,12 +123,11 @@ export function LinkedAccountsCard({ user, onChanged }: { user: UserDetail; onCh
                     variant="outline"
                     size="icon-sm"
                     className="mr-0.5 shrink-0 text-muted-foreground hover:text-destructive"
-                    disabled={unlinking === acc.mc_uuid}
-                    onClick={() => setUnlinkDlg(acc.mc_uuid)}
+                    onClick={() => setPendingUnlink(acc.mc_uuid)}
                     aria-label={t("users_unlink_tooltip")}
                     title={t("users_unlink_tooltip")}
                   >
-                    {unlinking === acc.mc_uuid ? <Loader2 className="animate-spin" /> : <Unlink />}
+                    <Unlink />
                   </Button>
                 </div>
               ))}
@@ -149,20 +136,14 @@ export function LinkedAccountsCard({ user, onChanged }: { user: UserDetail; onCh
         </CardContent>
       </Card>
 
-      <Dialog open={!!unlinkDlg} onOpenChange={() => setUnlinkDlg(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t("users_unlink_dlg_title")}</DialogTitle>
-            <DialogDescription>{t("users_unlink_dlg_desc")}</DialogDescription>
-          </DialogHeader>
-          <ConfirmFooter
-            onCancel={() => setUnlinkDlg(null)}
-            onConfirm={handleUnlinkConfirm}
-            cancelLabel={t("common:cancel")}
-            confirmLabel={t("users_unlink_btn")}
-          />
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        open={pendingUnlink !== null}
+        onOpenChange={() => setPendingUnlink(null)}
+        title={t("users_unlink_dlg_title")}
+        description={t("users_unlink_dlg_desc")}
+        confirmLabel={t("users_unlink_btn")}
+        onConfirm={unlink}
+      />
     </>
   );
 }
