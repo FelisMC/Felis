@@ -5,6 +5,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # A release this young may still be withdrawn or found malicious; security updates are not delayed.
+    cooldown:
+      default-days: 7
   - package-ecosystem: docker
     directories:
       - /
@@ -14,6 +17,8 @@ updates:
       - /deploy/velocity
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     # A new major changes the runtime, so only digests and minors are proposed and majors move by hand.
     ignore:
       - dependency-name: "*"
