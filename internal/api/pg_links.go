@@ -219,7 +219,7 @@ func (p *PGRepo) IsProtectedAdminLink(ctx context.Context, mcUUID string) (bool,
 	err := p.db.QueryRowContext(ctx,
 		`SELECT EXISTS(
 			SELECT 1 FROM account_links al JOIN users u ON u.id = al.user_id
-			WHERE al.mc_uuid = $1 AND al.auth_source = 'thirdparty' AND u.role IN ('admin', 'owner'))`,
+			WHERE al.mc_uuid = $1 AND u.role IN ('admin', 'owner'))`,
 		mcUUID).Scan(&ok)
 	return ok, err
 }

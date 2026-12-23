@@ -1092,8 +1092,8 @@ public final class FelisVelocityPlugin {
                 return zh ? "请先在网页控制台绑定账户，再进行迁移。"
                           : "Link your account on the web console before migrating.";
             case 409:
-                return zh ? "此账户无法发起迁移（已迁移或已停用）。"
-                          : "This account can't start a migration (already migrated or retired).";
+                return zh ? "此账户无法发起迁移：账户已迁移、已停用，或为平台所有者账户。"
+                          : "This account can't start a migration: it was already migrated or retired, or it is the platform owner's.";
             case 0:
                 return zh ? "Felis 暂时不可用——请稍后再试。"
                           : "Felis is temporarily unavailable — please try again.";

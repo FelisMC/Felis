@@ -149,10 +149,10 @@ func (p *PGRepo) RedeemMigration(ctx context.Context, targetUserID, codeHash str
 	// Lock only the pending migration bound to this target so intercepted codes cannot redeem for another account.
 	var migID, sourceUserID string
 	switch err := tx.QueryRowContext(ctx,
-		`SELECT id, source_user_id FROM account_migrations
-		 WHERE code_hash = $1 AND target_user_id = $2 AND state = 'code_issued'
-		   AND code_expires_at > $3
-		 FOR UPDATE`,
+		`SELECT m.id, m.source_user_id FROM account_migrations m JOIN users u ON u.id = m.source_user_id
+		 WHERE m.code_hash = $1 AND m.target_user_id = $2 AND m.state = 'code_issued'
+		   AND m.code_expires_at > $3 AND u.role <> 'owner'
+		 FOR UPDATE OF m`,
 		codeHash, targetUserID, now).Scan(&migID, &sourceUserID); {
 	case errors.Is(err, sql.ErrNoRows):
 		return "", nil, ErrLinkCodeInvalid

@@ -1071,7 +1071,7 @@ func (f *fakeRepo) IsUsernameBlacklisted(_ context.Context, mcUUID string) (bool
 
 func (f *fakeRepo) IsProtectedAdminLink(_ context.Context, mcUUID string) (bool, error) {
 	userID, ok := f.links[mcUUID]
-	if !ok || f.linkAuthSource[mcUUID] != authSourceThirdParty {
+	if !ok {
 		return false, nil
 	}
 	for _, u := range f.staff {

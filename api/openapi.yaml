@@ -3628,7 +3628,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '409':
-          description: The source account has already been retired by a completed migration (account_retired).
+          description: The source account has already been retired by a completed migration (account_retired), or it is the Owner account (owner_protected).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }

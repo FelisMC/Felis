@@ -26,23 +26,23 @@ func (a *API) handleReclaimUsername(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	if req.SquatterUUID == "" {
-		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "squatter_uuid is required"))
+	squatterUUID, err := parseMCUUID(req.SquatterUUID)
+	if err != nil {
+		writeError(w, r, err)
 		return
 	}
 	if req.Username == "" {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "username is required"))
 		return
 	}
-	// Linked third-party staff identities are exempt from Mojang-priority displacement.
-	protected, err := a.Repo.IsProtectedAdminLink(r.Context(), req.SquatterUUID)
+	protected, err := a.Repo.IsProtectedAdminLink(r.Context(), squatterUUID)
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
 	if protected {
 		payload := auditPayload(map[string]any{
-			"username": req.Username, "squatter_uuid": req.SquatterUUID, "reason": "protected_admin",
+			"username": req.Username, "squatter_uuid": squatterUUID, "reason": "protected_admin",
 		})
 		a.auditEntry(r, AuditEntry{
 			Actor: "velocity", Source: internalSource(r), Action: "player.reclaim.refused", Payload: payload,
@@ -53,12 +53,12 @@ func (a *API) handleReclaimUsername(w http.ResponseWriter, r *http.Request) {
 	}
 	proposedExpiry := a.now().Add(reclaimHoldTTL)
 	// Echo the persisted expiry so retries cannot advertise a longer hold than the original request created.
-	heldUntil, err := a.Repo.ReclaimUsername(r.Context(), randid.Hex(16), req.SquatterUUID, req.Username, req.DataRef, proposedExpiry)
+	heldUntil, err := a.Repo.ReclaimUsername(r.Context(), randid.Hex(16), squatterUUID, req.Username, req.DataRef, proposedExpiry)
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
-	payload := auditPayload(map[string]any{"username": req.Username, "squatter_uuid": req.SquatterUUID})
+	payload := auditPayload(map[string]any{"username": req.Username, "squatter_uuid": squatterUUID})
 	a.auditEntry(r, AuditEntry{
 		Actor: "velocity", Source: internalSource(r), Action: "player.reclaim", Payload: payload,
 	})

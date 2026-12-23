@@ -116,7 +116,7 @@ func (p *PGRepo) UpsertOwner(ctx context.Context, id, username, email string) er
 	var ownerID string
 	if err := tx.QueryRowContext(ctx,
 		`INSERT INTO users (id, username, email, role) VALUES ($1, $2, NULLIF($3, ''), 'owner')
-		 ON CONFLICT (username) DO UPDATE SET email = EXCLUDED.email, role = 'owner', owner_password_hash = NULL, disabled = false,
+		 ON CONFLICT (username) DO UPDATE SET email = EXCLUDED.email, role = 'owner', owner_password_hash = NULL, disabled = false, deleted_at = NULL,
 		   email_verified = users.email_verified AND users.email IS NOT DISTINCT FROM EXCLUDED.email
 		 RETURNING id`,
 		id, username, email).Scan(&ownerID); err != nil {

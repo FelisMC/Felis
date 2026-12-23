@@ -124,6 +124,50 @@ func TestMigrationConfirmBelongsToOneSessionBriefly(t *testing.T) {
 	}
 }
 
+func TestTheOwnerAccountCannotBeMigratedAway(t *testing.T) {
+	ctx := context.Background()
+	sfx := suffix(t)
+	ownerID, name := "usr-mo-"+sfx, "mig-owner-"+sfx
+	if err := repo.UpsertOwner(ctx, ownerID, name, ""); err != nil {
+		t.Fatalf("UpsertOwner: %v", err)
+	}
+	dst := newUser(t, "user", "mo-dst")
+	t0 := mustNow()
+	for _, step := range []func() error{
+		func() error { return repo.StartMigration(ctx, "mo-"+sfx, ownerID, t0) },
+		func() error { return repo.ConfirmMigration(ctx, ownerID, "passkey", "sess", t0) },
+		func() error {
+			return repo.IssueMigrationCode(ctx, ownerID, dst.ID, "sess", "h-mo-"+sfx, t0, t0.Add(10*time.Minute))
+		},
+	} {
+		if err := step(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := repo.RedeemMigration(ctx, dst.ID, "h-mo-"+sfx, t0.Add(time.Minute)); !errors.Is(err, api.ErrLinkCodeInvalid) {
+		t.Fatalf("redeeming the owner's migration = %v, want ErrLinkCodeInvalid", err)
+	}
+	if d, err := repo.UserDetail(ctx, ownerID); err != nil || d.DeletedAt != nil {
+		t.Fatalf("the owner after the refused redeem = %+v, %v; want it live", d, err)
+	}
+}
+
+func TestHostRecoveryRevivesARetiredOwner(t *testing.T) {
+	ctx := context.Background()
+	sfx := suffix(t)
+	ownerID, name := "usr-ro-"+sfx, "retired-owner-"+sfx
+	if err := repo.UpsertOwner(ctx, ownerID, name, ""); err != nil {
+		t.Fatalf("UpsertOwner: %v", err)
+	}
+	mustExec(t, `UPDATE users SET deleted_at = now() WHERE id = $1`, ownerID)
+	if err := repo.UpsertOwner(ctx, "usr-new-"+sfx, name, ""); err != nil {
+		t.Fatalf("UpsertOwner on the retired account: %v", err)
+	}
+	if d, err := repo.UserDetail(ctx, ownerID); err != nil || d.DeletedAt != nil {
+		t.Fatalf("the recovered owner = %+v, %v; want it live", d, err)
+	}
+}
+
 func TestMigrationUnderConcurrency(t *testing.T) {
 	ctx := context.Background()
 	now := mustNow()

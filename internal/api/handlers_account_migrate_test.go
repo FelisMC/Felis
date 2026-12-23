@@ -177,6 +177,18 @@ func TestMigrateGuards(t *testing.T) {
 	}
 }
 
+func TestTheOwnerAccountCannotStartAMigration(t *testing.T) {
+	const uuid = "77777777-7777-7777-7777-777777777777"
+	repo := newFakeRepo()
+	repo.seedUser(UserView{ID: "u-owner", Username: "owner", Email: "owner@example.net", Role: "owner"})
+	repo.links[uuid] = "u-owner"
+	mk, _, _ := migrateEnv(repo)
+	w := startMigrate(t, mk(nil).InternalHandler(), uuid)
+	if w.Code != http.StatusConflict || decodeErr(t, w) != "owner_protected" || len(repo.migrations) != 0 {
+		t.Fatalf("start = %d %s with %d migrations, want 409 owner_protected and none", w.Code, w.Body.String(), len(repo.migrations))
+	}
+}
+
 func TestMigrateConfirmHoldsForOneSessionBriefly(t *testing.T) {
 	const uuid = "77777777-7777-7777-7777-777777777777"
 	src := &Principal{UserID: "u1", Username: "old", Email: "old@example.net", EmailVerified: true, Role: "user", ViaSession: true}

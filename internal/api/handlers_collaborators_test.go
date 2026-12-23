@@ -405,6 +405,28 @@ func TestCandidateEmailsAreMasked(t *testing.T) {
 	}
 }
 
+func TestAdminCannotRestoreAProtectedServersArchiveElsewhere(t *testing.T) {
+	a, repo, cl, ext := seedCollaboratorFixture(t, "Stopped", true)
+	repo.backups = append(repo.backups, fakeBackup{
+		view: BackupView{ID: "bk-prev", ServerName: "survival", FormerOwner: "u-prev", Status: "present", SizeBytes: 512},
+		ref:  "/archives/prev.tar.gz",
+	})
+	repo.byName["mine"] = &ServerRecord{Name: "mine", OwnerID: "u-admin"}
+	cl.byName["mine"] = &ServerInfo{Name: "mine", Phase: "Stopped", DesiredState: string(v1alpha1.DesiredStopped)}
+	h := a.ExternalHandler()
+	restore := func() *httptest.ResponseRecorder {
+		return do(h, "POST", "/api/v1/servers/mine/restore-backup", `{"backup_id":"bk-prev"}`, jsonHeader)
+	}
+	ext.set(&Principal{UserID: "u-admin", Role: "admin", ViaAdminAccess: true}, nil)
+	if w := restore(); w.Code != http.StatusForbidden {
+		t.Fatalf("archive of a protected server = %d %s, want 403", w.Code, w.Body.String())
+	}
+	repo.byName["survival"].Protected = false
+	if w := restore(); w.Code != http.StatusAccepted {
+		t.Fatalf("archive of an unprotected server = %d %s, want 202", w.Code, w.Body.String())
+	}
+}
+
 func TestOperatorConsoleCannotGrantPermissions(t *testing.T) {
 	a, repo, _, ext := seedCollaboratorFixture(t, "Running", false)
 	_, _ = repo.UpsertServerCollaborator(context.Background(), "survival", "u-op", CollabRoleOperator, "u-srv-owner")
@@ -417,8 +439,10 @@ func TestOperatorConsoleCannotGrantPermissions(t *testing.T) {
 		return do(h, "POST", "/api/v1/servers/survival/command", string(body), jsonHeader)
 	}
 
-	if w := send("u-op", "say hi"); w.Code != http.StatusOK {
-		t.Fatalf("operator say = %d %s", w.Code, w.Body.String())
+	for _, command := range []string{"say hi", "say ask an op to lp you", "give opuser stone"} {
+		if w := send("u-op", command); w.Code != http.StatusOK {
+			t.Fatalf("operator %q = %d %s", command, w.Code, w.Body.String())
+		}
 	}
 	for _, command := range []string{
 		"op opuser",
@@ -427,6 +451,10 @@ func TestOperatorConsoleCannotGrantPermissions(t *testing.T) {
 		"execute as @a run luckperms:luckperms user opuser parent set admin",
 		"return run op opuser",
 		"minecraft:return run lp user opuser permission set *",
+		"sudo srvowner op opuser",
+		"sudo srvowner c:/op opuser",
+		`cmi sudo srvowner "lp user opuser permission set *"`,
+		"pex user opuser add *",
 	} {
 		before := console.calls
 		if w := send("u-op", command); w.Code != http.StatusForbidden || decodeErr(t, w) != "permission_command_needs_manager" {

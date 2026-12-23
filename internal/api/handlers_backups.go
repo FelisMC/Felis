@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -31,8 +30,7 @@ func (a *API) handleListBackups(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	opts.Limit, _ = strconv.Atoi(q.Get("limit"))
-	opts.Offset, _ = strconv.Atoi(q.Get("offset"))
+	opts.Limit, opts.Offset = pageParams(q)
 	if opts.Limit <= 0 {
 		opts.Limit = DefaultBackupListLimit
 	}
@@ -211,13 +209,21 @@ func (a *API) resolveRestorableBackup(w http.ResponseWriter, r *http.Request, p 
 // archiveMovable lets an archive leave its server only once that server is gone from its former owner, and only into a server that owner holds.
 func (a *API) archiveMovable(ctx context.Context, p *Principal, rec *ServerRecord, backup *BackupRecord) (bool, error) {
 	src, err := a.Repo.ServerByName(ctx, backup.ServerName)
-	if err != nil && !errors.Is(err, ErrNotFound) {
+	gone := errors.Is(err, ErrNotFound)
+	if err != nil && !gone {
 		return false, err
 	}
-	if err == nil && src.OwnerID == backup.FormerOwner {
+	if !gone && src.OwnerID == backup.FormerOwner {
 		return false, nil
 	}
-	return p.IsAdmin() || (p.UserID != "" && backup.FormerOwner == p.UserID && rec.OwnerID == p.UserID), nil
+	if !p.IsAdmin() {
+		return p.UserID != "" && backup.FormerOwner == p.UserID && rec.OwnerID == p.UserID, nil
+	}
+	if gone {
+		return true, nil
+	}
+	allowed, _, err := a.checkServerAccess(ctx, p, src.Name, src, ActionManage)
+	return allowed, err
 }
 
 // checkRestorePreconditions refuses with not_stopped last, so a client that gets it knows the restore can proceed once the server stops.
@@ -268,7 +274,11 @@ func (a *API) handleRestoreBackup(w http.ResponseWriter, r *http.Request) {
 		BackupID       string `json:"backup_id"`
 		SafetySnapshot *bool  `json:"safety_snapshot"`
 	}
-	if strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+	if r.ContentLength != 0 {
+		if err := requireJSONContentType(r); err != nil {
+			writeError(w, r, err)
+			return
+		}
 		if err := decodeJSON(w, r, &body); err != nil {
 			writeError(w, r, err)
 			return

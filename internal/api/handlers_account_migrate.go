@@ -75,6 +75,16 @@ func (a *API) handleMigrateStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
+	source, err := a.Repo.UserByID(r.Context(), sourceUserID)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if isOwnerRole(source.Role) {
+		writeError(w, r, newError(http.StatusConflict, codeOwnerProtected,
+			"the owner account cannot be migrated to another account"))
+		return
+	}
 	if err := a.Repo.StartMigration(r.Context(), randid.Hex(16), sourceUserID, a.now()); err != nil {
 		if errors.Is(err, ErrNotFound) {
 			writeError(w, r, newError(http.StatusConflict, "account_retired",

@@ -19,25 +19,26 @@ type commandRequest struct {
 var permissionCommands = map[string]bool{
 	"op": true, "deop": true,
 	"lp": true, "lpb": true, "lpv": true, "luckperms": true, "luckpermsbungee": true, "luckpermsvelocity": true,
-	"perm": true, "perms": true, "permission": true, "permissions": true,
+	"perm": true, "perms": true, "permission": true, "permissions": true, "pex": true, "permissionsex": true,
 }
 
-// grantsPermissions matches a permission command typed directly, namespaced, or anywhere inside execute or return run.
+// freeTextCommands carry words for players to read, so a permission command named in one is only text.
+var freeTextCommands = map[string]bool{
+	"say": true, "me": true, "tell": true, "msg": true, "w": true, "teammsg": true, "tm": true,
+	"tellraw": true, "title": true, "kick": true, "ban": true, "ban-ip": true,
+}
+
+// grantsPermissions matches a permission command anywhere in the line, because other commands run the ones passed to them.
 func grantsPermissions(command string) bool {
 	fields := strings.Fields(strings.ToLower(command))
-	if len(fields) == 0 {
+	if len(fields) == 0 || freeTextCommands[bareCommand(fields[0])] {
 		return false
 	}
-	scan := fields[:1]
-	if first := bareCommand(fields[0]); first == "execute" || first == "return" {
-		scan = fields
-	}
-	return slices.ContainsFunc(scan, func(f string) bool { return permissionCommands[bareCommand(f)] })
+	return slices.ContainsFunc(fields, func(f string) bool { return permissionCommands[bareCommand(f)] })
 }
 
 func bareCommand(token string) string {
-	token = strings.TrimPrefix(token, "/")
-	return token[strings.LastIndexByte(token, ':')+1:]
+	return strings.Trim(token[strings.LastIndexByte(token, ':')+1:], `/"'`)
 }
 
 func isStopCommand(command string) bool {

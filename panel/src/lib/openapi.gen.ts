@@ -7151,7 +7151,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The source account has already been retired by a completed migration (account_retired). */
+            /** @description The source account has already been retired by a completed migration (account_retired), or it is the Owner account (owner_protected). */
             409: {
                 headers: {
                     [name: string]: unknown;

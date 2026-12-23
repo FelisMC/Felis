@@ -770,7 +770,7 @@ func TestIsProtectedAdminLinkStaffRoles(t *testing.T) {
 		{"owner via thirdparty", link(ownerID, "thirdparty"), true},
 		{"admin via thirdparty", link(admin.ID, "thirdparty"), true},
 		{"player via thirdparty", link(player.ID, "thirdparty"), false},
-		{"admin via mojang", link(admin.ID, "mojang"), false},
+		{"admin via mojang", link(admin.ID, "mojang"), true},
 	} {
 		got, err := repo.IsProtectedAdminLink(ctx, tc.mc)
 		if err != nil || got != tc.want {
