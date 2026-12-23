@@ -33,6 +33,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
@@ -456,6 +457,7 @@ final class Fakes {
         Api() throws IOException {
             http = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             http.createContext("/", this::handle);
+            http.setExecutor(Executors.newVirtualThreadPerTaskExecutor()); // a held request must not block the others
             http.start();
         }
 
