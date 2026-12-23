@@ -1,6 +1,8 @@
 package platform
 
 import (
+	"fmt"
+
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/build"
 	"felis.lolicon.best/internal/naming"
@@ -60,7 +62,7 @@ func cloudflaredDeployment(p Params) *appsv1.Deployment {
 					Key:                  CloudflaredTokenKey,
 				}},
 			},
-			{Name: "TUNNEL_METRICS", Value: "127.0.0.1:2000"},
+			{Name: "TUNNEL_METRICS", Value: fmt.Sprintf("0.0.0.0:%d", cloudflaredMetricsPort)},
 		},
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: tmpVolume, MountPath: "/tmp"},

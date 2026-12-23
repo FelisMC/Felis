@@ -47,7 +47,7 @@ const (
 	DefaultCloudflaredImage = "docker.io/cloudflare/cloudflared:2026.9.1@sha256:b269e8abd07a5bf6f3f4be65d5050b2174eca89c56a0241a8ff32a16aec454e4"
 	CloudflaredName         = "felis-cloudflared"
 	CloudflaredSecretName   = "felis-cloudflared"
-	CloudflaredTokenKey     = "token"
+	CloudflaredTokenKey     = "tunnel-token"
 )
 
 type Object interface {

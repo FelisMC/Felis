@@ -410,21 +410,36 @@ func (c *inClusterNodeControl) loadClusterConfig(ctx context.Context) (*config.C
 }
 
 func (c *inClusterNodeControl) saveClusterConfig(ctx context.Context, sec *corev1.Secret, cfg *config.Config) error {
+	raw, err := c.writeConfigSecret(ctx, sec, cfg)
+	if err != nil {
+		return err
+	}
+	return c.copyConfigSecret(ctx, cfg, raw)
+}
+
+// writeConfigSecret stores cfg in the control namespace and returns the felis.toml it wrote.
+func (c *inClusterNodeControl) writeConfigSecret(ctx context.Context, sec *corev1.Secret, cfg *config.Config) ([]byte, error) {
 	var buf bytes.Buffer
 	if err := toml.NewEncoder(&buf).Encode(cfg); err != nil {
-		return fmt.Errorf("encode felis.toml: %w", err)
+		return nil, fmt.Errorf("encode felis.toml: %w", err)
 	}
 	if sec.Data == nil {
 		sec.Data = make(map[string][]byte)
 	}
 	sec.Data["felis.toml"] = buf.Bytes()
 	if err := c.cl.Update(ctx, sec); err != nil {
-		return fmt.Errorf("update Secret %s/%s: %w", c.controlNS, platform.ConfigSecretName, err)
+		return nil, fmt.Errorf("update Secret %s/%s: %w", c.controlNS, platform.ConfigSecretName, err)
 	}
-	if mcNS := strings.TrimSpace(cfg.K8s.Namespace); mcNS != "" && mcNS != c.controlNS {
-		if err := c.syncConfigSecretToNamespace(ctx, mcNS, buf.Bytes()); err != nil {
-			return fmt.Errorf("copy felis.toml to %s: %w", mcNS, err)
-		}
+	return buf.Bytes(), nil
+}
+
+func (c *inClusterNodeControl) copyConfigSecret(ctx context.Context, cfg *config.Config, raw []byte) error {
+	mcNS := strings.TrimSpace(cfg.K8s.Namespace)
+	if mcNS == "" || mcNS == c.controlNS {
+		return nil
+	}
+	if err := c.syncConfigSecretToNamespace(ctx, mcNS, raw); err != nil {
+		return fmt.Errorf("copy felis.toml to %s: %w", mcNS, err)
 	}
 	return nil
 }

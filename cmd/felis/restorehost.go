@@ -51,8 +51,12 @@ type restoreState struct {
 	Failed   map[string]string `json:"failed,omitempty"`
 }
 
+func newRestoreState() *restoreState {
+	return &restoreState{Done: map[string]bool{}, Restored: map[string]string{}, Failed: map[string]string{}}
+}
+
 func loadRestoreState(dir string) (*restoreState, error) {
-	st := &restoreState{Done: map[string]bool{}, Restored: map[string]string{}, Failed: map[string]string{}}
+	st := newRestoreState()
 	raw, err := os.ReadFile(filepath.Join(dir, restoreStateFile))
 	if errors.Is(err, os.ErrNotExist) {
 		return st, nil
@@ -94,8 +98,18 @@ type restoreOptions struct {
 	force    bool
 }
 
+// startsOver reports whether o asks for a new rebuild: the recorded one is finished, or a forced run names another bundle.
+func (st *restoreState) startsOver(o restoreOptions) bool {
+	finished := st.Done[stepRestoreWorlds]
+	otherBundle := o.bundle != "" && o.bundle != st.Bundle
+	return finished && !o.takeOver || o.force && (finished || otherBundle)
+}
+
 // runRestoreHost runs every step not yet done, recording each.
 func runRestoreHost(ctx context.Context, r *clusterRestoreRunner, o restoreOptions, st *restoreState, stdout io.Writer) error {
+	if st.startsOver(o) {
+		*st = *newRestoreState()
+	}
 	step := func(name, title string, do func() error) error {
 		if st.Done[name] {
 			fmt.Fprintf(stdout, "felis restore-host: %s: done earlier\n", title)
@@ -120,7 +134,7 @@ func runRestoreHost(ctx context.Context, r *clusterRestoreRunner, o restoreOptio
 	// A rerun may name another bundle until the database is restored; after that the rebuild stays on its bundle.
 	if o.bundle != "" && st.Done[stepFetchDB] && o.bundle != st.Bundle {
 		if st.Done[stepDatabase] {
-			return fmt.Errorf("the database was already restored from %s, so -bundle %s cannot replace it now (delete %s to start over)", st.Bundle, o.bundle, filepath.Join(o.dir, restoreStateFile))
+			return fmt.Errorf("the database was already restored from %s, so -bundle %s cannot replace it now (pass -force to start over from it)", st.Bundle, o.bundle)
 		}
 		st.Done[stepFetchDB] = false
 	}

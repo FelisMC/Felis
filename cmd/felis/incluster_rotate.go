@@ -158,7 +158,7 @@ func (c *inClusterNodeControl) rotateDBPassword(ctx context.Context, out io.Writ
 	if u.User == nil || u.User.Username() == "" {
 		return errors.New("[database] url in felis.toml names no role")
 	}
-	role := u.User.Username()
+	role, previous := u.User.Username(), cfg.Database.URL
 	old, hasOld := u.User.Password()
 	password := randid.Hex(32)
 	u.User = neturl.UserPassword(role, password)
@@ -179,11 +179,25 @@ func (c *inClusterNodeControl) rotateDBPassword(ctx context.Context, out io.Writ
 		return restore(fmt.Errorf("the database does not accept the new password: %w", err))
 	}
 	cfg.Database.URL = next
-	if err := c.saveClusterConfig(ctx, sec, cfg); err != nil {
+	raw, err := c.writeConfigSecret(ctx, sec, cfg)
+	if err != nil {
 		return restore(err)
 	}
-	fmt.Fprintf(out, "Role %s: password changed, and felis.toml carries it.\n", role)
-	return c.patchSecret(ctx, c.controlNS, dbPasswordSecret, map[string][]byte{"password": []byte(password)}, out)
+	err = c.copyConfigSecret(ctx, cfg, raw)
+	if err == nil {
+		err = c.patchSecret(ctx, c.controlNS, dbPasswordSecret, map[string][]byte{"password": []byte(password)}, out)
+	}
+	if err == nil {
+		fmt.Fprintf(out, "Role %s: password changed, and felis.toml carries it.\n", role)
+		return nil
+	}
+	// felis-api reads the URL in this Secret, so the role goes back only once the old URL is there again.
+	cfg.Database.URL = previous
+	raw, werr := c.writeConfigSecret(ctx, sec, cfg)
+	if werr != nil {
+		return fmt.Errorf("%w; felis.toml could not be put back either (%v), so the new password stays: restart felis-api and rotate again", err, werr)
+	}
+	return errors.Join(restore(err), c.copyConfigSecret(ctx, cfg, raw))
 }
 
 func (c *inClusterNodeControl) setRolePassword(ctx context.Context, role, password string) error {

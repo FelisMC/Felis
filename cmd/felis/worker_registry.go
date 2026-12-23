@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"time"
 
@@ -24,16 +25,19 @@ const (
 
 func clusterRegistryHost(ns string) string { return "registry." + ns + ".svc:5000" }
 
+// felisRegistries matches a registries.yaml that holds nothing but the mirror a join wrote.
+var felisRegistries = regexp.MustCompile(`^mirrors:\n  "[^"\n]+":\n    endpoint:\n      - "[^"\n]+"\n$`)
+
 // planRegistryMirror returns the registries.yaml to write, or "" when the mirror is already in place.
 func planRegistryMirror(existing []byte, found bool, ns, ip string) (string, error) {
 	host, endpoint := clusterRegistryHost(ns), "http://"+net.JoinHostPort(ip, "5000")
-	if !found {
-		return fmt.Sprintf("mirrors:\n  %q:\n    endpoint:\n      - %q\n", host, endpoint), nil
-	}
-	if strings.Contains(string(existing), host) {
+	if strings.Contains(string(existing), host) && strings.Contains(string(existing), endpoint) {
 		return "", nil
 	}
-	return "", fmt.Errorf("%s has other mirrors; add %s -> %s to it and restart k3s-agent so servers can start on this worker", k3sRegistriesFile, host, endpoint)
+	if !found || felisRegistries.Match(existing) {
+		return fmt.Sprintf("mirrors:\n  %q:\n    endpoint:\n      - %q\n", host, endpoint), nil
+	}
+	return "", fmt.Errorf("%s has other mirrors; set %s -> %s in it and restart k3s-agent so servers can start on this worker", k3sRegistriesFile, host, endpoint)
 }
 
 // mirrorClusterRegistry lets this worker's containerd pull server images from the controller's registry.
