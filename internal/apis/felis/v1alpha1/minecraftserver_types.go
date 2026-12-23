@@ -128,6 +128,7 @@ type MinecraftServerList struct {
 	Items           []MinecraftServer `json:"items"`
 }
 
+// +kubebuilder:validation:XValidation:rule="!has(self.extraPorts) || self.extraPorts.all(p, p.protocol != 'TCP' || (p.port != 25565 && p.port != 25575 && (!has(self.rcon) || !has(self.rcon.port) || p.port != self.rcon.port) && (!has(self.startup) || !has(self.startup.healthHTTPPort) || p.port != self.startup.healthHTTPPort)))",message="Extra ports cannot expose a managed TCP port."
 type MinecraftServerSpec struct {
 	// Subdomain is the per-server label under the deployment zone and the only routing identity.
 	Subdomain string `json:"subdomain"`
@@ -499,6 +500,7 @@ type MinecraftServerStatus struct {
 	// Hibernation tracks a frozen process; nil when the server is not hibernating.
 	Hibernation *HibernationStatus `json:"hibernation,omitempty"`
 	// Events are oldest first, at most MaxServerEvents.
+	// +kubebuilder:validation:MaxItems=20
 	Events []ServerEvent `json:"events,omitempty"`
 	// +kubebuilder:validation:MaxItems=5
 	ExtraPorts []AllocatedExtraPort `json:"extraPorts,omitempty"`

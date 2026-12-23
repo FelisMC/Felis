@@ -17,10 +17,8 @@ spec:
   - name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: |-
-          MinecraftServer is the lifecycle source-of-truth for a single managed
-          Minecraft server (spec §4). The operator reconciles the StatefulSet, Service
-          and PVC from this object; readiness is gated exclusively on an RCON probe.
+        description: MinecraftServer is the lifecycle source of truth for one managed
+          server; the operator reconciles its StatefulSet, Service and PVC from it.
         properties:
           apiVersion:
             description: |-
@@ -40,7 +38,6 @@ spec:
           metadata:
             type: object
           spec:
-            description: MinecraftServerSpec is the desired state (spec §4 spec.*).
             properties:
               args:
                 description: Args are extra arguments appended after the jar.
@@ -48,8 +45,7 @@ spec:
                   type: string
                 type: array
               autostartPolicy:
-                description: AutostartPolicy controls who may wake the server (spec
-                  §8).
+                description: AutostartPolicy controls who may wake the server.
                 enum:
                 - public
                 - allowlist
@@ -59,9 +55,7 @@ spec:
                 description: Description is free-form operator/owner notes.
                 type: string
               desiredState:
-                description: |-
-                  DesiredState toggles the server up or down (default Stopped). Hibernated
-                  keeps the process frozen with its memory in swap; only the operator sets it.
+                description: DesiredState toggles the server up or down (default Stopped).
                 enum:
                 - Running
                 - Stopped
@@ -75,10 +69,9 @@ spec:
                 description: Env are extra environment variables injected into the
                   server container.
                 items:
-                  description: |-
-                    EnvVar is a name/value pair injected into the server container. It is a
-                    deliberately narrow subset of corev1.EnvVar (no valueFrom) so the CRD cannot
-                    be used to exfiltrate arbitrary cluster secrets.
+                  description: EnvVar is a name/value pair for the server container;
+                    unlike corev1.EnvVar it has no valueFrom, so the CRD cannot pull
+                    cluster secrets.
                   properties:
                     name:
                       type: string
@@ -88,50 +81,52 @@ spec:
                   - name
                   type: object
                 type: array
-              fallbackServer:
-                description: |-
-                  FallbackServer is the Velocity server name traffic routes to while this
-                  server is stopped or starting.
-                type: string
               extraPorts:
-                type: array
+                items:
+                  properties:
+                    port:
+                      format: int32
+                      maximum: 65535
+                      minimum: 1
+                      type: integer
+                    protocol:
+                      description: Protocol defines network protocols supported for
+                        things like container ports.
+                      enum:
+                      - TCP
+                      - UDP
+                      type: string
+                  required:
+                  - port
+                  - protocol
+                  type: object
                 maxItems: 5
-                x-kubernetes-list-type: map
+                type: array
                 x-kubernetes-list-map-keys:
                 - protocol
                 - port
-                items:
-                  type: object
-                  required:
-                  - protocol
-                  - port
-                  properties:
-                    protocol:
-                      type: string
-                      enum: [TCP, UDP]
-                    port:
-                      type: integer
-                      format: int32
-                      minimum: 1
-                      maximum: 65535
+                x-kubernetes-list-type: map
+              fallbackServer:
+                description: FallbackServer is the Velocity server that takes the
+                  traffic while this one is stopped or starting.
+                type: string
               idle:
-                description: Idle configures empty-server auto-stop (spec §8).
+                description: IdleSpec counts as unset with both fields zero, so auto-stop
+                  off keeps EmptySecondsBeforeStop set.
                 properties:
                   action:
-                    description: |-
-                      Action is what the idle server does: hibernate freezes the process and
-                      swaps its memory to disk, stop shuts it down. Empty means hibernate.
+                    description: Action is what the idle server does; empty means
+                      hibernate.
                     enum:
                     - hibernate
                     - stop
                     type: string
                   autoStopEnabled:
-                    description: AutoStopEnabled turns on idle auto-stop.
                     type: boolean
                   emptySecondsBeforeStop:
-                    description: |-
-                      EmptySecondsBeforeStop is how long the server may sit empty before the
-                      operator scales it down.
+                    description: EmptySecondsBeforeStop is how long the server may
+                      sit empty before scale-down; the API caps panel values below
+                      the schema's week.
                     format: int32
                     maximum: 604800
                     minimum: 0
@@ -141,8 +136,7 @@ spec:
                 description: Image is the fully-qualified container image (loader-agnostic).
                 type: string
               jar:
-                description: |-
-                  Jar is the server jar path/name inside the image, if the entrypoint
+                description: Jar is the server jar inside the image, if the entrypoint
                   needs it explicitly.
                 type: string
               javaFlags:
@@ -151,11 +145,12 @@ spec:
                   type: string
                 type: array
               javaMemory:
-                description: JavaMemory is the heap sizing passed as -Xmx/-Xms (e.g.
-                  "4G").
+                description: JavaMemory is the maximum heap sizing passed as -Xmx
+                  (e.g. "4G").
                 type: string
               lifecycle:
-                description: Lifecycle tunes graceful shutdown (spec §7).
+                description: LifecycleSpec runs a save and StopCommands over RCON
+                  before sending SIGTERM.
                 properties:
                   stopCommands:
                     items:
@@ -184,13 +179,15 @@ spec:
                   stopped:
                     type: string
                 type: object
+              nodeName:
+                description: NodeName is an administrator-approved execution node;
+                  empty preserves legacy placement.
+                type: string
               notify:
-                description: Notify picks the lifecycle events mailed to the server's
-                  owner.
                 properties:
                   problems:
-                    description: Problems covers crashes, failed starts and host restarts;
-                      nil means true.
+                    description: Problems, on when nil, covers crashes, failed starts,
+                      host restarts and disk alerts.
                     type: boolean
                   started:
                     type: boolean
@@ -198,14 +195,12 @@ spec:
                     type: boolean
                 type: object
               onlineMode:
-                description: |-
-                  OnlineMode mirrors server.properties online-mode. Wake/claim semantics
-                  only hold when the Velocity proxy enforces online-mode=true (spec §8).
+                description: OnlineMode mirrors server.properties online-mode; wake
+                  and claim rules hold only when the proxy enforces online-mode=true.
                 type: boolean
               rcon:
-                description: |-
-                  Rcon configures the RCON endpoint the operator probes for readiness and
-                  uses for graceful shutdown (spec §5, §7).
+                description: Rcon configures the RCON endpoint used for readiness
+                  probes and graceful shutdown.
                 properties:
                   enabled:
                     description: Enabled must be true for readiness probing and graceful
@@ -234,27 +229,24 @@ spec:
                     port unset
                   rule: '!has(self.port) || self.port == 0 || self.port == 25575'
               reaperExempt:
-                description: ReaperExempt opts this server out of the world reaper
-                  entirely (spec §18).
                 type: boolean
               recovery:
-                description: Recovery decides what follows a crash or a host restart;
-                  system servers always resume and restart.
+                description: Recovery is ignored by system servers, which always resume
+                  and restart.
                 properties:
                   maxCrashRestarts:
-                    description: MaxCrashRestarts is how many crashes in a row are restarted
-                      before the server is stopped; zero means 3.
+                    description: MaxCrashRestarts is the consecutive crash limit,
+                      DefaultMaxCrashRestarts if zero.
                     format: int32
                     maximum: 20
                     minimum: 0
                     type: integer
                   restartOnCrash:
-                    description: RestartOnCrash restarts the process after it exits
-                      or stops responding; nil means true.
+                    description: RestartOnCrash also covers hangs and defaults to
+                      true when nil.
                     type: boolean
                   resumeAfterHostRestart:
-                    description: ResumeAfterHostRestart starts a server that was running
-                      again after its host restarts; nil means true.
+                    description: ResumeAfterHostRestart defaults to true when nil.
                     type: boolean
                 type: object
               resources:
@@ -317,25 +309,19 @@ spec:
                     type: object
                 type: object
               software:
-                description: |-
-                  Software, when set, makes Image a runtime image (a plain Java runtime)
-                  and the server software data on the world volume: before every start an
-                  install step brings the volume to what Software names, and the server is
-                  started from there. Without it, Image is a server image that starts the
-                  server itself.
+                description: Software installs onto the world volume before each start;
+                  absent Software means a complete server image.
                 properties:
                   build:
-                    description: |-
-                      Build is the Paper/Purpur build or the Fabric/Quilt/Forge/NeoForge
+                    description: Build is the Paper/Purpur build or the Fabric/Quilt/Forge/NeoForge
                       loader version.
                     maxLength: 64
                     pattern: ^[0-9A-Za-z][0-9A-Za-z.+_-]*$
                     type: string
                   forwarding:
-                    description: |-
-                      Forwarding is how the proxy's player identity reaches the server:
-                      velocity (the installer adds and configures what the software needs) or
-                      none (players join under offline-mode UUIDs).
+                    description: 'Forwarding is how the proxy passes player identity
+                      to the server: velocity (modern forwarding) or none (offline-mode
+                      UUIDs).'
                     enum:
                     - velocity
                     - none
@@ -377,24 +363,20 @@ spec:
                 - type
                 type: object
                 x-kubernetes-validations:
-                - message: a custom server names a jar and no version; every other type
-                    names a Minecraft version and no jar
+                - message: a custom server names a jar and no version; every other
+                    type names a Minecraft version and no jar
                   rule: 'self.type == ''custom'' ? has(self.jar) && !has(self.minecraftVersion)
                     && !has(self.build) : has(self.minecraftVersion) && !has(self.jar)'
               startup:
-                description: Startup bounds how long Starting may last before Failed
-                  (spec §5).
+                description: Startup bounds how long Starting may last before Failed.
                 properties:
                   healthHTTPPath:
-                    description: HealthHTTPPath is the path for the HTTP readiness
-                      probe (default "/healthz" when HealthHTTPPort is set).
+                    description: HealthHTTPPath defaults to "/healthz" when HealthHTTPPort
+                      is set.
                     type: string
                   healthHTTPPort:
-                    description: HealthHTTPPort, when > 0, switches the pod readiness
-                      probe from the default plain-TCP check on the game port to an
-                      HTTP GET on this container port. It exists for RCON-less loaders
-                      (notably LOOHP/Limbo) where the felis-limbo plugin reports true
-                      readiness only after the first server tick.
+                    description: HTTP readiness replaces TCP for configured ports
+                      and marks RCON-less servers ready only after a passing probe.
                     format: int32
                     maximum: 65535
                     minimum: 0
@@ -418,64 +400,46 @@ spec:
                 description: Storage configures the world PVC.
                 properties:
                   claimName:
+                    description: ClaimName is managed internally by stopped-world
+                      migration, never by a public spec patch.
                     type: string
                   size:
-                    description: Size is the requested PVC capacity (e.g. "10Gi").
                     type: string
                   storageClassName:
                     description: StorageClassName selects the StorageClass; empty
                       uses the default.
                     type: string
                 type: object
-              nodeName:
-                type: string
               subdomain:
-                description: |-
-                  Subdomain is the per-server label under the deployment zone. It is the
-                  only routing identity; the operator never hardcodes the parent domain.
+                description: Subdomain is the per-server label under the deployment
+                  zone and the only routing identity.
                 type: string
             required:
             - image
             - subdomain
             type: object
             x-kubernetes-validations:
-            - rule: "!has(self.extraPorts) || self.extraPorts.all(p, p.protocol != 'TCP' || (p.port != 25565 && p.port != 25575 && (!has(self.rcon) || !has(self.rcon.port) || p.port != self.rcon.port) && (!has(self.startup) || !has(self.startup.healthHTTPPort) || p.port != self.startup.healthHTTPPort)))"
-              message: Extra ports cannot expose a managed TCP port.
+            - message: Extra ports cannot expose a managed TCP port.
+              rule: '!has(self.extraPorts) || self.extraPorts.all(p, p.protocol !=
+                ''TCP'' || (p.port != 25565 && p.port != 25575 && (!has(self.rcon)
+                || !has(self.rcon.port) || p.port != self.rcon.port) && (!has(self.startup)
+                || !has(self.startup.healthHTTPPort) || p.port != self.startup.healthHTTPPort)))'
           status:
-            description: MinecraftServerStatus is the observed state (spec §4 status.*).
             properties:
-              extraPorts:
-                type: array
-                maxItems: 5
-                items:
-                  type: object
-                  required:
-                  - protocol
-                  - port
-                  - nodePort
-                  properties:
-                    protocol:
-                      type: string
-                      enum: [TCP, UDP]
-                    port:
-                      type: integer
-                      format: int32
-                      minimum: 1
-                      maximum: 65535
-                    nodePort:
-                      type: integer
-                      format: int32
-                      minimum: 1
-                      maximum: 65535
-              nodeName:
-                type: string
+              autoRestarts:
+                description: AutoRestarts counts pod recreations after a timed-out
+                  start, at most MaxAutoRestarts; reaching Ready or stopping resets
+                  it.
+                format: int32
+                type: integer
               autoStop:
-                description: AutoStop records why the operator stopped the server.
                 properties:
                   at:
                     format: date-time
                     type: string
                   generation:
+                    description: Running at a generation past Generation means a person
+                      started the server.
                     format: int64
                     type: integer
                   reason:
@@ -485,83 +449,6 @@ spec:
                 - generation
                 - reason
                 type: object
-              crashes:
-                description: Crashes counts crashes in a row; it starts over after
-                  an hour without one and when a person starts the server.
-                format: int32
-                type: integer
-              events:
-                description: Events are the latest lifecycle events, oldest first.
-                items:
-                  properties:
-                    at:
-                      format: date-time
-                      type: string
-                    crashes:
-                      format: int32
-                      type: integer
-                    exitCode:
-                      format: int32
-                      type: integer
-                    limit:
-                      format: int32
-                      type: integer
-                    reason:
-                      type: string
-                    seq:
-                      format: int64
-                      type: integer
-                    stopping:
-                      type: boolean
-                    type:
-                      type: string
-                  required:
-                  - at
-                  - seq
-                  - type
-                  type: object
-                maxItems: 20
-                type: array
-              lastCrash:
-                description: LastCrash describes the latest unexpected exit.
-                properties:
-                  at:
-                    format: date-time
-                    type: string
-                  exitCode:
-                    format: int32
-                    type: integer
-                  message:
-                    description: Message is the process's last output before it
-                      exited, captured by the kubelet.
-                    type: string
-                  reason:
-                    type: string
-                required:
-                - at
-                - exitCode
-                type: object
-              run:
-                description: Run is what the operator last saw of the server's pod
-                  and host.
-                properties:
-                  bootID:
-                    type: string
-                  node:
-                    type: string
-                  podUID:
-                    type: string
-                  restarts:
-                    format: int32
-                    type: integer
-                type: object
-              autoRestarts:
-                description: |-
-                  AutoRestarts counts how often the operator recreated the pod of a start
-                  that timed out (at most 3, with a doubling backoff); reaching Ready or
-                  stopping resets it.
-                format: int32
-                type: integer
               conditions:
                 description: Conditions are the standard metav1 conditions (Ready,
                   RconReached, ...).
@@ -620,46 +507,110 @@ spec:
                   - type
                   type: object
                 type: array
+              crashes:
+                description: Crashes counts consecutive crashes, reset after a quiet
+                  CrashWindow or a manual start.
+                format: int32
+                type: integer
               emptySince:
-                description: |-
-                  EmptySince is when the operator first observed 0 online players during
-                  a Running phase (spec §8 idle auto-stop). It is reset when a player joins
-                  or the server restarts or stops, so the empty-duration counter starts fresh
-                  each time the server becomes unoccupied. A zero sampled within three minutes
-                  of a run's first ready probe stamps nothing: the players it came up for may
-                  not be in yet.
+                description: Reset empty time on joins, restarts, or stops; ignore
+                  the first three minutes after readiness.
                 format: date-time
                 type: string
               endpoint:
-                description: Endpoint is where the proxy should route traffic.
+                description: EndpointStatus is the resolved routing target.
                 properties:
                   address:
-                    description: Address is the host:port the proxy should dial.
                     type: string
                   mode:
-                    description: Mode is "direct" or "fallback".
+                    description: EndpointMode is how the proxy reaches a Running server.
                     type: string
                 type: object
+              events:
+                description: Events are oldest first, at most MaxServerEvents.
+                items:
+                  properties:
+                    at:
+                      format: date-time
+                      type: string
+                    crashes:
+                      description: Crashes is this crash's streak count and Limit
+                        the restart limit at the time.
+                      format: int32
+                      type: integer
+                    exitCode:
+                      format: int32
+                      type: integer
+                    limit:
+                      format: int32
+                      type: integer
+                    reason:
+                      description: Reason is the stop, termination or failure reason
+                        for Stopped, Crashed or StartFailed.
+                      type: string
+                    seq:
+                      format: int64
+                      type: integer
+                    stopping:
+                      description: Stopping marks an event that made the operator
+                        stop the server.
+                      type: boolean
+                    type:
+                      type: string
+                  required:
+                  - at
+                  - seq
+                  - type
+                  type: object
+                maxItems: 20
+                type: array
+              extraPorts:
+                items:
+                  properties:
+                    nodePort:
+                      format: int32
+                      maximum: 65535
+                      minimum: 1
+                      type: integer
+                    port:
+                      format: int32
+                      maximum: 65535
+                      minimum: 1
+                      type: integer
+                    protocol:
+                      description: Protocol defines network protocols supported for
+                        things like container ports.
+                      enum:
+                      - TCP
+                      - UDP
+                      type: string
+                  required:
+                  - nodePort
+                  - port
+                  - protocol
+                  type: object
+                maxItems: 5
+                type: array
               hibernation:
-                description: Hibernation tracks a frozen process; absent when the server
+                description: Hibernation tracks a frozen process; nil when the server
                   is not hibernating.
                 properties:
                   container:
-                    description: Container is the ID of the frozen container.
+                    description: Container is the ID of the frozen container, so a
+                      replaced pod is noticed.
                     type: string
                   cpuRequest:
-                    description: CPURequest is the pod's CPU request before the freeze.
                     type: string
                   job:
                     description: Job names the node Job carrying out the current freeze
                       or thaw.
                     type: string
                   memoryLimit:
-                    description: MemoryLimit is the pod's memory limit before the freeze.
                     type: string
                   memoryRequest:
-                    description: MemoryRequest is the pod's memory request before the
-                      freeze.
+                    description: MemoryRequest, MemoryLimit and CPURequest are what
+                      the pod ran with before the freeze shrank it; waking restores
+                      them.
                     type: string
                   message:
                     description: Message explains why a wake is waiting.
@@ -668,11 +619,10 @@ spec:
                     description: Node is where the frozen process lives.
                     type: string
                   since:
-                    description: Since is when the freeze began.
                     format: date-time
                     type: string
                   stage:
-                    description: Stage is Freezing, Frozen, Growing, Thawing or Killing.
+                    description: HibernationStage is where a freeze or a wake stands.
                     type: string
                   swappedBytes:
                     description: SwappedBytes is the memory moved to swap.
@@ -687,13 +637,33 @@ spec:
                   the pod.
                 format: date-time
                 type: string
+              lastCrash:
+                properties:
+                  at:
+                    format: date-time
+                    type: string
+                  exitCode:
+                    format: int32
+                    type: integer
+                  message:
+                    description: Message is the process's last output before it exited,
+                      captured by the kubelet.
+                    type: string
+                  reason:
+                    description: Reason is the container termination reason, such
+                      as OOMKilled or Error.
+                    type: string
+                required:
+                - at
+                - exitCode
+                type: object
               liveMotd:
                 description: LiveMotd is the MOTD currently advertised for the active
                   phase.
                 type: string
+              nodeName:
+                type: string
               observedGeneration:
-                description: ObservedGeneration is the spec generation this status
-                  reflects.
                 format: int64
                 type: integer
               phase:
@@ -713,32 +683,37 @@ spec:
                 - online
                 type: object
               ready:
-                description: |-
-                  Ready is true only after a successful RCON probe (loader-agnostic; a
-                  status ping is never sufficient — spec §5).
+                description: Ready is true only after a successful RCON probe; a status
+                  ping is never sufficient.
                 type: boolean
               readySignalAt:
-                description: |-
-                  ReadySignalAt is when the first RCON probe of the current run succeeded.
-                  Every Starting or Stopping pass clears it, so each start is measured once.
+                description: ReadySignalAt is the current run's first successful RCON
+                  probe, cleared by every Starting or Stopping pass.
                 format: date-time
                 type: string
+              run:
+                properties:
+                  bootID:
+                    description: BootID is the boot ID of Node, which changes when
+                      the host restarts.
+                    type: string
+                  node:
+                    type: string
+                  podUID:
+                    type: string
+                  restarts:
+                    description: Restarts is the container restart count of PodUID.
+                    format: int32
+                    type: integer
+                type: object
               startRequestedAt:
-                description: |-
-                  StartRequestedAt is when the current start attempt was first observed
-                  (the first Starting reconcile after desiredState=Running). It anchors the
-                  felis_start_duration_seconds histogram (spec §23): the operator observes
-                  ReadySignalAt-StartRequestedAt the moment readiness is first reached, then
-                  clears this on stop so the next start re-anchors. Persisted in status
-                  because the two endpoints fall in different reconcile passes.
+                description: Persist the start timestamp across reconcile passes for
+                  duration metrics; clear it on stop.
                 format: date-time
                 type: string
               stopNoticeAt:
-                description: |-
-                  StopNoticeAt is when the operator told the players on a server that it is
-                  about to stop (desiredState flipped to Stopped with players online). The stop
-                  itself waits until StopNoticeWindow has passed since then; the stamp is cleared
-                  once the server is scaled down, or when desiredState goes back to Running first.
+                description: StopNoticeAt is when players were told of the stop, which
+                  waits StopNoticeWindow after it.
                 format: date-time
                 type: string
             type: object
