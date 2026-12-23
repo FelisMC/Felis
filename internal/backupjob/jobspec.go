@@ -9,7 +9,6 @@ import (
 	"felis.lolicon.best/internal/placement"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -69,9 +68,8 @@ type JobParams struct {
 	RestoreRef      string
 	RestoreBackupID string
 	RestoreSHA256   string
-	// Live copies a read-only world to scratch before archival; StageLimit empty leaves scratch capacity uncapped.
-	Live       bool
-	StageLimit string
+	// Live copies a read-only world to scratch before archival.
+	Live bool
 
 	// Scheduled uses independent retention and cannot carry a restore.
 	Scheduled bool
@@ -255,7 +253,7 @@ func BackupJob(p JobParams) (*batchv1.Job, error) {
 		},
 	}
 	if p.Live {
-		if err := MakeLive(job, worldVolume, p.WorldsRoot, p.Image, p.StageLimit); err != nil {
+		if err := MakeLive(job, worldVolume, p.WorldsRoot, p.Image); err != nil {
 			return nil, err
 		}
 	}
@@ -263,7 +261,7 @@ func BackupJob(p JobParams) (*batchv1.Job, error) {
 }
 
 // MakeLive replaces archival input with a staged copy and marks the Job so recovery knows when game saving can resume.
-func MakeLive(job *batchv1.Job, worldVol, worldsRoot, image, stageLimit string) error {
+func MakeLive(job *batchv1.Job, worldVol, worldsRoot, image string) error {
 	spec := &job.Spec.Template.Spec
 	if len(spec.Containers) == 0 {
 		return fmt.Errorf("backup: a live backup needs the archive container")
@@ -279,14 +277,6 @@ func MakeLive(job *batchv1.Job, worldVol, worldsRoot, image, stageLimit string) 
 	if !found {
 		return fmt.Errorf("backup: the archive container does not mount %s", worldVol)
 	}
-	scratch := &corev1.EmptyDirVolumeSource{}
-	if stageLimit != "" {
-		q, err := resource.ParseQuantity(stageLimit)
-		if err != nil {
-			return fmt.Errorf("backup: stage limit %q: %w", stageLimit, err)
-		}
-		scratch.SizeLimit = &q
-	}
 	spec.InitContainers = append(spec.InitContainers, corev1.Container{
 		Name:    StageContainer,
 		Image:   image,
@@ -300,7 +290,7 @@ func MakeLive(job *batchv1.Job, worldVol, worldsRoot, image, stageLimit string) 
 		SecurityContext:          archive.SecurityContext,
 		TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
 	})
-	spec.Volumes = append(spec.Volumes, corev1.Volume{Name: stageVolume, VolumeSource: corev1.VolumeSource{EmptyDir: scratch}})
+	spec.Volumes = append(spec.Volumes, corev1.Volume{Name: stageVolume, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}})
 	if job.Labels == nil {
 		job.Labels = map[string]string{}
 	}

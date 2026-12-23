@@ -63,7 +63,7 @@ func (m *Manager) CreateBackupJob(ctx context.Context, p backupjob.JobParams) er
 	}
 	if p.Live {
 		// A running server: copy the world on its node first, then upload the copy.
-		if err := backupjob.MakeLive(job, "world", "/world", m.Image, p.StageLimit); err != nil {
+		if err := backupjob.MakeLive(job, "world", "/world", m.Image); err != nil {
 			return err
 		}
 	}

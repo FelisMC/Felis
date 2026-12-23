@@ -37,11 +37,9 @@ type Config struct {
 	CPULimit   string
 	MemLimit   string
 	// Root with DAC_OVERRIDE reads private game-owned files; omit zero FSGroup to avoid changing volume ownership.
-	RunAsUser  int64
-	RunAsGroup int64
-	FSGroup    int64
-	// StageLimit empty leaves live-backup scratch capacity uncapped; the copy still checks available space.
-	StageLimit       string
+	RunAsUser        int64
+	RunAsGroup       int64
+	FSGroup          int64
 	TTLAfterFinished time.Duration
 }
 
@@ -165,7 +163,7 @@ func (b *Backuper) BackupLive(ctx context.Context, serverName, formerOwner, reas
 		}
 		p.WorldPVC = w.Claim
 	}
-	p.Live, p.StageLimit = true, b.Config.StageLimit
+	p.Live = true
 	p.Scheduled, p.Replica = reason == ReasonScheduled, reason == ReasonReplica
 	if err := b.Jobs.CreateBackupJob(ctx, p); err != nil {
 		return "", err
