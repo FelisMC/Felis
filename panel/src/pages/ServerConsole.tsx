@@ -6,7 +6,7 @@ import { PhaseBadge } from "@/components/PhaseBadge";
 import { shownPhase, startFailure } from "@/components/phase.utils";
 import { LogConsole } from "@/components/LogConsole";
 import { ConsoleHistory } from "@/components/ConsoleHistory";
-import { Loading } from "@/components/States";
+import { Loading, NotYours } from "@/components/States";
 import { consoleStreamURL } from "@/lib/api";
 import { useConfig } from "@/lib/hooks";
 import { canCancelRetire, isReadonlyRole } from "@/lib/ownership";
@@ -30,15 +30,14 @@ export function ServerConsole() {
   const cfg = useConfig();
   const { isAdmin, isOwner } = useTier();
   const { t } = useTranslation("servers");
-  const savedLogs = canOperate && !error && data.desiredState === "Stopped" && !data.ready && !["Running", "Starting", "Stopping"].includes(data.phase);
-  const commandable = canOperate && !error && data.desiredState === "Running" && ["Starting", "Running"].includes(data.phase);
-  const streamable = canOperate && (data.phase === "Running" || data.phase === "Hibernating" || data.phase === "Hibernated" ||
-    ((data.phase === "Starting" || data.phase === "Failed") && data.startup?.logsAvailable !== false));
+  const savedLogs = !error && data.desiredState === "Stopped" && !data.ready && !["Running", "Starting", "Stopping"].includes(data.phase);
+  const commandable = !error && data.desiredState === "Running" && ["Starting", "Running"].includes(data.phase);
+  const streamable = data.phase === "Running" || data.phase === "Hibernating" || data.phase === "Hibernated" ||
+    ((data.phase === "Starting" || data.phase === "Failed") && data.startup?.logsAvailable !== false);
   const failure = startFailure(data);
   const startup = data.startup;
   const startupBlocked = startup?.stage === "failed" || startup?.reason === "Unschedulable";
   const hasTelemetry = !error && (data.phase === "Running" || data.cpuMilli != null || data.memoryBytes != null || data.disk != null);
-  const showTelemetry = canOperate && hasTelemetry;
   const retireNotice = data.retiring && (
     <RetireNotice
       name={name}
@@ -92,7 +91,10 @@ export function ServerConsole() {
     );
   }
 
-  if (isReadonlyRole(accessRole) || (!!data.protected && !canOperate)) {
+  if (!canOperate && !data.protected && !isReadonlyRole(accessRole)) {
+    return <NotYours title={t("console_not_yours_title")} body={t("console_not_yours_body")} />;
+  }
+  if (!canOperate) {
     return (
       <div className="flex flex-1 flex-col gap-3.5">
         {retireNotice}
@@ -117,7 +119,7 @@ export function ServerConsole() {
     <div className="flex min-h-0 flex-1 flex-col gap-3.5">
       {retireNotice}
       {!error && <RecoveryNotice name={name} data={data} canManage={canManage} />}
-      {showTelemetry && <LiveTelemetryStrip name={name} data={data} interactive />}
+      {hasTelemetry && <LiveTelemetryStrip name={name} data={data} interactive />}
       <Card className="dark flex min-h-96 flex-1 flex-col overflow-hidden border-zinc-800 bg-[#09090b] text-zinc-50">
         <CardContent className="flex min-h-0 flex-1 flex-col bg-[#09090b] p-0">
           {!error && data.hibernation && data.hibernation.stage !== "Killing" && (
