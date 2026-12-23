@@ -1,7 +1,10 @@
 package best.lolicon.felis.velocity;
 
-import best.lolicon.felis.link.FelisApiClient;
 import best.lolicon.felis.link.EntryPolicy;
+import best.lolicon.felis.link.EntryPolicy.Mode;
+import best.lolicon.felis.link.EntryPolicy.OfflineAction;
+import best.lolicon.felis.link.EntryPolicy.WaitingSpace;
+import best.lolicon.felis.link.FelisApiClient;
 import best.lolicon.felis.link.LinkConfig;
 import best.lolicon.felis.link.ServerView;
 
@@ -14,10 +17,12 @@ import com.velocitypowered.api.event.player.ServerPreConnectEvent;
 import com.velocitypowered.api.proxy.server.RegisteredServer;
 
 import java.nio.file.Files;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
@@ -47,7 +52,7 @@ public final class WaitingRouterTest {
         log = new Fakes.Log();
         api = new Fakes.Api();
         try {
-            FelisApiClient client = new FelisApiClient(new LinkConfig(api.url(), "t"));
+            FelisApiClient client = new FelisApiClient(new LinkConfig(api.url(), "t", Duration.ofSeconds(10), Duration.ofSeconds(10)));
             reg = new ServerRegistry(net.proxy, log.logger, "mc.test");
             reg.refresh(servers(true));
             plugin = new FelisVelocityPlugin(net.proxy, log.logger, Files.createTempDirectory("felis-routing"));
@@ -80,7 +85,7 @@ public final class WaitingRouterTest {
     private static void automaticEntry() {
         reg.refresh(servers(true));
         api.ready.put("beta", true);
-        router.setEntryPolicy(new EntryPolicy("direct", "beta", false, "disconnect", "login", ""));
+        router.setEntryPolicy(automatic(Mode.DIRECT, "beta", OfflineAction.DISCONNECT, ""));
         Fakes.FakePlayer direct = player("alpha.mc.test", false);
         assertEq("automatic direct ignores hostname and web linking", "beta", choose(direct));
         assertEq("automatic does not query link status", 0, api.count(LINK + direct.id));
@@ -91,14 +96,14 @@ public final class WaitingRouterTest {
         api.linkDown = true;
         assertEq("identity service failure fails closed", null, choose(player(null, false)));
         api.linkDown = false;
-        router.setEntryPolicy(new EntryPolicy("direct", "alpha", false, "fallback", "login", "beta"));
+        router.setEntryPolicy(automatic(Mode.DIRECT, "alpha", OfflineAction.FALLBACK, "beta"));
         api.ready.put("alpha", false);
         assertEq("offline destination uses configured fallback", "beta", choose(player(null, false)));
-        router.setEntryPolicy(new EntryPolicy("direct", "alpha", false, "disconnect", "login", ""));
+        router.setEntryPolicy(automatic(Mode.DIRECT, "alpha", OfflineAction.DISCONNECT, ""));
         assertEq("offline disconnect has no destination", null, choose(player(null, false)));
-        router.setEntryPolicy(new EntryPolicy("domain", "beta", false, "disconnect", "login", ""));
+        router.setEntryPolicy(automatic(Mode.DOMAIN, "beta", OfflineAction.DISCONNECT, ""));
         assertEq("unknown hostname uses default", "beta", choose(player("unknown.mc.test", false)));
-        router.setEntryPolicy(new EntryPolicy("direct", "alpha", false, "wake", "login", ""));
+        router.setEntryPolicy(automatic(Mode.DIRECT, "alpha", OfflineAction.WAKE, ""));
         api.ready.put("login", true);
         Fakes.FakePlayer waiting = player(null, false);
         int before = api.count("POST " + SERVERS + "alpha/wake");
@@ -136,13 +141,18 @@ public final class WaitingRouterTest {
         assertEq("automatic wake cannot bypass owner-only startup", null, choose(player(null, false)));
         api.policy.remove("alpha");
         api.ready.put("lobby", true);
-        router.setEntryPolicy(new EntryPolicy("lobby", "", false, "disconnect", "login", ""));
+        router.setEntryPolicy(automatic(Mode.LOBBY, "", OfflineAction.DISCONNECT, ""));
         assertEq("lobby mode ignores a server hostname", "lobby", choose(player("beta.mc.test", false)));
         net.proxy.unregisterServer(net.proxy.getServer("login").orElseThrow().getServerInfo());
         net.proxy.unregisterServer(net.proxy.getServer("lobby").orElseThrow().getServerInfo());
-        router.setEntryPolicy(new EntryPolicy("direct", "beta", false, "disconnect", "login", ""));
+        router.setEntryPolicy(automatic(Mode.DIRECT, "beta", OfflineAction.DISCONNECT, ""));
         assertEq("direct entry works without login or lobby registrations", "beta", choose(player(null, false)));
         router.setEntryPolicy(EntryPolicy.legacy());
+    }
+
+    // automatic is a policy that admits players without an account link and lets them wait in the login space.
+    private static EntryPolicy automatic(Mode mode, String target, OfflineAction action, String fallback) {
+        return new EntryPolicy(true, mode, target, false, action, WaitingSpace.LOGIN, fallback);
     }
 
     // "gone" is dropped by a later refresh, and "fresh" has no backend address yet.
@@ -592,14 +602,14 @@ public final class WaitingRouterTest {
         // An invite to a stopped server goes through the policy-gated wake like any other entry.
         Fakes.FakePlayer invited = player(null, true);
         invited.current = lobby;
-        router.enqueueFromInvite(invited.player, "beta");
+        router.enqueueFromCommand(invited.player, "beta");
         Fakes.await("invitee moved", () -> invited.connects.size() == 1);
         assertEq("invite to a running server: joined", List.of("beta"), List.copyOf(invited.connects));
         assertEq("invite to a running server: no wake", 0, api.count("POST " + SERVERS + "beta/wake"));
 
         Fakes.FakePlayer invitedStopped = player(null, true);
         invitedStopped.current = lobby;
-        router.enqueueFromInvite(invitedStopped.player, "zeta");
+        router.enqueueFromCommand(invitedStopped.player, "zeta");
         Fakes.await("zeta woken", () -> api.count("POST " + SERVERS + "zeta/wake") == 1);
         Fakes.await("invitee queued", () -> router.waitingCount() == 1);
         assertEq("invite to a stopped server: not moved yet", 0, invitedStopped.connects.size());
@@ -640,7 +650,7 @@ public final class WaitingRouterTest {
         Fakes.FakePlayer flaky = player(null, true);
         flaky.current = lobby;
         flaky.connectThrows = true;
-        router.enqueueFromInvite(flaky.player, "beta");
+        router.enqueueFromCommand(flaky.player, "beta");
         // The chat line is the last thing the failure path does; the requeue comes first.
         Fakes.await("unreachable: told it retries", () -> flaky.said("Couldn't reach « beta »; trying again shortly"));
         assertEq("unreachable: queued again", queued + 1, router.waitingCount());
@@ -684,7 +694,7 @@ public final class WaitingRouterTest {
         router.enqueueFromCommand(busy.player, "zeta");
         Fakes.await("busy: waiting for zeta", () -> router.waitingCount() == queued + 1);
         busy.connectThrows = true;
-        router.enqueueFromInvite(busy.player, "beta");
+        router.enqueueFromCommand(busy.player, "beta");
         Fakes.await("busy: told", () -> busy.said("Couldn't connect you to « beta ». Please try again."));
         router.tick();
         assertEq("busy: beta not dialled again", 1, busy.connects.size());
@@ -695,7 +705,7 @@ public final class WaitingRouterTest {
         Fakes.FakePlayer cancelled = player(null, true);
         cancelled.current = lobby;
         cancelled.preConnect = target -> null;
-        router.enqueueFromInvite(cancelled.player, "beta");
+        router.enqueueFromCommand(cancelled.player, "beta");
         Fakes.await("cancelled: told", () -> cancelled.said("Couldn't connect you to « beta »"));
         assertEq("cancelled: not queued", queued, router.waitingCount());
         assertEq("failed transfers counted", failed + 6, plugin.stats().total(ProxyStats.Event.TRANSFER_FAILED));
@@ -704,7 +714,7 @@ public final class WaitingRouterTest {
         Fakes.FakePlayer full = player(null, true);
         full.current = lobby;
         full.refusals.put("beta", "The server is full");
-        router.enqueueFromInvite(full.player, "beta");
+        router.enqueueFromCommand(full.player, "beta");
         Fakes.await("refused transfer: told the reason", () -> full.said("Couldn't connect you to « beta ». Reason: The server is full"));
         assertEq("refused transfer counted", failed + 7, plugin.stats().total(ProxyStats.Event.TRANSFER_FAILED));
         assertEq("refused transfer: no retry advice", false, full.said("try again"));
@@ -789,6 +799,31 @@ public final class WaitingRouterTest {
         Fakes.await("pool drained: queued", () -> router.waitingCount() == queued + 1);
         assertEq("pool drained: not told to hold on", false, turned.said("Still working"));
         router.onDisconnect(new DisconnectEvent(turned.player, DisconnectEvent.LoginStatus.SUCCESSFUL_LOGIN));
+
+        // A tick still polling the old target keeps the wait its player has meanwhile started for another server.
+        Fakes.FakePlayer switcher = player(null, true);
+        switcher.current = lobby;
+        router.enqueueFromCommand(switcher.player, "omega");
+        Fakes.await("switcher: queued", () -> router.waitingCount() == queued + 1);
+        String omegaStatus = "GET " + SERVERS + "omega/status";
+        int polls = api.count(omegaStatus);
+        CountDownLatch pollHeld = new CountDownLatch(1);
+        api.holds.put(omegaStatus, pollHeld);
+        api.ready.put("omega", true);
+        Thread tick = new Thread(router::tick);
+        tick.start();
+        Fakes.await("switcher: omega being polled", () -> api.count(omegaStatus) == polls + 1);
+        Fakes.await("switcher: queued for zeta", () -> {
+            router.enqueueFromCommand(switcher.player, "zeta");
+            return switcher.said("You're already waiting for « zeta »");
+        });
+        pollHeld.countDown();
+        tick.join();
+        api.holds.remove(omegaStatus);
+        api.ready.put("omega", false);
+        assertEq("switcher: still waiting for zeta", queued + 1, router.waitingCount());
+        assertEq("switcher: not moved to omega", 0, switcher.connects.size());
+        router.onDisconnect(new DisconnectEvent(switcher.player, DisconnectEvent.LoginStatus.SUCCESSFUL_LOGIN));
     }
 
     // The lobby is a system server, so it is not among the servers /felis go knows.
@@ -889,7 +924,7 @@ public final class WaitingRouterTest {
         }
 
         try {
-            router.setEntryPolicy(new EntryPolicy(false, "domain", "", true, "wake", "login", ""));
+            router.setEntryPolicy(new EntryPolicy(false, Mode.DOMAIN, "", true, OfflineAction.WAKE, WaitingSpace.LOGIN, ""));
             Fakes.FakePlayer ready = player("beta.mc.test", true);
             assertEq("disabled lobby: fresh connection lands on login", "login", choose(ready));
             gated(ready);
@@ -1045,8 +1080,8 @@ public final class WaitingRouterTest {
         if (addr != null) {
             api.address.put(name, addr);
         }
-        return new ServerView(name, name, ready ? "Running" : "Stopped", ready, "public",
-                "Running", ready ? "direct" : "fallback", ready ? addr : "login", 0, 20);
+        return ServerView.fromJson(Map.of("name", name, "subdomain", name, "ready", ready,
+                "endpointMode", ready ? "direct" : "fallback", "endpointAddress", ready ? addr : "login"));
     }
 
     private static void assertEq(String what, Object want, Object got) {
