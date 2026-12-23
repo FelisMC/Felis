@@ -76,8 +76,7 @@ func TestWriteCreateOnly(t *testing.T) {
 		}
 	})
 
-	// A plain write follows a link inside the root and creates what it names; a
-	// create must not, or "new file" would land somewhere the caller never named.
+	// A create must not follow a link as a plain write does, or "new file" would land somewhere the caller never named.
 	t.Run("a dangling link is refused, never followed", func(t *testing.T) {
 		symlink(t, "config/elsewhere.yml", filepath.Join(root, "dangling.yml"))
 		if res := create("dangling.yml"); res.Code != CodeExists {
@@ -112,8 +111,7 @@ func TestRemove(t *testing.T) {
 		assertAbsent(t, filepath.Join(root, "plugins"))
 	})
 
-	// A link is removed itself. With a trailing slash the kernel would resolve
-	// it to the folder it names, whose contents would then go instead.
+	// With a trailing slash the kernel would resolve the link and delete the contents of the folder it names.
 	t.Run("a link, never what it points at", func(t *testing.T) {
 		keep := filepath.Join(root, "keep")
 		if err := os.MkdirAll(keep, 0o755); err != nil {
@@ -199,8 +197,7 @@ func TestRename(t *testing.T) {
 		assertAbsent(t, filepath.Join(root, "plugins"))
 	})
 
-	// A trailing slash would make the kernel act on what a link names; the link is
-	// what was asked for.
+	// With a trailing slash the kernel would act on what the link names.
 	t.Run("a link moves itself, never what it names", func(t *testing.T) {
 		root, _ := worldRoot(t)
 		if err := os.MkdirAll(filepath.Join(root, "keep"), 0o755); err != nil {
@@ -263,8 +260,7 @@ func TestRename(t *testing.T) {
 		mustRead(t, filepath.Join(root, "config", "paper.yml"))
 	})
 
-	// read withholds these by name, so under another name they would come back
-	// whole. Every spelling of them, and every way of reaching them, is refused.
+	// A read withholds these by name, so every spelling of them and every way of reaching them is refused.
 	t.Run("the paths read guards cannot move", func(t *testing.T) {
 		root, _ := worldRoot(t)
 		if err := os.WriteFile(filepath.Join(root, "config", "paper-global.yml"), []byte("secret: k"), 0o644); err != nil {
@@ -287,8 +283,7 @@ func TestRename(t *testing.T) {
 		mustRead(t, filepath.Join(root, "server.properties"))
 	})
 
-	// When the guarded name is itself a link, what it names is guarded too, and so
-	// is the link.
+	// When the guarded name is itself a link, both the link and what it names are guarded.
 	t.Run("the target of a guarded link cannot move", func(t *testing.T) {
 		root, _ := worldRoot(t)
 		if err := os.Rename(filepath.Join(root, "config"), filepath.Join(root, "real-config")); err != nil {
@@ -299,8 +294,7 @@ func TestRename(t *testing.T) {
 			t.Fatal(err)
 		}
 		symlink(t, "real.properties", filepath.Join(root, "server.properties"))
-		// The links themselves too: under another name, a read would follow one to
-		// what it guards.
+		// Under another name, a read would follow the link to what it guards.
 		for _, from := range []string{"real-config", "real.properties", "config", "server.properties"} {
 			if res := rename(t, root, from, "moved"); res.Code != CodeBadPath {
 				t.Errorf("%s: code = %q, want %q", from, res.Code, CodeBadPath)
@@ -338,8 +332,7 @@ func TestRename(t *testing.T) {
 	})
 }
 
-// fakeSource is an upload's bytes as the Job would fetch them. landed counts
-// the reports that they are in place.
+// fakeSource is an upload's bytes as the Job would fetch them; landed counts the reports that they are in place.
 type fakeSource struct {
 	body    string
 	opened  int
@@ -489,8 +482,7 @@ func TestUpload(t *testing.T) {
 		}
 	})
 
-	// Anything that says the bytes did not arrive intact is the Job failing, not a
-	// caller mistake, and whatever was at the path stays exactly as it was.
+	// Bytes that did not arrive intact fail the Job and leave whatever was at the path as it was.
 	t.Run("a broken transfer is an error and changes nothing", func(t *testing.T) {
 		for name, u := range map[string]func(*fakeSource) *Upload{
 			"short":         func(s *fakeSource) *Upload { return s.upload(int64(len(jar))+1, digest([]byte(jar))) },

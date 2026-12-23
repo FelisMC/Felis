@@ -90,8 +90,7 @@ func cmdRestore(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// refWithinRoot reports whether ref resolves to a path inside root. Both are
-// cleaned first so "/backups/../etc/passwd" cannot slip through.
+// refWithinRoot cleans both paths first, so "/backups/../etc/passwd" cannot slip through.
 func refWithinRoot(ref, root string) bool {
 	cleanRoot := filepath.Clean(root)
 	cleanRef := filepath.Clean(ref)

@@ -78,8 +78,7 @@ func TestPruneDropsRowsSpentLongerThanGrace(t *testing.T) {
 		mustExec(t, `INSERT INTO account_link_codes (code, mc_uuid, expires_at) VALUES ($1, $2, $3)`,
 			id(r.name), testUUID(t), r.expires)
 	}
-	// A migration abandoned a month ago goes; one touched recently stays, and a
-	// redeemed one is the record of the move and stays however old it is.
+	// A migration abandoned a month ago goes; a recent or redeemed one stays.
 	mustExec(t, `INSERT INTO account_migrations (id, source_user_id, state, created_at, updated_at) VALUES ($1, $2, 'initiated', $3, $3)`,
 		id("mig-stale"), src1.ID, old)
 	mustExec(t, `INSERT INTO account_migrations (id, source_user_id, state, created_at, updated_at) VALUES ($1, $2, 'confirmed', $3, $4)`,

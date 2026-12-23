@@ -125,8 +125,7 @@ type ServerSchedules interface {
 
 	// DueSchedules includes enabled live-server schedules due by horizon and all runs in progress.
 	DueSchedules(ctx context.Context, horizon time.Time) ([]DueSchedule, error)
-	// ClaimScheduleRun counts the run and advances next only for a due run; nil due starts a manual run.
-	// A one-time schedule or one reaching MaxRuns gets no next run.
+	// ClaimScheduleRun advances next only for a due run, never past a one-time or MaxRuns limit; nil due starts a manual run.
 	ClaimScheduleRun(ctx context.Context, id int64, due, next *time.Time, now time.Time) (bool, error)
 	// AdvanceScheduleRun requires the run to be at from and records resume and any nonempty result.
 	AdvanceScheduleRun(ctx context.Context, id int64, from, to RunPos, resume bool, result, detail string, now time.Time) (bool, error)

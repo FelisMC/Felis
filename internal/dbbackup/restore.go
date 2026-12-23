@@ -182,7 +182,6 @@ type RestoreOptions struct {
 	Log              io.Writer
 }
 
-// ErrClientsConnected prevents restore while other database clients are connected.
 var ErrClientsConnected = errors.New("other clients are connected to the database")
 
 // Restore replaces database contents atomically and returns the manifest and optional safety-bundle path.
@@ -281,8 +280,7 @@ func otherClients(ctx context.Context, c conn, t Tools) (int, error) {
 
 const dropOwned = "DROP OWNED BY CURRENT_USER;\n"
 
-// Emit COMMIT only after pg_restore succeeds; producer failure must roll back the partial stream.
-// pg_restore reads the archive on stdin, sequentially, the only way in under Tools.Exec.
+// COMMIT follows only a successful pg_restore, so a producer failure rolls the partial stream back.
 func replay(ctx context.Context, c conn, t Tools, dump string) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

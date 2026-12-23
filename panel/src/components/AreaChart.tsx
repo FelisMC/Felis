@@ -24,10 +24,7 @@ function formatAxisStart(
   return t("chart_since_minutes", { count: Math.max(minutes, 1) });
 }
 
-/**
- * AreaChart draws the last hour of one series up to now. The time axis starts at the oldest sample
- * held, so a fresh start fills the width; max fixes the top of the scale, otherwise the peak sets it.
- */
+/** AreaChart starts its time axis at the oldest sample held, so a fresh start fills the width; without max the peak sets the scale. */
 export function AreaChart({
   points,
   label,

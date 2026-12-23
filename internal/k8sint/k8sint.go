@@ -22,7 +22,6 @@ func Namespace() string {
 	return "felis"
 }
 
-// ServiceAccount is the user name the release's service account authenticates as.
 func ServiceAccount(name string) string {
 	return "system:serviceaccount:" + Namespace() + ":" + name
 }
@@ -48,7 +47,6 @@ func As(t testing.TB, user string, groups ...string) client.Client {
 	return client.NewDryRunClient(cl)
 }
 
-// AsServiceAccount acts as the release's service account name.
 func AsServiceAccount(t testing.TB, name string) client.Client {
 	return As(t, ServiceAccount(name), "system:serviceaccounts", "system:serviceaccounts:"+Namespace())
 }

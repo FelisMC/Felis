@@ -163,7 +163,6 @@ func velocityLink(cfg *config.Config, panelPort int) map[string]string {
 	}
 }
 
-// checkVelocityLink reports whether felis-velocity's console names match want.
 func checkVelocityLink(ctx context.Context, cl client.Client, ns string, want domainNames, add addCheck) {
 	var cm corev1.ConfigMap
 	err := cl.Get(ctx, client.ObjectKey{Namespace: ns, Name: velocityLinkConfigMap}, &cm)

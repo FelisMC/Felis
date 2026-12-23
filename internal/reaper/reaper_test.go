@@ -14,14 +14,12 @@ import (
 	"felis.lolicon.best/internal/backup"
 )
 
-// testNow is the frozen clock for every hermetic case. Idle is expressed as an
-// offset back from here.
+// Idle time is an offset back from testNow.
 var testNow = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
 func idleBy(d time.Duration) time.Time { return testNow.Add(-d) }
 
-// recorder captures the cross-fake call order so a test can assert the strict
-// hold→archive→insert→deletePVC→release→audit→unhold sequence of red line ④.
+// recorder captures the call order across the fakes.
 type recorder struct{ events []string }
 
 func (r *recorder) add(e string) { r.events = append(r.events, e) }
@@ -50,8 +48,7 @@ func (f *fakeArchiver) Archive(_ context.Context, server, _ string) (backup.Arch
 	return backup.Archived{Ref: backup.ArchiveRef(ref), Size: 10, SHA256: "sha-" + ref}, nil
 }
 
-// checkingArchiver is a fakeArchiver that also reads archives back
-// (backup.Verifier) and sweeps its store (backup.Sweeper).
+// checkingArchiver also reads archives back (backup.Verifier) and sweeps its store (backup.Sweeper).
 type checkingArchiver struct {
 	*fakeArchiver
 	corrupt   map[string]bool // Refs that fail to read back.
@@ -277,8 +274,7 @@ func (s *fakeStore) ReleaseWorld(_ context.Context, name string, at time.Time, c
 	return nil
 }
 
-// DeleteServerRow drops the row from the listing, as deleted_at does, and only
-// when it asks for its deletion (PGStore's condition).
+// DeleteServerRow drops the row only when it asks for its deletion, as PGStore does.
 func (s *fakeStore) DeleteServerRow(_ context.Context, name string, _ time.Time) error {
 	if s.deleteErr != nil {
 		return s.deleteErr
@@ -621,7 +617,7 @@ func TestCapacityEvictsOldestThenReaps(t *testing.T) {
 	cfg.MaxLocalBytes = 100
 	r, st, _, ar := newReaper(cfg,
 		Candidate{Name: "epsilon", OwnerID: "user-5", LastActiveAt: idleBy(20 * Day)})
-	// Two present backups of 75 each = 150 > 100. Oldest must be evicted first.
+	// Two present backups of 75 exceed the cap of 100, so the oldest goes.
 	st.backups = []*fakeBackup{
 		{id: "old", server: "zzz", ref: "ref-old", reason: "manual", size: 75, status: "present", createdAt: idleBy(40 * Day), expires: testNow.Add(30 * Day)},
 		{id: "new", server: "yyy", ref: "ref-new", reason: "manual", size: 75, status: "present", createdAt: idleBy(5 * Day), expires: testNow.Add(60 * Day)},
@@ -710,7 +706,7 @@ func TestCapacityEvictionOrderSparesSoleCopies(t *testing.T) {
 		t.Fatalf("summary = %+v, want 1 evicted, 1 reaped", sum)
 	}
 
-	// Over a cap of 50 with only reaper archives left: both stay, even the off-site-copied one, and the idle world waits.
+	// With only reaper archives left over the cap, both stay and the idle world waits.
 	cfg.MaxLocalBytes = 50
 	r2, st2, cl2, _ := newReaper(cfg,
 		Candidate{Name: "iota", OwnerID: "user-9", LastActiveAt: idleBy(20 * Day)})
@@ -751,8 +747,6 @@ func TestExpiredBackupsDeleted(t *testing.T) {
 	}
 }
 
-// checking swaps the fixture's archiver for one that reads archives back and
-// sweeps.
 func checking(r *Reaper, ar *fakeArchiver) *checkingArchiver {
 	c := &checkingArchiver{fakeArchiver: ar, corrupt: map[string]bool{}}
 	r.Archiver = c

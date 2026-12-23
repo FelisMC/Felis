@@ -77,7 +77,7 @@ func cmdFiles(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if err := fileedit.Print(stdout, res); err != nil {
-		// The result exists but could not be delivered. Exiting non-zero is the only signal left: felis-api would otherwise find no marked line and have to guess why.
+		// The result could not be delivered, and a non-zero exit is the only signal left for felis-api.
 		fmt.Fprintf(stderr, "felis files: %v\n", err)
 		return 1
 	}
@@ -99,8 +99,7 @@ func attachFileRequestPayload(req *fileedit.Request, sourceURL, sum string, size
 		}
 		req.Content, req.ContentSHA256 = content, sum
 	case fileedit.OpWrite:
-		// The content's SHA-256 comes with it, so bytes that changed on the way
-		// to this Job are refused rather than written (Request.ContentSHA256).
+		// The content's SHA-256 comes with it, so bytes changed on the way to this Job are refused (Request.ContentSHA256).
 		if sum == "" {
 			fmt.Fprintln(stderr, "felis files: a write needs --sha256")
 			return nil, 2
@@ -131,8 +130,7 @@ func attachFileRequestPayload(req *fileedit.Request, sourceURL, sum string, size
 			Open: func() (io.ReadCloser, error) { return fetchUpload(ctx, sourceURL, token) },
 			Landed: func() {
 				if err := reportLanded(ctx, sourceURL, token); err != nil {
-					// The file is in place; felis-api drops its copy when it
-					// has sat idle long enough, and the panel cancels it too.
+					// The file is in place, so a failure here only leaves felis-api's copy to expire on its own.
 					fmt.Fprintf(stderr, "felis files: tell felis-api the upload landed: %v\n", err)
 				}
 			},
@@ -179,7 +177,7 @@ func fetchUpload(ctx context.Context, url, token string) (io.ReadCloser, error) 
 	return resp.Body, nil
 }
 
-// reportLanded tells felis-api the upload landed (DELETE with the same token), so it drops the staged copy. One try: the file has landed whatever the answer.
+// reportLanded tells felis-api to drop the staged copy; one try, because the file has landed whatever the answer.
 func reportLanded(ctx context.Context, url, token string) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()

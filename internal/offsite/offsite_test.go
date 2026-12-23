@@ -103,8 +103,7 @@ type memBucket struct {
 	// stall holds keys whose upload never finishes: Put waits out its context.
 	stall map[string]bool
 	// started lists every Put in the order it began.
-	started []string
-	// modified is what List reports as each key's modification time.
+	started  []string
 	modified map[string]time.Time
 	// getErr fails Get for a key the way an unreachable bucket would.
 	getErr map[string]error
@@ -254,8 +253,7 @@ func writeFile(t *testing.T, dir, name string, size int) []byte {
 
 var now = time.Date(2026, 9, 24, 12, 0, 0, 0, time.UTC)
 
-// newSyncer syncs into a bucket that already records its key, as every bucket
-// does after its first run.
+// newSyncer syncs into a bucket that already records its key, as every bucket does after its first run.
 func newSyncer(t *testing.T, cat *fakeCatalog) (*Syncer, *memBucket) {
 	t.Helper()
 	b := newMemBucket()

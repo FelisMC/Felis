@@ -23,8 +23,7 @@ public final class LinkCodeCardTest {
             List<Component> links = card.get(2).children();
             assertEq(lang + "one link", 1, links.size());
             Component link = links.get(0);
-            // Checked by equals alone: printing a ClickEvent needs examination-string,
-            // which this classpath leaves out, so a mismatch would die in toString.
+            // Compared by equals alone, because ClickEvent#toString needs examination-string, which this classpath leaves out.
             assertTrue(lang + "the link opens the panel", ClickEvent.openUrl(URL).equals(link.clickEvent()));
             assertEq(lang + "the link looks like one", TextDecoration.State.TRUE, link.decoration(TextDecoration.UNDERLINED));
             assertTrue(lang + "the link says what a click does", link.hoverEvent() != null);

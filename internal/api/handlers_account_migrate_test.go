@@ -154,7 +154,6 @@ func TestMigrateGuards(t *testing.T) {
 	ih := mk(src).InternalHandler()
 	ehSrc := mk(src).ExternalHandler()
 
-	// start on an unlinked UUID → 404 not_linked.
 	if w := startMigrate(t, ih, "00000000-0000-0000-0000-000000000000"); w.Code != http.StatusNotFound || decodeErr(t, w) != "not_linked" {
 		t.Fatalf("start unlinked: code = %d body %s, want 404 not_linked", w.Code, w.Body.String())
 	}

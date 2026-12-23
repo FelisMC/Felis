@@ -35,8 +35,7 @@ const DIALOG_SIZE_CLASS = {
 export const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
-    /** Hide the corner ✕. Use when a dialog must not be dismissed mid-operation
-     *  (pair with an onOpenChange guard) so the close affordance isn't left inert. */
+    /** Hide the corner close button while a dialog must not be dismissed; pair it with an onOpenChange guard. */
     hideClose?: boolean;
     size?: keyof typeof DIALOG_SIZE_CLASS;
     scrollable?: boolean;

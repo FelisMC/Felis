@@ -21,8 +21,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
-// HoldWorld against a fake API server, which honours resourceVersion on the
-// optimistic-lock patches the lock is written with.
+// The fake API server honours resourceVersion on the optimistic-lock patches the lock is written with.
 
 func holdServer(desired v1alpha1.DesiredState, phase v1alpha1.Phase) *v1alpha1.MinecraftServer {
 	return &v1alpha1.MinecraftServer{

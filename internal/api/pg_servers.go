@@ -200,7 +200,7 @@ func (p *PGRepo) resizeServer(ctx context.Context, name string, to ResourceSpec,
 	if err != nil {
 		return ResourceSpec{}, false, err
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	defer tx.Rollback()
 
 	var owner sql.NullString
 	switch err := tx.QueryRowContext(ctx,
@@ -245,7 +245,7 @@ func (p *PGRepo) ClaimServer(ctx context.Context, name, userID string) (bool, er
 	if err != nil {
 		return false, err
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	defer tx.Rollback()
 
 	// Serializes this user's claims so the quota aggregate and the ownership write see one state.
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, userID); err != nil {
@@ -354,7 +354,7 @@ func (p *PGRepo) CancelRetire(ctx context.Context, name string, mayCancelDelete 
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	defer tx.Rollback()
 	var deleteServer bool
 	switch err := tx.QueryRowContext(ctx,
 		`SELECT retire_delete FROM servers WHERE name = $1 AND deleted_at IS NULL FOR UPDATE`,
@@ -379,7 +379,7 @@ func (p *PGRepo) RecordJoin(ctx context.Context, name, mcUUID string) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	defer tx.Rollback()
 
 	res, err := tx.ExecContext(ctx,
 		`UPDATE servers SET last_active_at = now(), warned_3d_at = NULL, warned_1d_at = NULL
@@ -510,7 +510,7 @@ func (p *PGRepo) SeedServer(ctx context.Context, name, subdomain string, cpuMill
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	defer tx.Rollback()
 
 	var seeded string
 	err = tx.QueryRowContext(ctx,

@@ -80,7 +80,6 @@ func (c *inClusterNodeControl) dbTask(ctx context.Context, req nodecontrol.Reque
 	return c.runJob(ctx, job, out)
 }
 
-// dbActionJob is the Job that runs the database action for a task.
 func (c *inClusterNodeControl) dbActionJob(ctx context.Context, action nodecontrol.Action, taskID, bundle string) (*batchv1.Job, error) {
 	switch action {
 	case nodecontrol.ActionDBBackup:
@@ -164,7 +163,6 @@ func (c *inClusterNodeControl) waitJob(ctx context.Context, name string) (bool, 
 	}
 }
 
-// copyJobLog writes the log of the Job's newest pod.
 func (c *inClusterNodeControl) copyJobLog(ctx context.Context, name string, out io.Writer) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()

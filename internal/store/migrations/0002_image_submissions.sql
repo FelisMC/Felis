@@ -16,7 +16,6 @@ CREATE TABLE image_submissions (
   reviewed_at   timestamptz
 );
 
--- The admin review queue scans by status (pending first); the per-user index
--- serves the "my submissions" list.
+-- The admin review queue scans by status, "my submissions" by user.
 CREATE INDEX image_submissions_status_idx       ON image_submissions (status, created_at);
 CREATE INDEX image_submissions_submitted_by_idx ON image_submissions (submitted_by, created_at DESC);

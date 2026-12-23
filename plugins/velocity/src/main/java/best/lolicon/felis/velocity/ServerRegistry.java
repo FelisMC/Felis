@@ -53,16 +53,13 @@ final class ServerRegistry {
             }
             ensureRegistered(v);
         }
-        // Drop servers that vanished from a successful fetch (iterate a snapshot so
-        // deregister can mutate byName underneath us).
+        // Iterate a copy, because deregister changes byName.
         for (String name : new ArrayList<>(byName.keySet())) {
             if (!seen.contains(name)) {
                 deregister(name);
             }
         }
-        // The fetch is the whole truth for host routing too: a subdomain a server gave
-        // up (renamed, or gone with the server) stops routing, not only one another
-        // server took over.
+        // A subdomain no server holds any more stops routing.
         subdomainToName.putAll(subdomains);
         subdomainToName.keySet().retainAll(subdomains.keySet());
     }
@@ -138,9 +135,7 @@ final class ServerRegistry {
         if (idx > 0 && idx < addr.length() - 1) {
             try {
                 int port = Integer.parseInt(addr.substring(idx + 1));
-                // Keep address parsing side-effect-free; Velocity resolves hostnames
-                // at connect time. Bootstrap deployments normally advertise a
-                // host-routable Service ClusterIP here.
+                // Unresolved, because Velocity resolves hostnames at connect time.
                 return InetSocketAddress.createUnresolved(addr.substring(0, idx), port);
             } catch (NumberFormatException ignored) {
                 // not host:port → fall through to the default Minecraft port

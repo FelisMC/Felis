@@ -1,7 +1,6 @@
 package main
 
-// Felis-nano is login control for a network Felis does not run: hasJoined over Mojang and
-// the auth sources, sign-in, accounts and the proxy plugin's calls, kept in PostgreSQL.
+// Felis-nano is login control for a network Felis does not run: hasJoined, sign-in and accounts, kept in PostgreSQL.
 
 import (
 	"context"
@@ -174,8 +173,7 @@ type nanoListener struct {
 	tls *tlsFiles
 }
 
-// nanoDrainTimeout outlasts the source scan of any realistic list (each source is given
-// five seconds) and stays well inside systemd's default 90-second stop timeout.
+// nanoDrainTimeout outlasts a scan of any realistic source list and stays inside systemd's 90-second stop timeout.
 const nanoDrainTimeout = 30 * time.Second
 
 // serveNano drains in-flight logins on SIGTERM so a restart does not cut an upstream authentication call short.

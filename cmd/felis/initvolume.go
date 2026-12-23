@@ -46,8 +46,7 @@ func cmdInitVolume(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// chownResult tallies one walk; failures is capped so a volume of thousands of
-// unownable files cannot flood the pod log.
+// chownResult caps failures, so a volume of unownable files cannot flood the pod log.
 type chownResult struct {
 	checked  int
 	changed  int
@@ -72,8 +71,7 @@ func chownTree(root *os.Root, uid, gid int, chown func(name string, uid, gid int
 				return walkErr
 			}
 			fail(name, walkErr)
-			// A directory that cannot be listed is skipped as a whole; a file
-			// error has nothing below it to skip.
+			// A directory that cannot be listed is skipped as a whole; a file error has nothing below it to skip.
 			if d != nil && d.IsDir() {
 				return fs.SkipDir
 			}

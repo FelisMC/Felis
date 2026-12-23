@@ -11,28 +11,22 @@ import type { Identity } from "./types";
 import { ACCESS_REFUSED_EVENT, api, SESSION_EXPIRED_EVENT } from "./api";
 import { deriveAuth, isTeamModeBlocked, isUnauthorized, type AuthState } from "./auth";
 
-// Only 401 signs out; missing or malformed identity flags grant no elevated role.
-// Revalidate on protected-route errors, focus, and visibility changes without unmounting the app.
+// Only 401 signs out, and missing or malformed identity flags grant no elevated role.
 
 export interface TierState extends AuthState {
-  /** Owner (platform-level, one above admin) — exposed so nav can show the Users
-   *  section only to the owner identity. Computed server-side, fail-closed. */
+  /** The platform-level role above admin, computed by the server. */
   isOwner: boolean;
-  /** Re-fetch /me and recompute the auth state. Awaitable so callers can sequence a
-   *  navigation after the context has settled (login → refresh → redirect). */
+  /** Awaitable, so a caller can navigate after the context has settled. */
   refresh: () => Promise<void>;
-  /** Re-read /me in the background, keeping the app mounted. A 401 signs the
-   *  person out (with sessionEnded set); any other failure changes nothing. */
+  /** Re-reads /me with the app mounted; a 401 signs out with sessionEnded set, and any other failure changes nothing. */
   revalidate: () => Promise<void>;
   /** True once a signed-in session was found to have ended (expired or revoked). */
   sessionEnded: boolean;
 }
 
-// A tab returning to view re-checks /me at most this often; a 401 from a real
-// call re-checks at once.
+// A tab returning to view re-checks /me at most this often.
 const REVALIDATE_EVERY_MS = 60_000;
-// A role refusal from a real call re-checks at most this often, so a page that
-// keeps polling a refused route does not re-read /me on every tick.
+// A role refusal re-checks at most this often, so polling a refused route does not re-read /me every time.
 export const ACCESS_RECHECK_MS = 10_000;
 
 const TierContext = createContext<TierState>({
@@ -53,8 +47,7 @@ export function TierProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<unknown>(null);
   const [loading, setLoading] = useState(true);
 
-  // A monotonic ticket guards against out-of-order refreshes (e.g. a logout's /me
-  // resolving after a subsequent login's): only the latest call commits its result.
+  // Only the latest call commits its result, so a logout's late /me cannot undo a newer login.
   const seq = useRef(0);
 
   const [sessionEnded, setSessionEnded] = useState(false);
@@ -76,8 +69,7 @@ export function TierProvider({ children }: { children: ReactNode }) {
         setSessionEnded(false);
       }
     } catch (e) {
-      // Keep the error so deriveAuth can tell a 401 (→ login) from a transient
-      // failure (→ stay functional). Identity is cleared either way.
+      // deriveAuth needs the error to tell a 401 from a transient failure.
       if (ticket === seq.current) {
         identityRef.current = null;
         setIdentity(null);
@@ -93,8 +85,7 @@ export function TierProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const revalidate = useCallback(async () => {
-    // A refresh in flight answers the same question and owns the loading flag;
-    // bumping the ticket under it would leave the spinner up for good.
+    // A refresh in flight owns the loading flag, and bumping the ticket under it would leave the spinner up for good.
     if (loadingRef.current || revalidating.current) return;
     revalidating.current = true;
     const ticket = ++seq.current;

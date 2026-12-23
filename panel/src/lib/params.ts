@@ -1,8 +1,6 @@
-// Reject invalid decoded router parameters before constructing API requests.
-// api.ts's urlPath encodes and refuses on its own; this keeps a crafted link from reaching a page at all.
+// Refuses a crafted link before a page builds any request from it.
 
-/** Server names are DNS-1123 labels; internal/naming holds the stricter rule a
- *  new server's name must meet, so every existing server fits this one. */
+/** Server names are DNS-1123 labels; the stricter rule for new names is in internal/naming. */
 export const SERVER_NAME_PARAM = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 
 /** User ids are opaque: 32 hex characters or a UUID today. */

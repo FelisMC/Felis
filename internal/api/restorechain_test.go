@@ -135,7 +135,7 @@ func TestRestoreStartsWithSafetySnapshot(t *testing.T) {
 		repo.byName["creative"] = &ServerRecord{Name: "creative", OwnerID: "owner2"}
 		repo.backups[0].view.SizeBytes = 500
 		a.BackupStoreCap = 1000
-		// Refused while still running, so the panel never stops a server for a restore that cannot happen.
+		// Refused while the server still runs, before anything stops it.
 		srv := a.Cluster.(*fakeCluster).byName["survival"]
 		srv.Phase, srv.Ready, srv.DesiredState = "Running", true, string(v1alpha1.DesiredRunning)
 		w := do(a.ExternalHandler(), "POST", path, `{"backup_id":"bk1"}`, jsonHeader)

@@ -90,8 +90,7 @@ var (
 	podDBInterval = time.Second
 )
 
-// openPodStore is openStore for felis-api and the reaper and backup Jobs, whose first
-// dial comes milliseconds after their pod starts.
+// openPodStore retries the first dial, which comes milliseconds after the pod starts.
 func openPodStore(ctx context.Context, url, prog string, stderr io.Writer) (*store.PostgresDriver, error) {
 	drv, err := store.OpenRetrying(ctx, url, podDBWindow, podDBInterval, func(err error) {
 		fmt.Fprintf(stderr, "felis %s: %v; retrying (a pod that has just started waits for the network policy to admit it)\n", prog, err)
@@ -102,8 +101,7 @@ func openPodStore(ctx context.Context, url, prog string, stderr io.Writer) (*sto
 	return checkSchema(ctx, drv, false)
 }
 
-// checkSchema closes drv and fails when its schema is not the one this build was
-// written against (see openStore).
+// checkSchema closes drv when it fails.
 func checkSchema(ctx context.Context, drv *store.PostgresDriver, allowPending bool) (*store.PostgresDriver, error) {
 	s, err := store.ReadSchema(ctx, drv)
 	if err == nil {

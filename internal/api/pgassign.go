@@ -72,7 +72,7 @@ func (p *PGRepo) AssignServer(ctx context.Context, name, userID string, res Reso
 	if err != nil {
 		return "", nil, err
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	defer tx.Rollback()
 
 	// The same per-user lock as claims keeps the quota sums and the ownership write consistent.
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, userID); err != nil {

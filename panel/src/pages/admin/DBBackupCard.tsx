@@ -83,9 +83,7 @@ export function DBBackupCard({ onBackup, backupBusy = false, offsite, cluster = 
   const last = data?.last ?? null;
   const maxAgeHours = data ? Math.round(data.max_age_seconds / 3600) : 26;
   const serversError = last?.servers_error ?? "";
-  // Stale goes by the daily timer's newest bundle. When the newest record is
-  // another kind, the alarm names the timer and leaves that bundle's own age
-  // alone: it can still be restored from.
+  // Stale refers to the daily timer's newest bundle, so when the newest record is another kind the alarm names the timer.
   const lastIsDaily = last?.label === "daily";
 
   const state = recordState(data, error, last !== null);

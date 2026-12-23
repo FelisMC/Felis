@@ -29,8 +29,7 @@ export function ConfirmFooter({
   return (
     <DialogFooter className={className}>
       {children}
-      {/* Backing out stays open whenever nothing is in flight: a form with nothing to
-          save yet, or a confirm that is not allowed, is still one to cancel. */}
+      {/* Cancelling stays possible whenever nothing is in flight, even while the confirm is not allowed. */}
       <Button variant="outline" onClick={onCancel} disabled={loading}>
         {cancelLabel}
       </Button>

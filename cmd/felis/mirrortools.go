@@ -19,8 +19,7 @@ import (
 	"felis.lolicon.best/internal/store"
 )
 
-// defaultBuildToolsStatus is where mirror-build-tools records its last run; the
-// watchdog reads it to tell a vulnerability DB that stopped refreshing.
+// defaultBuildToolsStatus records mirror-build-tools' last run, from which the watchdog tells a stale vulnerability database.
 const defaultBuildToolsStatus = "/var/lib/felis/build-tools/status.json"
 
 var readCustomImages = readCustomImagesSetting
@@ -153,8 +152,6 @@ func resolveIncludeBuildTools(ctx context.Context, mode string, cfg *config.Conf
 	}
 }
 
-// mirroredTools are the build tools and the servers' runtime images, every
-// image this command copies.
 func mirroredTools() []build.Tool {
 	return append(append([]build.Tool{}, build.Tools...), build.RuntimeImages...)
 }

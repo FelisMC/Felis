@@ -1,6 +1,5 @@
 #!/bin/bash
-# Seed columns supported by the oldest release and compare the same projection after upgrading.
-# Use spent credentials and no live server rows so seed data cannot trigger work.
+# Seed only columns the oldest release has, with spent credentials and no live server, so nothing acts on the rows.
 set -euo pipefail
 
 phase="${1:?usage: e2e_seed.sh seed|check}"
@@ -15,8 +14,7 @@ fails=0
 pass() { printf 'PASS %s\n' "$*"; }
 fail() { printf 'FAIL %s\n' "$*"; fails=$((fails + 1)); }
 
-# db_where says where the platform's database lives: in felis-postgres once the install
-# has it, else in the host PostgreSQL a release before it ran.
+# db_where names the database's home: felis-postgres once the install has it, else the host PostgreSQL of an older release.
 db_where() {
   if "${KUBECTL[@]}" -n felis get deploy/felis-postgres >/dev/null 2>&1; then
     echo pod
@@ -37,8 +35,7 @@ db_psql() { # where
   esac
 }
 
-# snapshot prints every seeded row, one table after the other, each in key order. The host
-# server's time zone is the host's and the pod's is UTC, so timestamps print in UTC.
+# snapshot prints every seeded row in key order, with timestamps in UTC because the host and the pod differ in time zone.
 snapshot() { # where
   db_psql "$1" <<'EOF'
 SET TimeZone = 'UTC';
@@ -69,8 +66,7 @@ SELECT 'op_login_requests ' || row(id, user_id, email, expires_at, created_at, c
 EOF
 }
 
-# Include quoted, escaped, binary, and Unicode values to detect lossy backup/restore.
-# Rows the retention sweep judges by age are dated now.
+# Quoted, escaped, binary and Unicode values reveal a lossy backup; rows the retention sweep judges by age are dated now.
 seed() {
   local where before t
   where="$(db_where)"
@@ -133,8 +129,7 @@ EOF
   done
 }
 
-# check_upgrade reads the seeded rows from felis-postgres and compares them with what the
-# release's database held. A database the upgrade moved off the host also left the marker.
+# check_upgrade compares the seeded rows in felis-postgres with the release's own; a database moved off the host also leaves a marker.
 check_upgrade() {
   local where after seq
   if [ ! -s "${STATE_DIR}/before" ]; then
@@ -163,8 +158,7 @@ check_upgrade() {
     fail "the seeded rows changed across the upgrade (< release, > felis-postgres):"
     diff "${STATE_DIR}/before" <(printf '%s\n' "$after") || true
   fi
-  # A restore that loses a sequence's position hands out ids that are taken: the next
-  # audit row would fail on its primary key.
+  # A restore that loses a sequence's position would fail the next audit row on its primary key.
   seq="$(db_psql pod <<<"SELECT coalesce(pg_sequence_last_value(pg_get_serial_sequence('audit_logs', 'id')::regclass), 0) >= (SELECT max(id) FROM audit_logs)")" || seq=error
   if [ "$seq" = t ]; then
     pass "audit_logs' id sequence is past every seeded id"

@@ -42,8 +42,7 @@ public final class ControlPolicyTest {
         expect("login ListRequest", ControlPolicy.Verdict.TYPE_NOT_ALLOWED, "login", ControlFrame.listRequest());
     }
 
-    // The reported hole: a server owner's plugin on "alpha" sending menu frames for
-    // whoever stands there, or releasing players from the gate.
+    // A server owner's plugin on "alpha" may not send menu frames for whoever stands there or release players from the gate.
     private static void userBackendsAreRefusedWhateverTheySend() {
         for (ControlFrame f : new ControlFrame[] {
                 ControlFrame.claimRequest("visitor", "beta"),
@@ -74,7 +73,6 @@ public final class ControlPolicyTest {
         assertTrue("wellFormed ok", ControlPolicy.wellFormed("abc-1"));
         assertTrue("wellFormed slash", !ControlPolicy.wellFormed("a/b"));
     }
-
 
     private static void expect(String what, ControlPolicy.Verdict want, String source, ControlFrame f) {
         ControlPolicy.Verdict got = POLICY.check(source, f);

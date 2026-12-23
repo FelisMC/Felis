@@ -46,7 +46,6 @@ const (
 	// Allow the daily backup interval plus timer jitter and a margin.
 	maxBackupAge = 26 * time.Hour
 	maxReaperAge = 26 * time.Hour
-	// maxScanDBAge bounds the age of vulnerability data used by scans.
 	maxScanDBAge = 72 * time.Hour
 
 	diskLowRatio      = 0.15
@@ -407,7 +406,7 @@ func PostgresDown(err error) Finding {
 	}
 }
 
-// RecordedBackupFinding measures the daily bundle's age from the recorded backup status, which is nil when none is recorded.
+// RecordedBackupFinding measures the recorded daily bundle's age; a nil st means none is recorded.
 func RecordedBackupFinding(st *dbbackup.Status, now time.Time) *Finding {
 	if st != nil && now.Sub(st.Daily()) <= maxBackupAge {
 		return nil

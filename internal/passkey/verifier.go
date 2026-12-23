@@ -89,7 +89,6 @@ func (v *Verifier) FinishRegistration(user api.PasskeyUser, sessionData []byte, 
 	}, nil
 }
 
-// BeginLogin returns the assertion options scoped to the user's credentials; it errors when the user has none.
 func (v *Verifier) BeginLogin(user api.PasskeyUser) (json.RawMessage, []byte, error) {
 	assertion, session, err := v.wa.BeginLogin(webauthnUser{u: user})
 	if err != nil {
@@ -139,7 +138,6 @@ func (v *Verifier) BeginDiscoverableLogin() (json.RawMessage, []byte, error) {
 	return options, sessionData, nil
 }
 
-// FinishDiscoverableLogin calls resolveUser with the asserted user handle; a resolveUser error fails the ceremony.
 func (v *Verifier) FinishDiscoverableLogin(resolveUser func(userHandle []byte) (api.PasskeyUser, error), sessionData []byte, assertion io.Reader) (api.VerifiedAssertion, error) {
 	var session webauthn.SessionData
 	if err := json.Unmarshal(sessionData, &session); err != nil {

@@ -126,8 +126,7 @@ func repoFromImageRef(ref string) (string, error) {
 	return repo, nil
 }
 
-// JobPhase maps the Job status to a JobPhase; a missing Job is JobUnknown.
-// Only a true Complete condition counts as succeeded, so a half-finished Job is never admitted.
+// JobPhase counts only a true Complete condition as succeeded, so a half-finished Job is never admitted.
 func (k *K8sJobs) JobPhase(ctx context.Context, jobName string) (JobPhase, error) {
 	var job batchv1.Job
 	if err := k.c.Get(ctx, types.NamespacedName{Namespace: k.cfg.Namespace, Name: jobName}, &job); err != nil {

@@ -28,8 +28,7 @@ func seedDiscoverableLoginAPI(t *testing.T) (*API, *fakeRepo, *fakePasskeyVerifi
 	return api, repo, v
 }
 
-// beginDiscoverableLogin runs the from-zero begin and returns the stashed login_id, so the
-// counter/clone tests below need not re-inline the begin ceremony each time.
+// beginDiscoverableLogin runs the begin step and returns its login_id.
 func beginDiscoverableLogin(t *testing.T, eh http.Handler) string {
 	t.Helper()
 	w := do(eh, "POST", "/api/v1/auth/passkey/login/discoverable/begin", `{}`, jsonHeader)

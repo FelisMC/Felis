@@ -39,8 +39,7 @@ public final class ControlChannel implements WaitingRouter.MenuTransferListener 
     static final int MAX_LISTED = 500;
     // The menu-access verdict for a server the player owns; those tiles lead the list.
     static final String MENU_OWNER = "owner";
-    // A refused source is logged at most once per interval, so a hostile backend
-    // cannot turn its own refusals into a log flood.
+    // A refused source is logged at most once per interval, so a hostile backend cannot flood the log.
     private static final long REFUSAL_LOG_INTERVAL_MILLIS = 60_000L;
     // Frames the lobby and login gate send are a few hundred bytes; anything far larger is not theirs.
     static final int MAX_FRAME_BYTES = 4096;
@@ -73,7 +72,7 @@ public final class ControlChannel implements WaitingRouter.MenuTransferListener 
         this.policy = new ControlPolicy(loginServer, lobbyServer, registry::isManaged);
     }
 
-    /** register opens the channel and wires this instance as the waiting queue's menu-transfer listener. The caller still registers it as an event subscriber. */
+    /** register does not subscribe this instance to proxy events; the caller does. */
     void register() {
         proxy.getChannelRegistrar().register(CHANNEL);
         router.setMenuTransferListener(this);
@@ -87,7 +86,7 @@ public final class ControlChannel implements WaitingRouter.MenuTransferListener 
         // A felis:control frame is never relayed to the other side: consume it before anything else.
         event.setResult(PluginMessageEvent.ForwardResult.handled());
 
-        // Identity comes from the connection, never the frame. A frame from anything but a backend server (a client, say) is not a legitimate lobby action: drop it.
+        // Identity comes from the connection, never the frame, and only a backend server may send one.
         if (!(event.getSource() instanceof ServerConnection)) {
             return;
         }
@@ -117,8 +116,7 @@ public final class ControlChannel implements WaitingRouter.MenuTransferListener 
             refused(sourceName, "'" + frame.type() + "'", verdict);
             if (verdict == ControlPolicy.Verdict.BAD_SERVER && frame.server() != null
                     && ControlFrame.STATUS_QUERY.equals(frame.type())) {
-                // The tile asked about a server that is gone (or never was): answer so
-                // it stops saying "loading", without echoing a malformed name back.
+                // A server that is gone gets an answer, so its tile stops loading, without echoing a malformed name.
                 send(source, ControlFrame.error("not_found", "unknown server",
                         ControlPolicy.wellFormed(frame.server()) ? frame.server() : null));
             }
@@ -191,8 +189,7 @@ public final class ControlChannel implements WaitingRouter.MenuTransferListener 
         return ControlFrame.listUpdate(sorted, verdicts);
     }
 
-    // listed is the lobby's tile set: every managed user server, by name. The system
-    // servers are the lobby itself and the gate in front of it, so neither is a tile.
+    // listed is every managed user server by name, without the lobby and the login gate.
     private List<String> listed() {
         List<String> names = new ArrayList<>();
         for (ServerView v : registry.all()) {
@@ -220,8 +217,6 @@ public final class ControlChannel implements WaitingRouter.MenuTransferListener 
                 what, sourceName, verdict, lobbyServer, loginServer);
     }
 
-    // A StatusQuery refreshes one tile: read the menu projection and answer with a
-    // StatusUpdate, or an Error if felis-api refuses (e.g. 404 unknown server).
     private void handleStatusQuery(ServerConnection source, String server) {
         CachedStatus cached = statusCache.get(server);
         if (cached != null && System.currentTimeMillis() - cached.atMillis <= STATUS_TTL_MILLIS) {
@@ -260,8 +255,6 @@ public final class ControlChannel implements WaitingRouter.MenuTransferListener 
                 return; // claim refused → do not wake a server the player doesn't own
             }
             statusCache.remove(server); // already claimed, so not claimable
-            // Owned now → run the second rule. enqueueFromMenu spawns its own async
-            // hop for the wake, which is fine from here.
             router.enqueueFromMenu(player, server);
         });
         if (!taken) {

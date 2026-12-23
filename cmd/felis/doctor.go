@@ -36,12 +36,10 @@ func cmdDoctor(args []string, stdout, stderr io.Writer) int {
 	return runDoctor(ctx, doctorEnv{now: time.Now(), host: host, panel: panelSettings, cronJob: podWatchdogCronJob}, stdout)
 }
 
-// doctorEnv is what one doctor run reads.
 type doctorEnv struct {
 	now  time.Time
 	host string
-	// panel reads the relay and the heartbeat the Owner saved in the panel, which win over
-	// felis.toml's [smtp]; nil reads none.
+	// panel reads the relay and heartbeat saved in the panel, which win over felis.toml's [smtp]; nil reads none.
 	panel func(ctx context.Context, url string) (*mailsettings.Settings, *heartbeatsettings.Settings, error)
 	// cronJob reads the watchdog CronJob, whose flags the checks run with.
 	cronJob func(ctx context.Context) (*batchv1.CronJob, error)
@@ -49,7 +47,6 @@ type doctorEnv struct {
 
 const watchdogCronJobName = "felis-watchdog"
 
-// podWatchdogCronJob reads the watchdog CronJob from this pod's namespace.
 func podWatchdogCronJob(ctx context.Context) (*batchv1.CronJob, error) {
 	cl, err := buildSystemServerClient()
 	if err != nil {
@@ -64,8 +61,7 @@ func podWatchdogCronJob(ctx context.Context) (*batchv1.CronJob, error) {
 
 type doctorArea struct{ key, title string }
 
-// doctorAreas are the report's headings in order, by the area findingArea
-// puts a finding under.
+// doctorAreas are the report's headings in order.
 var doctorAreas = []doctorArea{
 	{key: "config", title: "configuration"},
 	{key: "cluster", title: "Kubernetes cluster"},
@@ -84,8 +80,7 @@ func runDoctor(ctx context.Context, env doctorEnv, stdout io.Writer) int {
 	return printDoctor(stdout, collectDoctor(ctx, env))
 }
 
-// doctorReport is one doctor run: what it found, the areas it could not check and why,
-// and the notes that are not problems.
+// doctorReport is one run's findings, the areas it could not check and why, and its notes.
 type doctorReport struct {
 	host     string
 	at       time.Time
@@ -105,8 +100,7 @@ func (r doctorReport) byArea() map[string][]watchdog.Finding {
 	return byArea
 }
 
-// doctorView is the report as the panel shows it: every area in order, with its findings
-// or why it was not checked.
+// doctorView lists every area in order, with its findings or why it was not checked.
 type doctorView struct {
 	Host     string           `json:"host"`
 	At       time.Time        `json:"at"`
@@ -349,7 +343,6 @@ func printDoctorReport(stdout io.Writer, r doctorReport) int {
 	return 1
 }
 
-// findingArea is the report heading a finding key goes under.
 func findingArea(key string) string {
 	head, _, _ := strings.Cut(key, "/")
 	switch head {
@@ -363,9 +356,7 @@ func findingArea(key string) string {
 	return head
 }
 
-// alertReachFindings is why the watchdog's alerts would reach no one, which
-// its own runs only log: no relay (in the panel or in felis.toml), or no owner with a
-// verified address.
+// alertReachFindings reports what leaves the watchdog's alerts without a reader: no relay, or no owner with a verified address.
 func alertReachFindings(cfg *config.Config, panelRelay bool, owners []string, ownersErr error) []watchdog.Finding {
 	var out []watchdog.Finding
 	if cfg.SMTP.Host == "" && !panelRelay {

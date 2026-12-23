@@ -55,8 +55,7 @@ public final class WaitingRouterTest {
             login = net.proxy.getServer("login").orElseThrow();
             lobby = net.proxy.getServer("lobby").orElseThrow();
             beta = net.proxy.getServer("beta").orElseThrow();
-            // A stopped server's address field names its fallback; dialled, "login"
-            // resolves nowhere.
+            // A stopped server's address field names its fallback, and "login" resolves nowhere when dialled.
             assertEq("a stopped server is not registered at its fallback's name", null, net.address("alpha"));
 
             hostRouting();
@@ -146,8 +145,7 @@ public final class WaitingRouterTest {
         router.setEntryPolicy(EntryPolicy.legacy());
     }
 
-    // The server list the stub control plane serves. "gone" is dropped by a later
-    // refresh; "fresh" has no backend address yet.
+    // "gone" is dropped by a later refresh, and "fresh" has no backend address yet.
     private static List<ServerView> servers(boolean withGone) {
         List<ServerView> list = new ArrayList<>(List.of(
                 view("login", true, "10.43.0.1:25565"),
@@ -175,8 +173,7 @@ public final class WaitingRouterTest {
     }
 
     private static void hostRouting() {
-        // A sleeping server: the player lands on login, and the linked release goes to
-        // the lobby while the server is woken and the player queued.
+        // The linked release goes to the lobby while the sleeping server is woken and the player queued.
         Fakes.FakePlayer p1 = player("alpha.mc.test", true);
         assertEq("fresh connection goes to login", "login", choose(p1));
         ServerPreConnectEvent e = release(p1);
@@ -186,8 +183,7 @@ public final class WaitingRouterTest {
         assertEq("sleeping target: queued", 1, router.waitingCount());
         assertEq("the release checked the link", 1, api.count(LINK + p1.id));
 
-        // A ready server: the release goes straight to it, no wake; until the connect
-        // lands, a repeated release (the gate retries) goes there again.
+        // Until the connect lands, a repeated release from the gate goes to the ready server again.
         Fakes.FakePlayer p2 = player("BETA.mc.test", true);
         choose(p2);
         assertEq("ready target: released to it", "beta", allowedTo(release(p2)));
@@ -202,8 +198,7 @@ public final class WaitingRouterTest {
         assertEq("login host: released to the lobby", "lobby", allowedTo(release(p3)));
         assertEq("login host: nothing woken", 0, api.count("POST " + SERVERS + "login/wake"));
 
-        // lobby.<root> is where the release goes anyway; even a lobby felis-api reports
-        // as not ready is never woken through the queue.
+        // A lobby felis-api reports as not ready is never woken through the queue.
         List<ServerView> lobbyDown = servers(true);
         lobbyDown.set(1, view("lobby", false, "10.43.0.2:25565"));
         reg.refresh(lobbyDown);
@@ -286,8 +281,7 @@ public final class WaitingRouterTest {
     }
 
     private static void wakeRefusals() {
-        // The first two come from the server's state, as on the real API: a stranger's
-        // wake of an ownerOnly server, and a start whose automatic retries are spent.
+        // The first two come from the server's state, as on the real API.
         String[][] cases = {
                 {"ownerOnly, not the owner", "You're not allowed to start « gamma »", null},
                 {"retries spent", "« gamma » failed to start and its automatic retries are spent", null},
@@ -387,8 +381,7 @@ public final class WaitingRouterTest {
         assertEq("lapsed: not moved", 0, lapsed.connects.size());
         assertEq("lapsed: told", true, lapsed.said("no longer linked"));
 
-        // alpha stops: the fallback report leaves its last registration alone. It comes
-        // back behind a new address, and the waiter goes there, not to the old one.
+        // alpha comes back behind a new address, and the waiter must go there.
         api.ready.put("alpha", false);
         reg.refresh(servers(false));
         assertEq("stopped: last direct registration kept", "10.43.0.3:25565", net.address("alpha"));
@@ -403,8 +396,7 @@ public final class WaitingRouterTest {
         assertEq("new address: moved", List.of("alpha"), List.copyOf(back.connects));
         assertEq("new address: queue empty", 0, router.waitingCount());
 
-        // Ready, but neither the registry nor the poll has an address for it yet: wait
-        // for the refresh that brings one.
+        // Ready, but neither the registry nor the poll has an address for it yet.
         Fakes.FakePlayer early = player("fresh.mc.test", true);
         choose(early);
         release(early);
@@ -420,13 +412,11 @@ public final class WaitingRouterTest {
         assertEq("registered: queue empty", 0, router.waitingCount());
     }
 
-    // The wakes that are not refused, each answered from the server's state the way the
-    // real API answers it.
+    // The wakes that are not refused, each answered from the server's state as on the real API.
     private static void wakeAnswers() {
         assertEq("wake answers: queue empty to begin with", 0, router.waitingCount());
 
-        // The owner of an ownerOnly server may wake it, and the wake names the player
-        // who asked: the gate reads nothing else.
+        // The wake must name the player who asked, because the gate reads nothing else.
         api.policy.put("lambda", "ownerOnly");
         Fakes.FakePlayer owner = player("lambda.mc.test", true);
         api.owner.put("lambda", owner.id);
@@ -437,9 +427,7 @@ public final class WaitingRouterTest {
         assertEq("the wake carried the joining player", true,
                 api.bodies.get("POST " + SERVERS + "lambda/wake").contains(owner.id.toString()));
 
-        // Up since the last refresh: the host path still wakes, and the API answers 202
-        // ready without the gate. Nobody is refused or told a start is under way, and
-        // the next drain moves them in.
+        // Up since the last refresh, so the host path still wakes and the API answers 202 ready.
         api.policy.put("omicron", "ownerOnly");
         api.ready.put("omicron", true);
         Fakes.FakePlayer friend = player("omicron.mc.test", true);
@@ -452,8 +440,7 @@ public final class WaitingRouterTest {
         assertEq("up behind a stale list: moved at the next drain", List.of("omicron"), List.copyOf(friend.connects));
         assertEq("up behind a stale list: only the owner's wait is left", 1, router.waitingCount());
 
-        // Failed, but inside its restart backoff: the next attempt is coming, so the
-        // wake is a 202 and the player waits for it.
+        // Failed but inside its restart backoff, so the next attempt is coming and the wake is a 202.
         api.phase.put("sigma", "Failed");
         api.restarts.put("sigma", 1);
         Fakes.FakePlayer patient = player("sigma.mc.test", true);
@@ -509,8 +496,7 @@ public final class WaitingRouterTest {
             assertEq("given up: told", true, spent.said("« theta » failed to start and its automatic retries are spent"));
             assertEq("given up: not moved", 0, spent.connects.size());
 
-            // Somebody stops the server. One poll can still show the desired state from
-            // before the wake (the api reads an informer cache); two in a row are a stop.
+            // The API reads an informer cache, so one poll can still show the state from before the wake.
             Fakes.FakePlayer stopped = player("iota.mc.test", true);
             choose(stopped);
             release(stopped);
@@ -603,8 +589,7 @@ public final class WaitingRouterTest {
         assertEq("already there: told", true, there.said("You're already on « BETA »"));
         assertEq("already there: nothing asked", 0, api.count(LINK + there.id));
 
-        // An invite to a running server joins it; to a stopped one it goes through the
-        // policy-gated wake like any other entry.
+        // An invite to a stopped server goes through the policy-gated wake like any other entry.
         Fakes.FakePlayer invited = player(null, true);
         invited.current = lobby;
         router.enqueueFromInvite(invited.player, "beta");
@@ -649,8 +634,7 @@ public final class WaitingRouterTest {
                 () -> log.count("WARN", "join-event for " + p.id + " on beta failed (status=500)") == 1);
         api.joinStatus = 204;
 
-        // A connect that fails without the backend saying why puts the player back in the
-        // queue; the next tick polls the server again and dials once more.
+        // A connect that fails without a reason from the backend puts the player back in the queue.
         long failed = plugin.stats().total(ProxyStats.Event.TRANSFER_FAILED);
         int queued = router.waitingCount();
         Fakes.FakePlayer flaky = player(null, true);
@@ -672,8 +656,7 @@ public final class WaitingRouterTest {
         assertEq("retry: out of the queue", queued, router.waitingCount());
         assertEq("retry: nothing more counted", failed + 1, plugin.stats().total(ProxyStats.Event.TRANSFER_FAILED));
 
-        // The dials are bounded: a backend that keeps dropping them gets the final word on
-        // the third. A menu wait stays one through its retries, so the lobby hears each.
+        // The third dropped dial is final, and a menu wait stays one through its retries, so the lobby hears each.
         List<String> told = Collections.synchronizedList(new ArrayList<>());
         router.setMenuTransferListener((pl, server) -> told.add(pl.getUsername() + "@" + server));
         Fakes.FakePlayer dropped = player(null, true);
@@ -695,8 +678,7 @@ public final class WaitingRouterTest {
         router.tick();
         assertEq("dropped: no fourth dial", 3, dropped.connects.size());
 
-        // A player already waiting for another server keeps that wait: the failed join is
-        // told as final instead of replacing it.
+        // A player already waiting for another server keeps that wait.
         Fakes.FakePlayer busy = player(null, true);
         busy.current = lobby;
         router.enqueueFromCommand(busy.player, "zeta");
@@ -718,8 +700,7 @@ public final class WaitingRouterTest {
         assertEq("cancelled: not queued", queued, router.waitingCount());
         assertEq("failed transfers counted", failed + 6, plugin.stats().total(ProxyStats.Event.TRANSFER_FAILED));
 
-        // A backend that kicks the login says why; "please try again" is wrong for a ban,
-        // and so is dialling again.
+        // A backend that kicks the login says why, so its reason is shown and nothing dials again.
         Fakes.FakePlayer full = player(null, true);
         full.current = lobby;
         full.refusals.put("beta", "The server is full");
@@ -791,8 +772,7 @@ public final class WaitingRouterTest {
                 Thread.currentThread().interrupt();
             }
         };
-        // Fill every thread and queue slot; a thread that starts late frees a queue slot,
-        // so fill again until the pool still refuses after settling.
+        // A thread that starts late frees a queue slot, so fill again until the pool still refuses after settling.
         do {
             while (plugin.async(parked)) {
                 // next slot
@@ -811,8 +791,7 @@ public final class WaitingRouterTest {
         router.onDisconnect(new DisconnectEvent(turned.player, DisconnectEvent.LoginStatus.SUCCESSFUL_LOGIN));
     }
 
-    // /felis lobby and /felis go lobby: the lobby is a system server, so it never
-    // appeared among the servers /felis go knows.
+    // The lobby is a system server, so it is not among the servers /felis go knows.
     private static void backToLobby() {
         Fakes.FakePlayer back = player(null, true);
         back.current = beta;
@@ -984,7 +963,6 @@ public final class WaitingRouterTest {
                 stranded.disconnectedWith);
     }
 
-
     private static Fakes.FakePlayer player(String host, boolean linked) {
         int n = nextPlayer++;
         Fakes.FakePlayer p = new Fakes.FakePlayer(net, "player" + n, n);
@@ -995,8 +973,7 @@ public final class WaitingRouterTest {
         return p;
     }
 
-    // choose runs PlayerChooseInitialServerEvent the way Velocity does (the first
-    // try server, login, preset) and returns the server the player will land on.
+    // choose fires PlayerChooseInitialServerEvent with login preset, as Velocity does, and returns where the player will land.
     private static String choose(Fakes.FakePlayer p) {
         PlayerChooseInitialServerEvent e = new PlayerChooseInitialServerEvent(p.player, login);
         chooseEvent(e);
@@ -1011,15 +988,13 @@ public final class WaitingRouterTest {
         });
     }
 
-    // release is the login gate asking to move the player to the lobby, with the
-    // router's async part run to completion the way Velocity's event manager would.
+    // release is the login gate asking to move the player to the lobby, with the router's async part run to completion.
     private static ServerPreConnectEvent release(Fakes.FakePlayer p) {
         p.current = login;
         return preConnect(p, lobby);
     }
 
-    // gated puts the player on the login gate and runs every connection request it
-    // makes through the router's pre-connect check, as the proxy does.
+    // gated runs every connection request the player makes through the router's pre-connect check, as the proxy does.
     private static void gated(Fakes.FakePlayer p) {
         p.current = login;
         p.preConnect = target -> {

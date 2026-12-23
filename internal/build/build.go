@@ -95,8 +95,7 @@ type Image struct {
 	AddedAt  time.Time `json:"added_at"`
 }
 
-// ListOpts selects a page of the build history. Query matches a build id or status exactly,
-// or any part of the image ref, ignoring case; empty matches all.
+// Query matches a build id or status exactly, or any part of the image ref, ignoring case; empty matches all.
 type ListOpts struct {
 	Query  string
 	Limit  int
@@ -188,7 +187,7 @@ type Config struct {
 	UserNamespacesProbe *atomic.Bool
 	RuntimeClass        string
 
-	// MaxConcurrent caps running build Jobs; excess builds stay pending until SyncAll starts them. Bounded by MaxConcurrentLimit.
+	// MaxConcurrent caps running build Jobs, up to MaxConcurrentLimit; excess builds stay pending until SyncAll starts them.
 	MaxConcurrent int
 
 	// Send context tokens only to ContextOrigin; an empty origin rejects all HTTP contexts.
@@ -280,7 +279,7 @@ func (c Config) withDefaults() Config {
 	return c
 }
 
-// Builder orchestrates builds. Its only state is startMu, which serializes Job starts so two submissions cannot take the last free slot.
+// startMu serializes Job starts, so two submissions cannot take the last free slot.
 type Builder struct {
 	Store  Store
 	Jobs   Jobs
@@ -577,8 +576,7 @@ func (b *Builder) SyncAll(ctx context.Context) (int, error) {
 	return advanced, errors.Join(errs...)
 }
 
-// startQueued starts pending builds oldest first while fewer than MaxConcurrent run.
-// It returns how many failed outright (Job creation error), which count as advanced.
+// startQueued starts pending builds oldest first and returns how many failed outright, which count as advanced.
 func (b *Builder) startQueued(ctx context.Context) (int, error) {
 	cfg := b.Config.withDefaults()
 	b.startMu.Lock()

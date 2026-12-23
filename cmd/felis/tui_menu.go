@@ -36,16 +36,12 @@ func (m *menuModel) build() *huh.Form {
 			Description("Local root recovery. Choose an operation.").
 			Value(&m.choice).
 			Options(
-				// Owner-provision is first so it is the default: it is the common
-				// recovery flow, and landing on it keeps that path a single Enter.
+				// Owner provisioning comes first, so the common recovery flow is a single Enter.
 				huh.NewOption("Provision or reset the Owner account", bgProvisionOwner),
 				huh.NewOption("Add an Operator account", bgAddOperator),
 				huh.NewOption("Halt a running server", bgHaltServer),
 				huh.NewOption("Back up a world now (Sync)", bgSyncBackup),
 			),
-		// A dim footnote spelling out the one behavioural difference that matters:
-		// Owner-reset re-enables local session sign-in, operator-add never touches
-		// the global auth toggle.
 		huh.NewNote().Description(
 			"Owner reset re-enables local session sign-in. Adding an Operator mints an "+
 				"additional staff admin and leaves the global auth toggle untouched."),
@@ -72,8 +68,7 @@ func (m *menuModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if key, ok := msg.(tea.KeyMsg); ok {
 		switch key.String() {
 		case "ctrl+c", "esc":
-			// Backing out of the top-level menu cancels the whole console — no account
-			// is created and the durable summary reports "no changes made".
+			// Backing out of the top-level menu cancels the whole console with no account created.
 			return m, tea.Quit
 		}
 	}

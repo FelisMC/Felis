@@ -26,8 +26,7 @@ func putWriter(t *testing.T, b *memBucket, id, host string, at time.Time) {
 	b.objs[writerMark] = raw
 }
 
-// testLease is a lease whose id file is in a temp dir, holding id unless it
-// is "".
+// testLease keeps its id file in a temp dir, holding id unless it is "".
 func testLease(t *testing.T, id string) Lease {
 	t.Helper()
 	l := Lease{IDFile: filepath.Join(t.TempDir(), HostIDFile), Host: "spare-1"}

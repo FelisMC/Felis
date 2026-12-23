@@ -70,8 +70,7 @@ export function MigrationDialog({ name, nodeName, stopped, onChanged }: {
   const op = progress.data;
   const failed = op?.state === "failed";
   const active = !!op && !failed && op.state !== "succeeded" && op.state !== "aborted";
-  // Worlds move to an approved worker or back to the controller; a server without a node
-  // runs on the controller.
+  // A server without a node runs on the controller.
   const current = nodeName || controllerName;
   const workers = (nodes.data ?? []).filter((n) => n.ready && !n.fenced && ((n.approved && n.role === "worker") || n.role === "controller") && n.name !== current);
   async function run(retry: boolean) {

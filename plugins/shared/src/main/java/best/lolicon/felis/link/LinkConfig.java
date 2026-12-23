@@ -15,8 +15,7 @@ public final class LinkConfig {
         this(apiBaseUrl, fixed(serviceToken), connectTimeout, requestTimeout);
     }
 
-    // LinkConfig with a token that may change while the process runs (FileToken);
-    // it must hold one from the start.
+    // The token supplier may change its answer while the process runs (FileToken), but must hold one from the start.
     LinkConfig(String apiBaseUrl, Supplier<String> serviceToken, Duration connectTimeout, Duration requestTimeout) {
         this.apiBaseUrl = stripTrailingSlash(Objects.requireNonNull(apiBaseUrl, "apiBaseUrl"));
         this.serviceToken = Objects.requireNonNull(serviceToken, "serviceToken");

@@ -11,8 +11,7 @@ import type {
   ServerStartupSettings,
 } from "@/lib/types";
 
-/** cpuValid accepts what the API takes as a CPU limit: a positive number of
- *  cores ("2", "1.5") or millicores ("500m"). Empty is valid too: no limit. */
+/** cpuValid accepts cores ("2", "1.5"), millicores ("500m") or empty for no limit. */
 export function cpuValid(cpu: string): boolean {
   if (cpu === "") return true;
   const m = /^(\d+(?:\.\d+)?)(m?)$/.exec(cpu);

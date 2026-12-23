@@ -677,7 +677,7 @@ func (c *inClusterNodeControl) trustReverseProxy(ctx context.Context, auth *conf
 	return nil
 }
 
-// applyObject upserts obj, or removes it when it is a NetworkPolicy and network policies are off.
+// applyObject removes a NetworkPolicy when network policies are off, and upserts anything else.
 func (c *inClusterNodeControl) applyObject(ctx context.Context, obj client.Object) error {
 	if _, ok := obj.(*networkingv1.NetworkPolicy); ok && c.noNetworkPolicies {
 		return c.deleteIfExists(ctx, obj)
@@ -743,7 +743,6 @@ func defaultReverseProxyCIDRs(nodes []corev1.Node, hostIP string) []string {
 	return slices.Sorted(maps.Keys(seen))
 }
 
-// hostPrefix is the single-address prefix of ip.
 func hostPrefix(ip string) (string, bool) {
 	addr, err := netip.ParseAddr(strings.TrimSpace(ip))
 	if err != nil {
@@ -1012,7 +1011,7 @@ func (c *inClusterNodeControl) approveWorkerNode(ctx context.Context, nodeName s
 	return nil
 }
 
-// fenceNode takes a lost worker, or a lost controller of a highly available cluster, out of service and releases its server Pods so failover can restore them elsewhere; a deleted node only has its Pods released.
+// fenceNode takes a lost node out of service and releases its server Pods, so failover can restore them elsewhere.
 func (c *inClusterNodeControl) fenceNode(ctx context.Context, nodeName string, stage func(string), out io.Writer) error {
 	nodeName = strings.TrimSpace(nodeName)
 	if nodeName == "" {
@@ -1266,7 +1265,6 @@ func (c *inClusterNodeControl) doctor(ctx context.Context, out io.Writer) error 
 	return nodecontrol.SetResult(ctx, report.view())
 }
 
-// startBuildToolsMirror runs the felis-build-tools CronJob's copy once now, without waiting for it.
 func (c *inClusterNodeControl) startBuildToolsMirror(ctx context.Context) error {
 	job, err := c.cronJobRun(ctx, platform.BuildToolsCronJobName, "felis-build-tools-"+time.Now().UTC().Format("20060102-150405"), nil, "", 2)
 	if err != nil {

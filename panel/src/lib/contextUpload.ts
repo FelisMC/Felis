@@ -4,8 +4,7 @@ import type { ApiError } from "./types";
 // Split contexts below proxy body limits and resume from the server's staged offset after transient failures.
 
 export interface UploadContextOptions {
-  /** Reports the bytes of file sent so far (stored plus the part in flight)
-   *  and, as stored, the bytes the server has confirmed holding. */
+  /** Reports the bytes sent so far, including the part in flight, and as stored the bytes the server confirmed. */
   onProgress?: (sent: number, total: number, stored: number) => void;
   /** Cancels the upload; the staged parts stay for a later resume. */
   signal?: AbortSignal;

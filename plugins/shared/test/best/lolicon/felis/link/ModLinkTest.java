@@ -118,7 +118,6 @@ public final class ModLinkTest {
         assertTrue("... logged as a transport failure", rig.warnings.get(0).contains("status=0"));
     }
 
-
     private static final class Rig {
         final List<Runnable> io = new ArrayList<>();
         final List<String> warnings = new ArrayList<>();

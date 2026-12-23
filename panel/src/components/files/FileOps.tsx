@@ -17,8 +17,6 @@ interface Props {
   onConflicts: (op: FileOp) => void;
 }
 
-// FileOps shows the server's background operations: how far a running one has
-// got, and how each recent one ended, until it is dismissed.
 export function FileOps({ ops, error, onDismiss, onConflicts }: Props) {
   const { t } = useTranslation("files");
   if (ops.length === 0 && error == null) return null;

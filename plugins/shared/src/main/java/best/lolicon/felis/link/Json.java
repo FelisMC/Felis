@@ -18,8 +18,6 @@ final class Json {
         this.s = s;
     }
 
-    // quote renders s as a JSON string literal, for the few request bodies that carry text a player typed.
-    // Quotes, backslashes and control characters are escaped.
     static String quote(String s) {
         StringBuilder b = new StringBuilder(s.length() + 2).append('"');
         for (int k = 0; k < s.length(); k++) {

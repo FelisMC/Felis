@@ -43,7 +43,6 @@ func liveMigrations(t *testing.T, sourceID string) int {
 	return n
 }
 
-// startToCode drives a source from nothing to an issued code for target.
 func startToCode(t *testing.T, sourceID, targetID, codeHash string, now, expiresAt time.Time) {
 	t.Helper()
 	ctx := context.Background()
@@ -186,13 +185,11 @@ func TestMigrationUnderConcurrency(t *testing.T) {
 	}
 }
 
-// waitForLockWait polls until a statement starting with prefix is waiting on a lock.
 func waitForLockWait(t *testing.T, prefix string) {
 	t.Helper()
 	waitForLockWaiters(t, prefix, 1)
 }
 
-// waitForLockWaiters polls until want statements starting with prefix wait on a lock.
 func waitForLockWaiters(t *testing.T, prefix string, want int) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
@@ -225,7 +222,7 @@ func TestStartMigrationBehindARedeem(t *testing.T) {
 	if err != nil {
 		t.Fatalf("begin: %v", err)
 	}
-	defer hold.Rollback() //nolint:errcheck // no-op after commit
+	defer hold.Rollback()
 	if _, err := hold.Exec(`SELECT 1 FROM servers WHERE name = $1 FOR UPDATE`, srv); err != nil {
 		t.Fatalf("hold server: %v", err)
 	}
@@ -252,8 +249,7 @@ func TestStartMigrationBehindARedeem(t *testing.T) {
 	}
 }
 
-// untouched checks a refused redeem left the source as it was: its servers, the
-// account and its session live, and the code still issued.
+// untouched checks that a refused redeem left the source, its servers and session, and the issued code as they were.
 func untouched(t *testing.T, what, srcID, session string, servers ...string) {
 	t.Helper()
 	for _, s := range servers {
@@ -276,8 +272,7 @@ func untouched(t *testing.T, what, srcID, session string, servers ...string) {
 	}
 }
 
-// holdLane takes a user's claim lane (ClaimServer's advisory lock) in a transaction the
-// caller ends.
+// holdLane takes a user's claim lane (ClaimServer's advisory lock) in a transaction the caller ends.
 func holdLane(t *testing.T, userIDs ...string) *sql.Tx {
 	t.Helper()
 	tx, err := db.BeginTx(context.Background(), nil)
@@ -286,7 +281,7 @@ func holdLane(t *testing.T, userIDs ...string) *sql.Tx {
 	}
 	for _, id := range userIDs {
 		if _, err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtext($1))`, id); err != nil {
-			tx.Rollback() //nolint:errcheck // the test is failing anyway
+			tx.Rollback()
 			t.Fatalf("hold lane: %v", err)
 		}
 	}

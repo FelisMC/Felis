@@ -88,8 +88,7 @@ func UsernsProbeJob(namespace, serviceAccount, image, name string) *batchv1.Job 
 	}
 }
 
-// ProbeUserNamespaces runs UsernsProbeJob and reports whether its pod succeeded.
-// A failed or never-started pod answers false; err is set only when the Job could not be created or read.
+// ProbeUserNamespaces answers false for a failed or never-started pod and errs only when the Job cannot be created or read.
 func (k *K8sJobs) ProbeUserNamespaces(ctx context.Context, image string) (bool, error) {
 	name := "userns-probe-" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	job := UsernsProbeJob(k.cfg.Namespace, k.cfg.ServiceAccount, image, name)

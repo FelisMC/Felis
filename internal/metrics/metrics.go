@@ -33,7 +33,6 @@ var (
 		Buckets:   []float64{1, 2, 5, 10, 20, 30, 45, 60, 90, 120, 180, 300, 600},
 	})
 
-	// ImageBuildFailuresTotal counts modpack and image build failures.
 	ImageBuildFailuresTotal = prometheus.NewCounter(prometheus.CounterOpts{
 		Namespace: namespace,
 		Name:      "image_build_failures_total",

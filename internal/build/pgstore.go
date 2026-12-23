@@ -159,8 +159,7 @@ func scanBuilds(rows *sql.Rows) ([]Build, error) {
 	return out, rows.Err()
 }
 
-// AdmitBuiltImage upserts the whitelist row, re-enabling a removed ref.
-// A 'recommended' source is kept so rebuilding a curated tag does not silently demote it.
+// AdmitBuiltImage re-enables a removed ref and keeps a 'recommended' source, so a rebuild does not demote a curated tag.
 func (s *PGStore) AdmitBuiltImage(ctx context.Context, img Image) error {
 	const q = `INSERT INTO image_whitelist
 		(image_ref, source, build_id, added_by, enabled, added_at)

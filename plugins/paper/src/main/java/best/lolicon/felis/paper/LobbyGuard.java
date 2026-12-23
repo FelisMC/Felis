@@ -41,7 +41,7 @@ import java.util.Map;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
-/** Keeps the lobby a hub: peaceful worlds, no damage or hunger, and no block or entity changes without BUILD_PERMISSION. felis-experience.json overrides each default. */
+/** Keeps the lobby peaceful and unchanged by players without BUILD_PERMISSION; felis-experience.json overrides each default. */
 final class LobbyGuard implements Listener {
 
     /** Lets a player build in the lobby (default: ops). */

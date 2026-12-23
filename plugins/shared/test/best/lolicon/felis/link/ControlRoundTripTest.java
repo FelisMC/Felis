@@ -20,8 +20,6 @@ public final class ControlRoundTripTest {
         System.out.println("ControlRoundTripTest OK (" + checks + " checks)");
     }
 
-    // Every factory frame must survive encode→decode as an equal frame, so the two
-    // ends read back exactly what the other wrote.
     private static void roundTripsEveryFrameType() {
         roundTrip(ControlFrame.wakeRequest("Notch", "survival"));
         roundTrip(ControlFrame.claimRequest("Notch", "creative"));
@@ -87,8 +85,7 @@ public final class ControlRoundTripTest {
         assertEq("access on a non-list frame", List.of(), decode(ControlFrame.statusQuery("s")).access());
     }
 
-    // StatusUpdate refines the spec's "players" into ready + online + max; the GUI
-    // renders all three, so all three must survive the round-trip with exact values.
+    // The menu renders ready, online and max, so all three must survive with exact values.
     private static void wireCarriesRefinedStatusFields() {
         ControlFrame f = decode(ControlFrame.statusUpdate("survival", "Running", true, 7, 40, false));
         assertEq("server", "survival", f.server());
@@ -103,8 +100,7 @@ public final class ControlRoundTripTest {
         assertEq("claimable(true)", true, g.claimable());
     }
 
-    // Error's optional server: absent → not on the wire and decodes to null;
-    // present → on the wire and decodes back. Both round-trip to an equal frame.
+    // An absent server stays off the wire and decodes to null.
     private static void errorOmitsServerWhenAbsentButRoundTrips() {
         ControlFrame bare = ControlFrame.error("not_linked", "link first", null);
         String wire = new String(Control.encode(bare), StandardCharsets.UTF_8);
@@ -119,8 +115,7 @@ public final class ControlRoundTripTest {
         assertEq("scoped Error server", "survival", decode(scoped).server());
     }
 
-    // Player names and error messages can carry quotes/backslashes/newlines; the
-    // hand-rolled writer must escape them so the reader recovers the original.
+    // Player names and error messages can carry quotes, backslashes and newlines.
     private static void escapesAwkwardStrings() {
         String nasty = "a\"b\\c\nd\te";
         ControlFrame f = ControlFrame.error("bad", nasty, "ser\"ver");
@@ -137,7 +132,6 @@ public final class ControlRoundTripTest {
         assertRejected("{\"type\":\"Bogus\"}".getBytes(StandardCharsets.UTF_8)); // unknown type
         assertRejected("[".repeat(30_000).getBytes(StandardCharsets.UTF_8)); // nesting that would overflow the stack
     }
-
 
     private static ControlFrame decode(ControlFrame f) {
         return Control.decode(Control.encode(f));

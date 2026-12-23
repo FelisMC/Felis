@@ -9,7 +9,7 @@ RUN cd plugins/paper \
     && gradle --no-daemon --console=plain --init-script ../shared/build-progress.gradle build \
     && cp build/libs/*.jar /felis-paper.jar
 
-# 25-jre, not 21: Paper 26.2 declares java.version.minimum = 25 and refuses to boot on anything older. A 25 JRE also runs the plugin's Java 21 bytecode, so only the runtime moves.
+# Paper 26.2 declares java.version.minimum = 25 and refuses to boot on anything older.
 FROM eclipse-temurin:25-jre@sha256:fcd7fd7b387f94bb2ac461478a7436ad8e349924c374ea8313919624dceae636
 ARG PAPER_JAR_URL
 # Verify Paper's supplied digest even when the URL appears content-addressed.
@@ -39,9 +39,7 @@ RUN set -eu; \
     echo "$LUCKPERMS_JAR_SHA256  /paper/plugins/LuckPerms.jar" | sha256sum -c; \
     apt-get purge -y curl && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*
 COPY --from=plugin /felis-paper.jar /paper/plugins/felis-paper.jar
-# The entrypoint writes the Velocity modern-forwarding config (and REFUSES to start
-# without the secret — an offline-mode lobby would trust forged identities) before
-# launching Paper.
+# The entrypoint refuses to start without the forwarding secret, because an offline-mode lobby would trust forged identities.
 COPY deploy/lobby/entrypoint.sh /usr/local/bin/felis-entrypoint.sh
 LABEL org.opencontainers.image.source="https://github.com/FelisMC/Felis" \
       org.opencontainers.image.licenses="AGPL-3.0-only AND GPL-3.0-only AND MIT"
@@ -52,10 +50,8 @@ RUN --mount=type=bind,source=deploy/render-third-party-notices.sh,target=/tmp/re
     && chmod 0755 /usr/share/licenses /usr/share/licenses/felis \
     && chmod 0644 /usr/share/licenses/felis/*
 
-# The operator mounts the world PVC at /data. Runtime state lives there; /paper
-# remains the immutable image seed copied into the volume by the entrypoint.
+# The operator mounts the world volume at /data; /paper stays the immutable seed the entrypoint copies from.
 WORKDIR /data
-# Use the game UID and a writable /data seed for standalone container runs.
 # The jar seed stays root-owned and read-only to the server.
 RUN chown 1000:1000 /data
 USER 1000:1000

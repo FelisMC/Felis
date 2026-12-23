@@ -89,7 +89,6 @@ export function CreateUserDialog({ onCreated }: Props) {
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          {/* Username */}
           <div className="space-y-2">
             <Label htmlFor="create-user-username">
               {t("users_field_username")} *
@@ -104,7 +103,6 @@ export function CreateUserDialog({ onCreated }: Props) {
             />
           </div>
 
-          {/* Email */}
           <div className="space-y-2">
             <Label htmlFor="create-user-email">
               {t("users_field_email")}
@@ -123,7 +121,6 @@ export function CreateUserDialog({ onCreated }: Props) {
             </p>
           </div>
 
-          {/* Role */}
           <div className="space-y-2">
             <Label htmlFor="create-user-role">
               {t("users_field_role")}

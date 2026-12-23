@@ -180,7 +180,6 @@ func (c *clusterRestoreRunner) restoreWorld(ctx context.Context, server string) 
 	return restoreServerWorld(ctx, c.cl, platform.InternalAPIBaseURL(c.ns), token, c.cfg.K8s.Namespace, server)
 }
 
-// waitDeploymentReady waits until the Deployment has a ready pod of its current spec.
 func waitDeploymentReady(ctx context.Context, cl client.Client, ns, name string, limit time.Duration) error {
 	wait, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()

@@ -21,8 +21,7 @@ import (
 // Severities are the levels Trivy assigns, most severe first.
 var Severities = []string{"CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN"}
 
-// HIGH is left to the operator: felis/paper's bundled paper.jar carries fixable HIGH findings,
-// so blocking on HIGH would fail every build FROM it until they are in scan_accept.
+// HIGH is left to the operator, since the bundled paper.jar carries fixable HIGH findings that would fail every build from it.
 var DefaultScanFailOn = []string{"CRITICAL"}
 
 // ScanPolicy decides which findings block an image.
@@ -139,7 +138,6 @@ type trivyReport struct {
 	} `json:"Results"`
 }
 
-// Summarize applies policy to a Trivy JSON report.
 func Summarize(report []byte, policy ScanPolicy) (ScanSummary, error) {
 	var rep trivyReport
 	if err := json.Unmarshal(report, &rep); err != nil {
@@ -255,8 +253,7 @@ const (
 	envelopeLineWidth = 76
 )
 
-// MaxEnvelopeBytes bounds the gzip-compressed envelope: the kubelet rotates container logs at 10 MiB by default
-// and base64 adds a third, so 6 MiB keeps the whole frame in one file.
+// MaxEnvelopeBytes keeps the base64 frame within the 10 MiB at which the kubelet rotates a container log.
 const MaxEnvelopeBytes = 6 << 20
 
 // envelopeBudget is MaxEnvelopeBytes, shrunk by tests.
@@ -265,7 +262,6 @@ var envelopeBudget = MaxEnvelopeBytes
 // maxEnvelopeJSON bounds the decompressed envelope a reader accepts.
 const maxEnvelopeJSON = 128 << 20
 
-// ErrNoScanEnvelope means a log holds no complete scan envelope.
 var ErrNoScanEnvelope = errors.New("build: no scan envelope in the log")
 
 // Drop SBOM, then report, to fit MaxEnvelopeBytes and record omissions in the returned summary.

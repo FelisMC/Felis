@@ -11,8 +11,7 @@ import { useAsync } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 import type { ServerFileEntry } from "@/lib/types";
 
-/** jarPathValid mirrors the API's rule (software.ValidateJarPath): a relative
- *  path inside the server directory, ending in .jar, outside .felis. */
+/** jarPathValid mirrors software.ValidateJarPath: a relative .jar path inside the server directory and outside .felis. */
 export function jarPathValid(p: string): boolean {
   if (!p || p.length > 255 || p.startsWith("/") || p.includes("\\") || !p.toLowerCase().endsWith(".jar")) return false;
   const parts = p.split("/");
@@ -26,8 +25,7 @@ interface Props {
   /** The jar's path in the server's files, relative to its root. */
   path: string;
   onPath: (path: string) => void;
-  /** A jar to upload (the dialog sends it once the server exists or on save);
-   *  without onFile the field offers no upload. */
+  /** The dialog uploads the jar once the server exists; without onFile the field offers no upload. */
   file: File | null;
   onFile?: (file: File | null) => void;
   // List existing JARs only while stopped; running servers accept an explicit path.
@@ -35,8 +33,6 @@ interface Props {
   disabled?: boolean;
 }
 
-/** CustomJarField says which jar a custom server starts: one uploaded here, one
- *  already in the server's files, or a path typed by hand. */
 export function CustomJarField({ idPrefix, path, onPath, file, onFile, server, disabled = false }: Props) {
   const { t } = useTranslation("servers");
   const listing = useAsync(() => (server ? api.listServerFiles(server, "") : Promise.resolve(null)), [server]);
@@ -67,8 +63,7 @@ export function CustomJarField({ idPrefix, path, onPath, file, onFile, server, d
   function take(next: File | null) {
     if (!onFile) return;
     onFile(next);
-    // The jar lands in the server's root under its own name unless another
-    // place was given; removing it takes that path away too.
+    // The jar lands in the server's root under its own name unless another place was given.
     if (next && (!path || path === file?.name)) onPath(next.name);
     if (!next && path === file?.name) onPath("");
   }
@@ -223,8 +218,7 @@ export function CustomJarField({ idPrefix, path, onPath, file, onFile, server, d
 
       {mode === "upload" && (
         <>
-          {/* The real file input stays in the tab order, visually hidden, so a
-              keyboard reaches the picker; the drop zone shows its focus ring. */}
+          {/* The real file input stays in the tab order, visually hidden, so a keyboard reaches the picker. */}
           <input
             ref={input}
             type="file"

@@ -22,8 +22,7 @@ type haltableServer struct {
 	system bool
 }
 
-// haltOutcome is the durable result of a halt attempt, surfaced in the TUI card and
-// re-printed to the normal screen after the alt-screen tears down.
+// haltOutcome is printed again after the TUI's alternate screen closes.
 type haltOutcome struct {
 	name           string
 	namespace      string
@@ -81,8 +80,7 @@ func isSystemServer(name string) bool {
 	return name == naming.SystemLoginServer || name == naming.SystemLobbyServer
 }
 
-// Audit failures do not block recovery halts; return them for display.
-// accountable is the OS user who escalated to root: attribution, not proof.
+// Audit failures do not block a recovery halt; accountable is the OS user who escalated to root, as attribution only.
 func performHalt(ctx context.Context, cl client.Client, s ownerStore, namespace, name, accountable string) (haltOutcome, error) {
 	out, err := haltServer(ctx, cl, namespace, name)
 	if err != nil {
@@ -92,8 +90,7 @@ func performHalt(ctx context.Context, cl client.Client, s ownerStore, namespace,
 	return out, nil
 }
 
-// auditHalt writes the halt accountability row under the break_glass.halt action,
-// recording who halted what and whether it was a no-op or a system server.
+// auditHalt records who halted what, and whether it was a no-op or a system server.
 func auditHalt(ctx context.Context, s ownerStore, out haltOutcome, accountable string) error {
 	blob, err := json.Marshal(map[string]any{
 		"server":          out.name,

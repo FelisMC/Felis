@@ -99,7 +99,7 @@ func readTrimmedLine(br *bufio.Reader) (string, error) {
 	return strings.TrimSpace(line), nil
 }
 
-// readJoinToken reads the join token from a file, or from stdin for "-" or no file.
+// readJoinToken reads stdin when tokenFile is "-" or empty.
 func readJoinToken(tokenFile string, stdin *bufio.Reader, stderr io.Writer, interactive bool) (string, error) {
 	var tok string
 	switch tf := strings.TrimSpace(tokenFile); {

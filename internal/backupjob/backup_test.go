@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// captureJobs records every JobParams it is handed so the test can inspect the
-// names the Backuper minted.
 type captureJobs struct{ got []JobParams }
 
 func (c *captureJobs) CreateBackupJob(_ context.Context, p JobParams) error {

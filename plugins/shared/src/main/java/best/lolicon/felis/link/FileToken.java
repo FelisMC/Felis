@@ -13,8 +13,7 @@ import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
-// Reload atomically rotated token files without disconnecting players.
-// Recheck at most once per interval; unreadable or empty files preserve the current token.
+// Follows a rotated token file without a restart; an unreadable or empty file keeps the current token.
 final class FileToken implements Supplier<String> {
     static final long RECHECK_NANOS = 1_000_000_000L;
 

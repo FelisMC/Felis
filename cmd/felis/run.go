@@ -96,8 +96,6 @@ var commands = map[string]func(args []string, stdout, stderr io.Writer) int{
 // commandAliases keep earlier spellings working without listing them in usage.
 var commandAliases = map[string]string{"breakGlass": "break-glass"}
 
-// run dispatches a subcommand. It is separate from main so the router is
-// testable without spawning a process.
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)

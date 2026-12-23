@@ -103,7 +103,7 @@ func TestLoginChallengeSourceBoundUnderConcurrency(t *testing.T) {
 	t.Run("discoverable", func(t *testing.T) {
 		source := "2001:db8:" + suffix(t)[:4] + "::/48"
 		t.Cleanup(func() {
-			db.Exec(`DELETE FROM webauthn_discoverable_challenges WHERE source = $1`, source) //nolint:errcheck
+			db.Exec(`DELETE FROM webauthn_discoverable_challenges WHERE source = $1`, source)
 		})
 		ok, refused := race(t, func(int) error {
 			return repo.CreateDiscoverableChallenge(ctx, "drace-"+suffix(t), source, []byte("s"), now, now.Add(5*time.Minute))

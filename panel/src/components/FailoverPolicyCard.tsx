@@ -22,8 +22,7 @@ function draftOf(p: FailoverPolicySettings): Draft {
   return { automatic: p.automatic, afterMinutes: String(p.afterMinutes), replicaMinutes: String(p.replicaMinutes) };
 }
 
-/** validDraft mirrors the server's bounds: automatic failover waits 10–1440 minutes, and the
- *  replicas run every 15–1440 minutes or not at all (0). */
+/** validDraft mirrors the server's bounds of 10–1440 minutes for failover and 15–1440 for replicas, or 0 for none. */
 function validDraft(d: Draft): boolean {
   if (!/^\d+$/.test(d.afterMinutes) || !/^\d+$/.test(d.replicaMinutes)) return false;
   const after = Number(d.afterMinutes);

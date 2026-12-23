@@ -1,4 +1,4 @@
-// Package archivetransfer serves archive bytes on A. It has no Kubernetes or database access.
+// Package archivetransfer serves archive bytes on the controller, without Kubernetes or database access.
 package archivetransfer
 
 import (
@@ -44,7 +44,7 @@ func sizeLimit(configured int64) int64 {
 
 func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
-// Ticket names exactly one operation, server and archive. Only A holds the signing key.
+// Ticket names exactly one operation, server and archive, signed with a key only the controller holds.
 type Ticket struct {
 	ID      string    `json:"id"`
 	Server  string    `json:"server"`

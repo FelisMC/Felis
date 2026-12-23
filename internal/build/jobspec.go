@@ -84,8 +84,7 @@ type JobParams struct {
 	RegistryURL       string
 	FelisImage        string
 	TrivyDBRepository string
-	// TrivyJavaDBRepository is the --java-db-repository flag; empty keeps Trivy's default,
-	// which the egress lock denies, so a jar-bearing image then fails the scan.
+	// Empty TrivyJavaDBRepository keeps Trivy's default, which the egress lock denies, so an image with jars fails the scan.
 	TrivyJavaDBRepository string
 	KanikoImage           string
 	TrivyImage            string

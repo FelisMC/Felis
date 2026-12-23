@@ -22,8 +22,7 @@ CREATE TABLE quotas (
   max_servers int, max_cpu_milli int, max_memory_mb int, max_storage_gb int
 );
 
--- Business projection: the CRD lives in K8s; this stores only the
--- ownership/activity/warning that the CRD cannot express, plus a fast-query cache.
+-- Ownership, activity and warnings the CRD cannot express, plus a fast-query cache.
 CREATE TABLE servers (
   name           text PRIMARY KEY,           -- matches CRD metadata.name
   owner_id       text REFERENCES users(id),  -- NULL until claimed; reaper resets to NULL

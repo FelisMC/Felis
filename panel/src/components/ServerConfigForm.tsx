@@ -53,8 +53,7 @@ export interface ServerConfigProps {
   currentNotify?: ServerNotify;
   currentExtraPorts?: ServerExtraPort[];
   currentExtraPortsPending?: boolean;
-  /** owner edits a server the caller owns (PATCH /me/servers/{name}): no image,
-   *  memory and CPU within their quota. admin is the staff patch. */
+  /** owner edits a server of the caller's own (PATCH /me/servers/{name}), without an image and within their quota; admin is the staff patch. */
   mode?: "admin" | "owner";
   onUpdated: () => void;
 }

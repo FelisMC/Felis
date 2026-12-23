@@ -155,8 +155,7 @@ function announceAccessRefused(err: ApiError): void {
   window.dispatchEvent(new Event(ACCESS_REFUSED_EVENT));
 }
 
-// Rejected fetches cover network outages and cross-origin Access redirects alike.
-// AppShell shows a banner with a reload, since only a full page load can go through the Access login.
+// A rejected fetch is a network outage or a cross-origin Access redirect, which only a full page load can pass.
 export const CONNECTION_EVENT = "felis:connection";
 let connectionLost = false;
 
@@ -222,8 +221,7 @@ async function fetchOK(path: string, init: RequestInit): Promise<Response> {
   throw failed(path, res.status, res.statusText, text, res.headers?.get("Retry-After") ?? null);
 }
 
-// failed turns a non-2xx answer into the ApiError the callers see and announces
-// the codes the app shell acts on.
+// failed also announces the codes the app shell acts on.
 function failed(
   path: string,
   status: number,
@@ -363,9 +361,7 @@ async function sendDigested<T>(
   return sendWithProgress<T>(method, path, body, { ...opts, headers: { "Content-Digest": header } });
 }
 
-// rejectingSync turns a synchronous throw inside an api method (urlPath refusing
-// a segment) into a rejected promise, so every caller handles it the way it
-// handles any failed call.
+// rejectingSync turns a synchronous throw (urlPath refusing a segment) into a rejected promise, like any failed call.
 function rejectingSync<T extends Record<string, unknown>>(methods: T): T {
   const out: Record<string, unknown> = {};
   for (const [key, fn] of Object.entries(methods)) {
@@ -383,8 +379,7 @@ function rejectingSync<T extends Record<string, unknown>>(methods: T): T {
   return out as T;
 }
 
-// submissionPage reads one page of a submission list. Filtering and paging run on
-// the server; a status count the API left out reads as zero.
+// A status count the API left out reads as zero.
 function submissionPage(path: string, params?: SubmissionListParams): Promise<SubmissionPage> {
   const sp = new URLSearchParams();
   if (params?.status) sp.set("status", params.status);
@@ -434,8 +429,7 @@ export const api = rejectingSync({
   bind: (code: string) =>
     request<BindResult>("POST", "/auth/bind", { code }),
 
-  // Whether `felis setup` has bound an Owner yet. Until it has, every door above
-  // answers 403 local_auth_disabled, so the sign-in page explains that instead.
+  // Whether `felis setup` has bound an Owner; until then every sign-in route answers 403 local_auth_disabled.
   authOwnerStatus: () =>
     request<{ owner_bound: boolean; mode?: PlatformMode }>("GET", "/auth/owner-status"),
 
@@ -457,8 +451,7 @@ export const api = rejectingSync({
   authPasskeyDiscoverableFinish: (login_id: string, assertion: any) =>
     request<any>("POST", "/auth/passkey/login/discoverable/finish", { login_id, assertion }),
 
-  // Staff sign-in requires emailed OTP plus in-game approval before session redemption.
-  // start answers 202 with a request_id for any well-formed address (anti-enumeration), so the UI just waits.
+  // Staff sign-in needs an emailed code and in-game approval; start answers 202 for any well-formed address, to prevent enumeration.
   opLoginStart: (email: string) =>
     request<{ request_id: string; expires_at: string }>("POST", "/auth/op-login/start", { email }),
 
@@ -539,8 +532,7 @@ export const api = rejectingSync({
   claim: (name: string) =>
     request<{ name: string; claimed: boolean }>("POST", urlPath`/servers/${name}/claim`),
 
-  // Retirement confirmation repeats the server name; only administrators can request deletion.
-  // The cancel is the owner's for a give-up and an admin's for a deletion.
+  // Only administrators can request deletion; the owner may cancel a give-up, an administrator a deletion.
   retireServer: (name: string, body: { confirm: string; delete: boolean }) =>
     request<{ name: string; retiring: RetireState }>("PUT", urlPath`/servers/${name}/retirement`, body),
 
@@ -550,7 +542,7 @@ export const api = rejectingSync({
   setServerTags: (name: string, tags: string[]) =>
     request<ServerTags>("PUT", urlPath`/servers/${name}/tags`, { tags }),
 
-  // Owner only. The preview names the current owner and the quota caps the account would pass.
+  // Owner only; the preview names the current owner and the quota caps the account would pass.
   previewServerAssignment: (name: string, userId: string) =>
     request<ServerAssignment>("GET", urlPath`/servers/${name}/assignment` + `?user_id=${encodeURIComponent(userId)}`),
 
@@ -604,8 +596,7 @@ export const api = rejectingSync({
   accessSources: (name: string) =>
     request<{ sources: MinecraftAuthSource[] }>("GET", urlPath`/servers/${name}/access/sources`),
 
-  // Online players, kicks, and permissions go through RCON and need a running server; the backend validates command fields.
-  // Player names come from RCON, while lifecycle status provides only counts.
+  // Player names, kicks and permissions go through RCON and need a running server.
   accessPlayers: (name: string) =>
     request<PlayersResult>("GET", urlPath`/servers/${name}/access/players`),
 
@@ -691,8 +682,7 @@ export const api = rejectingSync({
   getBuildScan: (id: string) =>
     request<BuildScan>("GET", urlPath`/images/build/${id}/scan`),
 
-  /** Saves the build's full Trivy report or CycloneDX SBOM. The bytes name the
-   *  image's own packages and paths, so they are downloaded, never rendered. */
+  /** The Trivy report and CycloneDX SBOM carry the image's own names and paths, so they are downloaded, never rendered. */
   downloadBuildScanDocument: async (id: string, doc: "report" | "sbom") => {
     const res = await fetchOK(
       doc === "report" ? urlPath`/images/build/${id}/scan/report` : urlPath`/images/build/${id}/sbom`,
@@ -742,8 +732,7 @@ export const api = rejectingSync({
   // Gives up a failed migration: the server stays on its source world and node.
   abortMigration: (name: string, id: string) =>
     request<WorldMigration>("POST", `/servers/${encodeURIComponent(name)}/migrations/${encodeURIComponent(id)}/abort`),
-  // What failing a lost worker over would do, and the failover itself (Owner): each
-  // server comes back on targetNode from its newest intact backup.
+  // Failover (Owner) restores each server on targetNode from its newest intact backup.
   failoverPlan: (node: string) => request<FailoverPlan>("GET", `/nodes/${encodeURIComponent(node)}/failover`),
   failOverNode: (node: string, targetNode: string, confirm: string) =>
     request<FailoverResult>("POST", `/nodes/${encodeURIComponent(node)}/failover`, { targetNode, confirm }),
@@ -762,8 +751,6 @@ export const api = rejectingSync({
   softwareVersion: (type: SoftwareType, version: string) =>
     request<SoftwareVersionInfo>("GET", urlPath`/software/${type}/versions/${version}`),
 
-  // Self-service (internal/api/selfservice.go): the caller's quota, a server of
-  // their own, and the changes an owner may make to one.
   myServerQuota: () => request<ServerQuota>("GET", "/me/server-quota"),
   createMyServer: (req: SelfCreateRequest) =>
     request<{ name: string; subdomain: string; desiredState: string }>("POST", "/me/servers", req),
@@ -796,8 +783,7 @@ export const api = rejectingSync({
     displayName?: string;
     autostartPolicy?: AutostartPolicy;
     image?: string;
-    /** Required with an image that moves the server to another build: the world is
-     *  opened by that build's Minecraft version, which cannot be undone. */
+    /** Required when the image moves the server to another build, whose Minecraft version opens the world irreversibly. */
     confirmImageChange?: boolean;
     memory?: string;
     /** The world's storage quota; it cannot drop to or below the space already used. */
@@ -811,8 +797,7 @@ export const api = rejectingSync({
     confirmSoftwareChange?: boolean;
     /** Required when leaving a server image for server software. */
     acceptEula?: boolean;
-    /** Single fields laid over the server's pod block: a field left out keeps its
-     *  value, and an empty cpu or cpuRequest removes that limit or request. */
+    /** A field left out keeps its value; an empty cpu or cpuRequest removes that limit or request. */
     resources?: {
       cpu?: string;
       cpuRequest?: string;
@@ -889,7 +874,7 @@ export const api = rejectingSync({
       urlPath`/servers/${name}/schedules`,
     ).then((r) => ({ schedules: r.schedules ?? [], limit: r.limit })),
 
-  // createSchedule saves a new schedule for the server's current owner. Validation failures are 400 bad_request or bad_schedule, with the reason in the message.
+  // A refusal is 400 bad_request or bad_schedule with the reason in the message.
   createSchedule: (name: string, input: ScheduleInput) =>
     request<Schedule>("POST", urlPath`/servers/${name}/schedules`, input),
 
@@ -957,8 +942,7 @@ export const api = rejectingSync({
       },
     ),
 
-  // createServerFile makes a new file with content, and only if nothing is at the
-  // path yet: something that appeared meanwhile is 409 file_exists, never replaced.
+  // createServerFile never replaces: a file that appeared meanwhile is 409 file_exists.
   createServerFile: async (name: string, path: string, content: string) =>
     request<{ path: string; status: string; sha256: string }>(
       "PUT",
@@ -966,24 +950,21 @@ export const api = rejectingSync({
       { content, content_sha256: await base64Sha256(content), create_only: true },
     ),
 
-  // deleteServerFile deletes a file, a link (never what it names) or a folder with
-  // everything in it. The route does not ask; the page confirms first.
+  // deleteServerFile deletes a folder with everything in it and a link without its target; the page confirms first.
   deleteServerFile: (name: string, path: string) =>
     request<{ path: string; status: string }>(
       "DELETE",
       urlPath`/servers/${name}/file` + `?path=${encodeURIComponent(path)}`,
     ),
 
-  // mkdirServerFolder makes one folder in an existing parent (404 otherwise);
-  // anything already at the path is 409 file_exists.
+  // mkdirServerFolder needs an existing parent (404 otherwise); anything already at the path is 409 file_exists.
   mkdirServerFolder: (name: string, path: string) =>
     request<{ path: string; status: string }>(
       "POST",
       urlPath`/servers/${name}/files/mkdir` + `?path=${encodeURIComponent(path)}`,
     ),
 
-  // renameServerFile moves path to `to`, never over something: an existing `to`
-  // is 409 file_exists. The files felis manages refuse with 400 bad_path.
+  // renameServerFile never replaces: an existing `to` is 409 file_exists, and a file Felis manages is 400 bad_path.
   renameServerFile: (name: string, path: string, to: string) =>
     request<{ path: string; to: string; status: string }>(
       "POST",
@@ -1008,8 +989,7 @@ export const api = rejectingSync({
       opts,
     ),
 
-  // Reserve total upload space, send digest-checked parts by offset, then commit asynchronously.
-  // Sessions remain reusable after landing failure and expire after six hours idle.
+  // Upload sessions stay usable after a failed landing and expire after six idle hours.
   beginServerFileUpload: (name: string, path: string, size: number) =>
     request<FileUploadSession>(
       "POST",
@@ -1048,14 +1028,11 @@ export const api = rejectingSync({
       { overwrite },
     ),
 
-  // listServerFileOps is the server's running op, if any, and those that ended
-  // within the last 30 minutes, newest first.
+  // listServerFileOps returns the running op and those that ended within the last 30 minutes, newest first.
   listServerFileOps: (name: string) =>
     request<{ ops: FileOp[] }>("GET", urlPath`/servers/${name}/files/ops`),
 
-  // downloadServerFile starts an export of one file, or of a folder as a zip,
-  // and answers its ticket (exportStatus, then exportDownloadURL). The world is
-  // held until the download ends.
+  // downloadServerFile answers a ticket for exportStatus and exportDownloadURL; the world is held until the download ends.
   downloadServerFile: (name: string, path: string, dir: boolean) =>
     request<ExportTicket>(
       "POST",
@@ -1104,8 +1081,7 @@ export const api = rejectingSync({
   clearArchivePolicy: () => request<ArchivePolicySettings>("DELETE", "/settings/archive-policy"),
   getFailoverPolicy: () => request<FailoverPolicySettings>("GET", "/settings/failover"),
   setFailoverPolicy: (policy: Omit<FailoverPolicySettings, "managed">) => request<FailoverPolicySettings>("PUT", "/settings/failover", policy),
-  // The mail relay (Owner). Saving proves the relay first; clearing hands it back to
-  // felis.toml; a test mails the caller without saving.
+  // Saving proves the relay first, clearing hands it back to felis.toml, and a test mails the caller without saving.
   getMailSettings: () => request<MailSettings>("GET", "/settings/smtp"),
   setMailSettings: (body: MailSettingsRequest) => request<MailSettings>("PUT", "/settings/smtp", body),
   clearMailSettings: () => request<MailSettings>("DELETE", "/settings/smtp"),
@@ -1143,8 +1119,7 @@ export const api = rejectingSync({
   passkeyDelete: (id: string) =>
     request<void>("DELETE", urlPath`/account/passkey/credentials/${id}`),
 
-  // The caller's own sessions: every browser signed in to the account, the one
-  // making the request marked current. Revoking the current one is a sign-out.
+  // Revoking the current session signs the caller out.
   listMySessions: () =>
     request<{ sessions: SessionView[] }>("GET", "/account/sessions").then((r) => r.sessions ?? []),
 
@@ -1201,20 +1176,17 @@ export const api = rejectingSync({
   // The admin review queue, one page at a time (see submissionPage).
   listSubmissions: (params?: SubmissionListParams) => submissionPage("/submissions", params),
 
-  // expectedDigest is the sha256 of the context the reviewer looked at; the API
-  // refuses the approval (409 context_changed) when the upload has since changed.
+  // expectedDigest is the sha256 of the context the reviewer read; an upload changed since is refused with 409 context_changed.
   approveSubmission: (id: string, expectedDigest: string) =>
     request<Submission>("POST", urlPath`/submissions/${id}/approve`, { expected_digest: expectedDigest }),
 
   rejectSubmission: (id: string, reason: string) =>
     request<Submission>("POST", urlPath`/submissions/${id}/reject`, { reason }),
 
-  // Retire a submission outright (row + uploaded context) — the review queue's
-  // lifecycle valve, the only way an upload is reclaimed from the PVC.
+  // The only way an uploaded context is reclaimed from the volume.
   deleteSubmission: (id: string) => request<Submission>("DELETE", urlPath`/submissions/${id}`),
 
-  // Download attacker-controlled build contexts as attachments; never render their contents.
-  // It resolves to the sha256 the API vouched for while streaming, so the approval can name what was read.
+  // Contexts are attacker-controlled, so they are only downloaded; it resolves to the sha256 of what was read, which the approval names.
   downloadSubmissionContext: async (id: string): Promise<string | null> => {
     const res = await fetchOK(urlPath`/submissions/${id}/context`, { method: "GET" });
     const digest = res.headers.get("X-Felis-Context-Sha256")?.trim().toLowerCase() || null;
@@ -1255,8 +1227,7 @@ export const api = rejectingSync({
   completeContextUpload: (id: string) =>
     request<Submission>("POST", urlPath`/me/submissions/${id}/context/upload/complete`),
 
-  // Retract the caller's own pending submission (and its uploaded context), which
-  // frees their pending slot and storage budget. Reviewed submissions are frozen.
+  // Withdrawing a pending submission frees its slot and storage budget; reviewed ones are frozen.
   withdrawSubmission: (id: string) => request<Submission>("DELETE", urlPath`/me/submissions/${id}`),
 
   getUpdateWindow: () => request<UpdateWindow>("GET", "/updates/window"),
@@ -1266,7 +1237,6 @@ export const api = rejectingSync({
   // Freshness of the control-plane database backup (felis-db-backup CronJob).
   getDBBackup: () => request<DBBackupStatus>("GET", "/platform/db-backup"),
   getUpdateReport: () => request<UpdateReport>("GET", "/updates/report"),
-
 
   listUsers: (params?: {
     query?: string;
@@ -1345,15 +1315,11 @@ export function consoleStreamURL(apiBase: string, name: string): string {
   return `${apiBase}/servers/${encodeURIComponent(name)}/console`;
 }
 
-/**
- * buildLogsStreamURL builds the SSE endpoint for build logs.
- */
 export function buildLogsStreamURL(apiBase: string, id: string): string {
   return `${apiBase}/images/build/${encodeURIComponent(id)}/logs`;
 }
 
-/** clientError is a failure the panel itself detects (no request was made),
- *  shaped like a server error so humanizeError words it from the code. */
+/** clientError shapes a failure the panel itself detects like a server error, so humanizeError words it from the code. */
 export function clientError(code: string): ApiError {
   return { status: 0, code, message: "" };
 }

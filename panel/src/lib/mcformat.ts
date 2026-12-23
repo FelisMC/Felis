@@ -20,8 +20,7 @@ export interface Formatted {
   segments?: Segment[];
 }
 
-// The Java Edition palette, with the two darkest colours lifted so they stay
-// readable on the console's black background.
+// The Java Edition palette, with the two darkest colours lifted to stay readable on black.
 const MC_COLORS: Record<string, string> = {
   "0": "#71717a",
   "1": "#5c7cfa",
@@ -41,8 +40,7 @@ const MC_COLORS: Record<string, string> = {
   f: "#ffffff",
 };
 
-// ANSI 30–37 and 90–97, in the same order as SGR numbers them; black is lifted
-// like §0.
+// ANSI 30–37 and 90–97 in SGR order, with black lifted like §0.
 const ANSI_COLORS = [
   "#71717a", "#cd3131", "#0dbc79", "#e5e510", "#2472c8", "#bc3fbc", "#11a8cd", "#e5e5e5",
   "#8a8a8a", "#f14c4c", "#23d18b", "#f5f543", "#3b8eea", "#d670d6", "#29b8db", "#ffffff",
@@ -51,8 +49,7 @@ const ANSI_COLORS = [
 const hex2 = (n: number) => n.toString(16).padStart(2, "0");
 const rgb = (r: number, g: number, b: number) => `#${hex2(r)}${hex2(g)}${hex2(b)}`;
 
-// ansi256 maps a 256-colour index: the 16 base colours, a 6×6×6 cube, then 24
-// greys.
+// ansi256 maps an index over the 16 base colours, a 6×6×6 cube and 24 greys.
 function ansi256(n: number): string | undefined {
   if (!Number.isInteger(n) || n < 0 || n > 255) return undefined;
   if (n < 16) return ANSI_COLORS[n];
@@ -70,8 +67,7 @@ const byte = (s: string | undefined) => {
   return Number.isInteger(n) && n >= 0 && n <= 255 ? n : undefined;
 };
 
-// applySgr folds one SGR parameter list into the running style. Background
-// colours and anything else a log has no use for are skipped.
+// applySgr skips background colours and every attribute a log has no use for.
 function applySgr(style: SegmentStyle, params: string): SegmentStyle {
   const p = params === "" ? ["0"] : params.split(";");
   let s = { ...style };
@@ -90,8 +86,7 @@ function applySgr(style: SegmentStyle, params: string): SegmentStyle {
     else if (n >= 90 && n <= 97) s.color = ANSI_COLORS[n - 90 + 8];
     else if (n === 39) s.color = undefined;
     else if (n === 38 || n === 48) {
-      // Extended colour: 5;n or 2;r;g;b. Its arguments are consumed either
-      // way, so they are never read as codes of their own.
+      // Extended colour (5;n or 2;r;g;b): its arguments are always consumed, so they are never read as codes of their own.
       let color: string | undefined;
       if (p[i + 1] === "5") {
         color = ansi256(Number(p[i + 2]));
@@ -112,8 +107,7 @@ const styled = (s: SegmentStyle) =>
 
 const HEX_DIGIT = /^[0-9a-f]$/i;
 
-/** parseFormatting strips § and ANSI codes from a log line and returns the
- *  styled runs they described. */
+/** parseFormatting turns § and ANSI codes into styled runs. */
 export function parseFormatting(raw: string): Formatted {
   if (!raw.includes("§") && !raw.includes("\x1b")) return { text: raw };
 
@@ -157,14 +151,12 @@ export function parseFormatting(raw: string): Formatted {
           continue;
         }
       }
-      // §k (scrambled text) and unknown codes only disappear. A § at the very
-      // end of the line has no code to take with it.
+      // §k and unknown codes only disappear, and a § at the very end has no code to take with it.
       i += code ? 2 : 1;
       continue;
     }
     if (ch === "\x1b") {
-      // CSI: ESC [ parameters final-byte. Only SGR (final "m") styles text; the
-      // rest (cursor moves, line clears) are dropped.
+      // Only SGR (final "m") styles text; other CSI sequences are dropped.
       const m = /^\x1b\[([0-9;?]*)([@-~])/.exec(raw.slice(i, i + 64));
       if (m) {
         if (m[2] === "m") setStyle(applySgr(style, m[1]));

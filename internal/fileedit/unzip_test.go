@@ -20,15 +20,13 @@ import (
 	"golang.org/x/text/encoding/simplifiedchinese"
 )
 
-// zent is one entry of a test archive: a deflated file, or a folder when the name
-// ends in "/".
+// zent is one entry of a test archive: a deflated file, or a folder when the name ends in "/".
 type zent struct {
 	name string
 	body string
 	mode fs.FileMode // set on the header when non-zero
 	flat bool        // written without the UTF-8 flag, as old Windows tools do
-	// raw writes body stored as-is under a header declaring size and crc, so a
-	// test can build an archive whose entries lie about themselves.
+	// raw stores body under a header declaring size and crc, so entries can lie about themselves.
 	raw  bool
 	size uint64
 	crc  uint32
@@ -154,8 +152,7 @@ func TestUnzip(t *testing.T) {
 		if info, _ := os.Stat(filepath.Join(root, "plugins", "readme.txt")); info.Mode().Perm() != 0o644 {
 			t.Fatalf("mode = %v, want 0644", info.Mode().Perm())
 		}
-		// Every folder and file is handed to the game uid, while still in the
-		// working folder: 4 folders and 3 files.
+		// 4 folders and 3 files, handed to the game uid while still in the working folder.
 		if len(owned) != 7 {
 			t.Fatalf("handed to the game uid: %v, want 7", owned)
 		}
@@ -369,8 +366,7 @@ func TestUnzip(t *testing.T) {
 		}
 	})
 
-	// The result comes back through the tail of the Pod's log, where a line past
-	// 16 KiB is split and its head can fall out of the tail.
+	// The Pod's log splits a line past 16 KiB, and its head can fall out of the tail the result is read from.
 	t.Run("the list stops at 8 KiB of names too, keeping the result line whole", func(t *testing.T) {
 		root, _ := worldRoot(t)
 		var entries []zent
@@ -476,8 +472,7 @@ func TestUnzip(t *testing.T) {
 		assertSameTree(t, before, tree(t, root))
 	})
 
-	// The renames are the one step that touches the server's files; one failing
-	// part-way must put back every file already moved, replaced ones included.
+	// A rename failing part-way must put back every file already moved, replaced ones included.
 	t.Run("a rename failing part-way is undone, whichever it is", func(t *testing.T) {
 		// config present: paper.yml aside + in, z.yml in; zeta in; server.properties aside + in.
 		const moves = 6

@@ -9,7 +9,6 @@ trap 'rm -rf "$work"' EXIT
 
 
 # adventure-api 4.26.1 is what velocity-api 3.5.1 resolves through its adventure-bom.
-# Pinned with digests because these exact bytes go on the compile/run classpath.
 fetch() { # relpath sha256 -> path
   local rel="$1" want="$2" file base
   file="$work/$(basename "$rel")"

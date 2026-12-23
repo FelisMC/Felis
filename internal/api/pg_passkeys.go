@@ -13,7 +13,7 @@ func (p *PGRepo) CreatePasskeyChallenge(ctx context.Context, id, userID, purpose
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	defer tx.Rollback()
 
 	if _, err := tx.ExecContext(ctx,
 		`SELECT pg_advisory_xact_lock(hashtext('passkey-challenge:' || $1 || ':' || $2))`,
@@ -39,7 +39,7 @@ func (p *PGRepo) ConsumePasskeyChallengeByUser(ctx context.Context, userID, purp
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	defer tx.Rollback()
 
 	var (
 		id          string
@@ -86,7 +86,7 @@ func (p *PGRepo) AddPasskeyLoginChallenge(ctx context.Context, id, userID, purpo
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	defer tx.Rollback()
 
 	if err := lockChallengeSource(ctx, tx, "webauthn_challenges", source); err != nil {
 		return err
@@ -121,7 +121,7 @@ func (p *PGRepo) ConsumePasskeyLoginChallenge(ctx context.Context, userID, purpo
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	defer tx.Rollback()
 
 	var (
 		id          string
@@ -159,7 +159,7 @@ func (p *PGRepo) CreateDiscoverableChallenge(ctx context.Context, id, source str
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	defer tx.Rollback()
 
 	if err := lockChallengeSource(ctx, tx, "webauthn_discoverable_challenges", source); err != nil {
 		return err
@@ -192,7 +192,7 @@ func (p *PGRepo) ConsumeDiscoverableChallenge(ctx context.Context, id string, no
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	defer tx.Rollback()
 
 	var (
 		sessionData []byte

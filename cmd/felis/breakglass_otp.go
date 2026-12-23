@@ -43,7 +43,7 @@ type recoveryMailer interface {
 	SendNotice(ctx context.Context, email, subject, body string) error
 }
 
-// recoveryConfig mails a recovery code. open resolves the relay only when a code is about to go out, so halting a server never touches [smtp] or the cluster.
+// recoveryConfig resolves the relay in open only when a code goes out, so halting a server never needs [smtp] or the cluster.
 type recoveryConfig struct {
 	open    func(ctx context.Context) (recoveryMailer, error)
 	host    string
@@ -58,8 +58,7 @@ func (r recoveryConfig) clock() time.Time {
 	return time.Now()
 }
 
-// recoveryCode is one mailed code: its value, when it stops working, and how many
-// wrong codes were typed against it.
+// recoveryCode is one mailed code with its expiry and the wrong codes typed against it.
 type recoveryCode struct {
 	value    string
 	expires  time.Time
@@ -83,9 +82,7 @@ const (
 	codeExhausted
 )
 
-// check compares a typed code in constant time. Each wrong code counts; the one
-// that reaches recoveryCodeAttempts exhausts the code, which then accepts nothing,
-// and neither does an expired one.
+// check compares in constant time and counts each wrong code; an exhausted or expired code accepts nothing.
 func (c *recoveryCode) check(typed string, now time.Time) codeVerdict {
 	if c.failures >= recoveryCodeAttempts {
 		return codeExhausted
@@ -105,8 +102,7 @@ func (c *recoveryCode) check(typed string, now time.Time) codeVerdict {
 
 func (c *recoveryCode) attemptsLeft() int { return recoveryCodeAttempts - c.failures }
 
-// recoveryStart is where naming an admin led: a code on its way to that admin, or
-// the reason the run has to fall back to the override.
+// recoveryStart carries either the code on its way or the reason the run falls back to the override.
 type recoveryStart struct {
 	admin  *api.StaffUser // the named staff account; nil when none matched
 	code   *recoveryCode  // set when the code went out
@@ -114,8 +110,7 @@ type recoveryStart struct {
 	detail string         // what failed, for the override screen and the audit row
 }
 
-// resolveAdmin loads the staff account (admin or owner) a typed username names, or
-// nil when there is none.
+// resolveAdmin returns nil when no admin or owner has that username.
 func resolveAdmin(ctx context.Context, s ownerStore, username string) (*api.StaffUser, error) {
 	username = strings.TrimSpace(username)
 	if username == "" {
@@ -135,9 +130,7 @@ func resolveAdmin(ctx context.Context, s ownerStore, username string) (*api.Staf
 	return u, nil
 }
 
-// beginRecovery resolves the named admin and mails it a recovery code. Only a
-// datastore or entropy fault is an error; every other way the code cannot go out is
-// a recoveryStart with skip set.
+// beginRecovery errors only on a datastore or entropy fault; any other reason the code cannot go out sets skip.
 func beginRecovery(ctx context.Context, s ownerStore, rc recoveryConfig, username, osUser string, op bgOperation) (recoveryStart, error) {
 	admin, err := resolveAdmin(ctx, s, username)
 	if err != nil {
@@ -177,9 +170,7 @@ func beginRecovery(ctx context.Context, s ownerStore, rc recoveryConfig, usernam
 	return st, nil
 }
 
-// recoveryMail words the code mail. It says where, by whom and for what the console
-// was opened, so an admin who did not ask for it learns that root on that machine is
-// in someone else's hands.
+// recoveryMail says where, by whom and for what the console was opened, so an admin who did not ask learns of a root intrusion.
 func recoveryMail(code, host, osUser, admin string, op bgOperation) (subject, body string) {
 	what, whatZH := "reset the Owner account", "重置 Owner 账号"
 	if op == bgAddOperator {
@@ -207,8 +198,7 @@ If this was not you, root on that machine is in someone else's hands: change its
 	return subject, body
 }
 
-// maskEmail keeps the first character of the local part and the domain, enough for
-// the operator to recognise the address without putting it on screen whole.
+// maskEmail keeps the first character and the domain, enough for the operator to recognise the address.
 func maskEmail(email string) string {
 	at := strings.LastIndex(email, "@")
 	if at <= 0 {

@@ -49,8 +49,7 @@ for arch in $ARCHES; do
   platforms="${platforms:+${platforms},}linux/${arch}"
 done
 
-# Through the repo Dockerfile, the one recipe that runs the panel build before go build:
-# a plain `go build` compiles against the placeholder panel and ships it.
+# A plain `go build` would ship the placeholder panel, so the binaries come out of the Dockerfile.
 log "building felis ${VERSION} for ${platforms}"
 docker buildx build --platform "$platforms" \
   --build-arg FELIS_VERSION="$VERSION" \

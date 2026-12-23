@@ -8,7 +8,7 @@ CREATE TABLE username_blacklist (
   blacklisted_at timestamptz NOT NULL DEFAULT now()
 );
 
--- player_data_holds keeps a reclaimed account's data for 30 days. reclaimed_by_user_id and reclaimed_at stay NULL here; the inherit flow runs in code.
+-- player_data_holds records the 30-day hold on a reclaimed account's data.
 CREATE TABLE player_data_holds (
   id                   text PRIMARY KEY,                    -- opaque row id (crypto-random hex)
   mc_uuid              uuid NOT NULL UNIQUE,                -- the held (squatter) UUID
@@ -20,6 +20,4 @@ CREATE TABLE player_data_holds (
   reclaimed_at         timestamptz                          -- NULL until inherited
 );
 
--- The deferred inherit flow lists active holds by username (a reclaimed name's
--- new owner inheriting the old data), so index that lookup ahead of it.
 CREATE INDEX player_data_holds_username_idx ON player_data_holds (username);

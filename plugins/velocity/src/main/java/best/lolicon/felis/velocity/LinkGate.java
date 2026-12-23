@@ -7,8 +7,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.LongSupplier;
 
-// Fresh API answers always override cached link status, including unlinking.
-// Use recent positive cache entries only for transport/5xx failures; unknown UUIDs and 4xx fail closed.
+// A recent positive answer stands in only for transport and 5xx failures; unknown UUIDs and 4xx fail closed.
 final class LinkGate {
 
     /** LinkCheck is the one felis-api call the gate wraps (FelisApiClient::linkStatus). */
@@ -38,7 +37,7 @@ final class LinkGate {
         this.clock = clock;
     }
 
-    /** check asks felis-api and records a positive answer. It rethrows the LinkException when the fallback does not apply, so callers keep their fail-closed branch. */
+    /** check rethrows the LinkException when the fallback does not apply, so callers fail closed. */
     Result check(UUID id) throws LinkException {
         try {
             boolean linked = api.linkStatus(id);
@@ -66,8 +65,7 @@ final class LinkGate {
         lastPositive.values().removeIf(at -> at < cutoff);
     }
 
-    // A transport failure or a server-side error says nothing about the account; a
-    // 4xx is felis-api answering, and its answer stands.
+    // A transport failure or 5xx says nothing about the account, while a 4xx is felis-api's answer.
     private static boolean outage(LinkException e) {
         return e.statusCode() == 0 || e.statusCode() >= 500;
     }

@@ -18,8 +18,7 @@ export function ServerPlayers() {
   const { t } = useTranslation("servers");
   const { isAdmin, loading: tierLoading } = useTier();
   const { data, error, loading, reload } = useAsync(() => api.status(name), [name]);
-  // The poll is what switches this page over once a wake lands, and back to
-  // NotRunning when the server stops (idle stop, the console, a player's timeout).
+  // The poll switches this page over once a wake lands, and back when the server stops.
   usePolling(reload, data && shownPhase(data) === "Running" ? STATUS_POLL_SLOW_MS : STATUS_POLL_FAST_MS);
   const {
     data: mine,
@@ -29,7 +28,6 @@ export function ServerPlayers() {
     () => (isAdmin ? Promise.resolve([]) : api.myServers()),
     [isAdmin, name],
   );
-
 
   if (loading && !data) {
     return (

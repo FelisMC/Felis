@@ -36,8 +36,7 @@ export function WakeListSection({
 
   const entries = useMemo(() => data ?? [], [data]);
   const label = useCallback((e: AllowlistEntry) => e.username || t("wake_list_unlinked"), [t]);
-  // The shared list engine filters strings; each entry is searchable by its account
-  // name and its UUID, and the key maps a page back to its rows.
+  // The shared list engine filters strings, so each entry is keyed by its account name and UUID.
   const byKey = useMemo(
     () => new Map(entries.map((e) => [`${e.username ?? ""}\u0000${e.mc_uuid}`, e])),
     [entries],

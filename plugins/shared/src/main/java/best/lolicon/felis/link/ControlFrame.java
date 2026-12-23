@@ -62,7 +62,6 @@ public final class ControlFrame {
         this.access = access;
     }
 
-
     public static ControlFrame wakeRequest(String player, String server) {
         return new ControlFrame(WAKE_REQUEST, player, server, null, false, 0, 0, false, null, null);
     }
@@ -122,7 +121,6 @@ public final class ControlFrame {
     public static ControlFrame loginRelease(String player) {
         return new ControlFrame(LOGIN_RELEASE, player, null, null, false, 0, 0, false, null, null);
     }
-
 
     public String type() {
         return type;

@@ -26,8 +26,7 @@ type fakeFileEditor struct {
 	gotSource     fileedit.UploadSource
 	gotOverwrite  bool
 	gotValues     map[string]any
-	// onUpload, when set, runs inside Upload the way the real Job fetches the
-	// staged bytes while the handler waits.
+	// onUpload, when set, runs inside Upload, as the real Job fetches the staged bytes while the handler waits.
 	onUpload func(fileedit.UploadSource)
 
 	entries     []fileedit.Entry
@@ -146,8 +145,7 @@ func (f *fakeFileEditor) StartUnzip(_ context.Context, server, path string, over
 	return f.started(fileedit.OpUnzip, path), f.err
 }
 
-// started is the op StartUpload and StartUnzip answer: f.op when a test set
-// one, else a running op as the real Editor answers it.
+// started is the op StartUpload and StartUnzip answer: f.op when a test set one, else a running op.
 func (f *fakeFileEditor) started(op, path string) fileedit.OpState {
 	if f.op.ID != "" {
 		return f.op

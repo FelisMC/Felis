@@ -13,8 +13,7 @@ import { formatBytes, formatRelative } from "@/lib/format";
 import { useAsync, usePolling } from "@/lib/hooks";
 import type { FailoverResult, FailoverServer } from "@/lib/types";
 
-/** failingOver reports whether a server already has a failover underway or done; one that
- *  failed may be started again. */
+/** failingOver is false for a failed failover, which may be started again. */
 function failingOver(s: FailoverServer): boolean {
   return s.operation?.kind === "failover" && s.operation.state !== "failed" && s.operation.state !== "aborted";
 }

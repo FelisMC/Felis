@@ -56,8 +56,7 @@ export function LogRow({ line }: { line: Pick<LogLine, "text" | "segments" | "le
 // Match only INFO lifecycle messages; RCON failures and command output remain visible.
 export const RCON_LIFECYCLE = /^(?:\[\d{2}:\d{2}:\d{2} INFO\]|\[\d{2}:\d{2}:\d{2}(?:\.\d+)?\] \[[^\]]+\/INFO\]): Thread RCON Client \/\S+ (?:started|shutting down)$/;
 
-// A chunk off screen is sized from its last layout, or before it has had one,
-// from 100 unwrapped lines of text-xs at leading-relaxed (19.5px each).
+// Before its first layout an off-screen chunk is sized as 100 unwrapped lines of text-xs at leading-relaxed (19.5px each).
 const LogChunk = memo(function LogChunk({ lines }: { lines: LogLine[] }) {
   return (
     <div className="[content-visibility:auto] [contain-intrinsic-size:auto_1950px]">
@@ -102,8 +101,7 @@ function StatusIndicator({ status }: { status: StreamStatus }) {
   );
 }
 
-// Logs are read-only SSE; onWriter hands out a way to echo typed commands into it.
-// Pause tail following during history inspection and resume at the bottom.
+// Logs are read-only SSE, so onWriter hands out a way to echo typed commands into them.
 export function LogConsole({ url, className, starting = false, onWriter }: { url: string; className?: string; starting?: boolean; onWriter?: (write: LogWriter | null) => void }) {
   const { t } = useTranslation("servers");
   const { lines, status, retryable, clear, reconnect, write } = useLogStream(url);
@@ -142,7 +140,6 @@ export function LogConsole({ url, className, starting = false, onWriter }: { url
 
   return (
     <div className={cn("flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border border-border bg-[#09090b]", className)}>
-      {/* Toolbar */}
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-zinc-800/90 bg-[#121215] px-3 py-1.5">
         <StatusIndicator status={starting && retryable && status === "ended" ? "reconnecting" : status} />
         <div className="flex items-center gap-1.5">
@@ -169,7 +166,6 @@ export function LogConsole({ url, className, starting = false, onWriter }: { url
         </div>
       </div>
 
-      {/* Viewport */}
       <div className="relative flex-1 min-h-0">
         <div
           ref={scrollRef}
@@ -185,8 +181,6 @@ export function LogConsole({ url, className, starting = false, onWriter }: { url
           )}
         </div>
 
-        {/* Jump-to-latest pill, shown only when the user has scrolled away from
-            the tail. */}
         {!pinned && (
           <button
             type="button"

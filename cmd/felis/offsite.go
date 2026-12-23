@@ -117,9 +117,7 @@ type offsiteEnv struct {
 	key    []byte
 }
 
-// loadEnvFile sets each KEY=VALUE of path that is not already in the
-// environment, so a root shell runs a command the same way its unit does.
-// A missing file is not an error.
+// loadEnvFile keeps variables already set, so a root shell runs a command as its unit does; a missing file is not an error.
 func loadEnvFile(path string) error {
 	if path == "" {
 		return nil
@@ -192,7 +190,6 @@ func resolveOffsite(c config.OffsiteConfig) (*offsiteEnv, error) {
 	return &offsiteEnv{cfg: c, bucket: b, key: key}, nil
 }
 
-// loadOffsite loads felis.toml and the env file and resolves [offsite].
 func loadOffsite(cfgPath, envFile string) (*config.Config, *offsiteEnv, error) {
 	if err := loadEnvFile(envFile); err != nil {
 		return nil, nil, fmt.Errorf("read %s: %w", envFile, err)
@@ -258,7 +255,7 @@ func offsiteSync(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) int 
 	return code
 }
 
-// reportRun prints one pass's outcome and exit code. A run stopped before copying anything prints no counts, since zeros would read as an empty bucket.
+// reportRun prints no counts for a run stopped before copying, since zeros would read as an empty bucket.
 func reportRun(res offsite.Result, err error, stdout, stderr io.Writer) int {
 	if err == nil || len(res.Errors) > 0 {
 		fmt.Fprintf(stdout, "felis offsite sync: worlds copied=%d pending=%d missing=%d expired=%d; bundles copied=%d pruned=%d; images copied=%d blobs=%d pruned=%d; uploads copied=%d pruned=%d; bucket holds %d worlds (%s), %d bundles, %d images in %d repositories (%s), %d uploads (%s)\n",
@@ -281,9 +278,7 @@ func reportRun(res offsite.Result, err error, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// startRun begins a pass: its status record, in this release's format and
-// carrying the last success over, and this host's lease, read from the record
-// the last pass left.
+// startRun begins a pass with its status record, carrying the last success over, and this host's lease from the last record.
 func startRun(cfg config.OffsiteConfig, key []byte, statusFile string, now time.Time) (offsite.Status, offsite.Lease) {
 	st := offsite.Status{
 		LastAttempt: now.UTC(), Endpoint: cfg.Endpoint, Bucket: cfg.Bucket,
@@ -303,8 +298,7 @@ func leaseHost(cfg *config.Config, host string) string {
 	return host
 }
 
-// recordRun puts one pass's outcome into its status record. A host that
-// inherited the bucket from an older release keeps that until it has an id.
+// recordRun keeps the inherited-bucket mark of an upgraded host until the host has an id.
 func recordRun(st *offsite.Status, res offsite.Result, err error, lease offsite.Lease) {
 	st.Result = res
 	if err != nil {
@@ -357,8 +351,7 @@ func runOffsiteSync(cfg *config.Config, env *offsiteEnv, src offsiteSources, lea
 		}
 		archiveDir = dir
 	}
-	// An s3:// uploads store is off the host already; only a local one, on
-	// the uploads PVC, needs the copy.
+	// Only a local uploads store needs the copy; an s3:// one is off the host already.
 	if !isLocalUploadsPath(cfg.Registry.UserUploadsContext) {
 		uploadsDir = ""
 	} else if uploadsDir == "" && src.uploadsPVC != "" {
@@ -373,8 +366,7 @@ func runOffsiteSync(cfg *config.Config, env *offsiteEnv, src offsiteSources, lea
 		return offsite.Result{}, fmt.Errorf("open database: %w", err)
 	}
 	defer drv.Close()
-	// The Owner's retention policy, when the panel holds one, overrides [archive] here as in
-	// the backup Job and the reaper, so the sweep waits as long as the longest of them.
+	// The panel's retention policy overrides [archive] here as in the backup Job and the reaper, so the sweep waits for the longest.
 	s := offsiteSyncer(cfg, env, src, archiveDir, uploadsDir, lease, log, func(rc *reaper.Config) error {
 		return archivepolicy.ApplyFrom(ctx, drv.DB(), rc)
 	})
@@ -387,7 +379,6 @@ func runOffsiteSync(cfg *config.Config, env *offsiteEnv, src offsiteSources, lea
 	return s.Run(ctx)
 }
 
-// archiveService is the archive volume behind the archive service at url, or nil for none.
 func archiveService(url string) (offsite.Archives, error) {
 	if url == "" {
 		return nil, nil
@@ -421,8 +412,7 @@ func offsiteSyncer(cfg *config.Config, env *offsiteEnv, src offsiteSources, arch
 	return s
 }
 
-// Do not record offsite snapshots as daily timer backups in the panel.
-// Require server objects in the newest offsite bundle so a lost host can restore them.
+// Off-site snapshots are not recorded as daily backups, and the newest one must hold the server objects to restore a lost host.
 func offsiteSnapshot(db config.DatabaseConfig, ns, dir, stateDir string, log io.Writer) func(context.Context) error {
 	return func(ctx context.Context) error {
 		tools, err := dbTools(db)
@@ -443,8 +433,7 @@ func offsiteSnapshot(db config.DatabaseConfig, ns, dir, stateDir string, log io.
 	}
 }
 
-// volumeKind names a PVC the off-site copy reads or restores, for messages,
-// with the flag that bypasses finding it through the cluster.
+// volumeKind names a PVC in messages, with the flag that bypasses finding it through the cluster.
 type volumeKind struct{ what, dirFlag, empty string }
 
 var (
@@ -488,8 +477,7 @@ func resolveVolumeDir(ctx context.Context, ns, pvcName string, kind volumeKind, 
 	case pv.Spec.HostPath != nil:
 		dir = pv.Spec.HostPath.Path
 	case pv.Spec.CSI != nil:
-		// A replicated volume (controller high availability) is a directory only where
-		// a pod has it mounted: on the host leader, beside the database.
+		// A replicated volume (controller high availability) is a directory only where a pod has it mounted: on the host leader.
 		mounted, err := csiMountDir(kubeletRoot, pv.Name)
 		if err != nil {
 			return "", fmt.Errorf("%s %s is mounted on no pod on this host; run this on the host leader (felis ha leader), or pass %s", kind.what, pv.Name, kind.dirFlag)
@@ -507,7 +495,6 @@ func resolveVolumeDir(ctx context.Context, ns, pvcName string, kind volumeKind, 
 // kubeletRoot is where the kubelet mounts pod volumes (k3s keeps the default).
 var kubeletRoot = "/var/lib/kubelet"
 
-// csiMountDir is where a pod on this host has CSI volume pv mounted, if one has.
 func csiMountDir(root, pv string) (string, error) {
 	matches, err := filepath.Glob(filepath.Join(root, "pods", "*", "volumes", "kubernetes.io~csi", pv, "mount"))
 	if err != nil {
@@ -728,8 +715,7 @@ func printOffsiteList(env *offsiteEnv, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// printDBBundles lists the database bundles with what each one's database
-// held, read off the front of each, so a restore can pick one by its contents.
+// printDBBundles lists each bundle with what its database held, so a restore can pick one by its contents.
 func printDBBundles(ctx context.Context, b offsite.Bucket, key []byte, bundles []offsite.Object, stdout io.Writer) {
 	fmt.Fprintf(stdout, "database bundles (%d, newest first; restore one with fetch-db):\n", len(bundles))
 	for _, o := range bundles {
@@ -766,8 +752,7 @@ func offsiteCheckKey(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) 
 	return checkKey(ctx, env.bucket, env.key, stdout, stderr)
 }
 
-// checkKey is check-key once the bucket is open: 0 when the key fits, 3 when
-// the bucket's objects are sealed with another one, 1 when it cannot tell.
+// checkKey exits 0 when the key fits, 3 when the objects are sealed with another one, and 1 when it cannot tell.
 func checkKey(ctx context.Context, b offsite.Bucket, key []byte, stdout, stderr io.Writer) int {
 	fit, err := offsite.CheckKey(ctx, b, key)
 	if err != nil {
@@ -875,8 +860,7 @@ func takeOver(ctx context.Context, b offsite.Bucket, key []byte, lease offsite.L
 		fmt.Fprintf(stderr, "felis offsite take-over: %v\n", err)
 		return 1
 	}
-	// The refusal the last sync recorded is over: the watchdog mails again
-	// from now on, and status shows the next run's outcome.
+	// Clear the recorded refusal, so the watchdog mails again and status shows the next run's outcome.
 	if st, err := offsite.ReadStatus(statusFile); err == nil && st != nil && (st.Standby || st.Displaced) {
 		st.Standby, st.Displaced, st.Writer, st.LastError, st.Inherited = false, false, nil, "", false
 		if err := offsite.WriteStatus(statusFile, *st); err != nil {
@@ -888,8 +872,7 @@ func takeOver(ctx context.Context, b offsite.Bucket, key []byte, lease offsite.L
 	return 0
 }
 
-// keyHint explains an object the key cannot open when the bucket records
-// another key's id, "" otherwise.
+// keyHint explains an object the key cannot open when the bucket records another key's id, "" otherwise.
 func keyHint(ctx context.Context, b offsite.Bucket, key []byte, err error) string {
 	if !errors.Is(err, offsite.ErrAuth) {
 		return ""
@@ -946,7 +929,7 @@ func offsiteFetchDB(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) i
 	return fetchDB(ctx, env.bucket, env.key, arg, *dir, time.Now(), stdout, stderr)
 }
 
-// fetchDB is fetch-db once the bucket is open: arg is a bundle name or latest.
+// fetchDB takes a bundle name or "latest".
 func fetchDB(ctx context.Context, b offsite.Bucket, key []byte, arg, dir string, now time.Time, stdout, stderr io.Writer) int {
 	name := arg
 	if name == "latest" {
@@ -1044,7 +1027,6 @@ func offsiteFetchWorlds(fs *flag.FlagSet, args []string, stdout, stderr io.Write
 	return 0
 }
 
-// signalTimeout returns a timeout context canceled on SIGINT or SIGTERM.
 func signalTimeout(d time.Duration) (context.Context, context.CancelFunc) {
 	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	ctx, cancel := context.WithTimeout(sigCtx, d)

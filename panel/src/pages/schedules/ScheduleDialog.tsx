@@ -36,8 +36,7 @@ import {
 
 export { Why };
 
-/** ScheduleDialog creates a schedule, or edits `editing`. It stays open on a
- *  refusal and shows the server's reason above its buttons. */
+/** ScheduleDialog stays open on a refusal and shows the server's reason above its buttons. */
 export function ScheduleDialog({
   serverName,
   editing,

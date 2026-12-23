@@ -44,7 +44,7 @@ type Runner interface {
 type Config struct {
 	StageWrite   func(content []byte) (UploadSource, func(), error)
 	ResolveWorld placement.Resolver
-	// StorageLeft is what the server's storage allotment has left, nil when unknown.
+	// StorageLeft returns nil when unknown.
 	StorageLeft func(ctx context.Context, server string) *int64
 	Namespace   string
 	// ServiceAccount needs filesystem access only and no Kubernetes RBAC grants.

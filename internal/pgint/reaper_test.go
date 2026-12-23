@@ -18,8 +18,7 @@ import (
 	"felis.lolicon.best/internal/reaper"
 )
 
-// reclaimCluster knows one server; every other row in the shared schema reads
-// as a server whose CRD is gone, which the reaper skips.
+// reclaimCluster knows one server; the reaper skips every other row of the shared schema as one whose CRD is gone.
 type reclaimCluster struct {
 	name       string
 	deletedPVC []string

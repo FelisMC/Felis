@@ -3,8 +3,8 @@ package artifactcache
 
 import (
 	"context"
-	"crypto/md5"  //nolint:gosec // indexes digests upstreams publish; see software.Digest
-	"crypto/sha1" //nolint:gosec // indexes digests upstreams publish; see software.Digest
+	"crypto/md5"
+	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/hex"
@@ -402,10 +402,10 @@ func (c *Cache) fetch(ctx context.Context, src string, d software.Digest) (strin
 	}
 	defer os.Remove(tmp.Name())
 	hashes := map[string]hash.Hash{
-		software.SHA1:   sha1.New(), //nolint:gosec // see package doc
+		software.SHA1:   sha1.New(),
 		software.SHA256: sha256.New(),
 		software.SHA512: sha512.New(),
-		software.MD5:    md5.New(), //nolint:gosec // see package doc
+		software.MD5:    md5.New(),
 	}
 	writers := []io.Writer{tmp}
 	for _, h := range hashes {

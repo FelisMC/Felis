@@ -33,7 +33,7 @@ public final class LinkConfigLoader {
         return load(propertiesFile, msg -> { });
     }
 
-    /** load, with notice told when a token from the file is replaced while the process runs (FileToken). A token from the environment is fixed for the life of the process. */
+    /** notice is told when a token read from the file is replaced; one from the environment never changes. */
     public static LinkConfig load(Path propertiesFile, Consumer<String> notice) throws IOException {
         return load(propertiesFile, System::getenv, notice, System::nanoTime);
     }
@@ -42,8 +42,6 @@ public final class LinkConfigLoader {
         return load(propertiesFile, env, msg -> { }, System::nanoTime);
     }
 
-    // load with the environment and the clock passed in, so the precedence rules
-    // and the file token's re-reads are testable.
     static LinkConfig load(Path propertiesFile, UnaryOperator<String> env, Consumer<String> notice,
                            LongSupplier clock) throws IOException {
         Properties props = new Properties();

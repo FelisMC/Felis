@@ -12,12 +12,10 @@ export function useFileOps(server: string, enabled: boolean, onEnded: (op: FileO
   const seenRunning = useRef(new Set<string>());
   const ended = useRef(onEnded);
   ended.current = onEnded;
-  // Only the newest read lands, and a read is not started over one in flight:
-  // a slow answer must not undo a newer one, nor pile up behind the interval.
+  // Only the newest read is shown and no read starts over one in flight, so a slow answer cannot undo a newer one.
   const seq = useRef(0);
   const inFlight = useRef(false);
-  // Ops the upload queue follows itself (the landing of a file it sent in
-  // parts): its own row shows them, so they are left out here.
+  // Ops the upload queue shows on its own rows are left out here.
   const ignored = useRef(new Set<string>());
 
   const read = useCallback(async () => {
@@ -49,8 +47,7 @@ export function useFileOps(server: string, enabled: boolean, onEnded: (op: FileO
   const poll = useCallback(() => void read(), [read]);
   usePolling(poll, enabled && running ? OP_POLL_MS : null);
 
-  /** started shows an op this page just began at once, ahead of the next read,
-   *  and watches it from there. */
+  /** started shows an op this page just began ahead of the next read. */
   const started = useCallback((op: FileOp) => {
     if (op.state === "running") seenRunning.current.add(op.id);
     seq.current++; // a read already in flight predates it

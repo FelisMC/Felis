@@ -48,8 +48,7 @@ func cmdFetchContext(args []string, _, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	// Validate the URL once up front: a bad one is a usage error (2), not
-	// something to sit in the retry loop.
+	// Validate the URL first, so a bad one is a usage error instead of a retry loop.
 	if _, err := http.NewRequest(http.MethodGet, *url, nil); err != nil {
 		fmt.Fprintf(stderr, "felis fetch-context: bad --url: %v\n", err)
 		return 2
@@ -82,8 +81,7 @@ func cmdFetchContext(args []string, _, stderr io.Writer) int {
 		return 1
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != *want {
-		// The init container failing is what keeps Kaniko from ever starting on
-		// the extracted tree.
+		// A failing init container is what keeps Kaniko from starting on the extracted tree.
 		fmt.Fprintf(stderr, "felis fetch-context: the context's sha256 is %s, the approved digest is %s: it changed after approval; refusing to build\n", got, *want)
 		return 1
 	}
@@ -130,15 +128,13 @@ func fetchContextWithRetry(ctx context.Context, client *http.Client, url, token 
 	}
 }
 
-// Bound extracted bytes and entries before kubelet enforces emptyDir limits.
-// The entry cap sits far above a real modpack and far below inode exhaustion. Vars, not consts, so tests can shrink them.
+// Bound extracted bytes and entries before the kubelet enforces emptyDir limits; variables so tests can shrink them.
 var (
 	maxContextBytes   int64 = 4 << 30
 	maxContextEntries       = 200_000
 )
 
-// Reject absolute paths, parent escapes, links, and special files before extraction.
-// Reject invalid archives rather than building from silently omitted entries.
+// Reject absolute paths, parent escapes, links and special files instead of building from an archive with entries left out.
 func extractTarGz(r io.Reader, root string) error {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return fmt.Errorf("create context dir: %w", err)
@@ -166,8 +162,7 @@ func extractTarGz(r io.Reader, root string) error {
 		if name == "." {
 			continue
 		}
-		// The zip-slip guard: reject, never rewrite. filepath.Clean collapses any
-		// "a/../../b", so these two checks are sufficient once Clean has run.
+		// filepath.Clean collapses any "a/../../b", so these two checks are a sufficient zip-slip guard.
 		if filepath.IsAbs(name) || name == ".." || strings.HasPrefix(name, ".."+string(filepath.Separator)) {
 			return fmt.Errorf("context entry %q escapes the context directory", hdr.Name)
 		}

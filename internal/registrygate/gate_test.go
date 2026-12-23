@@ -84,8 +84,7 @@ func TestAnonymousReadsPassButTheAPIRootChallenges(t *testing.T) {
 			}
 		}
 	}
-	// Docker's daemon only sends credentials on a push if the API root challenged
-	// it, so the root must say 401 + Basic to anonymous callers.
+	// Docker sends credentials on a push only after the API root answers an anonymous call with 401 and Basic.
 	resp := do(t, gs, http.MethodGet, "/v2/", "", "")
 	if resp.StatusCode != http.StatusUnauthorized || !strings.HasPrefix(resp.Header.Get("WWW-Authenticate"), "Basic ") {
 		t.Fatalf("anonymous GET /v2/ = %d %q, want 401 Basic challenge", resp.StatusCode, resp.Header.Get("WWW-Authenticate"))

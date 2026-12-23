@@ -88,7 +88,6 @@ var offsiteVerbArgs = map[string][]string{
 	"take-over": {"offsite", "take-over", "-config", dbJobConfig, "-yes", "-status-configmap", offsiteStatusConfigMap},
 }
 
-// runOffsiteJob runs the verb in a Job of the felis-offsite CronJob's pod and copies its log.
 func (c *inClusterNodeControl) runOffsiteJob(ctx context.Context, verb, taskID string, out io.Writer) error {
 	job, err := c.cronJobRun(ctx, c.offsiteCronJob, offsiteJobName(verb, taskID), offsiteVerbArgs[verb], "", 0)
 	if err != nil {

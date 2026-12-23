@@ -43,7 +43,7 @@ func TestResizeServerWaitsForClaims(t *testing.T) {
 	}
 
 	hold := holdLane(t, u.ID)
-	defer hold.Rollback() //nolint:errcheck // no-op after commit
+	defer hold.Rollback()
 	resized := make(chan error, 1)
 	go func() {
 		_, err := repo.ResizeServer(ctx, a, api.ResourceSpec{CPUMilli: 1500, MemoryMB: 1024, StorageMB: 1}, api.ResizePolicyStandard)
@@ -76,7 +76,7 @@ func TestResizeServerFollowsNewOwner(t *testing.T) {
 	}
 
 	hold := holdLane(t, was.ID)
-	defer hold.Rollback() //nolint:errcheck // no-op after commit
+	defer hold.Rollback()
 	resized := make(chan error, 1)
 	go func() {
 		_, err := repo.ResizeServer(ctx, a, api.ResourceSpec{CPUMilli: 1500, MemoryMB: 1024, StorageMB: 1}, api.ResizePolicyStandard)
@@ -109,7 +109,7 @@ func TestResizeServerWaitsForAClaimOfAFreeServer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("begin: %v", err)
 	}
-	defer hold.Rollback() //nolint:errcheck // no-op after commit
+	defer hold.Rollback()
 	if _, err := hold.Exec(`SELECT 1 FROM servers WHERE name = $1 FOR UPDATE`, free); err != nil {
 		t.Fatalf("hold server: %v", err)
 	}

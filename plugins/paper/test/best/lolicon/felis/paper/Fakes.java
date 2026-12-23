@@ -26,7 +26,7 @@ final class Fakes {
         Object answer(String method, Object[] args) throws Throwable;
     }
 
-    /** fake builds an instance of an interface. Methods the answers leave unanswered return a zero value; the guard reads nothing it is not told. */
+    /** fake builds an instance of an interface whose unanswered methods return a zero value. */
     static <T> T fake(Class<T> type, Answers answers) {
         InvocationHandler h = (proxy, m, args) -> {
             Object[] a = args == null ? new Object[0] : args;
@@ -67,7 +67,7 @@ final class Fakes {
         return null;
     }
 
-    /** A world with a fixed spawn and the settings made on it. A clockless world (the nether, the end) says so through isFixedTime; refusesTime makes setTime throw as Paper does. */
+    /** A clockless world (the nether, the end) reports isFixedTime, and refusesTime makes setTime throw as Paper does. */
     static final class FakeWorld {
         final World world;
         final Location spawn;

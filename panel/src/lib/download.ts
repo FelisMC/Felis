@@ -6,8 +6,7 @@ export const EXPORT_POLL_MS = 2000;
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-// Stop polling after unmount; open ready tickets immediately within their 90-second lifetime.
-// A pending ticket ends on its own (410 export_expired after 10 min), which bounds the wait.
+// Tickets live 90 seconds once ready, and a pending one ends as 410 export_expired after 10 minutes.
 export async function awaitExport(
   ticket: string,
   alive: () => boolean,

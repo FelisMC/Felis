@@ -484,7 +484,7 @@ public final class WaitingRouter {
         }
         Optional<RegisteredServer> backend = registry.registered(targetName);
         if (target.ready() && backend.isPresent()) {
-            // Keep pendingTargets until ServerConnectedEvent confirms the redirect. If the connect fails, Limbo retries its lobby release and so does this router.
+            // pendingTargets stays until ServerConnectedEvent confirms the move, because Limbo and this router retry a failed connect.
             event.setResult(ServerPreConnectEvent.ServerResult.allowed(backend.get()));
             return;
         }
@@ -534,7 +534,6 @@ public final class WaitingRouter {
         return EventTask.async(() -> afterKick(event, name));
     }
 
-    // A kicked player follows the entry policy for a server that is coming back; otherwise they go to the lobby or are disconnected with the reason.
     private void afterKick(KickedFromServerEvent event, String name) {
         Player player = event.getPlayer();
         UUID id = player.getUniqueId();
@@ -580,8 +579,7 @@ public final class WaitingRouter {
                 : KickedFromServerEvent.DisconnectPlayer.create(line));
     }
 
-    // gateNotice shows a login-gate denial, suppressing repeats the gate's own retry
-    // loop would otherwise print every few seconds.
+    // gateNotice suppresses the repeats the gate's retry loop would otherwise print every few seconds.
     private void gateNotice(Player player, Component line) {
         long now = System.currentTimeMillis();
         Long last = lastGateNotice.get(player.getUniqueId());
@@ -616,8 +614,7 @@ public final class WaitingRouter {
             try {
                 api.reportJoin(name, id);
             } catch (LinkException e) {
-                // A lost join-event leaves the reaper blind to real activity and skips
-                // the allowlist append, so it is an operator-visible failure.
+                // A lost join event hides real activity from the reaper and skips the allowlist entry, so it is logged for the operator.
                 plugin.stats().count(ProxyStats.Event.JOIN_EVENT_FAILED);
                 log.warn("Felis: join-event for {} on {} failed (status={}): {}",
                         id, name, e.statusCode(), e.getMessage());
@@ -707,8 +704,7 @@ public final class WaitingRouter {
                     continue;
                 }
             } catch (LinkException ex) {
-                // Fail closed on an ambiguous identity. Keep the waiter so a later
-                // tick can retry the check without losing the requested target.
+                // Fail closed on an ambiguous identity, and keep the waiter so a later tick can retry the check.
                 continue;
             }
             waiting.remove(id);
@@ -739,14 +735,11 @@ public final class WaitingRouter {
         }
     }
 
-    // poll asks felis-api how one waited-on server is doing; empty when it does not
-    // answer, which the waiters ride out until their window closes.
+    // poll is empty when felis-api does not answer, which waiters ride out until their window closes.
     private Optional<ServerView> poll(String serverName) {
         try {
             ServerView status = api.serverStatus(serverName);
-            // The registry refreshes every 15 s; a server that just came up may still
-            // be registered at its old address, or not at all. Register what this poll
-            // reports before transferring anyone to it.
+            // The registry refreshes every 15 s, so a server that just came up may still be registered at its old address or not at all.
             if (status.ready()) {
                 registry.observe(status);
             }
@@ -763,8 +756,7 @@ public final class WaitingRouter {
             return false;
         }
         if (DESIRED_STOPPED.equalsIgnoreCase(status.desiredState())) {
-            // felis-api reads servers from an informer cache, so the first poll after
-            // the wake can still show the old desired state; two in a row are a stop.
+            // felis-api reads an informer cache, so the first poll after a wake may show the old desired state, and two in a row are a stop.
             if (w.stopSeen) {
                 endWait(player, Component.text(
                         zh ? "「" + w.serverName + "」已被停止，不再为你排队。"
@@ -809,8 +801,7 @@ public final class WaitingRouter {
                        : "You're already on « " + serverName + " ».", NamedTextColor.YELLOW));
             return;
         }
-        // A wait that is already on for this server answers a second click itself: going
-        // round again would only wake the server once more and restart the wait.
+        // A second click must not wake the server again or restart the wait.
         Waiter queued = waiting.get(id);
         if (queued != null && queued.serverName.equalsIgnoreCase(serverName)) {
             player.sendMessage(Component.text(
@@ -891,8 +882,7 @@ public final class WaitingRouter {
         boolean zh = FelisVelocityPlugin.zh(player);
         boolean up = false;
         try {
-            // An up server answers ready without waking anything; the queue still
-            // does the move, so the player just is not told it is starting.
+            // A server that is up answers ready without a wake, so the player is not told it is starting.
             up = api.wake(serverName, id).ready();
         } catch (LinkException e) {
             switch (e.statusCode()) {
@@ -903,9 +893,7 @@ public final class WaitingRouter {
                     return;
                 case 409:
                     if ("maintenance_in_progress".equals(e.errorCode())) {
-                        // A restore, backup or file write owns the world right now and
-                        // the server will not start until it finishes (minutes at most),
-                        // so waiting here would only run into the queue timeout.
+                        // A restore, backup or file write holds the world, and waiting for it would run into the queue timeout.
                         player.sendMessage(Component.text(
                                 zh ? "「" + serverName + "」正在维护（回档、备份或改文件），请稍后再试。"
                                    : "« " + serverName + " » is under maintenance (restore, backup or file edit)."
@@ -914,9 +902,7 @@ public final class WaitingRouter {
                         return;
                     }
                     if ("world_reclaiming".equals(e.errorCode())) {
-                        // The idle reaper is archiving the world. When it is done the
-                        // server is released with an empty world, so there is nothing
-                        // to wait for, and "try again shortly" would mislead.
+                        // The idle reaper is archiving the world and releases the server empty, so there is nothing to wait for.
                         player.sendMessage(Component.text(
                                 zh ? "「" + serverName + "」闲置太久，世界正在归档回收，现在不能启动。"
                                      + "回收后它会变成可认领的空服，旧世界留在归档里。"
@@ -926,9 +912,7 @@ public final class WaitingRouter {
                         return;
                     }
                     if ("server_retiring".equals(e.errorCode())) {
-                        // The owner gave the server up or an admin is deleting it: it
-                        // stays down until the reaper archives it, unless that is
-                        // cancelled in the panel, so there is nothing to wait for.
+                        // The server was given up or is being deleted, and stays down unless that is cancelled in the panel.
                         player.sendMessage(Component.text(
                                 zh ? "「" + serverName + "」已被放弃或正在删除，不能启动。"
                                    : "« " + serverName + " » has been given up or is being deleted, so it can't be started.",
@@ -936,8 +920,7 @@ public final class WaitingRouter {
                         return;
                     }
                     if ("start_failed".equals(e.errorCode())) {
-                        // The last start failed with its retries spent. The join does
-                        // not buy another round of them, so there is nothing to wait for.
+                        // The last start failed with its retries spent, and a join does not start another round.
                         player.sendMessage(startFailed(zh, serverName));
                         return;
                     }
@@ -947,7 +930,7 @@ public final class WaitingRouter {
                     break; // a wake is already in flight → join the existing wait
                 case 503:
                     if ("at_capacity".equals(e.errorCode())) {
-                        // at_capacity: nothing is coming up, so enqueueing would only strand the player until the timeout. Tell them to retry later.
+                        // Nothing is coming up, so queueing would only strand the player until the timeout.
                         player.sendMessage(Component.text(
                                 zh ? "集群当前已满——「" + serverName + "」暂时无法启动。请稍后再试。"
                                    : "The cluster is at capacity right now — « " + serverName
@@ -955,8 +938,7 @@ public final class WaitingRouter {
                                 NamedTextColor.YELLOW));
                         return;
                     }
-                    // A 503 without the at_capacity code is a plain outage, not a
-                    // capacity verdict — report it like any other failure.
+                    // A 503 without the at_capacity code is an outage.
                     logWakeFailure(player, serverName, zh, e);
                     return;
                 default:
@@ -973,8 +955,6 @@ public final class WaitingRouter {
         waiting.put(id, new Waiter(serverName, clock.getAsLong(), fromMenu, 0));
     }
 
-    // The server's start failed and its automatic retries are spent: nothing more is
-    // coming until a person starts it again from the panel.
     private static Component startFailed(boolean zh, String serverName) {
         return Component.text(
                 zh ? "「" + serverName + "」启动失败，自动重试也已用完。服主可以在面板查看日志后重新启动。"
@@ -1022,8 +1002,7 @@ public final class WaitingRouter {
                     zh ? "无法把你连接到「" + serverName + "」。"
                        : "Couldn't connect you to « " + serverName + " ».",
                     NamedTextColor.RED);
-            // A backend that refuses the login says why (ban, whitelist, full, mods);
-            // "please try again" is wrong advice for all of those.
+            // A backend that refuses the login says why (ban, whitelist, full, mods), so its own reason is shown.
             Optional<Component> reason = result == null ? Optional.empty() : result.getReasonComponent();
             line = reason.isPresent()
                     ? line.append(Component.text(zh ? " 原因：" : " Reason: ", NamedTextColor.RED))
@@ -1052,8 +1031,7 @@ public final class WaitingRouter {
         final boolean fromMenu; // true → notify the felis:control face on transfer
         final long sinceMillis;
         final int attempts; // dials into serverName already made and failed
-        // Only the drain touches these, one tick at a time (the ticking flag orders
-        // the ticks), so they need no further synchronization.
+        // Only the drain touches these, and the ticking flag orders its ticks, so they need no further synchronization.
         long deadlineMillis;
         long noticedMillis;
         int restartsSeen;

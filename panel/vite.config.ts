@@ -5,8 +5,7 @@ import { fileURLToPath, URL } from "node:url";
 const FRAMEWORK =
   /[\\/]node_modules[\\/](react|react-dom|scheduler|react-router|react-router-dom|@remix-run[\\/]router|i18next|react-i18next|i18next-browser-languagedetector)[\\/]/;
 
-// The panel is served by felis-api behind Zero-Trust; the API lives under the
-// same origin in production, so /api proxies there in dev.
+// In production the API shares the panel's origin, so /api proxies there in dev.
 export default defineConfig(async ({ command, mode }) => {
   const plugins: PluginOption[] = [react()];
   if (command === "serve" && mode === "mock") {

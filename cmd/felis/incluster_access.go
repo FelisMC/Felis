@@ -30,12 +30,10 @@ const (
 	tunnelTokenAnnotation = "felis.lolicon.best/tunnel-token-sha256"
 )
 
-// apiServiceNames are the in-cluster names on the chart's felis-api certificate.
 func apiServiceNames(ns string) []string {
 	return []string{platform.SAAPI, platform.SAAPI + "." + ns + ".svc", platform.SAAPI + "." + ns + ".svc.cluster.local"}
 }
 
-// chartIssuedCert reports the chart's self-signed certificate, which names the felis-api Service.
 func chartIssuedCert(c *x509.Certificate, ns string) bool {
 	return selfSigned(c) && slices.Contains(c.DNSNames, platform.SAAPI+"."+ns+".svc")
 }

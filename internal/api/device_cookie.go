@@ -54,7 +54,6 @@ func parseSignedDeviceToken(raw string, key []byte) (userID, deviceID string, ok
 	return parts[1], parts[2], true
 }
 
-// trustedDevice reads a signed device cookie whose device is still trusted.
 func (a *API) trustedDevice(r *http.Request) (userID, deviceID string, ok bool) {
 	c, err := r.Cookie(deviceCookieName)
 	if err != nil || c.Value == "" {

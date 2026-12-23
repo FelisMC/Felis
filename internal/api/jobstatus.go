@@ -17,9 +17,8 @@ type AsyncJob struct {
 	ThenRestore       string `json:"then_restore,omitempty"`
 	ThenRestoreReason string `json:"then_restore_reason,omitempty"`
 	RestoreBackupID   string `json:"restore_backup_id,omitempty"`
-	// RestoreRef is the archive a restore Job reads.
-	RestoreRef string `json:"-"`
-	Scheduled  bool   `json:"scheduled,omitempty"`
+	RestoreRef        string `json:"-"`
+	Scheduled         bool   `json:"scheduled,omitempty"`
 }
 
 type JobStatusReader interface {

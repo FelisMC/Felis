@@ -67,7 +67,7 @@ k3s_server() { [ -x "${K3S_BIN_DIR}/k3s-uninstall.sh" ]; }
 k3s_agent() { [ -x "${K3S_BIN_DIR}/k3s-agent-uninstall.sh" ]; }
 k3s_present() { [ -x "${K3S_BIN_DIR}/k3s" ]; }
 
-# foreign_workloads prints what the cluster holds besides k3s and Felis, one per line: other namespaces, objects in default and other Helm releases; under high availability Longhorn is Felis's own.
+# foreign_workloads prints what the cluster holds besides k3s and Felis, which includes Longhorn under high availability.
 foreign_workloads() {
   local namespaces objects releases
   namespaces="$(kube get namespaces -o 'jsonpath={range .items[*]}{.metadata.name}{"\n"}{end}')" || return 1
@@ -79,14 +79,12 @@ foreign_workloads() {
   awk -v ha="$HA" '$0 != "" && $0 != "felis" && !(ha && $0 == "longhorn") && !seen[$0]++ { print "helm-release/" $0 }' <<< "$releases"
 }
 
-# node_name prints the name this host's k3s node runs under.
 node_name() {
   local name
   name="$(awk -F'"' '/^node-name:/ { print $2; exit }' "$NODE_NAME_FILE" 2>/dev/null || true)"
   printf '%s\n' "${name:-$(hostname | tr '[:upper:]' '[:lower:]')}"
 }
 
-# controller_peers prints the other online controllers of a high-availability cluster.
 controller_peers() {
   kube get nodes -l felis.node-restriction.kubernetes.io/role=controller \
     -o 'jsonpath={range .items[*]}{.metadata.name} {.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}' \

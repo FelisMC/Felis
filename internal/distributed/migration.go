@@ -45,7 +45,7 @@ type Node struct {
 	Approved     bool     `json:"approved"`
 	Addresses    []string `json:"addresses"`
 	Architecture string   `json:"architecture"`
-	// FelisVersion is empty for nodes enrolled before version recording was introduced.
+	// FelisVersion is empty for nodes whose agent does not report one.
 	K3sVersion   string     `json:"k3sVersion"`
 	FelisVersion string     `json:"felisVersion,omitempty"`
 	Fenced       bool       `json:"fenced"`
@@ -550,7 +550,7 @@ func (m *Manager) advanceSwitching(ctx context.Context, s *v1alpha1.MinecraftSer
 	if !apierrors.IsNotFound(err) {
 		return err
 	}
-	// One optimistic CR write commits node, claim and progress. No failure can roll this back.
+	// One optimistic CR write commits node, claim and progress together, past which nothing rolls back.
 	target := s.DeepCopy()
 	committed := *op
 	target.Spec.NodeName = op.TargetNode

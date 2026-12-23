@@ -16,8 +16,7 @@ if [ -z "$SECRET" ]; then
   exit 1
 fi
 
-# Keep worlds, generated config, and plugin data on the operator-mounted PVC while
-# refreshing executable artifacts from the immutable image on every boot.
+# Code artifacts are refreshed on every boot, so an image upgrade takes effect without replacing worlds or config.
 mkdir -p "$DATA_DIR/plugins"
 cp -f "$RUNTIME_DIR/paper.jar" "$DATA_DIR/paper.jar"
 cp -f "$RUNTIME_DIR/plugins/felis-paper.jar" "$DATA_DIR/plugins/felis-paper.jar"

@@ -13,8 +13,7 @@ export function formatBytes(bytes: number): string {
   return `${n < 10 ? n.toFixed(1) : Math.round(n)} ${units[i]}`;
 }
 
-// Time buckets for formatRelative, smallest first. Each entry: use `unit` (dividing
-// the delta by `div` seconds) while the absolute delta is under `limit` seconds.
+// Smallest first: `unit` applies, dividing by `div` seconds, while the delta is under `limit` seconds.
 const DIVISIONS: { limit: number; div: number; unit: Intl.RelativeTimeFormatUnit }[] = [
   { limit: 60, div: 1, unit: "second" },
   { limit: 3600, div: 60, unit: "minute" },
@@ -37,8 +36,7 @@ export function formatRelative(iso: string, now: number, locale: string): string
   return "";
 }
 
-/** formatAbsolute renders an ISO timestamp as a full localized date-time, for the
- *  `title` tooltip behind a relative label. Empty string on an unparseable input. */
+/** formatAbsolute returns "" for an unparseable input. */
 export function formatAbsolute(iso: string, locale: string): string {
   const d = new Date(iso);
   if (!Number.isFinite(d.getTime())) return "";

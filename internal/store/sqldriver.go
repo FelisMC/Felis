@@ -190,7 +190,7 @@ func (d *PostgresDriver) Apply(ctx context.Context, m Migration) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback() //nolint:errcheck // rollback after a successful commit is a no-op
+	defer tx.Rollback()
 
 	// Migrations may exceed the request statement timeout.
 	if _, err := tx.ExecContext(ctx, "SET LOCAL statement_timeout = 0"); err != nil {

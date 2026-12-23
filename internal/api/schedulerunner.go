@@ -212,7 +212,6 @@ func (a *API) beginBackupStep(ctx context.Context, s *Schedule, pos RunPos, runn
 	return a.advanceStopping(ctx, s, RunPos{s.RunStep, phaseBackupWaiting}, 0)
 }
 
-// beginStep runs step s.RunStep from its claimed phase.
 func (a *API) beginStep(ctx context.Context, s *Schedule) error {
 	pos := RunPos{s.RunStep, phaseClaimed}
 	step := s.Steps[s.RunStep]

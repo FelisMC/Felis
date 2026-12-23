@@ -218,7 +218,7 @@ func (c *pinnedClient) Create(ctx context.Context, o client.Object, opts ...clie
 	return c.Client.Create(ctx, o, opts...)
 }
 
-// SettleBackups is retried after A restarts. Jobs remain durable until the row is recorded.
+// SettleBackups can be retried after a restart, because Jobs stay until their row is recorded.
 func (m *Manager) SettleBackups(ctx context.Context) error {
 	var list batchv1.JobList
 	if err := m.Client.List(ctx, &list, client.InNamespace(m.Namespace), client.MatchingLabels{archivetransfer.LabelPending: "true"}); err != nil {

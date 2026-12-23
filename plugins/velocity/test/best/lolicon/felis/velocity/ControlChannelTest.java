@@ -126,8 +126,7 @@ public final class ControlChannelTest {
         message(p.on(login), ControlChannel.CHANNEL, Control.encode(ControlFrame.loginRelease(p.name)));
         assertEq("login's LoginRelease: moved to the lobby", List.of("lobby"), List.copyOf(p.connects));
 
-        // The lobby may only name managed user servers; a StatusQuery gets an answer
-        // anyway so the tile stops loading, without echoing a malformed name.
+        // A StatusQuery for an unmanaged server gets an answer, so the tile stops loading, without echoing a malformed name.
         Fakes.FakePlayer q = player(true);
         message(q.on(lobby), ControlChannel.CHANNEL, Control.encode(ControlFrame.statusQuery("nope")));
         message(q.on(lobby), ControlChannel.CHANNEL, Control.encode(ControlFrame.statusQuery("lobby")));
@@ -153,9 +152,7 @@ public final class ControlChannelTest {
     private static void lists() throws Exception {
         String accessPath = "GET /api/v1/internal/player/menu-access/";
 
-        // A menu open: the player's own servers lead, and each tile carries what felis-api
-        // says this player may do with it. A verdict for a server the proxy does not
-        // route is no tile.
+        // The player's own servers lead, and a verdict for a server the proxy does not route makes no tile.
         Fakes.FakePlayer p = player(true);
         api.access.put(p.id, Map.of("gamma", "owner", "alpha", "owner_only", "beta", "wake", "zeta", "wake"));
         message(p.on(lobby), ControlChannel.CHANNEL, Control.encode(ControlFrame.listRequest()));
@@ -176,8 +173,7 @@ public final class ControlChannelTest {
         assertEq("felis-api down: no verdicts", List.of(), down.access());
         api.menuAccessError = null;
 
-        // A full call pool (8 in flight, 64 waiting): the rest are answered at once with
-        // the names alone, and the held ones still arrive with verdicts once felis-api answers.
+        // Past a full call pool (8 in flight, 64 waiting) the rest are answered at once with the names alone.
         CountDownLatch hold = new CountDownLatch(1);
         api.menuAccessHold = hold;
         Fakes.FakePlayer b = player(true);
@@ -213,8 +209,7 @@ public final class ControlChannelTest {
                 + capped.servers().get(2) + " " + capped.access().get(2));
         assertEq("cap: the tail is what goes", "s498", capped.servers().get(ControlChannel.MAX_LISTED - 1));
 
-        // The worst case still fits one proxy→backend plugin message: longest names,
-        // longest verdict on every tile.
+        // The worst case (longest names, longest verdict on every tile) still fits one plugin message.
         List<String> longest = new ArrayList<>();
         Map<String, String> worst = new java.util.HashMap<>();
         for (int i = 0; i < ControlChannel.MAX_LISTED + 100; i++) {
@@ -281,8 +276,7 @@ public final class ControlChannelTest {
         assertEq("the claim acted as the connection's player",
                 true, api.bodies.get("POST " + SERVERS + "gamma/claim").contains(p.id.toString()));
 
-        // A granted claim wakes and parks, and drops the stale "claimable" answer. Warm
-        // the shared answer right before, so only the claim can have dropped it.
+        // The shared answer is warmed right before, so only the claim can have dropped it.
         Fakes.FakePlayer w = player(true);
         int reads = api.count("GET " + SERVERS + "alpha/menu");
         message(w.on(lobby), ControlChannel.CHANNEL, Control.encode(ControlFrame.statusQuery("alpha")));
@@ -301,8 +295,7 @@ public final class ControlChannelTest {
     }
 
     private static void wakeAndTransfer() {
-        // A WakeRequest for a stopped server parks the player; when the backend is ready
-        // the lobby hears TransferReady just before the proxy moves them.
+        // The lobby hears TransferReady just before the proxy moves the player.
         Fakes.FakePlayer p = player(true);
         p.current = lobby;
         message(p.on(lobby), ControlChannel.CHANNEL, Control.encode(ControlFrame.wakeRequest("forged-name", "gamma")));
@@ -353,8 +346,7 @@ public final class ControlChannelTest {
         assertEq("budget forgotten on disconnect", 50, settled(p, 50));
     }
 
-    // settled waits for at least min answers, then until none has arrived for 300 ms,
-    // and returns how many there are: the count once the pool has drained.
+    // settled waits for at least min answers and then for 300 ms of silence, and returns how many there are.
     private static int settled(Fakes.FakePlayer p, int min) {
         Fakes.await(min + " answers", () -> p.pluginMessages.size() >= min);
         int seen = p.pluginMessages.size();
@@ -374,7 +366,6 @@ public final class ControlChannelTest {
         }
         return seen;
     }
-
 
     private static Fakes.FakePlayer player(boolean linked) {
         int n = nextPlayer++;

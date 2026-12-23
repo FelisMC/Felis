@@ -33,7 +33,7 @@ type fakeRepo struct {
 	allowlist    map[string]map[string]bool // name -> user_id -> on list (web face)
 	allowUUID    map[string]map[string]bool // name -> mc_uuid -> on list (UUID-keyed server_allowlist)
 	allowEntries map[string][]AllowlistEntry
-	allowlistErr error // forces ServerAllowlist to fail
+	allowlistErr error
 	mine         map[string][]MyServerView
 	owners       map[string]ServerOwnership // name -> claim state; unclaimed has empty OwnerID
 	ownersErr    error
@@ -45,7 +45,7 @@ type fakeRepo struct {
 	// claimQuotaRefuse refuses a name whose advisory pre-check already passed.
 	claimQuotaRefuse       map[string]bool
 	migrateQuotaRefuse     map[string]bool
-	serverResources        map[string]ResourceSpec // cached resources
+	serverResources        map[string]ResourceSpec
 	resourceUpdates        map[string]ResourceSpec
 	resizeErr              error // ResizeServer fails with it (a store outage)
 	quotaChecked           []ResourceSpec
@@ -73,7 +73,7 @@ type fakeRepo struct {
 	failTouchSession       error
 	failRevokeOthers       error
 	failGetSetting         error
-	failAdminExists        error // AdminExists fails with it (a store outage)
+	failAdminExists        error
 	failRedeemSetup        error
 	failUserDetail         error
 	otps                   map[string]*fakeEmailOTP
@@ -96,7 +96,7 @@ type fakeRepo struct {
 	seededUsers            []seededUser
 	fakeQuotas             map[string]*QuotaView
 	deletedIDs             map[string]bool // soft-deleted user ids, kept dead for the liveness guards
-	pingErr                error           // returned by Ping
+	pingErr                error
 	migrations             map[string]*fakeMigration
 	collabMu               sync.RWMutex
 	collaborators          map[string]map[string]string // server -> userID -> role

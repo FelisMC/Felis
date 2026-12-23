@@ -4,7 +4,7 @@ import best.lolicon.felis.link.ServerView;
 
 import java.util.List;
 
-// Detection must not initialize the proxy's connection class. Framework free.
+// Detection must not initialize the proxy's connection class.
 public final class LegacyForwardingTest {
 
     private static int checks;
@@ -98,7 +98,6 @@ public final class LegacyForwardingTest {
                 LegacyForwarding.detect(cl, p + "HookOnlyConnection"));
         assertEq("no connection class was initialized", 0, initialized);
     }
-
 
     // Each fixture class counts its own initialization; detect must leave it at zero.
     static int initialized;

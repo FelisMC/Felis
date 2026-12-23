@@ -32,8 +32,7 @@ type backupPerformedMsg struct {
 	err     error
 }
 
-// backupResultMsg is the terminal signal to the root: it records the outcome into
-// breakGlassResult and quits. done is false for a cancel or an empty fleet.
+// backupResultMsg ends the console; done is false for a cancel or an empty fleet.
 type backupResultMsg struct {
 	outcome backupNowOutcome
 	done    bool

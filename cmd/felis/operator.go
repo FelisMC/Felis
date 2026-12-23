@@ -26,7 +26,6 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 )
 
-// cmdOperator runs the MinecraftServer controller-manager: it builds the scheme, wires the Reconciler with the production RCON prober, and blocks until a termination signal.
 func cmdOperator(args []string, _, stderr io.Writer) int {
 	fs := flag.NewFlagSet("operator", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -98,14 +97,11 @@ func cmdOperator(args []string, _, stderr io.Writer) int {
 		EgressProbe:    os.Getenv("FELIS_EGRESS_PROBE"),
 		ControllerNode: os.Getenv("FELIS_CONTROLLER_NODE"),
 		ControllerHA:   os.Getenv("FELIS_CONTROLLER_HA") == "true",
-		// Uncached: the maintenance-lock check lists Jobs only when a server is
-		// about to start, which does not justify a namespace-wide Job informer.
+		// Uncached, because the maintenance-lock check lists Jobs only when a server is about to start.
 		Jobs: mgr.GetAPIReader(),
-		// Uncached too: RCON Secrets are read by name, so the Role grants
-		// secrets:get without the list/watch an informer would need.
+		// Uncached, so the Role grants secrets:get without the list and watch an informer would need.
 		Secrets: mgr.GetAPIReader(),
-		// And pods: pod-0 is read by name, so the Role grants pods:get and no
-		// namespace-wide pod informer runs.
+		// Uncached, so the Role grants pods:get and no namespace-wide pod informer runs.
 		Pods:       mgr.GetAPIReader(),
 		Volumes:    mgr.GetAPIReader(),
 		NodeLister: mgr.GetAPIReader(),
@@ -140,8 +136,7 @@ func cmdOperator(args []string, _, stderr io.Writer) int {
 	return 0
 }
 
-// cacheSynced is a readyz check that passes once every informer the manager
-// started has synced. It waits at most a second, well inside the probe timeout.
+// cacheSynced waits at most a second, well inside the readiness probe's timeout.
 func cacheSynced(c interface {
 	WaitForCacheSync(ctx context.Context) bool
 }) healthz.Checker {

@@ -9,9 +9,7 @@ import (
 
 const hostSMTPPasswordPath = "/etc/felis/smtp-password"
 
-// writeHostCredential replaces the file at path with value, mode 0600, through a
-// temporary file in the same directory, so a crash leaves the old value or the
-// new one and never a partial one.
+// writeHostCredential replaces the file through a temporary one, so a crash leaves the old value or the new one, never part of it.
 func writeHostCredential(path, value string) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
 	if err != nil {
@@ -19,8 +17,6 @@ func writeHostCredential(path, value string) error {
 	}
 	tmpPath := tmp.Name()
 	defer os.Remove(tmpPath)
-	// CreateTemp already makes the file 0600; the Chmod states it rather than
-	// leaning on that.
 	if err := tmp.Chmod(0o600); err != nil {
 		_ = tmp.Close()
 		return err
@@ -39,8 +35,7 @@ func writeHostCredential(path, value string) error {
 	return os.Rename(tmpPath, path)
 }
 
-// readHostCredential returns the value in path; ok is false when there is no
-// such file. An empty file is a value: the relay password of a relay without AUTH.
+// readHostCredential returns ok false for a missing file; an empty file is a value, the password of a relay without AUTH.
 func readHostCredential(path string) (value string, ok bool, err error) {
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {

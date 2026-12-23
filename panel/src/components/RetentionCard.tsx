@@ -14,8 +14,7 @@ import type { ArchivePolicy, ArchivePolicySettings } from "@/lib/types";
 
 type Key = keyof ArchivePolicy;
 
-// Each field with the bounds the server enforces; allowZero admits 0 below min (off, none
-// or forever).
+// Bounds the server enforces; allowZero admits 0 below min (off, none or forever).
 const FIELDS: { key: Key; min: number; max: number; allowZero?: boolean }[] = [
   { key: "manualKeep", min: 1, max: 100 },
   { key: "manualRetentionDays", min: 1, max: 3650 },

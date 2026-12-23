@@ -183,7 +183,6 @@ func buildStatefulSet(server *v1alpha1.MinecraftServer, replicas int32, felisIma
 	return buildStatefulSetWith(server, replicas, o)
 }
 
-// errNoFelisImage refuses a game pod that would start without its egress gate.
 var errNoFelisImage = errors.New("the operator has no FELIS_IMAGE, so the egress gate cannot be added to the game pod")
 
 type podOptions struct {

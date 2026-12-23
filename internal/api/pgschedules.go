@@ -78,7 +78,7 @@ func (p *PGRepo) CreateSchedule(ctx context.Context, s *Schedule, limit int) err
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	defer tx.Rollback()
 
 	var one int
 	if err := tx.QueryRowContext(ctx,

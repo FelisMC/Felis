@@ -83,8 +83,7 @@ func IsSHA256Hex(s string) bool {
 	return true
 }
 
-// ValidateImageRef checks a bare image reference. A trailing ":*" tag wildcard is stripped first; it is only
-// compared by imageMatches and never reaches a kaniko/trivy argv.
+// ValidateImageRef strips a trailing ":*" first, a wildcard only imageMatches compares.
 func ValidateImageRef(ref string) error {
 	if ref == "" {
 		return invalidf("image reference is required")

@@ -34,8 +34,7 @@ const dbUsage = `usage:
   felis db audit-export [-config path] [-since date] [-until date] [-out file]
 `
 
-// defaultKeep is how many bundles of a label a backup leaves behind. Manual
-// bundles are the operator's own and are never pruned.
+// defaultKeep is the bundles kept per label; manual bundles are never pruned.
 var defaultKeep = map[string]int{
 	dbbackup.LabelDaily:      14,
 	dbbackup.LabelPreMigrate: 10,
@@ -86,9 +85,7 @@ func cmdDB(args []string, stdout, stderr io.Writer) int {
 	return 2
 }
 
-// parseWithArg parses flags that may sit on either side of one positional
-// argument (`restore -yes x.tar` and `restore x.tar -yes` both work) and
-// returns that argument.
+// parseWithArg accepts flags on either side of one positional argument and returns that argument.
 func parseWithArg(fs *flag.FlagSet, args []string) (string, bool) {
 	if err := fs.Parse(args); err != nil {
 		return "", false
@@ -331,8 +328,7 @@ func dbList(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.Writ
 	return 0
 }
 
-// dbAuditExport writes audit rows to a file (or stdout) as JSON lines, so an
-// install can keep them past [audit] retention, after which felis-api deletes them.
+// dbAuditExport writes audit rows as JSON lines, so an install can keep them past [audit] retention.
 func dbAuditExport(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) int {
 	cfgPath := fs.String("config", "/etc/felis/felis.toml", "path to felis.toml")
 	sinceFlag := fs.String("since", "", "first day (or RFC 3339 instant) to export, inclusive; empty starts at the oldest row")
@@ -398,8 +394,7 @@ func exportAudit(ctx context.Context, url string, since, until time.Time, w io.W
 	return retention.ExportAudit(ctx, drv.DB(), since, until, w)
 }
 
-// parseExportBound reads a -since/-until value: a day (midnight UTC) or an
-// RFC 3339 instant; empty is an open bound.
+// parseExportBound reads a day (midnight UTC) or an RFC 3339 instant; empty is an open bound.
 func parseExportBound(v string) (time.Time, error) {
 	if v == "" {
 		return time.Time{}, nil
@@ -426,9 +421,7 @@ func humanBytes(n int64) string {
 	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
 }
 
-// dbCheck is the freshness probe: exit 1 when the newest daily bundle is
-// missing or older than -max-age, for a monitor or the break-glass console to
-// act on.
+// dbCheck exits 1 when the newest daily bundle is missing or older than -max-age.
 func dbCheck(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.Writer) int {
 	maxAge := fs.Duration("max-age", dbbackup.StaleAfter, "oldest acceptable newest daily bundle")
 	if err := fs.Parse(args); err != nil {
@@ -483,8 +476,7 @@ func listMinecraftServers(ctx context.Context, ns string) ([]byte, error) {
 	return cleanServerList(raw)
 }
 
-// cleanServerList drops status and the server-assigned metadata from a
-// `kubectl get -o json` List.
+// cleanServerList drops status and the server-assigned metadata, so the list can be applied again.
 func cleanServerList(raw []byte) ([]byte, error) {
 	var list struct {
 		Items []map[string]any `json:"items"`
@@ -506,8 +498,7 @@ func cleanServerList(raw []byte) ([]byte, error) {
 	return json.MarshalIndent(map[string]any{"apiVersion": "v1", "kind": "List", "items": list.Items}, "", "  ")
 }
 
-// dbDelete removes one bundle and its checksum from the bundle directory. The newest
-// bundle stays: it is the latest restore point.
+// dbDelete refuses the newest bundle, the latest restore point.
 func dbDelete(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.Writer) int {
 	cfgPath := fs.String("config", "/etc/felis/felis.toml", "path to felis.toml")
 	record := fs.Bool("record", false, "refresh the list of backups the panel reads from the database")

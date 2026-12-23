@@ -2,8 +2,7 @@
 
 openapi: 3.1.0
 
-# Shared responses use when selectors: any, internal, session, setup-locked, and json-body.
-# code, when set, is the error code that answer carries.
+# "when" is one of any, internal, session, setup-locked and json-body, and "code" is the error code that answer carries.
 x-felis-common-responses:
   - status: 500
     when: any

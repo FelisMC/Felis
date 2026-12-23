@@ -220,8 +220,7 @@ func (a *API) archiveMovable(ctx context.Context, p *Principal, rec *ServerRecor
 	return p.IsAdmin() || (p.UserID != "" && backup.FormerOwner == p.UserID && rec.OwnerID == p.UserID), nil
 }
 
-// checkRestorePreconditions reports whether the world volume exists; a never-started server gets one just before restoring.
-// not_stopped comes last, so a client that gets it knows the restore can proceed once the server stops.
+// checkRestorePreconditions refuses with not_stopped last, so a client that gets it knows the restore can proceed once the server stops.
 func (a *API) checkRestorePreconditions(w http.ResponseWriter, r *http.Request, p *Principal, rec *ServerRecord, snapshot bool) (exists, ok bool) {
 	info, err := a.Cluster.GetServer(r.Context(), rec.Name)
 	if err != nil {

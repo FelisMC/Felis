@@ -16,11 +16,9 @@ import (
 )
 
 const (
-	// heartbeatTimeout bounds one ping; a monitoring service slower than that
-	// is as good as down for the run.
+	// heartbeatTimeout bounds one ping; a slower monitoring service counts as down for the run.
 	heartbeatTimeout = 10 * time.Second
-	// heartbeatReportMax caps the report a failure ping carries: monitoring
-	// services keep about the first 10 KB of a ping's body.
+	// heartbeatReportMax fits the roughly 10 KB of a ping's body that monitoring services keep.
 	heartbeatReportMax = 10000
 )
 
@@ -29,7 +27,7 @@ type heartbeat struct {
 	url    string // "" pings nothing
 	fail   bool
 	report string
-	// standby is a host standing by for another host's off-site bucket. It pings nothing, or it would keep the check of the host that writes the bucket green after that host died.
+	// standby pings nothing, or it would keep the check of the bucket's writer green after that host died.
 	standby bool
 	// quiet is the owner's quiet window: no failure is pinged.
 	quiet bool

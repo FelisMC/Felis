@@ -95,8 +95,7 @@ type hostSettingsView struct {
 }
 
 type hostConnection struct {
-	// Mode is cloudflare (an Access audience is set), reverse-proxy (the client address
-	// comes in X-Forwarded-For) or local.
+	// Mode is cloudflare (an Access audience is set), reverse-proxy (clients come in X-Forwarded-For) or local.
 	Mode      string `json:"mode"`
 	PanelHost string `json:"panelHost"`
 	AdminHost string `json:"adminHost"`
@@ -114,7 +113,6 @@ type hostStorage struct {
 	Region   string `json:"region,omitempty"`
 }
 
-// hostAlertsFrom lists the open alerts by key, and every ignored key.
 func hostAlertsFrom(open map[string]*watchdog.Alert, ignored map[string]bool) ([]hostAlert, []string) {
 	ignoredKeys := []string{}
 	for key := range ignored {

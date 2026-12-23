@@ -87,7 +87,7 @@ func (p *PGRepo) SeedOwnedServer(ctx context.Context, name, subdomain, userID st
 	if err != nil {
 		return time.Time{}, err
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	defer tx.Rollback()
 
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, userID); err != nil {
 		return time.Time{}, err
@@ -164,7 +164,7 @@ func (p *PGRepo) DiscardSeededServer(ctx context.Context, name, ownerID string, 
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	defer tx.Rollback()
 	var res sql.Result
 	if ownerID != "" {
 		res, err = tx.ExecContext(ctx,

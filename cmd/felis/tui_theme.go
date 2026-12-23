@@ -33,8 +33,7 @@ func felisTheme() *huh.Theme {
 	f.FocusedButton = button.Foreground(cWhite).Background(cPrimary).Bold(true)
 	f.BlurredButton = button.Foreground(cWhite).Background(cBgDark)
 
-	// Blurred mirrors focused but hides the left bar and dims the title so the
-	// active field is unmistakable.
+	// Blurred mirrors focused without the left bar and with a dim title, so the active field stands out.
 	t.Blurred = *f
 	t.Blurred.Base = f.Base.BorderStyle(lipgloss.HiddenBorder())
 	t.Blurred.Card = t.Blurred.Base
@@ -56,8 +55,7 @@ func felisTheme() *huh.Theme {
 // theme is built once; lipgloss styles are immutable values so sharing is safe.
 var felisFormTheme = felisTheme()
 
-// newFelisForm wires a form to the Felis theme with the conventions every wizard
-// screen wants: themed, help line shown, errors shown inline.
+// newFelisForm applies the Felis theme with help and inline errors shown.
 func newFelisForm(groups ...*huh.Group) *huh.Form {
 	return huh.NewForm(groups...).
 		WithTheme(felisFormTheme).

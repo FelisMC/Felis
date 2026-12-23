@@ -54,8 +54,7 @@ func unzipped(t *testing.T, b []byte) map[string]string {
 	got := map[string]string{}
 	for _, f := range zr.File {
 		if f.FileInfo().IsDir() {
-			// The Unix mode, S_IFDIR included, which is what unzip tools
-			// restore a folder's permissions from.
+			// The Unix mode includes S_IFDIR, from which unzip tools restore a folder's permissions.
 			got[f.Name] = fmt.Sprintf("<dir %o>", f.ExternalAttrs>>16)
 			continue
 		}
@@ -115,8 +114,7 @@ func TestDownload(t *testing.T) {
 		}
 	})
 
-	// A guarded name that is itself a link guards what it points at: that file
-	// is what the server reads, under whatever name it is reached.
+	// A guarded name that is a link guards what it points at, under whatever name that file is reached.
 	t.Run("a guarded name that is a link guards its target", func(t *testing.T) {
 		root, _ := worldRoot(t)
 		for name, body := range map[string]string{
@@ -237,8 +235,7 @@ func TestDownload(t *testing.T) {
 		}
 	})
 
-	// Redaction reads the file whole; one too big for that is refused, or left
-	// out of a folder, never sent as it is.
+	// A file too big to redact is refused, or left out of a folder, never sent as it is.
 	t.Run("a server.properties too big to redact is refused", func(t *testing.T) {
 		root := downloadWorld(t)
 		big := append([]byte("rcon.password=hunter2\n"), bytes.Repeat([]byte("#"), MaxReadBytes)...)

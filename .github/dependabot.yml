@@ -13,8 +13,7 @@ updates:
       - /deploy/paper
     schedule:
       interval: weekly
-    # A new major is a runtime change (Paper 26.x needs Java 25, Limbo's jar is Java 21
-    # bytecode), so only digests and minors are proposed; majors move by hand.
+    # A new major changes the runtime, so only digests and minors are proposed and majors move by hand.
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]

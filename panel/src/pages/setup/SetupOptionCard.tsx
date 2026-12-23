@@ -1,7 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-/** SetupOptionCard is one radio card in a setup choice group. */
 export function SetupOptionCard({ active, title, description, icon: Icon, disabled, onSelect }: {
   active: boolean;
   title: string;

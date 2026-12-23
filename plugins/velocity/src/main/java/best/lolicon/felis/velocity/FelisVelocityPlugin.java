@@ -767,8 +767,7 @@ public final class FelisVelocityPlugin {
                 NamedTextColor.GRAY));
     }
 
-    // With no account name this only shows whose sign-in the code is (OpApprovalCard); with one it approves,
-    // and felis-api refuses unless the name is that request's account.
+    // Without an account name this only shows whose sign-in the code is; felis-api refuses a name that is not that request's account.
     private void doOpApprove(CommandSource source, String codeArg, String accountArg) {
         Player player = requirePlayer(source);
         if (player == null || !ensureOutOfLimbo(player)) {
@@ -824,8 +823,7 @@ public final class FelisVelocityPlugin {
         });
     }
 
-    // /invite wraps /felis go, run as the accepting player, so it grants no access the invitee lacked.
-    // A stored invite carries only a server name, never an identity to act as.
+    // /invite runs /felis go as the accepting player, so it grants no access the invitee lacked.
 
     private void registerInviteCommand() {
         CommandManager commands = proxy.getCommandManager();

@@ -1,7 +1,6 @@
 # The user Paper image receives forwarding configuration from the operator and matches the locked login protocol.
 
-# 25-jre, not 21: Paper 26.2 declares java.version.minimum=25 (PaperMC Fill v3) and refuses
-# to boot on anything older.
+# Paper 26.2 declares java.version.minimum = 25 and refuses to boot on anything older.
 FROM eclipse-temurin:25-jre@sha256:fcd7fd7b387f94bb2ac461478a7436ad8e349924c374ea8313919624dceae636
 ARG PAPER_JAR_URL
 # Verify Paper's supplied digest even when the URL appears content-addressed.
@@ -30,7 +29,6 @@ RUN --mount=type=bind,source=deploy/render-third-party-notices.sh,target=/tmp/re
 
 # Keep runtime data on /data and the immutable image JAR under /paper, outside file-editor access.
 WORKDIR /data
-# Use the game UID and a writable /data seed for standalone container runs.
 # The jar seed stays root-owned and read-only to the server.
 RUN chown 1000:1000 /data
 USER 1000:1000

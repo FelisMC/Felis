@@ -250,8 +250,7 @@ func buildStatusReport(res updater.Result, notes map[string]string, felis string
 	return rep
 }
 
-// recordUpdateStatus upserts rep into platform_settings[updates.StatusKey], the
-// row the API serves to the panel's Updates page.
+// recordUpdateStatus upserts the row the panel's Updates page reads.
 func recordUpdateStatus(ctx context.Context, cfgPath string, rep updates.StatusReport) error {
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
@@ -305,8 +304,7 @@ func renderUpdateReport(res updater.Result, selected map[string]bool) string {
 	return b.String()
 }
 
-// renderNotes prints what the release lookups learned beyond the versions (today: a
-// PostgreSQL major past its end of life), for the components the selectors show.
+// renderNotes prints what the lookups learned beyond versions, such as a PostgreSQL major past its end of life.
 func renderNotes(notes map[string]string, selected map[string]bool) string {
 	names := make([]string, 0, len(notes))
 	for name := range notes {
@@ -322,8 +320,7 @@ func renderNotes(notes map[string]string, selected map[string]bool) string {
 	return b.String()
 }
 
-// writeErrs appends one explanatory line per failed component, in a stable order so
-// the output does not shuffle between runs, honouring the active selector filter.
+// writeErrs prints failed components in a stable order, so runs can be compared.
 func writeErrs(b *strings.Builder, label string, errs map[string]error, selected map[string]bool) {
 	names := make([]string, 0, len(errs))
 	for name := range errs {
@@ -338,7 +335,6 @@ func writeErrs(b *strings.Builder, label string, errs map[string]error, selected
 	}
 }
 
-// selectedCovers reports whether any chosen selector maps to this component.
 func selectedCovers(selected map[string]bool, component string) bool {
 	for _, t := range updateTargets {
 		if selected[t.selector] && t.component == component {
@@ -348,8 +344,7 @@ func selectedCovers(selected map[string]bool, component string) bool {
 	return false
 }
 
-// updateWindowTimeout bounds the maintenance-window read, so an unreachable
-// database costs the report a line and never the report itself.
+// updateWindowTimeout bounds the maintenance-window read, so an unreachable database costs a line instead of the report.
 const updateWindowTimeout = 3 * time.Second
 
 // Maintenance windows gate explicit applies; they never schedule automatic updates.

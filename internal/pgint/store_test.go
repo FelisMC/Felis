@@ -31,8 +31,7 @@ func TestMigrationLockIsReleasedOnItsOwnConnection(t *testing.T) {
 	if err := drv.Lock(ctx); err != nil {
 		t.Fatal(err)
 	}
-	// Hold the pool's idle connection, so a release that went through the pool
-	// would land on a different session from the lock's.
+	// Hold the idle connection, so a release through the pool would land on another session than the lock's.
 	busy, err := drv.DB().Conn(ctx)
 	if err != nil {
 		t.Fatal(err)

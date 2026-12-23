@@ -8,8 +8,7 @@ import (
 	"testing"
 )
 
-// fakeRunner stands in for the cluster: it records the JobParams the Editor
-// rendered and replays a canned payload as if a Pod had printed it.
+// fakeRunner records the rendered JobParams and replays a canned payload as a Pod's output.
 type fakeRunner struct {
 	calls   int
 	got     []JobParams

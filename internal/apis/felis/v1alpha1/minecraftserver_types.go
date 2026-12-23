@@ -11,15 +11,13 @@ import (
 
 // Label and annotation keys owned by the operator; all are scoped under the API group.
 const (
-	// LabelServer marks every operator-managed object with its owning
-	// MinecraftServer name (used as the StatefulSet/Service/PVC selector).
+	// LabelServer marks every operator-managed object with its MinecraftServer and is the StatefulSet, Service and PVC selector.
 	LabelServer = GroupName + "/server"
 	// LabelManagedBy marks objects reconciled by felis-operator.
 	LabelManagedBy = GroupName + "/managed-by"
 	// LabelComponent distinguishes the workload role (server, rcon, ...).
 	LabelComponent = GroupName + "/component"
-	// LabelSystemRole identifies setup-owned system servers. Its value is the
-	// reserved role name (for example, "login" or "lobby").
+	// LabelSystemRole marks setup-owned system servers with their reserved role name, such as "login".
 	LabelSystemRole = GroupName + "/system-role"
 	// Legacy forwarding trusts the game port; its label affects routing without restarting the backend.
 	LabelForwarding = GroupName + "/forwarding"
@@ -39,9 +37,7 @@ const ForwardingLegacy = "legacy"
 type DesiredState string
 
 const (
-	// DesiredRunning asks the operator to bring the server up.
 	DesiredRunning DesiredState = "Running"
-	// DesiredStopped asks the operator to scale the server down to zero.
 	DesiredStopped DesiredState = "Stopped"
 	// DesiredHibernated keeps the process frozen with its memory in swap; only the operator sets it, when an idle server hibernates.
 	DesiredHibernated DesiredState = "Hibernated"
@@ -93,7 +89,7 @@ const (
 	ConditionPlayersCounted = "PlayersCounted"
 )
 
-// Reasons for a start that timed out: no TCP readiness, or RCON never answered. Both are retried by recreating the pod, up to MaxAutoRestarts with backoff.
+// Reasons for a start that timed out, retried by recreating the pod up to MaxAutoRestarts with backoff.
 const (
 	ReasonStartupTimeout   = "StartupTimeout"
 	ReasonReadinessTimeout = "ReadinessTimeout"
@@ -102,7 +98,7 @@ const (
 // MaxAutoRestarts bounds how often the operator retries a timed-out start.
 const MaxAutoRestarts = 3
 
-// StartGaveUp reports a Failed server no automatic retry will bring up: retries spent, or a failure the operator never retries. Only a person moves it on.
+// StartGaveUp reports a Failed server that only a person moves on: retries spent, or a failure the operator never retries.
 func StartGaveUp(s *MinecraftServerStatus) bool {
 	if s.Phase != PhaseFailed {
 		return false
@@ -132,10 +128,8 @@ type MinecraftServerList struct {
 	Items           []MinecraftServer `json:"items"`
 }
 
-// MinecraftServerSpec is the desired state.
 type MinecraftServerSpec struct {
-	// Subdomain is the per-server label under the deployment zone. It is the
-	// only routing identity; the operator never hardcodes the parent domain.
+	// Subdomain is the per-server label under the deployment zone and the only routing identity.
 	Subdomain string `json:"subdomain"`
 	// DisplayName is the human-facing name shown in the panel and MOTD.
 	DisplayName string `json:"displayName,omitempty"`
@@ -152,16 +146,14 @@ type MinecraftServerSpec struct {
 	// AutostartPolicy controls who may wake the server.
 	// +kubebuilder:validation:Enum=public;allowlist;ownerOnly
 	AutostartPolicy AutostartPolicy `json:"autostartPolicy,omitempty"`
-	// FallbackServer is the Velocity server name traffic routes to while this
-	// server is stopped or starting.
+	// FallbackServer is the Velocity server that takes the traffic while this one is stopped or starting.
 	FallbackServer string `json:"fallbackServer,omitempty"`
 
 	// Image is the fully-qualified container image (loader-agnostic).
 	Image string `json:"image"`
 	// Software installs onto the world volume before each start; absent Software means a complete server image.
 	Software *SoftwareSpec `json:"software,omitempty"`
-	// Jar is the server jar path/name inside the image, if the entrypoint
-	// needs it explicitly.
+	// Jar is the server jar inside the image, if the entrypoint needs it explicitly.
 	Jar string `json:"jar,omitempty"`
 	// JavaMemory is the maximum heap sizing passed as -Xmx (e.g. "4G").
 	JavaMemory string `json:"javaMemory,omitempty"`
@@ -197,8 +189,7 @@ type MinecraftServerSpec struct {
 	Notify   NotifySpec   `json:"notify,omitempty"`
 }
 
-// SoftwareSpec is the server software of a runtime-image server (see
-// internal/software, whose Spec mirrors it field for field).
+// SoftwareSpec mirrors internal/software.Spec field for field.
 // +kubebuilder:validation:XValidation:rule="self.type == 'custom' ? has(self.jar) && !has(self.minecraftVersion) && !has(self.build) : has(self.minecraftVersion) && !has(self.jar)",message="a custom server names a jar and no version; every other type names a Minecraft version and no jar"
 type SoftwareSpec struct {
 	// Type is the kind of server software.
@@ -208,8 +199,7 @@ type SoftwareSpec struct {
 	// +kubebuilder:validation:MaxLength=64
 	// +kubebuilder:validation:Pattern=`^[0-9A-Za-z][0-9A-Za-z.+_-]*$`
 	MinecraftVersion string `json:"minecraftVersion,omitempty"`
-	// Build is the Paper/Purpur build or the Fabric/Quilt/Forge/NeoForge
-	// loader version.
+	// Build is the Paper/Purpur build or the Fabric/Quilt/Forge/NeoForge loader version.
 	// +kubebuilder:validation:MaxLength=64
 	// +kubebuilder:validation:Pattern=`^[0-9A-Za-z][0-9A-Za-z.+_-]*$`
 	Build string `json:"build,omitempty"`
@@ -230,7 +220,6 @@ type EnvVar struct {
 	Value string `json:"value,omitempty"`
 }
 
-// MotdSpec holds per-phase MOTD strings.
 type MotdSpec struct {
 	Running  string `json:"running,omitempty"`
 	Stopped  string `json:"stopped,omitempty"`
@@ -238,7 +227,7 @@ type MotdSpec struct {
 	Failed   string `json:"failed,omitempty"`
 }
 
-// RconSpec configures RCON. Keep the default port: the allow-rcon NetworkPolicy admits only 25575, so another port leaves the server stuck in Starting.
+// RconSpec must keep the default port: the allow-rcon NetworkPolicy admits only 25575.
 // +kubebuilder:validation:XValidation:rule="!has(self.port) || self.port == 0 || self.port == 25575",message="the allow-rcon NetworkPolicy admits only port 25575; leave port unset"
 type RconSpec struct {
 	// Enabled must be true for readiness probing and graceful shutdown.
@@ -257,7 +246,6 @@ type SecretKeyRef struct {
 	Key  string `json:"key"`
 }
 
-// StorageSpec configures the world PVC.
 type StorageSpec struct {
 	// ClaimName is managed internally by stopped-world migration, never by a public spec patch.
 	ClaimName string `json:"claimName,omitempty"`
@@ -291,8 +279,7 @@ type StartupSpec struct {
 	// +kubebuilder:validation:Minimum=0
 	// +kubebuilder:validation:Maximum=65535
 	HealthHTTPPort int32 `json:"healthHTTPPort,omitempty"`
-	// HealthHTTPPath is the path for the HTTP readiness probe (default "/healthz"
-	// when HealthHTTPPort is set).
+	// HealthHTTPPath defaults to "/healthz" when HealthHTTPPort is set.
 	HealthHTTPPath string `json:"healthHTTPPath,omitempty"`
 }
 
@@ -314,9 +301,8 @@ const (
 	IdleStop IdleAction = "stop"
 )
 
-// IdleSpec configures empty-server auto-stop. Both fields zero means unset: `felis converge` fills in only that case, so auto-stop off keeps EmptySecondsBeforeStop set.
+// IdleSpec counts as unset with both fields zero, so auto-stop off keeps EmptySecondsBeforeStop set.
 type IdleSpec struct {
-	// AutoStopEnabled turns on idle auto-stop.
 	AutoStopEnabled bool `json:"autoStopEnabled,omitempty"`
 	// EmptySecondsBeforeStop is how long the server may sit empty before scale-down; the API caps panel values below the schema's week.
 	// +kubebuilder:validation:Minimum=0
@@ -346,8 +332,7 @@ const (
 // HibernationStatus tracks a frozen server process.
 type HibernationStatus struct {
 	Stage HibernationStage `json:"stage"`
-	// Since is when the freeze began.
-	Since metav1.Time `json:"since"`
+	Since metav1.Time      `json:"since"`
 	// Job names the node Job carrying out the current freeze or thaw.
 	Job string `json:"job,omitempty"`
 	// Node is where the frozen process lives.
@@ -482,7 +467,6 @@ type ServerEvent struct {
 	Stopping bool `json:"stopping,omitempty"`
 }
 
-// MinecraftServerStatus is the observed state.
 type MinecraftServerStatus struct {
 	NodeName string `json:"nodeName,omitempty"`
 	// Phase is the coarse lifecycle phase.
@@ -494,14 +478,13 @@ type MinecraftServerStatus struct {
 	Players PlayersStatus `json:"players,omitempty"`
 	// LiveMotd is the MOTD currently advertised for the active phase.
 	LiveMotd string `json:"liveMotd,omitempty"`
-	// ReadySignalAt is when the first RCON probe of the current run succeeded.
-	// Every Starting or Stopping pass clears it, so each start is measured once.
+	// ReadySignalAt is the current run's first successful RCON probe, cleared by every Starting or Stopping pass.
 	ReadySignalAt *metav1.Time `json:"readySignalAt,omitempty"`
 	// Persist the start timestamp across reconcile passes for duration metrics; clear it on stop.
 	StartRequestedAt *metav1.Time `json:"startRequestedAt,omitempty"`
 	// Reset empty time on joins, restarts, or stops; ignore the first three minutes after readiness.
 	EmptySince *metav1.Time `json:"emptySince,omitempty"`
-	// StopNoticeAt is when players were told the server is stopping; the stop waits StopNoticeWindow after it. Cleared on scale-down or when desiredState returns to Running.
+	// StopNoticeAt is when players were told of the stop, which waits StopNoticeWindow after it.
 	StopNoticeAt *metav1.Time `json:"stopNoticeAt,omitempty"`
 	// AutoRestarts counts pod recreations after a timed-out start, at most MaxAutoRestarts; reaching Ready or stopping resets it.
 	AutoRestarts int32 `json:"autoRestarts,omitempty"`

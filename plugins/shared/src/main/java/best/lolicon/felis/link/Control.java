@@ -40,8 +40,7 @@ public final class Control {
             case ControlFrame.ERROR:
                 kv(sb, "code", frame.code());
                 kv(sb, "message", frame.message());
-                // server is optional on Error: only emit it when the refusal is
-                // server-scoped, so a bare Error frame stays minimal.
+                // server is written only when the refusal concerns one server.
                 if (frame.server() != null) {
                     kv(sb, "server", frame.server());
                 }
@@ -50,8 +49,6 @@ public final class Control {
                 break;
             case ControlFrame.LIST_UPDATE:
                 kvList(sb, "servers", frame.servers());
-                // Only a list that carries verdicts writes them, so a names-only
-                // frame stays the shape it always was.
                 if (!frame.access().isEmpty()) {
                     kvList(sb, "access", frame.access());
                 }
@@ -106,7 +103,6 @@ public final class Control {
                 throw new IllegalArgumentException("control: unknown frame type '" + type + "'");
         }
     }
-
 
     private static void kv(StringBuilder sb, String key, String value) {
         sb.append(",\"").append(key).append("\":");
@@ -173,13 +169,12 @@ public final class Control {
         sb.append('"');
     }
 
-
     private static String str(Map<?, ?> o, String key) {
         Object v = o.get(key);
         return v instanceof String ? (String) v : null;
     }
 
-    // listUpdate keeps the string entries of "servers" and skips the rest. "access" is read by the same index, so a skipped name takes its verdict with it.
+    // "access" is read by the same index as "servers", so a skipped name takes its verdict with it.
     private static ControlFrame listUpdate(Map<?, ?> o) {
         List<String> names = new ArrayList<>();
         List<String> access = new ArrayList<>();

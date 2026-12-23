@@ -3,8 +3,6 @@ import { useTranslation } from "react-i18next";
 import { softwareSummary } from "@/components/server-config/config.utils";
 import type { ServerSoftware } from "@/lib/types";
 
-/** SoftwareCard names the server software a runtime-image server runs and
- *  whether the proxy's player identity reaches it. */
 export function SoftwareCard({ software }: { software: ServerSoftware }) {
   const { t } = useTranslation("servers");
   return (

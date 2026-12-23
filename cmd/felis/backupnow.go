@@ -26,8 +26,7 @@ import (
 
 // Request backups through the internal API, which owns Job configuration.
 
-// backupNowOutcome is the durable result of a backup request, re-printed after the TUI
-// alt-screen tears down.
+// backupNowOutcome is printed again after the TUI's alternate screen closes.
 type backupNowOutcome struct {
 	name   string
 	status string // "backing_up" on success
@@ -93,7 +92,7 @@ func backupErrorFromResponse(resp *http.Response) error {
 
 	switch resp.StatusCode {
 	case http.StatusConflict:
-		// Several refusals share 409. A body without text means the first refusal (the only 409 before the others existed); the API's text tells the rest apart.
+		// Several refusals share 409, told apart by the API's text; one without text is the stopped gate.
 		if e.Error.Code == "" || (e.Error.Code == "not_stopped" && e.Error.Message == "") {
 			return fmt.Errorf("the server is starting or stopping — back it up once it is running or stopped")
 		}
@@ -113,11 +112,10 @@ func backupErrorFromResponse(resp *http.Response) error {
 	return fmt.Errorf("felis-api returned HTTP %d", resp.StatusCode)
 }
 
-// backupRequestTimeout bounds one backup request. A running server's request returns only after the game flushes its world (up to two minutes), so the wait covers the flush.
+// backupRequestTimeout covers the world flush of a running server, which takes up to two minutes.
 const backupRequestTimeout = 3 * time.Minute
 
-// performBackupNow composes resolve + request. controlNamespace holds the Service +
-// token.
+// performBackupNow finds the API Service and its token in controlNamespace.
 func performBackupNow(ctx context.Context, cl client.Client, controlNamespace, name, osUser string) (backupNowOutcome, error) {
 	baseURL, token, err := resolveInternalAPI(ctx, cl, controlNamespace)
 	if err != nil {
@@ -127,7 +125,7 @@ func performBackupNow(ctx context.Context, cl client.Client, controlNamespace, n
 	return requestBackup(ctx, hc, baseURL, token, name, osUser)
 }
 
-// backupPickable excludes system servers: they have no servers-table row and reserved names, so every backup attempt would fail validation. The halt picker keeps them on purpose.
+// backupPickable excludes system servers, which have no servers-table row for the backup route to accept.
 func backupPickable(servers []haltableServer) []haltableServer {
 	out := make([]haltableServer, 0, len(servers))
 	for _, s := range servers {
@@ -157,7 +155,6 @@ func clusterBackupNowRun(cl client.Client, ns string, stdout, stderr io.Writer) 
 	}
 }
 
-// waitCtx waits d and returns nil, or returns ctx.Err() if canceled first.
 func waitCtx(ctx context.Context, d time.Duration) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -172,7 +169,6 @@ func waitCtx(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// backupNowWorld is one user server as backup-now sees it.
 type backupNowWorld struct {
 	name     string
 	phase    string // the observed phase, or the desired state before the operator reconciled it
@@ -212,9 +208,7 @@ func listBackupNowWorlds(ctx context.Context, cl client.Client, namespace string
 	return out, nil
 }
 
-// backupNowStopped is the backup route's stopped gate (api.enqueueBackup and
-// K8sCluster.AcquireMaintenance together): desired Stopped, not ready, phase
-// Stopped and no game pod left.
+// backupNowStopped must match the stopped gate of the backup route: api.enqueueBackup and K8sCluster.AcquireMaintenance together.
 func backupNowStopped(ctx context.Context, cl client.Client, ms *v1alpha1.MinecraftServer) (bool, error) {
 	if ms.Spec.DesiredState != v1alpha1.DesiredStopped || ms.Status.Ready || ms.Status.Phase != v1alpha1.PhaseStopped {
 		return false, nil
@@ -228,7 +222,7 @@ func backupNowStopped(ctx context.Context, cl client.Client, ms *v1alpha1.Minecr
 	return len(pods.Items) == 0, nil
 }
 
-// errBackupAPIUnreachable ends a backup-now run: every later world would fail the same way, and stopping servers for backups that cannot be taken only takes them from players.
+// errBackupAPIUnreachable ends the whole run, since every later world would fail the same way after being stopped for nothing.
 var errBackupAPIUnreachable = errors.New("felis-api unreachable (a backup needs it alive)")
 
 // The backup Job's own 30-minute deadline (backupjob) ends a hung Job, so polling needs no cap of its own.
@@ -249,8 +243,7 @@ type backupNowRun struct {
 	jobs      func(ctx context.Context, name string) ([]api.AsyncJob, error)
 }
 
-// pickBackupNowWorlds narrows worlds to names, in the order given, or keeps them
-// all when names is empty.
+// pickBackupNowWorlds keeps the order of names; an empty names keeps every world.
 func pickBackupNowWorlds(worlds []backupNowWorld, names []string) ([]backupNowWorld, error) {
 	if len(names) == 0 {
 		return worlds, nil
@@ -406,9 +399,7 @@ func (r *backupNowRun) printSummary(done, failed, busy, empty int, leftStopped [
 	return 0
 }
 
-// stopWorld stops one server and waits until the backup route would admit it.
-// halted is whether the stop was asked for: the server then stays stopped, even
-// when it takes longer than the wait.
+// stopWorld waits until the backup route would admit the server; halted stays true when the stop outlasts the wait.
 func (r *backupNowRun) stopWorld(ctx context.Context, name string) (halted bool, err error) {
 	fmt.Fprintf(r.out, "  %s: stopping\n", name)
 	if err := r.halt(ctx, name); err != nil {
@@ -433,8 +424,7 @@ func (r *backupNowRun) stopWorld(ctx context.Context, name string) (halted bool,
 	}
 }
 
-// backUp requests one world's backup and waits for its Job to finish. The Job is
-// the one of this server that was not there before the request.
+// backUp follows the server's Job that did not exist before the request.
 func (r *backupNowRun) backUp(ctx context.Context, name string) error {
 	before, err := r.jobs(ctx, name)
 	if err != nil {

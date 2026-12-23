@@ -15,7 +15,7 @@ final class InviteCard {
     private InviteCard() {
     }
 
-    /** lines renders the prompt in the invitee's language. The buttons carry a hover tip as well as the click, so a player who has clicks disabled still sees the command to type. */
+    /** The buttons carry a hover tip, so a player with clicks disabled still sees the command to type. */
     static List<Component> lines(String inviterName, String server, boolean zh, long ttlSeconds) {
         Component headline = Component.text(
                 zh ? inviterName + " 邀请你前往「" + server + "」服务器"

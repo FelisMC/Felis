@@ -18,7 +18,6 @@ func stubStatfs(t *testing.T, avail, total uint64) {
 	t.Cleanup(func() { statfs = prev })
 }
 
-// roomyStage is a stage on a disk with room for anything a test stages.
 func roomyStage(t *testing.T) *Stage {
 	t.Helper()
 	stubStatfs(t, 1<<40, 1<<41)

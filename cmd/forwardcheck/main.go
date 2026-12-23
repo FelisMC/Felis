@@ -5,7 +5,7 @@ import (
 	"bytes"
 	"compress/zlib"
 	"crypto/hmac"
-	"crypto/md5" //nolint:gosec // offline-mode UUIDs are md5 by definition
+	"crypto/md5" // offline-mode UUIDs are md5 by definition
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -51,8 +51,7 @@ type Result struct {
 	Forwarded bool   `json:"forwarded"`
 	UUID      string `json:"uuid"`
 	Name      string `json:"name"`
-	// Identity is "forwarded" when the server accepted the forwarded UUID,
-	// "offline" when it used the offline-mode UUID of the name, else "other".
+	// Identity is "forwarded" for the forwarded UUID, "offline" for the offline-mode UUID of the name, else "other".
 	Identity string `json:"identity"`
 	// RCON is the reply to `list`, when -rcon is given.
 	RCON string `json:"rcon,omitempty"`
@@ -107,7 +106,6 @@ func check(addr, secret, name, id string, timeout time.Duration) (Result, error)
 	return readLoginOutcome(c, proto, secret, name, uuid, res)
 }
 
-// encodeHandshake is the handshake to addr that moves the connection to the next state.
 func encodeHandshake(proto int, addr string, next int) ([]byte, error) {
 	host, rawPort, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -239,10 +237,9 @@ func forwardingData(secret string, uuid [16]byte, name string) []byte {
 	return append(mac.Sum(nil), data.Bytes()...)
 }
 
-// offlineUUID is the UUID a server in offline mode gives a name: a version 3
-// UUID of "OfflinePlayer:<name>".
+// offlineUUID is the version 3 UUID of "OfflinePlayer:<name>", as an offline-mode server assigns it.
 func offlineUUID(name string) [16]byte {
-	sum := md5.Sum([]byte("OfflinePlayer:" + name)) //nolint:gosec // see import
+	sum := md5.Sum([]byte("OfflinePlayer:" + name))
 	sum[6] = sum[6]&0x0f | 0x30
 	sum[8] = sum[8]&0x3f | 0x80
 	return sum

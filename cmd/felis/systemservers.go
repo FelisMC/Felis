@@ -191,8 +191,7 @@ func lobbySystemServerWithState(image, namespace string, state v1alpha1.DesiredS
 	}, namespace)
 }
 
-// buildSystemServerClient resolves a kubeconfig the standard way, then falls back to the k3s admin kubeconfig at
-// hostBootstrapKubeconfigPath; an error is not fatal to setup.
+// buildSystemServerClient falls back to the k3s admin kubeconfig at hostBootstrapKubeconfigPath.
 func buildSystemServerClient() (client.Client, error) {
 	scheme := runtime.NewScheme()
 	if err := clientgoscheme.AddToScheme(scheme); err != nil {
@@ -238,7 +237,6 @@ type systemServerPlan struct {
 	build        func(image, namespace string) (*v1alpha1.MinecraftServer, error)
 }
 
-// desired is the server the plan builds in namespace, on its storage class when one is set.
 func (p systemServerPlan) desired(namespace string) (*v1alpha1.MinecraftServer, error) {
 	ms, err := p.build(p.image, namespace)
 	if err == nil && p.storageClass != "" {
@@ -336,8 +334,7 @@ func ensureOneSystemServer(ctx context.Context, cl client.Client, namespace stri
 	return systemServerOutcome{name: p.name, created: true, available: true, desiredState: ms.Spec.DesiredState}
 }
 
-// derivedSystemEnv lists env vars computed from config. Unlike the rest of an existing system server they are
-// refreshed on every setup re-run, so a root-domain change reaches the login gate.
+// derivedSystemEnv is refreshed on every setup rerun, so a root-domain change reaches the login gate.
 var derivedSystemEnv = map[string]bool{
 	envAPIBaseURL:    true,
 	envRootDomain:    true,
@@ -479,8 +476,7 @@ func convergeDerivedEnv(existing, desired *v1alpha1.MinecraftServer) []string {
 	return changes
 }
 
-// provisionSecretReplicas mirrors workload Secrets into their namespaces. felis-service-token is excluded:
-// a copy elsewhere would open every game route to whoever reads that namespace.
+// provisionSecretReplicas leaves out felis-service-token, a copy of which would open every game route to its namespace's readers.
 func provisionSecretReplicas(ctx context.Context, cl client.Client, controlNS, minecraftNS, buildNS string) []systemServerOutcome {
 	return []systemServerOutcome{
 		// refresh: `felis rotate-token` replaces the source, so a differing replica is stale.

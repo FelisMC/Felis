@@ -24,8 +24,6 @@ public final class InviteCardTest {
         System.out.println("InviteCardTest OK (" + checks + " checks)");
     }
 
-    // The headline has to answer "who wants me, and where" — both names, in the
-    // invitee's language.
     private static void cardNamesWhoAndWhere() {
         List<Component> card = InviteCard.lines("Steve", "survival", true, 120);
         assertEq("three lines", 3, card.size());
@@ -43,8 +41,7 @@ public final class InviteCardTest {
         ClickEvent click = accept.clickEvent();
         assertNotNull("accept is clickable", click);
         assertEq("accept runs a command", ClickEvent.Action.RUN_COMMAND, click.action());
-        // Compared whole rather than by the getter: ClickEvent#value() is deprecated in
-        // adventure 4.26, and equality covers action and payload in one assertion.
+        // Compared whole, because ClickEvent#value() is deprecated in adventure 4.26.
         assertEq("accept target", ClickEvent.runCommand("/invite accept survival"), click);
     }
 
@@ -58,8 +55,7 @@ public final class InviteCardTest {
         assertEq("deny target", ClickEvent.runCommand("/invite deny survival"), click);
     }
 
-    // A player whose client has chat clicks disabled still needs a way in, so the hover
-    // spells out the command to type.
+    // A player with chat clicks disabled needs the hover to spell out the command to type.
     private static void buttonsCarryAHoverTip() {
         List<Component> card = InviteCard.lines("Steve", "survival", false, 120);
         assertNotNull("accept has a tip", button(card, 0).hoverEvent());
@@ -75,8 +71,6 @@ public final class InviteCardTest {
                 InviteCard.lines("Steve", "survival", true, 120).get(2).color());
     }
 
-    // The English card is not a second implementation: same three lines, same colours,
-    // same click targets, only the words change.
     private static void englishCardIsTheSameShape() {
         List<Component> card = InviteCard.lines("Alex", "creative", false, 90);
         assertEq("three lines", 3, card.size());
@@ -102,7 +96,6 @@ public final class InviteCardTest {
         assertEq("the stale card still names its own server",
                 ClickEvent.runCommand("/invite accept survival"), button(old, 0).clickEvent());
     }
-
 
     /** button pulls the nth child off the button row: 0 = Accept, 1 = spacer, 2 = Deny. */
     private static Component button(List<Component> card, int index) {

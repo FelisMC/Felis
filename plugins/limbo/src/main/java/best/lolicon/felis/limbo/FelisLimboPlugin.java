@@ -23,7 +23,7 @@ import java.util.UUID;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
-/** Felis login gate on Limbo: serves {@code /healthz} readiness and runs {@link LoginFlow}. The flow stays off (readiness only) when the link config or root domain is missing. */
+/** Serves {@code /healthz} and runs {@link LoginFlow}, which stays off without a link config or root domain. */
 public final class FelisLimboPlugin extends LimboPlugin implements Listener {
 
     private static final Logger LOG = Logger.getLogger("FelisLimbo");

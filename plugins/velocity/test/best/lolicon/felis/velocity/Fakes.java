@@ -51,7 +51,7 @@ final class Fakes {
         Object answer(String method, Object[] args) throws Throwable;
     }
 
-    /** fake builds an instance of an interface. Unanswered methods run the interface's default body when it has one, and return a zero value otherwise. */
+    /** Unanswered methods run the interface's default body when it has one, and return a zero value otherwise. */
     static <T> T fake(Class<T> type, Answers answers) {
         InvocationHandler h = (proxy, m, args) -> {
             Object[] a = args == null ? new Object[0] : args;
@@ -123,7 +123,6 @@ final class Fakes {
             }
         }
     }
-
 
     static final class Net {
         private final Map<String, RegisteredServer> servers = new ConcurrentHashMap<>();
@@ -204,7 +203,6 @@ final class Fakes {
             servers.remove(key(name));
         }
 
-        /** address is where a registered server points, or null. */
         String address(String name) {
             RegisteredServer rs = servers.get(key(name));
             if (rs == null) {
@@ -218,7 +216,6 @@ final class Fakes {
     static RegisteredServer server(ServerInfo info) {
         return fake(RegisteredServer.class, (m, a) -> "getServerInfo".equals(m) ? info : UNANSWERED);
     }
-
 
     static final class FakePlayer {
         final UUID id;
@@ -357,7 +354,6 @@ final class Fakes {
         }
     }
 
-
     static final class Log {
         final List<String> lines = Collections.synchronizedList(new ArrayList<>());
 
@@ -383,8 +379,7 @@ final class Fakes {
             }
         });
 
-        // format fills slf4j {} placeholders from the rest of the call's arguments
-        // (the varargs form arrives as one Object[]).
+        // format fills slf4j {} placeholders; the varargs form arrives as one Object[].
         private static String format(String pattern, Object[] a) {
             List<Object> args = new ArrayList<>();
             for (int i = 1; i < a.length; i++) {
@@ -419,7 +414,6 @@ final class Fakes {
         }
     }
 
-
     // Use one state for status/menu/wake; unavailable endpoints use fallback names, not direct addresses.
     static final class Api implements AutoCloseable {
         final Set<UUID> linked = ConcurrentHashMap.newKeySet();
@@ -441,12 +435,11 @@ final class Fakes {
         /** wakeError maps a server to a status code (e.g. "429 cooldown"), answered where the real wake reaches its cooldown: after the gate and the start_failed check. */
         final Map<String, String> wakeError = new ConcurrentHashMap<>();
         volatile int joinStatus = 204;
-        /** claimable names the servers the menu route reports as claimable. */
         final Set<String> claimable = ConcurrentHashMap.newKeySet();
         /** menuError and claimError map a server to "status code", like wakeError. */
         final Map<String, String> menuError = new ConcurrentHashMap<>();
         final Map<String, String> claimError = new ConcurrentHashMap<>();
-        /** access is what the menu-access route answers per player: server to verdict; a player with no entry gets an empty map. menuAccessError makes the route fail for everyone. */
+        /** access maps each player to the menu-access route's verdicts, and menuAccessError makes that route fail for everyone. */
         final Map<UUID, Map<String, String>> access = new ConcurrentHashMap<>();
         volatile String menuAccessError;
         /** menuAccessHold, while set, holds every menu-access request until it opens. */

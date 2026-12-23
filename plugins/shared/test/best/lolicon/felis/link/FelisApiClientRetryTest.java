@@ -58,9 +58,7 @@ public final class FelisApiClientRetryTest {
                 return;
             case "/api/v1/internal/servers/cut/status":
                 if (n == 1) {
-                    // Headers promise 1000 bytes, the connection drops after 10: felis-api
-                    // dying mid-reply. (A drop before any response byte is not a usable
-                    // probe: the JDK client resends such a GET on its own.)
+                    // The connection drops after 10 of 1000 promised bytes, because the JDK client itself resends a GET dropped before any byte.
                     ex.getResponseHeaders().set("Content-Type", "application/json");
                     ex.sendResponseHeaders(200, 1000);
                     ex.getResponseBody().write("{\"name\":\"a".getBytes(StandardCharsets.UTF_8));
@@ -131,8 +129,7 @@ public final class FelisApiClientRetryTest {
         long tookMillis = (System.nanoTime() - start) / 1_000_000;
         assertEq("slow status", 0, e.statusCode());
         assertEq("slow code", "transport_error", e.errorCode());
-        // 400 ms request timeout against a 1500 ms handler: well under the handler's
-        // time, which a missing or ignored request timeout would have to wait out.
+        // A 400 ms request timeout against a 1500 ms handler, so an ignored timeout would show.
         if (tookMillis >= 1200) {
             throw new AssertionError("slow: took " + tookMillis + " ms, want the 400 ms request timeout");
         }
@@ -192,7 +189,6 @@ public final class FelisApiClientRetryTest {
         assertEq("summary", "calls=6 (no answer=1, 4xx=2, 5xx=1, retried=0), avg=20 ms, max=40 ms",
                 t.summary());
     }
-
 
     interface Call {
         void run() throws LinkException;

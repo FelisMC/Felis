@@ -240,7 +240,7 @@ func (r *Reconciler) reconcileHibernation(ctx context.Context, server *v1alpha1.
 	}
 }
 
-// killFrozen deletes a frozen pod and ends its process from the node, since the pod's preStop hook freezes too and would hold the deletion for its whole grace period; done reports the kill over, after which the deletion finishes on its own.
+// killFrozen ends a frozen pod from the node, since its preStop hook freezes too; done reports the kill over.
 func (r *Reconciler) killFrozen(ctx context.Context, server *v1alpha1.MinecraftServer, pod *corev1.Pod) (bool, error) {
 	h := server.Status.Hibernation
 	if h.Stage != v1alpha1.HibernationKilling {

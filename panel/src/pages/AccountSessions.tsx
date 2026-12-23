@@ -20,13 +20,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 
-// The server records activity at most once a minute, so a device seen within
-// two minutes is as live as the one reading this page.
+// The server records activity at most once a minute, so a device seen within two minutes counts as active.
 const ACTIVE_NOW_MS = 2 * 60_000;
 
 interface Props {
-  /** Bumped by the page after a change that signs other devices out on the
-   *  server (removing a passkey), so the list reloads. */
+  /** Bumped after a change that signs other devices out on the server, so the list reloads. */
   version: number;
   onSignOut: () => void;
   signingOut: boolean;

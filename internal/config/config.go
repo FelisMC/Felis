@@ -95,7 +95,7 @@ type SMTPConfig struct {
 	PasswordRef string `toml:"password_ref"`
 	// MaxPerHour caps install-wide mail; 0 means DefaultMailPerHour.
 	MaxPerHour int `toml:"max_per_hour"`
-	// RequireTLS refuses a relay that does not offer STARTTLS (except on port 465) or whose certificate does not verify; see TLSRequired.
+	// RequireTLS left unset follows TLSRequired.
 	RequireTLS *bool `toml:"require_tls,omitempty"`
 }
 
@@ -120,7 +120,7 @@ type ServerConfig struct {
 
 type DatabaseConfig struct {
 	URL string `toml:"url"`
-	// Deployment is the database Deployment as "namespace/name", host copy only; pg tools run inside its container. Empty runs them from PATH against url.
+	// Deployment is "namespace/name" of the database, whose container runs the pg tools; empty runs them from PATH against url.
 	Deployment string `toml:"deployment"`
 	// BackupKeep is how many daily bundles to keep; 0 keeps the default.
 	BackupKeep int `toml:"backup_keep"`
@@ -129,7 +129,7 @@ type DatabaseConfig struct {
 type VelocityConfig struct {
 	PublicIP        string `toml:"public_ip"`
 	ServiceTokenRef string `toml:"service_token_ref"`
-	// LoginImage is the login limbo image; setup skips the login server when empty.
+	// Setup skips the login server when LoginImage is empty.
 	LoginImage string `toml:"login_image"`
 	// LobbyImage is the lobby hub image; empty means no lobby, and players leave the login space for their server directly.
 	LobbyImage string `toml:"lobby_image"`
@@ -210,7 +210,6 @@ func (a AuthConfig) DirectAccess() bool {
 	return a.ClientIPHeader == "" && a.AccessJWTAud == ""
 }
 
-// HasNonLoopbackTrustedProxy reports whether trusted_proxies authorizes at least one non-loopback address.
 func (a AuthConfig) HasNonLoopbackTrustedProxy() bool {
 	pfxs, err := a.ParsedTrustedProxies()
 	if err != nil {
@@ -248,7 +247,7 @@ type K8sConfig struct {
 type RegistryConfig struct {
 	URL            string `toml:"url"`
 	BuildNamespace string `toml:"build_namespace"`
-	// KanikoImage, TrivyImage, BuildCPULimit and BuildMemLimit override the build defaults (the mirror/ copies in this registry, 2 CPU / 4Gi). Empty keeps the default.
+	// Empty overrides keep the build defaults: the mirror/ copies in this registry, 2 CPU and 4Gi.
 	KanikoImage   string `toml:"kaniko_image"`
 	TrivyImage    string `toml:"trivy_image"`
 	BuildCPULimit string `toml:"build_cpu_limit"`

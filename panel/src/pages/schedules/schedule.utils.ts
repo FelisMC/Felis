@@ -41,9 +41,7 @@ export const DAY_PRESETS: [number, string][] = [
   [WEEKEND, "days_weekend"],
 ];
 
-// The fixed last_detail texts of the runner (schedulerunner.go), shown in the
-// panel's language; any other detail (a console reply, an error with its
-// cause) is shown as it came.
+// The fixed last_detail texts of schedulerunner.go; any other detail is shown as it came.
 export const DETAIL_KEYS: Record<string, string> = {
   "the server has a new owner since this schedule was saved; save it again to use it": "owner_changed",
   "the server was not running": "detail_not_running",
@@ -218,8 +216,7 @@ export function fromSchedule(s: Schedule): Form {
   };
 }
 
-// settle clears what the steps cannot keep: only a step that takes the server down warns,
-// and only a task with no such step repeats more often than hourly.
+// Only a step that takes the server down warns, and only a task without one repeats more often than hourly.
 export function settle(f: Form): Form {
   return {
     ...f,
@@ -228,8 +225,7 @@ export function settle(f: Form): Form {
   };
 }
 
-// toInput sends the fields as typed: felis-api trims them and drops a
-// command's leading "/" itself, so what it stores is what it validated.
+// toInput sends the fields as typed, because felis-api trims them and drops a command's leading "/" itself.
 export function toInput(f: Form): ScheduleInput {
   const [h, m] = f.time.split(":").map(Number);
   const once = f.mode === "once";
@@ -323,8 +319,7 @@ export function optionText(minutes: number, t: TFunction): string {
   return minutes < 60 ? t("opt_minutes", { count: minutes }) : t("opt_hours", { count: minutes / 60 });
 }
 
-// summary is the one-line "when" of a schedule: "Every day at 04:00",
-// "Every 30 minutes · Weekdays", "Once on 2026-11-01 04:00".
+// summary is one line, such as "Every 30 minutes · Weekdays" or "Once on 2026-11-01 04:00".
 export function summary(s: Schedule, t: TFunction): string {
   if (s.run_once_at) {
     const when = localInput(s.run_once_at, s.timezone).replace("T", " ");

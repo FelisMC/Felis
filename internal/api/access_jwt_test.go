@@ -211,15 +211,12 @@ func TestCloudflaredPeerIsolationAndAdminEdgeGuard(t *testing.T) {
 		return w.Code
 	}
 
-	// Direct in-cluster pod targeting AdminHostname is denied even if forging Cf-Access-Jwt-Assertion.
 	if code := call("op.console.example.com", otherPod.String()+":1234", map[string]string{"Cf-Access-Jwt-Assertion": validJWT}); code != http.StatusForbidden {
 		t.Fatalf("untrusted pod targeting AdminHostname = %d, want 403", code)
 	}
-	// Cloudflared pod targeting AdminHostname without Access JWT is denied.
 	if code := call("op.console.example.com", cfPod.String()+":1234", nil); code != http.StatusForbidden {
 		t.Fatalf("AdminHostname without Access JWT = %d, want 403", code)
 	}
-	// Cloudflared pod targeting AdminHostname with valid Access JWT passes the edge guard.
 	if code := call("op.console.example.com", cfPod.String()+":1234", map[string]string{"Cf-Access-Jwt-Assertion": validJWT}); code == http.StatusForbidden {
 		t.Fatalf("AdminHostname with valid cloudflared + JWT rejected with 403")
 	}

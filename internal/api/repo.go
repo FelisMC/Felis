@@ -79,7 +79,7 @@ type ServerOwnership struct {
 	Retire *RetireState
 }
 
-// AuditEntry is one audit_logs row. Actor is display text; ActorUserID is the binding attribution.
+// Actor is display text; ActorUserID is the binding attribution.
 type AuditEntry struct {
 	Actor       string
 	ActorUserID string
@@ -266,7 +266,7 @@ type Repo interface {
 	CreateLinkCode(ctx context.Context, code, mcUUID, authSource string, expiresAt time.Time) error
 	// VerifyLinkCode binds atomically and idempotently; invalid codes remain unconsumed on ownership conflicts.
 	VerifyLinkCode(ctx context.Context, userID, code string, now time.Time) (mcUUID, authSource string, err error)
-	// RedeemPlayerBindCode creates or reuses a player account atomically, creating none for an empty newUserID; invalid, unlinked, staff-linked or retired accounts leave the code unconsumed.
+	// RedeemPlayerBindCode creates no account for an empty newUserID; a refused redeem leaves the code unconsumed.
 	RedeemPlayerBindCode(ctx context.Context, newUserID, code string, now time.Time) (userID, mcUUID, authSource string, err error)
 	// QuotaCheck is advisory, excludes excludeName from existing usage and treats unset caps as unlimited.
 	QuotaCheck(ctx context.Context, userID string, excludeName string, incoming ResourceSpec) (bool, error)
@@ -324,7 +324,7 @@ type Repo interface {
 	LastBackupRequest(ctx context.Context, serverName string, since time.Time) (time.Time, error)
 	BackupStoreBytes(ctx context.Context) (int64, error)
 	OwnerBackupStoreBytes(ctx context.Context, ownerID string) (used int64, owners int, err error)
-	// SeedServer reuses a deleted or abandoned same-name row, returning ErrServerExists for a live one and ErrConflict for a taken subdomain.
+	// SeedServer reuses a deleted or abandoned row; a live one is ErrServerExists and a taken subdomain ErrConflict.
 	SeedServer(ctx context.Context, name, subdomain string, cpuMilli, memoryMB, storageMB int) error
 	// SeedOwnedServer checks effective quotas and inserts ownership atomically; absent quotas disable self-service creation.
 	SeedOwnedServer(ctx context.Context, name, subdomain, userID string, res ResourceSpec) (time.Time, error)
@@ -339,7 +339,6 @@ type Repo interface {
 	Audit(ctx context.Context, e AuditEntry) error
 	// ListAudit returns rows matching q, newest id first.
 	ListAudit(ctx context.Context, q AuditQuery) ([]AuditRecord, error)
-	// CountAuthFailures counts the sign-in failures recorded at or after since.
 	CountAuthFailures(ctx context.Context, since time.Time) (int, error)
 
 	// CreateEmailOTP supersedes live codes for the same (user,purpose), storing only the hash.
@@ -374,7 +373,7 @@ type Repo interface {
 	PasskeyCredentialsForUser(ctx context.Context, userID string) ([]PasskeyCredential, error)
 	// DeletePasskeyCredential locks across checking the last factor and deletion; an unverified account cannot lose its last passkey.
 	DeletePasskeyCredential(ctx context.Context, userID, id string) error
-	// DeleteAllPasskeyCredentialsForUser unbinds every passkey of a user; zero rows is success. Pair it with a session revoke.
+	// DeleteAllPasskeyCredentialsForUser must be paired with a session revoke; zero rows is success.
 	DeleteAllPasskeyCredentialsForUser(ctx context.Context, userID string) error
 
 	UpsertPendingTOTP(ctx context.Context, userID string, secretEnc []byte, now time.Time) error
@@ -418,7 +417,6 @@ type Repo interface {
 	ListAPITokens(ctx context.Context, userID string, now time.Time) ([]APIToken, error)
 	// RevokeAPIToken returns ErrNotFound for another user's or an already revoked key.
 	RevokeAPIToken(ctx context.Context, userID, id string, now time.Time) error
-	// RevokeAllUserAPITokens revokes all active API keys owned by userID.
 	RevokeAllUserAPITokens(ctx context.Context, userID string, now time.Time) error
 	// APITokenUser resolves a live key of an active account.
 	APITokenUser(ctx context.Context, hash string, now time.Time) (*StaffUser, *APIToken, error)
@@ -539,7 +537,7 @@ type QuotaView struct {
 	MaxStorageGB *int   `json:"max_storage_gb,omitempty"`
 }
 
-// QuotaInput replaces all four caps at once: absent or null is unlimited, 0 grants none. The handler rejects values outside 0..MaxInt32.
+// QuotaInput replaces all four caps at once: absent or null is unlimited, 0 grants none.
 type QuotaInput struct {
 	MaxServers   *int `json:"max_servers,omitempty"`
 	MaxCPUMilli  *int `json:"max_cpu_milli,omitempty"`
@@ -547,7 +545,7 @@ type QuotaInput struct {
 	MaxStorageGB *int `json:"max_storage_gb,omitempty"`
 }
 
-// QuotaState is the quota in force for a user. Source is "user", "default" or "" (unlimited claims, no server creation, nil Limits).
+// Source is "user", "default" or "" (unlimited claims, no server creation, nil Limits).
 type QuotaState struct {
 	Source string      `json:"source"`
 	Limits *QuotaInput `json:"limits"`

@@ -50,7 +50,6 @@ export function DangerZone({
             {reason}
           </p>
         )}
-        {/* Enable / Disable */}
         <DangerRow
           icon={user.disabled ? Power : PowerOff}
           title={user.disabled ? t("users_danger_enable") : t("users_danger_disable")}
@@ -61,7 +60,6 @@ export function DangerZone({
           blocked={toggleBlocked ? blocked : undefined}
         />
 
-        {/* Delete user */}
         <DangerRow
           icon={Trash2}
           title={t("users_danger_delete")}
@@ -198,7 +196,6 @@ export function DangerDialogs({
 
   return (
     <>
-      {/* Disable / Enable dialog */}
       <Dialog open={dlg === "disable"} onOpenChange={(v) => { if (!v) close(); }}>
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
@@ -222,7 +219,6 @@ export function DangerDialogs({
         </DialogContent>
       </Dialog>
 
-      {/* Delete user dialog */}
       <Dialog open={dlg === "delete"} onOpenChange={(v) => { if (!v) close(); }}>
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
@@ -239,7 +235,6 @@ export function DangerDialogs({
         </DialogContent>
       </Dialog>
 
-      {/* Unbind passkeys dialog */}
       <Dialog open={dlg === "passkeys"} onOpenChange={(v) => { if (!v) close(); }}>
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>

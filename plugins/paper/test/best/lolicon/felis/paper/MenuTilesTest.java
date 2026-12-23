@@ -9,7 +9,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-// Framework free: a failed assertion throws. Run: ./gradlew menuTilesTest (or lobbyTest, which runs both mains) in plugins/paper.
+// Run ./gradlew menuTilesTest or lobbyTest in plugins/paper; a failed assertion throws.
 public final class MenuTilesTest {
 
     private static int checks;
@@ -122,8 +122,7 @@ public final class MenuTilesTest {
         }
     }
 
-    // The verdicts ride the ListUpdate by position and must land on the right server,
-    // on every page.
+    // The verdicts ride the ListUpdate by position and must land on the right server on every page.
     private static void wire() {
         List<String> names = new ArrayList<>();
         List<String> access = new ArrayList<>();

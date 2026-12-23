@@ -60,8 +60,7 @@ func TestExecuteContainment(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(root, "escape-link")); err != nil {
 		t.Skipf("symlinks unavailable on this platform: %v", err)
 	}
-	// A symlink pointing at an absolute path outside the root, planted at the exact
-	// name a caller would then "read" — the write-through-a-planted-symlink shape.
+	// The name a caller reads is itself a symlink to an absolute path outside the root.
 	if err := os.Symlink(filepath.Join(outside, "secret.txt"), filepath.Join(root, "planted.txt")); err != nil {
 		t.Fatalf("symlink: %v", err)
 	}
@@ -94,8 +93,7 @@ func TestExecuteContainment(t *testing.T) {
 		})
 	}
 
-	// The write side must be contained by the same invariant: a planted symlink
-	// must not become a write into the file it points at.
+	// A planted symlink must not turn a write into one to the file it points at.
 	t.Run("write through a planted symlink is refused", func(t *testing.T) {
 		res, err := run(root, OpWrite, "planted.txt", []byte("pwned"), "")
 		if err != nil {
@@ -165,8 +163,7 @@ func TestReadRefusesTheForwardingSecret(t *testing.T) {
 		}
 	}
 
-	// The denial is READ-only and exact: a neighbouring file in the same directory
-	// stays readable, or the guard would have broken ordinary config repair.
+	// The denial is exact: a neighbouring file stays readable.
 	res, err := run(root, OpRead, "config/paper.yml", nil, "")
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
@@ -175,8 +172,7 @@ func TestReadRefusesTheForwardingSecret(t *testing.T) {
 		t.Errorf("config/paper.yml: code = %q, want success — the denial must not widen", res.Code)
 	}
 
-	// Writing it is still allowed: it leaks nothing, and the lobby entrypoint
-	// rewrites the file whole on every boot regardless.
+	// Writing it leaks nothing, so it stays allowed.
 	res, err = run(root, OpWrite, "config/paper-global.yml", []byte("proxies: {}\n"), "")
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
@@ -204,13 +200,11 @@ func TestReadRedactsRconPassword(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
-	// The hash is the file on disk, the one a save's expect_sha256 is checked
-	// against, not the redacted copy the editor shows.
+	// The hash is of the file on disk, which a save's expect_sha256 is checked against.
 	if sum := sha256.Sum256([]byte(props)); res.SHA256 != hex.EncodeToString(sum[:]) {
 		t.Fatalf("sha256 = %s, want the hash of the file as stored", res.SHA256)
 	}
-	// The content digest is of the copy handed out, so the bytes that arrive
-	// can be checked against it.
+	// The content digest is of the redacted copy handed out.
 	if sum := sha256.Sum256(res.Content); res.ContentSHA256 != hex.EncodeToString(sum[:]) || res.ContentSHA256 == res.SHA256 {
 		t.Fatalf("content_sha256 = %s, want the hash of the redacted copy (%x), apart from sha256 %s", res.ContentSHA256, sum, res.SHA256)
 	}
@@ -221,8 +215,7 @@ func TestReadRedactsRconPassword(t *testing.T) {
 	if !strings.Contains(got, redactedValue) {
 		t.Fatalf("read did not mark the password as withheld:\n%s", got)
 	}
-	// Redaction must not cost the owner the rest of the file — that is the whole
-	// reason this is a value redaction and not a whole-file denial.
+	// Redaction must leave the rest of the file readable.
 	for _, keep := range []string{"motd=hello", "rcon.port=25575", "enable-rcon=true"} {
 		if !strings.Contains(got, keep) {
 			t.Fatalf("redaction dropped %q from the file:\n%s", keep, got)
@@ -363,8 +356,7 @@ func TestWriteDetectsConcurrentChange(t *testing.T) {
 	if err != nil || read.Code != "" || len(read.SHA256) != 64 {
 		t.Fatalf("read = %+v, %v; want content and a sha256", read, err)
 	}
-	// The hash is of the file on disk, not the redacted copy handed out, or a save
-	// of an unchanged server.properties would always conflict.
+	// The hash is of the file on disk, or saving an unchanged server.properties would always conflict.
 	if bytes.Contains(read.Content, []byte("hunter2")) {
 		t.Fatal("rcon password was not redacted")
 	}

@@ -337,12 +337,9 @@ func resolveWorldDir(ctx context.Context, cl client.Client, namespace, worldsRoo
 	}
 }
 
-// parseSpanDuration parses the human spans used in felis.toml's [archive] table
-// (config.ParseSpan).
 func parseSpanDuration(s string) (time.Duration, error) { return config.ParseSpan(s) }
 
-// parseByteSize parses a Kubernetes-style quantity ("200Gi", "10G") into bytes.
-// An empty string means unlimited (0).
+// parseByteSize parses a Kubernetes-style quantity into bytes; empty means unlimited (0).
 func parseByteSize(s string) (int64, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {

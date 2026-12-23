@@ -9,8 +9,7 @@ export function parentOf(dir: string): string {
   return i === -1 ? "" : dir.slice(0, i);
 }
 
-/** The file whose platform secret the read path refuses outright
- *  (fileedit.secretConfigPath). */
+/** Must match fileedit.secretConfigPath, the file the read path refuses outright. */
 export const SECRET_CONFIG_PATH = "config/paper-global.yml";
 
 // Renaming guarded files could bypass read protection; neither backend nor UI permits it.
@@ -23,8 +22,7 @@ export function isManaged(path: string): boolean {
 /** The longest name a Linux filesystem takes, in bytes (NAME_MAX). */
 const NAME_MAX = 255;
 
-/** nameTooLong says whether a name is past NAME_MAX. A Mac or Windows disk
- *  counts in characters, so a file picked there can be. */
+/** nameTooLong counts bytes, because a Mac or Windows disk allows names in characters that exceed NAME_MAX on the server. */
 export function nameTooLong(name: string): boolean {
   return new TextEncoder().encode(name).length > NAME_MAX;
 }
@@ -46,7 +44,7 @@ export function nameProblem(
   return null;
 }
 
-/** sortEntries puts folders first, then orders names the way people count ("r.2.0" before "r.10.0"), with case second ("apple" before "Banned"). The server lists in byte order. */
+/** sortEntries puts folders first, then orders names numerically ("r.2.0" before "r.10.0") with case second. */
 export function sortEntries(entries: readonly ServerFileEntry[]): ServerFileEntry[] {
   return [...entries].sort(
     (a, b) =>

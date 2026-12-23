@@ -95,8 +95,6 @@ export function useHostTask(actions: HostTaskAction[]) {
 
 const cloudflareLogin = /https:\/\/dash\.cloudflare\.com\/argotunnel\S+/;
 
-/** HostTaskStatus shows one host task: state, stage, error, its log, and what it left
- *  behind (a download, the Cloudflare page to authorize the host on). */
 export function HostTaskStatus({ task, onRetry, retryDisabled }: { task: NodeControlTask; onRetry?: () => void; retryDisabled?: boolean }) {
   const { t } = useTranslation("admin");
   const [downloading, setDownloading] = useState(false);

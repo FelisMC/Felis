@@ -5,8 +5,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.LongSupplier;
 
-// Budget menu frames per player because each may consume a blocking API call.
-// Refill is continuous at refillPerSecond; the clock is injected so the arithmetic is testable (FrameBudgetTest).
+// Limits menu frames per player, because each may cost a blocking API call.
 final class FrameBudget {
     private final double capacity;
     private final double refillPerMilli;

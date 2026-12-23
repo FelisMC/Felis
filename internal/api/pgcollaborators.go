@@ -143,7 +143,7 @@ func (p *PGRepo) DeleteServerCollaborator(ctx context.Context, name, userID stri
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	defer tx.Rollback()
 
 	res, err := tx.ExecContext(ctx,
 		`DELETE FROM server_collaborators WHERE server_name = $1 AND user_id = $2`,

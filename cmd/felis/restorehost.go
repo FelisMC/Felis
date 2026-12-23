@@ -45,8 +45,7 @@ const (
 type restoreState struct {
 	Bundle string          `json:"bundle,omitempty"`
 	Done   map[string]bool `json:"done"`
-	// Servers are the user servers the bundle brought back; Restored is the backup each
-	// was restored from ("none" for a server without one) and Failed why one was not.
+	// Restored maps each server to the backup it came back from ("none" without one), and Failed to why it did not.
 	Servers  []string          `json:"servers,omitempty"`
 	Restored map[string]string `json:"restored,omitempty"`
 	Failed   map[string]string `json:"failed,omitempty"`
@@ -118,9 +117,7 @@ func runRestoreHost(ctx context.Context, r *clusterRestoreRunner, o restoreOptio
 			return fmt.Errorf("this install already holds %d servers; restore-host rebuilds onto a fresh install and would replace them (pass -force to replace them anyway)", n)
 		}
 	}
-	// A rerun naming another bundle than the one fetched fetches that one instead, while
-	// the database is still untouched; once the database is restored from a bundle, the
-	// rebuild stays on it.
+	// A rerun may name another bundle until the database is restored; after that the rebuild stays on its bundle.
 	if o.bundle != "" && st.Done[stepFetchDB] && o.bundle != st.Bundle {
 		if st.Done[stepDatabase] {
 			return fmt.Errorf("the database was already restored from %s, so -bundle %s cannot replace it now (delete %s to start over)", st.Bundle, o.bundle, filepath.Join(o.dir, restoreStateFile))
@@ -184,8 +181,7 @@ func restoreFetchDBBundle(ctx context.Context, r *clusterRestoreRunner, o restor
 	if err := r.felis(ctx, "offsite", "fetch-db", "-dir", o.dir, name); err != nil {
 		return err
 	}
-	// fetch-db writes the bundle under its own name; the directory may hold one fetched
-	// before, so a named bundle is taken by its name.
+	// The directory may hold a bundle fetched before, so a named bundle is taken by its name.
 	if o.bundle != "" {
 		if _, err := os.Stat(filepath.Join(o.dir, o.bundle)); err != nil {
 			return err
@@ -247,7 +243,6 @@ func restoreAllServerWorlds(ctx context.Context, r *clusterRestoreRunner, dir st
 	return nil
 }
 
-// newestBundle names the newest database bundle in dir.
 func newestBundle(dir string) (string, error) {
 	matches, err := filepath.Glob(filepath.Join(dir, "felis-db-*.tar"))
 	if err != nil {
@@ -260,7 +255,6 @@ func newestBundle(dir string) (string, error) {
 	return filepath.Base(matches[len(matches)-1]), nil
 }
 
-// bundleEntry reads one file out of a bundle.
 func bundleEntry(bundle, name string) ([]byte, error) {
 	f, err := os.Open(bundle)
 	if err != nil {
@@ -436,7 +430,6 @@ func restoreServerWorld(ctx context.Context, cl client.Client, base, token, name
 	return body.BackupID, waitRestoreJob(ctx, cl, namespace, server)
 }
 
-// waitRestoreJob waits for the server's restore Job to finish.
 func waitRestoreJob(ctx context.Context, cl client.Client, namespace, server string) error {
 	deadline := time.Now().Add(2 * time.Hour)
 	for {

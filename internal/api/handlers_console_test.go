@@ -10,8 +10,7 @@ import (
 func TestConsoleCommand(t *testing.T) {
 	owner := &Principal{UserID: "owner1", Email: "owner1@example.net", Role: "user"}
 
-	// mk builds an API whose "survival" server is owned by owner1 and Ready, with a
-	// fresh fakeConsole wired. Subtests override only what they need.
+	// mk builds an API whose "survival" server is Ready and owned by owner1.
 	mk := func() (*API, *fakeRepo, *fakeCluster, *fakeConsole) {
 		repo := newFakeRepo()
 		repo.byName["survival"] = &ServerRecord{Name: "survival", OwnerID: "owner1"}
@@ -174,8 +173,7 @@ func TestConsoleCommand(t *testing.T) {
 	t.Run("control character (newline) -> 400, no RCON call", func(t *testing.T) {
 		api, _, _, console := mk()
 		api.External = staticExternal{p: owner}
-		// The \n is a JSON escape that decodes to a real newline; the handler must
-		// reject it so one request cannot smuggle a second command.
+		// The JSON escape decodes to a real newline, which would smuggle in a second command.
 		w := do(api.ExternalHandler(), "POST", "/api/v1/servers/survival/command",
 			`{"command":"say hi\nop attacker"}`, nil)
 		if w.Code != http.StatusBadRequest {

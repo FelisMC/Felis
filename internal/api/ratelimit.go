@@ -310,8 +310,7 @@ func (a *API) isTrustedProxy(peer netip.Addr) bool {
 		}
 		return false
 	}
-	// Fail closed when trusted_proxies is unset: only loopback is trusted implicitly,
-	// preventing arbitrary private/LAN peers from spoofing client IP headers.
+	// With trusted_proxies unset only loopback is trusted, so LAN peers cannot spoof client IP headers.
 	return peer.IsLoopback()
 }
 

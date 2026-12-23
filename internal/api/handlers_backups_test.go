@@ -287,8 +287,7 @@ func TestRestoreBackup(t *testing.T) {
 	})
 
 	t.Run("starting server -> 409 not_stopped", func(t *testing.T) {
-		// desiredState=Running but not yet Ready: the world PVC is already mounted by
-		// the starting pod, so the stopped gate must still refuse.
+		// The starting pod already mounts the world PVC, so the stopped gate must refuse.
 		api, _, cl, _ := mk()
 		cl.byName["survival"].Ready = false
 		cl.byName["survival"].DesiredState = string(v1alpha1.DesiredRunning)
@@ -736,8 +735,7 @@ func TestDeleteBackup(t *testing.T) {
 	})
 }
 
-// expireFails is a repo whose ExpireBackup answers err after the handler's
-// lookup found the backup: ErrNotFound is a concurrent delete winning.
+// expireFails answers ExpireBackup with err after the lookup found the backup; ErrNotFound is a concurrent delete winning.
 type expireFails struct {
 	*fakeRepo
 	err error

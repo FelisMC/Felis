@@ -180,8 +180,7 @@ func newOwnerID() string {
 	return "usr-" + hex.EncodeToString(b[:])
 }
 
-// provisionOwner mints or resets the passwordless Owner. An occupied seat must be named (ownerSeatTakenError),
-// otherwise the upsert would mint a second owner that the panel cannot delete.
+// provisionOwner requires an occupied seat to be named, or the upsert would mint a second owner the panel cannot delete.
 func provisionOwner(ctx context.Context, s ownerStore, username, email string) error {
 	username = strings.TrimSpace(username)
 	if username == "" {
@@ -387,7 +386,6 @@ func performAddOperator(ctx context.Context, s ownerStore, op breakGlassOp) (bre
 	return out, nil
 }
 
-// auditAddOperator mirrors auditBreakGlass under break_glass.operator_create, naming the account under "operator".
 func auditAddOperator(ctx context.Context, s ownerStore, op breakGlassOp) error {
 	blob, err := json.Marshal(breakGlassPayload(op, "operator"))
 	if err != nil {

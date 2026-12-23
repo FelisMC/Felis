@@ -626,7 +626,6 @@ func (c *cappedReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// RecordReviewDownload persists that the reviewer account downloaded the verified context digest.
 func (m *Manager) RecordReviewDownload(ctx context.Context, id, reviewerID, digest string) error {
 	if strings.TrimSpace(reviewerID) == "" {
 		return invalidf("reviewer identity is required")

@@ -225,8 +225,7 @@ public final class LobbyGuardTest {
         assertEq("a world without a clock is not given a time",
                 List.of("setDifficulty PEACEFUL", "setStorm false", "setThundering false"), nether.calls);
 
-        // Paper 26 throws for setTime on a clockless world; had the check missed one, the
-        // plugin, and with it /menu, would not come up.
+        // Paper 26 throws for setTime on a clockless world, which would keep the plugin from loading.
         FakeWorld odd = new FakeWorld("odd", false, true);
         WARNINGS.clear();
         GUARD.protect(odd.world);
@@ -234,7 +233,6 @@ public final class LobbyGuardTest {
                 WARNINGS.stream().anyMatch(r -> r.getMessage().contains("world odd")));
         assertEq("... as a warning, not a crash", Level.WARNING, WARNINGS.get(0).getLevel());
     }
-
 
     private record Case(String what, Function<Player, Cancellable> event) {
         boolean fire(Player p) {

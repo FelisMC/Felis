@@ -16,7 +16,7 @@ func (p *PGRepo) CompleteOwnerSetup(ctx context.Context, newUserID string, now t
 	if err != nil {
 		return "", "", err
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	defer tx.Rollback()
 
 	// Serializes first-run creation and link renewal even when no user row exists to lock.
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext('felis.owner_setup'))`); err != nil {
@@ -103,13 +103,13 @@ func (p *PGRepo) UserByID(ctx context.Context, id string) (*StaffUser, error) {
 	return &u, nil
 }
 
-// UpsertOwner mints or resets the passwordless Owner; a reset re-enables it, drops the emergency password and authenticator app, and leaves a new email unverified.
+// UpsertOwner's reset re-enables the Owner, drops the emergency password and TOTP, and leaves a new email unverified.
 func (p *PGRepo) UpsertOwner(ctx context.Context, id, username, email string) error {
 	tx, err := p.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext('owner_password_fallback'))`); err != nil {
 		return err
 	}

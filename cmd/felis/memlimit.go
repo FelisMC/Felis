@@ -7,12 +7,10 @@ import (
 	"strings"
 )
 
-// cgroupMemoryFiles are where a container reads the memory it is allowed:
-// cgroup v2 first, then v1.
+// cgroupMemoryFiles hold a container's memory limit: cgroup v2 first, then v1.
 var cgroupMemoryFiles = []string{"/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"}
 
-// Bound the Go heap below the cgroup limit to avoid extraction OOMs.
-// GOMEMLIMIT set by hand wins.
+// Bound the Go heap below the cgroup limit to avoid extraction OOMs; a GOMEMLIMIT set by hand wins.
 func limitHeapToCgroup() {
 	if os.Getenv("GOMEMLIMIT") != "" {
 		return

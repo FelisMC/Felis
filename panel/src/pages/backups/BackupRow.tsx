@@ -383,4 +383,3 @@ export function ChainNote({ job }: { job: ServerJob }) {
   }
   return null;
 }
-

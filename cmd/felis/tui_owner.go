@@ -128,8 +128,7 @@ func (m *ownerModel) withRecovery(r recoveryConfig) *ownerModel {
 
 func (m *ownerModel) Init() tea.Cmd { return m.form.Init() }
 
-// subject is the human label for the account being provisioned, branching every
-// on-screen string and the durable summary between the two operations.
+// subject names the account being provisioned in every on-screen string and the final summary.
 func (m *ownerModel) subject() string {
 	if m.operation == bgAddOperator {
 		return "Operator"
@@ -144,8 +143,7 @@ func (m *ownerModel) setSize(w, h int) {
 	}
 }
 
-// sized applies the current terminal area to a freshly built form so phase
-// transitions don't reset back to huh's default 80-column layout.
+// sized applies the terminal's size, so a new form does not fall back to huh's 80 columns.
 func (m *ownerModel) sized(f *huh.Form) *huh.Form {
 	if m.width > 0 {
 		return f.WithWidth(m.width).WithHeight(m.height)
@@ -464,9 +462,7 @@ func (m *ownerModel) buildProvisionForm() *huh.Form {
 		}
 	}
 	if m.provisionErr != nil {
-		// Recoverable refusals routed back here: the seat refusal already names the
-		// username to enter, so show it verbatim; the operator-name clash gets the
-		// generic retry prompt.
+		// The seat refusal already names the username to enter, so it is shown verbatim.
 		note := "That username is already taken — choose a different one."
 		var seatErr *ownerSeatTakenError
 		if errors.As(m.provisionErr, &seatErr) {

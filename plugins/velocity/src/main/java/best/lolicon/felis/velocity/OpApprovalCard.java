@@ -20,7 +20,7 @@ final class OpApprovalCard {
     private OpApprovalCard() {
     }
 
-    /** lines renders the card in the approver's language. ageSeconds is how long ago the sign-in started, or a negative value when the API did not say. */
+    /** ageSeconds is how long ago the sign-in started, or negative when the API did not say. */
     static List<Component> lines(OpLoginView req, String code, boolean zh, long ageSeconds) {
         List<Component> out = new ArrayList<>();
         out.add(Component.text(zh ? "待你批准的管理员登录" : "Operator sign-in waiting for your approval",

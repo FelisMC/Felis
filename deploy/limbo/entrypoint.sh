@@ -16,8 +16,7 @@ if [ -z "$SECRET" ]; then
   exit 1
 fi
 
-# Keep mutable server state on the operator-mounted PVC. Refresh code artifacts on
-# every boot so an image upgrade takes effect without replacing worlds or config.
+# Code artifacts are refreshed on every boot, so an image upgrade takes effect without replacing worlds or config.
 mkdir -p "$DATA_DIR/plugins"
 cp -f "$RUNTIME_DIR/Limbo.jar" "$DATA_DIR/Limbo.jar"
 cp -f "$RUNTIME_DIR/plugins/felis-limbo.jar" "$DATA_DIR/plugins/felis-limbo.jar"
@@ -29,7 +28,7 @@ cd "$DATA_DIR"
 # set_prop KEY VALUE — replace the key's line, or append it if absent.
 set_prop() {
   if [ -f "$PROPS" ] && grep -q "^$1=" "$PROPS"; then
-    # The secret is base64/hex-ish, but '/' or '&' would break a bare sed s///. The value's '|', backslash and '&' are escaped, and '|' is the delimiter.
+    # The value's '|', backslash and '&' are escaped, because '|' is the delimiter and '&' is special in a replacement.
     esc=$(printf '%s' "$2" | sed 's/[|\\&]/\\&/g')
     # Through a temp file rather than sed -i, which BSD sed reads differently, so the same function runs under the entrypoint tests on any machine.
     sed "s|^$1=.*|$1=${esc}|" "$PROPS" > "$PROPS.tmp"

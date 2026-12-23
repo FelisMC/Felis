@@ -37,8 +37,6 @@ function toLocalDatetimeString(dateOrStr: Date | string | null | undefined): str
   return `${YYYY}-${MM}-${DD}T${hh}:${mm}`;
 }
 
-// UpdatesSection is the update tab: the versions the host found, the update the owner can
-// start here, and the maintenance window `felis update --apply` waits for.
 function UpdatesSection() {
   const { t, i18n } = useTranslation("admin");
   const locale = i18n.language;
@@ -182,7 +180,6 @@ function UpdatesSection() {
 
       <PanelUpdateCard windowClosed={windowStatus === "pending"} />
 
-      {/* Stats Cards Row */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
         <StatCard
           icon={Clock}
@@ -214,7 +211,6 @@ function UpdatesSection() {
         />
       </div>
 
-      {/* Configuration Card */}
       <Card className="w-full">
         <CardHeader>
           <CardTitle>{t("updates_set_title")}</CardTitle>

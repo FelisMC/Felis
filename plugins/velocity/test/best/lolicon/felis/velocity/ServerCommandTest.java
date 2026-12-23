@@ -16,7 +16,7 @@ import java.util.TreeMap;
 import static best.lolicon.felis.velocity.Fakes.UNANSWERED;
 import static best.lolicon.felis.velocity.Fakes.fake;
 
-// A /server another plugin registered, or whose owner the plugin manager cannot name, stays; with no /server at all nothing is touched. Framework free.
+// A /server another plugin registered, or whose owner the plugin manager cannot name, stays.
 public final class ServerCommandTest {
 
     private static int checks;

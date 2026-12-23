@@ -373,4 +373,3 @@ export function MobileNav({ sections }: { sections: NavSection[] }) {
     </DialogPrimitive.Root>
   );
 }
-

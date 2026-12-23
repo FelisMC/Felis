@@ -46,12 +46,11 @@ final class InviteBook {
         return invite == null || invite.expiresAt() <= now ? null : invite;
     }
 
-    /** size is the number of entries still held, lapsed ones included. Visible for the test. */
+    /** size counts lapsed entries as well. */
     int size() {
         return pending.size();
     }
 
-    /** cooldownSize is the number of send stamps still held. Visible for the test. */
     int cooldownSize() {
         return lastSent.size();
     }

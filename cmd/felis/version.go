@@ -10,8 +10,7 @@ import (
 // Stamp development commits as +gSHA metadata so they do not sort below their release tag.
 var version = "dev"
 
-// cmdVersion prints the build stamp. It takes no flags and never touches the
-// cluster, so it is safe to run as any user (unlike setup/breakGlass).
+// cmdVersion never touches the cluster, so any user can run it.
 func cmdVersion(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "felis %s\n", resolvedVersion())
 	fmt.Fprintf(stdout, "  go:       %s %s/%s\n", runtime.Version(), runtime.GOOS, runtime.GOARCH)
@@ -21,8 +20,7 @@ func cmdVersion(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// resolvedVersion prefers the ldflag stamp, then the module version recorded by
-// `go install`, and only reports "unknown" when neither is present.
+// resolvedVersion prefers the linker stamp, then the module version `go install` records.
 func resolvedVersion() string {
 	if version != "" {
 		return version

@@ -9,8 +9,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 
-// Merge labelled legacy servers with the startup list, which remains a compatibility floor.
-// Stock Velocity ignores this property; patch 0003 reads at startup and 0004 rereads per connection.
+// Stock Velocity ignores this property; patch 0003 reads it at startup and patch 0004 on every connection.
 final class LegacyForwarding {
     static final String PROPERTY = "felis.legacy-forwarding.servers";
     static final String CONNECTION_CLASS = "com.velocitypowered.proxy.connection.backend.VelocityServerConnection";

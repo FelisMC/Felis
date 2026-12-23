@@ -36,7 +36,6 @@ type SubmissionService interface {
 	Delete(ctx context.Context, id string) (*submit.Submission, error)
 	// OpenContext returns the blob and recorded SHA-256, or an empty digest for older uploads; the caller closes the stream.
 	OpenContext(ctx context.Context, id string) (io.ReadCloser, string, error)
-	// RecordReviewDownload records that the reviewer account downloaded the verified context digest.
 	RecordReviewDownload(ctx context.Context, id, reviewerID, digest string) error
 }
 

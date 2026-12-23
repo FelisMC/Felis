@@ -14,8 +14,7 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-// forwardingSecretEnv is the env var the operator injects the Velocity
-// modern-forwarding secret under (mirrors internal/operator.envForwardingSecret).
+// forwardingSecretEnv must match internal/operator.envForwardingSecret.
 const forwardingSecretEnv = "FELIS_FORWARDING_SECRET"
 
 // Keep the forwarding data directory aligned with the operator's world mount.
@@ -73,15 +72,13 @@ func writePaperForwarding(dataDir, secret string) error {
 	return forceServerPropertyOffline(dataDir)
 }
 
-// writePaperGlobal merges the proxies.velocity block into config/paper-global.yml,
-// creating the file and its directory when absent and preserving every other key.
+// writePaperGlobal merges the proxies.velocity block into config/paper-global.yml and keeps every other key.
 func writePaperGlobal(dataDir, secret string) error {
 	dir := filepath.Join(dataDir, "config")
 	if err := os.MkdirAll(dir, fwdDirMode); err != nil {
 		return fmt.Errorf("create %s: %w", dir, err)
 	}
-	// MkdirAll honours the process umask; chmod does not, so a directory an older
-	// release left at 0777 is brought back to fwdDirMode here.
+	// Chmod brings an existing directory back to fwdDirMode, which MkdirAll leaves alone.
 	if err := os.Chmod(dir, fwdDirMode); err != nil {
 		return fmt.Errorf("chmod %s: %w", dir, err)
 	}
@@ -161,8 +158,7 @@ func writeFileMode(path string, data []byte) error {
 	return nil
 }
 
-// Write Paper/Purpur Velocity settings or Forge/NeoForge proxy-compatible forwarding settings.
-// Fabric/Quilt read forwarding secrets from the environment; all proxy backends run offline mode.
+// Fabric and Quilt read the secret from the environment, so only the Paper and Forge families need files written.
 func writeSoftwareForwarding(dataDir string, s software.Spec, secret string) (string, error) {
 	if secret == "" {
 		return "no forwarding secret set; leaving config untouched", nil
@@ -225,8 +221,7 @@ func readOrSetAsideYAML(path, secret string) (map[string]any, error) {
 	return map[string]any{}, nil
 }
 
-// writeLegacyPaperYML merges settings.velocity-support into paper.yml, where
-// Paper 1.13 to 1.18 keep it.
+// writeLegacyPaperYML merges settings.velocity-support into paper.yml, where Paper 1.13 to 1.18 keep it.
 func writeLegacyPaperYML(dataDir, secret string) error {
 	path := filepath.Join(dataDir, "paper.yml")
 	root, err := readOrSetAsideYAML(path, secret)
@@ -244,9 +239,7 @@ func writeLegacyPaperYML(dataDir, secret string) error {
 	return writeFileMode(path, out)
 }
 
-// writePCFConfig merges the [forwarding] table Proxy Compatible Forge reads.
-// Forge's config loader fills in any key the file leaves out, so a fresh file
-// carrying only these three is complete.
+// writePCFConfig merges Proxy Compatible Forge's [forwarding] table; Forge fills in any key the file leaves out.
 func writePCFConfig(dataDir, secret string) error {
 	dir := filepath.Join(dataDir, "config")
 	if err := os.MkdirAll(dir, fwdDirMode); err != nil {

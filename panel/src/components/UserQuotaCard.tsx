@@ -33,7 +33,7 @@ function draftOf(q: QuotaView): Draft {
   };
 }
 
-// UserQuotaCard is one user's quota. Users without their own quota are held to the default; their own caps win over it, and going back to the default removes them.
+// A user's own caps win over the default quota, and going back to the default removes them.
 export function UserQuotaCard({ userId }: { userId: string }) {
   const { t } = useTranslation("admin");
   const quotas = useAsync(() => api.getUserQuotas(userId), [userId]);

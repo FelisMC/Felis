@@ -15,7 +15,7 @@ RUN if [ -z "${LIMBO_VERSION:-}" ]; then \
     && gradle --no-daemon --console=plain --init-script ../shared/build-progress.gradle -PlimboVersion="$LIMBO_VERSION" build \
     && cp build/libs/*.jar /felis-limbo.jar
 
-# 21-jre: the Limbo jar is Java 21 bytecode, so a Java 17 JRE cannot run it. A 21 JRE also runs the plugin's release-17 bytecode.
+# The Limbo jar is Java 21 bytecode, so an older JRE cannot run it.
 FROM eclipse-temurin:21-jre@sha256:cff19e6215689161eb6162c11b86b0c60ddf802164f2eaf48d570f8fb79a36c5
 ARG LIMBO_JAR_URL
 ARG LIMBO_JAR_SHA256
@@ -55,10 +55,8 @@ RUN --mount=type=bind,source=deploy/render-third-party-notices.sh,target=/tmp/re
     && chmod 0755 /usr/share/licenses /usr/share/licenses/felis \
     && chmod 0644 /usr/share/licenses/felis/*
 
-# The operator mounts the world PVC at /data. Runtime state lives there; /limbo
-# remains the immutable image seed copied into the volume by the entrypoint.
+# The operator mounts the world volume at /data; /limbo stays the immutable seed the entrypoint copies from.
 WORKDIR /data
-# Use the game UID and a writable /data seed for standalone container runs.
 # The jar seed stays root-owned and read-only to the server.
 RUN chown 1000:1000 /data
 USER 1000:1000

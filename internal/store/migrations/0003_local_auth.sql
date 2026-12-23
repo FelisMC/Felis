@@ -1,8 +1,6 @@
--- Local-password auth, sessions and runtime settings for Owner and Operator accounts.
--- felis breakGlass resets these directly in Postgres; players keep password_hash NULL.
+-- Sign-in state for Owner and Operator accounts, which felis breakGlass resets directly.
 
--- Owner/Operator credentials live on the existing users row, not a separate
--- table: role=admin WITH a hash is staff; role=user with NULL hash is a player.
+-- role=admin with a hash is staff; a player's password_hash stays NULL.
 ALTER TABLE users
   ADD COLUMN password_hash        text,                            -- bcrypt; NULL for link-only players
   ADD COLUMN must_change_password boolean NOT NULL DEFAULT false;  -- force change-on-first-login

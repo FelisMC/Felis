@@ -14,7 +14,7 @@ func (p *PGRepo) StartMigration(ctx context.Context, id, sourceUserID string, no
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	defer tx.Rollback()
 
 	if _, err := tx.ExecContext(ctx,
 		`SELECT pg_advisory_xact_lock(hashtext('account-migration:' || $1))`, sourceUserID); err != nil {
@@ -144,7 +144,7 @@ func (p *PGRepo) RedeemMigration(ctx context.Context, targetUserID, codeHash str
 	if err != nil {
 		return "", nil, err
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	defer tx.Rollback()
 
 	// Lock only the pending migration bound to this target so intercepted codes cannot redeem for another account.
 	var migID, sourceUserID string
@@ -248,7 +248,7 @@ func (p *PGRepo) CreateOpLoginRequest(ctx context.Context, req NewOpLoginRequest
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	defer tx.Rollback()
 
 	if _, err := tx.ExecContext(ctx,
 		`SELECT pg_advisory_xact_lock(hashtext('op-login:' || $1))`, req.UserID); err != nil {
@@ -364,7 +364,7 @@ func (p *PGRepo) RedeemSetupToken(ctx context.Context, tokenHash string, now tim
 	if err != nil {
 		return "", err
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	defer tx.Rollback()
 
 	var userID string
 	switch err := tx.QueryRowContext(ctx,
@@ -395,7 +395,7 @@ func (p *PGRepo) CreateSetupToken(ctx context.Context, tokenHash, userID string,
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, `DELETE FROM setup_tokens WHERE user_id = $1`, userID); err != nil {
 		return err
 	}

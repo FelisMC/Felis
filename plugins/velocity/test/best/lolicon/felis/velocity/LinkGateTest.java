@@ -5,7 +5,6 @@ import best.lolicon.felis.link.LinkException;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 
-// LinkGateTest covers the two in-memory helpers the proxy keeps, LinkGate and FrameBudget, on an injected clock. Framework free: a failed assertion throws.
 public final class LinkGateTest {
 
     private static int checks;
@@ -119,7 +118,6 @@ public final class LinkGateTest {
         b.forget(id);
         assertEq("forget resets", true, b.tryTake(id));
     }
-
 
     private static void expectThrows(String what, LinkGate g, UUID id) {
         try {

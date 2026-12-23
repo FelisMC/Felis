@@ -1,5 +1,4 @@
--- Account migration: a live account hands its owned servers to a new account, then retires.
--- Only server ownership moves; moving credentials would make migrate a credential-theft primitive.
+-- Only server ownership moves; moving credentials would make a migration a way to steal them.
 CREATE TABLE account_migrations (
   id              text PRIMARY KEY,
   source_user_id  text NOT NULL REFERENCES users(id),
@@ -19,8 +18,7 @@ CREATE UNIQUE INDEX idx_account_migrations_live_source
   ON account_migrations (source_user_id)
   WHERE state <> 'redeemed';
 
--- Redeem resolves a submitted code to its pending migration. Scoped to code_issued
--- so spent/superseded rows never match.
+-- Scoped to code_issued, so spent or superseded rows never match.
 CREATE INDEX idx_account_migrations_code
   ON account_migrations (code_hash)
   WHERE code_hash IS NOT NULL AND state = 'code_issued';

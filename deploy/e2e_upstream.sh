@@ -21,8 +21,7 @@ upstream=""
 case "$before" in
   *"curl: (${code}) "*)
     case "$code" in
-      # Could not resolve or connect, an HTTP/2 or TLS failure, a transfer cut short, no
-      # reply, a send or receive failure, a timeout.
+      # Curl's exit codes for a network fault: resolve, connect, HTTP/2, TLS, a short transfer, no reply, send, receive and timeout.
       5 | 6 | 7 | 16 | 18 | 28 | 35 | 52 | 55 | 56 | 92) upstream=yes ;;
       # -f's HTTP error; curl before 7.75 appends the reason phrase.
       22) if [[ "$before" =~ returned\ error:\ (403|408|429|5[0-9][0-9])([^0-9]|$) ]]; then upstream=yes; fi ;;

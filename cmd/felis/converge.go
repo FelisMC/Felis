@@ -66,8 +66,7 @@ func convergeUserServerIdle(ctx context.Context, cl client.Client, namespace str
 		if ms.Labels[v1alpha1.LabelSystemRole] != "" || ms.Spec.Idle != (v1alpha1.IdleSpec{}) {
 			continue
 		}
-		// Re-checked on the copy each attempt reads: an idle setting the panel saved
-		// meanwhile is the user's, and the default must not land over it.
+		// Re-checked on each attempt's copy so the default never overwrites an idle setting saved meanwhile in the panel.
 		changed, err := patchOnConflictRetry(ctx, cl, ms, func() bool {
 			if ms.Spec.Idle != (v1alpha1.IdleSpec{}) {
 				return false

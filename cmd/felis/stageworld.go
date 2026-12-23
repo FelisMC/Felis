@@ -12,8 +12,7 @@ import (
 	"time"
 )
 
-// Copy the world while saving is disabled; resume saving when the staging container exits.
-// Compression and verification run after saving resumes; copy growing files through their observed end.
+// The world is copied while saving is disabled and compressed after saving resumes, when the staging container exits.
 func cmdStageWorld(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("stage-world", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -72,8 +71,7 @@ func copyTree(from, to string, opt copyOptions) (stageStats, error) {
 	if err != nil {
 		return st, err
 	}
-	// Directory modes and times last: creating their children needed them writable, and
-	// moved their times.
+	// Directory modes and times go last: creating children needs write access and changes the times.
 	for i := len(dirs) - 1; i >= 0; i-- {
 		if opt.owner {
 			if err := os.Chmod(dirs[i].path, dirs[i].perm); err != nil {
@@ -108,8 +106,7 @@ func prepareStageDest(to string, replace bool) error {
 
 func copyTreeEntry(from, to, path string, d fs.DirEntry, walkErr error, opt copyOptions, st *stageStats, dirs *[]stagedDirTime) error {
 	if walkErr != nil {
-		// A file deleted between the listing and the copy is not part of the
-		// frozen world: the server only deletes while saving is on.
+		// A file gone since the listing is not part of the frozen world: the server only deletes while saving is on.
 		if errors.Is(walkErr, fs.ErrNotExist) {
 			return nil
 		}

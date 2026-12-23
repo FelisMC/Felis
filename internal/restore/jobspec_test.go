@@ -60,8 +60,7 @@ func TestRestoreJobMountsOnlyTheTwoPVCsAndNoSecrets(t *testing.T) {
 	var world, backup *corev1.Volume
 	for i := range vols {
 		v := &vols[i]
-		// The forbidden volume kinds: anything that could carry DB creds or
-		// reach the API.
+		// The volume kinds that could carry database credentials or reach the API.
 		if v.Secret != nil {
 			t.Errorf("volume %q is a Secret — a restore Pod must never mount a Secret", v.Name)
 		}
@@ -93,8 +92,7 @@ func TestRestoreJobMountsOnlyTheTwoPVCsAndNoSecrets(t *testing.T) {
 	if backup == nil {
 		t.Fatal("backup PVC not mounted")
 	}
-	// The backup PVC must be read-only at the volume source: a restore must not
-	// be able to mutate the archive store.
+	// Read-only at the volume source, so a restore cannot change the archive store.
 	if !backup.PersistentVolumeClaim.ReadOnly {
 		t.Error("backup PVC volume source must be ReadOnly")
 	}

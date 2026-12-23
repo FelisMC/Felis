@@ -22,13 +22,11 @@ import (
 	"felis.lolicon.best/internal/software"
 )
 
-// Environment the operator gives a runtime-image server's containers (mirrors
-// internal/operator).
+// These must match the environment internal/operator gives a runtime-image server.
 const (
 	softwareEnv      = "FELIS_SOFTWARE"
 	artifactCacheEnv = "FELIS_ARTIFACT_CACHE"
-	// gamePort is the port every server listens on behind the proxy (mirrors
-	// internal/operator.GamePort).
+	// gamePort must match internal/operator.GamePort.
 	gamePort = 25565
 )
 
@@ -45,8 +43,7 @@ func readSoftwareSpec() (software.Spec, error) {
 	return s, s.Validate()
 }
 
-// javaBinary finds the runtime image's java: $JAVA_HOME/bin/java (the Temurin
-// images set it), else the first java on PATH.
+// javaBinary prefers $JAVA_HOME/bin/java, which the Temurin images set, over the first java on PATH.
 func javaBinary() (string, error) {
 	if home := os.Getenv("JAVA_HOME"); home != "" {
 		p := filepath.Join(home, "bin", "java")
@@ -155,9 +152,7 @@ func cmdLaunch(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// launchArgv builds java's argv: the heap the panel sized, the owner's flags,
-// the platform's JVM arguments, the launch target, then the game arguments and
-// whatever the spec's args add.
+// launchArgv orders java's argv: heap, owner flags, platform JVM arguments, launch target, game arguments, then the spec's args.
 func launchArgv(java string, l software.Launch, memory, flags string, extra []string) []string {
 	argv := []string{java}
 	if memory != "" {
@@ -283,8 +278,6 @@ func copyFileMode(src, dest string, mode os.FileMode) error {
 	return nil
 }
 
-// cmdArtifactCache serves the cluster's server-software download cache (see
-// internal/artifactcache) from the felis-artifacts Deployment.
 func cmdArtifactCache(args []string, _, stderr io.Writer) int {
 	fs := flag.NewFlagSet("artifact-cache", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -320,7 +313,7 @@ const vanillaMaxTickTime = "60000"
 // savedMaxTickTime holds the owner's max-tick-time while hibernation keeps the watchdog off.
 var savedMaxTickTime = filepath.FromSlash(software.ManagedDir + "/max-tick-time")
 
-// writeWatchdog turns the game's hang watchdog off for a server that hibernates, since a long freeze looks like a hang to it, and restores the owner's value when it no longer does.
+// writeWatchdog turns the game's hang watchdog off while a server hibernates, since a long freeze looks like a hang to it.
 func writeWatchdog(dataDir string, off bool) error {
 	path := filepath.Join(dataDir, "server.properties")
 	content, err := os.ReadFile(path)

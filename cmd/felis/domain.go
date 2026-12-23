@@ -32,15 +32,13 @@ import (
 
 const (
 	domainUsage = "Usage: felis domain set [-yes] <new-root-domain> | felis domain check"
-	// dnsProbeLabel is looked up under the root domain to see whether the wildcard
-	// record the game subdomains need exists: no real server is named this.
+	// dnsProbeLabel is looked up under the root domain to test the wildcard record; no real server has this name.
 	dnsProbeLabel   = "felis-dns-probe"
 	noDomainToCheck = "No root domain or console hostname is set: the panel is reached at the host address and port, so there is no domain to check."
 )
 
 var domainLabelRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
-// domainNames are the three names a root domain puts on the install.
 type domainNames struct {
 	root, panel, admin string
 }
@@ -49,8 +47,7 @@ func effectiveDomainNames(root, panel, admin string) domainNames {
 	return domainNames{root: root, panel: defaultPanelHostname(root, panel), admin: defaultAdminHostname(root, admin)}
 }
 
-// normalizeRootDomain lowercases a root domain and refuses anything that is not
-// a DNS name the panel and the game subdomains can live under.
+// normalizeRootDomain lowercases a root domain and refuses anything that is not a DNS name.
 func normalizeRootDomain(s string) (string, error) {
 	d := strings.ToLower(strings.Trim(strings.TrimSpace(s), "."))
 	switch {
@@ -75,7 +72,6 @@ func normalizeRootDomain(s string) (string, error) {
 	return d, nil
 }
 
-// tomlDomainNames reads the effective names out of a felis.toml.
 func tomlDomainNames(raw []byte) (domainNames, error) {
 	var doc struct {
 		Server struct {
@@ -105,7 +101,6 @@ func certCovers(c *x509.Certificate, hosts ...string) bool {
 	return true
 }
 
-// parseCertPEM returns the first certificate in raw.
 func parseCertPEM(raw []byte) (*x509.Certificate, error) {
 	for {
 		var block *pem.Block
@@ -207,7 +202,6 @@ func cmdDomain(args []string, stdout, stderr io.Writer) int {
 	return domainInPod(sub, fs.Arg(0), yes, stdout, stderr)
 }
 
-// checkStatus is a domainCheck's verdict.
 type checkStatus string
 
 const (
@@ -224,7 +218,6 @@ type domainCheck struct {
 	detail  string
 }
 
-// addCheck records one surface's verdict.
 type addCheck func(status checkStatus, surface, format string, a ...any)
 
 func writeDomainChecks(out io.Writer, checks []domainCheck) (failed int) {
@@ -274,7 +267,6 @@ func (h domainHost) checkConfigSecrets(ctx context.Context, minecraftNS string, 
 	}
 }
 
-// loginPodState reports whether the login gate's pod runs with n and is Ready.
 func (h domainHost) loginPodState(ctx context.Context, ns string, n domainNames) (envOK, ready bool, err error) {
 	var pod corev1.Pod
 	if err := h.cl.Get(ctx, client.ObjectKey{Namespace: ns, Name: naming.SystemLoginServer + "-0"}, &pod); err != nil {

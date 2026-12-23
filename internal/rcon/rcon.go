@@ -38,7 +38,7 @@ var ErrAuthFailed = errors.New("rcon: authentication failed")
 
 const DefaultPort = 25575
 
-// Conn is an authenticated RCON connection. It is not safe for concurrent use.
+// Conn is an authenticated RCON connection that is not safe for concurrent use.
 type Conn struct {
 	conn     net.Conn
 	r        *bufio.Reader

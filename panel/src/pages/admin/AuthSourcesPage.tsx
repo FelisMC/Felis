@@ -34,7 +34,6 @@ type Draft = {
   original: string;
 };
 
-
 const LOADING_ITEMS: UnifiedAuthItem[] = [
   { kind: "mojang", enabled: false },
   { kind: "custom", source: emptyCustomSource() },
@@ -60,7 +59,6 @@ function loadedDraft(settings: AuthSourcesSettings, previousItems: readonly Unif
     original: draftSignature(settings.mojang, settings.sources),
   };
 }
-
 
 export function AuthSourcesPage() {
   const { t } = useTranslation("authSources");

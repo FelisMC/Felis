@@ -4,7 +4,6 @@ import best.lolicon.felis.link.Control;
 import best.lolicon.felis.link.ControlFrame;
 import best.lolicon.felis.link.ExperienceConfig;
 
-
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
@@ -22,7 +21,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Lobby {@code /menu} and {@code /server} chest GUI. It holds no felis-api token: it only exchanges ControlFrames on felis:control, and the proxy talks to felis-api. */
+/** Lobby {@code /menu} and {@code /server}, which hold no felis-api token and only exchange ControlFrames with the proxy. */
 public final class FelisPaperPlugin extends JavaPlugin {
 
     private LobbyMenu menu;

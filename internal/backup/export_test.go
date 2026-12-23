@@ -27,14 +27,12 @@ func testFilter(name string, _ fs.FileInfo) (bool, func([]byte) []byte) {
 	return false, nil
 }
 
-// summarize is a rewrite that changes the length, so a header left with the
-// old size shows: the first bytes upper-cased, then how many there were.
+// summarize changes the length, so a header left with the old size shows.
 func summarize(b []byte) []byte {
 	return fmt.Appendf(nil, "%s (%d bytes)", bytes.ToUpper(b[:min(len(b), 8)]), len(b))
 }
 
-// untar reads a gzip+tar stream into name → content ("<dir>" for folders,
-// "-> target" for symbolic links).
+// untar reads a gzip+tar stream into name → content ("<dir>" for folders, "-> target" for symbolic links).
 func untar(t *testing.T, b []byte) map[string]string {
 	t.Helper()
 	zr, err := gzip.NewReader(bytes.NewReader(b))
@@ -161,8 +159,7 @@ func storedArchive(t *testing.T) []byte {
 	return buf.Bytes()
 }
 
-// failAtEOF passes r through and turns its EOF into err, as the export Job's
-// digest check does on a mismatch.
+// failAtEOF turns r's EOF into err, as the export Job's digest check does on a mismatch.
 type failAtEOF struct {
 	r    io.Reader
 	err  error

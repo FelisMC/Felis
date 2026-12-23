@@ -9,14 +9,12 @@ export function holdsWorld(j: ServerJob): boolean {
   return j.then_restore === "pending" || (j.state === "running" && j.kind !== "export_backup");
 }
 
-/** restores says whether the holder is (or leads to) a restore, which replaces
- *  the files the page lists. */
+/** restores also covers a holder that leads to a restore, which replaces the files the page lists. */
 function restores(j: ServerJob): boolean {
   return j.kind === "restore" || j.then_restore === "pending";
 }
 
-/** holderText is the files key naming what holds the world and what to wait
- *  for. */
+/** holderText is the i18n key naming what holds the world. */
 export function holderText(j: ServerJob): string {
   if (restores(j)) return "wait_for_restore";
   switch (j.kind) {
@@ -52,8 +50,7 @@ export function useWorldJobs(server: string, enabled: boolean, onRestored: () =>
       if (restoring.current && !now) restored.current();
       restoring.current = now;
     } catch {
-      // A list that fails leaves the page as it was: a change the world cannot
-      // take is still refused, in the server's words.
+      // A failed list leaves the page as it was, because the server still refuses a change the world cannot take.
     } finally {
       inFlight.current = false;
     }

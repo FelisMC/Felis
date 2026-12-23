@@ -11,8 +11,7 @@ import { useCapabilities } from "@/lib/features";
 import type { DesiredState, Phase, RetireState } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-/** How long a sent wake or stop shows as in progress when the view never
- *  reflects it (the parent stopped polling, or someone reversed it at once). */
+/** How long a sent wake or stop shows as in progress when the view never reflects it. */
 export const SUBMITTED_HOLD_MS = 20_000;
 
 /** How often a sent call asks the parent to refetch until its view shows it. */
@@ -21,21 +20,17 @@ export const SUBMITTED_RECHECK_MS = 2_000;
 interface Props {
   name: string;
   phase: Phase;
-  /** What the server was last asked to be. Absent in a view without it; the
-   *  phase alone then decides. */
+  /** What the server was last asked to be; without it the phase alone decides. */
   desiredState?: DesiredState;
   /** Its start Failed while meant to run: offer a retry and a stop. */
   failed?: boolean;
   playersOnline?: number;
   /** The operator cannot read the player count, so players may be online. */
   playerCountUnknown?: boolean;
-  /** A pending retirement: nothing starts the server until it is cancelled, so
-   *  the control gives way to a badge saying why. */
+  /** A pending retirement: nothing starts the server until it is cancelled, so a badge replaces the control. */
   retiring?: RetireState;
   diskFull?: boolean;
-  /** Offer only ways down: a page that needs the server stopped (the file
-   *  editor) never offers a wake or a retry, and a server it cannot place gets
-   *  a Stop too. */
+  /** Offer only ways down, for a page that needs the server stopped (the file editor). */
   stopOnly?: boolean;
   allowRestart?: boolean;
   quiet?: boolean;
@@ -81,8 +76,7 @@ function isSubmittedCaughtUp(opts: {
   }
 }
 
-// Confirm stops when players may be disconnected, including when the count is unknown.
-// Keep accepted actions pending until polling sees the state change or the hold expires.
+// Confirm a stop that may disconnect players, including when their count is unknown.
 export function PowerButton({
   name,
   phase,

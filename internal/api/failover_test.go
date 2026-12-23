@@ -8,7 +8,6 @@ import (
 	"felis.lolicon.best/internal/distributed"
 )
 
-// An automatic failover restores the last backup, so starting it before the configured delay discards play the lost node may still hold.
 func TestAutomaticFailoverWaitsTheFullDelayAfterTheAPISeesTheNodeLost(t *testing.T) {
 	start := time.Unix(1_700_000_000, 0)
 	for _, tc := range []struct {

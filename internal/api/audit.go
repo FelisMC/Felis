@@ -48,7 +48,6 @@ func (a *API) audit(r *http.Request, action, target string) {
 	a.auditEntry(r, e)
 }
 
-// auditDetail is audit with a payload.
 func (a *API) auditDetail(r *http.Request, action, target string, payload map[string]any) {
 	p := principalFromContext(r.Context())
 	e := AuditEntry{Actor: auditActor(p), Action: action, ServerName: target, Payload: auditPayload(payload)}

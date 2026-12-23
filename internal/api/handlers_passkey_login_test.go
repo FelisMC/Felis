@@ -36,14 +36,12 @@ func plantLoginChallenge(repo *fakeRepo, id string, expiresAt time.Time) {
 	}
 }
 
-// loginAssertion embeds the signed challenge in base64url response.clientDataJSON.
 func loginAssertion(credID, challenge string) string {
 	clientData := base64.RawURLEncoding.EncodeToString(
 		[]byte(`{"type":"webauthn.get","challenge":"` + challenge + `","origin":"https://console.example.net"}`))
 	return `{"id":"` + credID + `","type":"public-key","response":{"clientDataJSON":"` + clientData + `"}}`
 }
 
-// finishBody is a username-first finish body answering challenge with cred-1.
 func finishBody(email, challenge string) string {
 	return `{"email":"` + email + `","assertion":` + loginAssertion("cred-1", challenge) + `}`
 }

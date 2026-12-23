@@ -9,7 +9,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 )
 
-// opParams is testParams with what each op needs to render.
 func opParams(op string) JobParams {
 	p := testParams(op)
 	switch op {
@@ -60,8 +59,7 @@ func TestFilesJobIsolation(t *testing.T) {
 		}
 	})
 
-	// The four-power red line: a file-editor Pod holds no credential of any kind. It
-	// is strictly blinder than the backup Pod, which does mount the config Secret.
+	// A file-editor Pod holds no credential of any kind, unlike the backup Pod with its config Secret.
 	t.Run("mounts exactly one volume and no credential", func(t *testing.T) {
 		if len(spec.Volumes) != 1 {
 			t.Fatalf("volumes = %d, want exactly 1 (the world PVC)", len(spec.Volumes))
@@ -80,8 +78,7 @@ func TestFilesJobIsolation(t *testing.T) {
 		if sc == nil || sc.RunAsNonRoot == nil || *sc.RunAsNonRoot {
 			t.Fatal("RunAsNonRoot must be false: root is the owner-matching default for game-image worlds")
 		}
-		// Root because the world volume belongs to the game uid and Paper saves
-		// mode-0600 files a different non-root editor uid cannot open.
+		// Root, because Paper saves mode-0600 files as the game uid.
 		if sc.RunAsUser == nil || *sc.RunAsUser != 0 ||
 			sc.RunAsGroup == nil || *sc.RunAsGroup != 0 {
 			t.Fatalf("uid/gid must be 0:0 by default, got %+v", sc)
@@ -116,8 +113,7 @@ func TestFilesJobIsolation(t *testing.T) {
 		}
 	})
 
-	// The ops that create a file or folder hand it back to the game uid, so they
-	// keep CHOWN; the rest stay at DAC_OVERRIDE alone.
+	// The ops that create a file or folder hand it to the game uid, so only they keep CHOWN.
 	t.Run("only the creating ops keep CHOWN", func(t *testing.T) {
 		for _, tc := range []struct {
 			op    string

@@ -32,8 +32,7 @@ export interface RuntimeConfig {
   noLobby?: boolean;
   /** Felis-nano: the panel has sign-in, accounts and auth sources, and no servers. */
   nano?: boolean;
-  /** /config.json could not be read, so these are build-time defaults and
-   *  addresses built from them may be wrong. The shell says so. */
+  /** /config.json could not be read, so addresses built from these build-time defaults may be wrong. */
   fallback?: boolean;
 }
 
@@ -62,16 +61,14 @@ function parseBuild(raw: unknown): BuildInfo | undefined {
   };
 }
 
-/** versionLabel is what the badge shows: the release, plus the commit for a
- *  dev build (the Go side's documented rendering). */
+/** versionLabel is the release, plus the commit for a dev build. */
 export function versionLabel(b: BuildInfo): string {
   return b.dev && b.commit ? `${b.release}+${b.commit}` : b.release;
 }
 
 let cached: RuntimeConfig | null = null;
 
-/** loadConfig fetches /config.json once and caches it; failures fall back to env
- *  so the SPA still mounts, marked `fallback` so the shell can say so. */
+/** loadConfig caches one fetch; a failure falls back to the build-time defaults, marked `fallback`, so the SPA still mounts. */
 export async function loadConfig(): Promise<RuntimeConfig> {
   if (cached) return cached;
   try {
@@ -102,23 +99,19 @@ export async function loadConfig(): Promise<RuntimeConfig> {
   return cached;
 }
 
-/** hostFor composes a server's public hostname from its subdomain and the runtime
- *  rootDomain — never a hardcoded domain (red line). */
 export function hostFor(subdomain: string, cfg: RuntimeConfig): string {
   const root = cfg.rootDomain.trim().replace(/\.$/, "");
   return root ? `${subdomain}.${root}` : "";
 }
 
-/** joinAddress is what a player types into Minecraft to reach a server: its
- *  hostname, with the port only when the proxy listens off the default 25565. */
+/** joinAddress adds the port only when the proxy listens off the default 25565. */
 export function joinAddress(subdomain: string, cfg: RuntimeConfig): string {
   const host = hostFor(subdomain, cfg);
   if (!host) return "";
   return cfg.gamePort && cfg.gamePort !== 25565 ? `${host}:${cfg.gamePort}` : host;
 }
 
-// The IPv4 address a nip.io or sslip.io root domain spells out ("203.0.113.7.nip.io"),
-// read as strictly as Go's net.ParseIP: four parts, each 0-255, no leading zeros.
+// The IPv4 address in a nip.io or sslip.io root domain, read as strictly as Go's net.ParseIP.
 function embeddedIPv4(rootDomain: string): string {
   const domain = rootDomain.trim().replace(/\.$/, "");
   for (const suffix of [".nip.io", ".sslip.io"]) {

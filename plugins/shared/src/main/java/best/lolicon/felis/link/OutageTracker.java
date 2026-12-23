@@ -2,8 +2,7 @@ package best.lolicon.felis.link;
 
 import java.util.function.LongSupplier;
 
-// Log the first failure, rate-limit continued failures, and report duration on recovery.
-// Everything else is NONE, so a poll every few seconds neither buries the log nor hides an outage.
+// Reports the first failure, repeats at a limited rate, and the recovery with its duration; everything else is NONE.
 public final class OutageTracker {
     public enum Report { NONE, DOWN, STILL_DOWN, RECOVERED }
 

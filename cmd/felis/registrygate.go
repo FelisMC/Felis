@@ -97,7 +97,6 @@ func cmdRegistryGate(args []string, _, stderr io.Writer) int {
 	return 0
 }
 
-// loopbackAddr reports whether a host:port listen address binds loopback only.
 func loopbackAddr(addr string) bool {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {

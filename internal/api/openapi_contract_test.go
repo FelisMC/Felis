@@ -51,8 +51,7 @@ func recordContract(r *http.Request, body string, w *httptest.ResponseRecorder) 
 }
 
 type contractDoc struct {
-	// Common lists the answers any operation can give under a condition, declared
-	// once at the top of the document instead of under every operation.
+	// Common lists the answers any operation can give under a condition, declared once at the top of the document.
 	Common     []contractCommon          `json:"x-felis-common-responses"`
 	Paths      map[string]map[string]any `json:"paths"`
 	Components struct {
@@ -185,8 +184,7 @@ func compileContractRoute(tmpl string) contractRoute {
 	return contractRoute{template: tmpl, re: regexp.MustCompile(b.String()), literals: literals}
 }
 
-// contractResponse finds the documented response for a status: the exact code, then
-// its class (4XX), then default.
+// contractResponse finds the documented response for a status: the exact code, then its class (4XX), then default.
 func contractResponse(op map[string]any, status int) (map[string]any, bool) {
 	responses, _ := op["responses"].(map[string]any)
 	for _, k := range []string{strconv.Itoa(status), fmt.Sprintf("%dXX", status/100), "default"} {

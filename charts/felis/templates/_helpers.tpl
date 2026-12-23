@@ -211,7 +211,7 @@ true
 {{- include "felis.placement" (dict "root" . "withDatabase" false "failover" true) -}}
 {{- end -}}
 
-{{/* The built-in critical class keeps control-plane pods off the kubelet's node-pressure eviction list; with failover under controller HA they leave an unreachable controller after 30 seconds. */}}
+{{/* With failover under controller high availability, pods leave an unreachable controller after 30 seconds. */}}
 {{- define "felis.placement" -}}
 {{- $root := .root -}}
 {{- $ha := include "felis.controllerHA" $root -}}

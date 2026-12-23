@@ -74,7 +74,6 @@ func (v *CloudflareAccessVerifier) Verify(ctx context.Context, token string) err
 	})
 }
 
-// cacheStateLocked requires v.mu.
 func (v *CloudflareAccessVerifier) cacheStateLocked(now time.Time) (valid, cooling bool) {
 	valid = v.keys != nil && !v.fetchedAt.IsZero() && now.Sub(v.fetchedAt) < accessJWKSCacheTTL
 	cooling = !v.refreshTry.IsZero() && now.Sub(v.refreshTry) < accessJWKSRefreshCooldown

@@ -1,5 +1,4 @@
-// Keep server-name validation aligned with internal/naming.
-// The create form checks it as the person types, so a name the API would refuse with 400 never reaches it.
+// Must match internal/naming, so the form refuses a name before the API answers 400.
 
 // RESERVED_SERVER_NAMES mirrors `reserved` in internal/naming/naming.go.
 export const RESERVED_SERVER_NAMES: readonly string[] = [
@@ -21,8 +20,7 @@ const SERVER_NAME_RE = /^[a-z0-9-]{3,32}$/;
 // MC_NAME mirrors the backend's player-name charset for inline feedback; the backend still validates it.
 export const MC_NAME = /^[A-Za-z0-9_]{1,16}$/;
 
-// DISPLAY_NAME_MAX mirrors naming.MaxDisplayName. The input counts UTF-16 units, so an
-// emoji takes two of them there: the box may stop a little early, never late.
+// DISPLAY_NAME_MAX mirrors naming.MaxDisplayName; the input counts UTF-16 units, so it may stop early but never late.
 export const DISPLAY_NAME_MAX = 64;
 
 export type ServerNameIssue = "shape" | "reserved";

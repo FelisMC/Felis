@@ -42,7 +42,6 @@ public final class ModLink {
         /** tell sends the player a chat line; it is called on the server thread. */
         void tell(String line);
 
-        /** onServerThread runs a task on the server thread. */
         void onServerThread(Runnable task);
     }
 

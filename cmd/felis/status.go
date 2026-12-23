@@ -82,8 +82,7 @@ func statusCluster(ctx context.Context, env statusEnv, out io.Writer) {
 	tw.Flush()
 }
 
-// podRestarts adds up the container restarts of the pods selector picks (the
-// API server refuses a Deployment whose selector is empty).
+// podRestarts lists by the Deployment's selector, which the API server never lets be empty.
 func podRestarts(selector *metav1.LabelSelector, pods []corev1.Pod) int32 {
 	sel, err := metav1.LabelSelectorAsSelector(selector)
 	if err != nil {
@@ -101,8 +100,7 @@ func podRestarts(selector *metav1.LabelSelector, pods []corev1.Pod) int32 {
 	return n
 }
 
-// shortImage is an image reference without its registry and repository path,
-// and with its digest cut to 12 characters.
+// shortImage drops the registry and repository path and cuts a digest to 12 characters.
 func shortImage(ref string) string {
 	if i := strings.LastIndex(ref, "/"); i >= 0 {
 		ref = ref[i+1:]
@@ -173,8 +171,7 @@ func orDash(s string) string {
 	return s
 }
 
-// newestWorldBackups is when each server's newest world backup that a restore
-// can use was taken.
+// newestWorldBackups counts only backups a restore can use.
 func newestWorldBackups(ctx context.Context, url string) (map[string]time.Time, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()

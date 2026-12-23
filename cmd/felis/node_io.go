@@ -195,7 +195,6 @@ func parsePSIAvg10(fields []string) (float64, bool) {
 	return 0, false
 }
 
-// mountDeviceMajorMinor returns the non-virtual major:minor backing target from /proc/self/mountinfo.
 func mountDeviceMajorMinor(mountinfo, target string) (string, bool) {
 	cleanTarget := path.Clean(target)
 	bestLen := -1

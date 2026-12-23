@@ -44,8 +44,7 @@ func cmdSetup(args []string, stdout, stderr io.Writer) int {
 	}
 	defer setup.drv.Close()
 
-	// Provision game services before the wizard exposes the owner's setup link.
-	// A failed login or lobby must not stop the operator from opening the panel to diagnose it.
+	// A failed login or lobby must not keep the operator from opening the panel to diagnose it.
 	var games bytes.Buffer
 	if err := provisionSystemServers(ctx, setup.cfg, &games); err != nil {
 		fmt.Fprintf(&games, "felis setup: Minecraft services need attention: %v\n", err)
@@ -158,8 +157,7 @@ func provisionSystemServers(ctx context.Context, cfg *config.Config, out io.Writ
 		return fail("could not reach the cluster to provision the login/lobby system servers: %v\n"+
 			"Re-run `sudo felis setup` on the control-plane host once the cluster is reachable", err)
 	}
-	// Inject the login token by Secret reference; URL and domain are plain environment values.
-	// Secret references are namespace-local, so replicate the token before starting workload Pods.
+	// Secret references are namespace-local, so the login token is replicated before any workload Pod starts.
 	controlNS := platform.DefaultControlNamespace
 	apiBaseURL := platform.InternalAPIBaseURL(controlNS)
 	// Create namespace-local Secrets before workloads; an empty build namespace selects the compiled default.
@@ -189,8 +187,7 @@ func provisionSystemServers(ctx context.Context, cfg *config.Config, out io.Writ
 	return nil
 }
 
-// The static proxy fallback names only login; login and lobby register dynamically.
-// Every fresh connection authenticates at login before lobby or backend routing.
+// The static proxy fallback names only login; login and lobby register dynamically, so every connection authenticates first.
 func printVelocityWiringGuidance(out io.Writer, rootDomain string, noLobby, lobbyDisabled bool) {
 	fmt.Fprintln(out, "\nfelis setup: Velocity login topology (bootstrap configured the host proxy automatically):")
 	fmt.Fprintln(out, "  If Velocity runs on another host, mirror these settings there:")
@@ -241,8 +238,7 @@ func openConfiguredSetup(ctx context.Context, cfgPath string) (*configuredSetup,
 	if err != nil {
 		return nil, &setupOpenError{stage: "load config", err: err}
 	}
-	// Pending migrations are the preflight's to apply; a newer schema is a rolled-back
-	// binary, and nothing this console writes would match it.
+	// Pending migrations are the preflight's to apply; a newer schema means a rolled-back binary.
 	drv, err := openStore(ctx, cfg.Database.URL, true)
 	if err != nil {
 		return nil, &setupOpenError{stage: "open database", err: err}

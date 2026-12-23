@@ -100,13 +100,11 @@ var errExportAbandoned = errors.New("the download was abandoned")
 // archiveType is the content type of a world or backup export.
 const archiveType = "application/gzip"
 
-// errBackupDigest fails a backup export whose stored archive does not hash to the digest recorded when it was written.
 var errBackupDigest = errors.New("the backup archive does not match the sha256 recorded when it was written")
 
 // Hash the entire source archive and abort upload before completion on a digest mismatch.
 func exportBackup(ctx context.Context, target, token, ref, root, want string, stdout io.Writer) error {
-	// Defense in depth, as in cmdRestore: the ref comes from felis-api, but this
-	// process opens it, so it confirms the ref stays on the backup mount.
+	// Defense in depth: this process opens a ref it got from felis-api, so it confirms the ref stays on the backup mount.
 	if !refWithinRoot(ref, root) {
 		return fmt.Errorf("ref %q is not under backup root %q", ref, root)
 	}
@@ -132,9 +130,7 @@ func exportBackup(ctx context.Context, target, token, ref, root, want string, st
 	return err
 }
 
-// exportWorld archives the world straight into the request body: nothing is
-// staged, so a world bigger than the Pod's memory or any scratch disk exports
-// the same.
+// exportWorld streams the archive into the request body, so a world of any size needs no scratch space.
 func exportWorld(ctx context.Context, target, token, root string, stdout io.Writer) error {
 	r, err := os.OpenRoot(root)
 	if err != nil {
@@ -187,8 +183,7 @@ func reportWithheld(stdout io.Writer, n int) {
 	}
 }
 
-// worldFilter guards a live world by file identity, so a link to a guarded
-// file under another name is caught as well.
+// worldFilter guards by file identity, so a link to a guarded file under another name is caught as well.
 func worldFilter(g fileedit.Guard) backup.Filter {
 	return func(name string, info fs.FileInfo) (bool, func([]byte) []byte) {
 		if fileedit.InternalPath(name) {
@@ -198,7 +193,7 @@ func worldFilter(g fileedit.Guard) backup.Filter {
 	}
 }
 
-// archiveFilter guards a stored archive, which has only names.
+// archiveFilter guards by name, all a stored archive has.
 func archiveFilter(name string, _ fs.FileInfo) (bool, func([]byte) []byte) {
 	return guardAction(fileedit.ArchiveRule(name))
 }
@@ -210,8 +205,7 @@ func guardAction(withhold, redact bool) (bool, func([]byte) []byte) {
 	return withhold, nil
 }
 
-// digestReader passes r through, hashing it, and turns r's EOF into
-// errBackupDigest when the bytes do not hash to want.
+// digestReader turns r's EOF into errBackupDigest when the bytes do not hash to want.
 type digestReader struct {
 	r    io.Reader
 	sum  hash.Hash
@@ -236,8 +230,7 @@ func streamExport(ctx context.Context, target, token, contentType string, size i
 		sum := sha256.New()
 		err := write(io.MultiWriter(pw, sum))
 		if err == nil {
-			// Set before the body ends: the transport reads the trailer once it
-			// has read the body to its end.
+			// Set before the body ends, because the transport reads the trailer right after it.
 			trailer.Set(worldexport.DigestTrailer, "sha-256=:"+base64.StdEncoding.EncodeToString(sum.Sum(nil))+":")
 		}
 		pw.CloseWithError(err)

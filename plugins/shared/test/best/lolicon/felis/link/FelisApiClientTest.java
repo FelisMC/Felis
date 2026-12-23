@@ -90,8 +90,7 @@ public final class FelisApiClientTest {
                 "GET /api/v1/internal/servers/abc/status"), seen);
     }
 
-    // menuAccess reads the verdict map for the player's own UUID and keeps only the
-    // string verdicts, so one malformed entry cannot hide the others.
+    // menuAccess keeps only the string verdicts, so one malformed entry cannot hide the others.
     private static void menuAccessReadsVerdictsByName(FelisApiClient api) throws LinkException {
         seen.clear();
         UUID id = UUID.fromString("00000000-0000-0000-0000-00000000000a");
@@ -147,8 +146,7 @@ public final class FelisApiClientTest {
                 "GET /api/v1/internal/op-login/a%2Fb?approver_uuid=00000000-0000-0000-0000-000000000003"), seen);
     }
 
-    // The in-game card is built from this view, so every field the admin reads has to
-    // come through.
+    // The in-game card is built from this view, so every field the admin reads has to come through.
     private static void opLoginShowNamesTheAccount(FelisApiClient api) throws LinkException {
         seen.clear();
         OpLoginView v = api.opLoginShow("0123abcd", UUID.fromString("00000000-0000-0000-0000-000000000004"));
@@ -162,8 +160,7 @@ public final class FelisApiClientTest {
         assertEq("show created_at", Instant.parse("2023-11-14T22:13:20Z"), v.createdAt());
     }
 
-    // The typed name is player input, so it has to arrive as one JSON string however
-    // it is spelled; the approved account comes back for the confirmation line.
+    // The typed name is player input, so it has to arrive as one JSON string however it is spelled.
     private static void opLoginApproveSendsTheTypedName(FelisApiClient api) throws LinkException {
         UUID approver = UUID.fromString("00000000-0000-0000-0000-000000000005");
         bodies.clear();
@@ -188,7 +185,6 @@ public final class FelisApiClientTest {
             assertEq("half code", "bad_response", e.errorCode());
         }
     }
-
 
     interface Call {
         void run() throws LinkException;

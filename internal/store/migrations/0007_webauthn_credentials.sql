@@ -1,6 +1,6 @@
 -- Passkey (WebAuthn) enrollment only; email-OTP stays the fallback factor, so no player is locked out.
 
--- One bound passkey per row. The public key and signature counter are attestation outputs; credential_id is the authenticator's globally unique handle.
+-- public_key and sign_count are attestation outputs; credential_id is the authenticator's globally unique handle.
 CREATE TABLE webauthn_credentials (
   id            text PRIMARY KEY,                      -- opaque row id (crypto-random hex)
   user_id       text NOT NULL REFERENCES users(id),

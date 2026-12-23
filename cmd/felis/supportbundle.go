@@ -38,9 +38,7 @@ import (
 // redacted stands in for every value the bundle leaves out.
 const redacted = "<redacted>"
 
-// minScrubLen is the shortest known secret value the bundle searches for: a
-// shorter one would blank ordinary words, and every secret the installer
-// generates is far longer.
+// minScrubLen spares ordinary words; every secret the installer generates is far longer.
 const minScrubLen = 8
 
 // secretEnvVars are felis-api's environment variables that hold secrets.
@@ -84,7 +82,6 @@ func podSupportBundle(cl client.Client, logs func(ctx context.Context, ns, pod, 
 	return b
 }
 
-// podLogReader reads the last lines of a container's log, up to limit bytes, with timestamps.
 func podLogReader(cs kubernetes.Interface, lines, limit int64) func(ctx context.Context, ns, pod, container string, previous bool) ([]byte, error) {
 	return func(ctx context.Context, ns, pod, container string, previous bool) ([]byte, error) {
 		return cs.CoreV1().Pods(ns).GetLogs(pod, &corev1.PodLogOptions{
@@ -93,8 +90,7 @@ func podLogReader(cs kubernetes.Interface, lines, limit int64) func(ctx context.
 	}
 }
 
-// bundleWriter streams scrubbed files into the archive and keeps what went
-// wrong while collecting, for MANIFEST.txt.
+// bundleWriter streams scrubbed files into the archive and keeps the collection errors for MANIFEST.txt.
 type bundleWriter struct {
 	tw     *tar.Writer
 	prefix string
@@ -103,8 +99,7 @@ type bundleWriter struct {
 	errs   []string
 }
 
-// logText adds a log, or a report that quotes errors: known secrets and
-// anything logged as one come out.
+// logText scrubs known secrets and anything logged as one.
 func (bw *bundleWriter) logText(name string, data []byte) error {
 	return bw.add(name, bw.scrub.text(data))
 }
@@ -127,7 +122,6 @@ func (bw *bundleWriter) failed(what string, err error) {
 	bw.errs = append(bw.errs, string(bw.scrub.text([]byte(fmt.Sprintf("%s: %v", what, err)))))
 }
 
-// write collects the bundle into dir and returns its path.
 func (b *supportBundle) write(ctx context.Context, dir string) (string, error) {
 	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -224,8 +218,6 @@ func (b *supportBundle) collect(ctx context.Context, bw *bundleWriter) error {
 	return bw.add("MANIFEST.txt", b.manifest(bw))
 }
 
-// bundleNamespaces are the namespaces whose objects and logs the bundle
-// collects: the control plane, the builds and the game servers.
 func (b *supportBundle) bundleNamespaces() (control, build, minecraft string) {
 	control, build, minecraft = b.w.controlNS, platform.DefaultBuildNamespace, platform.DefaultMinecraftNamespace
 	if b.cfg != nil {
@@ -341,7 +333,6 @@ func (b *supportBundle) collectPodLogs(ctx context.Context, bw *bundleWriter, p 
 	return nil
 }
 
-// podTable is every pod on the node, one line each.
 func podTable(pods []corev1.Pod, now time.Time) []byte {
 	sort.Slice(pods, func(i, j int) bool {
 		if pods[i].Namespace != pods[j].Namespace {
@@ -527,8 +518,7 @@ common ways a secret is logged, and a secret logged another way stays in.
 			fmt.Fprintf(&buf, "  - %s\n", e)
 		}
 	}
-	// Its own words name what is redacted, and would be redacted themselves;
-	// what it quotes was scrubbed as it was recorded.
+	// Unscrubbed, because its own words name what is redacted and what it quotes was scrubbed when recorded.
 	return buf.Bytes()
 }
 

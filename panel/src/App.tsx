@@ -90,15 +90,11 @@ export default function App() {
         <BrowserRouter>
         <SetupRequiredRedirect />
         <Routes>
-          {/* Pre-app sign-in surface (passwordless). It sits outside
-              RequireAuth — RequireAuth redirects here — and outside AppShell, so
-              it renders its own centered chrome with no nav/tier dependency. */}
+          {/* Outside RequireAuth, which redirects here, and outside AppShell, whose navigation needs a session. */}
           <Route path="/login" element={<Login />} />
           {/* Loaded eagerly and outside RequireAuth: it outlives the control-plane restart and this address losing admin access. */}
           <Route path="/console-moved" element={<ConsoleMoved />} />
-          {/* Owner first-run onboarding. Like /login it sits OUTSIDE RequireAuth:
-              the visitor arrives from the `felis setup` link with no session, and
-              redeeming the one-time token is what mints one. */}
+          {/* Outside RequireAuth: the visitor arrives from the `felis setup` link without a session, and redeeming its token creates one. */}
           <Route
             path="/setup"
             element={
@@ -108,17 +104,13 @@ export default function App() {
             }
           />
 
-          {/* Everything else requires a session. RequireAuth gates the whole app:
-              no/expired session → /login, transient /me failure → still renders
-              (graded ZT). */}
           <Route element={<RequireAuth />}>
             <Route element={<AppShell />}>
               {/* User-Side — app-tier; a Felis-nano panel runs no servers, so FullFelisOnly sends these to /account. */}
               <Route element={<FullFelisOnly />}>
               <Route index element={<Dashboard />} />
               <Route path="servers" element={<ServersPage />} />
-              {/* A :name that is not a server name (a crafted link carrying
-                  "/", "?" or "..") renders "not found" before any request. */}
+              {/* A crafted :name carrying "/", "?" or ".." renders "not found" before any request. */}
               <Route
                 path="servers/:name"
                 element={<ValidParam param="name" pattern={SERVER_NAME_PARAM} />}
@@ -140,9 +132,7 @@ export default function App() {
               </Route>
               <Route path="account" element={<Account />} />
 
-              {/* Admin-Side — admin-tier (server & content ops).
-                  /admin has no landing page; redirect to the first concrete view
-                  so the section root and any stale bookmarks land somewhere useful. */}
+              {/* /admin has no landing page, so it redirects to the first concrete view. */}
               <Route path="admin" element={<RequireAdmin />}>
                 <Route index element={<NanoSwitch nano={<Navigate to="/admin/auth-sources" replace />} full={<Navigate to="/admin/lobby" replace />} />} />
                 <Route element={<FullFelisOnly />}>

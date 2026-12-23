@@ -53,8 +53,7 @@ public final class ProxyStatsTest {
                         + ", server-list refreshes failed=0, waiting now=0",
                 ProxyStats.line(10, noCalls.window(), w2, 0));
 
-        // One felis-api call and nothing else is still worth a line: a single POST to a
-        // port nobody listens on (POST is never retried, so exactly one attempt).
+        // A POST is never retried, so a port nobody listens on counts exactly one attempt.
         int closed;
         try (ServerSocket probe = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
             closed = probe.getLocalPort();

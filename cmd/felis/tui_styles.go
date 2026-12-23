@@ -13,7 +13,6 @@ var (
 	cBgDark  = lipgloss.Color("236") // dark gray background
 	cWhite   = lipgloss.Color("15")
 
-	// Card styles
 	tuiCardStyle = lipgloss.NewStyle().
 			Border(lipgloss.RoundedBorder()).
 			BorderForeground(cDim).

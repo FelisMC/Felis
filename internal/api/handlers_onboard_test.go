@@ -17,8 +17,7 @@ func seedBindAPI(t *testing.T) (*API, *fakeRepo) {
 	return api, repo
 }
 
-// mintBindCode stores a live Bind Code for uuid/authSource, mirroring the internal
-// mint (handleCreateLinkCode → CreateLinkCode).
+// mintBindCode mirrors the internal mint (handleCreateLinkCode).
 func mintBindCode(t *testing.T, api *API, repo *fakeRepo, code, uuid, authSource string) {
 	t.Helper()
 	if err := repo.CreateLinkCode(t.Context(), code, uuid, authSource, api.now().Add(LinkCodeTTL)); err != nil {
@@ -26,7 +25,6 @@ func mintBindCode(t *testing.T, api *API, repo *fakeRepo, code, uuid, authSource
 	}
 }
 
-// sessionCookieValue returns the raw felis_session cookie value set on w, or fails.
 func sessionCookieValue(t *testing.T, w *httptest.ResponseRecorder) string {
 	t.Helper()
 	for _, c := range w.Result().Cookies() {

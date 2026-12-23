@@ -5,7 +5,6 @@ import { FleetGrid } from "@/components/FleetGrid";
 import { webglAvailable } from "@/lib/webgl";
 import type { MyServerView } from "@/lib/types";
 
-// Use one WebGL renderer, pause while hidden, and dispose resources on unmount.
 // Without WebGL the renderer cannot be created, so the card falls back to the flat FleetGrid.
 
 interface Props {
@@ -37,8 +36,7 @@ function VoxelScene({ servers, onUnsupported }: Props & { onUnsupported: () => v
     camera.position.set(6, 5.5, 9);
     camera.lookAt(0, 0, 0);
 
-    // The probe can pass while the real context still fails (blocklisted GPU,
-    // context limit reached); three throws then, and the card goes flat.
+    // The probe can pass while the real context still fails (blocklisted GPU, context limit), and then three throws.
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });

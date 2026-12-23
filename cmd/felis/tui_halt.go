@@ -20,8 +20,7 @@ const (
 	haltDone                    // outcome card, or the empty/error terminal note
 )
 
-// haltListMsg carries the built cluster client and haltable server list (or the
-// failure of either) back from the async load.
+// haltListMsg carries the cluster client and haltable servers, or the failure to load either.
 type haltListMsg struct {
 	cl      client.Client
 	servers []haltableServer
@@ -181,9 +180,7 @@ func (m *haltModel) onPicked() (tea.Model, tea.Cmd) {
 	})
 }
 
-// exitCmd hands the outcome to the root: a load/perform error routes through the
-// root's error path, a real halt records the durable summary, and an empty fleet is
-// a benign cancel.
+// exitCmd routes an error to the root, records a real halt, and treats an empty fleet as a cancel.
 func (m *haltModel) exitCmd() tea.Cmd {
 	out, done, err := m.outcome, !m.empty && m.loadErr == nil, m.loadErr
 	return func() tea.Msg { return haltResultMsg{outcome: out, done: done, err: err} }

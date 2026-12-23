@@ -1,3 +1,2 @@
--- Migration step-up counts only for the session that gave it, for a few minutes (migrateConfirmWindow).
--- confirm_session holds that session's token hash.
+-- confirm_session is the token hash of the only session a migration step-up counts for.
 ALTER TABLE account_migrations ADD COLUMN confirm_session text;

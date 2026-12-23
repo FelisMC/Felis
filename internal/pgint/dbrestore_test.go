@@ -26,8 +26,7 @@ import (
 	"felis.lolicon.best/internal/store"
 )
 
-// Runs felis db backup and restore with the real pg_dump, pg_restore and psql against a real server.
-// FELIS_TEST_PG_EXEC, when set, is an argv prefix the tools run under, as production does.
+// FELIS_TEST_PG_EXEC, when set, is an argv prefix the PostgreSQL tools run under, as in production.
 
 const (
 	restoreRole = "felis_restore_pgint"
@@ -84,8 +83,7 @@ func newRestoreRig(t *testing.T) *restoreRig {
 	return r
 }
 
-// with runs fn on a pool of its own and closes it before returning: a restore
-// refuses to run while any other client is connected.
+// with closes its pool before returning, because a restore refuses to run beside any other client.
 func (r *restoreRig) with(t *testing.T, dsn string, fn func(*store.PostgresDriver)) {
 	t.Helper()
 	drv, err := store.Open(context.Background(), dsn)
@@ -97,8 +95,7 @@ func (r *restoreRig) with(t *testing.T, dsn string, fn func(*store.PostgresDrive
 	r.waitIdle(t)
 }
 
-// waitIdle waits for the database's last session to end: the server ends a
-// backend just after its client leaves.
+// waitIdle waits out the last session: the server ends a backend just after its client leaves.
 func (r *restoreRig) waitIdle(t *testing.T) {
 	t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); ; {
@@ -127,8 +124,7 @@ func (r *restoreRig) exec(t *testing.T, dsn string, stmts ...string) {
 	})
 }
 
-// seed fills the database the way a running install does, plus a table of
-// incompressible rows sorted last, so the dump is mostly data.
+// seed also adds a table of incompressible rows sorted last, so the dump is mostly data.
 func (r *restoreRig) seed(t *testing.T) {
 	t.Helper()
 	r.with(t, r.url, func(d *store.PostgresDriver) {
@@ -216,8 +212,7 @@ func diff(a, b map[string]string) []string {
 	return out
 }
 
-// change makes every kind of difference a restore must undo: rows removed,
-// added and edited, a sequence advanced, a table dropped, one created.
+// change makes every kind of difference a restore must undo.
 func (r *restoreRig) change(t *testing.T) {
 	t.Helper()
 	r.exec(t, r.url,
@@ -302,8 +297,7 @@ func TestDBRestoreRoundTrip(t *testing.T) {
 	if d := diff(want, r.fingerprint(t)); len(d) > 0 {
 		t.Fatalf("restored database differs from the bundle's: %v", d)
 	}
-	// The dump's own freshness record predates its bundle; the restore points
-	// the panel at the newest bundle on disk, the safety one.
+	// The dump's own freshness record predates its bundle, so the restore records the safety bundle, the newest on disk.
 	r.with(t, r.suURL, func(d *store.PostgresDriver) {
 		var raw []byte
 		if err := d.DB().QueryRow(`SELECT value FROM platform_settings WHERE key = $1`, dbbackup.StatusKey).Scan(&raw); err != nil {

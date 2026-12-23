@@ -14,8 +14,7 @@ export function opErrorText(op: FileOp["op"], e: FileOpError): string {
       return t(op === "unzip" ? "op_unzip_conflicts" : "op_task_conflicts", {
         count: e.conflict_count ?? e.conflicts?.length ?? 0,
       });
-    // A volume with nothing left leaves avail out of the error, the way the Job
-    // omits a zero.
+    // A full volume leaves avail out of the error, because the Job omits a zero.
     case "volume_full":
       return e.need !== undefined
         ? t("op_volume_full", { need: formatBytes(e.need), avail: formatBytes(e.avail ?? 0) })
@@ -26,8 +25,7 @@ export function opErrorText(op: FileOp["op"], e: FileOpError): string {
     case "archive_symlink":
     case "type_conflict":
       return t(e.code, { entry });
-    // The Job's reason rides in the message; a deadline and a memory kill are
-    // the ones worth their own words.
+    // The Job's reason is in the message; only a deadline and a memory kill get their own words.
     case "job_failed":
       if (e.message.includes("OOMKilled")) return op === "unzip" ? t("job_out_of_memory_unzip") : t("job_out_of_memory");
       return e.message.includes("DeadlineExceeded") ? t("job_timed_out") : t("job_failed");

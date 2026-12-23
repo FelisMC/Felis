@@ -10,8 +10,7 @@ CREATE TABLE op_login_requests (
   approved_by text REFERENCES users(id)               -- the approving admin's web account
 );
 
--- ListPendingOpLogins serves the in-game admin's approval prompt: live rows
--- only (pending, unconsumed, unexpired), oldest first.
+-- The in-game approval prompt lists live rows only, oldest first.
 CREATE INDEX idx_op_login_requests_pending
   ON op_login_requests (created_at)
   WHERE consumed_at IS NULL AND approved_at IS NULL;

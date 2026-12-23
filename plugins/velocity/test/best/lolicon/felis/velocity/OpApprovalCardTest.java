@@ -53,14 +53,12 @@ public final class OpApprovalCardTest {
                 text(OpApprovalCard.lines(REQ, "abc123", false, 59)));
     }
 
-    // The button only fills the command up to the name: clicking it must not approve,
-    // and must not type the name for the admin.
+    // The button only fills the command up to the name, so clicking it cannot approve.
     private static void buttonLeavesTheNameToTheAdmin() {
         List<Component> card = OpApprovalCard.lines(REQ, "abc123", false, 0);
         Component button = card.get(card.size() - 1).children().get(0);
         assertEq("button colour", NamedTextColor.GREEN, button.color());
-        // Action and text are compared as plain values: ClickEvent#toString needs
-        // examination-string, which is not on this test's classpath.
+        // Compared as plain values, because ClickEvent#toString needs examination-string, which this classpath leaves out.
         ClickEvent click = button.clickEvent();
         assertEq("button only fills the chat box", ClickEvent.Action.SUGGEST_COMMAND, click.action());
         assertEq("button fills the command up to the name", "/felis web op approve abc123 ",
@@ -94,7 +92,6 @@ public final class OpApprovalCardTest {
         assertEq("60s", "1 min ago", OpApprovalCard.age(60, false));
         assertEq("599s", "9 分钟前", OpApprovalCard.age(599, true));
     }
-
 
     private static List<String> text(List<Component> card) {
         List<String> out = new ArrayList<>();

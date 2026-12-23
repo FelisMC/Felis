@@ -19,8 +19,7 @@ import { cn } from "@/lib/utils";
 
 // Retirement holds the server stopped; only administrators can cancel deletion.
 
-/** RetiringBadge stands in for the start/stop control of a server with a pending
- *  retirement: nothing can start it until the request is cancelled or done. */
+/** RetiringBadge replaces the start/stop control, because nothing can start a server with a pending retirement. */
 export function RetiringBadge({ retiring, className }: { retiring: RetireState; className?: string }) {
   const { t } = useTranslation("servers");
   return (

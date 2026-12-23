@@ -97,8 +97,7 @@ final class FelisVelocityConfig {
         return lobbyServer;
     }
 
-    // panelHostname is the player web-panel host, falling back to console.<root-domain>;
-    // null when neither is configured.
+    // panelHostname falls back to console.<root-domain>, and is null when neither is configured.
     String panelHostname() {
         if (panelHostname != null) {
             return panelHostname;
@@ -106,8 +105,7 @@ final class FelisVelocityConfig {
         return rootDomain == null ? null : "console." + rootDomain;
     }
 
-    // adminHostname is the staff op.console host, falling back to op.console.<root-domain>;
-    // null when neither is configured.
+    // adminHostname falls back to op.console.<root-domain>, and is null when neither is configured.
     String adminHostname() {
         if (adminHostname != null) {
             return adminHostname;

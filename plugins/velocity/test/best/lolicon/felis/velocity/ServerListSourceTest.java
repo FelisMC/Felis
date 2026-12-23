@@ -171,7 +171,6 @@ public final class ServerListSourceTest {
         throw new AssertionError("a bare array is not a server list");
     }
 
-
     private static List<ServerView> fetch() throws LinkException {
         List<ServerView> a = answer;
         if (a == null) {

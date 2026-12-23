@@ -177,4 +177,3 @@ export function ScheduleRow({
     </li>
   );
 }
-

@@ -1,6 +1,5 @@
 #!/bin/bash
-# Run after installer install, rerun, release, and upgrade scenarios.
-# A rerun must also leave the proxy running (it restarts only when what it runs changed) and keep every earlier answer.
+# Run after every install, rerun, release and upgrade; a rerun must also keep the proxy running and every earlier answer.
 set -euo pipefail
 
 phase="${1:?usage: e2e_check.sh install|rerun|release|upgrade}"
@@ -40,8 +39,6 @@ check "felis-api is ready (database and cluster reachable)" \
   curl -sf --retry 10 --retry-delay 3 --retry-all-errors -o /dev/null "http://${internal}/readyz"
 
 check "k3s is active" systemctl is-active --quiet k3s
-# pod_psql runs one statement in the database's pod, over its socket, as the felis role on
-# the felis database.
 pod_psql() {
   "${KUBECTL[@]}" -n felis exec -i deploy/felis-postgres -c postgres -- \
     psql -X -q -At -v ON_ERROR_STOP=1 -U felis -d felis -c "$1"
@@ -134,8 +131,7 @@ if [ "$phase" != release ]; then
   fi
 fi
 
-# A status ping is the proxy's own answer (ping passthrough is off), so it proves the JRE,
-# Velocity and its config without a login gate or a Mojang account.
+# The proxy answers a status ping itself, so it proves the JRE, Velocity and its config without a Mojang account.
 ping_proxy() {
   python3 - <<'EOF'
 import json, socket, struct, sys

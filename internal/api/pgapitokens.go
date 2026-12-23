@@ -28,7 +28,7 @@ func (p *PGRepo) CreateAPIToken(ctx context.Context, t *APIToken, hash string, l
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	defer tx.Rollback()
 
 	var one int
 	if err := tx.QueryRowContext(ctx,

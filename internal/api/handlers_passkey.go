@@ -64,8 +64,7 @@ type VerifiedAssertion struct {
 var errPasskeyUnavailable = newError(http.StatusServiceUnavailable, "passkey_unavailable",
 	"passkey subsystem is not configured")
 
-// errPasskeyClonedAuthenticator and errPasskeyUserNotVerified are internal: login doors answer with the
-// generic passkey_login_invalid so probers learn nothing, and audit them distinctly.
+// Login doors answer both of these with the generic passkey_login_invalid and tell them apart only in the audit log.
 var errPasskeyClonedAuthenticator = errors.New("passkey assertion rejected: clone warning")
 
 var errPasskeyUserNotVerified = errors.New("passkey assertion rejected: user not verified")
@@ -95,8 +94,7 @@ func passkeyUserFor(p *Principal, creds []PasskeyCredential) PasskeyUser {
 	return PasskeyUser{ID: p.UserID, Name: label, DisplayName: label, Credentials: creds}
 }
 
-// unwrapPublicKey strips the {"publicKey": {...}} envelope; the panel reads register and username-login
-// options flat. Discoverable login keeps the envelope.
+// unwrapPublicKey strips the {"publicKey": …} envelope, which the panel expects only on discoverable login.
 func unwrapPublicKey(options json.RawMessage) json.RawMessage {
 	var env struct {
 		PublicKey json.RawMessage `json:"publicKey"`
@@ -119,8 +117,7 @@ func optionsChallenge(options json.RawMessage) (string, error) {
 	return canonicalChallenge(env.PublicKey.Challenge)
 }
 
-// assertionChallenge reads the challenge from response.clientDataJSON; it only selects the ceremony,
-// the verifier checks the signature.
+// assertionChallenge only selects the ceremony; the verifier checks the signature.
 func assertionChallenge(assertion json.RawMessage) (string, error) {
 	var body struct {
 		Response struct {
@@ -339,8 +336,7 @@ type passkeyLoginBeginRequest struct {
 	Email string `json:"email"`
 }
 
-// handlePasskeyLoginBegin keeps each account's live login challenges side by side, so a stranger's begin
-// never cancels the owner's; finish consumes the one the assertion signed.
+// handlePasskeyLoginBegin keeps an account's live challenges side by side, so a stranger's begin never cancels the owner's.
 func (a *API) handlePasskeyLoginBegin(w http.ResponseWriter, r *http.Request) {
 	if !localAuthEnabled(r.Context(), a.Repo) {
 		writeError(w, r, newError(http.StatusForbidden, "local_auth_disabled",

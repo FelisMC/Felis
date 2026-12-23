@@ -58,8 +58,7 @@ func leadLoops(ctx context.Context, cs kubernetes.Interface, namespace string, l
 	}
 }
 
-// leaseIdentity names this process in the lease: its pod and a random tag, so a pod that
-// restarts in place is a new holder.
+// leaseIdentity adds a random tag to the pod name, so a pod that restarts in place is a new holder.
 func leaseIdentity() string {
 	host, _ := os.Hostname()
 	var b [4]byte
@@ -67,8 +66,7 @@ func leaseIdentity() string {
 	return host + "-" + hex.EncodeToString(b[:])
 }
 
-// podNamespace is the namespace this pod runs in, read from its service account mount,
-// else the control namespace.
+// podNamespace reads the service account mount, else falls back to the control namespace.
 func podNamespace() string {
 	raw, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/namespace")
 	if ns := strings.TrimSpace(string(raw)); err == nil && ns != "" {

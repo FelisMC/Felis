@@ -1,4 +1,4 @@
-// Mirror of the felis-api external-face JSON. Kept narrow: only the fields the panel renders, so the UI never depends on internal shapes.
+// Only the fields of the felis-api JSON the panel renders.
 
 // JSON is unvalidated at runtime; phase maps still need an unknown-value fallback.
 export type Phase =
@@ -87,7 +87,6 @@ export interface MyServerView {
   memoryBytes?: number;
   name: string;
   subdomain: string;
-  /** Whether the caller owns it. */
   owned: boolean;
   /** Whether the caller may claim this server (unowned + linked + quota). */
   claimable: boolean;
@@ -146,21 +145,17 @@ export interface ServerStatus {
   hibernation?: ServerHibernation;
   /** True while the operator cannot read the player count; idle stop waits. */
   playerCountUnknown?: boolean;
-  /** True when the CR is labelled forwarding=legacy: the proxy forwards this
-   *  server's players BungeeCord-style (a 1.8 backend behind ViaVersion). */
+  /** The proxy forwards this server's players BungeeCord-style, for a 1.8 backend behind ViaVersion. */
   legacyForwarding?: boolean;
   /** How often the operator recreated the pod of this start after it timed out. */
   autoRestarts?: number;
-  /** True for a Failed server no automatic retry will bring up; a Failed server
-   *  without it is still in its restart backoff. */
+  /** True for a Failed server no automatic retry will bring up; without it the server is in its restart backoff. */
   startGaveUp?: boolean;
-  /** A platform system server the reaper never touches, so it cannot be given
-   *  up or deleted. Owner and admin view only. */
+  /** A system server, which cannot be given up or deleted; owner and admin view only. */
   reaperExempt?: boolean;
-  /** The server software of a runtime-image server; absent for a server image.
-   *  Owner and admin view only. */
+  /** Absent for a server image; owner and admin view only. */
   software?: ServerSoftware;
-  /** A pending retirement. Owner and admin view only. */
+  /** Owner and admin view only. */
   retiring?: RetireState;
   /** Owner and admin view only. */
   tags?: string[];
@@ -298,8 +293,7 @@ export interface ServerSoftware {
   forwarding: "velocity" | "none";
 }
 
-/** SoftwareRequest picks server software for a create or patch: build defaults
- *  to the recommended one, java to the runtime the version needs. */
+/** build defaults to the recommended one, java to the runtime the version needs. */
 export interface SoftwareRequest {
   type: SoftwareType;
   minecraftVersion?: string;
@@ -339,8 +333,7 @@ export interface QuotaLimits {
   max_storage_gb?: number;
 }
 
-/** ServerQuota is GET /me/server-quota: the quota in force for the caller and
- *  whether they can create a server under it. */
+/** ServerQuota is GET /me/server-quota. */
 export interface ServerQuota {
   source: "" | "user" | "default";
   limits: QuotaLimits | null;
@@ -402,8 +395,7 @@ export interface AccessResult {
   output: string;
 }
 
-// Parsed player lists may be empty on custom servers; retain raw RCON output.
-// online can therefore be greater than players.length: show the count, and fall back to output for names.
+// online can exceed players.length on a server whose list format is not parsed; output then holds the names.
 export interface PlayersResult {
   name: string;
   online: number;
@@ -412,8 +404,6 @@ export interface PlayersResult {
   output: string;
 }
 
-/** KickResult echoes a successful kick. Kick is a single verb (no add/remove), so
- *  unlike AccessResult it carries no `action` — just the player and raw reply. */
 export interface KickResult {
   name: string;
   player: string;
@@ -450,8 +440,7 @@ export interface QuotaExcess {
   after: number;
 }
 
-/** GET and POST /servers/{name}/assignment: `owner_id` is the current owner in a
- *  preview (empty when unclaimed) and the new owner after an assignment. */
+/** `owner_id` is the current owner in a preview (empty when unclaimed) and the new owner after an assignment. */
 export interface ServerAssignment {
   name: string;
   owner_id: string;
@@ -508,14 +497,11 @@ export interface BackupView {
   expires_at: string;
   // Corrupt archives remain visible but restoration rejects with backup_corrupt.
   corrupt?: boolean;
-  /** When the reaper last read the archive back intact. Absent until the first
-   *  read-back after it was written. */
+  /** Absent until the reaper first reads the archive back intact. */
   verified_at?: string;
-  /** How many entries of the world were not plain files or directories
-   *  (symlinks, sockets) and so are not in the archive. */
+  /** World entries left out of the archive because they are not plain files or directories. */
   skipped_entries?: number;
-  /** The server software the world ran on when it was archived; absent for a
-   *  server image or an older backup. */
+  /** Absent for a server image or an older backup. */
   software?: Pick<ServerSoftware, "type" | "minecraftVersion" | "build">;
 }
 
@@ -531,11 +517,9 @@ export interface ServerJob {
   then_restore?: string;
   then_restore_reason?: string;
   restore_backup_id?: string;
-  /** A backup felis-api took on its own: the daily restore point of a world
-   *  played since its last one, taken once the server stops. */
+  /** The restore point felis-api takes daily once a world played since its last one stops. */
   scheduled?: boolean;
 }
-
 
 // Export tickets are single-use and bound to the requesting viewer.
 export interface ExportTicket {
@@ -549,7 +533,6 @@ export interface ExportStatus {
   state: "pending" | "ready" | "failed";
   message?: string;
 }
-
 
 export type ScheduleStepType = "command" | "delay" | "start" | "stop" | "restart" | "kill" | "backup";
 /** One step of a run; `command` and `seconds` belong to the command and delay steps only. */
@@ -659,8 +642,7 @@ export interface CreateServerRequest {
   ownerId?: string;
 }
 
-/** SelfCreateRequest is POST /me/servers: a server of the caller's own, always
- *  server software, within their quota. */
+/** SelfCreateRequest is POST /me/servers: always server software, within the caller's quota. */
 export interface SelfCreateRequest {
   name: string;
   subdomain: string;
@@ -691,8 +673,7 @@ export interface AuthSourceConfig {
   enabled: boolean;
 }
 
-/** MailSettings is the relay in force (GET /settings/smtp): the Owner's, felis.toml's, or none.
- *  The password never comes back; password_set says whether one is stored. */
+/** MailSettings is the relay in force (GET /settings/smtp); password_set stands in for the password, which never comes back. */
 export interface MailSettings {
   source: "panel" | "host" | "none";
   host: string;
@@ -717,8 +698,7 @@ export interface MailSettingsRequest {
   revision: string;
 }
 
-/** RetiredAuthSource is a deleted source's tag with the endpoint it pointed at; the tag
- *  can be added again only with that endpoint. */
+/** A deleted source's tag can be added again only with the endpoint it pointed at. */
 export interface RetiredAuthSource {
   tag: string;
   url: string;
@@ -761,15 +741,13 @@ export interface ApiError {
   retry_after?: number;
 }
 
-// Keep snake_case JSON keys aligned with GET /me.
-// Use server-computed is_admin for authorization display; role is a label only.
+// Use the server-computed is_admin for authorization display; role is a label only.
 export interface Identity {
   user_id: string;
   email: string;
   role: "user" | "admin" | "owner";
   is_admin: boolean;
-  /** Server-computed Principal.IsOwner() — true only for the platform-level
-   *  owner account (one above admin). Owners get user management; admins don't. */
+  /** Computed by the server; owners get user management, administrators do not. */
   is_owner: boolean;
   email_verified?: boolean;
   passkey_available?: boolean;
@@ -785,8 +763,7 @@ export interface BindResult {
 
 export type BuildStatus = "pending" | "building" | "succeeded" | "failed" | "cancelled";
 
-/** ServerFileEntry mirrors fileedit.Entry — one row of a world-directory listing
- *  (GET /servers/{name}/files). */
+/** ServerFileEntry mirrors fileedit.Entry. */
 export interface ServerFileEntry {
   name: string;
   size: number;
@@ -985,8 +962,6 @@ export interface ContextUploadProgress {
   max_context_bytes: number;
 }
 
-/** SubmissionListParams picks one page of a submission list (server-side filter
- *  and paging; the scope is the endpoint, never a parameter). */
 export interface SubmissionListParams {
   status?: SubmissionStatus;
   query?: string;
@@ -994,8 +969,7 @@ export interface SubmissionListParams {
   offset?: number;
 }
 
-/** SubmissionPage is one page of a submission list: total counts the rows that
- *  match status and query, counts the scope's rows per status regardless. */
+/** total counts the rows that match status and query; counts covers the whole scope per status. */
 export interface SubmissionPage {
   submissions: Submission[];
   total: number;
@@ -1006,7 +980,6 @@ export interface UpdateWindow {
   start: string | null;
   end: string | null;
 }
-
 
 export type DBBackupLabel = "daily" | "pre-migrate" | "pre-restore" | "offsite" | "manual";
 
@@ -1031,7 +1004,6 @@ export interface DBBackupStatus {
   stale: boolean;
   max_age_seconds: number;
 }
-
 
 export type UpdateComponentState = "current" | "available" | "unknown" | "unreadable" | "pinned";
 
@@ -1063,7 +1035,6 @@ export interface UpdateReport {
   max_age_seconds: number;
 }
 
-
 export interface UserView {
   id: string;
   username: string;
@@ -1090,8 +1061,6 @@ export interface UserDetail extends UserView {
   linked_accounts?: LinkedAccount[];
 }
 
-/** CreateUserRequest mirrors handlers_users.go createUserRequest — passwordless:
- *  the new account signs in via email-OTP / passkey / bind code, never a password. */
 export interface CreateUserRequest {
   username: string;
   email?: string;
@@ -1106,8 +1075,7 @@ export interface PatchUserRequest {
 
 export interface QuotaView {
   user_id: string;
-  /** True when the user has a quota of their own; otherwise every cap is
-   *  absent and the default quota (when on) applies to them. */
+  /** False means the default quota, when on, applies and every cap is absent. */
   custom: boolean;
   max_servers?: number | null;
   max_cpu_milli?: number | null;
@@ -1252,15 +1220,14 @@ export interface PublicBranding {
   background: string | null;
 }
 
-/** The watchdog heartbeat setting (GET/PUT/DELETE /settings/heartbeat): only the URL's
- *  scheme and host are shown. */
+/** Only the heartbeat URL's scheme and host are shown. */
 export interface HeartbeatSettings {
   set: boolean;
   display: string;
   revision: string;
 }
 
-/** One audit log row (GET /platform/audit). Columns without a value are null. */
+/** Columns without a value are null. */
 export interface AuditEntry {
   id: number;
   created_at: string;

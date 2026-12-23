@@ -5,8 +5,7 @@ export function conflictCount(op: FileOp | null): number {
   return op?.error?.conflict_count ?? op?.error?.conflicts?.length ?? 0;
 }
 
-// ConflictList names the files an extraction would replace. The op carries the
-// first ones and the full count; the rest are counted.
+// ConflictList names the first files an extraction would replace, all the op carries, and counts the rest.
 export function ConflictList({ op }: { op: FileOp | null }) {
   const { t } = useTranslation("files");
   const listed = op?.error?.conflicts ?? [];

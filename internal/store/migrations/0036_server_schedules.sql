@@ -1,4 +1,3 @@
--- Scheduled console commands and restart, stop, start or backup actions for a server.
 -- owner_id is the owner when saved; the runner disables a schedule once the server has another owner.
 CREATE TABLE server_schedules (
   id             bigserial PRIMARY KEY,

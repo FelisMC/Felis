@@ -38,7 +38,7 @@ export function MigrationCard({ userId, hasPasskey }: { userId?: string; hasPass
     }
   }
 
-  // Step-up passkey confirm. The migrate begin returns go-webauthn's raw {"publicKey": ...} document, so the inner object is read here.
+  // The migrate begin returns go-webauthn's raw {"publicKey": ...} document, so the inner object is read here.
   function confirmWithPasskey() {
     void run(async () => {
       const options = await api.migrateConfirmPasskeyBegin();
@@ -149,8 +149,7 @@ export function MigrationCard({ userId, hasPasskey }: { userId?: string; hasPass
                 onSubmit={(e) => {
                   e.preventDefault();
                   void run(async () => {
-                    // Reload either way: a refusal usually means the confirmation
-                    // lapsed, and the status then asks for the step-up again.
+                    // Reload either way, because a refusal usually means the confirmation lapsed and the step-up is due again.
                     try {
                       setIssued(await api.migrateIssueCode(targetId.trim()));
                     } finally {
@@ -245,4 +244,3 @@ export function MigrationCard({ userId, hasPasskey }: { userId?: string; hasPass
     </Card>
   );
 }
-

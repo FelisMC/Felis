@@ -77,8 +77,7 @@ func TestBackupJobMountsTwoPVCsPlusConfigSecretOnly(t *testing.T) {
 		t.Errorf("PVC volumes = %d, want exactly 2 (world + backup)", pvcVols)
 	}
 
-	// World read-only (backup never mutates the world), backup read-write (the
-	// archive is written into it) — the mirror image of the restore Job.
+	// The mirror image of the restore Job: a backup never changes the world and writes the archive.
 	world := mountByName(t, spec.Containers[0].VolumeMounts, worldVolume)
 	if !world.ReadOnly {
 		t.Error("world mount must be read-only — a backup only reads the world")
@@ -92,8 +91,7 @@ func TestBackupJobMountsTwoPVCsPlusConfigSecretOnly(t *testing.T) {
 		t.Error("config Secret mount must be read-only")
 	}
 
-	// The world PVC volume itself is also declared read-only so the RWO claim is
-	// requested read-only (defense in depth beyond the mount flag).
+	// The claim itself is requested read-only too, beyond the mount flag.
 	for _, v := range spec.Volumes {
 		if v.PersistentVolumeClaim != nil && v.PersistentVolumeClaim.ClaimName == "world-survival-0" && !v.PersistentVolumeClaim.ReadOnly {
 			t.Error("world PVC volume source must be read-only")

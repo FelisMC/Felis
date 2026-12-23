@@ -37,8 +37,7 @@ const (
 	ExperienceConfigFile = "felis-experience.json"
 )
 
-// IsSystemServer identifies platform services whose reserved names may be managed
-// by staff, but never created or claimed through player-facing routes.
+// IsSystemServer names servers staff may manage but no player-facing route may create or claim.
 func IsSystemServer(name string) bool {
 	return name == SystemLoginServer || name == SystemLobbyServer
 }

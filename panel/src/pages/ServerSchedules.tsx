@@ -23,14 +23,11 @@ export function ServerSchedules() {
   const { isAdmin, loading: tierLoading } = useTier();
   const statusQ = useAsync(() => api.status(name), [name]);
   const mineQ = useAsync(() => (isAdmin ? Promise.resolve([]) : api.myServers()), [isAdmin, name]);
-  // Ownership resolves from /me/servers for a non-admin; the list is read only
-  // once the viewer is known to own the server (the route answers 403 otherwise).
+  // The list is read only once the viewer is known to own the server, because the route answers 403 otherwise.
   const pending = ownershipPending(tierLoading, isAdmin, mineQ.data, mineQ.error);
   const owned = statusQ.data ? canManageRole(resolveServerAccessRole(isAdmin, statusQ.data, mineQ.data, name)) : false;
   const listQ = useAsync(() => (owned ? api.listSchedules(name) : Promise.resolve(null)), [name, owned]);
-  // A run in progress steps on every few seconds (and takes the server with it),
-  // so both reads follow it closely; otherwise slowly, for the next runs and the
-  // results of runs that came due.
+  // A run in progress advances every few seconds and takes the server with it, so both reads follow it closely.
   const running = (listQ.data?.schedules ?? []).some((s) => s.run_state !== "");
   const pollMs = running ? STATUS_POLL_FAST_MS : STATUS_POLL_SLOW_MS;
   usePolling(statusQ.reload, pollMs);
@@ -71,7 +68,6 @@ export function ServerSchedules() {
       listQ.reload();
     }
   }
-
 
   if (statusQ.loading && !statusQ.data) {
     return (

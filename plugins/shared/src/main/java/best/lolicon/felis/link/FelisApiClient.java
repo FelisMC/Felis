@@ -17,13 +17,11 @@ import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.regex.Pattern;
 
-// API failures preserve HTTP status; wake uses 403 for policy, 429 for cooldown, and 503 for capacity.
-// Validate every path segment before sending requests built from plugin or chat input.
+// A LinkException keeps the HTTP status; wake answers 403 for policy, 429 for cooldown and 503 for capacity.
 public final class FelisApiClient {
     // Mirrors internal/naming.serverNameRE plus its no-leading/trailing-dash rule.
     private static final Pattern SERVER_NAME = Pattern.compile("^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$");
-    // Answers a second GET can outlive: felis-api restarting behind its Service, or a
-    // gateway with no ready endpoint.
+    // Answers a second GET can outlive: felis-api restarting behind its Service, or a gateway with no ready endpoint.
     private static final Set<Integer> RETRY_STATUSES = Set.of(502, 503, 504);
     private static final int RETRY_PAUSE_MIN_MILLIS = 100;
     private static final int RETRY_PAUSE_JITTER_MILLIS = 300;
@@ -48,12 +46,10 @@ public final class FelisApiClient {
         return EntryPolicy.fromJson(getObject("/api/v1/internal/settings/entry-policy", 200));
     }
 
-    /** listServers returns the lifecycle view of every MinecraftServer (GET /servers). */
     public List<ServerView> listServers() throws LinkException {
         return ServerView.listFrom(getObject("/api/v1/servers", 200));
     }
 
-    /** serverStatus reads one server's current lifecycle view (internal status). */
     public ServerView serverStatus(String name) throws LinkException {
         return ServerView.fromJson(getObject("/api/v1/internal/servers/" + serverSegment(name) + "/status", 200));
     }
@@ -66,7 +62,7 @@ public final class FelisApiClient {
         return ServerView.fromJson(postObject("/api/v1/internal/servers/" + serverSegment(name) + "/wake", body, 202));
     }
 
-    /** reportJoin tells felis-api a real player joined name: it bumps last_active_at against the reaper and appends the UUID to the allowlist. Expects 204. */
+    /** reportJoin counts as activity for the reaper and adds the UUID to the server's allowlist. */
     public void reportJoin(String name, UUID mcUuid) throws LinkException {
         Objects.requireNonNull(name, "name");
         Objects.requireNonNull(mcUuid, "mcUuid");
@@ -78,8 +74,7 @@ public final class FelisApiClient {
         }
     }
 
-    // Claim checks ownership and quota; the subsequent wake separately enforces autostart policy.
-    // Use the connection's verified UUID, never client-supplied identity.
+    // Pass the connection's verified UUID, never one the client supplied; the later wake enforces the start policy separately.
     public void claim(String name, UUID mcUuid) throws LinkException {
         Objects.requireNonNull(name, "name");
         Objects.requireNonNull(mcUuid, "mcUuid");
@@ -87,7 +82,7 @@ public final class FelisApiClient {
         Map<?, ?> res = postObject("/api/v1/internal/servers/" + serverSegment(name) + "/claim", body, 200);
         Object claimed = res.get("claimed");
         if (!(claimed instanceof Boolean) || !((Boolean) claimed)) {
-            // A 200 that does not affirm the claim is a contract breach, not a refusal: every refusal already threw above. Fail loud rather than wake a server the caller does not own.
+            // Every refusal already threw above, so a 200 without the claim must not wake a server the caller does not own.
             throw new LinkException(200, "bad_response", "claim returned 200 without claimed=true");
         }
     }
@@ -139,7 +134,6 @@ public final class FelisApiClient {
     }
 
     // Only linked administrators can inspect pending staff sign-ins.
-    // requestId is percent-encoded here; the Velocity command validates its charset before calling.
     public OpLoginView opLoginShow(String requestId, UUID approverUuid) throws LinkException {
         Objects.requireNonNull(requestId, "requestId");
         Objects.requireNonNull(approverUuid, "approverUuid");
@@ -161,8 +155,7 @@ public final class FelisApiClient {
         return OpLoginView.fromJson(res);
     }
 
-    // Begin migration with the verified in-game UUID; web step-up and code redemption supply further proof.
-    // A 201 migration response must affirm started:true.
+    // The in-game UUID only begins a migration; web step-up and code redemption supply further proof.
     public void migrateStart(UUID mcUuid) throws LinkException {
         Objects.requireNonNull(mcUuid, "mcUuid");
         String body = "{\"mc_uuid\":\"" + mcUuid + "\"}";
@@ -172,7 +165,6 @@ public final class FelisApiClient {
             throw new LinkException(201, "bad_response", "migrate start returned 201 without started=true");
         }
     }
-
 
     // Reject invalid server segments without echoing untrusted names.
     static String serverSegment(String name) throws LinkException {
@@ -192,8 +184,7 @@ public final class FelisApiClient {
         return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
     }
 
-    // Retry safe GETs once for connection failures or 502/503/504; never retry potentially committed POSTs.
-    // Do not retry timed-out GETs; jitter other retries to avoid synchronized bursts.
+    // Only GETs are retried, once and with jitter, because a POST may have been committed; a timed-out GET is not.
     private Map<?, ?> getObject(String path, int expect) throws LinkException {
         HttpRequest req = base(path).GET().build();
         try {
@@ -266,8 +257,7 @@ public final class FelisApiClient {
         }
     }
 
-    // A refused connection arrives as a ConnectException with no message; the class
-    // name keeps the log line from reading "could not reach felis-api: null".
+    // A refused connection arrives as a ConnectException with no message, so the class name is logged instead.
     private static LinkException transportError(IOException e) {
         String why = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
         return new LinkException(0, "transport_error", "could not reach felis-api: " + why, e);

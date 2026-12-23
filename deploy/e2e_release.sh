@@ -49,8 +49,7 @@ find_release() {
   printf 'tag=%s\nbinary=%s\nsums=%s\n' "$tag" "$binary" "$sums" >> "${GITHUB_OUTPUT:-/dev/stdout}"
 }
 
-# check_own: a release's installer, however old, downloads the release's binary when the
-# release publishes one, and says so in the same words.
+# check_own: a release's installer downloads the release's binary when the release publishes one, and says so.
 check_own() {
   local log="$1"
   if [ "${BINARY:-}" != yes ]; then
@@ -60,9 +59,7 @@ check_own() {
   has "the release's installer installed the release's binary" "installed ${ASSET} ${TAG} at ${HOST_BIN}" "$log"
 }
 
-# check_readme: this commit's installer takes everything from a release that publishes its
-# SHA256SUMS and builds nothing on the host; from one without, it builds the tag from source
-# and says why.
+# check_readme: this commit's installer builds a release from source only when it publishes no SHA256SUMS, and says why.
 check_readme() {
   local log="$1" role
   if [ "${BINARY:-}" = yes ] && [ "${SUMS:-}" = yes ]; then

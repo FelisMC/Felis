@@ -6,8 +6,7 @@ export const SUPPORTED_LANGUAGES = ["en-US", "zh-CN"] as const;
 /** Written only when the user selects a language, so a stored value is always their own choice. */
 export const LANGUAGE_STORAGE_KEY = "felis-lang";
 
-/** panelLanguage maps a detected language code onto a shipped translation, or
- *  returns it unchanged for i18next to pass over. */
+/** panelLanguage returns an unknown code unchanged for i18next to pass over. */
 export function panelLanguage(code: string): string {
   const base = code.trim().toLowerCase().split(/[-_]/)[0];
   if (base === "zh") return "zh-CN";

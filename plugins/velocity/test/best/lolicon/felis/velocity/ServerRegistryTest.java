@@ -127,8 +127,7 @@ public final class ServerRegistryTest {
         assertAddr("a non-numeric port is not a port", "backend:x", 25565,
                 ServerRegistry.parseAddress("backend:x"));
 
-        // The server-list MOTD reads a failed start before desiredState Running,
-        // which a failed start still holds.
+        // A failed start still holds desiredState Running, so the MOTD must read the failure first.
         assertEq("motd: up", "在线 / online", MotdResponder.statusLine(up("a", "a", "10.43.0.1:25565")));
         assertEq("motd: starting", "启动中… / starting…", MotdResponder.statusLine(
                 new ServerView("a", "a", "Starting", false, "ownerOnly", "Running", "fallback", "login", 0, 0)));
@@ -142,8 +141,7 @@ public final class ServerRegistryTest {
         assertEq("motd: retries spent", "启动失败，等服主处理 / failed to start — the owner has to restart it",
                 MotdResponder.statusLine(gaveUp));
         assertEq("motd: retries spent is red", NamedTextColor.RED, MotdResponder.statusColor(gaveUp));
-        // A server that is down says who can wake it: a stranger reading "join to start" on
-        // an ownerOnly server joined only to be refused.
+        // A stopped server says who can wake it, so a stranger does not join an ownerOnly server only to be refused.
         assertEq("motd: stopped, ownerOnly", "已停止，仅服主与协作者可启动 / stopped — only the owner and collaborators can start it",
                 MotdResponder.statusLine(down("a", "a")));
         assertEq("motd: stopped, public", "已停止，加入即启动 / stopped — join to start",

@@ -42,7 +42,6 @@ type APIToken struct {
 	UserID     string     `json:"-"`
 }
 
-// newAPIToken returns the key, its displayed prefix and the hash that is stored.
 func newAPIToken() (key, prefix, hash string, err error) {
 	var b [32]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -65,7 +64,6 @@ func newTokenID() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
-// bearerAPIToken reports an API key carried in the Authorization header.
 func bearerAPIToken(r *http.Request) (string, bool) {
 	scheme, key, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 	if !ok || !strings.EqualFold(scheme, "Bearer") || !strings.HasPrefix(key, apiTokenPrefix) {

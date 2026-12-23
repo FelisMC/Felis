@@ -33,7 +33,7 @@ func (p *PGRepo) ListAudit(ctx context.Context, q AuditQuery) ([]AuditRecord, er
 		conds []string
 		args  []any
 	)
-	// Each ? in cond becomes the placeholder of v.
+	// Every question mark in cond becomes the placeholder of v.
 	where := func(cond string, v any) {
 		args = append(args, v)
 		conds = append(conds, strings.ReplaceAll(cond, "?", "$"+strconv.Itoa(len(args))))

@@ -5,8 +5,7 @@ import (
 	"sync"
 )
 
-// captureMailer is the OTPMailer seam under test: it records the last code so a
-// test can read the digits that production would only ever email out of band.
+// captureMailer records the last code, which production only ever sends by mail.
 type captureMailer struct {
 	mu          sync.Mutex
 	email, code string

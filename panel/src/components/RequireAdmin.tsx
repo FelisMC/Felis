@@ -3,8 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useTier } from "@/lib/tier";
 import { AccessUnknown, Loading, NotAuthorized } from "@/components/States";
 
-// Navigation guards supplement backend authorization on every data call.
-// Transient identity failures offer retry rather than denying administrator access.
+// Navigation guard only, since the API authorizes every call; a transient identity failure offers a retry instead of a refusal.
 export function RequireAdmin() {
   const { isAdmin, loading, identityError } = useTier();
   const { t } = useTranslation("common");

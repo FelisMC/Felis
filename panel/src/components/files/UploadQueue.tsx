@@ -16,8 +16,7 @@ interface Props {
   dir: string;
 }
 
-// UploadQueue shows each upload and what it waits on. A file already there asks
-// replace or skip on its own row, so a batch never overwrites anything unasked.
+// A file that already exists asks replace or skip on its own row, so a batch never overwrites anything unasked.
 export function UploadQueue({ uploads, dir }: Props) {
   const { t } = useTranslation("files");
   const { items } = uploads;
@@ -79,7 +78,7 @@ function UploadRow({
 }) {
   const { t } = useTranslation("files");
   const { file, state } = item;
-  // The body is all sent and the Job is landing it. A file sent in one request lands in seconds; one sent in parts is fetched by its Job afresh, which reports how far it has got.
+  // A file sent in parts is fetched again by its Job, which reports how far it has got.
   const landing = state === "uploading" && item.sent >= file.size;
   const written = landing && item.landing !== null && item.landing.total > 0 ? item.landing : null;
   let percent = 100;
@@ -166,8 +165,7 @@ function UploadRow({
               {t("upload_retry")}
             </Button>
           )}
-          {/* Once the body is all sent the Job may already be landing it, and
-              a cancel could no longer say whether the file changed. */}
+          {/* Once the body is all sent the Job may already be landing it, and a cancel could no longer say whether the file changed. */}
           {state !== "exists" && state !== "done" && !landing && (
             <Button
               size="icon-sm"

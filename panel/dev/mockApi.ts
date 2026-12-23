@@ -957,7 +957,6 @@ function server(
 
 const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
 
-// mockScan returns the stored scan of a seeded build.
 function mockScan(b: Build): BuildScan | null {
   const at = b.finished_at ?? b.created_at;
   if (b.id === "bld-2") {
@@ -4289,7 +4288,6 @@ async function handleServerRoute(ctx: SessionContext): Promise<boolean> {
   return false;
 }
 
-
 function mockSchedule(ctx: SessionContext, server: string, id: number, input: ScheduleInput, prev?: Schedule): Schedule {
   const enabled = input.enabled ?? true;
   return {
@@ -4396,9 +4394,7 @@ function preserveMockProperties(content: Buffer, original: Buffer): Buffer {
     value === MOCK_REDACTED_VALUE && values.has(key) ? prefix + values.get(key) : line));
 }
 
-// seedFiles is a Paper server's volume after a few days of play: the configs an
-// owner edits, plugin jars, a world and its logs. Sizes are real-looking, the
-// binary content is zeros.
+// seedFiles is a Paper server's volume after a few days of play, with realistic sizes and zeros for binary content.
 function seedFiles(serverName: string): MockTree {
   const tree: MockTree = new Map();
   const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
@@ -4459,8 +4455,6 @@ function seedFiles(serverName: string): MockTree {
   return tree;
 }
 
-// emptyVolume is a new server's world volume: nothing in it until its first start
-// or an upload.
 function emptyVolume(): MockTree {
   return new Map([["", { is_dir: true, data: Buffer.alloc(0), mod_time: new Date().toISOString() }]]);
 }
@@ -4617,9 +4611,7 @@ function parentPath(p: string): string {
   return i === -1 ? "" : p.slice(0, i);
 }
 
-// cleanFilePath is os.Root's containment in miniature: "." segments and empty
-// ones collapse, and ".." or an absolute path is 400 bad_path. null means the
-// response has been sent.
+// cleanFilePath mirrors os.Root's containment; null means the 400 bad_path response has been sent.
 function cleanFilePath(ctx: SessionContext, raw: string | null, allowRoot = false): string | null {
   if (raw === null || (raw === "" && !allowRoot)) {
     sendError(ctx.res, 400, "bad_request", "path is required");
@@ -5161,8 +5153,7 @@ function handleAccessMock(ctx: SessionContext, serverInfo: MockServer): boolean 
   return false;
 }
 
-// handleKickMock backs POST .../access/kick: charset-validate the player, drop them
-// from the online roster (so a reload reflects it), and echo {name, player, output}.
+// handleKickMock also drops the player from the online roster, so a reload reflects the kick.
 async function handleKickMock(
   ctx: SessionContext,
   serverInfo: MockServer,

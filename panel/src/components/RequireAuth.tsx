@@ -3,8 +3,7 @@ import { Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useTier } from "@/lib/tier";
 
-// Only 401 redirects to login; preserve the return page.
-// Transient identity failures retain user-side access while backend role checks remain authoritative.
+// Only 401 redirects to login; a transient identity failure keeps user-side access, since the API authorizes every call.
 export function RequireAuth() {
   const { loading, unauthenticated, sessionEnded, teamModeBlocked } = useTier();
   const { t } = useTranslation("common");

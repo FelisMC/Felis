@@ -118,9 +118,7 @@ public final class LinkConfigLoaderTest {
         assertContains("env bad names the variable", e.getMessage(), "FELIS_API_REQUEST_TIMEOUT_SECONDS");
     }
 
-    // `felis rotate-token velocity` rewrites the file and waits for the notice
-    // naming the new token's fingerprint; the proxy presents the new token from
-    // then on, without a restart.
+    // `felis rotate-token velocity` waits for the notice naming the new token's fingerprint.
     private static void fileTokenFollowsTheFile() throws IOException {
         Path f = write("rotate.properties", "api-base-url=http://x:8081\nservice-token=old-token\n");
         long[] now = {5_000_000_000L};
@@ -154,8 +152,7 @@ public final class LinkConfigLoaderTest {
         assertEq("neither gave a notice", 1, notices.size());
     }
 
-    // The login gate's token comes from its pod's environment, which only a
-    // restart changes: the file does not override it later.
+    // The login gate's token comes from its pod's environment, which the file never overrides.
     private static void environmentTokenIsFixed() throws IOException {
         Path f = write("env-fixed.properties", "api-base-url=http://x:8081\nservice-token=file-token\n");
         long[] now = {0};
@@ -166,7 +163,6 @@ public final class LinkConfigLoaderTest {
         assertEq("env token stays", "env-token", c.serviceToken());
         assertEq("env token gives no notice", 0, notices.size());
     }
-
 
     private static java.util.function.UnaryOperator<String> env(String... kv) {
         Map<String, String> m = new HashMap<>();

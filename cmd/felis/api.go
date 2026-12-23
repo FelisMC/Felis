@@ -671,7 +671,7 @@ func shutdownServers(servers []*http.Server, grace time.Duration, stderr io.Writ
 	wg.Wait()
 }
 
-// newAPIServer builds an http.Server with header and idle timeouts. Read and Write timeouts stay unset because the faces stream SSE for the life of a client.
+// newAPIServer leaves the read and write timeouts unset because the faces stream SSE for the life of a client.
 func newAPIServer(addr string, handler http.Handler) *http.Server {
 	return &http.Server{
 		Addr:              addr,
@@ -732,8 +732,7 @@ func probeBuildUserNamespaces(ctx context.Context, jobs *build.K8sJobs, cfg buil
 	}
 }
 
-// deriveFactorSecretKey loads ONLY the dedicated persistent factor key (FELIS_FACTOR_KEY or key file).
-// It never falls back to rotatable service tokens; when absent, TOTP enrollment is refused.
+// deriveFactorSecretKey loads only the dedicated factor key, never a rotatable service token; without it TOTP enrollment is refused.
 func deriveFactorSecretKey(explicit string) []byte {
 	if s := strings.TrimSpace(explicit); len(s) >= 32 {
 		return authfactor.DeriveKey([]byte(s))
@@ -766,8 +765,7 @@ func reportTOTPMigration(ctx context.Context, a *api.API, prog string, stderr io
 	return true
 }
 
-// deriveLegacyFactorKeys returns read-only decryption keys derived from legacy service tokens
-// so startup migration can re-encrypt existing TOTP rows onto the dedicated factor key.
+// deriveLegacyFactorKeys returns the decrypt-only keys that let startup re-encrypt TOTP rows sealed with old service tokens.
 func deriveLegacyFactorKeys(tokens api.CallerTokens) [][]byte {
 	var keys [][]byte
 	for _, caller := range []api.Caller{api.CallerOps, api.CallerVelocity} {
@@ -815,7 +813,7 @@ func newS3UploadsStore(reg config.RegistryConfig) (submit.Blobs, error) {
 	})
 }
 
-// restoreConfig projects felis.toml onto the restore config. BackupRoot must equal [archive] local_path because tarLocal refs are absolute.
+// restoreConfig needs BackupRoot equal to [archive] local_path because tarLocal refs are absolute.
 func restoreConfig(cfg *config.Config, image, backupPVC string) restore.Config {
 	return restore.Config{
 		Namespace:    cfg.K8s.Namespace,
@@ -1115,8 +1113,7 @@ func smtpRelay(c config.SMTPConfig, password string) *mail.SMTP {
 	}
 }
 
-// startServerCache starts the MinecraftServer informer behind api.K8sCluster.WithServerCache. It returns without
-// waiting; reads block until the first list and /readyz stays not-ready until then.
+// startServerCache returns without waiting; reads block until the first list, and /readyz stays not-ready until then.
 func startServerCache(ctx context.Context, cfg *rest.Config, scheme *runtime.Scheme, namespace string, stderr io.Writer) (cache.Cache, func() bool, error) {
 	c, err := cache.New(cfg, cache.Options{
 		Scheme:                      scheme,

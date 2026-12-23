@@ -83,8 +83,6 @@ export function OnlineSection({ name, defaultOpen = true }: { name: string; defa
       actions={<ListRefreshButton loading={loading} onClick={reload} />}
     >
       <div className="space-y-3">
-        {/* Freshness stamp — the honest counterpart to manual refresh — sits with the
-            section's description now that the card header is just the collapsed index. */}
         <div className="flex items-center justify-between gap-2">
           <p className="text-xs text-muted-foreground">{t("access_online_desc")}</p>
           {updatedAt && !loading && (
@@ -198,8 +196,7 @@ export function OnlineSection({ name, defaultOpen = true }: { name: string; defa
           );
         })()}
 
-        {/* Raw RCON reply — the ground truth for names when the parse can't tokenize
-            a non-vanilla "list" format. Collapsed by default. */}
+        {/* The raw RCON reply, for servers whose "list" format the parser cannot read. */}
         {!loading && !error && raw && (
           <details className="text-xs">
             <summary className="cursor-pointer select-none text-muted-foreground transition-colors hover:text-foreground">

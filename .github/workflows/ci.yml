@@ -38,11 +38,8 @@ jobs:
             echo "gofmt needed on:"; echo "$unformatted"; exit 1
           fi
       - run: go vet ./...
-      # -race: felis-api and the operator are mostly goroutines (watchers, the
-      # registry pruner, the backup scheduler, the rate limiters).
       - run: go test -race ./...
-      # Pinned by hand: Dependabot does not read go run. 2026.2.1 cannot read Go 1.27.2's export data; this master commit includes the change.
-      # Return to a release tag once 2026.2.2 is published.
+      # Pinned by hand to a master commit, because Dependabot does not read go run and 2026.2.1 cannot read Go 1.27.2's export data.
       - name: staticcheck
         run: go run honnef.co/go/tools/cmd/staticcheck@v0.7.0-0.dev.0.20261009230814-452d5bb86b45 ./...
 
@@ -106,8 +103,7 @@ jobs:
             esac
           done
 
-      # A pinned release rather than the runner image's copy, so a runner update cannot
-      # change what fails. Warnings and errors fail the job; style notes (info) do not.
+      # A pinned release, so a runner update cannot change what fails.
       - name: shellcheck
         run: |
           curl -fsSL -o shellcheck.tar.xz \
@@ -128,8 +124,7 @@ jobs:
           printf '%s  %s\n' "$HELM_SHA256_AMD64" helm-amd64.tgz "$HELM_SHA256_ARM64" helm-arm64.tgz \
             "$DEFAULT_K3S_INSTALL_SHA256" k3s-install.sh "$LONGHORN_CHART_SHA256" longhorn.tgz | sha256sum --strict -c
 
-      # An exit status is 8 bits, so `exit "$fails"` reads 256 failures as a pass. The suites
-      # exit 1 on any failure; this keeps the next one from carrying its count out.
+      # An exit status is 8 bits, so `exit "$fails"` would report 256 failures as a pass.
       - name: No script exits with its failure count
         run: |
           if git grep -nE 'exit +"?\$\{?[a-z_]*fail[a-z_]*\}?"?[[:space:]]*$' -- '*.sh'; then exit 1; fi
@@ -181,8 +176,7 @@ jobs:
       - run: npm test
         working-directory: panel
 
-      # `tsc -b`: tsconfig.json is a solution file (files: [] plus references), so a plain
-      # `tsc --noEmit` checked nothing and passed with type errors in the tree.
+      # tsconfig.json only references other projects, so a plain `tsc --noEmit` checks nothing.
       - run: npm run typecheck
         working-directory: panel
 
@@ -197,7 +191,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # The other jobs never touch the Java layer. JDK 25 is what the plugin build image runs (paper-api 26.x needs it), and each module's wrapper brings the Gradle the image pins.
+      # JDK 25 is what the plugin build image runs, because paper-api 26.x needs it.
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin

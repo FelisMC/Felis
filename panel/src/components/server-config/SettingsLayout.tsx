@@ -8,8 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { splitImageRef } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-/** ImageLabel shows an image ref as the tag it was picked by, plus the short id of
- *  the build a pinned ref is locked to. */
+/** ImageLabel shows the tag an image was picked by, plus the short id of the build a pinned ref is locked to. */
 export function ImageLabel({ imageRef, t }: { imageRef: string; t: (key: string, opts?: Record<string, unknown>) => string }) {
   const { tag, short } = splitImageRef(imageRef);
   return (
@@ -23,7 +22,6 @@ export function ImageLabel({ imageRef, t }: { imageRef: string; t: (key: string,
     </>
   );
 }
-
 
 export function StartupArgumentList({ label, hint, values, max, onChange }: {
   label: string; hint: string; values: string[]; max: number; onChange: (values: string[]) => void;
@@ -94,4 +92,3 @@ export function SettingRow({ label, hint, htmlFor, block = false, children }: {
     </div>
   );
 }
-

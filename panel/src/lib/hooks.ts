@@ -13,8 +13,7 @@ import {
 import { loadConfig, type RuntimeConfig } from "./config";
 import { humanizeError } from "./errorMessages";
 
-/** useConfig resolves the runtime config (apiBase + rootDomain) once on mount.
- *  Returns null until loaded; loadConfig itself never rejects (it falls back). */
+/** useConfig returns null until the config is loaded; loadConfig never rejects. */
 export function useConfig(): RuntimeConfig | null {
   const [cfg, setCfg] = useState<RuntimeConfig | null>(null);
   useEffect(() => {
@@ -102,8 +101,7 @@ export function useAsync<T>(
     };
   }, [reload]);
 
-  // Checked at render: between new deps and the effect that reloads them the
-  // state still holds the old producer's result.
+  // Checked at render, because until the effect reloads new deps the state still holds the old producer's result.
   const current = settled?.run === run;
   return {
     data: current || keepPrevious ? (settled?.data ?? null) : null,
@@ -127,8 +125,7 @@ export function useUnsavedGuard(dirty: boolean): void {
   }, [dirty]);
 }
 
-/** How often a server page rereads its status: fast while it waits on the
- *  server (coming up, going down, or needed up), slow while nothing is due. */
+/** How often a server page rereads its status: fast while it waits on the server, slow otherwise. */
 export const STATUS_POLL_FAST_MS = 4_000;
 export const STATUS_POLL_SLOW_MS = 15_000;
 
@@ -156,8 +153,6 @@ export interface RefreshScope {
 
 export const RefreshContext = createContext<RefreshScope | null>(null);
 
-/** usePageRefresh is the page's side: the scope to provide, the trigger for the
- *  header button, and whether any card holds unsaved changes. */
 export function usePageRefresh(): { scope: RefreshScope; refresh: () => void; dirty: boolean } {
   const [signal, setSignal] = useState(0);
   const [dirtyCards, setDirtyCards] = useState<ReadonlySet<string>>(() => new Set());

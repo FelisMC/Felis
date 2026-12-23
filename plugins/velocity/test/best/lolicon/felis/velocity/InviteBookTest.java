@@ -35,8 +35,7 @@ public final class InviteBookTest {
         assertEq("expiresAt", 1_000L + TTL, got.expiresAt());
     }
 
-    // A prompt that has run out must not move anyone, and the boundary counts as
-    // lapsed: at exactly expiresAt the button is dead.
+    // At exactly expiresAt the prompt has lapsed.
     private static void lapsedInviteIsNotHonoured() {
         InviteBook book = new InviteBook(TTL, COOLDOWN);
         UUID invitee = UUID.randomUUID();
@@ -50,8 +49,7 @@ public final class InviteBookTest {
         assertNotNull("one milli before", book.take(invitee, TTL - 1));
     }
 
-    // Answering consumes the prompt whether or not it was honoured, so a player who
-    // clicks Accept twice cannot queue two transfers.
+    // Answering consumes the prompt, so a second click on Accept cannot queue two transfers.
     private static void oneAnswerConsumesThePrompt() {
         InviteBook book = new InviteBook(TTL, COOLDOWN);
         UUID invitee = UUID.randomUUID();
@@ -66,8 +64,7 @@ public final class InviteBookTest {
         assertEq("lapsed take still consumed", 0, book.size());
     }
 
-    // Two invites for the same player leave one live prompt — the newest — so the
-    // buttons in chat can't disagree about where Accept sends them.
+    // The newest of two invites is the only live prompt, so the buttons in chat cannot disagree.
     private static void secondInviteSupersedesTheFirst() {
         InviteBook book = new InviteBook(TTL, COOLDOWN);
         UUID invitee = UUID.randomUUID();
@@ -79,8 +76,7 @@ public final class InviteBookTest {
         assertEq("newest wins", "creative", got.server());
     }
 
-    // Prompts nobody ever answers are dropped by the next put, so the map tracks live
-    // prompts rather than growing for the life of the proxy.
+    // The next put drops prompts nobody answered, so the map does not grow for the life of the proxy.
     private static void putPrunesEveryoneElsesLapsedEntries() {
         InviteBook book = new InviteBook(TTL, COOLDOWN);
         for (int i = 0; i < 5; i++) {
@@ -114,7 +110,7 @@ public final class InviteBookTest {
         assertNull("stranger has nothing to peek at", book.peek(UUID.randomUUID(), 0L));
     }
 
-    // The cooldown is the only limit on making a chat card appear on any player, so its boundary is asserted: it must be charged by the send, expire, and not fire one tick early.
+    // The cooldown is the only limit on making a chat card appear on any player, so its boundary must be exact.
     private static void cooldownStartsOnSendAndRunsOut() {
         InviteBook book = new InviteBook(TTL, COOLDOWN);
         UUID from = UUID.randomUUID();
@@ -141,8 +137,7 @@ public final class InviteBookTest {
         assertEq("someone else is unaffected", 0L, book.cooldownRemaining(steve, 0L));
     }
 
-    // Stamps are swept by the next send like the prompts are, so the map tracks senders on
-    // cooldown rather than every sender the proxy has ever seen.
+    // The next send drops expired stamps, so the map does not grow for the life of the proxy.
     private static void spentCooldownsArePruned() {
         InviteBook book = new InviteBook(TTL, COOLDOWN);
         for (int i = 0; i < 5; i++) {
@@ -154,7 +149,6 @@ public final class InviteBookTest {
         assertEq("spent stamps swept, the new one kept", 1, book.cooldownSize());
         assertEq("and it is the live one", COOLDOWN, book.cooldownRemaining(fresh, COOLDOWN));
     }
-
 
     private static void assertEq(String what, Object want, Object got) {
         if (want == null ? got != null : !want.equals(got)) {

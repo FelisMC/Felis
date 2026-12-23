@@ -24,7 +24,7 @@ import java.util.UUID;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 
-/** Forge {@code /link} command; the shared {@link ModLink} does the work. Without config the mod loads but registers nothing. */
+/** Forge {@code /link} command, which stays unregistered without a link config. */
 @Mod("felis_link")
 public final class FelisForgeMod {
     private static final Logger LOGGER = LogUtils.getLogger();

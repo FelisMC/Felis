@@ -10,8 +10,7 @@ import { discardSession, forgetSession, sendInParts, watchOp } from "./sessionUp
 // Keep the single-request limit aligned with fileedit.MaxUploadBytes; larger uploads use sessions.
 export const ONE_REQUEST_BYTES = 64 * 1024 * 1024;
 
-/** queued waits its turn; exists found a file already at its path and waits for
- *  replace or skip; failed stays until it is retried or dismissed. */
+/** exists found a file already at its path and waits for replace or skip; failed stays until it is retried or dismissed. */
 export type UploadState = "queued" | "uploading" | "done" | "exists" | "failed";
 
 export interface UploadItem {
@@ -57,8 +56,7 @@ export function useUploads(server: string, { onLanded, onOp, beforeUpload, hold 
   const nextId = useRef(1);
   const running = useRef<number | null>(null);
   const abort = useRef<AbortController | null>(null);
-  // An upload cancelled on purpose gives its session back; one stopped because
-  // the page went away keeps it for a resume.
+  // An upload cancelled on purpose gives its session back; one stopped by leaving the page keeps it for a resume.
   const cancelled = useRef<number | null>(null);
   // The session each file sent in parts went up in, by item.
   const sessions = useRef(new Map<number, { path: string; id: string }>());
@@ -173,9 +171,7 @@ export function useUploads(server: string, { onLanded, onOp, beforeUpload, hold 
           cancelled.current = null;
           drop(next.id);
         } else if (errorCode(e) === "file_exists") {
-          // Someone put a file there since the listing: ask, as for one listed.
-          // A file sent in parts keeps its session, so replacing it lands the
-          // bytes already sent.
+          // The file appeared after the listing; one sent in parts keeps its session, so replacing it reuses the bytes already sent.
           patch(next.id, { state: "exists", sent: 0, landing: null });
         } else {
           const opError = (e as Partial<OpFailure>).opError;
@@ -226,8 +222,7 @@ export function useUploads(server: string, { onLanded, onOp, beforeUpload, hold 
     setItems((all) => [...all, ...added]);
   }, []);
 
-  // requeue sends the items picked again once the volume has room for each by
-  // the latest listing; one it has none for stays failed and says so again.
+  // requeue sends the picked items again; one the latest listing has no room for stays failed.
   const requeue = useCallback((pick: (it: UploadItem) => boolean, change: Partial<UploadItem>) => {
     const free = room.current;
     setItems((all) =>

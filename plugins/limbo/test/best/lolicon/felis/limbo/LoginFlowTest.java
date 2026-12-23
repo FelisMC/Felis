@@ -43,8 +43,7 @@ public final class LoginFlowTest {
 
     private static final String CONSOLE = "https://console.example.test";
     private static final String CODE = "K7Q2-9XPM";
-    // The flow logs its retries and refusals; the test's own output is the checks. A
-    // static field keeps the logger (and so its level) from being collected.
+    // A static field keeps the logger, and so its level, from being collected.
     private static final Logger QUIET = Logger.getLogger("LoginFlowTest");
     private static int checks;
 
@@ -77,7 +76,6 @@ public final class LoginFlowTest {
         loginBook();
         System.out.println("LoginFlowTest OK (" + checks + " checks)");
     }
-
 
     private static void automaticWaitDoesNotRequireWebSignIn(Stub stub) {
         stub.requireAccountLink = false;
@@ -123,8 +121,7 @@ public final class LoginFlowTest {
                 List.of(CODE + " " + stub.panelUrl), seat.books);
         assertTrue("chat carries the code", seat.chat.get(0).contains(CODE));
         assertTrue("chat names the panel URL", seat.chat.get(1).contains(stub.panelUrl) && seat.chat.get(2).contains(stub.panelUrl));
-        // The client makes nothing in server chat clickable by itself: a player who
-        // closed the book had to type the URL out.
+        // The client makes nothing in server chat clickable by itself.
         for (int i = 1; i <= 2; i++) {
             List<ClickEvent> clicks = new ArrayList<>();
             collectClicks(LoginBook.chatLine(seat.chat.get(i)), clicks);
@@ -316,8 +313,7 @@ public final class LoginFlowTest {
         Rig rig = new Rig(stub);
         UUID id = stub.player(false, false);
         Seat seat = rig.join(id, "Busy");
-        // The main thread falls two polls behind: the async poll sees "linked" at 20,
-        // 40 and 60 before the first queued release start runs at 65.
+        // The async poll sees "linked" at 20, 40 and 60 before the first queued release start runs at 65.
         rig.gate.syncLag = 45;
         stub.linked.put(id, true);
         rig.gate.advance(120);
@@ -340,7 +336,6 @@ public final class LoginFlowTest {
         rig.gate.advance(40);
         assertEq("one code once felis-api is back", 1, again.books.size());
     }
-
 
     private static void readiness() throws Exception {
         Readiness r = Readiness.start(0);
@@ -428,7 +423,6 @@ public final class LoginFlowTest {
         collectClicks(LoginBook.chatLine(LoginFlow.SIGNED_IN), none);
         assertEq("a line without an address has no link", List.of(), none);
     }
-
 
     /** Rig is one fresh gate and flow over the shared stub. */
     private static final class Rig {
@@ -701,7 +695,6 @@ public final class LoginFlowTest {
             }
         }
     }
-
 
     private static String plain(Component c) {
         StringBuilder sb = new StringBuilder();

@@ -100,8 +100,7 @@ public final class LinkClient {
                 }
             }
         } catch (RuntimeException ignored) {
-            // Non-JSON error body (proxy 502, plain text, etc.): keep the
-            // HTTP-status fallback message rather than guessing.
+            // A non-JSON error body, such as a proxy's 502 page, keeps the HTTP-status message.
         }
         return new LinkException(status, code, message);
     }

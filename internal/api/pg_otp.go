@@ -14,7 +14,7 @@ func (p *PGRepo) CreateEmailOTP(ctx context.Context, id, userID, email, codeHash
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	defer tx.Rollback()
 
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM email_otps WHERE user_id = $1 AND purpose = $2 AND consumed_at IS NULL`,
@@ -35,7 +35,7 @@ func (p *PGRepo) AddLoginEmailOTP(ctx context.Context, id, userID, email, codeHa
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	defer tx.Rollback()
 
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM email_otps
@@ -61,7 +61,7 @@ func (p *PGRepo) VerifyEmailOTP(ctx context.Context, userID, purpose, codeHash s
 	if err != nil {
 		return "", err
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	defer tx.Rollback()
 
 	var (
 		id         string
@@ -148,7 +148,7 @@ func (p *PGRepo) ConsumeLoginEmailOTP(ctx context.Context, userID, purpose, code
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	defer tx.Rollback()
 
 	rows, err := tx.QueryContext(ctx,
 		`SELECT code_hash, attempts FROM email_otps

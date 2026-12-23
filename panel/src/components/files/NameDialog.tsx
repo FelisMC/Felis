@@ -23,13 +23,11 @@ interface Props {
   children?: ReactNode;
   label: string;
   confirmLabel: string;
-  /** What the field starts with. A rename starts from the old name, selected up
-   *  to its extension so typing replaces just the name. */
+  /** A rename starts from the old name, selected up to its extension so typing replaces just the name. */
   initial?: string;
   /** Why a name cannot be used, as a sentence, or null when it can. */
   problem: (name: string) => string | null;
-  /** Runs the action with the name less surrounding spaces. The dialog closes
-   *  when it resolves; a rejection is shown in the dialog, which stays open. */
+  /** Called with the trimmed name; the dialog closes when it resolves and shows a rejection in place. */
   onSubmit: (name: string) => Promise<void>;
 }
 
@@ -54,8 +52,7 @@ export function NameDialog({
 
   const issue = problem(value);
   const unchanged = initial !== "" && value.trim() === initial;
-  // An untouched empty field has nothing wrong with it yet; saying so before the
-  // first keystroke would greet the dialog with an error.
+  // An untouched empty field shows no error yet.
   const shownIssue = value === "" && initial === "" ? null : issue;
 
   function setOpen(next: boolean) {
@@ -63,8 +60,7 @@ export function NameDialog({
     onOpenChange(next);
   }
 
-  // The submit button is disabled whenever the name cannot be sent, and a form
-  // whose default button is disabled does not submit on Enter either.
+  // A form whose default button is disabled does not submit on Enter either.
   async function submit(e: FormEvent) {
     e.preventDefault();
     setBusy(true);

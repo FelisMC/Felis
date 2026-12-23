@@ -20,8 +20,7 @@ interface Props {
   /** Defaults to "Cancel"; name what dismissing keeps when the action is itself a cancel. */
   cancelLabel?: string;
   confirmVariant?: "destructive" | "default";
-  /** Runs the action. The dialog closes when it resolves; a rejection is shown in
-   *  the dialog, which stays open so the action can be retried or dismissed. */
+  /** The dialog closes when it resolves; a rejection is shown in the dialog, which stays open for a retry. */
   onConfirm: () => Promise<void>;
   /** Shown under the description, for what a sentence cannot hold (a list). */
   children?: ReactNode;

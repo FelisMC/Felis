@@ -105,16 +105,12 @@ export function UserDetailPage() {
       />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        {/* Edit profile */}
         <EditProfileCard user={user} onSaved={reload} isSelf={identity?.user_id === id} />
-        {/* Linked accounts */}
         <LinkedAccountsCard user={user} onChanged={reload} />
         {showOwnership && <UserQuotaCard userId={user.id} />}
-        {/* Sessions */}
         <SessionsCard userId={user.id} onChanged={reload} />
       </div>
 
-      {/* Danger zone */}
       <DangerZone user={user} isSelf={identity?.user_id === id} onChanged={reload} navigate={navigate} />
 
       <SetupLinkDialog
@@ -138,4 +134,3 @@ export function UserDetailPage() {
     </div>
   );
 }
-

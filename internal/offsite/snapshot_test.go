@@ -14,8 +14,7 @@ import (
 	"felis.lolicon.best/internal/dbbackup"
 )
 
-// snapshotter stands in for `felis db backup -label offsite`: each call writes
-// a bundle stamped with the syncer's clock into its DBDir.
+// snapshotter stands in for `felis db backup -label offsite`, writing bundles stamped with the syncer's clock.
 type snapshotter struct {
 	t     *testing.T
 	s     *Syncer
@@ -135,8 +134,7 @@ func TestSyncSweepsUnrecordedWorlds(t *testing.T) {
 		return []*row{
 			{WorldBackup: WorldBackup{ID: "kept", Ref: "/a/kept.tar.gz"}, status: "present", offsite: now.Add(-200 * day)},
 			{WorldBackup: WorldBackup{ID: "evicted", Ref: "/a/evicted.tar.gz"}, status: "deleted", expires: now.Add(day), offsite: now.Add(-100 * day)},
-			// Copied, but the run died before MarkOffsite, and the row has
-			// since expired: ExpiredRefs never lists it.
+			// The run died after the copy and before MarkOffsite, and ExpiredRefs never lists the row that has since expired.
 			{WorldBackup: WorldBackup{ID: "unmarked", Ref: "/a/unmarked.tar.gz"}, status: "deleted", expires: now.Add(-day)},
 		}
 	}

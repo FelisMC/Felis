@@ -3,8 +3,7 @@
 *.test
 *.prof
 coverage.txt
-# Compiled felis binary (built from ./cmd/felis; note: internal/build is SOURCE,
-# never an artifact — so no bare `build/` rule here).
+# The compiled binary; internal/build is source, so there is no bare `build/` rule.
 /felis
 /felis.exe
 /cmd/felis/felis
@@ -41,13 +40,10 @@ plugins/*/bin/
 
 # ---- Local agent / loop state ----
 .claude/
-# Generated tooling guide, kept on disk for local use and never tracked. Its advice
-# to run `go fmt` is destructive on this CRLF working tree.
+# A generated tooling guide for local use.
 AGENTS.md
 
-# ---- Internal planning & design docs (excluded from the public remote per
-# maintainer; the machine-readable contract api/openapi.yaml is intentionally
-# NOT ignored. Delete the lines below to publish these.) ----
+# ---- Internal planning and design docs ----
 docs/Felis-Spec-V4.1.md
 panel/DESIGN.md
 panel/DESIGN-WEB-3SIDES.md

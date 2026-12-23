@@ -2,7 +2,7 @@ package best.lolicon.felis.link;
 
 import java.util.concurrent.atomic.AtomicLong;
 
-// Every attempt is one call, so a retried GET counts twice. Counters only grow; window() hands out what changed since the previous window, which suits a periodic log line.
+// Every attempt is one call, so a retried GET counts twice; window() returns what changed since the previous window.
 public final class ApiStats {
     private final AtomicLong calls = new AtomicLong();
     private final AtomicLong transport = new AtomicLong();

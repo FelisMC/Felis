@@ -27,7 +27,7 @@ func (p *PGRepo) VerifyLinkCode(ctx context.Context, userID, code string, now ti
 	if err != nil {
 		return "", "", err
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	defer tx.Rollback()
 
 	var mcUUID, authSource string
 	switch err := tx.QueryRowContext(ctx,
@@ -41,8 +41,7 @@ func (p *PGRepo) VerifyLinkCode(ctx context.Context, userID, code string, now ti
 		return "", "", err
 	}
 
-	// A link owned by a soft-deleted account is taken over; a disabled account's link stays a conflict
-	// so a lockout cannot be bypassed.
+	// A soft-deleted account's link is taken over; a disabled account's stays a conflict, so a lockout cannot be bypassed.
 	var existingUser string
 	err = tx.QueryRowContext(ctx,
 		`SELECT user_id FROM account_links WHERE mc_uuid = $1`, mcUUID).Scan(&existingUser)
@@ -93,7 +92,7 @@ func (p *PGRepo) RedeemPlayerBindCode(ctx context.Context, newUserID, code strin
 	if err != nil {
 		return "", "", "", err
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	defer tx.Rollback()
 
 	var mcUUID, authSource string
 	switch err := tx.QueryRowContext(ctx,
@@ -185,7 +184,7 @@ func (p *PGRepo) ReclaimUsername(ctx context.Context, id, squatterUUID, username
 	if err != nil {
 		return time.Time{}, err
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op after commit
+	defer tx.Rollback()
 
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO username_blacklist (mc_uuid, username) VALUES ($1, $2)

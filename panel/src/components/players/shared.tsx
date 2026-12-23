@@ -114,11 +114,9 @@ export function CollapsibleSection({
 }: {
   icon: ReactNode;
   title: string;
-  /** Shown as a muted badge beside the title; omit while loading so no stale/empty
-   *  badge flashes. This is the number the collapsed index is worth reading. */
+  /** Omit while loading, so no stale or empty badge flashes. */
   count?: ReactNode;
-  /** Header controls kept visible in both states (e.g. refresh) — a sibling of the
-   *  toggle, so clicking them never folds the section. */
+  /** Shown in both states, as a sibling of the toggle so clicking them never folds the section. */
   actions?: ReactNode;
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -156,19 +154,7 @@ export function CollapsibleSection({
         </button>
         {actions && <div className="flex shrink-0 items-center gap-1.5">{actions}</div>}
       </div>
-      {/* Expand / collapse animates the body's real height. The trick is the
-          grid-rows 0fr↔1fr transition: it is the one pure-CSS way to ease to an
-          UNKNOWN auto height (no JS measuring, no guessed max-height that would make
-          the easing feel wrong). Three layers, each with one job:
-            1. the grid — animates the track height 0fr↔1fr;
-            2. overflow-hidden + min-h-0 — clips the body while it rolls up (min-h-0
-               defeats a grid item's automatic minimum size so it truly reaches 0);
-               `visibility` rides the SAME duration so, by the CSS visibility-
-               transition rule, the body stays visible until the roll-up finishes and
-               only THEN leaves the a11y tree — collapsed content is neither tabbable
-               nor read by a screen reader, yet still animates;
-            3. the padded body — fades opacity in step so it doesn't pop.
-          motion-reduce collapses all of it to an instant toggle. */}
+      {/* grid-rows 0fr↔1fr animates to an unknown height, and visibility on the same duration takes collapsed content out of the tab order. */}
       <div
         className={cn(
           "grid transition-[grid-template-rows] duration-200 ease-out motion-reduce:transition-none",
@@ -196,8 +182,6 @@ export function CollapsibleSection({
   );
 }
 
-// Defaults shared by every roster list: page over 10 names at a time, and only
-// show the filter once the list is long enough that the eye can't just scan it.
 const PAGE_SIZE = 10;
 const SEARCH_THRESHOLD = 8;
 

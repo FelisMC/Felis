@@ -31,8 +31,7 @@ repositories {
 }
 
 dependencies {
-    // Pinned to the API of the server in deploy/game-stack.lock PAPER_JAR_URL (<mc>.build.<build>-<channel>), never a
-    // -SNAPSHOT; deploy/bootstrap_test.sh fails when this and the lock drift apart.
+    // Must match PAPER_JAR_URL in deploy/game-stack.lock, which deploy/bootstrap_test.sh checks.
     compileOnly 'io.papermc.paper:paper-api:26.3.build.40-alpha'
 }
 

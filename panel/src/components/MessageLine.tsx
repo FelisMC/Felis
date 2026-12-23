@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils";
 interface Props {
   kind: "error" | "success";
   message: string;
-  /** Compact variant: smaller text, no border, no icon. Error-only. */
+  /** Error-only: smaller text without border or icon. */
   compact?: boolean;
   className?: string;
 }
@@ -18,8 +18,7 @@ const STYLE = {
 
 const COMPACT_STYLE = "bg-destructive/10 text-destructive";
 
-// A failure is read out at once (alert); a success waits for the screen reader
-// to finish what it is saying (status).
+// A failure interrupts the screen reader (alert); a success waits for it to finish (status).
 const ROLE = { error: "alert", success: "status" } as const;
 
 export function MessageLine({ kind, message, compact, className }: Props) {
@@ -53,8 +52,6 @@ export function MessageLine({ kind, message, compact, className }: Props) {
   );
 }
 
-/** InlineError is the one-line failure a form shows under its fields, or
- *  nothing when there is none. */
 export function InlineError({ message, className }: { message?: string | null; className?: string }) {
   if (!message) return null;
   return (

@@ -8,7 +8,6 @@ interface DialogTriggerCardProps extends React.ButtonHTMLAttributes<HTMLButtonEl
   description: string;
 }
 
-/** DialogTriggerCard is the full-width card button that opens a settings dialog. */
 export const DialogTriggerCard = React.forwardRef<HTMLButtonElement, DialogTriggerCardProps>(
   ({ icon: Icon, label, description, className, ...props }, ref) => (
     <button

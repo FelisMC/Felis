@@ -30,8 +30,7 @@ import { useAsync } from "@/lib/hooks";
 
 const PAGE_SIZE = 10;
 
-// image_whitelist.source is plain text (build.Source* in Go); the values Felis
-// writes itself get a name in the UI language, anything else shows as stored.
+// The image_whitelist.source values Felis writes itself (build.Source* in Go); any other shows as stored.
 const SOURCE_KEYS: Record<string, string> = {
   built: "image_source_built",
   external: "image_source_external",
@@ -51,19 +50,16 @@ export function ImageAdmin({
   const { data, error, loading, reload } = useAsync(() => api.listImages(), []);
   const images = useMemo(() => data ?? [], [data]);
 
-  // Form & Dialog State
   const [dialogOpen, setDialogOpen] = useState(false);
   const [newImageRef, setNewImageRef] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [removeRef, setRemoveRef] = useState<string | null>(null);
 
-  // Search & Filtering State
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "enabled" | "disabled">("all");
   const [page, setPage] = useState(1);
 
-  // Stats
   const stats = useMemo(() => {
     const total = images.length;
     const enabled = images.filter((img) => img.enabled).length;
@@ -71,15 +67,12 @@ export function ImageAdmin({
     return { total, enabled, disabled };
   }, [images]);
   const { total, enabled, disabled } = stats;
-  // The pipeline card counts builds, which live in their own history: one row is
-  // enough, the answer carries the total. A read that failed shows a dash.
+  // One row is enough, because the answer carries the total.
   const buildsQ = useAsync(() => api.listBuilds({ limit: 1 }), []);
 
-  // Filtered & Paginated Images
   const filteredImages = useMemo(() => {
     let list = [...images];
     
-    // 1. Search Filter
     if (search.trim()) {
       const q = search.toLowerCase();
       list = list.filter(
@@ -91,7 +84,6 @@ export function ImageAdmin({
       );
     }
 
-    // 2. Status Filter
     if (statusFilter === "enabled") {
       list = list.filter((img) => img.enabled);
     } else if (statusFilter === "disabled") {
@@ -192,7 +184,6 @@ export function ImageAdmin({
         <PageHeader icon={Boxes} title={t("images_title")} subtitle={t("images_subtitle")} actions={addDialog} className="mb-6" />
       )}
 
-      {/* Stats Cards Row */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
         <StatCard icon={Boxes} label={t("filter_all")} value={total} accentClass="text-primary bg-primary/10" />
         <StatCard icon={CheckCircle2} label={t("enabled")} value={enabled} accentClass="text-emerald-500 bg-emerald-500/10" />
@@ -210,10 +201,8 @@ export function ImageAdmin({
         </Link>
       </div>
 
-      {/* Whitelist Table Card */}
       <Card className="w-full overflow-hidden">
         <CardContent className="p-0">
-          {/* Filters Bar */}
           <div className="flex flex-col gap-2.5 border-b border-border/60 px-3.5 py-2.5 sm:flex-row">
             <SearchInput value={search} onChange={setSearch} placeholder={t("images_search_placeholder")} />
             <SegmentedControl
@@ -231,7 +220,6 @@ export function ImageAdmin({
             />
           </div>
 
-          {/* List Content */}
           {(() => {
             if (loading && !data) return <div className="py-12"><Loading /></div>;
             if (error) return <div className="py-12"><ErrorState error={error} onRetry={reload} /></div>;
@@ -248,7 +236,6 @@ export function ImageAdmin({
             }
             return (
               <div className="w-full">
-              {/* Table Header */}
               <div className="hidden select-none grid-cols-12 gap-3 border-b border-border/60 bg-muted px-3.5 py-2 text-[11px] font-normal text-muted-foreground md:grid">
                 <div className="col-span-7">{t("table_ref")}</div>
                 <div className="col-span-2">{t("table_source")}</div>
@@ -256,7 +243,6 @@ export function ImageAdmin({
                 <div className="col-span-1 text-right">{t("table_action")}</div>
               </div>
 
-              {/* Table Body */}
               <div className="divide-y divide-border/50 select-text">
                 {paginatedImages.map((img) => (
                   <div
@@ -267,7 +253,6 @@ export function ImageAdmin({
                         : "bg-muted/10 text-muted-foreground/80 opacity-60 hover:bg-muted/20"
                     }`}
                   >
-                    {/* Reference */}
                     <div className="col-span-7 flex items-center gap-2.5 min-w-0 py-1">
                       <Boxes className="h-3.5 w-3.5 shrink-0 text-muted-foreground/60" />
                       <span className="font-mono font-medium truncate select-all" title={img.image_ref}>
@@ -275,7 +260,6 @@ export function ImageAdmin({
                       </span>
                     </div>
 
-                    {/* Source */}
                     <div className="col-span-2 py-1">
                       {img.source ? (
                         <Badge variant="outline" className="text-[10px] px-1.5 py-0 font-medium capitalize">
@@ -286,7 +270,6 @@ export function ImageAdmin({
                       )}
                     </div>
 
-                    {/* Status */}
                     <div className="col-span-2 md:text-center py-1">
                       {img.enabled ? (
                         <Badge variant="default" className="text-[10px] px-1.5 py-0 font-semibold">
@@ -299,7 +282,6 @@ export function ImageAdmin({
                       )}
                     </div>
 
-                    {/* Action */}
                     <div className="col-span-1 text-right py-1">
                       <Button
                         variant="ghost"
@@ -316,7 +298,6 @@ export function ImageAdmin({
                 ))}
               </div>
 
-              {/* Pagination */}
               {filteredImages.length > PAGE_SIZE && (
                 <div className="p-4 border-t">
                   <Pagination

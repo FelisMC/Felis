@@ -1,4 +1,3 @@
--- Email OTP for player onboarding: a player proves an address by typing a one-time code.
 -- Only a matching, unexpired, unconsumed code sets email_verified and writes the verified address.
 
 -- email_verified is set only by the OTP verify path and defaults false.

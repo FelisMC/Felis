@@ -6,8 +6,7 @@ import (
 	"time"
 )
 
-// retiring is a candidate whose owner gave it up an hour ago, a day after they
-// last played: nowhere near idle, so only the request makes the reaper act.
+// retiring is far from idle, so only its request makes the reaper act.
 func retiring(name, owner string, del bool) Candidate {
 	return Candidate{Name: name, OwnerID: owner, LastActiveAt: idleBy(Day),
 		RetireRequestedAt: idleBy(time.Hour), RetireDelete: del}

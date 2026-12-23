@@ -51,8 +51,7 @@ interface Props {
   onChange: (next: SoftwareChoice) => void;
   idPrefix: string;
   disabled?: boolean;
-  /** A custom jar to upload (CustomJarField): the dialog sends it once the
-   *  server exists, or on save. Without onJarFile no upload is offered. */
+  /** The dialog uploads the custom jar once the server exists, or on save; without onJarFile no upload is offered. */
   jarFile?: File | null;
   onJarFile?: (file: File | null) => void;
   /** The server whose files are listed for a jar already there. */
@@ -81,8 +80,7 @@ export function SoftwarePicker({ value, onChange, idPrefix, disabled = false, ja
     if (!disabled && !value.minecraftVersion && newestStable) onChange({ ...value, minecraftVersion: newestStable, build: "", java: 0 });
   }, [disabled, newestStable, value, onChange]);
 
-  // Once a version's details arrive, the build and Java it needs are filled in
-  // unless the current choice still fits.
+  // A version's details fill in the build and Java it needs unless the current choice still fits.
   const info = detail.data;
   useEffect(() => {
     if (!info || info.version !== value.minecraftVersion) return;
@@ -249,8 +247,7 @@ export function SoftwarePicker({ value, onChange, idPrefix, disabled = false, ja
   );
 }
 
-/** EulaCheckbox records the creator's acceptance of the Minecraft EULA, which a
- *  server built from server software runs under. */
+/** EulaCheckbox records acceptance of the Minecraft EULA, which a server built from server software runs under. */
 export function EulaCheckbox({ checked, onChange, disabled }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
   const { t } = useTranslation("servers");
   return (

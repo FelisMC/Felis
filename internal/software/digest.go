@@ -1,8 +1,8 @@
 package software
 
 import (
-	"crypto/md5"  //nolint:gosec // Purpur publishes md5 only; see Digest
-	"crypto/sha1" //nolint:gosec // Mojang and Maven publish sha1; see Digest
+	"crypto/md5"  // Purpur publishes md5 only
+	"crypto/sha1" // Mojang and Maven publish sha1
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/hex"
@@ -54,13 +54,13 @@ func (d Digest) String() string { return d.Algo + ":" + d.Hex }
 func NewHash(algo string) (hash.Hash, error) {
 	switch algo {
 	case SHA1:
-		return sha1.New(), nil //nolint:gosec // see Digest
+		return sha1.New(), nil
 	case SHA256:
 		return sha256.New(), nil
 	case SHA512:
 		return sha512.New(), nil
 	case MD5:
-		return md5.New(), nil //nolint:gosec // see Digest
+		return md5.New(), nil
 	}
 	return nil, fmt.Errorf("software: unknown digest algorithm %q", algo)
 }

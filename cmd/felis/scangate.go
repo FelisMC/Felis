@@ -12,8 +12,7 @@ import (
 	"felis.lolicon.best/internal/build"
 )
 
-// maxScanDocument bounds each document scan-gate reads: a modpack report lists a
-// few thousand packages, far below this. Tests shrink it.
+// maxScanDocument bounds each document scan-gate reads, far above a modpack report; a variable so tests can shrink it.
 var maxScanDocument int64 = 64 << 20
 
 // Exit 1 for blocking findings and 2 for unreadable reports; either prevents publishing.
@@ -29,8 +28,7 @@ func cmdScanGate(args []string, stdout, stderr io.Writer) int {
 	if err := fset.Parse(args); err != nil {
 		return 2
 	}
-	// A stray argument is a policy the gate would otherwise drop without a word
-	// (a comma split out of --fail-on, say).
+	// A stray argument is a policy the gate would drop silently, such as a comma split out of --fail-on.
 	if fset.NArg() > 0 {
 		fmt.Fprintf(stderr, "felis scan-gate: unexpected argument %q\n", fset.Arg(0))
 		return 2
@@ -150,8 +148,7 @@ func readScanDocument(path string) ([]byte, error) {
 	return b, nil
 }
 
-// writeTerminationLog leaves msg where the kubelet copies it into the container
-// status. It is best effort: the log carries the same verdict.
+// writeTerminationLog leaves msg in the container status; best effort, since the log carries the same verdict.
 func writeTerminationLog(path, msg string) {
 	if path == "" {
 		return

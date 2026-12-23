@@ -7,8 +7,7 @@ export interface DeviceGuess {
   mobile: boolean;
 }
 
-// First match wins. Edge, Opera and Samsung Internet also claim Chrome, and
-// Chrome claims Safari, so the specific names come first.
+// First match wins, so specific names come first: Edge, Opera and Samsung Internet also claim Chrome, and Chrome claims Safari.
 const BROWSERS: [RegExp, string][] = [
   [/\bEdg(?:e|A|iOS)?\//, "Edge"],
   [/\b(?:OPR|Opera)\//, "Opera"],
@@ -41,8 +40,6 @@ export function guessDevice(userAgent: string): DeviceGuess {
   };
 }
 
-/** deviceLabel names a session's device for a list row: "Chrome on Windows",
- *  or whichever half the User-Agent reveals, or "Unknown device". */
 export function deviceLabel(userAgent: string, t: TFunction): string {
   const { browser, os } = guessDevice(userAgent);
   if (browser && os) return t("account:session_device", { browser, os });

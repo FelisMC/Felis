@@ -160,8 +160,7 @@ func backupPolicy(reason string, rcfg reaper.Config) (keep int, retention time.D
 	}
 }
 
-// pruneBackups removes the oldest backups of this reason beyond keep for one owner and server; protect is never removed.
-// A failed removal is reported and retried after the next backup.
+// pruneBackups never removes protect; a failed removal is reported and retried after the next backup.
 func pruneBackups(ctx context.Context, st *reaper.PGStore, archiver interface {
 	Delete(context.Context, backup.ArchiveRef) error
 }, server, owner, reason string, keep int, protect string, stdout, stderr io.Writer) {

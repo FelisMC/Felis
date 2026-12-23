@@ -68,8 +68,7 @@ function fieldValid(field: ExperienceGroup["fields"][number], value: unknown): b
   return true;
 }
 
-// salvage keeps the settings of a damaged file that are still valid; the rest falls back to
-// its default, which is also what the game runs on.
+// salvage keeps the valid settings of a damaged file; the rest take the defaults the game runs on.
 function salvage(raw: unknown, groups: ExperienceGroup[]): Experience {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
   const kept: Experience = {};

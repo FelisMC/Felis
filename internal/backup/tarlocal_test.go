@@ -104,9 +104,6 @@ func TestTarLocalRestoreReplacesTarget(t *testing.T) {
 	}
 	writeTree(t, src, archived)
 
-	// The target already holds an older, divergent world: a stale copy of a file
-	// the archive also has, a griefer chunk inside a kept dir, and a whole stale
-	// directory the archive never mentions.
 	writeTree(t, dst, map[string]string{
 		"level.dat":         "OLD-seed-overwrite-me",
 		"region/r.9.9.mca":  "griefer-chunk-must-vanish",
@@ -138,7 +135,6 @@ func TestTarLocalRestoreReplacesTarget(t *testing.T) {
 		t.Fatalf("Restore: %v", err)
 	}
 
-	// (a) Every archive file present with the archive's content.
 	for rel, want := range archived {
 		got, err := os.ReadFile(filepath.Join(dst, filepath.FromSlash(rel)))
 		if err != nil {
@@ -150,8 +146,6 @@ func TestTarLocalRestoreReplacesTarget(t *testing.T) {
 		}
 	}
 
-	// (b) Files absent from the archive are gone — both the stale chunk inside the
-	// kept region/ dir and the whole stale directory.
 	for _, gone := range []string{"region/r.9.9.mca", "oldworld/junk.dat", "oldworld"} {
 		if _, err := os.Stat(filepath.Join(dst, filepath.FromSlash(gone))); !os.IsNotExist(err) {
 			t.Errorf("stale entry %s survived the restore (err=%v); replace semantics broken", gone, err)

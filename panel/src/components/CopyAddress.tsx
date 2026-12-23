@@ -42,8 +42,7 @@ export function CopyAddress({ address, className }: { address: string; className
 
   const feedback = state === "idle" ? "" : t(FEEDBACK_KEY[state]);
 
-  // After a refused copy the whole address shows, selected, with the hint on its
-  // own line; truncated, the selection would hide what the menu is about to copy.
+  // After a refused copy the whole address is shown and selected, since a truncated one would hide what gets copied.
   const failed = state === "failed";
   return (
     <span

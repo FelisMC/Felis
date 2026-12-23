@@ -8,7 +8,7 @@ export type LogLevel = "error" | "warn" | "info" | "debug" | "plain";
 // Native transient retries use reconnecting; fatal closure requires manual reconnection.
 export type StreamStatus = "connecting" | "open" | "reconnecting" | "ended";
 
-/** A single rendered log line. seq is a monotonic id for stable React keys. */
+/** seq is a monotonic id for stable React keys. */
 export interface LogLine {
   seq: number;
   /** The line without § or ANSI codes. */
@@ -33,8 +33,7 @@ export interface LogStreamSnapshot {
 // EventSource readyState constants, defined locally so the module loads under Node, where the DOM EventSource is undefined.
 const ES_CLOSED = 2;
 
-// Handler parameters must remain compatible with the DOM EventSource interface.
-// Only .data is read, so the looseness costs nothing.
+// Handler parameters must stay compatible with the DOM EventSource interface.
 export interface EventSourceLike {
   onopen: ((ev: any) => void) | null;
   onmessage: ((ev: any) => void) | null;
@@ -70,8 +69,7 @@ export interface LogStreamOptions {
 
 const DEFAULT_MAX_LINES = 2000;
 
-// Read levels from log4j's thread/LEVEL marker.
-// Do not infer severity from chat text; unrecognized continuations remain plain.
+// Levels come only from log4j's thread/LEVEL marker, so chat text never sets a severity.
 export function classifyLogLine(line: string): LogLevel {
   const m = line.match(/(?:[/[]|^\[\d{2}:\d{2}:\d{2} )(SEVERE|FATAL|ERROR|WARNING|WARN|INFO|DEBUG|TRACE)\]/);
   if (!m) return "plain";
@@ -104,9 +102,7 @@ export class LogStreamController {
   private readonly maxLines: number;
   private readonly frame: FrameScheduler;
   private readonly listeners = new Set<() => void>();
-  // snapshot is rebuilt only inside commit(), so getSnapshot returns a stable
-  // reference between mutations — required by useSyncExternalStore to avoid an
-  // infinite render loop.
+  // Rebuilt only in commit(), because useSyncExternalStore loops forever unless getSnapshot returns a stable reference.
   private snapshot: LogStreamSnapshot;
   private retryable = true;
 
@@ -127,7 +123,7 @@ export class LogStreamController {
 
   getSnapshot = (): LogStreamSnapshot => this.snapshot;
 
-  /** open dials the stream. Call once after construction (the hook's effect). */
+  /** Call once, after construction. */
   open(): void {
     this.connect();
   }
@@ -147,7 +143,6 @@ export class LogStreamController {
 
   readonly write: LogWriter = (raw, input = false) => this.pushLine(raw, input);
 
-  /** close tears the stream down for good. Idempotent. */
   close(): void {
     this.dropPending();
     this.disconnect();
@@ -194,8 +189,7 @@ export class LogStreamController {
     if (segments) line.segments = segments;
     if (input) line.input = true;
     this.pending.push(line);
-    // A background tab gets no frames, so the queue is bounded too. It trims
-    // only once it holds twice the buffer, keeping each push O(1) on average.
+    // A background tab gets no frames, so the queue is trimmed at twice the buffer, which keeps a push O(1) on average.
     if (this.pending.length >= this.maxLines * 2) {
       this.pending = this.pending.slice(-this.maxLines);
     }

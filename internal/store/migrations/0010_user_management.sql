@@ -19,8 +19,6 @@ CREATE TRIGGER trg_users_updated_at
   BEFORE UPDATE ON users
   FOR EACH ROW EXECUTE FUNCTION felis_set_updated_at();
 
--- quotas gains its own audit timestamp so an admin change (including who made it)
--- is visible downstream.
 ALTER TABLE quotas
   ADD COLUMN updated_at timestamptz NOT NULL DEFAULT now(),
   ADD COLUMN updated_by text;
@@ -29,8 +27,6 @@ CREATE TRIGGER trg_quotas_updated_at
   BEFORE UPDATE ON quotas
   FOR EACH ROW EXECUTE FUNCTION felis_set_updated_at();
 
--- Efficient lookups for the admin user list: filter by role and exclude
--- soft-deleted rows in one pass.
 CREATE INDEX idx_users_role_active ON users (role)
   WHERE deleted_at IS NULL AND disabled = false;
 CREATE INDEX idx_users_deleted ON users (deleted_at)

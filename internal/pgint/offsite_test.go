@@ -146,8 +146,7 @@ func TestOwnerDeletedBackup(t *testing.T) {
 		t.Fatalf("KeptRefs = %v, want %s and not %s", kept, keepRef, delRef)
 	}
 
-	// The undo https://docs.felismc.com/en/operations/backup#world-cleanup gives, before the reaper has run: the backup
-	// is restorable again and the next sync copies it off site anew.
+	// The undo documented at https://docs.felismc.com/en/operations/backup#world-cleanup, before the reaper has run.
 	mustExec(t, `UPDATE world_backups SET status = 'present', expires_at = now() + interval '30 days', offsite_at = NULL
    WHERE id = '`+del+`' AND status = 'expired'`)
 	if b, err := repo.BackupByID(ctx, del); err != nil || b.BackupRef != delRef {

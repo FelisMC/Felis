@@ -7,8 +7,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
-// Bound blocking API work by thread and queue limits.
-// Reject overflow immediately; log task exceptions without losing workers.
+// Rejects overflow immediately, and logs a task's exception without losing the worker.
 final class BoundedExecutor {
     private final ThreadPoolExecutor pool;
     private final Consumer<Throwable> onError;
@@ -42,7 +41,6 @@ final class BoundedExecutor {
         }
     }
 
-    /** running is how many tasks are executing now; waiting how many are queued. For the busy log line. */
     int running() {
         return pool.getActiveCount();
     }

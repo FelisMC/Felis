@@ -47,7 +47,7 @@ const (
 )
 
 type Config struct {
-	IdleBeforeReap  time.Duration   // idle duration before reap
+	IdleBeforeReap  time.Duration
 	KeepIdle        bool            // team mode: only release and delete requests remove a world
 	WarnBefore      []time.Duration // warning offsets before the deadline
 	Retention       time.Duration   // archive retention after world deletion

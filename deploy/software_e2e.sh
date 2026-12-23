@@ -48,7 +48,7 @@ failed=0
 custom_jar_url="https://piston-data.mojang.com/v1/objects/4707d00eb834b446575d89a61a11b5d548d8c001/server.jar"
 custom_jar_sha1="4707d00eb834b446575d89a61a11b5d548d8c001"
 
-# run_step NAME IMAGE ENV... -- CMD... runs one init step to completion, as the pod would.
+# run_step NAME IMAGE [ENV…] -- CMD runs one init step as the pod would.
 run_step() {
   local image="$1"; shift
   local -a env=()

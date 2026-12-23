@@ -137,8 +137,7 @@ public final class LobbyMenuTest {
         assertTrue("a click on a tile is cancelled", rig.click(s, 0).isCancelled());
         s.shown = s.opened.get(0).holder; // the click closed it; look again
         assertTrue("a click on an empty slot is cancelled", rig.click(s, 5).isCancelled());
-        // Raw slot 9 is the player's own first slot, which Paper also numbers 0: the same
-        // index as the Join tile above it.
+        // Raw slot 9 is the player's own first slot, which Paper also numbers 0, like the Join tile above it.
         InventoryClickEvent own = rig.click(s, 9);
         assertTrue("a click in the player's own inventory is cancelled too", own.isCancelled());
         assertEq("... and acts on no tile", sent + 1, s.sent.size());
@@ -310,7 +309,6 @@ public final class LobbyMenuTest {
         assertEq("... and the /menu still opens on its list", 1, s.opened.size());
     }
 
-
     private static final class Rig {
         final Ticks ticks = new Ticks();
         final Map<Player, FakeScreen> screens = new HashMap<>();
@@ -356,8 +354,7 @@ public final class LobbyMenuTest {
             return e;
         }
 
-        // view is a chest of size slots above a 36-slot player inventory, as Paper lays
-        // out an open container: raw slots count the chest first.
+        // view is a chest of size slots above a 36-slot player inventory, whose raw slots count the chest first.
         private static InventoryView view(InventoryHolder holder, int size, Player player) {
             Inventory top = fake(Inventory.class, (m, a) -> switch (m) {
                 case "getHolder" -> holder;
@@ -487,7 +484,6 @@ public final class LobbyMenuTest {
             closes++;
         }
     }
-
 
     private static ControlFrame up(String server) {
         return ControlFrame.statusUpdate(server, "Running", true, 3, 20, false);

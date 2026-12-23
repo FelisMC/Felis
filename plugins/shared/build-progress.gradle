@@ -7,8 +7,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-// The Docker images pin Gradle. Observe its download events without changing requests,
-// dependency verification or caching; plain console output otherwise hides these events.
+// Plain console output hides Gradle's download events, so they are printed here.
 def logger = Logging.getLogger('felis.download')
 def downloads = new ConcurrentHashMap()
 def bytes = { long value ->

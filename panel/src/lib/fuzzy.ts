@@ -1,6 +1,5 @@
 
-// Prefer contiguous matches, then tight early subsequences; return -1 for no match.
-// This is the model fzf and command palettes use.
+// Contiguous matches score highest, then tight early subsequences; -1 is no match.
 export function fuzzyScore(text: string, query: string): number {
   const t = text.toLowerCase();
   const q = query.toLowerCase();
@@ -8,8 +7,7 @@ export function fuzzyScore(text: string, query: string): number {
   if (!t) return -1;
   const idx = t.indexOf(q);
   if (idx !== -1) {
-    // Substring hit dominates: base 1000, earlier is better, plus a word-start
-    // bonus (start of string or just after a separator like -, _, ., @, /).
+    // A substring hit scores 1000, more when it is early or starts a word.
     const atBoundary = idx === 0 || /[-_.@/\s]/.test(t[idx - 1]);
     return 1000 - idx + (atBoundary ? 100 : 0);
   }
@@ -27,8 +25,7 @@ export function fuzzyScore(text: string, query: string): number {
   return score;
 }
 
-// Require every query term in at least one field, summing each term's best match.
-// terms is expected pre-split and lowercased.
+// Every term must match at least one field; terms must be split and lowercased.
 export function matchScore(fields: string[], terms: string[]): number {
   let total = 0;
   for (const term of terms) {

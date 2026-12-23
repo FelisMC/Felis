@@ -39,8 +39,7 @@ jobs:
       - name: Build the release assets
         run: deploy/build-release-artifacts.sh "${GITHUB_REF_NAME}" dist
 
-      # A CycloneDX SBOM per binary, listing the Go modules linked into it from the build info.
-      # Write release metadata after checksums so bootstrap's asset list excludes it.
+      # The SBOMs are written after the checksums, so bootstrap's asset list leaves them out.
       - uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
         with:
           file: dist/felis-linux-amd64
@@ -94,8 +93,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          # Every file the build handed over: SHA256SUMS names the installable ones, and the
-          # SBOMs ride along.
+          # SHA256SUMS names only the installable files, so the SBOMs are added.
           assets="$(ls)"
           flags=""
           case "$GITHUB_REF_NAME" in *-*) flags="--prerelease" ;; esac

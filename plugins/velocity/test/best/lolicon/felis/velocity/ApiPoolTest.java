@@ -19,8 +19,7 @@ public final class ApiPoolTest {
         System.out.println("ApiPoolTest OK (" + checks + " checks)");
     }
 
-    // Two threads, two queue slots: four tasks are taken (two running, two waiting), the
-    // fifth is refused; once the blockers finish, every accepted task runs.
+    // Two threads and two queue slots take four tasks and refuse the fifth.
     private static void fullPoolRefusesInsteadOfGrowing() throws Exception {
         BoundedExecutor pool = new BoundedExecutor("t", 2, 2, t -> { });
         CountDownLatch started = new CountDownLatch(2);
@@ -71,8 +70,7 @@ public final class ApiPoolTest {
         assertEq("refused after shutdown", false, pool.submit(() -> { }));
     }
 
-    // A second run that falls due while the first is inside the task is skipped, not
-    // started beside it; the next run after the first finishes goes ahead.
+    // A run that falls due while another is inside the task is skipped, not started beside it.
     private static void repeatingTaskNeverOverlaps() throws Exception {
         CountDownLatch inside = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
@@ -118,7 +116,6 @@ public final class ApiPoolTest {
         guarded.run();
         assertEq("runs after a throw", 2, calls.get());
     }
-
 
     interface Cond {
         boolean ok();

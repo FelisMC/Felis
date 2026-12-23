@@ -16,8 +16,7 @@ export function isChunkLoadError(err: unknown): boolean {
 
 type Stamp = Pick<Storage, "getItem" | "setItem">;
 
-/** claimChunkReload reports whether this tab may reload now and, if so, stamps
- *  the attempt. Without usable storage there is no loop guard, so it declines. */
+/** claimChunkReload declines without usable storage, because nothing would then stop a reload loop. */
 export function claimChunkReload(storage: Stamp | null, now: number): boolean {
   if (!storage) return false;
   try {
@@ -32,8 +31,7 @@ export function claimChunkReload(storage: Stamp | null, now: number): boolean {
 
 let reloading = false;
 
-/** reloadForNewDeploy reloads the page once per window; false means the caller
- *  must surface the error instead. */
+/** reloadForNewDeploy reloads once per window; false means the caller must show the error. */
 export function reloadForNewDeploy(): boolean {
   let storage: Stamp | null = null;
   try {
@@ -58,8 +56,7 @@ export function lazyWithReload<T extends ComponentType<any>>(factory: () => Prom
   );
 }
 
-/** installPreloadReload covers Vite's own modulepreload/CSS preloads, which
- *  fail through the vite:preloadError event instead of the import promise. */
+/** Vite's own modulepreload and CSS preloads fail through the vite:preloadError event instead of the import promise. */
 export function installPreloadReload(): void {
   window.addEventListener("vite:preloadError", (event) => {
     if (reloadForNewDeploy()) event.preventDefault();

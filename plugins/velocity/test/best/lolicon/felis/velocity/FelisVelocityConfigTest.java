@@ -4,7 +4,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-// The mode key decides whether this proxy routes Felis servers or only hands sign-in to Felis-nano. Framework free.
+// The mode key decides whether this proxy routes Felis servers or only hands sign-in to Felis-nano.
 public final class FelisVelocityConfigTest {
 
     private static int checks;

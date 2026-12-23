@@ -283,8 +283,7 @@ func cachedRelay(c config.SMTPConfig) *watchdog.Relay {
 	return &watchdog.Relay{Host: c.Host, Port: c.Port, From: c.From, Username: c.Username, RequireTLS: c.TLSRequired()}
 }
 
-// smtpPassword is the relay password a mail signs in with: the env var [smtp]
-// password_ref names when it is set, else the one the state caches.
+// smtpPassword prefers the variable [smtp] password_ref names over the password cached in the state.
 func smtpPassword(c config.SMTPConfig, cached string) string {
 	if ref := c.PasswordRef; ref != "" && os.Getenv(ref) != "" {
 		return os.Getenv(ref)
@@ -332,8 +331,7 @@ func refreshSMTPPassword(ctx context.Context, cl client.Client, ns string, state
 	state.SMTPPassword = password
 }
 
-// smtpSecretPassword reads the relay password from the felis-smtp Secret. A missing
-// Secret is a relay without AUTH and reads as "".
+// smtpSecretPassword reads a missing felis-smtp Secret as "", a relay without AUTH.
 func smtpSecretPassword(ctx context.Context, cl client.Client, ns string) (string, error) {
 	var sec corev1.Secret
 	err := cl.Get(ctx, client.ObjectKey{Namespace: ns, Name: platform.SMTPSecretName}, &sec)
@@ -346,8 +344,6 @@ func smtpSecretPassword(ctx context.Context, cl client.Client, ns string) (strin
 	return string(sec.Data[platform.SMTPSecretPasswordKey]), nil
 }
 
-// ownerEmails pings PostgreSQL and returns the owners an alert goes to
-// (watchdog.OwnerEmails).
 func ownerEmails(ctx context.Context, url string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -383,8 +379,7 @@ func smtpSender(relay *mail.SMTP) alertSender { return relay.SendNotice }
 // watchdogSender is what a run mails through; tests stand a recorder in.
 var watchdogSender = smtpSender
 
-// sendAlert mails subject/body to every recipient; it fails only when no
-// recipient got it.
+// sendAlert fails only when no recipient got the mail.
 func sendAlert(ctx context.Context, send alertSender, recipients []string, subject, body string) error {
 	var errs []error
 	for _, to := range recipients {
@@ -408,8 +403,7 @@ func splitList(s string) []string {
 	return out
 }
 
-// panelSettings reads the relay and the heartbeat URL the Owner saved in the panel, each
-// nil when there is none.
+// panelSettings returns nil for a relay or heartbeat the Owner has not saved.
 func panelSettings(ctx context.Context, url string) (*mailsettings.Settings, *heartbeatsettings.Settings, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()

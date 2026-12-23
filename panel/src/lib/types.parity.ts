@@ -1,5 +1,4 @@
-// Check hand-written wire types against generated OpenAPI schemas at compile time.
-// Compare key sets, optionality, and documented values, including enums.
+// Checks the hand-written wire types against the generated OpenAPI schemas at compile time: keys, optionality and enum values.
 import type { components, operations } from "./openapi.gen";
 import type * as T from "./types";
 

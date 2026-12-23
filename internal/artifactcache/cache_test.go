@@ -22,8 +22,7 @@ import (
 	"felis.lolicon.best/internal/software"
 )
 
-// origin stands in for an official download host: it serves files by path and
-// counts how often each was downloaded.
+// origin stands in for a download host and counts how often each file was downloaded.
 type origin struct {
 	srv   *httptest.Server
 	mu    sync.Mutex
@@ -70,7 +69,6 @@ func (o *origin) count(path string) int32 { return atomic.LoadInt32(o.hits[path]
 
 func sha256Of(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
 
-// newCache is a cache that downloads from the origin's host only.
 func newCache(t *testing.T, o *origin) (*Cache, http.Handler) {
 	host := strings.TrimPrefix(o.srv.URL, "https://")
 	c := &Cache{
@@ -82,7 +80,6 @@ func newCache(t *testing.T, o *origin) (*Cache, http.Handler) {
 	return c, c
 }
 
-// fetchVia asks the cache for src by digest.
 func fetchVia(h http.Handler, src, algo, digest string) *httptest.ResponseRecorder {
 	q := url.Values{"url": {src}, "algo": {algo}, "digest": {digest}}
 	w := httptest.NewRecorder()
@@ -175,8 +172,7 @@ func TestCacheOnlyDownloadsFromAllowedHosts(t *testing.T) {
 		}
 	}
 
-	// Both redirect targets answer with the right bytes, so only the redirect
-	// rule stands between the request and a stored file.
+	// Both redirect targets answer with the right bytes, so only the redirect rule can refuse them.
 	serve := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) })
 	offList := httptest.NewTLSServer(serve)
 	defer offList.Close()

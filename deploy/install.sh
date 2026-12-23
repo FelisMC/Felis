@@ -768,14 +768,13 @@ fi
 
 NODE_NAME_FILE=/etc/rancher/k3s/config.yaml.d/05-node-name.yaml
 
-# controller_node_name prints the name this controller's k3s node runs under.
 controller_node_name() {
   local name
   name="$(awk -F'"' '/^node-name:/ { print $2; exit }' "$NODE_NAME_FILE" 2>/dev/null || true)"
   printf '%s\n' "${name:-$(hostname | tr '[:upper:]' '[:lower:]')}"
 }
 
-# pin_node_name fixes the k3s node name at $1, so renaming the host later does not register a second node, unless the k3s settings already name it.
+# pin_node_name writes $1 as the k3s node name unless the settings already hold one, so renaming the host does not register a second node.
 pin_node_name() {
   local tmp
   [ ! -f "$NODE_NAME_FILE" ] || return 0
@@ -790,7 +789,7 @@ pin_node_name() {
   rm -f "$tmp"
 }
 
-# reclaim_renamed_node pins a single controller to its first node, where its volumes are bound, and restarts k3s there if a rename made it run as another node.
+# reclaim_renamed_node returns a renamed controller to its first node, where its volumes are bound.
 reclaim_renamed_node() {
   local current first pinned running
   current="$(hostname | tr '[:upper:]' '[:lower:]')"

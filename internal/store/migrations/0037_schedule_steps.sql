@@ -1,5 +1,4 @@
--- A schedule runs an ordered list of steps; run_step and run_state locate a run inside it.
--- run_once_at marks a one-time schedule; max_runs > 0 disables a schedule after that many claimed runs.
+-- run_step and run_state locate a run in its steps; run_once_at marks a one-time schedule, and max_runs caps the claimed runs.
 ALTER TABLE server_schedules
   ADD COLUMN steps       jsonb,
   ADD COLUMN run_once_at timestamptz,

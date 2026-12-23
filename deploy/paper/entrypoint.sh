@@ -31,9 +31,7 @@ set_prop() {
   fi
 }
 
-# Pin the port the operator's Service, readiness probe and NetworkPolicy all key off
-# (GamePort). A stale persisted properties file with a different port would be unreachable
-# through that fence.
+# The operator's Service, probe and NetworkPolicy all use GamePort, so another port in a saved file would be unreachable.
 set_prop server-port "$PORT"
 
 # Regenerate RCON credentials each boot and disable RCON when no password is supplied.
@@ -57,7 +55,6 @@ if [ -n "${JAVA_MEMORY:-}" ]; then
   JAVA_MEMORY_ARG="-Xmx${JAVA_MEMORY}"
 fi
 set -f
-# JAVA_FLAGS is emitted by the operator as a whitespace-separated JVM argument list. The jar
-# stays in the immutable image seed (/paper); only worlds/config live on the PVC (cwd).
+# JAVA_FLAGS is a whitespace-separated list from the operator, so it stays unquoted.
 # shellcheck disable=SC2086
 exec java $JAVA_MEMORY_ARG ${JAVA_FLAGS:-} -jar "$RUNTIME_DIR/paper.jar" --nogui "$@"

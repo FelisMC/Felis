@@ -96,8 +96,7 @@ func TestScheduleStoreRunCAS(t *testing.T) {
 		t.Fatalf("after claim %s\nwant %s", got, want)
 	}
 
-	// Advance from the wrong step loses; the right one keeps the outcome so far
-	// unless it brings one.
+	// Advance from the wrong step loses; the right one keeps the outcome so far unless it brings one.
 	t1 := t0.Add(time.Minute)
 	stopping, starting := api.RunPos{Step: 0, Phase: "backup_stopping"}, api.RunPos{Step: 0, Phase: "starting"}
 	ok, err = repo.AdvanceScheduleRun(ctx, s.ID, stopping, api.RunPos{Step: 0, Phase: "backup_restart"}, true, "", "", t1)
