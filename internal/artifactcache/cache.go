@@ -429,14 +429,7 @@ func (c *Cache) fetch(ctx context.Context, src string, d software.Digest) (strin
 		return "", software.ErrDigestMismatch
 	}
 	sum := sums[software.SHA256]
-	if err := c.reserve(n); err != nil {
-		return "", err
-	}
-	dest := c.blobPath(sum)
-	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-		return "", err
-	}
-	if err := os.Rename(tmp.Name(), dest); err != nil {
+	if err := c.place(tmp.Name(), c.blobPath(sum), n); err != nil {
 		return "", err
 	}
 	for algo, v := range sums {
@@ -452,10 +445,28 @@ func (c *Cache) fetch(ctx context.Context, src string, d software.Digest) (strin
 	return sum, nil
 }
 
-// reserve evicts least recently served blobs until n new bytes fit.
-func (c *Cache) reserve(n int64) error {
+// place moves a verified download of n bytes to dest unless another download already put the same blob there.
+func (c *Cache) place(tmp, dest string, n int64) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if _, err := os.Stat(dest); err == nil {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		return err
+	}
+	if err := c.reserve(n); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, dest); err != nil {
+		c.total -= n
+		return err
+	}
+	return nil
+}
+
+// reserve evicts least recently served blobs until n new bytes fit; the caller holds mu.
+func (c *Cache) reserve(n int64) error {
 	c.total += n
 	if c.MaxBytes <= 0 || c.total <= c.MaxBytes {
 		return nil

@@ -68,11 +68,19 @@ func resolveBaseURL(field, def string) string {
 	return def
 }
 
+// catalogClient follows redirects over HTTPS only, so certificate checks keep a catalog from sending requests into the cluster.
+var catalogClient = &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+	if req.URL.Scheme != "https" || len(via) >= 10 {
+		return fmt.Errorf("refusing to follow a redirect to %s", req.URL.Redacted())
+	}
+	return nil
+}}
+
 func (r *Resolver) client() *http.Client {
 	if r.HTTP != nil {
 		return r.HTTP
 	}
-	return &http.Client{Timeout: 30 * time.Second}
+	return catalogClient
 }
 
 type UpstreamError struct {
@@ -119,7 +127,8 @@ func (r *Resolver) get(ctx context.Context, url string) ([]byte, error) {
 	r.calls[url] = call
 	r.mu.Unlock()
 
-	call.body, call.err = r.fetch(ctx, url)
+	// Other callers wait for this fetch, so it outlives the one that started it.
+	call.body, call.err = r.fetch(context.WithoutCancel(ctx), url)
 
 	r.mu.Lock()
 	delete(r.calls, url)
