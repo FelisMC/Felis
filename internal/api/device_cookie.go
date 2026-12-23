@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -15,26 +16,22 @@ import (
 
 const (
 	deviceCookieName         = "__Host-felis_device"
+	deviceCookieKeyLabel     = "felis-device-cookie-v1"
 	deviceCookieTTL          = 180 * 24 * time.Hour
 	maxTrustedDevicesPerUser = 10
 )
 
-func (a *API) deviceCookieSigningKey() []byte {
-	if len(a.FactorSecretKey) >= 32 {
-		sum := sha256.Sum256(append([]byte("felis-device-cookie-v1:"), a.FactorSecretKey...))
-		return sum[:]
+// derivedKey turns the host's long-lived secret into one key per label; it is nil on a host without a secret.
+func (a *API) derivedKey(label string) []byte {
+	secret := string(a.FactorSecretKey)
+	if tokens, ok := a.Internal.(CallerTokens); ok && secret == "" {
+		secret = cmp.Or(strings.TrimSpace(tokens[CallerOps]), strings.TrimSpace(tokens[CallerVelocity]))
 	}
-	if tokens, ok := a.Internal.(CallerTokens); ok {
-		for _, caller := range []Caller{CallerOps, CallerVelocity} {
-			if tok := strings.TrimSpace(tokens[caller]); tok != "" {
-				sum := sha256.Sum256([]byte("felis-device-cookie-v1:" + tok))
-				return sum[:]
-			}
-		}
+	if secret == "" {
+		return nil
 	}
-	// Deterministic fallback only for unit tests with no configured secrets.
-	sum := sha256.Sum256([]byte("felis-device-cookie-test"))
-	return sum[:]
+	key := sha256.Sum256([]byte(label + ":" + secret))
+	return key[:]
 }
 
 func signDeviceToken(key []byte, userID, deviceID string) string {
@@ -60,7 +57,11 @@ func (a *API) trustedDevice(r *http.Request) (userID, deviceID string, ok bool) 
 	if err != nil || c.Value == "" {
 		return "", "", false
 	}
-	uid, devID, ok := parseSignedDeviceToken(c.Value, a.deviceCookieSigningKey())
+	key := a.derivedKey(deviceCookieKeyLabel)
+	if key == nil {
+		return "", "", false
+	}
+	uid, devID, ok := parseSignedDeviceToken(c.Value, key)
 	if !ok {
 		return "", "", false
 	}
@@ -80,7 +81,8 @@ func (a *API) knownDeviceID(r *http.Request, userID string) (string, bool) {
 }
 
 func (a *API) setDeviceCookie(w http.ResponseWriter, r *http.Request, userID string) {
-	if userID == "" {
+	key := a.derivedKey(deviceCookieKeyLabel)
+	if userID == "" || key == nil {
 		return
 	}
 	devID, ok := a.knownDeviceID(r, userID)
@@ -95,7 +97,7 @@ func (a *API) setDeviceCookie(w http.ResponseWriter, r *http.Request, userID str
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     deviceCookieName,
-		Value:    signDeviceToken(a.deviceCookieSigningKey(), userID, devID),
+		Value:    signDeviceToken(key, userID, devID),
 		Path:     "/",
 		Expires:  expires,
 		HttpOnly: true,

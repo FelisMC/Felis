@@ -64,19 +64,9 @@ type createUserRequest struct {
 	Role     string `json:"role"`
 }
 
-// requireSessionForUserControl rejects API keys on user identity, role, session and credential mutations.
-func requireSessionForUserControl(w http.ResponseWriter, r *http.Request, p *Principal) bool {
-	if p == nil || p.APIKey != "" {
-		writeError(w, r, newError(http.StatusForbidden, "session_required",
-			"user accounts and credentials are managed from a signed-in browser session"))
-		return false
-	}
-	return true
-}
-
 func (a *API) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
-	if !requireSessionForUserControl(w, r, p) {
+	if !requireNoAPIKey(w, r, p) {
 		return
 	}
 
@@ -129,7 +119,7 @@ const (
 
 func (a *API) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
-	if !requireSessionForUserControl(w, r, p) {
+	if !requireNoAPIKey(w, r, p) {
 		return
 	}
 	id := r.PathValue("id")
@@ -215,7 +205,7 @@ func (a *API) handlePatchUser(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
-	if !requireSessionForUserControl(w, r, p) {
+	if !requireNoAPIKey(w, r, p) {
 		return
 	}
 	id := r.PathValue("id")
@@ -271,7 +261,7 @@ func (a *API) retireDeletedUserServer(ctx context.Context, name string) error {
 
 func (a *API) handleDisableUser(w http.ResponseWriter, r *http.Request) {
 	p := principalFromContext(r.Context())
-	if !requireSessionForUserControl(w, r, p) {
+	if !requireNoAPIKey(w, r, p) {
 		return
 	}
 	id := r.PathValue("id")
@@ -429,7 +419,7 @@ func (a *API) handleListUserSessions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleRevokeUserSessions(w http.ResponseWriter, r *http.Request) {
-	if !requireSessionForUserControl(w, r, principalFromContext(r.Context())) {
+	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
 		return
 	}
 	id := r.PathValue("id")
@@ -453,7 +443,7 @@ func (a *API) handleRevokeUserSessions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleRevokeUserSession(w http.ResponseWriter, r *http.Request) {
-	if !requireSessionForUserControl(w, r, principalFromContext(r.Context())) {
+	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
 		return
 	}
 	id := r.PathValue("id")
@@ -480,7 +470,7 @@ func (a *API) handleRevokeUserSession(w http.ResponseWriter, r *http.Request) {
 
 // handleUnbindUserPasskeys is idempotent and preserves other login methods; session revocation alone cannot remove compromised passkeys.
 func (a *API) handleUnbindUserPasskeys(w http.ResponseWriter, r *http.Request) {
-	if !requireSessionForUserControl(w, r, principalFromContext(r.Context())) {
+	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
 		return
 	}
 	id := r.PathValue("id")
@@ -505,7 +495,7 @@ const userSetupLinkTTL = 24 * time.Hour
 
 // handleUserSetupLink mints a one-time link that signs the user in to add a sign-in method; the Owner's own comes from the host.
 func (a *API) handleUserSetupLink(w http.ResponseWriter, r *http.Request) {
-	if !requireSessionForUserControl(w, r, principalFromContext(r.Context())) {
+	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
 		return
 	}
 	d, err := a.Repo.UserDetail(r.Context(), r.PathValue("id"))
@@ -554,7 +544,7 @@ func (a *API) handleUserSetupLink(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleUnlinkAccount(w http.ResponseWriter, r *http.Request) {
-	if !requireSessionForUserControl(w, r, principalFromContext(r.Context())) {
+	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
 		return
 	}
 	userID := r.PathValue("id")
@@ -583,7 +573,7 @@ func (a *API) handleUnlinkAccount(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleLinkAccount(w http.ResponseWriter, r *http.Request) {
-	if !requireSessionForUserControl(w, r, principalFromContext(r.Context())) {
+	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
 		return
 	}
 	userID := r.PathValue("id")

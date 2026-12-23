@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -2836,6 +2837,7 @@ func (o okInternal) Authenticate(*http.Request) (Caller, error) {
 func newTestAPI(repo Repo, cl Cluster) *API {
 	return &API{Repo: repo, Cluster: cl, Internal: okInternal{}, RootDomain: testRoot,
 		LobbyImage:              "felis/lobby:demo",
+		FactorSecretKey:         bytes.Repeat([]byte{7}, 32),
 		DefaultMode:             ModeCommunity,
 		CustomImagesByDefault:   true,
 		AllowSubmissionsDefault: true,

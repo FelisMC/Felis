@@ -246,6 +246,19 @@ func TestLoginUnknownCredentialRejected(t *testing.T) {
 	}
 }
 
+func TestBeginLoginAcceptsAStandInCredential(t *testing.T) {
+	v := newTestVerifier(t)
+	id := base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat("s", 32)))
+	options, _, err := v.BeginLogin(api.PasskeyUser{Name: testUserEml, Credentials: []api.PasskeyCredential{{CredentialID: id}}})
+	if err != nil {
+		t.Fatalf("BeginLogin for no account: %v", err)
+	}
+	opts, err := virtualwebauthn.ParseAssertionOptions(string(options))
+	if err != nil || !slices.Equal(opts.AllowCredentials, []string{id}) {
+		t.Fatalf("offered credentials = %+v (%v), want only the stand-in", opts, err)
+	}
+}
+
 func TestDiscoverableLoginResolveFailsClosed(t *testing.T) {
 	v := newTestVerifier(t)
 	rp := virtualRP()

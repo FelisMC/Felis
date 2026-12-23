@@ -372,6 +372,39 @@ func TestStreamRevokedWhenProtectedOrCollaboratorRemoved(t *testing.T) {
 	}
 }
 
+func TestAPIKeysCannotChangeWhoRunsAServer(t *testing.T) {
+	a, repo, _, ext := seedCollaboratorFixture(t, "Stopped", false)
+	if _, err := repo.UpsertServerCollaborator(context.Background(), "survival", "u-op", CollabRoleOperator, "u-owner"); err != nil {
+		t.Fatal(err)
+	}
+	ext.set(&Principal{UserID: "u-owner", Role: "owner", ViaAdminAccess: true, EmailVerified: true, APIKey: "felis_pat_ci"}, nil)
+	h := a.ExternalHandler()
+	for _, c := range []struct{ method, path, body string }{
+		{"PUT", "/api/v1/servers/survival/collaborators/u-mgr", `{"role":"manager"}`},
+		{"DELETE", "/api/v1/servers/survival/collaborators/u-op", ""},
+		{"POST", "/api/v1/servers/survival/assignment", `{"user_id":"u-stranger"}`},
+	} {
+		if w := do(h, c.method, c.path, c.body, jsonHeader); w.Code != http.StatusForbidden || decodeErr(t, w) != "session_required" {
+			t.Errorf("%s %s with an API key = %d %s, want 403 session_required", c.method, c.path, w.Code, w.Body.String())
+		}
+	}
+	list, err := repo.ServerCollaborators(context.Background(), "survival")
+	if err != nil || len(list) != 1 || list[0].UserID != "u-op" || repo.owners["survival"].OwnerID != "u-srv-owner" {
+		t.Fatalf("after refused calls: collaborators %+v (%v), owner %q", list, err, repo.owners["survival"].OwnerID)
+	}
+}
+
+func TestCandidateEmailsAreMasked(t *testing.T) {
+	a, _, _, _ := seedCollaboratorFixture(t, "Stopped", false)
+	w := do(a.ExternalHandler(), "GET", "/api/v1/servers/survival/collaborators", "", nil)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "s***@example.net") {
+		t.Fatalf("list = %d %s, want masked candidate emails", w.Code, w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), "stranger@example.net") {
+		t.Fatalf("a candidate's full email was returned: %s", w.Body.String())
+	}
+}
+
 func TestOperatorConsoleCannotGrantPermissions(t *testing.T) {
 	a, repo, _, ext := seedCollaboratorFixture(t, "Running", false)
 	_, _ = repo.UpsertServerCollaborator(context.Background(), "survival", "u-op", CollabRoleOperator, "u-srv-owner")

@@ -1238,7 +1238,7 @@ export interface paths {
         put?: never;
         /**
          * Begin a passwordless passkey (WebAuthn) login (spec §14, §B).
-         * @description First leg of the public, pre-session passkey assertion door: the caller supplies the email that selects the account and, on success, receives the raw PublicKeyCredentialRequestOptions to hand to navigator.credentials.get(). The matching challenge is stashed server-side and redeemed by finish. Mounted Public (no prior principal) and gated on local_auth_enabled. An unknown address and a known account with no enrolled passkey both return the SAME 400 no_passkey, so the door is not an existence oracle; the per-address sign-in rate limit bounds probing. Each begin stashes a ceremony of its own beside the account's other live ones, so a begin by anyone who knows the address never cancels its owner's. One network (an IPv4 address or IPv6 /48) holds at most 32 live login challenges (429 too_many_challenges past that).
+         * @description First leg of the public, pre-session passkey assertion door: the caller supplies the email that selects the account and, on success, receives the raw PublicKeyCredentialRequestOptions to hand to navigator.credentials.get(). The matching challenge is stashed server-side and redeemed by finish. Mounted Public (no prior principal) and gated on local_auth_enabled. An unknown address and an account with no enrolled passkey receive options of the same shape with a stand-in credential, so the answer never tells which addresses have a passkey. Each begin stashes a ceremony of its own beside the account's other live ones, so a begin by anyone who knows the address never cancels its owner's. One network (an IPv4 address or IPv6 /48) holds at most 32 live login challenges (429 too_many_challenges past that).
          */
         post: operations["passkeyLoginBegin"];
         delete?: never;
@@ -6058,7 +6058,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Authenticated but not permitted (ownership / admin / quota). On the login space, file changes, backup restores and startup settings answer login_owner_only to anyone but the Owner. */
+        /** @description Authenticated but not permitted (ownership / admin / quota), or an API key on a change that needs a signed-in session (session_required). On the login space, file changes, backup restores and startup settings answer login_owner_only to anyone but the Owner. */
         Forbidden: {
             headers: {
                 [name: string]: unknown;
@@ -7968,7 +7968,7 @@ export interface operations {
     listServerCollaborators: {
         parameters: {
             query?: {
-                /** @description Case-insensitive part of a candidate's username or email */
+                /** @description Case-insensitive part of a candidate's username, or the candidate's whole email */
                 query?: string;
             };
             header?: never;
@@ -9075,7 +9075,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Invalid email (bad_request); or no passkey is enrolled for the account, or the address is unknown — indistinguishable by design (no_passkey); or the authenticator library could not start the ceremony (passkey_login_failed). */
+            /** @description Invalid email (bad_request); or the authenticator library could not start the ceremony (passkey_login_failed). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -15389,6 +15389,15 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["SessionRequired"];
+            /** @description The verified email is the account's only sign-in method (last_auth_factor). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     passkeyRegisterBegin: {

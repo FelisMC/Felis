@@ -95,6 +95,11 @@ func (a *API) handleListCollaborators(w http.ResponseWriter, r *http.Request) {
 	if more {
 		candidates = candidates[:collaboratorCandidatesShown]
 	}
+	for i := range candidates {
+		if candidates[i].Email != "" {
+			candidates[i].Email = maskEmail(candidates[i].Email)
+		}
+	}
 	if candidates == nil {
 		candidates = []CollaboratorCandidate{}
 	}
@@ -108,6 +113,10 @@ func (a *API) handleListCollaborators(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleSetCollaborator(w http.ResponseWriter, r *http.Request) {
+	p := principalFromContext(r.Context())
+	if !requireNoAPIKey(w, r, p) {
+		return
+	}
 	rec, ok := a.collaboratorTarget(w, r)
 	if !ok {
 		return
@@ -143,7 +152,6 @@ func (a *API) handleSetCollaborator(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "platform owner already has full access"))
 		return
 	}
-	p := principalFromContext(r.Context())
 	saved, err := a.Repo.UpsertServerCollaborator(r.Context(), rec.Name, userID, body.Role, p.UserID)
 	if err != nil {
 		writeError(w, r, err)
@@ -154,6 +162,9 @@ func (a *API) handleSetCollaborator(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleRemoveCollaborator(w http.ResponseWriter, r *http.Request) {
+	if !requireNoAPIKey(w, r, principalFromContext(r.Context())) {
+		return
+	}
 	rec, ok := a.collaboratorTarget(w, r)
 	if !ok {
 		return

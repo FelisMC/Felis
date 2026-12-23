@@ -177,6 +177,25 @@ func TestVerifyingANewEmailSignsOutOtherDevices(t *testing.T) {
 	}
 }
 
+func TestTheOnlySignInMethodCannotBeReplaced(t *testing.T) {
+	f := newSessionsFixture(t)
+	hdr := asCookie(laptopTok)
+	hdr["Content-Type"] = "application/json"
+	set := func() *httptest.ResponseRecorder {
+		return do(f.eh, "POST", "/api/v1/account/email", `{"email":"steve@new.example"}`, hdr)
+	}
+	if w := set(); w.Code != http.StatusConflict || decodeErr(t, w) != "last_auth_factor" {
+		t.Fatalf("replace the only sign-in method = %d (%s), want 409 last_auth_factor", w.Code, w.Body.String())
+	}
+	if u := f.repo.staff["steve"]; u.Email != "steve@example.net" || !u.EmailVerified {
+		t.Fatalf("the refused change was stored: %+v", u)
+	}
+	f.repo.linked["u1"] = true
+	if w := set(); w.Code != http.StatusOK {
+		t.Fatalf("replace the email of a linked player = %d (%s)", w.Code, w.Body.String())
+	}
+}
+
 func TestAPIKeyCannotRevokeSessions(t *testing.T) {
 	f := newSessionsFixture(t)
 	f.repo.settings[APITokensEnabledKey] = []byte("true")

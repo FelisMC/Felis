@@ -132,6 +132,32 @@ func TestLoginChallengeSourceBoundUnderConcurrency(t *testing.T) {
 		}
 	})
 
+	t.Run("no account", func(t *testing.T) {
+		source := "198.51.100." + suffix(t)
+		live := func() (n int) {
+			t.Helper()
+			if err := db.QueryRow(`SELECT count(*) FROM webauthn_challenges WHERE source = $1 AND user_id IS NULL`, source).Scan(&n); err != nil {
+				t.Fatalf("count: %v", err)
+			}
+			return n
+		}
+		add := func(at time.Time) {
+			t.Helper()
+			if err := repo.AddPasskeyLoginChallenge(ctx, "none-"+suffix(t), "", "passkey_login", source, "c-"+suffix(t), []byte("s"), at, at.Add(5*time.Minute)); err != nil {
+				t.Fatalf("AddPasskeyLoginChallenge without an account: %v", err)
+			}
+		}
+		add(now)
+		add(now)
+		if n := live(); n != 2 {
+			t.Fatalf("rows without an account = %d, want 2", n)
+		}
+		add(now.Add(10 * time.Minute))
+		if n := live(); n != 1 {
+			t.Fatalf("rows after the first two expired = %d, want 1", n)
+		}
+	})
+
 	t.Run("discoverable finish", func(t *testing.T) {
 		id := "dfin-" + suffix(t)
 		if err := repo.CreateDiscoverableChallenge(ctx, id, "pgint-fin-"+suffix(t), []byte("s"), now, now.Add(5*time.Minute)); err != nil {

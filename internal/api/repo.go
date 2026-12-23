@@ -363,7 +363,7 @@ type Repo interface {
 
 	CreatePasskeyChallenge(ctx context.Context, id, userID, purpose string, sessionData []byte, expiresAt time.Time) error
 	ConsumePasskeyChallengeByUser(ctx context.Context, userID, purpose string, now time.Time) (sessionData []byte, err error)
-	// AddPasskeyLoginChallenge keeps existing challenges, pruning expired or consumed rows and enforcing the per-source live cap.
+	// AddPasskeyLoginChallenge keeps existing challenges, prunes expired or consumed ones and enforces the per-source live cap; an empty userID belongs to no account.
 	AddPasskeyLoginChallenge(ctx context.Context, id, userID, purpose, source, challenge string, sessionData []byte, now, expiresAt time.Time) error
 	ConsumePasskeyLoginChallenge(ctx context.Context, userID, purpose, challenge string, now time.Time) (sessionData []byte, err error)
 	// CreateDiscoverableChallenge enforces per-source and global live-row bounds after pruning expired challenges.

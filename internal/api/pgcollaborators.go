@@ -54,11 +54,11 @@ func (p *PGRepo) CollaboratorCandidates(ctx context.Context, server, query strin
 	const q = `SELECT u.id, u.username, COALESCE(u.email, ''), u.role::text
 		FROM users u
 		WHERE u.deleted_at IS NULL AND NOT u.disabled AND u.role <> 'owner'
-		  AND (u.username ILIKE $2 OR u.email ILIKE $2)
+		  AND (u.username ILIKE $2 OR lower(u.email) = lower($4))
 		  AND NOT EXISTS (SELECT 1 FROM server_collaborators sc WHERE sc.server_name = $1 AND sc.user_id = u.id)
 		ORDER BY (u.role = 'admin') DESC, u.username ASC
 		LIMIT $3`
-	rows, err := p.db.QueryContext(ctx, q, server, "%"+likeEscaper.Replace(query)+"%", limit)
+	rows, err := p.db.QueryContext(ctx, q, server, "%"+likeEscaper.Replace(query)+"%", limit, query)
 	if err != nil {
 		return nil, err
 	}

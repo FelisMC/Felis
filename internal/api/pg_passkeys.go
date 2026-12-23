@@ -93,7 +93,7 @@ func (p *PGRepo) AddPasskeyLoginChallenge(ctx context.Context, id, userID, purpo
 	}
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM webauthn_challenges
-		 WHERE user_id = $1 AND purpose = $2 AND (expires_at <= $3 OR consumed_at IS NOT NULL)`,
+		 WHERE user_id IS NOT DISTINCT FROM NULLIF($1, '') AND purpose = $2 AND (expires_at <= $3 OR consumed_at IS NOT NULL)`,
 		userID, purpose, now); err != nil {
 		return fmt.Errorf("reap login challenges: %w", err)
 	}
@@ -109,7 +109,7 @@ func (p *PGRepo) AddPasskeyLoginChallenge(ctx context.Context, id, userID, purpo
 	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO webauthn_challenges (id, user_id, purpose, session_data, expires_at, challenge, source)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		 VALUES ($1, NULLIF($2, ''), $3, $4, $5, $6, $7)`,
 		id, userID, purpose, sessionData, expiresAt, challenge, source); err != nil {
 		return fmt.Errorf("insert login challenge: %w", err)
 	}

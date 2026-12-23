@@ -5,6 +5,7 @@ package pgint
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -87,6 +88,16 @@ func TestProtectedServersAndCollaboratorsPGContract(t *testing.T) {
 	}
 	if literal, err := repo.CollaboratorCandidates(ctx, protSrv, "pa_"+sfx, 200); err != nil || len(literal) != 0 {
 		t.Fatalf("CollaboratorCandidates(pa_) = %+v, %v; an underscore must match only itself", literal, err)
+	}
+	addr := "hidden-" + sfx + "@candidate.test"
+	if err := repo.SetUserEmail(ctx, formerOwner.ID, addr); err != nil {
+		t.Fatalf("SetUserEmail: %v", err)
+	}
+	if part, err := repo.CollaboratorCandidates(ctx, protSrv, "@candidate.test", 200); err != nil || len(part) != 0 {
+		t.Fatalf("CollaboratorCandidates(part of an email) = %+v, %v; want none", part, err)
+	}
+	if whole, err := repo.CollaboratorCandidates(ctx, protSrv, strings.ToUpper(addr), 200); err != nil || len(whole) != 1 || whole[0].ID != formerOwner.ID {
+		t.Fatalf("CollaboratorCandidates(complete email) = %+v, %v; want its account", whole, err)
 	}
 
 	if ok, err := repo.HasAnyCollaboratorAccess(ctx, admin.ID); err != nil || ok {

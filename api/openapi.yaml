@@ -209,7 +209,8 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
     Forbidden:
       description: >-
-        Authenticated but not permitted (ownership / admin / quota). On the
+        Authenticated but not permitted (ownership / admin / quota), or an API key
+        on a change that needs a signed-in session (session_required). On the
         login space, file changes, backup restores and startup settings answer
         login_owner_only to anyone but the Owner.
       content:
@@ -2485,7 +2486,7 @@ components:
       properties:
         id: { type: string }
         username: { type: string }
-        email: { type: string }
+        email: { type: string, description: The address with its local part masked. }
         role: { type: string, enum: [admin, user] }
 
     ServerCollaboratorsResponse:
@@ -4407,7 +4408,7 @@ paths:
       security: [{ sessionCookie: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
-        - { name: query, in: query, required: false, schema: { type: string }, description: Case-insensitive part of a candidate's username or email }
+        - { name: query, in: query, required: false, schema: { type: string }, description: "Case-insensitive part of a candidate's username, or the candidate's whole email" }
       responses:
         '200':
           description: Current collaborators and candidate users.
@@ -5505,9 +5506,9 @@ paths:
         PublicKeyCredentialRequestOptions to hand to navigator.credentials.get(). The
         matching challenge is stashed server-side and redeemed by finish. Mounted
         Public (no prior principal) and gated on local_auth_enabled. An unknown
-        address and a known account with no enrolled passkey both return the SAME 400
-        no_passkey, so the door is not an existence oracle; the per-address sign-in
-        rate limit bounds probing. Each begin stashes a ceremony of its own beside the
+        address and an account with no enrolled passkey receive options of the same
+        shape with a stand-in credential, so the answer never tells which addresses
+        have a passkey. Each begin stashes a ceremony of its own beside the
         account's other live ones, so a begin by anyone who knows the address never
         cancels its owner's. One network (an IPv4 address or IPv6 /48) holds at most 32
         live login challenges (429 too_many_challenges past that).
@@ -5534,9 +5535,8 @@ paths:
               schema: { type: object, additionalProperties: true }
         '400':
           description: >-
-            Invalid email (bad_request); or no passkey is enrolled for the account, or
-            the address is unknown — indistinguishable by design (no_passkey); or the
-            authenticator library could not start the ceremony (passkey_login_failed).
+            Invalid email (bad_request); or the authenticator library could not start
+            the ceremony (passkey_login_failed).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -11252,6 +11252,11 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/SessionRequired'
+        '409':
+          description: The verified email is the account's only sign-in method (last_auth_factor).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
 
   /api/v1/account/passkey/register/begin:
     post:

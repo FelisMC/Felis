@@ -3,6 +3,8 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -319,6 +321,31 @@ type passkeyLoginBeginRequest struct {
 	Email string `json:"email"`
 }
 
+// passkeyLoginUser answers an address without a passkey with a stand-in credential, so begin never tells which addresses have one.
+func (a *API) passkeyLoginUser(ctx context.Context, email string) (PasskeyUser, error) {
+	mac := hmac.New(sha256.New, a.derivedKey("felis-passkey-decoy-v1"))
+	mac.Write([]byte(strings.ToLower(email)))
+	decoy := PasskeyUser{Name: email, DisplayName: email, Credentials: []PasskeyCredential{
+		{CredentialID: base64.RawURLEncoding.EncodeToString(mac.Sum(nil))},
+	}}
+
+	u, err := a.Repo.UserByEmail(ctx, email)
+	if errors.Is(err, ErrNotFound) {
+		return decoy, nil
+	}
+	if err != nil {
+		return PasskeyUser{}, err
+	}
+	creds, err := a.Repo.PasskeyCredentialsForUser(ctx, u.ID)
+	if err != nil {
+		return PasskeyUser{}, err
+	}
+	if len(creds) == 0 {
+		return decoy, nil
+	}
+	return PasskeyUser{ID: u.ID, Name: email, DisplayName: u.Username, Credentials: creds}, nil
+}
+
 // handlePasskeyLoginBegin keeps an account's live challenges side by side, so a stranger's begin never cancels the owner's.
 func (a *API) handlePasskeyLoginBegin(w http.ResponseWriter, r *http.Request) {
 	if !localAuthEnabled(r.Context(), a.Repo) {
@@ -345,33 +372,10 @@ func (a *API) handlePasskeyLoginBegin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	u, err := a.Repo.UserByEmail(r.Context(), email)
-	if err != nil {
-		if errors.Is(err, ErrNotFound) {
-			writeError(w, r, newError(http.StatusBadRequest, "no_passkey",
-				"no passkey enrolled for this account; use email or operator login"))
-			return
-		}
-		writeError(w, r, err)
-		return
-	}
-
-	creds, err := a.Repo.PasskeyCredentialsForUser(r.Context(), u.ID)
+	user, err := a.passkeyLoginUser(r.Context(), email)
 	if err != nil {
 		writeError(w, r, err)
 		return
-	}
-	if len(creds) == 0 {
-		writeError(w, r, newError(http.StatusBadRequest, "no_passkey",
-			"no passkey enrolled for this account; use email or operator login"))
-		return
-	}
-
-	user := PasskeyUser{
-		ID:          u.ID,
-		Name:        email,
-		DisplayName: u.Username,
-		Credentials: creds,
 	}
 	options, sessionData, err := a.Passkey.BeginLogin(user)
 	if err != nil {
@@ -386,7 +390,7 @@ func (a *API) handlePasskeyLoginBegin(w http.ResponseWriter, r *http.Request) {
 	}
 	id := randid.Hex(16)
 	now := a.now()
-	if err := a.Repo.AddPasskeyLoginChallenge(r.Context(), id, u.ID, passkeyPurposeLogin,
+	if err := a.Repo.AddPasskeyLoginChallenge(r.Context(), id, user.ID, passkeyPurposeLogin,
 		challengeSource(a.clientIP(r)), challenge, sessionData, now, now.Add(passkeyChallengeTTL)); err != nil {
 		if errors.Is(err, ErrTooManyPasskeyChallenges) {
 			writeError(w, r, errTooManyChallenges)

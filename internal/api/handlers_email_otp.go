@@ -51,9 +51,11 @@ func newEmailOTP() (string, error) {
 
 func otpCodeHash(code string) string { return hashCookie(code) }
 
+const maxEmailBytes = 254 // RFC 5321 path limit
+
 // looksLikeEmail checks basic syntax; delivery proves that the address is usable.
 func looksLikeEmail(s string) bool {
-	if len(s) < 3 || len(s) > 254 || strings.ContainsAny(s, " \t\r\n") {
+	if len(s) < 3 || len(s) > maxEmailBytes || strings.ContainsAny(s, " \t\r\n") {
 		return false
 	}
 	at := strings.IndexByte(s, '@')
@@ -343,7 +345,7 @@ func (a *API) handleSetEmail(w http.ResponseWriter, r *http.Request) {
 	if !requireNoAPIKey(w, r, p) {
 		return
 	}
-	if p.EmailVerified && staffRole(p.Role) {
+	if p.EmailVerified {
 		hasAlt, err := a.hasNonEmailSignInFactor(r.Context(), p.UserID, p.Role)
 		if err != nil {
 			writeError(w, r, err)
@@ -360,6 +362,7 @@ func (a *API) handleSetEmail(w http.ResponseWriter, r *http.Request) {
 	}
 	if p.EmailVerified {
 		a.revokeOtherSessionsAfter(r, "email change")
+		a.notifyEmailChanged(r, p.Email, email)
 	}
 	a.audit(r, "account.email.set", "")
 	writeJSON(w, http.StatusOK, map[string]any{"email": email})

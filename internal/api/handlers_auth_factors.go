@@ -28,7 +28,7 @@ const (
 	factorDeviceAccountWindow      = 24 * time.Hour
 	factorMaxGateKeys              = 4096
 	totpEnrollTTL                  = 10 * time.Minute
-	argonMaxConcurrent             = 4
+	argonMaxConcurrent             = 2 // 64 MiB each, held under the API container's memory limit
 	argonAcquireTimeout            = 2 * time.Second
 
 	// factorAttemptRetention must cover the longest factor window above; older attempt rows are pruned.
@@ -250,7 +250,7 @@ func (a *API) userHasOwnerPassword(ctx context.Context, userID, role string) (bo
 	return hash != "", nil
 }
 
-func (a *API) hasNonEmailSignInFactor(ctx context.Context, userID, role string) (bool, error) {
+func (a *API) hasPasskeyOrTOTP(ctx context.Context, userID string) (bool, error) {
 	creds, err := a.Repo.PasskeyCredentialsForUser(ctx, userID)
 	if err != nil {
 		return false, err
@@ -258,11 +258,19 @@ func (a *API) hasNonEmailSignInFactor(ctx context.Context, userID, role string) 
 	if hasVerifiedPasskey(creds) {
 		return true, nil
 	}
-	hasTOTP, err := a.userHasConfirmedTOTP(ctx, userID)
-	if err != nil || hasTOTP {
-		return hasTOTP, err
+	return a.userHasConfirmedTOTP(ctx, userID)
+}
+
+// hasNonEmailSignInFactor counts a linked game account only for ordinary users, because staff cannot sign in with one.
+func (a *API) hasNonEmailSignInFactor(ctx context.Context, userID, role string) (bool, error) {
+	enrolled, err := a.hasPasskeyOrTOTP(ctx, userID)
+	if err != nil || enrolled {
+		return enrolled, err
 	}
-	return a.userHasOwnerPassword(ctx, userID, role)
+	if staffRole(role) {
+		return a.userHasOwnerPassword(ctx, userID, role)
+	}
+	return a.Repo.IsLinked(ctx, userID)
 }
 
 func verifyPasswordWithSlot(ctx context.Context, password, hash string) (valid, busy bool) {
@@ -442,8 +450,11 @@ func (a *API) signsInWithoutTOTP(ctx context.Context, p *Principal) (bool, error
 	}
 	if a.Passkey != nil {
 		creds, err := a.Repo.PasskeyCredentialsForUser(ctx, p.UserID)
-		if err != nil || hasVerifiedPasskey(creds) {
-			return err == nil, err
+		if err != nil {
+			return false, err
+		}
+		if hasVerifiedPasskey(creds) {
+			return true, nil
 		}
 	}
 	if staffRole(p.Role) {
@@ -475,6 +486,8 @@ type totpLoginRequest struct {
 	Code  string `json:"code"`
 }
 
+var errTOTPLoginRefused = newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or authenticator code")
+
 func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
 	if !localAuthEnabled(r.Context(), a.Repo) {
 		writeError(w, r, newError(http.StatusForbidden, "local_auth_disabled", "session login is disabled"))
@@ -494,6 +507,10 @@ func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "account and code are required"))
 		return
 	}
+	if len(ident) > maxEmailBytes {
+		writeError(w, r, errTOTPLoginRefused)
+		return
+	}
 	if !a.canDecryptTOTP() {
 		writeError(w, r, newError(http.StatusServiceUnavailable, "totp_unavailable", "TOTP sign-in is unavailable on this host"))
 		return
@@ -509,7 +526,7 @@ func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		a.authFailure(r, "totp_login", reason, u)
-		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or authenticator code"))
+		writeError(w, r, errTOTPLoginRefused)
 	}
 	u, err := a.userByLoginIdentifier(r.Context(), ident)
 	if err != nil {
@@ -542,13 +559,13 @@ func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
 	secret, err := a.decryptTOTPSecret(u.ID, rec.SecretEnc)
 	if err != nil {
 		a.authFailure(r, "totp_login", "totp_unreadable", u)
-		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or authenticator code"))
+		writeError(w, r, errTOTPLoginRefused)
 		return
 	}
 	step, valid := authfactor.VerifyTOTP(secret, req.Code, a.now())
 	if !valid {
 		a.authFailure(r, "totp_login", "bad_code", u)
-		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or authenticator code"))
+		writeError(w, r, errTOTPLoginRefused)
 		return
 	}
 	allowed, err := a.panelPortalAllowed(r.Context(), u.ID, u.Role)
@@ -568,7 +585,7 @@ func (a *API) handleTOTPLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if !consumed {
 		a.authFailure(r, "totp_login", "replayed_code", u)
-		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or authenticator code"))
+		writeError(w, r, errTOTPLoginRefused)
 		return
 	}
 	// Clear only the bucket this caller consumed so Owner logins never refresh an external attacker's daily anonymous quota.
@@ -629,9 +646,17 @@ func (a *API) handleOwnerPasswordSet(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
+	replaced, err := a.userHasOwnerPassword(r.Context(), p.UserID, p.Role)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
 	if err := a.Repo.SetOwnerPasswordFallback(r.Context(), p.UserID, hash); err != nil {
 		writeError(w, r, err)
 		return
+	}
+	if replaced {
+		a.revokeOtherSessionsAfter(r, "owner password change")
 	}
 	a.audit(r, "account.owner_password_enabled", "")
 	writeJSON(w, http.StatusOK, map[string]any{"enabled": true})
@@ -647,18 +672,10 @@ func (a *API) handleOwnerPasswordDisable(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if !p.EmailVerified {
-		creds, err := a.Repo.PasskeyCredentialsForUser(r.Context(), p.UserID)
+		hasAlt, err := a.hasPasskeyOrTOTP(r.Context(), p.UserID)
 		if err != nil {
 			writeError(w, r, err)
 			return
-		}
-		hasAlt := hasVerifiedPasskey(creds)
-		if !hasAlt {
-			hasAlt, err = a.userHasConfirmedTOTP(r.Context(), p.UserID)
-			if err != nil {
-				writeError(w, r, err)
-				return
-			}
 		}
 		if !hasAlt {
 			writeError(w, r, newError(http.StatusConflict, "last_auth_factor", "enroll a passkey, authenticator app, or verified email before disabling password login"))
@@ -702,7 +719,7 @@ func (a *API) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "account and password are required"))
 		return
 	}
-	if len(req.Password) > authfactor.MaxPasswordBytes {
+	if len(ident) > maxEmailBytes || len(req.Password) > authfactor.MaxPasswordBytes {
 		writeError(w, r, newError(http.StatusUnauthorized, "invalid_credentials", "invalid account or password"))
 		return
 	}
