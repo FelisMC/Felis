@@ -39,6 +39,7 @@
   "config_unavailable": "Panel configuration (/config.json) failed to load. Server addresses and links may be inaccurate. Reload the page to retry.",
   "build_dev": "dev",
   "open_menu": "Open menu",
+  "copy": "Copy",
   "copy_address": "Copy address {{address}}",
   "address_copied": "Copied",
   "address_copy_failed": "Selected — copy it from the menu",

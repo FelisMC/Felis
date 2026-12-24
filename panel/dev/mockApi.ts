@@ -25,6 +25,7 @@ import type {
   AuthSourceConfig,
   AuthSourcesSettings,
   WakePolicySettings,
+  PlayerBlacklistEntry,
   DefaultLanguageSettings,
   BrandingImageKind,
   BrandingSettings,
@@ -148,11 +149,12 @@ interface MockState {
   backups: BackupView[];
   jobs: Record<string, ServerJob[]>; // backup/restore jobs by server, newest first
   builds: Build[];
-  passkeys: Record<AccountID, { id: string; name: string; created_at: string }[]>;
+  passkeys: Record<AccountID, { id: string; name: string; usable: boolean; created_at: string }[]>;
   submissions: Submission[];
   updateWindow: { start: string | null; end: string | null };
   authSources: AuthSourcesSettings;
   wakePolicy: WakePolicySettings;
+  playerBlacklist: PlayerBlacklistEntry[];
   defaultLanguage: DefaultLanguageSettings;
   branding: BrandingSettings;
   brandingImages: Partial<Record<BrandingImageKind, { type: string; data: Buffer }>>;
@@ -239,7 +241,7 @@ function scheduleMockStartup(serverInfo: MockServer): void {
   const startedAt = new Date().toISOString();
   serverInfo.startup = { stage: "scheduling", startedAt, logsAvailable: false };
   const t1 = setTimeout(() => {
-    serverInfo.startup = { stage: "preparing", startedAt, logsAvailable: false };
+    serverInfo.startup = { stage: "installing", startedAt, logsAvailable: true };
   }, 600);
   const t2 = setTimeout(() => {
     serverInfo.startup = { stage: "booting", startedAt, logsAvailable: true };
@@ -251,6 +253,22 @@ function scheduleMockStartup(serverInfo: MockServer): void {
     startTimers.delete(serverInfo.name);
   }, 1800);
   startTimers.set(serverInfo.name, [t1, t2, t3]);
+}
+
+const STOP_NOTICE_MS = 30_000;
+const stopDeadlines = new Map<string, number>();
+
+function scheduleMockStop(serverInfo: MockServer): void {
+  clearStartTimers(serverInfo.name);
+  serverInfo.desiredState = "Stopped";
+  stopDeadlines.set(serverInfo.name, Date.now() + STOP_NOTICE_MS);
+  startTimers.set(serverInfo.name, [setTimeout(() => setPhase(serverInfo, "Stopped"), STOP_NOTICE_MS)]);
+}
+
+function mockStopsInSeconds(serverInfo: MockServer): number | undefined {
+  const deadline = stopDeadlines.get(serverInfo.name);
+  if (!deadline || serverInfo.phase !== "Running" || serverInfo.desiredState !== "Stopped") return undefined;
+  return Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
 }
 
 function normalizeSetupEmail(raw?: string): string {
@@ -278,6 +296,13 @@ function setupStateView(state: MockState) {
     setup_required: s.active && !ready,
     mail_available: s.mailAvailable,
   };
+}
+
+function entryPolicyView(state: MockState): EntryPolicySettings {
+  const policy = state.entryPolicy;
+  const servers = state.servers.filter((server) => !server.reaperExempt && !server.retiring);
+  const automatic = policy.mode === "domain" && !policy.defaultServer && !policy.useLobby && servers.length === 1;
+  return { ...policy, automaticServer: automatic ? servers[0].name : undefined };
 }
 
 function applyFeaturesUpdate(
@@ -747,7 +772,7 @@ function initialState(): MockState {
     ],
     passkeys: {
       owner: [
-        { id: "pk-1", name: "YubiKey 5C", created_at: new Date(Date.now() - 30 * DAY_MS).toISOString() },
+        { id: "pk-1", name: "YubiKey 5C", usable: true, created_at: new Date(Date.now() - 30 * DAY_MS).toISOString() },
       ],
       admin: [],
       linked: [],
@@ -829,6 +854,10 @@ function initialState(): MockState {
     nodes: initialNodes(),
     mockConfig: defaultMockConfig(),
     wakePolicy: { maxRunningServers: 0, wakeCooldownSeconds: 30, revision: "initial", managed: false },
+    playerBlacklist: [
+      { mc_uuid: mockUUID("GriefKing"), username: "GriefKing", reason: "多次破坏他人建筑", blacklisted_at: new Date(Date.now() - 6 * DAY_MS).toISOString() },
+      { mc_uuid: mockUUID("unnamed"), username: "", reason: "mojang_priority_reclaim", blacklisted_at: new Date(Date.now() - 90 * DAY_MS).toISOString() },
+    ],
     defaultLanguage: { language: "", revision: "initial" },
     branding: { name: "", notice: "", show_powered_by: true, has_logo: false, has_background: false, revision: "initial" },
     brandingImages: {},
@@ -845,7 +874,7 @@ function initialState(): MockState {
       tasks: [],
       settings: { dbBackupTime: "03:30", dbBackupKeep: 14, velocityXmx: "1G" },
       offsite: { configured: false, keyKept: false },
-      connection: { mode: "local", panelHost: `console.${ROOT_DOMAIN}`, adminHost: `op.console.${ROOT_DOMAIN}`, accessAud: "", accessTeamDomain: "", trustedProxies: [] },
+      connection: { mode: "local", panelHost: `console.${ROOT_DOMAIN}`, adminHost: `op.console.${ROOT_DOMAIN}`, accessAud: "", accessTeamDomain: "", trustedProxies: [], panelPort: 30443 },
       storage: { mode: "local" },
     },
     authSources: {
@@ -950,6 +979,7 @@ function server(
     restartOnCrash: true,
     maxCrashRestarts: 3,
     notify: { started: false, stopped: false, problems: true },
+    startTimeoutSeconds: 300,
     owner,
     ...overrides,
   };
@@ -1099,6 +1129,7 @@ function accountSessions(acc: MockAccount): SessionView[] {
 function identity(accountInfo: MockAccount): Identity {
   return {
     user_id: `mock-${accountInfo.id}`,
+    username: accountInfo.id,
     email: accountInfo.email,
     role: accountInfo.role,
     is_admin: isAdmin(accountInfo.role),
@@ -1126,10 +1157,10 @@ function resolveAccessRole(state: MockState, accountInfo: MockAccount, serverInf
   if (role === "owner") return "owner";
   if (role === "admin") {
     if (!serverInfo.protected || system) return "admin";
+    if (serverInfo.owner === accountInfo.id) return "owner";
     return collab ?? "readonly";
   }
   if (system) return "none";
-  if (serverInfo.protected) return collab ?? "none";
   if (serverInfo.owner === accountInfo.id) return "owner";
   return collab ?? "none";
 }
@@ -1232,6 +1263,7 @@ function fleetView(state: MockState, accountInfo: MockAccount): FleetServer[] {
       ...wire,
       ...disk,
       ...mockCurrentUsage(s),
+      stopsInSeconds: mockStopsInSeconds(s),
       ...(nodeName ? { nodeName } : {}),
       endpointMode: "domain",
       endpointAddress: s.ready ? `10.43.0.${10 + i}:25565` : undefined,
@@ -1281,6 +1313,7 @@ function myServerView(state: MockState, serverInfo: MockServer, accountInfo: Moc
       desiredState: serverInfo.desiredState,
       autostartPolicy: serverInfo.autostartPolicy,
       playerCountUnknown: serverInfo.playerCountUnknown,
+      stopsInSeconds: mockStopsInSeconds(serverInfo),
       retiring: serverInfo.retiring,
       tags: serverInfo.tags,
     }),
@@ -1297,6 +1330,7 @@ function statusView(state: MockState, serverInfo: MockServer, accountInfo: MockA
       ...wire,
       ...disk,
       ...mockCurrentUsage(serverInfo),
+      stopsInSeconds: mockStopsInSeconds(serverInfo),
       ...(serverInfo.protected ? { protected: true } : {}),
       accessRole,
     };
@@ -1315,6 +1349,7 @@ function statusView(state: MockState, serverInfo: MockServer, accountInfo: MockA
     restartOnCrash: false,
     maxCrashRestarts: 0,
     notify: { started: false, stopped: false, problems: false },
+    startTimeoutSeconds: 0,
   };
 }
 
@@ -1608,7 +1643,7 @@ async function patchMockServer(ctx: SessionContext, serverInfo: MockServer, owne
     cpu?: string; image?: string; confirmImageChange?: boolean; resources?: { cpu?: string };
     software?: SoftwareRequest; confirmSoftwareChange?: boolean; acceptEula?: boolean;
     resumeAfterHostRestart?: boolean; restartOnCrash?: boolean; maxCrashRestarts?: number; notify?: Partial<ServerNotify>;
-    extraPorts?: unknown;
+    startTimeoutSeconds?: number; extraPorts?: unknown;
   } & StartupSettingsPatch>(ctx.req).catch(() => null);
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     sendError(ctx.res, 400, "bad_request", "invalid request body");
@@ -1616,7 +1651,7 @@ async function patchMockServer(ctx: SessionContext, serverInfo: MockServer, owne
   }
   const allowed = new Set<string>([
     ...STARTUP_KEYS, "extraPorts", "displayName", "autostartPolicy", "idleStopSeconds", "memory", "software",
-    "confirmSoftwareChange", "acceptEula", "resumeAfterHostRestart", "restartOnCrash", "maxCrashRestarts", "notify",
+    "confirmSoftwareChange", "acceptEula", "resumeAfterHostRestart", "restartOnCrash", "maxCrashRestarts", "notify", "startTimeoutSeconds",
     ...(ownerPatch ? ["cpu"] : ["image", "confirmImageChange", "resources", "storage"]),
   ]);
   if (Object.keys(body).some((key) => !allowed.has(key))) {
@@ -1725,6 +1760,18 @@ async function patchMockServer(ctx: SessionContext, serverInfo: MockServer, owne
     next.maxCrashRestarts = body.maxCrashRestarts;
     changed.push("maxCrashRestarts");
   }
+  if (body.startTimeoutSeconds !== undefined) {
+    if (serverInfo.reaperExempt) {
+      sendError(ctx.res, 400, "bad_request", "the start time limit of system services is fixed");
+      return;
+    }
+    if (!Number.isInteger(body.startTimeoutSeconds) || body.startTimeoutSeconds < 60 || body.startTimeoutSeconds > 3600) {
+      sendError(ctx.res, 400, "bad_start_timeout", "startTimeoutSeconds must be between 60 and 3600");
+      return;
+    }
+    next.startTimeoutSeconds = body.startTimeoutSeconds;
+    changed.push("startTimeoutSeconds");
+  }
   if (body.resumeAfterHostRestart !== undefined) {
     next.resumeAfterHostRestart = body.resumeAfterHostRestart;
     changed.push("resumeAfterHostRestart");
@@ -1804,6 +1851,7 @@ async function handleMockSoftware(ctx: SessionContext): Promise<boolean> {
       if (typeof sw === "string") sendError(ctx.res, 400, sw, sw);
       else if (!memory || !storage) sendError(ctx.res, 400, "bad_request", "memory and storage are required, e.g. 2Gi and 10Gi");
       else if (!q.source) sendError(ctx.res, 403, "self_service_disabled", "creating servers is not open to your account");
+      else if (q.limits?.max_cpu_milli != null && !cpuMilli(body.cpu)) sendError(ctx.res, 400, "cpu_limit_required", "a CPU limit is required under a CPU quota");
       else if (!fitsQuota(q, { servers: 1, cpu_milli: cpuMilli(body.cpu), memory_mb: memory, storage_mb: storage })) sendError(ctx.res, 403, "quota_exceeded", "this server does not fit in your quota");
       else if (ctx.state.servers.some((s) => s.subdomain === subdomain)) sendError(ctx.res, 409, "subdomain_taken", `subdomain "${subdomain}" is already in use`);
       else if (findServer(ctx.state, name)) sendError(ctx.res, 409, "already_exists", `a server named "${name}" already exists`);
@@ -1898,7 +1946,8 @@ async function handlePublic(ctx: RequestContext): Promise<boolean> {
       return true;
     }
     case "POST auth/bind": {
-      if (ctx.state.features.mode === "team") {
+      const team = ctx.state.features.mode === "team";
+      if (team && !ctx.state.entryPolicy.requireAccountLink) {
         sendError(ctx.res, 403, "team_mode_staff_only", "panel access is restricted to staff and collaborators in team mode");
         return true;
       }
@@ -1912,12 +1961,13 @@ async function handlePublic(ctx: RequestContext): Promise<boolean> {
         sendError(ctx.res, 400, "invalid_code", "bind code is invalid or expired");
         return true;
       }
-      setSessionCookie(ctx.res, "linked");
+      if (!team) setSessionCookie(ctx.res, "linked");
       sendJSON(ctx.res, 200, {
         user_id: "mock-linked",
         linked: true,
         mc_uuid: MC_UUID,
         auth_source: "mojang",
+        signed_in: !team,
       });
       return true;
     }
@@ -2205,11 +2255,12 @@ function runMockHostTask(state: MockState, request: NodeControlRequest, actor: s
     case "connection-configure":
       h.connection = {
         mode: p.mode as HostOverview["connection"]["mode"],
-        panelHost: p.panelHost || h.connection.panelHost,
-        adminHost: p.adminHost || h.connection.adminHost,
+        panelHost: p.panelHost ?? h.connection.panelHost,
+        adminHost: p.adminHost ?? h.connection.adminHost,
         accessAud: p.mode === "cloudflare" ? p.accessAud ?? "" : "",
         accessTeamDomain: p.mode === "cloudflare" ? p.accessTeamDomain ?? "" : "",
         trustedProxies: p.mode === "reverse-proxy" ? (p.trustedProxies ?? "").split(",").filter(Boolean) : [],
+        panelPort: h.connection.panelPort,
       };
       break;
     case "storage-configure":
@@ -2376,6 +2427,39 @@ async function handleMockHost(ctx: SessionContext): Promise<boolean> {
   return false;
 }
 
+async function handleMockPlayerBlacklist(ctx: SessionContext): Promise<boolean> {
+  const key = route(ctx);
+  const removed = key.match(/^DELETE settings\/player-blacklist\/([^/]+)$/)?.[1];
+  if (!removed && key !== "GET settings/player-blacklist" && key !== "POST settings/player-blacklist") return false;
+  if (!isOwner(ctx.account.role)) {
+    sendError(ctx.res, 403, "forbidden", "Owner account required");
+    return true;
+  }
+  if (is("GET", ctx)) {
+    sendJSON(ctx.res, 200, { entries: ctx.state.playerBlacklist });
+    return true;
+  }
+  if (removed) {
+    const kept = ctx.state.playerBlacklist.filter((entry) => entry.mc_uuid !== removed);
+    if (kept.length === ctx.state.playerBlacklist.length) {
+      sendError(ctx.res, 404, "not_found", "not found");
+      return true;
+    }
+    ctx.state.playerBlacklist = kept;
+  } else {
+    const { player, reason } = await readJSON<{ source: string; player: string; reason: string }>(ctx.req);
+    if (!reason.trim() || reason.length > 200) {
+      sendError(ctx.res, 400, "bad_blacklist_reason", "reason must be 1 to 200 characters");
+      return true;
+    }
+    const entry = { mc_uuid: mockUUID(player), username: player, reason, blacklisted_at: new Date().toISOString() };
+    if (!ctx.state.playerBlacklist.some((listed) => listed.mc_uuid === entry.mc_uuid)) ctx.state.playerBlacklist.unshift(entry);
+  }
+  ctx.res.statusCode = 204;
+  ctx.res.end();
+  return true;
+}
+
 async function handleSession(ctx: SessionContext): Promise<boolean> {
   if (ctx.parts[2] === "exports" && ctx.parts[3] && ctx.method === "GET") {
     const item = ctx.state.fileExports[ctx.parts[3]];
@@ -2392,6 +2476,7 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
   }
   if (await handleMockHost(ctx)) return true;
   if (await handleMockSoftware(ctx)) return true;
+  if (await handleMockPlayerBlacklist(ctx)) return true;
   switch (route(ctx)) {
     case "GET settings/features": {
       sendJSON(ctx.res, 200, ctx.state.features);
@@ -2416,7 +2501,7 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
     case "GET settings/entry-policy":
     case "PUT settings/entry-policy": {
       if (!isOwner(ctx.account.role)) sendError(ctx.res, 403, "forbidden", "Owner account required");
-      else if (is("GET", ctx)) sendJSON(ctx.res, 200, ctx.state.entryPolicy);
+      else if (is("GET", ctx)) sendJSON(ctx.res, 200, entryPolicyView(ctx.state));
       else {
         const body = await readJSON<EntryPolicySettings>(ctx.req);
         if (body.revision !== ctx.state.entryPolicy.revision) sendError(ctx.res, 409, "conflict", "Entry policy changed");
@@ -2437,7 +2522,7 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
             requireAccountLink: body.requireAccountLink,
             revision: createHash("sha256").update(JSON.stringify({ ...ctx.state.features, useLobby: body.useLobby, requireAccountLink: body.requireAccountLink })).digest("hex"),
           };
-          sendJSON(ctx.res, 200, ctx.state.entryPolicy);
+          sendJSON(ctx.res, 200, entryPolicyView(ctx.state));
         }
       }
       return true;
@@ -2846,7 +2931,7 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
             if (srv) {
               if (hasOperateAccess(ctx.state, ctx.account, srv)) {
                 if (isAdmin(ctx.account.role)) return true;
-                if (srv.owner === ctx.account.id && !srv.protected) return true;
+                if (srv.owner === ctx.account.id) return true;
                 return !b.former_owner || b.former_owner === ctx.account.id || b.former_owner === srv.owner;
               }
               if (srv.protected) return false;
@@ -2950,6 +3035,7 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
       const newCred = {
         id: `pk-${Date.now()}`,
         name,
+        usable: true,
         created_at: new Date().toISOString(),
       };
       if (!ctx.state.passkeys[ctx.account.id]) {
@@ -3175,8 +3261,8 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
           sendError(ctx.res, 404, "not_found", "passkey not found");
           return true;
         }
-        // The only passkey of an account without a verified email stays; it is the sole way to sign in.
-        if (list.length === 1 && !ctx.account.emailVerified) {
+        // The only usable passkey of an account without a verified email stays; it is the sole way to sign in.
+        if (list[idx].usable && list.filter((k) => k.usable).length === 1 && !ctx.account.emailVerified) {
           sendError(ctx.res, 409, "last_passkey", "this is your only passkey and your email is not verified");
           return true;
         }
@@ -4216,7 +4302,7 @@ async function handleServerRoute(ctx: SessionContext): Promise<boolean> {
   if (is("POST", ctx) && ctx.parts[4] === "emergency-stop") {
     if (!ctx.account || !isOwner(ctx.account.role)) { sendError(ctx.res, 403, "forbidden", "owner access required"); return true; }
     const body = await readJSON(ctx.req) as { confirm?: string };
-    if (body.confirm !== serverInfo.name) { sendError(ctx.res, 400, "bad_request", "type the server name"); return true; }
+    if (body.confirm !== serverInfo.name) { sendError(ctx.res, 400, "bad_request", "type the exact server ID to confirm"); return true; }
     clearStartTimers(serverInfo.name);
     serverInfo.startup = undefined;
     setPhase(serverInfo, "Stopped");
@@ -4230,8 +4316,26 @@ async function handleServerRoute(ctx: SessionContext): Promise<boolean> {
     }
     clearStartTimers(serverInfo.name);
     serverInfo.startup = undefined;
-    setPhase(serverInfo, "Stopped");
+    if (ctx.parts[4] === "stop" && serverInfo.phase === "Running" && serverInfo.playersOnline > 0) {
+      scheduleMockStop(serverInfo);
+    } else {
+      setPhase(serverInfo, "Stopped");
+    }
     sendJSON(ctx.res, 202, { name: serverInfo.name, desiredState: "Stopped" });
+    return true;
+  }
+  if (is("DELETE", ctx) && ctx.parts[4] === "stop") {
+    if (!hasOperateAccess(ctx.state, ctx.account, serverInfo)) {
+      sendError(ctx.res, 403, "forbidden", "server is not accessible to this account");
+    } else if (serverInfo.retiring) {
+      sendError(ctx.res, 409, "server_retiring", "this server is being given up or deleted; cancel that first");
+    } else if (serverInfo.desiredState !== "Running" && mockStopsInSeconds(serverInfo) === undefined) {
+      sendError(ctx.res, 409, "stop_underway", "the server is already shutting down; start it again once it has stopped");
+    } else {
+      clearStartTimers(serverInfo.name);
+      serverInfo.desiredState = "Running";
+      sendJSON(ctx.res, 202, { name: serverInfo.name, desiredState: "Running" });
+    }
     return true;
   }
   if (is("POST", ctx) && ctx.parts[4] === "command") {
@@ -5441,7 +5545,7 @@ async function handleRetirementMock(ctx: SessionContext, serverInfo: MockServer)
     return;
   }
   if (body.confirm !== serverInfo.name) {
-    sendError(ctx.res, 400, "confirm_mismatch", "type the server's name to confirm");
+    sendError(ctx.res, 400, "confirm_mismatch", "type the server's ID to confirm");
     return;
   }
   if (serverInfo.reaperExempt) {

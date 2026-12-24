@@ -359,7 +359,7 @@
   "properties_field_generate_structures": "生成结构",
   "properties_hint_generate_structures": "允许在新地形中生成村庄等结构。",
   "properties_field_motd": "服务器简介",
-  "properties_hint_motd": "设置多人游戏服务器列表中的简介，换行会保存为属性转义。",
+  "properties_hint_motd": "服务器自身在多人游戏列表中的简介。经 Felis 入口连接时，列表显示服务器名称与运行状态。换行会保存为属性转义。",
   "properties_field_enable_status": "服务器列表状态",
   "properties_hint_enable_status": "允许响应多人游戏服务器列表的状态查询。",
   "properties_field_log_ips": "记录玩家 IP 地址",

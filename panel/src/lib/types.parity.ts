@@ -20,7 +20,7 @@ type Parity<Panel, Docs> = [Exclude<keyof Panel, keyof Docs>, Exclude<keyof Docs
 type Holds<X extends true> = X;
 
 export type WireParity = [
-  Holds<Parity<T.ServerPowerResult, operations["wake" | "stop" | "restart" | "kill"]["responses"][202]["content"]["application/json"]>>,
+  Holds<Parity<T.ServerPowerResult, operations["wake" | "stop" | "cancelStop" | "restart" | "kill"]["responses"][202]["content"]["application/json"]>>,
   Holds<Parity<T.ServerStatus, S["ServerInfo"]>>,
   Holds<Parity<T.StartupEnvVar, S["StartupEnvVar"]>>,
   Holds<Parity<T.ServerStartupSettings, S["ServerStartupSettings"]>>,
@@ -35,6 +35,7 @@ export type WireParity = [
   Holds<Parity<T.ServerExtraPort, S["ServerExtraPort"]>>,
   Holds<Parity<T.ConsoleHistoryPage, S["ConsoleHistoryPage"]>>,
   Holds<Parity<T.ConsoleCommandResult, S["ConsoleCommandResult"]>>,
+  Holds<Parity<T.PlayerBlacklistEntry, S["PlayerBlacklistEntry"]>>,
   Holds<Parity<T.MailSettings, S["MailSettings"]>>,
   Holds<Parity<T.MailSettingsRequest, S["MailSettingsRequest"]>>,
   Holds<Parity<T.ExecutionNode, S["ExecutionNode"]>>,

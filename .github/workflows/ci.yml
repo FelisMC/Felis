@@ -147,7 +147,7 @@ jobs:
       - name: Every API error code has a panel message
         env:
           LC_ALL: C
-          EXEMPT: internal method_not_allowed not_ready panic player_not_joined start_failed unauthorized world_reclaiming wrong_caller
+          EXEMPT: internal method_not_allowed not_ready panic player_not_joined unauthorized wrong_caller
         run: |
           git grep -hoE 'newError\([^,]+, "[a-z0-9_]+"|code[A-Z][A-Za-z]+ += "[a-z0-9_]+"' -- 'internal/api/*.go' ':!*_test.go' |
             cut -d'"' -f2 | sort -u >codes.txt

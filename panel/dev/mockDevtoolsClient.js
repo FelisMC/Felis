@@ -700,6 +700,7 @@ function initMockDevtools() {
       ["unschedulable_pvc", "Unschedulable 存储卷异常"],
       ["oom", "OOMKilled 退出码 137"],
       ["crash_loop", "CrashLoopBackOff 反复崩溃"],
+      ["software_install", "服务端软件安装失败"],
       ["container_config", "CreateContainerConfigError 配置错误"],
       ["pod_missing", "GamePodMissing Pod 丢失"],
       ["disk_full", "DiskFull 磁盘配额满"],

@@ -72,6 +72,7 @@
   "stopping": "Stopping the server. If players are online, an in-game notice is sent 30 seconds before disconnection…",
   "restoring": "Restoring…",
   "stop_timeout": "The server did not stop in time. Close this window and try again shortly.",
+  "stop_canceled": "The stop was cancelled and nothing was restored. Restore again once the server has stopped.",
   "corrupt_badge": "Corrupt",
   "corrupt_hint": "Archive read-back verification failed. The archive cannot be restored intact. It is retained until expiry for investigation and can be deleted manually if no longer required.",
   "corrupt_short": "Corrupt",

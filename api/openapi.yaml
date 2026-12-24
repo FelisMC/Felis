@@ -147,11 +147,13 @@ components:
       scheme: bearer
       description: >-
         Personal API key (external face), `Authorization: Bearer felis_pat_…`,
-        accepted wherever sessionCookie is, while the owner keeps API keys
-        turned on. It acts as its owner with three limits: it cannot manage API
-        keys, it cannot pass a confirmation of identity, and it carries staff
-        rights only when created as an admin key and used on the operator
-        console. A request carrying both a key and a session cookie is refused.
+        accepted by the operations that list this scheme, while the owner keeps
+        API keys turned on. Operations that list only sessionCookie, such as
+        those that change sign-in methods, accounts or most platform settings,
+        refuse a key with 403 session_required. A key acts as its owner and
+        carries staff rights only when created as an admin key and used on the
+        operator console. A request carrying both a key and a session cookie is
+        refused.
         Only the key's sha-256 is persisted; audit records name it by prefix.
 
   responses:
@@ -396,11 +398,21 @@ components:
       type: object
       required: [stage, logsAvailable]
       properties:
-        stage: { type: string, enum: [creating, scheduling, preparing, booting, failed] }
+        stage: { type: string, enum: [creating, scheduling, preparing, installing, booting, failed] }
+        container: { type: string, description: Container whose exit caused the failed stage. }
         reason: { type: string }
         message: { type: string }
         startedAt: { type: string, format: date-time }
         logsAvailable: { type: boolean }
+
+    PlayerBlacklistEntry:
+      type: object
+      required: [mc_uuid, username, reason, blacklisted_at]
+      properties:
+        mc_uuid: { type: string, format: uuid }
+        username: { type: string, description: Empty when the source could not name the role. }
+        reason: { type: string }
+        blacklisted_at: { type: string, format: date-time }
 
     EntryPolicySettings:
       type: object
@@ -409,7 +421,8 @@ components:
         useLobby: { type: boolean, description: Enable the formal lobby server for post-login navigation and waiting; disabled without a lobby image. }
         acceptLobbyEula: { type: boolean, description: Accepts the Minecraft EULA when enabling the Paper lobby server for the first time. }
         mode: { type: string, enum: [lobby, direct, domain], description: An install without the formal lobby refuses lobby and reads a stored lobby policy as domain. }
-        defaultServer: { type: string, description: Required for direct mode; optional fallback destination for unmatched hostnames. }
+        defaultServer: { type: string, description: "Required for direct mode; in domain mode, the optional destination for unmatched hostnames. The internal route returns the automatic destination when none is saved." }
+        automaticServer: { type: string, description: "Destination used in domain mode while defaultServer is empty and the lobby is off: the only server, or the oldest one without a root domain. Ignored on save." }
         requireAccountLink: { type: boolean, description: Require Limbo web sign-in and panel association in addition to proxy game identity authentication. }
         offlineAction: { type: string, enum: [wake, fallback, disconnect] }
         waitingSpace: { type: string, enum: [login, lobby], description: "With web sign-in required, players wait in the lobby when useLobby is enabled, or in the login space otherwise." }
@@ -762,10 +775,13 @@ components:
       description: >
         Display projection of one bound passkey. Carries no secret — the public key
         is never returned.
-      required: [id, name, created_at]
+      required: [id, name, usable, created_at]
       properties:
         id: { type: string, description: Opaque passkey row id (used to unbind it). }
         name: { type: string, description: Caller-supplied nickname; empty if none. }
+        usable:
+          type: boolean
+          description: Whether the passkey was registered under the panel's current passkey domain. One registered under another domain cannot sign in.
         aaguid: { type: string, description: Authenticator model id, present only when known. }
         created_at: { type: string, format: date-time }
         last_used_at:
@@ -962,7 +978,7 @@ components:
             velocityXmx: { type: string }
         connection:
           type: object
-          required: [mode, panelHost, adminHost, accessAud, accessTeamDomain, trustedProxies]
+          required: [mode, panelHost, adminHost, accessAud, accessTeamDomain, trustedProxies, panelPort]
           properties:
             mode: { type: string, enum: [local, reverse-proxy, cloudflare] }
             panelHost: { type: string }
@@ -973,6 +989,7 @@ components:
               type: array
               items: { type: string }
               description: Reverse-proxy ranges trusted beyond loopback and the cluster nodes.
+            panelPort: { type: integer, description: The node port that serves the panel under direct access. }
         storage:
           type: object
           required: [mode]
@@ -1152,7 +1169,7 @@ components:
     ServerInfo:
       type: object
       description: Status projection of one server.
-      required: [name, subdomain, phase, ready, playersOnline, playersMax, idleStopSeconds, resumeAfterHostRestart, restartOnCrash, maxCrashRestarts, notify]
+      required: [name, subdomain, phase, ready, playersOnline, playersMax, idleStopSeconds, resumeAfterHostRestart, restartOnCrash, maxCrashRestarts, notify, startTimeoutSeconds]
       properties:
         extraPorts:
           type: array
@@ -1204,6 +1221,9 @@ components:
         playerCountUnknown:
           type: boolean
           description: Present and true while the operator cannot read the player count over RCON; idle auto-stop waits until it can.
+        stopsInSeconds:
+          type: integer
+          description: Owner, collaborators and admin only; seconds until an announced stop begins, during which it can be cancelled.
         legacyForwarding:
           type: boolean
           description: >-
@@ -1237,7 +1257,9 @@ components:
           description: Owner and staff only. Present when the server carries tags.
         protected:
           type: boolean
-          description: Present and true when the server is protected by owner-only access rules.
+          description: >-
+            Present and true when only the platform Owner, the server's owner and its collaborators
+            may operate the server; other admins see its status only.
         accessRole:
           type: string
           enum: [owner, admin, manager, operator, readonly]
@@ -1257,6 +1279,12 @@ components:
             How many crashes in a row are restarted; the next one stops the server. The count
             starts over after an hour without a crash. Kept while restartOnCrash is off.
         notify: { $ref: '#/components/schemas/ServerNotify' }
+        startTimeoutSeconds:
+          type: integer
+          format: int32
+          description: >-
+            The longest time from a start request until the server is ready; a start that takes
+            longer is retried. A value above 3600 was set on the cluster directly.
         recentCrashes:
           type: integer
           format: int32
@@ -1525,7 +1553,9 @@ components:
         claimable: { type: boolean }
         protected:
           type: boolean
-          description: Present and true when the server is protected by owner-only access rules.
+          description: >-
+            Present and true when only the platform Owner, the server's owner and its collaborators
+            may operate the server; other admins see its status only.
         accessRole:
           type: string
           enum: [owner, admin, manager, operator, readonly]
@@ -1552,6 +1582,9 @@ components:
         playerCountUnknown:
           type: boolean
           description: Owned rows only. Present and true while the operator cannot read the player count, so a stop may disconnect players.
+        stopsInSeconds:
+          type: integer
+          description: Owned rows only. Seconds until an announced stop begins, during which it can be cancelled.
         autoRestarts:
           type: integer
           format: int32
@@ -2543,7 +2576,7 @@ paths:
       summary: List execution nodes (administrator).
       x-felis-face: [external]
       x-felis-tier: admin
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
           description: Accepted operation or current state.
@@ -2574,7 +2607,7 @@ paths:
       summary: Read durable migration progress.
       x-felis-face: [external]
       x-felis-tier: admin
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       responses:
@@ -2603,7 +2636,7 @@ paths:
       summary: Migrate an already stopped world; persistent lock survives controller restart.
       x-felis-face: [external]
       x-felis-tier: admin
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -2643,7 +2676,7 @@ paths:
       summary: Read durable migration progress.
       x-felis-face: [external]
       x-felis-tier: admin
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -2674,7 +2707,7 @@ paths:
       summary: Retry a failed migration, retaining the source and stopped state.
       x-felis-face: [external]
       x-felis-tier: admin
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -2710,7 +2743,7 @@ paths:
         target node does not need to be online.
       x-felis-face: [external]
       x-felis-tier: admin
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -2895,7 +2928,7 @@ paths:
         the platform.
       x-felis-face: [external]
       x-felis-tier: admin
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       requestBody:
         required: true
         content:
@@ -2968,7 +3001,7 @@ paths:
         the worlds. lost is true only for an offline worker.
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: node, in: path, required: true, schema: { type: string } }
       responses:
@@ -3998,7 +4031,7 @@ paths:
         fresh automatic-restart budget. It is audited as retry_start.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       responses:
@@ -4047,7 +4080,7 @@ paths:
       summary: Stop your own server.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       responses:
@@ -4069,6 +4102,40 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [servers]
+      operationId: cancelStop
+      summary: Cancel the stop of your own server during its countdown.
+      description: With players online, a stop warns them and waits 30 seconds. stopsInSeconds in the server's status reports the time left.
+      x-felis-face: [external]
+      x-felis-tier: app
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
+      parameters:
+        - { name: name, in: path, required: true, schema: { type: string } }
+      responses:
+        '202':
+          description: The server keeps running.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [name, desiredState]
+                properties:
+                  name: { type: string }
+                  desiredState: { type: string, const: Running }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The shutdown has begun (stop_underway), the server is being given up or deleted (server_retiring), or its disk quota is used up (disk_full).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
 
   /api/v1/servers/{name}/kill:
     post:
@@ -4083,7 +4150,7 @@ paths:
         operator has processed the request. Audited as server.kill.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       responses:
@@ -4111,7 +4178,7 @@ paths:
       tags: [servers]
       operationId: emergencyStop
       summary: Scale an owned game workload to zero independently of Operator and RCON.
-      description: Owner only; confirm must equal the server name, which the panel fills in after a single confirmation. A 202 acknowledges scaling, not process exit. Normal Pod termination grace is retained.
+      description: Owner only; confirm must equal the server's ID (its name field), which the panel fills in after a single confirmation. A 202 acknowledges scaling, not process exit. Normal Pod termination grace is retained.
       x-felis-face: [external]
       x-felis-tier: owner
       security: [{ sessionCookie: [] }]
@@ -4163,7 +4230,7 @@ paths:
         the request; maintenance blocks admission. A full disk quota returns 409 disk_full until a successful fresh sample is below the quota.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       responses:
@@ -4198,7 +4265,7 @@ paths:
       summary: Claim an unowned server for your linked account.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       responses:
@@ -4243,7 +4310,7 @@ paths:
       summary: Show what giving the server to an account would change (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
         - { name: user_id, in: query, required: true, schema: { type: string } }
@@ -4345,7 +4412,7 @@ paths:
       summary: List collaborators and active candidates for a server.
       x-felis-face: [external]
       x-felis-tier: admin
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
         - { name: query, in: query, required: false, schema: { type: string }, description: "Case-insensitive part of a candidate's username, or the candidate's whole email" }
@@ -4433,7 +4500,7 @@ paths:
         POST /servers/{name}/stop and returns transport platform.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -4485,7 +4552,7 @@ paths:
       summary: Stream the running pod's log over SSE. Owner/admin only.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
         - name: Last-Event-ID
@@ -4546,7 +4613,7 @@ paths:
         no-store. The running console SSE route is unchanged.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
         - name: cursor
@@ -4602,7 +4669,7 @@ paths:
         is stopped. Entries carry the UUID the game checks. A missing file is an empty list.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       responses:
@@ -4646,7 +4713,7 @@ paths:
         white-list=true is set in server.properties.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -4695,7 +4762,7 @@ paths:
         those sources can still be added once they have joined the server.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       responses:
@@ -4729,7 +4796,7 @@ paths:
         The RCON password is never accepted or returned.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       responses:
@@ -4770,7 +4837,7 @@ paths:
         or is stopped. A missing file is an empty list.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       responses:
@@ -4815,7 +4882,7 @@ paths:
         ban_needs_stop and the change has to be made while the server is stopped.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -4868,7 +4935,7 @@ paths:
         never accepted or returned.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -4920,7 +4987,7 @@ paths:
         command is assembled. The RCON password is never accepted or returned.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -4969,7 +5036,7 @@ paths:
         password is never accepted or returned.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -5018,7 +5085,7 @@ paths:
         is echoed back for anything the parser cannot represent.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
         - { name: player, in: path, required: true, schema: { type: string } }
@@ -5077,7 +5144,7 @@ paths:
         A change of owner (claim, reaper release, account deletion) empties it.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       responses:
@@ -5113,7 +5180,7 @@ paths:
         either is harmless. Audited as allowlist.revoke / allowlist.restore.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
         - { name: uuid, in: path, required: true, schema: { type: string, format: uuid } }
@@ -5155,10 +5222,11 @@ paths:
         subdomain. Until then the server cannot be woken or claimed and still counts
         against the owner's quota, and the request can be cancelled. Repeating it
         keeps the first request time, and a deletion stays a deletion. confirm must
-        repeat the server's name. Audited as server.release / server.delete.
+        repeat the server's ID (its name field). Audited as server.release /
+        server.delete.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -5169,7 +5237,7 @@ paths:
               type: object
               required: [confirm]
               properties:
-                confirm: { type: string, description: The server's name, typed back. }
+                confirm: { type: string, description: The server's ID, typed back. }
                 delete: { type: boolean, description: Delete the server (admin only). Default false gives it up. }
       responses:
         '202':
@@ -5183,7 +5251,7 @@ paths:
                   name: { type: string }
                   retiring: { $ref: '#/components/schemas/RetireState' }
         '400':
-          description: A malformed body or name, or confirm does not match the name (confirm_mismatch).
+          description: A malformed body or name, or confirm does not match the server's ID (confirm_mismatch).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -5214,7 +5282,7 @@ paths:
         server.retire_cancel.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       responses:
@@ -5244,7 +5312,7 @@ paths:
         server.tags.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -5292,7 +5360,7 @@ paths:
         displayName, phase, ready, playersOnline and playersMax.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       responses:
@@ -5323,7 +5391,7 @@ paths:
         listings or the user's server list.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       responses:
@@ -5353,7 +5421,7 @@ paths:
         the history. Unavailable or stopped current usage is null, never a zero estimate.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       responses:
@@ -5849,7 +5917,7 @@ paths:
         '403':
           description: >-
             Local session login is disabled (local_auth_disabled), or the account is
-            staff with a passkey and must sign in with it (staff_passkey).
+            staff with a usable passkey and must sign in with it (staff_passkey).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -6108,7 +6176,7 @@ paths:
       x-felis-face: [external]
       x-felis-tier: app
       x-felis-setup-allowed: true
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
           description: The caller's current setup state.
@@ -6320,8 +6388,11 @@ paths:
         TTL and single use — possession already proves control of a Minecraft identity.
         An already-linked player UUID logs that player back in (idempotent); a UUID
         that belongs to staff is refused (403) — operators authenticate at op.console
-        behind Zero Trust, so this never mints a session for an admin identity. Requires
-        local sessions to be enabled (same toggle as login).
+        behind Zero Trust, so this never mints a session for an admin identity. In team
+        mode an account without access to any server gets no session (signed_in is
+        false): it is linked when the entry policy requires account linking, and refused
+        with team_mode_staff_only otherwise. Requires local sessions to be enabled (same
+        toggle as login).
       x-felis-face: [external]
       x-felis-tier: public
       security: []
@@ -6336,15 +6407,16 @@ paths:
                 code: { type: string }
       responses:
         '200':
-          description: Player account bootstrapped; the session cookie is set on the response.
+          description: Player account linked; the session cookie is set on the response when signed_in is true.
           content:
             application/json:
               schema:
                 type: object
-                required: [user_id, linked, mc_uuid, auth_source]
+                required: [user_id, linked, mc_uuid, auth_source, signed_in]
                 properties:
                   user_id: { type: string }
                   linked: { type: boolean, const: true }
+                  signed_in: { type: boolean, description: False in team mode when the account has no access to a server. }
                   mc_uuid: { type: string }
                   auth_source:
                     type: string
@@ -6356,7 +6428,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '403':
-          description: Local sessions are disabled, or the code's UUID belongs to a staff account.
+          description: Local sessions are disabled, the code's UUID belongs to a staff account, or team mode does not admit the player (team_mode_staff_only).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -6377,7 +6449,7 @@ paths:
       x-felis-face: [external]
       x-felis-tier: app
       x-felis-setup-allowed: true
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
           description: The caller's identity.
@@ -6385,9 +6457,12 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [user_id, email, role, is_admin, is_owner, email_verified, passkey_available, mail_available]
+                required: [user_id, username, email, role, is_admin, is_owner, email_verified, passkey_available, mail_available]
                 properties:
                   user_id: { type: string }
+                  username:
+                    type: string
+                    description: The caller's own username, accepted in place of the email address at authenticator and password sign-in.
                   email: { type: string, format: email }
                   role:
                     type: string
@@ -6430,7 +6505,7 @@ paths:
       x-felis-face: [external]
       x-felis-tier: app
       x-felis-setup-allowed: true
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
           description: The caller's server list.
@@ -6459,7 +6534,7 @@ paths:
         has under 3.5 GiB of memory, 409 host_too_small: such a host runs only the platform.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       requestBody:
         required: true
         content:
@@ -6473,7 +6548,7 @@ paths:
                 displayName: { type: string, maxLength: 64 }
                 software: { $ref: '#/components/schemas/SoftwareRequest' }
                 memory: { type: string, description: "The memory limit, a Kubernetes quantity of at least 768Mi such as 4Gi (400 bad_request otherwise)." }
-                cpu: { type: string, description: "Optional CPU limit, a Kubernetes quantity such as 2." }
+                cpu: { type: string, description: "The CPU limit, a Kubernetes quantity such as 2 or 500m. Required when the quota in force has max_cpu_milli (400 cpu_limit_required otherwise)." }
                 storage: { type: string }
                 autostartPolicy: { type: string, enum: [ownerOnly, public, allowlist] }
                 acceptEula: { type: boolean }
@@ -6509,7 +6584,7 @@ paths:
         and private startup settings, under the same rules as the admin patch.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -6554,6 +6629,7 @@ paths:
                 restartOnCrash: { type: boolean }
                 maxCrashRestarts: { type: integer, format: int32, minimum: 1, maximum: 20, description: Outside 1 to 20 is 400 bad_crash_restarts. }
                 notify: { $ref: '#/components/schemas/ServerNotifyPatch' }
+                startTimeoutSeconds: { type: integer, format: int32, minimum: 60, maximum: 3600, description: 'Outside 60 to 3600 is 400 bad_start_timeout. Applies at once, also to a start in progress.' }
       responses:
         '200':
           description: Patched.
@@ -6582,7 +6658,7 @@ paths:
       summary: Whether you can create a server, and your quota.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
           description: The quota in force for the caller and their usage of it.
@@ -6599,7 +6675,7 @@ paths:
       summary: The server software types and Java runtimes on offer.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
           description: The catalog.
@@ -6631,7 +6707,7 @@ paths:
       description: Read from the software's own metadata through felis-api, cached for ten minutes.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: type, in: path, required: true, schema: { type: string } }
       responses:
@@ -6662,7 +6738,7 @@ paths:
         reach a server running it (forwarding).
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: type, in: path, required: true, schema: { type: string } }
         - { name: version, in: path, required: true, schema: { type: string } }
@@ -6695,7 +6771,7 @@ paths:
       tags: [account]
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
           description: Availability and most recent task records; no credentials or logs.
@@ -6721,7 +6797,7 @@ paths:
       x-felis-setup-allowed: true
       operationId: startNodeTask
       summary: Execute fixed node operation (Owner).
-      description: Tasks are serialized, audited and persisted on the controller. Bootstrap credentials never cross the external API. Server starts fail closed during node operations and when the node task records cannot be read.
+      description: Tasks are serialized, audited and persisted on the controller. Bootstrap credentials never cross the external API. Server starts fail closed during node operations and when the node task records cannot be read. A connection change needs an admin console hostname that is the panel hostname, lies under it, or shares the root domain with it (console_hosts_unrelated), because passkeys cannot be used on any other name.
       tags: [account]
       x-felis-face: [external]
       x-felis-tier: owner
@@ -6740,7 +6816,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '409': { description: 'Another node task is running, this task cannot be retried, the update commit is not the one the last update check found (update_target_unchecked), or a domain or connection change would move the admin console off the requesting address to a hostname that is unset (console_host_missing), does not resolve (console_host_unresolved), or the caller has no sign-in factor for (console_move_needs_sign_in), or this install does not run the action (host_action_unsupported).' }
+        '409': { description: 'Another node task is running, this task cannot be retried, the update commit is not the one the last update check found (update_target_unchecked), a domain or connection change would move the admin console off the requesting address to a hostname that is unset (console_host_missing) or does not resolve (console_host_unresolved), the change would leave the caller without a way to sign in, counting passkeys only when they stay usable (console_move_needs_sign_in), or this install does not run the action (host_action_unsupported).' }
         '503': { $ref: '#/components/responses/NodeOperationsUnavailable' }
   /api/v1/settings/node-control/tasks/{id}:
     get:
@@ -6750,7 +6826,7 @@ paths:
       tags: [account]
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
@@ -6818,7 +6894,7 @@ paths:
       tags: [account]
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
           description: Disks, memory, units, open alerts, database bundles, the off-site copy and the host settings.
@@ -6909,7 +6985,7 @@ paths:
       tags: [account]
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: actor, in: query, required: false, schema: { type: string }, description: Case-insensitive substring of the actor. }
         - { name: action, in: query, required: false, schema: { type: string }, description: "Prefix of the action name; server. matches every server action." }
@@ -7000,7 +7076,7 @@ paths:
       x-felis-face: [external]
       x-felis-tier: app
       x-felis-setup-allowed: true
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
           description: Current mode, component toggles, and revision.
@@ -7041,7 +7117,7 @@ paths:
       summary: Read player entry policy (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
           description: Current policy and revision; an unsaved deployment preserves its legacy routing.
@@ -7083,7 +7159,7 @@ paths:
       summary: Read platform startup policy (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
           description: Current startup policy and revision.
@@ -7133,7 +7209,7 @@ paths:
       summary: Read the platform default panel language (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
           description: Current default language and revision.
@@ -7177,7 +7253,7 @@ paths:
       summary: Read the panel branding settings (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
           description: Current settings and revision.
@@ -7344,7 +7420,7 @@ paths:
       summary: Read whether personal API keys are turned on (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
           description: Current switch and revision.
@@ -7392,7 +7468,7 @@ paths:
       summary: Read the backup and audit retention (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
           description: The retention in force and its revision.
@@ -7475,7 +7551,7 @@ paths:
       summary: Read the watchdog heartbeat setting (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
           description: Whether a heartbeat URL is set here, and its revision.
@@ -7544,7 +7620,7 @@ paths:
       summary: Read the failover setting (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
           description: Current failover setting and revision.
@@ -7594,7 +7670,7 @@ paths:
       summary: Read the default quota (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
           description: The default quota and its revision.
@@ -7651,7 +7727,7 @@ paths:
         returned; password_set says whether one is stored.
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
           description: The relay in force.
@@ -7752,7 +7828,7 @@ paths:
       summary: Read authentication sources (Owner).
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
           description: Current third-party sources and their revision.
@@ -7843,6 +7919,83 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
+  /api/v1/settings/player-blacklist:
+    get:
+      tags: [account]
+      operationId: listPlayerBlacklist
+      summary: List the game identities barred from every server, newest first (Owner).
+      x-felis-face: [external]
+      x-felis-tier: owner
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
+      responses:
+        '200':
+          description: The global blacklist.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entries]
+                properties:
+                  entries:
+                    type: array
+                    items: { $ref: '#/components/schemas/PlayerBlacklistEntry' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [account]
+      operationId: addPlayerBlacklist
+      summary: Bar a game identity from every server (Owner).
+      description: >-
+        Resolves the role in the selected authentication source and stores the UUID
+        that identity joins with. A role UUID is also accepted when the source cannot
+        answer a lookup; username is then empty. The entry applies at the next login
+        and does not disconnect an online player. Adding a listed identity again
+        succeeds and changes nothing.
+      x-felis-face: [external]
+      x-felis-tier: owner
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [source, player, reason]
+              properties:
+                source: { type: string, description: Tag of a configured authentication source. }
+                player: { type: string, description: Role name or role UUID in that source. }
+                reason: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        '204': { description: The identity is on the blacklist. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: protected_admin (the identity is linked to an admin or Owner account).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /api/v1/settings/player-blacklist/{mc_uuid}:
+    delete:
+      tags: [account]
+      operationId: removePlayerBlacklist
+      summary: Remove a game identity from the global blacklist (Owner).
+      x-felis-face: [external]
+      x-felis-tier: owner
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
+      parameters:
+        - { name: mc_uuid, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: The identity can log in again. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /api/v1/updates/window:
     get:
       tags: [admin-updates]
@@ -7859,7 +8012,7 @@ paths:
         or `--force`. An unset window reads back as {start:null,end:null}.
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
           description: The current maintenance window (both ends null when unset).
@@ -7918,7 +8071,7 @@ paths:
         (last.daily_at) is missing or older than max_age_seconds. Read-only.
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
           description: The newest recorded backup and whether it is stale.
@@ -7943,7 +8096,7 @@ paths:
         Read-only: Felis applies no update on its own.
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
           description: The newest recorded check and whether it is stale.
@@ -7971,7 +8124,7 @@ paths:
         owner-less rows.
       x-felis-face: [external]
       x-felis-tier: admin
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
           description: Every server's status projection (fleet-wide), each with its owner.
@@ -8000,7 +8153,7 @@ paths:
         own samples. nodes lists the current figures per node.
       x-felis-face: [external]
       x-felis-tier: admin
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - name: include
           in: query
@@ -8029,7 +8182,7 @@ paths:
         never widens it.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: server, in: query, required: false, schema: { type: string }, description: 'Only this server''s backups' }
         - { name: detached, in: query, required: false, schema: { type: boolean, default: false }, description: 'Only archives whose former owner no longer holds a server of that name, such as those of deleted servers' }
@@ -8066,7 +8219,7 @@ paths:
         restore on the backup's server may still read it.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
@@ -8109,7 +8262,7 @@ paths:
         Pass safety_snapshot false to restore straight away.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -8188,7 +8341,7 @@ paths:
         asynchronously as a Job, so success is 202 (backing_up).
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       responses:
@@ -8249,7 +8402,7 @@ paths:
         user per hour.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -8307,7 +8460,7 @@ paths:
         download.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       responses:
@@ -8356,7 +8509,7 @@ paths:
         download. Another user's ticket is 404, as an unknown one is.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: ticket, in: path, required: true, schema: { type: string } }
       responses:
@@ -8390,7 +8543,7 @@ paths:
         refused, since it would spend the ticket on no body.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: ticket, in: path, required: true, schema: { type: string } }
       responses:
@@ -8441,7 +8594,7 @@ paths:
         "running" | "succeeded" | "failed".
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       responses:
@@ -8520,7 +8673,7 @@ paths:
         ownership, lifecycle and maintenance gates as the file browser.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       responses:
@@ -8579,7 +8732,7 @@ paths:
         by defaults. Responses are not cached.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       responses:
@@ -8647,7 +8800,7 @@ paths:
         action and fixed path without recording configuration values.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -8723,7 +8876,7 @@ paths:
         Listings are capped; truncated reports that the cap was hit.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
         - name: path
@@ -8794,7 +8947,7 @@ paths:
         subsequent save destroy the other half.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
         - name: path
@@ -8896,7 +9049,7 @@ paths:
         while running. Audited as file.write.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
         - name: path
@@ -8996,7 +9149,7 @@ paths:
         confirms first; this route does not. Audited as file.delete.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
         - name: path
@@ -9053,7 +9206,7 @@ paths:
         containment as a write. Audited as file.mkdir.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
         - name: path
@@ -9113,7 +9266,7 @@ paths:
         os.Root containment as a write. Audited as file.rename.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
         - name: path
@@ -9192,7 +9345,7 @@ paths:
         GET /servers/{name}/file, so previews never count here. Audited as file.download.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
         - name: path
@@ -9268,7 +9421,7 @@ paths:
         lifecycle gates and os.Root containment as a write. Audited as file.upload.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
         - name: path
@@ -9382,7 +9535,7 @@ paths:
         untouched, or 24 hours total. Sessions do not survive a felis-api restart.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
         - name: path
@@ -9453,7 +9606,7 @@ paths:
         stopped server.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -9492,7 +9645,7 @@ paths:
         transitions; committing waits for the server to be running or stopped.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -9567,7 +9720,7 @@ paths:
       summary: Cancel an upload session and free its room (owner-or-admin, the account that began it).
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -9612,7 +9765,7 @@ paths:
         bytes have gone to the Job the session is gone. Audited as file.upload.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -9679,7 +9832,7 @@ paths:
         the game volume on its node. Audited as file.unzip.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
         - name: path
@@ -9738,7 +9891,7 @@ paths:
         lifecycle and containment checks as a directory listing.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
         - { name: path, in: query, schema: { type: string, maxLength: 4096 } }
@@ -9809,7 +9962,7 @@ paths:
         maintenance lock. Audited as file.copy or file.move.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -9860,7 +10013,7 @@ paths:
         Audited as file.zip.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -9913,7 +10066,7 @@ paths:
         Audited as file.from_url with the source URL and destination path.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -9979,7 +10132,7 @@ paths:
         last 30 minutes, at most 10. Needs no stopped server.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       responses:
@@ -10020,7 +10173,7 @@ paths:
       summary: List a server's scheduled tasks (owner-or-admin).
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       responses:
@@ -10065,7 +10218,7 @@ paths:
         schedule.run by scheduler.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -10109,7 +10262,7 @@ paths:
         task has been saved or disabled since. Audited as schedule.update.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
         - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
@@ -10149,7 +10302,7 @@ paths:
       description: Refused while a run is in progress. Audited as schedule.delete.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
         - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
@@ -10185,7 +10338,7 @@ paths:
         itself as schedule.run.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
         - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
@@ -10223,7 +10376,7 @@ paths:
         first. Every route under /users gates on the admin Zero-Trust path.
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: query, in: query, required: false, schema: { type: string }, description: Substring match on username or email }
         - { name: role, in: query, required: false, schema: { type: string, enum: [admin, user] } }
@@ -10293,7 +10446,7 @@ paths:
       summary: Get user detail (admin only).
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
@@ -10436,7 +10589,7 @@ paths:
       summary: Get a user's quotas (admin only).
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
@@ -10536,7 +10689,7 @@ paths:
       summary: List a user's live sessions (admin only).
       x-felis-face: [external]
       x-felis-tier: owner
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
@@ -10792,7 +10945,7 @@ paths:
       summary: List configured sources for staff game-role designation.
       x-felis-face: [external]
       x-felis-tier: admin
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
           description: Sources in game-authentication priority order; no upstream URLs are exposed.
@@ -10816,7 +10969,7 @@ paths:
       description: Staff-only preview; role lookup does not prove account ownership and creates no binding.
       x-felis-face: [external]
       x-felis-tier: admin
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: source, in: query, required: true, schema: { type: string } }
         - { name: profile, in: query, required: true, schema: { type: string } }
@@ -10886,7 +11039,7 @@ paths:
       x-felis-face: [external]
       x-felis-tier: app
       x-felis-setup-allowed: true
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
           description: Current link status.
@@ -10965,7 +11118,7 @@ paths:
       x-felis-face: [external]
       x-felis-tier: app
       x-felis-setup-allowed: true
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
           description: Linked Minecraft accounts.
@@ -11294,7 +11447,7 @@ paths:
       x-felis-face: [external]
       x-felis-tier: app
       x-felis-setup-allowed: true
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
           description: The caller's bound passkeys.
@@ -11318,8 +11471,8 @@ paths:
       description: >
         Removes a passkey scoped to the authenticated principal, so a caller can only
         unbind their OWN credential. An unknown or cross-user id is a 404; it never
-        silently no-ops as success. The account's only passkey cannot be removed while
-        its email is unverified (409 last_passkey): it is then the account's only
+        silently no-ops as success. The account's only usable passkey cannot be removed
+        while its email is unverified (409 last_passkey): it is then the account's only
         durable way in. Removing a passkey signs out every other session of the
         caller, so a session opened with that passkey ends with it, and mails the
         verified email a notice.
@@ -11361,7 +11514,7 @@ paths:
         with the one this request came in on marked current.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
           description: The caller's live sessions.
@@ -11560,7 +11713,7 @@ paths:
         live migration.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
           description: The caller's live migration, or active:false.
@@ -11902,7 +12055,7 @@ paths:
       summary: Submit a modpack for admin review (user side). Starts no build.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       requestBody:
         required: true
         content:
@@ -11945,7 +12098,7 @@ paths:
       summary: List the caller's own modpack submissions with each linked build's outcome.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: status, in: query, required: false, schema: { type: string, enum: [pending_review, approved, rejected] } }
         - { name: query, in: query, required: false, schema: { type: string }, description: 'Part of the id, the submitter or the display name; case-insensitive' }
@@ -11992,7 +12145,7 @@ paths:
       operationId: submissionLimits
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       summary: The per-upload build-context cap
       description: >-
         The effective [registry] context_max_bytes, 1 GiB by default. The
@@ -12041,7 +12194,7 @@ paths:
         the deployment's context store has no implemented upload transport.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
         - name: Content-Digest
@@ -12103,7 +12256,7 @@ paths:
         submission, 409 once reviewed).
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
@@ -12141,7 +12294,7 @@ paths:
         sent again.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
         - { name: offset, in: query, required: true, schema: { type: integer, format: int64, minimum: 0 } }
@@ -12212,7 +12365,7 @@ paths:
         uploads_store_unavailable with Retry-After.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
@@ -12254,7 +12407,7 @@ paths:
         this endpoint cannot probe or clear another user's uploads.
       x-felis-face: [external]
       x-felis-tier: app
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
@@ -12283,7 +12436,7 @@ paths:
       summary: Mutate a server spec (admin). Storage is immutable.
       x-felis-face: [external]
       x-felis-tier: admin
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -12384,6 +12537,15 @@ paths:
                 notify:
                   allOf: [{ $ref: '#/components/schemas/ServerNotifyPatch' }]
                   description: Not for system servers (400), whose problems the platform watchdog reports.
+                startTimeoutSeconds:
+                  type: integer
+                  format: int32
+                  minimum: 60
+                  maximum: 3600
+                  description: >-
+                    Not for system servers (400). The longest time from a start request until
+                    the server is ready; outside 60 to 3600 is 400 bad_start_timeout. Applies
+                    at once, also to a start in progress.
       responses:
         '200':
           description: Patched.
@@ -12423,7 +12585,7 @@ paths:
         demand) and leave out the Dockerfile, which GET /images/build/{id} returns.
       x-felis-face: [external]
       x-felis-tier: admin
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: query, in: query, required: false, schema: { type: string }, description: 'Build id or status (exact), or part of the image ref; case-insensitive' }
         - { name: limit, in: query, required: false, schema: { type: integer, default: 20, maximum: 100 } }
@@ -12453,7 +12615,7 @@ paths:
       summary: Submit an image build (admin). A build is build-time RCE against the cluster.
       x-felis-face: [external]
       x-felis-tier: admin
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       requestBody:
         required: true
         content:
@@ -12502,7 +12664,7 @@ paths:
       summary: Get one build's status (admin).
       x-felis-face: [external]
       x-felis-tier: admin
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
@@ -12527,7 +12689,7 @@ paths:
       summary: Stream a build's Job log over SSE (admin).
       x-felis-face: [external]
       x-felis-tier: admin
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
         - name: Last-Event-ID
@@ -12564,7 +12726,7 @@ paths:
       summary: Cancel a running build (admin).
       x-felis-face: [external]
       x-felis-tier: admin
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
@@ -12594,7 +12756,7 @@ paths:
       summary: The scan gate's verdict and findings for a build (admin).
       x-felis-face: [external]
       x-felis-tier: admin
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
@@ -12622,7 +12784,7 @@ paths:
       summary: Download a build's full Trivy JSON report (admin).
       x-felis-face: [external]
       x-felis-tier: admin
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
@@ -12650,7 +12812,7 @@ paths:
       summary: Download a build's CycloneDX SBOM (admin).
       x-felis-face: [external]
       x-felis-tier: admin
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
@@ -12678,7 +12840,7 @@ paths:
       summary: List whitelisted images (admin).
       x-felis-face: [external]
       x-felis-tier: admin
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         '200':
           description: The image whitelist.
@@ -12703,7 +12865,7 @@ paths:
       summary: Whitelist an externally-built image by reference (admin).
       x-felis-face: [external]
       x-felis-tier: admin
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       requestBody:
         required: true
         content:
@@ -12733,7 +12895,7 @@ paths:
       summary: Remove an image from the whitelist by reference (admin).
       x-felis-face: [external]
       x-felis-tier: admin
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: ref, in: query, required: true, schema: { type: string } }
       responses:
@@ -12757,7 +12919,7 @@ paths:
       summary: The admin review queue — every user's modpack submissions (admin).
       x-felis-face: [external]
       x-felis-tier: admin
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: status, in: query, required: false, schema: { type: string, enum: [pending_review, approved, rejected] } }
         - { name: query, in: query, required: false, schema: { type: string }, description: 'Part of the id, the submitter or the display name; case-insensitive' }
@@ -12806,7 +12968,7 @@ paths:
         of the scan, never instead of it.
       x-felis-face: [external]
       x-felis-tier: admin
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -12865,7 +13027,7 @@ paths:
         deployment's context store has no implemented transport.
       x-felis-face: [external]
       x-felis-tier: admin
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
@@ -12890,7 +13052,7 @@ paths:
       summary: Reject a submission with a required reason (admin). Starts no build.
       x-felis-face: [external]
       x-felis-tier: admin
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -12938,7 +13100,7 @@ paths:
         fetch; the admin has explicitly chosen to retire the artifact.
       x-felis-face: [external]
       x-felis-tier: admin
-      security: [{ sessionCookie: [] }]
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
@@ -12962,6 +13124,7 @@ paths:
       summary: Sign in with account identifier and 6-digit TOTP authenticator code
       x-felis-face: [external]
       x-felis-tier: public
+      security: []
       requestBody:
         required: true
         content:
@@ -12982,6 +13145,7 @@ paths:
       summary: Sign in with the Owner password (403 while no Owner has set one)
       x-felis-face: [external]
       x-felis-tier: public
+      security: []
       requestBody:
         required: true
         content:
@@ -13005,6 +13169,7 @@ paths:
       x-felis-face: [external]
       x-felis-tier: app
       x-felis-setup-allowed: true
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         "200":
           description: TOTP enrollment status
@@ -13015,6 +13180,7 @@ paths:
       x-felis-face: [external]
       x-felis-tier: app
       x-felis-setup-allowed: true
+      security: [{ sessionCookie: [] }]
       responses:
         "200":
           description: TOTP removed
@@ -13026,6 +13192,7 @@ paths:
       x-felis-face: [external]
       x-felis-tier: app
       x-felis-setup-allowed: true
+      security: [{ sessionCookie: [] }]
       responses:
         "200":
           description: Pending TOTP secret and URI
@@ -13037,6 +13204,7 @@ paths:
       x-felis-face: [external]
       x-felis-tier: app
       x-felis-setup-allowed: true
+      security: [{ sessionCookie: [] }]
       requestBody:
         required: true
         content:
@@ -13057,6 +13225,7 @@ paths:
       x-felis-face: [external]
       x-felis-tier: owner
       x-felis-setup-allowed: true
+      security: [{ sessionCookie: [] }, { apiKey: [] }]
       responses:
         "200":
           description: Owner password status
@@ -13067,6 +13236,7 @@ paths:
       x-felis-face: [external]
       x-felis-tier: owner
       x-felis-setup-allowed: true
+      security: [{ sessionCookie: [] }]
       requestBody:
         required: true
         content:
@@ -13093,6 +13263,7 @@ paths:
       x-felis-face: [external]
       x-felis-tier: owner
       x-felis-setup-allowed: true
+      security: [{ sessionCookie: [] }]
       responses:
         "200":
           description: Owner password removed

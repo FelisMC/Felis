@@ -10,6 +10,7 @@ export type ServerFaultId =
   | "unschedulable_pvc"
   | "oom"
   | "crash_loop"
+  | "software_install"
   | "container_config"
   | "pod_missing"
   | "disk_full"
@@ -184,6 +185,19 @@ export function applyServerFault(server: ServerStatus, fault: ServerFaultId): vo
         logsAvailable: true,
       };
       server.lastCrash = { at: now, reason: "Error", exitCode: 1 };
+      return;
+    case "software_install":
+      server.phase = "Failed";
+      server.desiredState = "Running";
+      server.ready = false;
+      server.startup = {
+        stage: "failed",
+        container: "install-server",
+        reason: "Error",
+        message: "felis install-server: software: the custom jar server.jar is not in the server's files yet; upload it, then start the server",
+        startedAt: now,
+        logsAvailable: true,
+      };
       return;
     case "container_config":
       server.phase = "Failed";

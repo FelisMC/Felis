@@ -662,7 +662,11 @@ export interface paths {
         put?: never;
         /** Stop your own server. */
         post: operations["stop"];
-        delete?: never;
+        /**
+         * Cancel the stop of your own server during its countdown.
+         * @description With players online, a stop warns them and waits 30 seconds. stopsInSeconds in the server's status reports the time left.
+         */
+        delete: operations["cancelStop"];
         options?: never;
         head?: never;
         patch?: never;
@@ -699,7 +703,7 @@ export interface paths {
         put?: never;
         /**
          * Scale an owned game workload to zero independently of Operator and RCON.
-         * @description Owner only; confirm must equal the server name, which the panel fills in after a single confirmation. A 202 acknowledges scaling, not process exit. Normal Pod termination grace is retained.
+         * @description Owner only; confirm must equal the server's ID (its name field), which the panel fills in after a single confirmation. A 202 acknowledges scaling, not process exit. Normal Pod termination grace is retained.
          */
         post: operations["emergencyStop"];
         delete?: never;
@@ -1093,7 +1097,7 @@ export interface paths {
         get?: never;
         /**
          * Give the server up (owner) or delete it (admin). The reaper carries it out.
-         * @description The server is stopped and the request recorded; the reaper, the one component that deletes a world, carries it out on its next daily run. It archives the world as a released backup (kept for the reaper's retention, recorded against the owner), deletes the world volume and releases the server for anyone to claim; with delete it also removes the server, which frees its name and subdomain. Until then the server cannot be woken or claimed and still counts against the owner's quota, and the request can be cancelled. Repeating it keeps the first request time, and a deletion stays a deletion. confirm must repeat the server's name. Audited as server.release / server.delete.
+         * @description The server is stopped and the request recorded; the reaper, the one component that deletes a world, carries it out on its next daily run. It archives the world as a released backup (kept for the reaper's retention, recorded against the owner), deletes the world volume and releases the server for anyone to claim; with delete it also removes the server, which frees its name and subdomain. Until then the server cannot be woken or claimed and still counts against the owner's quota, and the request can be cancelled. Repeating it keeps the first request time, and a deletion stays a deletion. confirm must repeat the server's ID (its name field). Audited as server.release / server.delete.
          */
         put: operations["retireServer"];
         post?: never;
@@ -1558,7 +1562,7 @@ export interface paths {
         put?: never;
         /**
          * Redeem a binding code into a player account + session (public console bootstrap).
-         * @description The one public, pre-account entrypoint of the player console (console.<root_domain>): an account-less player redeems the one-time binding code they generated in the in-game Login Lobby, and the platform creates their player account (role=user), binds it to the verified in-game UUID, and mints a host-only session cookie. Safe to expose unauthenticated because the code is minted internal-face only, against an online-mode-verified UUID, with a short TTL and single use — possession already proves control of a Minecraft identity. An already-linked player UUID logs that player back in (idempotent); a UUID that belongs to staff is refused (403) — operators authenticate at op.console behind Zero Trust, so this never mints a session for an admin identity. Requires local sessions to be enabled (same toggle as login).
+         * @description The one public, pre-account entrypoint of the player console (console.<root_domain>): an account-less player redeems the one-time binding code they generated in the in-game Login Lobby, and the platform creates their player account (role=user), binds it to the verified in-game UUID, and mints a host-only session cookie. Safe to expose unauthenticated because the code is minted internal-face only, against an online-mode-verified UUID, with a short TTL and single use — possession already proves control of a Minecraft identity. An already-linked player UUID logs that player back in (idempotent); a UUID that belongs to staff is refused (403) — operators authenticate at op.console behind Zero Trust, so this never mints a session for an admin identity. In team mode an account without access to any server gets no session (signed_in is false): it is linked when the entry policy requires account linking, and refused with team_mode_staff_only otherwise. Requires local sessions to be enabled (same toggle as login).
          */
         post: operations["bindRedeem"];
         delete?: never;
@@ -1730,7 +1734,7 @@ export interface paths {
         put?: never;
         /**
          * Execute fixed node operation (Owner).
-         * @description Tasks are serialized, audited and persisted on the controller. Bootstrap credentials never cross the external API. Server starts fail closed during node operations and when the node task records cannot be read.
+         * @description Tasks are serialized, audited and persisted on the controller. Bootstrap credentials never cross the external API. Server starts fail closed during node operations and when the node task records cannot be read. A connection change needs an admin console hostname that is the panel hostname, lies under it, or shares the root domain with it (console_hosts_unrelated), because passkeys cannot be used on any other name.
          */
         post: operations["startNodeTask"];
         delete?: never;
@@ -2255,6 +2259,44 @@ export interface paths {
          */
         post: operations["testAuthSource"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/player-blacklist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the game identities barred from every server, newest first (Owner). */
+        get: operations["listPlayerBlacklist"];
+        put?: never;
+        /**
+         * Bar a game identity from every server (Owner).
+         * @description Resolves the role in the selected authentication source and stores the UUID that identity joins with. A role UUID is also accepted when the source cannot answer a lookup; username is then empty. The entry applies at the next login and does not disconnect an online player. Adding a listed identity again succeeds and changes nothing.
+         */
+        post: operations["addPlayerBlacklist"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/player-blacklist/{mc_uuid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a game identity from the global blacklist (Owner). */
+        delete: operations["removePlayerBlacklist"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3404,7 +3446,7 @@ export interface paths {
         post?: never;
         /**
          * Unbind one of the caller's passkeys.
-         * @description Removes a passkey scoped to the authenticated principal, so a caller can only unbind their OWN credential. An unknown or cross-user id is a 404; it never silently no-ops as success. The account's only passkey cannot be removed while its email is unverified (409 last_passkey): it is then the account's only durable way in. Removing a passkey signs out every other session of the caller, so a session opened with that passkey ends with it, and mails the verified email a notice.
+         * @description Removes a passkey scoped to the authenticated principal, so a caller can only unbind their OWN credential. An unknown or cross-user id is a 404; it never silently no-ops as success. The account's only usable passkey cannot be removed while its email is unverified (409 last_passkey): it is then the account's only durable way in. Removing a passkey signs out every other session of the caller, so a session opened with that passkey ends with it, and mails the verified email a notice.
          */
         delete: operations["passkeyDelete"];
         options?: never;
@@ -4178,12 +4220,23 @@ export interface components {
         };
         StartupStatus: {
             /** @enum {string} */
-            stage: "creating" | "scheduling" | "preparing" | "booting" | "failed";
+            stage: "creating" | "scheduling" | "preparing" | "installing" | "booting" | "failed";
+            /** @description Container whose exit caused the failed stage. */
+            container?: string;
             reason?: string;
             message?: string;
             /** Format: date-time */
             startedAt?: string;
             logsAvailable: boolean;
+        };
+        PlayerBlacklistEntry: {
+            /** Format: uuid */
+            mc_uuid: string;
+            /** @description Empty when the source could not name the role. */
+            username: string;
+            reason: string;
+            /** Format: date-time */
+            blacklisted_at: string;
         };
         EntryPolicySettings: {
             /** @description Enable the formal lobby server for post-login navigation and waiting; disabled without a lobby image. */
@@ -4195,8 +4248,10 @@ export interface components {
              * @enum {string}
              */
             mode: "lobby" | "direct" | "domain";
-            /** @description Required for direct mode; optional fallback destination for unmatched hostnames. */
+            /** @description Required for direct mode; in domain mode, the optional destination for unmatched hostnames. The internal route returns the automatic destination when none is saved. */
             defaultServer: string;
+            /** @description Destination used in domain mode while defaultServer is empty and the lobby is off: the only server, or the oldest one without a root domain. Ignored on save. */
+            automaticServer?: string;
             /** @description Require Limbo web sign-in and panel association in addition to proxy game identity authentication. */
             requireAccountLink: boolean;
             /** @enum {string} */
@@ -4484,6 +4539,8 @@ export interface components {
             id: string;
             /** @description Caller-supplied nickname; empty if none. */
             name: string;
+            /** @description Whether the passkey was registered under the panel's current passkey domain. One registered under another domain cannot sign in. */
+            usable: boolean;
             /** @description Authenticator model id */
             aaguid?: string;
             /** Format: date-time */
@@ -4699,6 +4756,8 @@ export interface components {
                 accessTeamDomain: string;
                 /** @description Reverse-proxy ranges trusted beyond loopback and the cluster nodes. */
                 trustedProxies: string[];
+                /** @description The node port that serves the panel under direct access. */
+                panelPort: number;
             };
             storage: {
                 /** @enum {string} */
@@ -4869,6 +4928,8 @@ export interface components {
             hibernation?: components["schemas"]["ServerHibernation"];
             /** @description Present and true while the operator cannot read the player count over RCON; idle auto-stop waits until it can. */
             playerCountUnknown?: boolean;
+            /** @description Owner, collaborators and admin only; seconds until an announced stop begins, during which it can be cancelled. */
+            stopsInSeconds?: number;
             /** @description Present and true when the CR carries the label felis.lolicon.best/forwarding=legacy. The proxy then forwards this server's players BungeeCord-style in the handshake address instead of modern forwarding (Felis-Legacy Velocity fork only). */
             legacyForwarding?: boolean;
             /**
@@ -4886,7 +4947,7 @@ export interface components {
             retiring?: components["schemas"]["RetireState"];
             /** @description Owner and staff only. Present when the server carries tags. */
             tags?: string[];
-            /** @description Present and true when the server is protected by owner-only access rules. */
+            /** @description Present and true when only the platform Owner, the server's owner and its collaborators may operate the server; other admins see its status only. */
             protected?: boolean;
             /**
              * @description Caller's effective access role for this server.
@@ -4903,6 +4964,11 @@ export interface components {
              */
             maxCrashRestarts: number;
             notify: components["schemas"]["ServerNotify"];
+            /**
+             * Format: int32
+             * @description The longest time from a start request until the server is ready; a start that takes longer is retried. A value above 3600 was set on the cluster directly.
+             */
+            startTimeoutSeconds: number;
             /**
              * Format: int32
              * @description Present when non-zero; crashes in a row, the latest within the last hour.
@@ -5119,7 +5185,7 @@ export interface components {
             subdomain: string;
             owned: boolean;
             claimable: boolean;
-            /** @description Present and true when the server is protected by owner-only access rules. */
+            /** @description Present and true when only the platform Owner, the server's owner and its collaborators may operate the server; other admins see its status only. */
             protected?: boolean;
             /**
              * @description Caller's effective access role for this server.
@@ -5149,6 +5215,8 @@ export interface components {
             autostartPolicy?: "ownerOnly" | "public" | "allowlist";
             /** @description Owned rows only. Present and true while the operator cannot read the player count, so a stop may disconnect players. */
             playerCountUnknown?: boolean;
+            /** @description Owned rows only. Seconds until an announced stop begins, during which it can be cancelled. */
+            stopsInSeconds?: number;
             /**
              * Format: int32
              * @description Owned rows only. How often the operator recreated the pod of this start after it timed out.
@@ -7637,6 +7705,45 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    cancelStop: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The server keeps running. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        name: string;
+                        /** @constant */
+                        desiredState: "Running";
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The shutdown has begun (stop_underway), the server is being given up or deleted (server_retiring), or its disk quota is used up (disk_full). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     kill: {
         parameters: {
             query?: never;
@@ -8693,7 +8800,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description The server's name */
+                    /** @description The server's ID */
                     confirm: string;
                     /** @description Delete the server (admin only). Default false gives it up. */
                     delete?: boolean;
@@ -8713,7 +8820,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description A malformed body or name, or confirm does not match the name (confirm_mismatch). */
+            /** @description A malformed body or name, or confirm does not match the server's ID (confirm_mismatch). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -9370,7 +9477,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Local session login is disabled (local_auth_disabled), or the account is staff with a passkey and must sign in with it (staff_passkey). */
+            /** @description Local session login is disabled (local_auth_disabled), or the account is staff with a usable passkey and must sign in with it (staff_passkey). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -9864,7 +9971,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Player account bootstrapped; the session cookie is set on the response. */
+            /** @description Player account linked; the session cookie is set on the response when signed_in is true. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9874,6 +9981,8 @@ export interface operations {
                         user_id: string;
                         /** @constant */
                         linked: true;
+                        /** @description False in team mode when the account has no access to a server. */
+                        signed_in: boolean;
                         mc_uuid: string;
                         /**
                          * @description The source captured at mint, copied onto the durable link.
@@ -9892,7 +10001,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Local sessions are disabled, or the code's UUID belongs to a staff account. */
+            /** @description Local sessions are disabled, the code's UUID belongs to a staff account, or team mode does not admit the player (team_mode_staff_only). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -9921,6 +10030,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         user_id: string;
+                        /** @description The caller's own username, accepted in place of the email address at authenticator and password sign-in. */
+                        username: string;
                         /** Format: email */
                         email: string;
                         /**
@@ -9992,7 +10103,7 @@ export interface operations {
                     software: components["schemas"]["SoftwareRequest"];
                     /** @description The memory limit, a Kubernetes quantity of at least 768Mi such as 4Gi (400 bad_request otherwise). */
                     memory: string;
-                    /** @description Optional CPU limit, a Kubernetes quantity such as 2. */
+                    /** @description The CPU limit, a Kubernetes quantity such as 2 or 500m. Required when the quota in force has max_cpu_milli (400 cpu_limit_required otherwise). */
                     cpu?: string;
                     storage: string;
                     /** @enum {string} */
@@ -10074,6 +10185,11 @@ export interface operations {
                      */
                     maxCrashRestarts?: number;
                     notify?: components["schemas"]["ServerNotifyPatch"];
+                    /**
+                     * Format: int32
+                     * @description Outside 60 to 3600 is 400 bad_start_timeout. Applies at once, also to a start in progress.
+                     */
+                    startTimeoutSeconds?: number;
                 };
             };
         };
@@ -10275,7 +10391,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            /** @description Another node task is running, this task cannot be retried, the update commit is not the one the last update check found (update_target_unchecked), or a domain or connection change would move the admin console off the requesting address to a hostname that is unset (console_host_missing), does not resolve (console_host_unresolved), or the caller has no sign-in factor for (console_move_needs_sign_in), or this install does not run the action (host_action_unsupported). */
+            /** @description Another node task is running, this task cannot be retried, the update commit is not the one the last update check found (update_target_unchecked), a domain or connection change would move the admin console off the requesting address to a hostname that is unset (console_host_missing) or does not resolve (console_host_unresolved), the change would leave the caller without a way to sign in, counting passkeys only when they stay usable (console_move_needs_sign_in), or this install does not run the action (host_action_unsupported). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11656,6 +11772,96 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    listPlayerBlacklist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The global blacklist. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        entries: components["schemas"]["PlayerBlacklistEntry"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    addPlayerBlacklist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Tag of a configured authentication source. */
+                    source: string;
+                    /** @description Role name or role UUID in that source. */
+                    player: string;
+                    reason: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The identity is on the blacklist. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description protected_admin (the identity is linked to an admin or Owner account). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    removePlayerBlacklist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                mc_uuid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The identity can log in again. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     getUpdateWindow: {
@@ -16377,6 +16583,11 @@ export interface operations {
                     maxCrashRestarts?: number;
                     /** @description Not for system servers (400), whose problems the platform watchdog reports. */
                     notify?: components["schemas"]["ServerNotifyPatch"];
+                    /**
+                     * Format: int32
+                     * @description Not for system servers (400). The longest time from a start request until the server is ready; outside 60 to 3600 is 400 bad_start_timeout. Applies at once, also to a start in progress.
+                     */
+                    startTimeoutSeconds?: number;
                 };
             };
         };

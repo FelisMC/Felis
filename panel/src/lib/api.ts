@@ -51,6 +51,7 @@ import type {
   LinkResult,
   MinecraftAuthSource,
   MojangAuthSourceConfig,
+  PlayerBlacklistEntry,
   AuthSourceConfig,
   AuthSourcesSettings,
   MailSettings,
@@ -521,6 +522,9 @@ export const api = rejectingSync({
   stop: (name: string) =>
     request<ServerPowerResult>("POST", urlPath`/servers/${name}/stop`),
 
+  cancelStop: (name: string) =>
+    request<ServerPowerResult>("DELETE", urlPath`/servers/${name}/stop`),
+
   restart: (name: string) =>
     request<ServerPowerResult>("POST", urlPath`/servers/${name}/restart`),
 
@@ -758,6 +762,7 @@ export const api = rejectingSync({
     restartOnCrash?: boolean;
     maxCrashRestarts?: number;
     notify?: Partial<ServerNotify>;
+    startTimeoutSeconds?: number;
   }) => request<{ name: string; patched: string[] }>("PATCH", urlPath`/me/servers/${name}`, req),
 
   // The Owner's default quota: the caps of every user without one of their own.
@@ -798,6 +803,8 @@ export const api = rejectingSync({
     maxCrashRestarts?: number;
     /** Only the given switches change. */
     notify?: Partial<ServerNotify>;
+    /** Seconds from a start request until the server must be ready (60–3600). */
+    startTimeoutSeconds?: number;
   }) =>
     request<{ name: string; patched: string[] }>(
       "PATCH",
@@ -1042,6 +1049,11 @@ export const api = rejectingSync({
     request<{ ok: true; mc_uuid: string }>("DELETE", urlPath`/account/links/${mcUUID}`),
 
   linkSources: () => request<{ sources: MinecraftAuthSource[] }>("GET", "/account/link/sources"),
+
+  getPlayerBlacklist: () => request<{ entries: PlayerBlacklistEntry[] }>("GET", "/settings/player-blacklist"),
+  addPlayerBlacklist: (body: { source: string; player: string; reason: string }) =>
+    request<void>("POST", "/settings/player-blacklist", body),
+  removePlayerBlacklist: (uuid: string) => request<void>("DELETE", urlPath`/settings/player-blacklist/${uuid}`),
 
   getEntryPolicy: () => request<EntryPolicySettings>("GET", "/settings/entry-policy"),
   setEntryPolicy: (policy: EntryPolicySettings) => request<EntryPolicySettings>("PUT", "/settings/entry-policy", policy),

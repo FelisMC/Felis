@@ -100,6 +100,7 @@ export interface MyServerView {
   autostartPolicy?: AutostartPolicy;
   /** True while the operator cannot read the player count; a stop may drop players. */
   playerCountUnknown?: boolean;
+  stopsInSeconds?: number;
   /** How often the operator recreated the pod of this start after it timed out. */
   autoRestarts?: number;
   /** True for a Failed server no automatic retry will bring up. */
@@ -116,7 +117,14 @@ export interface ServerStatus {
   extraPortsPending?: boolean;
   disk?: ServerDiskUsage;
   diskFull?: boolean;
-  startup?: { stage: "creating" | "scheduling" | "preparing" | "booting" | "failed"; reason?: string; message?: string; startedAt?: string; logsAvailable: boolean };
+  startup?: {
+    stage: "creating" | "scheduling" | "preparing" | "installing" | "booting" | "failed";
+    container?: string;
+    reason?: string;
+    message?: string;
+    startedAt?: string;
+    logsAvailable: boolean;
+  };
   nodeName?: string;
   name: string;
   subdomain: string;
@@ -145,6 +153,8 @@ export interface ServerStatus {
   hibernation?: ServerHibernation;
   /** True while the operator cannot read the player count; idle stop waits. */
   playerCountUnknown?: boolean;
+  /** Seconds until an announced stop begins, during which it can be cancelled. */
+  stopsInSeconds?: number;
   /** The proxy forwards this server's players BungeeCord-style, for a 1.8 backend behind ViaVersion. */
   legacyForwarding?: boolean;
   /** How often the operator recreated the pod of this start after it timed out. */
@@ -167,6 +177,8 @@ export interface ServerStatus {
   /** Consecutive crashes restarted before a stop (1–20), kept while restarts are off. */
   maxCrashRestarts: number;
   notify: ServerNotify;
+  /** Seconds a start may take until the server is ready. */
+  startTimeoutSeconds: number;
   /** Crashes in a row, the latest within the last hour. */
   recentCrashes?: number;
   lastCrash?: CrashInfo;
@@ -660,6 +672,14 @@ export interface MinecraftAuthSource {
   lookup_available: boolean;
 }
 
+export interface PlayerBlacklistEntry {
+  mc_uuid: string;
+  /** Empty when the source could not name the role. */
+  username: string;
+  reason: string;
+  blacklisted_at: string;
+}
+
 export interface MojangAuthSourceConfig {
   enabled: boolean;
   position: number;
@@ -744,6 +764,7 @@ export interface ApiError {
 // Use the server-computed is_admin for authorization display; role is a label only.
 export interface Identity {
   user_id: string;
+  username: string;
   email: string;
   role: "user" | "admin" | "owner";
   is_admin: boolean;
@@ -759,6 +780,8 @@ export interface BindResult {
   linked: boolean;
   mc_uuid: string;
   auth_source: string;
+  /** False in team mode when the account has no access to a server; no session exists then. */
+  signed_in: boolean;
 }
 
 export type BuildStatus = "pending" | "building" | "succeeded" | "failed" | "cancelled";
@@ -1093,6 +1116,8 @@ export interface QuotaInput {
 export interface PasskeyCredential {
   id: string;
   name: string;
+  /** False when it was registered under another domain and cannot sign in here. */
+  usable: boolean;
   aaguid?: string;
   created_at: string;
   last_used_at?: string;
@@ -1408,6 +1433,7 @@ export interface HostOverview {
     adminHost: string;
     accessAud: string;
     accessTeamDomain: string;
+    panelPort: number;
     trustedProxies: string[];
   };
   storage: { mode: "local" | "s3"; endpoint?: string; bucket?: string; region?: string };
@@ -1448,6 +1474,7 @@ export interface EntryPolicySettings {
   acceptLobbyEula?: boolean;
   mode: "lobby" | "direct" | "domain";
   defaultServer: string;
+  automaticServer?: string;
   requireAccountLink: boolean;
   offlineAction: "wake" | "fallback" | "disconnect";
   waitingSpace: "login" | "lobby";
