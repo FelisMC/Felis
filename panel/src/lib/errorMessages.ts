@@ -5,6 +5,7 @@ import type { ApiError } from "./types";
 const DOM_ERROR_KEYS: Readonly<Record<string, string>> = {
   NotAllowedError: "passkey_not_allowed",
   AbortError: "passkey_aborted",
+  InvalidStateError: "passkey_already_registered",
 };
 
 const HTTP_STATUS_ERROR_KEYS: Readonly<Record<number, string>> = {
@@ -20,6 +21,7 @@ const NON_CODE_KEYS: ReadonlySet<string> = new Set([
   "request_id",
   "passkey_not_allowed",
   "passkey_aborted",
+  "passkey_already_registered",
   "session_expired",
   "forbidden",
   "payload_too_large",
@@ -71,7 +73,8 @@ export function humanizeError(e: unknown): string {
   if (domKey) return t(domKey);
 
   const err = (e && typeof e === "object" ? e : {}) as Partial<ApiError>;
-  if (err.code) {
+  // A DOMException carries a numeric code.
+  if (typeof err.code === "string") {
     const formatter = CUSTOM_ERROR_FORMATTERS[err.code];
     if (formatter) return formatter(err, t);
     if (!NON_CODE_KEYS.has(err.code) && i18next.exists(err.code, { ns: "errors" })) {

@@ -64,6 +64,7 @@
   "last_passkey": "The account has only one Passkey and no verified email address. Removal is not allowed. Verify an email address or register another Passkey first.",
   "passkey_not_allowed": "The operation was cancelled by the user or browser.",
   "passkey_aborted": "Passkey registration was aborted.",
+  "passkey_already_registered": "This device already has a Passkey registered to this account.",
   "bad_name": "Invalid server name. Use 3–32 lowercase letters, digits, or hyphens, excluding reserved names.",
   "bad_subdomain": "Invalid subdomain. Use 3–32 lowercase letters, digits, or hyphens, excluding reserved names.",
   "bad_display_name": "Invalid display name. Use at most 64 visible characters or spaces, excluding line breaks, tabs, and control characters.",
