@@ -35,7 +35,7 @@ export function FleetFocusCard({
   cfg: RuntimeConfig;
   isAdmin: boolean;
   compact?: boolean;
-  /** Set when an onboarding card above already explains how to get a first server. */
+  /** Set when a card above already explains how to get a first server, or why the account cannot create one. */
   quietEmpty?: boolean;
 }) {
   const { t } = useTranslation(["dashboard", "ops", "servers"]);

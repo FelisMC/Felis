@@ -1,13 +1,21 @@
 import { useTranslation } from "react-i18next";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { GiBInput } from "@/components/GiBInput";
 import { policyOptions } from "@/components/server-config/config.utils";
 import type { AutostartPolicy } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { formatLeftGiB, resolveMemoryToneClass, type ResourceIssue } from "./createServer.utils";
+import {
+  formatCores,
+  formatLeftGiB,
+  resolveMemoryToneClass,
+  type CpuQuotaState,
+  type ResourceIssue,
+} from "./createServer.utils";
 
 interface ServerResourcesFieldsProps {
+  cpu: CpuQuotaState | null;
   memory: string;
   storage: string;
   autostartPolicy: AutostartPolicy;
@@ -19,12 +27,42 @@ interface ServerResourcesFieldsProps {
   memoryIssue: ResourceIssue;
   storageIssue: ResourceIssue;
   overFree: boolean;
+  onCpuChange: (next: string) => void;
   onMemoryChange: (next: string) => void;
   onStorageChange: (next: string) => void;
   onPolicyChange: (next: AutostartPolicy) => void;
 }
 
+function CpuLimitField({ cpu, onChange }: { cpu: CpuQuotaState; onChange: (next: string) => void }) {
+  const { t } = useTranslation("servers");
+  const left = formatCores(cpu.leftMilli);
+
+  function hintText(): string {
+    if (cpu.issue === "invalid") return t("create_server_cpu_invalid");
+    if (cpu.issue === "quota") return t("create_server_cpu_over_quota", { left });
+    return t("create_server_cpu_hint_left", { left });
+  }
+
+  return (
+    <div className="grid content-start gap-2">
+      <Label htmlFor="create-server-cpu">{t("create_server_cpu")}</Label>
+      <Input
+        id="create-server-cpu"
+        inputMode="decimal"
+        value={cpu.value}
+        onChange={(e) => onChange(e.target.value)}
+        aria-invalid={cpu.issue !== null || undefined}
+        aria-describedby="create-server-cpu-hint"
+      />
+      <p id="create-server-cpu-hint" className={cn("text-xs", cpu.issue ? "text-destructive" : "text-muted-foreground")}>
+        {hintText()}
+      </p>
+    </div>
+  );
+}
+
 export function ServerResourcesFields({
+  cpu,
   memory,
   storage,
   autostartPolicy,
@@ -36,6 +74,7 @@ export function ServerResourcesFields({
   memoryIssue,
   storageIssue,
   overFree,
+  onCpuChange,
   onMemoryChange,
   onStorageChange,
   onPolicyChange,
@@ -91,6 +130,7 @@ export function ServerResourcesFields({
             {storageHintText()}
           </p>
         </div>
+        {cpu && <CpuLimitField cpu={cpu} onChange={onCpuChange} />}
       </div>
 
       <div className="grid gap-2">

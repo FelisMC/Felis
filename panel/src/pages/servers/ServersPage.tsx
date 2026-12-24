@@ -9,7 +9,10 @@ import { Loading, ErrorState, EmptyState, RefreshError } from "@/components/Stat
 import { Pagination } from "@/components/Pagination";
 import { useToast } from "@/components/Toaster";
 import { DistributedNodes } from "@/components/DistributedNodes";
+import { CreateBlockedNote } from "@/components/create-server/CreateBlockedNote";
+import { createBlock } from "@/components/create-server/createAccess.utils";
 import { CreateServerDialog } from "@/components/CreateServerDialog";
+import { InlineError } from "@/components/MessageLine";
 import { PageHeader } from "@/components/PageHeader";
 import { TagFilterPopover } from "@/components/TagFilterPopover";
 import { api, humanizeError } from "@/lib/api";
@@ -57,6 +60,7 @@ export function ServersPage() {
   const quota = useAsync(() => (isAdmin || teamMode ? Promise.resolve(null) : api.myServerQuota()), [isAdmin, teamMode]);
   const selfCreate =
     !isAdmin && quota.data && (quota.data.canCreate || quota.data.reason === "quota_full") ? quota.data : null;
+  const blocked = isAdmin ? null : createBlock(caps.loaded, teamMode, quota.data);
 
   const [query, setQuery] = useState("");
   const [phaseFilter, setPhaseFilter] = useState<Phase | "all">("all");
@@ -109,6 +113,7 @@ export function ServersPage() {
   const refresh = () => {
     setRefreshing(true);
     reload();
+    quota.reload();
     cards.refresh();
   };
 
@@ -197,6 +202,11 @@ export function ServersPage() {
           </div>
         }
       />
+
+      {blocked && <CreateBlockedNote block={blocked} quota={quota.data} />}
+      {quota.error != null && !quota.data && (
+        <InlineError message={t("servers:self_create_quota_failed", { reason: humanizeError(quota.error) })} className="text-xs" />
+      )}
 
       {isAdmin && caps.isDistributed && (
         <RefreshContext.Provider value={cards.scope}>

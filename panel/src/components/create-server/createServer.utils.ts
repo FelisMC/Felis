@@ -10,6 +10,7 @@ import type {
   ServerQuota,
 } from "@/lib/types";
 
+const CPU_DEFAULT_MILLI = 1000;
 const MEMORY_DEFAULT_GIB = 4;
 const MEMORY_STEP_GIB = 0.5;
 const MIN_GAME_HOST_BYTES = 3584 * 2 ** 20;
@@ -29,6 +30,8 @@ export interface CreateServerForm {
   image: string;
   memory: string;
   storage: string;
+  /** Cores as typed; null until the person changes the suggested value. */
+  cpu: string | null;
   autostartPolicy: AutostartPolicy;
 }
 
@@ -53,7 +56,40 @@ export function resolveMemoryToneClass(memoryIssue: ResourceIssue, overFree: boo
   return "text-muted-foreground";
 }
 
+export function formatCores(milli: number): string {
+  return String(milli / 1000);
+}
+
+/** parseCores reads cores with at most three decimals as millicores. */
+function parseCores(text: string): number | null {
+  const trimmed = text.trim();
+  return /^\d+(\.\d{1,3})?$/.test(trimmed) ? Math.round(Number(trimmed) * 1000) : null;
+}
+
+export interface CpuQuotaState {
+  value: string;
+  milli: number | null;
+  leftMilli: number;
+  issue: ResourceIssue;
+}
+
+/** computeCpuQuota is null unless the quota caps total CPU, which makes a limit mandatory. */
+function computeCpuQuota(input: string | null, quota: ServerQuota | undefined): CpuQuotaState | null {
+  if (quota?.limits?.max_cpu_milli == null) return null;
+  const leftMilli = Math.max(0, quota.limits.max_cpu_milli - quota.usage.cpu_milli);
+  const value = input ?? formatCores(Math.min(CPU_DEFAULT_MILLI, leftMilli));
+  const milli = parseCores(value);
+  let issue: ResourceIssue = null;
+  if (milli !== null && (milli > leftMilli || leftMilli === 0)) {
+    issue = "quota";
+  } else if (!milli) {
+    issue = "invalid";
+  }
+  return { value, milli, leftMilli, issue };
+}
+
 interface ComputedResourceState {
+  cpu: CpuQuotaState | null;
   limits: ServerQuota["limits"] | null;
   quotaUsage: ServerQuota["usage"] | undefined;
   memoryLeft: number;
@@ -70,6 +106,7 @@ interface ComputedResourceState {
 }
 
 export function computeResourceState({
+  cpuInput,
   memoryInput,
   storageInput,
   memoryTouched,
@@ -79,6 +116,7 @@ export function computeResourceState({
   nodeName,
   workers,
 }: {
+  cpuInput: string | null;
   memoryInput: string;
   storageInput: string;
   memoryTouched: boolean;
@@ -126,6 +164,7 @@ export function computeResourceState({
     !distributed && hosts.length > 0 && hosts.every((n) => !!n.capacity && n.capacity < MIN_GAME_HOST_BYTES);
 
   return {
+    cpu: computeCpuQuota(cpuInput, selfQuota),
     limits,
     quotaUsage,
     memoryLeft,
@@ -151,6 +190,7 @@ export function createInitialForm(staff: boolean, teamMode: boolean): CreateServ
     image: "",
     memory: String(MEMORY_DEFAULT_GIB),
     storage: "10",
+    cpu: null,
     autostartPolicy: defaultPolicy(!staff, teamMode),
   };
 }
@@ -168,11 +208,14 @@ export function resolveOwnerId(
 export function formatSelfQuotaSummary(
   limits: NonNullable<ServerQuota["limits"]>,
   quotaUsage: ServerQuota["usage"],
-): { servers: string | number; memory: string } {
+): { servers: string | number; memory: string; cpu?: string } {
   return {
     servers: limits.max_servers != null ? `${quotaUsage.servers} / ${limits.max_servers}` : quotaUsage.servers,
     memory:
       limits.max_memory_mb != null ? `${quotaUsage.memory_mb} / ${limits.max_memory_mb} MB` : `${quotaUsage.memory_mb} MB`,
+    ...(limits.max_cpu_milli != null && {
+      cpu: `${formatCores(quotaUsage.cpu_milli)} / ${formatCores(limits.max_cpu_milli)}`,
+    }),
   };
 }
 
@@ -218,7 +261,7 @@ export function createFormBlocker({
   if (!useSoftware && !image) return "create_blocker_image";
   if (showOwner && owner === "other" && !ownerUserPresent) return "create_blocker_owner";
   if (staff && distributed && !workers.some((n) => n.name === form.nodeName)) return "create_blocker_node";
-  if (resources.memoryIssue !== null || resources.storageIssue !== null) return "create_blocker_resources";
+  if (resources.memoryIssue || resources.storageIssue || resources.cpu?.issue) return "create_blocker_resources";
   if (useSoftware && !eula) return "create_blocker_eula";
   return null;
 }
@@ -242,6 +285,7 @@ export function buildMyServerPayload(
     software: softwareRequest(software),
     memory: gibQuantity(resources.memoryGiB!),
     storage: gibQuantity(resources.storageGiB!),
+    ...(resources.cpu && { cpu: `${resources.cpu.milli}m` }),
     autostartPolicy: form.autostartPolicy,
     acceptEula: eula,
   };

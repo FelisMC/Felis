@@ -3,6 +3,8 @@ import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { CreateBlockedNote } from "@/components/create-server/CreateBlockedNote";
+import { createBlock } from "@/components/create-server/createAccess.utils";
 import { CreateServerDialog } from "@/components/CreateServerDialog";
 import { Loading, ErrorState, RefreshError } from "@/components/States";
 import { shownPhase } from "@/components/phase.utils";
@@ -63,6 +65,14 @@ export function Dashboard() {
       </CardContent>
     </Card>
   ) : null;
+  const blocked = isAdmin || showOnboarding || list.length > 0 ? null : createBlock(caps.loaded, caps.isTeamMode, quota.data);
+  const blockedCard = blocked && (
+    <Card className="shrink-0">
+      <CardContent className="py-4">
+        <CreateBlockedNote block={blocked} quota={quota.data} />
+      </CardContent>
+    </Card>
+  );
 
   return (
     <div className="flex flex-col gap-4 lg:flex-1">
@@ -106,7 +116,7 @@ export function Dashboard() {
               isAdmin={isAdmin}
               isOwner={isOwner}
               distributed={caps.isDistributed}
-              onboarding={onboarding}
+              onboarding={onboarding ?? blockedCard}
             />
           </>
         );

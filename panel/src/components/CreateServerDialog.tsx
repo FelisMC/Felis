@@ -103,6 +103,7 @@ export function CreateServerDialog({ cfg, onCreated, onOpenChange, self, trigger
       name: "",
       subdomain: "",
       displayName: "",
+      cpu: null,
       autostartPolicy: defaultPolicy(!staff, teamMode),
     }));
     setSlugTouched(false);
@@ -138,6 +139,7 @@ export function CreateServerDialog({ cfg, onCreated, onOpenChange, self, trigger
   const subdomainIssue = serverNameIssue(form.subdomain);
 
   const resources = computeResourceState({
+    cpuInput: form.cpu,
     memoryInput: form.memory,
     storageInput: form.storage,
     memoryTouched,
@@ -213,7 +215,7 @@ export function CreateServerDialog({ cfg, onCreated, onOpenChange, self, trigger
   return (
     <Dialog open={open} onOpenChange={openChange}>
       <DialogTrigger asChild>
-        <Button size="sm" className="gap-1.5" disabled={quotaFull} title={quotaFull ? t("self_create_quota_full") : undefined}>
+        <Button size="sm" className="gap-1.5" disabled={quotaFull}>
           <Plus className="h-4 w-4" />
           {triggerLabel ?? t("create_server_btn")}
         </Button>
@@ -232,7 +234,7 @@ export function CreateServerDialog({ cfg, onCreated, onOpenChange, self, trigger
           )}
           {quotaSummary && (
             <p className="rounded-md border border-border bg-muted/40 p-2.5 text-xs text-muted-foreground">
-              {t("self_create_quota", quotaSummary)}
+              {t(quotaSummary.cpu ? "self_create_quota_cpu" : "self_create_quota", quotaSummary)}
             </p>
           )}
 
@@ -320,6 +322,7 @@ export function CreateServerDialog({ cfg, onCreated, onOpenChange, self, trigger
           )}
 
           <ServerResourcesFields
+            cpu={resources.cpu}
             memory={resources.memory}
             storage={form.storage}
             autostartPolicy={form.autostartPolicy}
@@ -331,6 +334,7 @@ export function CreateServerDialog({ cfg, onCreated, onOpenChange, self, trigger
             memoryIssue={resources.memoryIssue}
             storageIssue={resources.storageIssue}
             overFree={resources.overFree}
+            onCpuChange={(v) => set("cpu", v)}
             onMemoryChange={(v) => { setMemoryTouched(true); set("memory", v); }}
             onStorageChange={(v) => set("storage", v)}
             onPolicyChange={(v: AutostartPolicy) => { setPolicyTouched(true); set("autostartPolicy", v); }}
