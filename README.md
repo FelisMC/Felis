@@ -77,15 +77,16 @@ curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.s
 sudo felis node join
 ```
 
-完整部署说明见 [charts/felis/README.md](charts/felis/README.md) 与[安装与部署](https://docs.felismc.com/guide/deployment)。
+完整部署说明见 [charts/felis/README.md](charts/felis/README.md) 与[安装](https://docs.felismc.com/guide/deployment)。
 
 ## 文档
 
 完整文档位于 [docs.felismc.com](https://docs.felismc.com/)，提供简体中文与英文版本。
 
-- **开始使用**：[环境要求](https://docs.felismc.com/guide/requirements) · [安装与部署](https://docs.felismc.com/guide/deployment)
-- **使用指南**：[管理服务器](https://docs.felismc.com/guide/servers) · [服务端软件](https://docs.felismc.com/guide/software) · [玩家接入](https://docs.felismc.com/guide/players) · [平台管理](https://docs.felismc.com/guide/administration)
-- **运维**：[运维概览](https://docs.felismc.com/operations/) · [备份与恢复](https://docs.felismc.com/operations/backup) · [升级](https://docs.felismc.com/operations/upgrade) · [监控与告警](https://docs.felismc.com/operations/monitoring) · [故障排查](https://docs.felismc.com/operations/troubleshooting) · [多机部署与高可用](https://docs.felismc.com/guide/distributed)
+- **入门**：[快速开始](https://docs.felismc.com/guide/quick-start) · [环境要求](https://docs.felismc.com/guide/requirements) · [安装](https://docs.felismc.com/guide/deployment) · [常见问题](https://docs.felismc.com/guide/faq)
+- **服务器**：[创建服务器](https://docs.felismc.com/guide/create-server) · [服务端软件](https://docs.felismc.com/guide/software) · [插件与模组](https://docs.felismc.com/guide/plugins) · [备份与恢复](https://docs.felismc.com/guide/server-backups) · [连接服务器](https://docs.felismc.com/guide/players)
+- **平台管理**：[用户、角色与配额](https://docs.felismc.com/guide/administration) · [平台设置](https://docs.felismc.com/guide/platform-settings) · [域名与 HTTPS](https://docs.felismc.com/operations/access) · [多机部署与高可用](https://docs.felismc.com/guide/distributed)
+- **运维**：[升级](https://docs.felismc.com/operations/upgrade) · [平台备份](https://docs.felismc.com/operations/backup) · [异地副本与换机](https://docs.felismc.com/operations/offsite) · [监控与告警](https://docs.felismc.com/operations/monitoring) · [故障排查](https://docs.felismc.com/operations/troubleshooting)
 - **参考**：[命令行](https://docs.felismc.com/reference/cli) · [配置](https://docs.felismc.com/reference/configuration) · [API](https://docs.felismc.com/reference/api) · [系统架构](https://docs.felismc.com/reference/architecture) · [已知限制](https://docs.felismc.com/reference/limitations)
 - **开发**：[从源码构建](https://docs.felismc.com/guide/building) · [贡献指南](https://docs.felismc.com/reference/contributing)
 
