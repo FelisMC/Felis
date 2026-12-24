@@ -24,7 +24,7 @@ import (
 	"felis.lolicon.best/internal/randid"
 	"felis.lolicon.best/internal/store"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // felis break-glass: root-only local recovery console that talks directly to Postgres.
@@ -406,7 +406,7 @@ type breakGlassResult struct {
 }
 
 func runBreakGlassTUI(rm *rootModel) (breakGlassResult, error) {
-	final, err := tea.NewProgram(rm, tea.WithAltScreen()).Run()
+	final, err := tea.NewProgram(rm).Run()
 	if err != nil {
 		return breakGlassResult{}, err
 	}

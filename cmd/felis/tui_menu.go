@@ -1,8 +1,8 @@
 package main
 
 import (
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/huh"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/huh/v2"
 )
 
 // The zero operation provisions an owner.
@@ -46,7 +46,7 @@ func newMenuModel() *menuModel {
 func (m *menuModel) Init() tea.Cmd { return m.form.Init() }
 
 func (m *menuModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if key, ok := msg.(tea.KeyMsg); ok {
+	if key, ok := msg.(tea.KeyPressMsg); ok {
 		switch key.String() {
 		case "ctrl+c", "esc":
 			// Backing out of the top-level menu cancels the whole console with no account created.
@@ -65,4 +65,4 @@ func (m *menuModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-func (m *menuModel) View() string { return m.form.View() }
+func (m *menuModel) View() tea.View { return tea.NewView(m.form.View()) }

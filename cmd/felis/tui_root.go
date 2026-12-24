@@ -5,7 +5,7 @@ import (
 
 	"felis.lolicon.best/internal/platform"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 type sizeable interface {
@@ -162,6 +162,8 @@ func (m *rootModel) pushSize() {
 	}
 }
 
-func (m *rootModel) View() string {
-	return m.screen.View()
+func (m *rootModel) View() tea.View {
+	v := m.screen.View()
+	v.AltScreen = true
+	return v
 }

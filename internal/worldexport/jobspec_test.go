@@ -1,6 +1,7 @@
 package worldexport
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -70,7 +71,7 @@ func TestExportJobIsolation(t *testing.T) {
 			t.Fatalf("%s: containers = %d, init = %d", tc.mode, len(spec.Containers), len(spec.InitContainers))
 		}
 		c := spec.Containers[0]
-		if len(c.VolumeMounts) != 1 || c.VolumeMounts[0] != (corev1.VolumeMount{Name: tc.volume, MountPath: tc.mountPath, ReadOnly: true}) {
+		if !reflect.DeepEqual(c.VolumeMounts, []corev1.VolumeMount{{Name: tc.volume, MountPath: tc.mountPath, ReadOnly: true}}) {
 			t.Errorf("%s: mounts = %+v", tc.mode, c.VolumeMounts)
 		}
 		if len(c.EnvFrom) != 0 || len(c.Env) != 1 || c.Env[0].Name != TokenEnv || c.Env[0].Value != "" ||

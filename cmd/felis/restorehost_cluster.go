@@ -161,7 +161,7 @@ func (c *clusterRestoreRunner) applyServers(ctx context.Context, list []byte) er
 	for _, it := range parsed.Items {
 		obj := &unstructured.Unstructured{Object: it}
 		obj.SetNamespace(c.cfg.K8s.Namespace)
-		if err := c.cl.Patch(ctx, obj, client.Apply, client.FieldOwner("felis-restore-host"), client.ForceOwnership); err != nil {
+		if err := c.cl.Apply(ctx, client.ApplyConfigurationFromUnstructured(obj), client.FieldOwner("felis-restore-host"), client.ForceOwnership); err != nil {
 			return fmt.Errorf("create server %s: %w", obj.GetName(), err)
 		}
 	}

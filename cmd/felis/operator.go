@@ -105,7 +105,7 @@ func cmdOperator(args []string, _, stderr io.Writer) int {
 		Pods:       mgr.GetAPIReader(),
 		Volumes:    mgr.GetAPIReader(),
 		NodeLister: mgr.GetAPIReader(),
-		Recorder:   mgr.GetEventRecorderFor("felis-operator"),
+		Recorder:   mgr.GetEventRecorder("felis-operator"),
 		Watch:      watch,
 		// Freeze and thaw Jobs run in the control namespace, whose admission allows the host access they need.
 		HibernateNamespace: os.Getenv("FELIS_CONTROL_NAMESPACE"),

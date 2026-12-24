@@ -28,7 +28,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/tools/record"
+	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
@@ -110,7 +110,7 @@ type Reconciler struct {
 	NodeLister client.Reader
 	// A nil BootID counts every restart as a crash.
 	BootID   BootIDFunc
-	Recorder record.EventRecorder // nil disables Events
+	Recorder events.EventRecorder // nil disables Events
 	Watch    *ReconcileWatch      // nil disables liveness tracking
 
 	// HibernateNamespace hosts the node Jobs that freeze and thaw servers; empty turns hibernation off.
@@ -272,10 +272,17 @@ func (r *Reconciler) takeKillRequest(ctx context.Context, server *v1alpha1.Minec
 	return r.Patch(ctx, server, patch)
 }
 
+// maxEventNote is the API server's limit; it rejects an Event with a longer note.
+const maxEventNote = 1024
+
 func (r *Reconciler) event(server *v1alpha1.MinecraftServer, eventType, reason, msg string) {
-	if r.Recorder != nil {
-		r.Recorder.Event(server, eventType, reason, msg)
+	if r.Recorder == nil {
+		return
 	}
+	if len(msg) > maxEventNote {
+		msg = strings.ToValidUTF8(msg[:maxEventNote], "")
+	}
+	r.Recorder.Eventf(server, nil, eventType, reason, "Reconcile", "%s", msg)
 }
 
 func (r *Reconciler) checkExecutionNodeOnline(ctx context.Context, server *v1alpha1.MinecraftServer, pod *corev1.Pod) (ctrl.Result, bool, error) {

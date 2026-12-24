@@ -3,9 +3,9 @@ package main
 import (
 	"strings"
 
-	"github.com/charmbracelet/bubbles/spinner"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/huh"
+	"charm.land/bubbles/v2/spinner"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/huh/v2"
 )
 
 // sizedForm keeps its form at the terminal's size; huh falls back to 80 columns on its own.

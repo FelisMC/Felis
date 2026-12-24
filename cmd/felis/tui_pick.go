@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/spinner"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/huh"
+	"charm.land/bubbles/v2/spinner"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/huh/v2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -102,7 +102,7 @@ func (m *pickModel[O]) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		m.sp, cmd = m.sp.Update(msg)
 		return m, cmd
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		if handled, cmd := m.handleKey(msg.String()); handled {
 			return m, cmd
 		}
@@ -168,7 +168,9 @@ func (m *pickModel[O]) buildForm() *huh.Form {
 	))
 }
 
-func (m *pickModel[O]) View() string {
+func (m *pickModel[O]) View() tea.View { return tea.NewView(m.content()) }
+
+func (m *pickModel[O]) content() string {
 	switch m.step {
 	case pickLoading:
 		return tuiBusy(m.sp, "Connecting to the cluster…")

@@ -1,12 +1,12 @@
 package main
 
 import (
-	"github.com/charmbracelet/huh"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/huh/v2"
+	"charm.land/lipgloss/v2"
 )
 
-func felisTheme() *huh.Theme {
-	t := huh.ThemeBase()
+func felisTheme() *huh.Styles {
+	t := huh.ThemeBase(true)
 
 	f := &t.Focused
 	f.Base = f.Base.BorderForeground(cPrimary)
@@ -52,13 +52,12 @@ func felisTheme() *huh.Theme {
 	return t
 }
 
-// theme is built once; lipgloss styles are immutable values so sharing is safe.
-var felisFormTheme = felisTheme()
+var felisFormStyles = felisTheme()
 
-// newFelisForm applies the Felis theme with help and inline errors shown.
+// newFelisForm applies the Felis theme, the same on light and dark terminals, with help and inline errors shown.
 func newFelisForm(groups ...*huh.Group) *huh.Form {
 	return huh.NewForm(groups...).
-		WithTheme(felisFormTheme).
+		WithTheme(huh.ThemeFunc(func(bool) *huh.Styles { return felisFormStyles })).
 		WithShowHelp(true).
 		WithShowErrors(true)
 }

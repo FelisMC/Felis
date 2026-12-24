@@ -9,9 +9,9 @@ import (
 
 	"felis.lolicon.best/internal/api"
 
-	"github.com/charmbracelet/bubbles/spinner"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/huh"
+	"charm.land/bubbles/v2/spinner"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/huh/v2"
 )
 
 type owAuthMsg struct {
@@ -170,7 +170,7 @@ func (m *ownerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		if handled, model, cmd := m.handleKey(msg); handled {
 			return model, cmd
 		}
@@ -190,7 +190,7 @@ func (m *ownerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m *ownerModel) handleKey(msg tea.KeyMsg) (bool, tea.Model, tea.Cmd) {
+func (m *ownerModel) handleKey(msg tea.KeyPressMsg) (bool, tea.Model, tea.Cmd) {
 	key := msg.String()
 	switch m.step {
 	case owDone:
@@ -460,7 +460,9 @@ func requiredField(name string) func(string) error {
 	}
 }
 
-func (m *ownerModel) View() string {
+func (m *ownerModel) View() tea.View { return tea.NewView(m.content()) }
+
+func (m *ownerModel) content() string {
 	switch m.step {
 	case owWorking:
 		return tuiBusy(m.sp, m.working)
