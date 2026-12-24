@@ -32,6 +32,7 @@ type Record struct {
 
 type Installer struct {
 	DataDir          string
+	LevelName        string
 	Resolver         *Resolver
 	Fetch            Fetcher
 	Java             string
@@ -124,6 +125,11 @@ func (in *Installer) Install(ctx context.Context, s Spec) (*Launch, error) {
 	}
 	if err := in.placeMods(ctx, plan.Mods); err != nil {
 		return nil, err
+	}
+	if !reuse {
+		if err := in.arrangeDimensions(prev, s); err != nil {
+			return nil, err
+		}
 	}
 	if prev != nil && !reuse {
 		in.removeStale(prev.Plan, *plan)

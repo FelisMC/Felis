@@ -72,11 +72,12 @@ func cmdInstallServer(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	in := &software.Installer{
-		DataDir:  *dataDir,
-		Resolver: &software.Resolver{},
-		Fetch:    &artifactcache.Client{CacheURL: *cache, Log: stdout},
-		Java:     java,
-		Log:      stdout,
+		DataDir:   *dataDir,
+		LevelName: levelName(*dataDir),
+		Resolver:  &software.Resolver{},
+		Fetch:     &artifactcache.Client{CacheURL: *cache, Log: stdout},
+		Java:      java,
+		Log:       stdout,
 	}
 	launch, err := in.Install(ctx, spec)
 	if err != nil {
@@ -85,6 +86,17 @@ func cmdInstallServer(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "felis install-server: ready to start %s\n", describeLaunch(*launch))
 	return 0
+}
+
+func levelName(dataDir string) string {
+	content, err := os.ReadFile(filepath.Join(dataDir, "server.properties"))
+	if err != nil {
+		return "world"
+	}
+	if name, _ := propertyValue(content, "level-name"); name != "" {
+		return name
+	}
+	return "world"
 }
 
 func describeLaunch(l software.Launch) string {
