@@ -1001,7 +1001,7 @@ func offsiteFetchWorlds(fs *flag.FlagSet, args []string, stdout, stderr io.Write
 		}
 		archives, where = offsite.DirArchives(dir), dir
 	}
-	drv, err := openStore(ctx, cfg.Database.URL)
+	drv, err := openPodStore(ctx, cfg.Database.URL, "offsite fetch-worlds", stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "felis offsite fetch-worlds: open database: %v\n", err)
 		return 1

@@ -99,7 +99,7 @@ var actions = map[Action]action{
 
 	ActionDBBackup: {timeout: 30 * time.Minute},
 	ActionDBVerify: {timeout: 10 * time.Minute, params: []string{"bundle"}, check: needBundle},
-	ActionDBDelete: {timeout: time.Minute, params: []string{"bundle"}, check: needBundle},
+	ActionDBDelete: {timeout: 5 * time.Minute, params: []string{"bundle"}, check: needBundle},
 	ActionDBRestore: {blocking: true, confirm: true, timeout: 90 * time.Minute, params: []string{"bundle"},
 		check: needBundle},
 
