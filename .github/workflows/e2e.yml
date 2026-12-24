@@ -114,7 +114,7 @@ jobs:
       - name: Install Helm
         uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
-          version: v3.17.3
+          version: v4.3.3
 
       - name: Lint and template Helm chart
         run: |
@@ -247,7 +247,7 @@ jobs:
           old_pg="$(sed -n 's/^    "17": //p' charts/felis/values.yaml)"
           test -n "$old_pg"
           # Omit --wait because felis-backups is a CronJob-only PVC on k3s local-path (WaitForFirstConsumer).
-          helm upgrade --install felis ./charts/felis \
+          helm upgrade --install --server-side=false felis ./charts/felis \
             --namespace felis --create-namespace \
             --set "image.tag=${{ steps.meta.outputs.tag }}" \
             --set image.pullPolicy=Never \
@@ -1071,7 +1071,7 @@ jobs:
           NAMESPACE=felis bash -c '
             set -euo pipefail
             log() { echo "$*"; }
-            for f in recover_stuck_helm_release apply_chart_crds run_helm; do
+            for f in recover_stuck_helm_release apply_chart_crds helm_apply_flag run_helm; do
               eval "$(sed -n "/^${f}() {/,/^}/p" deploy/install.sh)"
             done
             run_helm ./charts/felis
@@ -1123,7 +1123,7 @@ jobs:
           NAMESPACE=felis bash -c '
             set -euo pipefail
             log() { echo "$*"; }
-            for f in recover_stuck_helm_release apply_chart_crds run_helm; do
+            for f in recover_stuck_helm_release apply_chart_crds helm_apply_flag run_helm; do
               eval "$(sed -n "/^${f}() {/,/^}/p" deploy/install.sh)"
             done
             run_helm ./charts/felis --set "image.tag=${{ steps.meta.outputs.tag }}" --set image.pullPolicy=Never --set velocity.lobbyEula=true
@@ -1332,7 +1332,7 @@ jobs:
       - name: Install Helm
         uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
-          version: v3.17.3
+          version: v4.3.3
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -1449,7 +1449,7 @@ jobs:
               log() { echo "$*" >&2; }
               die() { echo "$*" >&2; exit 1; }
               eval "$(grep -E "^((K3S_ETCD_DIR|LONGHORN_VERSION|LONGHORN_CHART_SHA256|WORK_DIR)=|trap )" deploy/install.sh)"
-              for f in sha256_file verify_sha256 ha_installed label_controller_nodes install_iscsi install_longhorn host_cidrs list_set_args distributed_args; do
+              for f in sha256_file verify_sha256 ha_installed label_controller_nodes install_iscsi helm_apply_flag install_longhorn host_cidrs list_set_args distributed_args; do
                 eval "$(sed -n "/^${f}() {/,/^}/p" deploy/install.sh)"
               done
               "$@"
@@ -1467,7 +1467,7 @@ jobs:
           printf '%s\n' "${ha_args[@]}"
           printf '%s\n' "${ha_args[@]}" | grep -qx 'controllerHA.enabled=true'
           # The runner's disk holds one copy of each volume, so they are smaller than the defaults.
-          helm upgrade --install felis ./charts/felis \
+          helm upgrade --install --server-side=false felis ./charts/felis \
             --namespace felis --create-namespace \
             --set "image.tag=${{ steps.meta.outputs.tag }}" \
             --set image.pullPolicy=Never \

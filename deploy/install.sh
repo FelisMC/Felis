@@ -29,12 +29,12 @@ MODE="controller"
 CHANNEL="${FELIS_CHANNEL:-}"
 NAMESPACE="${FELIS_NAMESPACE:-felis}"
 CHART_OCI="${FELIS_CHART_OCI:-oci://ghcr.io/felismc/charts/felis}"
-DEFAULT_HELM_VERSION="v3.17.3"
+DEFAULT_HELM_VERSION="v4.3.3"
 HELM_VERSION="${HELM_VERSION:-$DEFAULT_HELM_VERSION}"
-HELM_SHA256_AMD64="ee88b3c851ae6466a3de507f7be73fe94d54cbf2987cbaa3d1a3832ea331f2cd"
-HELM_SHA256_ARM64="7944e3defd386c76fd92d9e6fec5c2d65a323f6fadc19bfb5e704e3eee10348e"
-K3S_VERSION="${INSTALL_K3S_VERSION:-v1.36.4+k3s1}"
-DEFAULT_K3S_INSTALL_SHA256="46177d4c99440b4c0311b67233823a8e8a2fc09693f6c89af1a7161e152fbfad"
+HELM_SHA256_AMD64="6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656"
+HELM_SHA256_ARM64="4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637"
+K3S_VERSION="${INSTALL_K3S_VERSION:-v1.37.4+k3s1}"
+DEFAULT_K3S_INSTALL_SHA256="ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b"
 K3S_INSTALL_SHA256="${FELIS_K3S_INSTALL_SHA256:-$DEFAULT_K3S_INSTALL_SHA256}"
 FELIS_REPO="${FELIS_REPO:-FelisMC/Felis}"
 CLI_SHA256="${FELIS_CLI_SHA256:-}"
@@ -45,8 +45,8 @@ JOIN_SERVER=""
 JOIN_TOKEN_FILE=""
 HA_PEERS=()
 K3S_ETCD_DIR=/var/lib/rancher/k3s/server/db/etcd
-LONGHORN_VERSION="1.12.2"
-LONGHORN_CHART_SHA256="3514c3a802ec910b3e97698f0b816c038d66547e1bf3d1a4ebad44a9f5b8ac8a"
+LONGHORN_VERSION="1.13.1"
+LONGHORN_CHART_SHA256="8f1fce6959cb6fd900213d56a2b9ae39764302bfc26f08df6e81d12c7f834f4d"
 
 is_valid_semver_tag() {
   [[ "$1" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]
@@ -644,7 +644,7 @@ install_k3s_binary() {
   fi
 }
 
-# installed_k3s_version prints the installed k3s version, such as v1.36.4+k3s1, or nothing without a working k3s binary.
+# installed_k3s_version prints the installed k3s version, such as v1.37.4+k3s1, or nothing without a working k3s binary.
 installed_k3s_version() {
   { /usr/local/bin/k3s --version 2>/dev/null || true; } | awk '$1 == "k3s" && $2 == "version" { print $3; exit }'
 }
@@ -715,6 +715,11 @@ install_helm() {
   tar -xzf "$tgz" -C "$WORK_DIR"
   install -m 0755 "${WORK_DIR}/linux-${arch}/helm" /usr/local/bin/helm
   hash -r
+}
+
+# helm_apply_flag makes Helm 4 merge on the client as Helm 3 does, because a server-side apply fails on every field the panel has changed.
+helm_apply_flag() {
+  [[ "$(helm version --template '{{.Version}}')" == v3.* ]] || printf '%s\n' --server-side=false
 }
 
 # check_ports_free stops an install that has no Felis release yet while another program listens on the panel or game port, whose connections Felis would take over.
@@ -1002,7 +1007,8 @@ install_iscsi() {
 
 # install_longhorn keeps the controllers' volumes as Longhorn replicas; worker volumes stay on the default local-path class.
 install_longhorn() {
-  local chart="${WORK_DIR}/longhorn-${LONGHORN_VERSION}.tgz" controller=felis.node-restriction.kubernetes.io/role=controller
+  local chart="${WORK_DIR}/longhorn-${LONGHORN_VERSION}.tgz" controller=felis.node-restriction.kubernetes.io/role=controller apply
+  apply="$(helm_apply_flag)"
   curl -fsSL "https://github.com/longhorn/charts/releases/download/longhorn-${LONGHORN_VERSION}/longhorn-${LONGHORN_VERSION}.tgz" -o "$chart" \
     || die "failed to download the Longhorn ${LONGHORN_VERSION} chart"
   verify_sha256 "$chart" "$LONGHORN_CHART_SHA256" "Longhorn chart ${LONGHORN_VERSION}"
@@ -1013,9 +1019,10 @@ install_longhorn() {
     --set defaultSettings.nodeDownPodDeletionPolicy=delete-both-statefulset-and-deployment-pod \
     --set-string "defaultSettings.systemManagedComponentsNodeSelector=${controller/=/:}" \
     --set-string "longhornManager.nodeSelector.${controller//./\\.}" \
+    --set-string "longhornGlobalManager.nodeSelector.${controller//./\\.}" \
     --set-string "longhornDriver.nodeSelector.${controller//./\\.}" \
     --set-string "longhornUI.nodeSelector.${controller//./\\.}" \
-    --wait --timeout 15m >/dev/null; then
+    ${apply:+"$apply"} --wait --timeout 15m >/dev/null; then
     die "Longhorn ${LONGHORN_VERSION} did not become ready; see 'kubectl -n longhorn-system get pods'"
   fi
 }
@@ -1028,7 +1035,7 @@ fi
 # recover_stuck_helm_release clears a Helm release that an interrupted install or upgrade left pending.
 recover_stuck_helm_release() {
   local status
-  status="$(helm status felis -n "$NAMESPACE" -o json 2>/dev/null | sed -n 's/.*"status":"\([^"]*\)".*/\1/p' || true)"
+  status="$(helm history felis -n "$NAMESPACE" --max 1 -o json 2>/dev/null | sed -n 's/.*"status":"\([^"]*\)".*/\1/p' || true)"
   case "$status" in
     pending-install)
       log "previous install was interrupted (${status}); cleaning up stuck Helm release..."
@@ -1085,14 +1092,15 @@ apply_chart_crds() {
 
 # run_helm keeps the values earlier runs or the operator set; flags given now override them.
 run_helm() {
-  local chart="$1"
+  local chart="$1" apply
   shift
   recover_stuck_helm_release
   apply_chart_crds "$chart" || return 1
+  apply="$(helm_apply_flag)"
   helm upgrade --install felis "$chart" \
     --namespace "$NAMESPACE" --create-namespace \
     --reset-then-reuse-values \
-    "$@"
+    ${apply:+"$apply"} "$@"
 }
 
 # deploy_chart installs one published chart after checking that it pins its image by digest and, for a release, names that release.
