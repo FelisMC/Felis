@@ -36,7 +36,7 @@ concurrency:
 
 jobs:
   nano-compose:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -100,8 +100,7 @@ jobs:
           bash deploy/e2e_nano_velocity.sh "$RUNNER_TEMP/felis-velocity.jar" "$RUNNER_TEMP/nano/felis-link.properties"
 
   helm-e2e:
-    # Pin to ubuntu-24.04 until k3s ships containerd v2.3.8+ (containerd/containerd#14485 breaks postgres signals on Ubuntu 26.04).
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1318,7 +1317,7 @@ jobs:
 
   controller-ha:
     # One controller set up the way --ha sets it up: k3s on embedded etcd, Longhorn and the chart's replicated volumes.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
