@@ -1,4 +1,4 @@
-import type { FormEvent } from "react";
+import type { SubmitEvent } from "react";
 import { KeyRound, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -69,7 +69,7 @@ export function LoginTOTPForm({
   onTotpCodeChange: (value: string) => void;
   submitting: boolean;
   error: string | null;
-  onSubmit: (e: FormEvent) => void;
+  onSubmit: (e: SubmitEvent) => void;
   onBack: () => void;
 }) {
   const { t } = useTranslation("auth");
@@ -115,7 +115,7 @@ export function LoginPasswordForm({
   onOwnerPasswordChange: (value: string) => void;
   submitting: boolean;
   error: string | null;
-  onSubmit: (e: FormEvent) => void;
+  onSubmit: (e: SubmitEvent) => void;
   onBack: () => void;
 }) {
   const { t } = useTranslation("auth");
@@ -158,7 +158,7 @@ export function LoginBindForm({
   joinAddr: string;
   submitting: boolean;
   error: string | null;
-  onSubmit: (e: FormEvent) => void;
+  onSubmit: (e: SubmitEvent) => void;
   onBack: () => void;
 }) {
   const { t } = useTranslation("auth");
@@ -181,7 +181,7 @@ export function LoginBindForm({
         <p className="text-[11px] text-muted-foreground/80 mt-1 leading-normal">
           {t(joinAddr ? "bind_hint" : "bind_hint_no_address")}
         </p>
-        {joinAddr && <CopyAddress address={joinAddr} />}
+        {joinAddr && <CopyAddress address={joinAddr} className="flex" />}
       </div>
       <InlineError message={error} />
       <Button type="submit" className="w-full" disabled={submitting || !bindCode.trim()}>

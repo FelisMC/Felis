@@ -316,7 +316,7 @@ function PickRow({ selected, onClick, title, detail }: { selected: boolean; onCl
         onClick={onClick}
         className={cn(
           "flex w-full min-w-0 items-baseline justify-between gap-3 rounded-md border px-3 py-2 text-left text-sm",
-          "transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          "transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
           selected ? "border-primary bg-primary/5" : "border-border hover:bg-accent",
         )}
       >

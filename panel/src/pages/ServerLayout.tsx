@@ -1,6 +1,6 @@
 import { useContext, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import { Link, NavLink, Outlet, useLocation, useMatch, useOutletContext, useParams } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation, useMatch, useOutletContext, useParams } from "react-router";
 import { Activity, Archive, ArrowLeft, CalendarClock, FolderOpen, Lock, Puzzle, Settings, Shield, ShieldCheck, Terminal, Users } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
@@ -101,7 +101,7 @@ function ServerSidebarRail({
             className={({ isActive }) =>
               cn(
                 "group relative z-10 flex items-center gap-2.5 rounded-md px-3 py-[6.5px] text-[12.5px]",
-                "transition-[color,background-color,transform] duration-150 ease-out active:scale-[0.98]",
+                "transition-[color,background-color,scale] duration-150 ease-out active:scale-[0.98]",
                 isActive
                   ? cn(
                       "font-medium text-foreground",

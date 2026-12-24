@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 import { Link2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -46,7 +46,7 @@ export function Account() {
     status.reload();
   }
 
-  async function submit(e: FormEvent) {
+  async function submit(e: SubmitEvent) {
     e.preventDefault();
     const trimmed = code.trim().toUpperCase();
     if (!trimmed || submitting) return;
@@ -113,7 +113,7 @@ export function Account() {
         <CardContent className="text-sm">
           {renderLink()}
           {identity?.is_admin && !linked && (
-            <details className="group mt-4 space-y-3">
+            <details className="group mt-4 open:space-y-3">
               <DisclosureSummary>{t("staff_code_alternative")}</DisclosureSummary>
               {codeForm}
             </details>

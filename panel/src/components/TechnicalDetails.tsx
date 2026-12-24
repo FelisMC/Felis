@@ -1,6 +1,6 @@
 import { ChevronRight, FolderOpen, RotateCcw, Settings } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { Button } from "@/components/ui/button";
 import { hostRecoveryCommands, type DiagnosisActionKind, type TechnicalDetailEntry } from "@/lib/serverDiagnosis";
 import { cn } from "@/lib/utils";
@@ -96,7 +96,7 @@ export function TechnicalDetails({
       </summary>
       <div className={cn("space-y-2.5 border-t px-3 py-2.5", dark ? "border-zinc-800/80" : "border-border/60")}>
         {rawLine && (
-          <pre className={cn("max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed", dark ? "text-zinc-300" : "text-foreground/90")}>
+          <pre className={cn("max-h-48 overflow-auto whitespace-pre-wrap wrap-break-word font-mono text-[11px] leading-relaxed", dark ? "text-zinc-300" : "text-foreground/90")}>
             {rawLine}
           </pre>
         )}

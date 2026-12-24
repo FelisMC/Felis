@@ -179,7 +179,7 @@ export function FileTable({
                       aria-label={t(e.is_dir ? "open_folder" : "open_file", { name: e.name })}
                       className={cn(
                         "flex min-w-0 max-w-full items-center gap-2 rounded text-left",
-                        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                        "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
                       )}
                     >
                       {e.is_dir ? (

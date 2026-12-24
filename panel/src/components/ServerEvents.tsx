@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { History, PowerOff, RotateCcw } from "lucide-react";
@@ -7,15 +8,13 @@ import { diagnoseRecovery } from "@/lib/serverDiagnosis";
 import { cn } from "@/lib/utils";
 import type { ServerEvent, ServerStatus } from "@/lib/types";
 
-type T = (key: string, opts?: Record<string, unknown>) => string;
-
-function crashCause(t: T, reason: string | undefined, exitCode: number): string {
+function crashCause(t: TFunction,reason: string | undefined, exitCode: number): string {
   if (reason === "OOMKilled") return t("crash_cause_oom");
   if (reason === "Completed") return t("crash_cause_clean");
   return t("crash_cause_exit", { code: exitCode });
 }
 
-function eventText(t: T, ev: ServerEvent): string {
+function eventText(t: TFunction,ev: ServerEvent): string {
   switch (ev.type) {
     case "Started":
       return t(ev.reason === "Woke" ? "event_woke" : "event_started");

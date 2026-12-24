@@ -127,7 +127,7 @@ export function ScheduleRow({
           {detail && (
             <p
               className={cn(
-                "line-clamp-2 break-words text-xs",
+                "line-clamp-2 wrap-break-word text-xs",
                 s.last_result === "failed" ? "text-destructive" : "text-muted-foreground",
               )}
               title={s.last_detail}

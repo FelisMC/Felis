@@ -12,7 +12,7 @@ export function PoweredBy({ className }: { className?: string }) {
       href="https://felismc.com"
       target="_blank"
       rel="noopener noreferrer"
-      className={cn("text-center text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", className)}
+      className={cn("text-center text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring", className)}
     >
       {t("powered_by")}
     </a>

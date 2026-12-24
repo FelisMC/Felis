@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 
 // Use binary units; invalid byte counts display an em dash.
 export function formatBytes(bytes: number): string {
@@ -61,10 +62,8 @@ export function shortCommit(v: string): string | null {
   return /^[0-9a-f]{40}$/.test(v) ? v.slice(0, 7) : null;
 }
 
-type Translate = (key: string, options?: Record<string, unknown>) => string;
-
 /** formatDuration names a span of seconds in the two largest units, such as "9 h 14 min". */
-export function formatDuration(seconds: number, t: Translate): string {
+export function formatDuration(seconds: number, t: TFunction): string {
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);
   const s = Math.floor(seconds % 60);

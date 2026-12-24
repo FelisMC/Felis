@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 const summaryVariants = cva(
   [
     "flex cursor-pointer list-none items-center font-medium text-muted-foreground transition-colors hover:text-foreground",
-    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden",
+    "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden",
   ],
   {
     variants: {

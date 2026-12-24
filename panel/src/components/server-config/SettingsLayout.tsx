@@ -9,7 +9,8 @@ import { splitImageRef } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 /** ImageLabel shows the tag an image was picked by, plus the short id of the build a pinned ref is locked to. */
-export function ImageLabel({ imageRef, t }: { imageRef: string; t: (key: string, opts?: Record<string, unknown>) => string }) {
+export function ImageLabel({ imageRef }: { imageRef: string }) {
+  const { t } = useTranslation("servers");
   const { tag, short } = splitImageRef(imageRef);
   return (
     <>

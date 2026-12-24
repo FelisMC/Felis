@@ -102,7 +102,7 @@ export function CommandInput({ name, echo }: { name: string; echo: Echo }) {
   return (
     <div className="space-y-2">
       {note && (
-        <pre role="status" className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words font-mono text-xs text-zinc-400">
+        <pre role="status" className="max-h-40 overflow-y-auto whitespace-pre-wrap wrap-break-word font-mono text-xs text-zinc-400">
           <FormattedText formatted={note} />
         </pre>
       )}
@@ -121,7 +121,7 @@ export function CommandInput({ name, echo }: { name: string; echo: Echo }) {
           autoComplete="off"
           enterKeyHint="send"
           spellCheck={false}
-          className="min-w-0 flex-1 bg-transparent py-1 text-base text-zinc-100 placeholder:text-zinc-500 focus:outline-none sm:text-xs"
+          className="min-w-0 flex-1 bg-transparent py-1 text-base text-zinc-100 placeholder:text-zinc-500 focus:outline-hidden sm:text-xs"
         />
         <Button
           type="button"

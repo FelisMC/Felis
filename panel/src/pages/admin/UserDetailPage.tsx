@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useLocation, useParams, useNavigate } from "react-router-dom";
+import { useLocation, useParams, useNavigate } from "react-router";
 import { RoleBadge } from "@/components/RoleBadge";
 import { UserStatusBadge } from "@/components/UserStatusBadge";
 import { Mail, Calendar, CheckCircle2, Server, KeyRound } from "lucide-react";

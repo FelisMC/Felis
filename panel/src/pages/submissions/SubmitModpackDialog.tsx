@@ -96,7 +96,7 @@ export function SubmitModpackDialog({
     if (dropped) validateAndSetFile(dropped);
   }
 
-  async function handleFormSubmit(e: React.FormEvent) {
+  async function handleFormSubmit(e: React.SubmitEvent) {
     e.preventDefault();
     setError(null);
     if (!submitName) {

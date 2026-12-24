@@ -15,7 +15,7 @@ export function MetricTile({ label, value, muted, tone, className, children }: {
       <span className="text-[11px] text-muted-foreground">{label}</span>
       <div
         className={cn(
-          "break-words font-mono font-semibold leading-tight tracking-tight tabular-nums",
+          "wrap-break-word font-mono font-semibold leading-tight tracking-tight tabular-nums",
           muted ? "text-xs font-normal text-muted-foreground" : "text-[15px] text-foreground",
           tone === "warn" && "text-amber-600 dark:text-amber-400",
           tone === "danger" && "text-destructive",

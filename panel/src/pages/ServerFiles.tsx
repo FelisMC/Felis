@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router";
 import { Info, Snowflake, Square, Upload } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { FileActionDialogs } from "@/components/files/FileActionDialogs";

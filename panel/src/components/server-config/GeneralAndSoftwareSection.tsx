@@ -240,7 +240,7 @@ export function GeneralAndSoftwareSection({
                         onClick={() => onSetField("tags", form.tags.filter((other) => other !== tag))}
                         className={cn(
                           "shrink-0 rounded-full p-0.5 text-muted-foreground transition-colors",
-                          "hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                          "hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
                         )}
                       >
                         <X className="h-3 w-3" />
@@ -334,14 +334,14 @@ export function GeneralAndSoftwareSection({
                 <SelectContent>
                   {form.image && !enabledImages.some((img) => img.image_ref === form.image) && (
                     <SelectItem value={form.image}>
-                      <ImageLabel imageRef={form.image} t={t} />
+                      <ImageLabel imageRef={form.image} />
                     </SelectItem>
                   )}
                   {currentImage &&
                     form.image !== currentImage &&
                     !enabledImages.some((img) => img.image_ref === currentImage) && (
                       <SelectItem value={currentImage}>
-                        <ImageLabel imageRef={currentImage} t={t} />
+                        <ImageLabel imageRef={currentImage} />
                       </SelectItem>
                     )}
                   {enabledImages.map((img) => (

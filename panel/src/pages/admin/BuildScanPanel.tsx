@@ -86,7 +86,7 @@ function ScanReport({ scan }: { scan: BuildScan }) {
       aria-label={t("scan_title")}
       className={cn(
         "mt-3 rounded-lg border p-3 space-y-3",
-        s.blocked ? "border-rose-500/30 bg-rose-500/[0.03]" : "border-emerald-500/25 bg-emerald-500/[0.03]",
+        s.blocked ? "border-rose-500/30 bg-rose-500/3" : "border-emerald-500/25 bg-emerald-500/3",
       )}
     >
       <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
@@ -195,7 +195,7 @@ function FindingRow({ finding: f }: { finding: ScanFinding }) {
   const { t } = useTranslation("admin");
   const secret = f.kind === "secret";
   return (
-    <li className={cn("px-3 py-2 text-[11px] flex flex-wrap items-center gap-x-3 gap-y-1", GRID, f.blocking && "bg-rose-500/[0.04]")}>
+    <li className={cn("px-3 py-2 text-[11px] flex flex-wrap items-center gap-x-3 gap-y-1", GRID, f.blocking && "bg-rose-500/4")}>
       <div className="flex min-w-0 items-center gap-1.5">
         <span className="font-mono font-medium text-foreground select-all truncate" title={f.id}>{f.id}</span>
         {f.blocking && (

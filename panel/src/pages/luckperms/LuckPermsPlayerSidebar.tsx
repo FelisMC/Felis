@@ -1,4 +1,4 @@
-import type { FormEvent } from "react";
+import type { SubmitEvent } from "react";
 import { Loader2, Users } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { SearchInput } from "@/components/SearchInput";
@@ -17,7 +17,7 @@ export function LuckPermsPlayerSidebar({
 }: {
   searchQuery: string;
   onSearchQueryChange: (value: string) => void;
-  onSearch: (e: FormEvent) => void;
+  onSearch: (e: SubmitEvent) => void;
   submitting: boolean;
   playersLoading: boolean;
   onlinePlayers: string[];
@@ -48,7 +48,7 @@ export function LuckPermsPlayerSidebar({
         onClick={() => onSelectPlayer(player)}
         className={cn(
           "flex w-full items-center justify-between rounded-md border px-3 py-2 text-left font-mono text-xs transition-colors",
-          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+          "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring/40",
           selectedPlayer === player
             ? "bg-primary/10 border-primary/20 text-primary font-semibold"
             : "hover:bg-muted/40 text-muted-foreground bg-transparent border-transparent",

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router";
 import {
   BookOpen,
   ChevronRight,
@@ -91,7 +91,7 @@ export function LobbyPage() {
               <p className="text-sm font-medium">
                 {t("connection_version", { version: cfg?.gameVersion ?? t("unknown_version") })}
               </p>
-              {cfg && <CopyAddress address={joinAddress("login", cfg)} />}
+              {cfg && <CopyAddress address={joinAddress("login", cfg)} className="flex" />}
               <p className="max-w-2xl text-xs text-muted-foreground">{t("version_hint")}</p>
             </div>
           </div>
@@ -131,7 +131,7 @@ export function LobbyPage() {
                   )}
                 </div>
                 <p className="break-all text-xs text-muted-foreground" title={data?.image}>
-                  {data?.image ? <ImageLabel imageRef={data.image} t={(key, opts) => t(`servers:${key}`, opts)} /> : "\u00a0"}
+                  {data?.image ? <ImageLabel imageRef={data.image} /> : "\u00a0"}
                 </p>
               </div>
               {data && (

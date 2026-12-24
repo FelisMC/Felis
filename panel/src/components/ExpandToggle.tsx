@@ -23,7 +23,7 @@ export function ExpandToggle({
         onToggle();
       }}
       className={cn(
-        "shrink-0 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+        "shrink-0 rounded focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring/40",
         className,
       )}
     >

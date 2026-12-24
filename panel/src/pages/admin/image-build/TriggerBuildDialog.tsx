@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useMemo, useState, type SubmitEvent } from "react";
 import { AlertCircle, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ConfirmFooter } from "@/components/ConfirmFooter";
@@ -93,7 +93,7 @@ export function TriggerBuildDialog({
     setSelectedSub(null);
   }
 
-  async function handleTrigger(e: FormEvent) {
+  async function handleTrigger(e: SubmitEvent) {
     e.preventDefault();
     setTriggering(true);
     setTriggerError(null);

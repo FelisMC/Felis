@@ -61,7 +61,7 @@ export function SetupLinkDialog({
         </DialogHeader>
         {minted ? (
           <div className="space-y-2 rounded-md border border-border/50 bg-muted/20 p-3">
-            <CopyAddress address={minted.link} className="w-full" />
+            <CopyAddress address={minted.link} className="flex" />
             <p className="text-xs text-muted-foreground">
               {t("users_setup_link_expires", { time: formatAbsolute(minted.expiresAt, i18n.language) })}
             </p>

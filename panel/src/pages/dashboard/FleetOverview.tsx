@@ -138,7 +138,7 @@ export function FleetView({
                 <div
                   key={item.label}
                   className={cn(
-                    "flex items-center justify-between gap-2 space-y-1 border-t border-border/50 px-3 py-2 [&>*]:!mt-0",
+                    "flex items-center justify-between gap-2 border-t border-border/50 px-3 py-2",
                     idx < 2 && "border-t-0",
                     !spanFull && idx % 2 === 1 && "border-l border-border/50",
                     spanFull && "col-span-2",
@@ -183,12 +183,12 @@ export function FleetView({
         />
       </div>
 
-      <div className="grid grid-cols-1 items-stretch gap-4 lg:min-h-[324px] lg:flex-1 lg:grid-cols-[minmax(0,1fr)_320px] lg:grid-rows-[minmax(0,1fr)] lg:[contain:size]">
+      <div className="grid grid-cols-1 items-stretch gap-4 lg:min-h-[324px] lg:flex-1 lg:grid-cols-[minmax(0,1fr)_320px] lg:grid-rows-[minmax(0,1fr)] lg:contain-[size]">
         <div
           className={cn(
             "grid min-h-0 min-w-0 grid-cols-1 items-stretch gap-4",
             isOwner
-              ? "min-[1400px]:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] min-[1400px]:grid-rows-[minmax(0,1fr)]"
+              ? "min-[87.5rem]:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] min-[87.5rem]:grid-rows-[minmax(0,1fr)]"
               : "lg:grid-rows-[minmax(0,1fr)]",
           )}
         >

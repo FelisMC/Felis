@@ -57,9 +57,9 @@ export function CopyAddress({ address, className }: { address: string; className
         title={t("copy_address", { address })}
         className={cn(
           "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border border-transparent text-muted-foreground/55",
-          "transition-[color,background-color,transform] duration-150 ease-out",
+          "transition-[color,background-color,scale] duration-150 ease-out",
           "hover:bg-accent hover:text-foreground active:scale-90 group-hover:text-muted-foreground",
-          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
         )}
       >
         {state === "copied" ? (

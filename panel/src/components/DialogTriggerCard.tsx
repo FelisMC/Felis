@@ -1,21 +1,20 @@
-import * as React from "react";
+import type { ComponentProps } from "react";
 import { ChevronRight, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-interface DialogTriggerCardProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+interface DialogTriggerCardProps extends ComponentProps<"button"> {
   icon: LucideIcon;
   label: string;
   description: string;
 }
 
-export const DialogTriggerCard = React.forwardRef<HTMLButtonElement, DialogTriggerCardProps>(
-  ({ icon: Icon, label, description, className, ...props }, ref) => (
+export function DialogTriggerCard({ icon: Icon, label, description, className, ...props }: DialogTriggerCardProps) {
+  return (
     <button
-      ref={ref}
       type="button"
       className={cn(
         "group flex w-full items-center gap-3 rounded-xl border border-border bg-card p-4 text-left",
-        "transition-colors hover:border-primary/40 hover:bg-accent focus:outline-none",
+        "transition-colors hover:border-primary/40 hover:bg-accent focus:outline-hidden",
         className,
       )}
       {...props}
@@ -27,6 +26,5 @@ export const DialogTriggerCard = React.forwardRef<HTMLButtonElement, DialogTrigg
       </div>
       <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
     </button>
-  ),
-);
-DialogTriggerCard.displayName = "DialogTriggerCard";
+  );
+}

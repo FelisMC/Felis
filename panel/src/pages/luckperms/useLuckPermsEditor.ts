@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { api, humanizeError } from "@/lib/api";
 import { MC_NAME } from "@/lib/naming";
@@ -60,7 +60,7 @@ export function useLuckPermsEditor({
     setFormFeedback(null);
   }
 
-  function handleSearch(e: FormEvent) {
+  function handleSearch(e: SubmitEvent) {
     e.preventDefault();
     const query = searchQuery.trim();
     if (query && MC_NAME.test(query)) {
@@ -141,7 +141,7 @@ export function useLuckPermsEditor({
     };
   }
 
-  async function handleAddPermission(e: FormEvent) {
+  async function handleAddPermission(e: SubmitEvent) {
     e.preventDefault();
     if (!selectedPlayer || !permNodeInput.trim() || submitting) return;
     const typed = typedPermission();

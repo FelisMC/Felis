@@ -50,7 +50,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       <section
         aria-label={t("notifications")}
-        className="pointer-events-none fixed bottom-4 right-4 left-4 z-[60] max-w-sm sm:left-auto"
+        className="pointer-events-none fixed bottom-4 right-4 left-4 z-60 max-w-sm sm:left-auto"
       >
         {/* Both regions stay mounted so screen readers register them before the first notice. */}
         <div role="status" aria-live="polite" className="flex flex-col gap-2">
@@ -86,14 +86,14 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: (id: number)
     >
       <div className={cn("flex items-start gap-2 rounded-md border p-3 text-sm", STYLE[toast.kind])}>
         <Icon className="mt-0.5 h-4 w-4 shrink-0" />
-        <p className="min-w-0 flex-1 break-words">{toast.message}</p>
+        <p className="min-w-0 flex-1 wrap-break-word">{toast.message}</p>
         <button
           type="button"
           aria-label={t("dismiss_notification")}
           onClick={() => onDismiss(toast.id)}
           className={cn(
-            "shrink-0 rounded-sm opacity-70 transition-[opacity,transform] duration-150 hover:opacity-100 active:scale-90",
-            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            "shrink-0 rounded-sm opacity-70 transition-[opacity,scale] duration-150 hover:opacity-100 active:scale-90",
+            "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
           )}
         >
           <X className="h-4 w-4" />

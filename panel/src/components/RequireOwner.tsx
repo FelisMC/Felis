@@ -1,4 +1,4 @@
-import { Outlet } from "react-router-dom";
+import { Outlet } from "react-router";
 import { useTier } from "@/lib/tier";
 import { AccessUnknown, Loading, NotAuthorized } from "@/components/States";
 

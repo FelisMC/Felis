@@ -1,4 +1,4 @@
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { ShieldCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
@@ -28,7 +28,7 @@ export function OwnerLabel({
   if (server.system) return <SystemServiceLabel className="text-muted-foreground/70" />;
   if (server.owner) {
     return (
-      <span className="inline-flex min-w-0 max-w-[8rem] items-center gap-1.5 xl:max-w-[11rem] min-[1400px]:max-w-[13rem] 2xl:max-w-[16rem]">
+      <span className="inline-flex min-w-0 max-w-32 items-center gap-1.5 xl:max-w-44 min-[87.5rem]:max-w-52 2xl:max-w-[16rem]">
         {server.owned && (
           <span className="shrink-0 rounded bg-primary/12 px-1 text-[10px] font-medium leading-4 text-primary">
             {t("fleet_owner_you")}
@@ -116,7 +116,7 @@ export function TagChips({ tags, inline = false }: { tags?: string[]; inline?: b
         <li
           key={tag}
           title={tag}
-          className={cn(TAG_CHIP, "truncate", inline ? "max-w-[7rem]" : "max-w-full")}
+          className={cn(TAG_CHIP, "truncate", inline ? "max-w-28" : "max-w-full")}
         >
           {tag}
         </li>

@@ -42,7 +42,7 @@ export function TotpQrButton({ uri, secret }: { uri: string; secret: string }) {
             <DialogDescription>{t("setup_totp_qr_desc")}</DialogDescription>
           </DialogHeader>
           {svgPath ? (
-            <div className="mx-auto rounded-lg bg-white p-3 shadow-xs">
+            <div className="mx-auto rounded-lg bg-white p-3">
               <svg
                 role="img"
                 aria-label={t("setup_totp_qr_title")}

@@ -1,5 +1,5 @@
 import { ArrowLeft } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { cn } from "@/lib/utils";
 
 interface Props {
@@ -13,7 +13,7 @@ export function BackLink({ to, label }: Props) {
       to={to}
       className={cn(
         "group inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-xs font-medium text-foreground",
-        "transition-[color,background-color,border-color,transform] duration-150 ease-out",
+        "transition-[color,background-color,border-color,scale] duration-150 ease-out",
         "hover:border-muted-foreground/30 hover:bg-accent/70 active:scale-[0.98]",
       )}
     >

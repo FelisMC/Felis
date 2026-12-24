@@ -39,7 +39,7 @@ export function SelfServiceQuotaCard() {
         onClick={() => setExpanded((v) => !v)}
         className={cn(
           "flex w-full items-center justify-between gap-3 border-b border-border/60 px-3.5 py-2.5 text-left",
-          "transition-colors last:border-b-0 hover:bg-accent/40 focus-visible:outline-none",
+          "transition-colors last:border-b-0 hover:bg-accent/40 focus-visible:outline-hidden",
           "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40",
         )}
       >

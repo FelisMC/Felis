@@ -102,7 +102,7 @@ export function CustomJarField({ idPrefix, path, onPath, file, onFile, server, d
               onClick={() => onPath(jar.name)}
               className={cn(
                 "flex items-center gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors",
-                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
                 checked ? "border-primary bg-primary/5" : "border-border hover:bg-muted/40",
               )}
             >

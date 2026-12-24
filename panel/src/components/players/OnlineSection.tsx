@@ -193,7 +193,7 @@ export function OnlineSection({ name, defaultOpen = true }: { name: string; defa
             <summary className="cursor-pointer select-none text-muted-foreground transition-colors hover:text-foreground">
               {t("access_online_raw")}
             </summary>
-            <pre className="mt-1.5 whitespace-pre-wrap break-words rounded-md border border-border bg-muted/30 p-2.5 font-mono text-foreground">
+            <pre className="mt-1.5 whitespace-pre-wrap wrap-break-word rounded-md border border-border bg-muted/30 p-2.5 font-mono text-foreground">
               {raw}
             </pre>
           </details>

@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 import { useEffect, useRef, useState } from "react";
 import { Archive, Download, Info, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -29,7 +30,7 @@ class PackFailed extends Error {
   }
 }
 
-function exportError(t: (key: string, opts?: Record<string, unknown>) => string, target: ExportTarget, e: unknown): string {
+function exportError(t: TFunction,target: ExportTarget, e: unknown): string {
   if (e instanceof PackFailed) return e.reason ? t("export_failed_because", { reason: e.reason }) : t("export_failed");
   const code = errorCode(e);
   if (target.kind === "world" && code === "backup_cooldown") return t("export_world_cooldown");

@@ -132,7 +132,7 @@ export function MigrationCard({ userId, hasPasskey }: { userId?: string; hasPass
                           placeholder={t("otp_code_placeholder")}
                           maxLength={6}
                           disabled={busy}
-                          className="max-w-[12rem] font-mono text-center tracking-[0.2em]"
+                          className="max-w-48 font-mono text-center tracking-[0.2em]"
                         />
                         <Button type="submit" disabled={busy || otpCode.trim().length !== 6}>
                           {busy ? t("migration_confirming") : t("email_verify_btn")}

@@ -1,4 +1,4 @@
-import * as React from "react";
+import type { ComponentProps } from "react";
 import { Slot } from "@radix-ui/react-slot";
 import { cva, type VariantProps } from "class-variance-authority";
 import { Loader2 } from "lucide-react";
@@ -7,17 +7,17 @@ import { cn } from "@/lib/utils";
 const buttonVariants = cva(
   [
     "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-xs font-medium",
-    "ring-offset-background transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-out",
-    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:ring-offset-1",
+    "ring-offset-background transition-[color,background-color,border-color,box-shadow,scale] duration-150 ease-out",
+    "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:ring-offset-1",
     "disabled:pointer-events-none disabled:opacity-45 [&_svg]:size-3.5 [&_svg]:shrink-0",
   ].join(" "),
   {
     variants: {
       variant: {
         default:
-          "bg-primary text-primary-foreground shadow-sm hover:bg-primary/90 active:scale-[0.97] active:duration-75",
+          "bg-primary text-primary-foreground shadow-xs hover:bg-primary/90 active:scale-[0.97] active:duration-75",
         destructive:
-          "bg-red-600 text-white shadow-sm hover:bg-red-700 active:scale-[0.97] active:duration-75 dark:bg-red-600 dark:hover:bg-red-500",
+          "bg-red-600 text-white shadow-xs hover:bg-red-700 active:scale-[0.97] active:duration-75 dark:bg-red-600 dark:hover:bg-red-500",
         outline: [
           "border border-border bg-card text-foreground shadow-[0_1px_1px_rgba(0,0,0,0.03)]",
           "hover:border-muted-foreground/30 hover:bg-accent/70 active:scale-[0.97] active:duration-75 dark:shadow-none",
@@ -38,41 +38,34 @@ const buttonVariants = cva(
   },
 );
 
-export interface ButtonProps
-  extends React.ButtonHTMLAttributes<HTMLButtonElement>,
-    VariantProps<typeof buttonVariants> {
+interface ButtonProps extends ComponentProps<"button">, VariantProps<typeof buttonVariants> {
   asChild?: boolean;
   loading?: boolean;
 }
 
-export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant, size, asChild = false, loading = false, type = "button", disabled, children, ...props }, ref) => {
-    const Comp = asChild ? Slot : "button";
-    if (asChild) {
-      return (
-        <Comp
-          className={cn(buttonVariants({ variant, size, className }))}
-          ref={ref}
-          {...props}
-        >
-          {children}
-        </Comp>
-      );
-    }
+export function Button({
+  className,
+  variant,
+  size,
+  asChild = false,
+  loading = false,
+  type = "button",
+  disabled,
+  children,
+  ...props
+}: ButtonProps) {
+  const classes = cn(buttonVariants({ variant, size, className }));
+  if (asChild) {
     return (
-      <Comp
-        className={cn(buttonVariants({ variant, size, className }))}
-        ref={ref}
-        type={type}
-        disabled={disabled || loading}
-        {...props}
-      >
-        {loading && <Loader2 className="animate-spin" aria-hidden="true" />}
+      <Slot className={classes} {...props}>
         {children}
-      </Comp>
+      </Slot>
     );
-  },
-);
-Button.displayName = "Button";
-
-export { buttonVariants };
+  }
+  return (
+    <button className={classes} type={type} disabled={disabled || loading} {...props}>
+      {loading && <Loader2 className="animate-spin" aria-hidden="true" />}
+      {children}
+    </button>
+  );
+}

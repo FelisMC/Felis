@@ -76,7 +76,7 @@ export function ServerConfigFooter({
             aria-label={t("settings_save_bar")}
             className={cn(
               "sticky bottom-4 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border",
-              "bg-background/95 px-4 py-3 shadow-lg backdrop-blur supports-[backdrop-filter]:bg-background/80",
+              "bg-background/95 px-4 py-3 shadow-lg backdrop-blur-sm supports-backdrop-filter:bg-background/80",
             )}
           >
             <div className="min-w-0 text-sm">

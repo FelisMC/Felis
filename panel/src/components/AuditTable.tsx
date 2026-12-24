@@ -42,7 +42,7 @@ export function AuditTable({ entries, onOpen }: Props) {
                   <button
                     type="button"
                     aria-label={t("audit_open_detail", { action: label, time })}
-                    className="rounded-sm text-left hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                    className="rounded-sm text-left hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring/40"
                   >
                     {time}
                   </button>

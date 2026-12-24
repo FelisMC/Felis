@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type SubmitEvent } from "react";
 import { Calendar, Clock, Globe } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { MessageLine } from "@/components/MessageLine";
@@ -54,7 +54,7 @@ export function UpdateWindowSection() {
     if (stored) reload();
   }
 
-  function submit(e: FormEvent) {
+  function submit(e: SubmitEvent) {
     e.preventDefault();
     const from = new Date(start);
     const to = new Date(end);

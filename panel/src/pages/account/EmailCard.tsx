@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type SubmitEvent } from "react";
 import { CheckCircle2, Mail } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { InlineError } from "@/components/MessageLine";
@@ -45,7 +45,7 @@ export function EmailCard({
     }
   }, [identity, initializedEmail]);
 
-  async function sendEmailOtp(e: FormEvent) {
+  async function sendEmailOtp(e: SubmitEvent) {
     e.preventDefault();
     const trimmed = emailInput.trim();
     if (!trimmed || emailSending) return;
@@ -76,7 +76,7 @@ export function EmailCard({
     setEmailError(null);
   }
 
-  async function verifyEmailOtp(e: FormEvent) {
+  async function verifyEmailOtp(e: SubmitEvent) {
     e.preventDefault();
     const trimmedCode = otpCodeInput.trim();
     if (!trimmedCode || emailVerifying) return;
@@ -181,7 +181,7 @@ export function EmailCard({
                       disabled={emailVerifying}
                       maxLength={6}
                       required
-                      className="max-w-[12rem] font-mono text-center tracking-[0.2em]"
+                      className="max-w-48 font-mono text-center tracking-[0.2em]"
                     />
                     <Button type="submit" disabled={emailVerifying || otpCodeInput.trim().length !== 6}>
                       {emailVerifying ? t("email_verifying") : t("email_verify_btn")}

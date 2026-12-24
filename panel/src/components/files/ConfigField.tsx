@@ -56,7 +56,7 @@ export function ConfigField({ field, value, onChange, problem, disabled }: {
     <Label htmlFor={id} className="leading-relaxed">{t(`config_field_${field.id}`)}</Label>
     <code id={`${id}-path`} className="break-all text-[11px] text-muted-foreground">{field.path.join(".")}</code>
     {renderControl()}
-    {field.hint && <p id={`${id}-hint`} className="break-words text-xs leading-relaxed text-muted-foreground">{t(field.hint)}</p>}
+    {field.hint && <p id={`${id}-hint`} className="wrap-break-word text-xs leading-relaxed text-muted-foreground">{t(field.hint)}</p>}
     {problem && <p id={`${id}-error`} role="alert" className="text-xs text-destructive">
       {t(`config_invalid_${problem}`, {
         min: "min" in field ? field.min : undefined, max: "max" in field ? field.max : undefined,

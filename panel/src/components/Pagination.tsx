@@ -24,7 +24,7 @@ export function Pagination({ page, pageSize, total, onChange }: Props) {
         <ChevronLeft className="h-3.5 w-3.5" />
         {t("pagination_prev")}
       </Button>
-      <span className="min-w-[5.5rem] text-center font-mono text-[11px] text-muted-foreground tabular-nums">
+      <span className="min-w-22 text-center font-mono text-[11px] text-muted-foreground tabular-nums">
         {t("pagination_of", { current: page, total: totalPages })}
       </span>
       <Button

@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router";
 import { SETUP_REQUIRED_EVENT } from "@/lib/api";
 
 // Keep the onboarding redirect inside Router but outside RequireAuth, matching /setup.

@@ -22,7 +22,7 @@ export function serverQuery(search: string, t: TFunction): string {
 export function formatDuration(
   createdAt: string,
   finishedAt: string | undefined,
-  t: (key: string, opts?: Record<string, unknown>) => string,
+  t: TFunction,
 ): string {
   const start = new Date(createdAt).getTime();
   if (!Number.isFinite(start)) return "";

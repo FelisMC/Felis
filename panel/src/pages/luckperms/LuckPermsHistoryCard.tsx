@@ -34,7 +34,7 @@ export function LuckPermsHistoryCard({
             <button
               type="button"
               onClick={onClear}
-              className="text-muted-foreground hover:text-destructive transition-colors focus:outline-none"
+              className="text-muted-foreground hover:text-destructive transition-colors focus:outline-hidden"
               aria-label={t("luckperms_clear_history")}
               title={t("luckperms_clear_history")}
             >
@@ -86,7 +86,7 @@ export function LuckPermsHistoryCard({
                           disabled={submitting}
                           onClick={() => onRevert(h)}
                           title={historyRevertTitle(h, t)}
-                          className="h-6 text-[10px] text-muted-foreground hover:text-primary py-0 px-2 gap-1 focus:outline-none"
+                          className="h-6 text-[10px] text-muted-foreground hover:text-primary py-0 px-2 gap-1 focus:outline-hidden"
                         >
                           <Undo className="h-3 w-3" />
                           {t("luckperms_revert")}

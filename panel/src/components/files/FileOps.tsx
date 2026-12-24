@@ -81,7 +81,7 @@ function OpRow({ op, onDismiss, onConflicts }: { op: FileOp; onDismiss: () => vo
           </p>
           <p
             className={cn(
-              "mt-0.5 break-words text-xs tabular-nums",
+              "mt-0.5 wrap-break-word text-xs tabular-nums",
               op.state === "failed" ? "text-destructive" : "text-muted-foreground",
             )}
           >

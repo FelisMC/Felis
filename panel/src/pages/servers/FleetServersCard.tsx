@@ -79,7 +79,7 @@ export function FleetServersCard({
             onClick={() => onPhaseFilterChange(phaseFilter === "Running" ? "all" : "Running")}
             className={cn(
               "inline-flex items-center gap-1 rounded border border-transparent px-1.5 py-0.5",
-              "transition-[color,background-color,border-color,transform] duration-150 ease-out hover:bg-accent active:scale-[0.97]",
+              "transition-[color,background-color,border-color,scale] duration-150 ease-out hover:bg-accent active:scale-[0.97]",
               phaseFilter === "Running" && "border-border bg-accent font-medium text-foreground",
             )}
           >
@@ -96,7 +96,7 @@ export function FleetServersCard({
               onClick={() => onPhaseFilterChange(phaseFilter === p ? "all" : p)}
               className={cn(
                 "inline-flex items-center gap-1 rounded border border-transparent px-1.5 py-0.5",
-                "transition-[color,background-color,border-color,transform] duration-150 ease-out hover:bg-accent active:scale-[0.97]",
+                "transition-[color,background-color,border-color,scale] duration-150 ease-out hover:bg-accent active:scale-[0.97]",
                 phaseFilter === p && "border-border bg-accent font-medium text-foreground",
               )}
             >
@@ -126,8 +126,8 @@ export function FleetServersCard({
                 onClick={() => onToggleTag(key)}
                 className={cn(
                   "inline-flex items-center gap-1 rounded border border-primary/35 bg-primary/15 px-1.5 py-0.5 text-[11px] font-medium leading-none text-primary",
-                  "transition-[color,background-color,border-color,transform] duration-150 ease-out hover:bg-primary/20 active:scale-[0.96]",
-                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+                  "transition-[color,background-color,border-color,scale] duration-150 ease-out hover:bg-primary/20 active:scale-[0.96]",
+                  "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring/40",
                 )}
               >
                 <span>{label}</span>
@@ -140,7 +140,7 @@ export function FleetServersCard({
                 onClick={onClearTags}
                 className={cn(
                   "ml-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground",
-                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+                  "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring/40",
                 )}
               >
                 {t("servers:tags_clear")}
@@ -206,7 +206,7 @@ export function FleetServersCard({
                     {t("servers:usage_cpu")} / {t("servers:usage_memory")}
                   </th>
                   {isAdmin && (
-                    <th className="hidden w-[1%] py-2 pl-2.5 pr-5 font-normal min-[1400px]:table-cell 2xl:pl-3 2xl:pr-6">
+                    <th className="hidden w-[1%] py-2 pl-2.5 pr-5 font-normal min-[87.5rem]:table-cell 2xl:pl-3 2xl:pr-6">
                       {t("fleet_col_endpoint")}
                     </th>
                   )}

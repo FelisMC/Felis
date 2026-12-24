@@ -49,7 +49,7 @@ export function LuckPermsGroupsCard({
             title={t("luckperms_remove_group", { group })}
             className={cn(
               "rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-destructive",
-              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+              "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring/40",
             )}
           >
             <Trash2 className="h-3.5 w-3.5" />

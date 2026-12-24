@@ -1,4 +1,4 @@
-import { useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router";
 import { useRef, useState } from "react";
 import { BellRing, Network, RefreshCw, Route, ShieldCheck, SlidersHorizontal } from "lucide-react";
 import { PageTabs } from "@/components/PageTabs";
@@ -69,7 +69,7 @@ export function PlatformSettingsPage() {
 
   return (
     <RefreshContext.Provider value={cards.scope}>
-      <div className="space-y-6">
+      <div className="flex flex-col gap-6">
         <PageHeader
           title={t("platform_title")}
           subtitle={t("platform_subtitle")}

@@ -32,7 +32,7 @@ export function LinkedAccountsCard({ user, onChanged }: { user: UserDetail; onCh
     onChanged();
   }
 
-  async function handleAdd(e: React.FormEvent) {
+  async function handleAdd(e: React.SubmitEvent) {
     e.preventDefault();
     if (!newUUID.trim()) return;
     setAdding(true);
@@ -75,7 +75,7 @@ export function LinkedAccountsCard({ user, onChanged }: { user: UserDetail; onCh
                     className="font-mono"
                   />
                 </div>
-                <div className="w-28 space-y-2">
+                <div className="grid w-28 gap-2">
                   <Label htmlFor="user-detail-link-source">{t("users_link_source")}</Label>
                   <Select value={newSource} onValueChange={(v) => setNewSource(v as LinkSource)}>
                     <SelectTrigger id="user-detail-link-source">

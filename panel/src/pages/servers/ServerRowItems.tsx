@@ -50,7 +50,7 @@ export function ServerRow({
         <RowSelect server={server} select={select} />
       </td>
       <td className="px-2.5 py-2.5 text-left align-middle 2xl:px-3">
-        <div className="flex min-w-0 max-w-[14rem] items-center gap-x-1.5 gap-y-0.5 xl:max-w-[18rem] 2xl:max-w-[26rem]">
+        <div className="flex min-w-0 max-w-56 items-center gap-x-1.5 gap-y-0.5 xl:max-w-[18rem] 2xl:max-w-104">
           <ServerName server={server} isAdmin={isAdmin} compactSlug={isAdmin} />
           <ProtectedChip active={server.protected} />
           <TagChips tags={server.tags} inline />
@@ -60,7 +60,7 @@ export function ServerRow({
             address={address}
             className={cn(
               "mt-0.5 flex-nowrap",
-              isAdmin ? "max-w-[13rem] xl:max-w-[17rem] 2xl:max-w-[24rem]" : "max-w-[24rem]",
+              isAdmin ? "max-w-52 xl:max-w-68 2xl:max-w-[24rem]" : "max-w-[24rem]",
             )}
           />
         )}
@@ -97,7 +97,7 @@ export function ServerRow({
         )}
       </td>
       {isAdmin && (
-        <td className="hidden whitespace-nowrap py-2.5 pl-2.5 pr-5 text-left align-middle min-[1400px]:table-cell 2xl:pl-3 2xl:pr-6">
+        <td className="hidden whitespace-nowrap py-2.5 pl-2.5 pr-5 text-left align-middle min-[87.5rem]:table-cell 2xl:pl-3 2xl:pr-6">
           <EndpointLabel server={server} />
         </td>
       )}
@@ -153,7 +153,7 @@ export function ServerMobileCard({
             </div>
             <TagChips tags={server.tags} />
             {/* Full-width join address avoids sharing horizontal space with the phase badge. */}
-            {address && <CopyAddress address={address} />}
+            {address && <CopyAddress address={address} className="flex" />}
           </div>
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
             {isAdmin && !teamMode && (

@@ -99,7 +99,7 @@ export function NodeListRow({
               aria-expanded={isExpanded}
               aria-label={toggleLabel}
               onClick={() => onToggleExpand(n.name)}
-              className="rounded p-0.5 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              className="rounded p-0.5 text-muted-foreground hover:text-foreground focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
             >
               <ChevronRight className={cn("h-3.5 w-3.5 transition-transform", isExpanded && "rotate-90")} />
             </button>

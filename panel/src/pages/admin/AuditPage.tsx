@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent, type FormEvent } from "react";
+import { useState, type ChangeEvent, type SubmitEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { AuditTable } from "@/components/AuditTable";
 import { MessageLine } from "@/components/MessageLine";
@@ -39,7 +39,7 @@ export function AuditPage() {
     setApplied(filters);
     setRun((n) => n + 1);
   };
-  const submit = (e: FormEvent) => {
+  const submit = (e: SubmitEvent) => {
     e.preventDefault();
     if (ordered) apply(draft);
   };

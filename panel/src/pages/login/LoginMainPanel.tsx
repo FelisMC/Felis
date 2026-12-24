@@ -1,4 +1,4 @@
-import type { FormEvent } from "react";
+import type { SubmitEvent } from "react";
 import { Fingerprint, Gamepad2, KeyRound, Loader2, Mail, ShieldCheck, Smartphone, type LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -12,7 +12,7 @@ export type LoginSecondaryTab = "bind" | "op" | "totp" | "password";
 function OrDivider() {
   const { t } = useTranslation("auth");
   return (
-    <div className="relative my-2">
+    <div className="relative">
       <div className="absolute inset-0 flex items-center">
         <div className="w-full border-t border-muted" />
       </div>
@@ -56,7 +56,7 @@ export function LoginMainPanel({
   submitting: boolean;
   error: string | null;
   onSendOtp: () => void;
-  onEmailSubmit: (e: FormEvent) => void;
+  onEmailSubmit: (e: SubmitEvent) => void;
   onPasskeyLogin: () => void;
   onSwitchTab: (tab: LoginSecondaryTab) => void;
 }) {

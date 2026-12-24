@@ -13,8 +13,8 @@ const MODES = [
 ] as const;
 
 // Solid card-mixed surfaces so the preview pointer hides the strip top border cleanly.
-const CALLOUT_FILL = "bg-[color:color-mix(in_srgb,hsl(var(--primary))_5%,hsl(var(--card)))]";
-const CALLOUT_EDGE = "border-[color:color-mix(in_srgb,hsl(var(--primary))_40%,hsl(var(--card)))]";
+const CALLOUT_FILL = "bg-[color-mix(in_srgb,hsl(var(--primary))_5%,hsl(var(--card)))]";
+const CALLOUT_EDGE = "border-[color-mix(in_srgb,hsl(var(--primary))_40%,hsl(var(--card)))]";
 
 interface EntryModeSelectorProps {
   draft: EntryPolicySettings;
@@ -90,7 +90,7 @@ export function EntryModeSelector({
           <span
             aria-hidden="true"
             className={cn(
-              "absolute -top-[7px] hidden h-3.5 w-3.5 -translate-x-1/2 rotate-45 border-l border-t",
+              "absolute top-[-7px] hidden h-3.5 w-3.5 -translate-x-1/2 rotate-45 border-l border-t",
               "transition-[left] duration-200 ease-out motion-reduce:transition-none sm:block",
               CALLOUT_FILL,
               CALLOUT_EDGE,

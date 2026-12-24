@@ -47,7 +47,7 @@ export function NodeTaskProgress({
       {!!nodeTasks.length && (
         <div className="space-y-2">
           <Label htmlFor="node-task">{t("node_control_history")}</Label>
-          <Select value={id ?? undefined} onValueChange={onSelectId}>
+          <Select value={id ?? ""} onValueChange={onSelectId}>
             <SelectTrigger id="node-task">
               <SelectValue />
             </SelectTrigger>

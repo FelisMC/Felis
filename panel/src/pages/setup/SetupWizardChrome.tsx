@@ -209,7 +209,7 @@ export function SetupShell({
       <header className="shrink-0 border-b border-border/80 bg-background/95">
         <div className="mx-auto flex w-full max-w-4xl flex-wrap items-center justify-between gap-3 px-5 py-2.5 lg:px-8">
           <div className="flex items-center gap-2.5">
-            <span className="inline-flex items-center justify-center overflow-hidden rounded-lg border border-border/80 bg-white p-0.5 shadow-sm">
+            <span className="inline-flex items-center justify-center overflow-hidden rounded-lg border border-border/80 bg-white p-0.5 shadow-xs">
               <BrandLogo size={24} />
             </span>
             <h1 className="text-sm font-semibold tracking-tight text-foreground">{title}</h1>
@@ -240,7 +240,7 @@ export function SetupShell({
       </header>
 
       {notice && (
-        <p className="whitespace-pre-wrap break-words border-b border-border/70 bg-muted/15 px-6 py-2 text-center text-xs leading-relaxed text-muted-foreground">
+        <p className="whitespace-pre-wrap wrap-break-word border-b border-border/70 bg-muted/15 px-6 py-2 text-center text-xs leading-relaxed text-muted-foreground">
           {notice}
         </p>
       )}

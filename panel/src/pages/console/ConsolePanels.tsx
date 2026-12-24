@@ -1,5 +1,5 @@
 import { useId } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { HelpCircle, Loader2, Moon, ShieldAlert, Snowflake, type LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { MAX_AUTO_RESTARTS, type StartFailure } from "@/components/phase.utils";
@@ -84,7 +84,7 @@ export function LiveTelemetryStrip({ name, data, interactive }: { name: string; 
             to={to}
             className={cn(
               "block px-3.5 py-2.5 transition-colors hover:bg-accent/45",
-              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
               edges,
             )}
           >
@@ -180,7 +180,7 @@ export function StartupStrip({
           tone="console"
         />
       </div>
-      {diagnosis && <p className="break-words">{t(diagnosis.summaryKey, diagnosis.params)}</p>}
+      {diagnosis && <p className="wrap-break-word">{t(diagnosis.summaryKey, { ...diagnosis.params })}</p>}
       <p className={cn("text-xs", hint.className)}>{t(hint.key)}</p>
       {diagnosis && (
         <TechnicalDetails

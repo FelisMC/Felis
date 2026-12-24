@@ -53,7 +53,7 @@ function ExperienceFieldControl({
 
   if (field.choices) {
     return (
-      <Select value={(value as string) || undefined} onValueChange={onChange} disabled={disabled}>
+      <Select value={(value as string) || ""} onValueChange={onChange} disabled={disabled}>
         <SelectTrigger id={id}>
           <SelectValue placeholder={loading ? t("common:loading") : "—"} />
         </SelectTrigger>

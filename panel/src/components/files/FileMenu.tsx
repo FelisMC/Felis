@@ -49,7 +49,7 @@ export function FileMenu({ name, open, onOpenChange, actions }: {
         buttons[next]?.focus();
       }}>
       {actions.map((action) => <button key={action.label} role="menuitem" type="button" disabled={action.disabled}
-        className="rounded px-3 py-2 text-left text-xs hover:bg-muted focus:bg-muted focus:outline-none disabled:opacity-40"
+        className="rounded px-3 py-2 text-left text-xs hover:bg-muted focus:bg-muted focus:outline-hidden disabled:opacity-40"
         onClick={() => { onOpenChange(false); action.run(); }}>{action.label}</button>)}
     </div>, document.body)}
   </div>;

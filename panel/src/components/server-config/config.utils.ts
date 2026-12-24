@@ -1,4 +1,5 @@
-import { EMPTY_SOFTWARE, LOADERS, softwareReady, softwareRequest, type SoftwareChoice } from "@/components/software.utils";
+import type { TFunction } from "i18next";
+import { EMPTY_SOFTWARE,LOADERS, softwareReady, softwareRequest, type SoftwareChoice } from "@/components/software.utils";
 import { gibQuantity, isWholeGiB, parseGiB } from "@/components/gib.utils";
 import type { api } from "@/lib/api";
 import { MAX_SERVER_TAGS, mergeTags, tagIssue } from "@/lib/tags";
@@ -23,7 +24,7 @@ export const IDLE_OPTIONS = ["300", "600", "900", "1800", "3600", "7200"];
 export const DEFAULT_IDLE_STOP = "600";
 
 /** idleLabel renders an idle-stop duration the way a person says it. */
-export function idleLabel(t: (key: string, opts?: Record<string, unknown>) => string, seconds: number): string {
+export function idleLabel(t: TFunction,seconds: number): string {
   if (seconds <= 0) return t("idle_stop_never");
   if (seconds % 3600 === 0) return t("idle_stop_hours", { count: seconds / 3600 });
   if (seconds % 60 === 0) return t("idle_stop_minutes", { count: seconds / 60 });
@@ -85,7 +86,7 @@ export function choiceOf(s?: ServerSoftware): SoftwareChoice {
 
 /** softwareSummary names a server's software the way the panel lists it. */
 export function softwareSummary(
-  t: (key: string, opts?: Record<string, unknown>) => string,
+  t: TFunction,
   s: Pick<ServerSoftware, "type" | "minecraftVersion" | "build" | "jar">,
 ): string {
   const name = t(`software_type_${s.type}`);

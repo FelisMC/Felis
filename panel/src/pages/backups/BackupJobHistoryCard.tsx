@@ -78,7 +78,7 @@ export function BackupJobHistoryCard({
                   <div className="flex min-w-0 flex-col items-end gap-0.5">
                     <JobStateBadge state={j.state} />
                     {j.state === "failed" && j.message && (
-                      <span className="max-w-[22rem] truncate text-xs text-destructive" title={j.message}>
+                      <span className="max-w-88 truncate text-xs text-destructive" title={j.message}>
                         {j.message}
                       </span>
                     )}

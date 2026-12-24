@@ -1,4 +1,4 @@
-import type { FormEvent } from "react";
+import type { SubmitEvent } from "react";
 import { Download, Loader2, ShieldCheck, TriangleAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ConfirmFooter } from "@/components/ConfirmFooter";
@@ -95,7 +95,7 @@ export function ApproveSubmissionDialog({
   const digest = submission?.context_sha256 ?? "";
   const uploadedAt = submission?.context_uploaded_at ?? submission?.created_at;
 
-  function handleSubmit(e: FormEvent) {
+  function handleSubmit(e: SubmitEvent) {
     e.preventDefault();
     onConfirm(digest);
   }

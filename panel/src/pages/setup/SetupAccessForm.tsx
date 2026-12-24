@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Globe2, KeyRound, Loader2, Save, SearchCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
@@ -135,14 +135,14 @@ export function SetupAccessForm({
               className="font-mono text-xs"
             />
             <p className="text-xs text-muted-foreground">{t("admin:access_tunnel_token_hint")}</p>
-            <Callout className="mt-2 gap-0.5 px-3 py-2">
+            <Callout className="gap-0.5 px-3 py-2">
               <p className="font-medium text-foreground">{t("admin:access_cloudflare_access_title")}</p>
               <p>{t("admin:access_cloudflare_access_hint", { host: adminHost || "op.console.example.com" })}</p>
             </Callout>
           </div>
         )}
 
-        <details open={hostsOpen} onToggle={(e) => setHostsOpen(e.currentTarget.open)} className="group space-y-2.5">
+        <details open={hostsOpen} onToggle={(e) => setHostsOpen(e.currentTarget.open)} className="group open:space-y-2.5">
           <DisclosureSummary size="sm">{t("auth:setup_access_hosts_section")}</DisclosureSummary>
           <p className="text-xs leading-relaxed text-muted-foreground">{t("auth:setup_access_hosts_policy")}</p>
           <div className="grid gap-4 md:grid-cols-2">

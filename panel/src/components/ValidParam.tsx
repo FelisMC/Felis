@@ -1,4 +1,4 @@
-import { Outlet, useParams } from "react-router-dom";
+import { Outlet, useParams } from "react-router";
 import { NotFound } from "@/components/States";
 
 // Remount on parameter changes to discard another server's drafts, dialogs, and log buffer.

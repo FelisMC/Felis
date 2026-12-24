@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { Boxes, CheckCircle2, CircleSlash, Wrench } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -88,7 +88,7 @@ export function ImageAdmin({ actionsHost }: { actionsHost: HTMLElement | null })
         <StatCard icon={CircleSlash} label={t("disabled")} value={disabled} />
         <Link
           to="/admin/images?tab=builds"
-          className="block rounded-lg transition-shadow hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="block rounded-lg transition-shadow hover:shadow-md focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
         >
           <StatCard icon={Wrench} label={t("builds_title")} value={builds.data?.total ?? "—"} />
         </Link>

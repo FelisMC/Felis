@@ -263,7 +263,7 @@ export function PagerFooter({
             <ChevronLeft />
             <span className="hidden sm:inline">{t("access_page_prev")}</span>
           </Button>
-          <span className="min-w-[4.5rem] text-center font-mono text-[11px] tabular-nums">
+          <span className="min-w-18 text-center font-mono text-[11px] tabular-nums">
             {t("access_page_indicator", { page: clampedPage + 1, pages: pageCount })}
           </span>
           <Button

@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { serverNow } from "@/lib/clock";
@@ -17,7 +18,7 @@ const TONE_CLASS: Record<UsageTone, string> = {
 function formatAxisStart(
   count: number,
   minutes: number,
-  t: (key: string, opts?: Record<string, unknown>) => string,
+  t: TFunction,
 ): string {
   if (count < 2) return "";
   if (minutes >= 59) return t("chart_since_hour");
@@ -57,7 +58,6 @@ export function AreaChart({
     else run.push(p);
   }
   const minutes = Math.round(span / 60_000);
-  const translate = (key: string, opts?: Record<string, unknown>) => t(key, opts);
 
   return (
     <div>
@@ -114,7 +114,7 @@ export function AreaChart({
         )}
       </div>
       <div className="mt-1 flex justify-between text-[10px] text-muted-foreground">
-        <span>{formatAxisStart(shown.length, minutes, translate)}</span>
+        <span>{formatAxisStart(shown.length, minutes, t)}</span>
         <span>{t("chart_now")}</span>
       </div>
     </div>

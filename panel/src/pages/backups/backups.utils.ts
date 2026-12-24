@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 import { ServerPhase } from "@/lib/domain";
 import type { Phase, ServerJob } from "@/lib/types";
 
@@ -38,7 +39,7 @@ const BACKUP_REASON_KEY: Record<string, string> = {
   replica: "reason_replica",
 };
 
-export function backupReasonLabel(t: (key: string, opts?: Record<string, unknown>) => string, reason: string): string {
+export function backupReasonLabel(t: TFunction,reason: string): string {
   const key = BACKUP_REASON_KEY[reason];
   return key ? t(key) : t("reason_label", { reason });
 }

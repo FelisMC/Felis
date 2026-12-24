@@ -87,7 +87,7 @@ export function TagFilterPopover({
         className={cn(
           "flex h-8 w-full items-center justify-between gap-2 rounded-md border border-input bg-card px-2.5 py-1 text-[12.5px] text-foreground",
           "transition-[color,background-color,border-color,box-shadow] duration-150 hover:border-muted-foreground/35",
-          "focus:outline-none focus:ring-2 focus:ring-ring/20 dark:bg-background",
+          "focus:outline-hidden focus:ring-2 focus:ring-ring/20 dark:bg-background",
           selected.length > 0 && "border-primary/45",
           open && "border-primary/70 ring-2 ring-ring/20",
         )}
@@ -130,7 +130,7 @@ export function TagFilterPopover({
                 aria-label={t("tags_search_placeholder")}
                 className={cn(
                   "flex h-7 w-full rounded-md border border-input bg-background pl-7 pr-2 text-xs text-foreground placeholder:text-muted-foreground/70",
-                  "focus-visible:border-primary/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/20",
+                  "focus-visible:border-primary/70 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring/20",
                 )}
               />
             </div>
@@ -150,7 +150,7 @@ export function TagFilterPopover({
                     onClick={() => onToggle(tag.key)}
                     className={cn(
                       "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] transition-colors duration-100",
-                      "hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+                      "hover:bg-accent hover:text-accent-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring/40",
                       on && "bg-primary/8 font-medium text-foreground",
                     )}
                   >
@@ -174,7 +174,7 @@ export function TagFilterPopover({
                 onClick={onClear}
                 className={cn(
                   "w-full rounded-md px-2 py-1 text-center text-xs text-muted-foreground transition-colors",
-                  "hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+                  "hover:bg-accent hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring/40",
                 )}
               >
                 {t("tags_clear")}

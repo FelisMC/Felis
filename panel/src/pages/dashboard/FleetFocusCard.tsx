@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { Terminal } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
@@ -60,9 +60,9 @@ export function FleetFocusCard({
   ];
 
   const colsClass = compact
-    ? "sm:grid-cols-[minmax(0,1fr)_8.25rem_4.25rem_4.75rem] min-[1720px]:grid-cols-[minmax(0,1fr)_8.25rem_4.25rem_7.5rem_4.75rem]"
+    ? "sm:grid-cols-[minmax(0,1fr)_8.25rem_4.25rem_4.75rem] min-[107.5rem]:grid-cols-[minmax(0,1fr)_8.25rem_4.25rem_7.5rem_4.75rem]"
     : "sm:grid-cols-[minmax(0,1fr)_8.25rem_4.25rem_4.75rem] xl:grid-cols-[minmax(0,1fr)_8.25rem_4.25rem_7.5rem_4.75rem]";
-  const resourceColClass = compact ? "hidden min-[1720px]:block" : "hidden xl:block";
+  const resourceColClass = compact ? "hidden min-[107.5rem]:block" : "hidden xl:block";
 
   return (
     <Card className="flex h-full min-h-0 flex-col overflow-hidden">
@@ -90,7 +90,7 @@ export function FleetFocusCard({
                 aria-pressed={active}
                 onClick={() => setPicked(item.key)}
                 className={cn(
-                  "relative inline-flex items-center gap-1.5 pb-1 pt-0.5 text-xs transition-[color,transform] duration-150 ease-out active:scale-[0.97]",
+                  "relative inline-flex items-center gap-1.5 pb-1 pt-0.5 text-xs transition-[color,scale] duration-150 ease-out active:scale-[0.97]",
                   active ? "font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -130,7 +130,7 @@ export function FleetFocusCard({
               ref={listRef}
               className={cn(
                 "max-h-[248px] min-h-0 flex-1 divide-y divide-border/50 overflow-y-auto text-xs",
-                compact ? "min-[1400px]:max-h-none" : "lg:max-h-none",
+                compact ? "min-[87.5rem]:max-h-none" : "lg:max-h-none",
               )}
             >
               {rows.map((s) => {

@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useRef, useState, type SubmitEvent } from "react";
 import { Fingerprint, KeyRound, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ConfirmFooter } from "@/components/ConfirmFooter";
@@ -57,7 +57,7 @@ export function PasskeysCard({
     setRegisteringPasskey(false);
   }
 
-  async function handleRegisterPasskey(e: FormEvent) {
+  async function handleRegisterPasskey(e: SubmitEvent) {
     e.preventDefault();
     const name = passkeyNickname.trim();
     if (!name || registeringPasskey) return;

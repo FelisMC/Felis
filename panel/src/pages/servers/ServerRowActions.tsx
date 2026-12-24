@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { BookOpen, DoorOpen, Eye, Hand, Terminal } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -54,8 +54,8 @@ export function ClaimAction({
           type="button"
           onClick={openConfirm}
           className={cn(
-            "rounded px-1.5 py-0.5 text-[11px] font-medium text-primary/90 transition-[color,background-color,transform] duration-150",
-            "hover:bg-primary/12 hover:text-primary active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+            "rounded px-1.5 py-0.5 text-[11px] font-medium text-primary/90 transition-[color,background-color,scale] duration-150",
+            "hover:bg-primary/12 hover:text-primary active:scale-95 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring/40",
           )}
         >
           {ts("claim")}

@@ -1,5 +1,5 @@
 import { useEffect, useRef, type KeyboardEvent } from "react";
-import { NavLink, useLocation } from "react-router-dom";
+import { NavLink, useLocation } from "react-router";
 import type { LucideIcon } from "lucide-react";
 import { cn, nextRovingIndex } from "@/lib/utils";
 import { useScrollToTop } from "@/components/MainScroll";
@@ -90,13 +90,13 @@ export function LinkTabs({ tabs, label }: { tabs: readonly LinkTab[]; label: str
 }
 
 const ROW = cn(
-  "relative flex min-w-0 max-w-full gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+  "relative flex min-w-0 max-w-full gap-1 overflow-x-auto scrollbar-none [&::-webkit-scrollbar]:hidden",
   "scroll-px-4 px-1 md:scroll-px-0 md:px-0",
 );
 
 function tabClass(selected: boolean) {
   return cn(
-    "group relative inline-flex shrink-0 whitespace-nowrap pb-2 pt-0.5 text-[13px] transition-colors duration-150 focus-visible:outline-none",
+    "group relative inline-flex shrink-0 whitespace-nowrap pb-2 pt-0.5 text-[13px] transition-colors duration-150 focus-visible:outline-hidden",
     selected ? "font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
   );
 }
@@ -123,7 +123,7 @@ function TabFace({ icon: Icon, text, selected, sliding = false }: { icon?: Lucid
     <>
       <span
         className={cn(
-          "inline-flex items-center gap-1.5 rounded-md px-2 py-1 transition-[background-color,transform] duration-150 ease-out",
+          "inline-flex items-center gap-1.5 rounded-md px-2 py-1 transition-[background-color,scale] duration-150 ease-out",
           "group-hover:bg-accent/60 group-active:scale-[0.98] group-focus-visible:ring-2 group-focus-visible:ring-ring/40",
         )}
       >

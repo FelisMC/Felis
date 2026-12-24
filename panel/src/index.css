@@ -1,6 +1,66 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --color-border: hsl(var(--border));
+  --color-input: hsl(var(--input));
+  --color-ring: hsl(var(--ring));
+  --color-background: hsl(var(--background));
+  --color-foreground: hsl(var(--foreground));
+  --color-topbar: hsl(var(--topbar));
+  --color-sidebar: hsl(var(--sidebar));
+  --color-primary: hsl(var(--primary));
+  --color-primary-foreground: hsl(var(--primary-foreground));
+  --color-secondary: hsl(var(--secondary));
+  --color-secondary-foreground: hsl(var(--secondary-foreground));
+  --color-muted: hsl(var(--muted));
+  --color-muted-foreground: hsl(var(--muted-foreground));
+  --color-card: hsl(var(--card));
+  --color-card-foreground: hsl(var(--card-foreground));
+  --color-popover: hsl(var(--popover));
+  --color-popover-foreground: hsl(var(--popover-foreground));
+  --color-destructive: hsl(var(--destructive));
+  --color-destructive-foreground: hsl(var(--destructive-foreground));
+  --color-accent: hsl(var(--accent));
+  --color-accent-foreground: hsl(var(--accent-foreground));
+
+  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Noto Sans SC", "Segoe UI", Roboto, sans-serif;
+
+  /* Fixed line heights, because nested smaller text would inherit the default ratios. */
+  --text-xs--line-height: 1rem;
+  --text-sm--line-height: 1.25rem;
+  --text-base--line-height: 1.5rem;
+  --text-lg--line-height: 1.75rem;
+  --text-xl--line-height: 1.75rem;
+  --text-2xl--line-height: 2rem;
+
+  --radius-lg: var(--radius);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-sm: calc(var(--radius) - 4px);
+
+  --animate-fade-in: felis-fade-in 200ms var(--ease-out-expo);
+  --animate-fade-up: felis-fade-up 260ms var(--ease-out-expo);
+  --animate-pop-in: felis-pop-in 180ms var(--ease-out-expo);
+  --animate-slide-down: felis-slide-down 220ms var(--ease-out-expo);
+  --animate-check-pop: felis-check-pop 180ms var(--ease-spring);
+  --animate-bar-grow: felis-bar-grow 480ms var(--ease-out-expo);
+  --animate-chart-draw: felis-chart-draw 460ms var(--ease-out-expo);
+  --animate-status-breathe: felis-status-breathe 3.2s ease-in-out infinite;
+}
+
+@utility transition-glide-x {
+  transition:
+    transform 240ms var(--ease-out-expo),
+    width 240ms var(--ease-out-expo);
+}
+
+@utility transition-glide-y {
+  transition:
+    transform 240ms var(--ease-out-expo),
+    height 240ms var(--ease-out-expo);
+}
 
 @layer base {
   :root {
@@ -55,8 +115,17 @@
     --ring: 147 60% 45%;
   }
 
-  * {
+  *,
+  ::before,
+  ::after,
+  ::backdrop,
+  ::file-selector-button {
     border-color: hsl(var(--border));
+  }
+
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
   }
 
   html {
@@ -72,7 +141,6 @@
     margin: 0;
     background-color: hsl(var(--background));
     color: hsl(var(--foreground));
-    font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Noto Sans SC", "Segoe UI", Roboto, sans-serif;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -231,55 +299,5 @@
   }
   50% {
     opacity: 0.8;
-  }
-}
-
-@layer utilities {
-  .animate-fade-in {
-    animation: felis-fade-in 200ms var(--ease-out-expo);
-  }
-
-  .animate-page-enter {
-    animation: felis-enter 220ms var(--ease-out-expo);
-  }
-
-  .animate-fade-up {
-    animation: felis-fade-up 260ms var(--ease-out-expo);
-  }
-
-  .animate-pop-in {
-    animation: felis-pop-in 180ms var(--ease-out-expo);
-  }
-
-  .animate-slide-down {
-    animation: felis-slide-down 220ms var(--ease-out-expo);
-  }
-
-  .animate-check-pop {
-    animation: felis-check-pop 180ms var(--ease-spring);
-  }
-
-  .animate-bar-grow {
-    animation: felis-bar-grow 480ms var(--ease-out-expo);
-  }
-
-  .animate-chart-draw {
-    animation: felis-chart-draw 460ms var(--ease-out-expo);
-  }
-
-  .animate-status-breathe {
-    animation: felis-status-breathe 3.2s ease-in-out infinite;
-  }
-
-  .transition-glide-x {
-    transition:
-      transform 240ms var(--ease-out-expo),
-      width 240ms var(--ease-out-expo);
-  }
-
-  .transition-glide-y {
-    transition:
-      transform 240ms var(--ease-out-expo),
-      height 240ms var(--ease-out-expo);
   }
 }

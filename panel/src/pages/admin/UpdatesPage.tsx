@@ -1,6 +1,6 @@
 import { Activity, Archive, CloudUpload, PackageCheck, RefreshCw, Stethoscope } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router";
 import { useHostTask } from "@/components/HostTask";
 import { PageHeader } from "@/components/PageHeader";
 import { PageTabs } from "@/components/PageTabs";
@@ -41,7 +41,7 @@ export function UpdatesPage() {
   const tab: Tab = shown.some((x) => x.key === requested) ? (requested as Tab) : "status";
   return (
     <RefreshContext.Provider value={cards.scope}>
-      <div className="space-y-6">
+      <div className="flex flex-col gap-6">
         <PageHeader
           title={t("updates_title")}
           subtitle={t("updates_subtitle")}

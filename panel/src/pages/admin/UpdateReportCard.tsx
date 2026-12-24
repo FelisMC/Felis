@@ -177,8 +177,8 @@ function ComponentRow({ c }: { c: UpdateComponent }) {
           </span>
         </div>
       </div>
-      {c.error && <p className="mt-1 break-words text-[11px] leading-relaxed text-rose-500/90">{c.error}</p>}
-      {c.note && <p className="mt-1 break-words text-[11px] leading-relaxed text-muted-foreground">{c.note}</p>}
+      {c.error && <p className="mt-1 wrap-break-word text-[11px] leading-relaxed text-rose-500/90">{c.error}</p>}
+      {c.note && <p className="mt-1 wrap-break-word text-[11px] leading-relaxed text-muted-foreground">{c.note}</p>}
     </li>
   );
 }

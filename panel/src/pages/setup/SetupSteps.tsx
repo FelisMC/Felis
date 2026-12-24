@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 import { Loader2, Mail, Fingerprint } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -26,7 +26,7 @@ export function EmailVerifyStep({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function send(e: FormEvent) {
+  async function send(e: SubmitEvent) {
     e.preventDefault();
     const addr = email.trim();
     if (!addr || busy) return;
@@ -43,7 +43,7 @@ export function EmailVerifyStep({
     }
   }
 
-  async function verify(e: FormEvent) {
+  async function verify(e: SubmitEvent) {
     e.preventDefault();
     const value = code.trim();
     if (!value || busy) return;

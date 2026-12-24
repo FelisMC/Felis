@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 import { CheckCircle2, Trash2, Search, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -106,7 +106,7 @@ export function StaffLinkForm({ onLinked }: { onLinked: (uuid: string) => void }
   const source = selected || sources.data?.sources[0]?.tag || "";
   const available = sources.data?.sources.find((item) => item.tag === source)?.lookup_available;
 
-  async function lookup(e: FormEvent) {
+  async function lookup(e: SubmitEvent) {
     e.preventDefault();
     if (busy || !input.trim()) return;
     setBusy(true);
@@ -156,7 +156,7 @@ export function StaffLinkForm({ onLinked }: { onLinked: (uuid: string) => void }
         </div>
       )}
       <form onSubmit={lookup} className="grid max-w-3xl gap-4 sm:grid-cols-2">
-        <div className="space-y-2">
+        <div className="grid gap-2">
           <Label htmlFor="role-source">{t("staff_source")}</Label>
           <Select value={source} disabled={busy || empty} onValueChange={(value) => { setSelected(value); setPreview(null); setError(null); }}>
             <SelectTrigger id="role-source"><SelectValue placeholder={t("staff_source")} /></SelectTrigger>
@@ -200,12 +200,12 @@ export function MinecraftGuide() {
   const gameVersionKey = !lobbyEnabled ? "game_version_no_lobby" : "game_version";
   const entry = entryAddress(cfg);
   return (
-    <details className="group mt-4 border-t border-border pt-4 space-y-3">
+    <details className="group mt-4 border-t border-border pt-4 open:space-y-3">
       <DisclosureSummary>{t("game_guide")}</DisclosureSummary>
       <p className="text-muted-foreground">
         {cfg.gameVersion ? t(gameVersionKey, { version: cfg.gameVersion }) : t("game_version_unknown")}
       </p>
-      {entry && <CopyAddress address={entry} />}
+      {entry && <CopyAddress address={entry} className="flex" />}
       <p className="text-muted-foreground">{t(!lobbyEnabled ? "game_lobby_no_lobby" : "game_lobby")}</p>
       <p className="text-muted-foreground">{t("game_thirdparty")}</p>
     </details>
@@ -224,7 +224,7 @@ export function LinkForm({
   setCode: (v: string) => void;
   submitting: boolean;
   error: string | null;
-  onSubmit: (e: FormEvent) => void;
+  onSubmit: (e: SubmitEvent) => void;
 }) {
   const { t } = useTranslation("account");
   return (
@@ -258,7 +258,7 @@ export function LinkForm({
                 autoCapitalize="characters"
                 spellCheck={false}
                 maxLength={8}
-                className="max-w-[14rem] font-mono uppercase tracking-[0.3em]"
+                className="max-w-56 font-mono uppercase tracking-[0.3em]"
                 aria-invalid={error ? true : undefined}
               />
               <Button

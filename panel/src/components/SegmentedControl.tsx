@@ -35,7 +35,7 @@ export function SegmentedControl<K extends string>({ segments, value, onChange, 
       onKeyDown={move}
       className={cn(
         "relative inline-flex h-8 max-w-full shrink-0 items-center gap-0.5 self-start overflow-x-auto rounded-lg border border-border/80 bg-muted/50 p-0.5",
-        "[scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+        "scrollbar-none [&::-webkit-scrollbar]:hidden",
         className,
       )}
     >
@@ -43,7 +43,7 @@ export function SegmentedControl<K extends string>({ segments, value, onChange, 
         <span
           aria-hidden="true"
           className={cn(
-            "pointer-events-none absolute inset-y-0.5 left-0 rounded-md bg-card shadow-sm ring-1 ring-border/70 motion-reduce:transition-none",
+            "pointer-events-none absolute inset-y-0.5 left-0 rounded-md bg-card shadow-xs ring-1 ring-border/70 motion-reduce:transition-none",
             indicator.animate && "transition-glide-x",
           )}
           style={{
@@ -65,10 +65,10 @@ export function SegmentedControl<K extends string>({ segments, value, onChange, 
             onClick={() => { if (!checked) onChange(key); }}
             className={cn(
               "relative z-10 inline-flex h-full shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-xs font-medium",
-              "transition-[color,transform] duration-150 ease-out active:scale-[0.98]",
-              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+              "transition-[color,scale] duration-150 ease-out active:scale-[0.98]",
+              "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring/40",
               checked
-                ? cn("text-foreground", !indicator.ready && "bg-card shadow-sm ring-1 ring-border/70")
+                ? cn("text-foreground", !indicator.ready && "bg-card shadow-xs ring-1 ring-border/70")
                 : "text-muted-foreground hover:text-foreground",
             )}
           >

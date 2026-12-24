@@ -28,7 +28,7 @@ export function UnfenceController({ node, onChanged }: { node: string; onChanged
       return <Button variant="outline" size="sm" onClick={() => setConfirming(true)}>{t("node_unfence")}</Button>;
     }
     return (
-      <div className="min-w-[15rem] space-y-2 rounded-md border p-3 text-left">
+      <div className="min-w-60 space-y-2 rounded-md border p-3 text-left">
         <p className="text-muted-foreground">{t("node_unfence_confirm")}</p>
         <InlineConfirm
           open
@@ -88,7 +88,7 @@ export function MigrationDialog({ name, nodeName, stopped, onChanged }: {
         {op && <div className="space-y-1 text-sm" role="status">
           <p>{op.sourceNode} → {op.targetNode}</p>
           <p>{t(op.kind === "failover" ? `failover_state_${op.state}` : `migration_state_${op.state}`, { defaultValue: op.state, target: op.targetNode })}</p>
-          <code className="text-xs break-all">{op.id}</code>
+          <code className="block text-xs break-all">{op.id}</code>
           {op.error && <InlineError message={op.error} />}
         </div>}
         {!!progress.error && <InlineError message={humanizeError(progress.error)} />}

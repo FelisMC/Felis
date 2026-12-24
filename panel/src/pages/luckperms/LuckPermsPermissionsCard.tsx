@@ -1,4 +1,4 @@
-import type { FormEvent } from "react";
+import type { SubmitEvent } from "react";
 import { Loader2, Plus, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
@@ -44,7 +44,7 @@ export function LuckPermsPermissionsCard({
   onPermValueInputChange: (value: boolean) => void;
   permWorldInput: string;
   onPermWorldInputChange: (value: string) => void;
-  onAddPermission: (e: FormEvent) => Promise<void> | void;
+  onAddPermission: (e: SubmitEvent) => Promise<void> | void;
   onRemovePermission: (node: string, world?: string, value?: boolean) => Promise<boolean>;
   onRemoveTypedPermission: () => Promise<void> | void;
 }) {

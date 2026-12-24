@@ -1,4 +1,4 @@
-type Translate = (key: string, opts?: Record<string, unknown>) => unknown;
+import type { TFunction } from "i18next";
 
 /** Longest prefix wins, so "platform.node.failover" finds its own entry before "platform.node.". */
 function byPrefix(labels: Record<string, string>, action: string): string | undefined {
@@ -9,7 +9,7 @@ function byPrefix(labels: Record<string, string>, action: string): string | unde
 }
 
 /** Names an audit action in the panel language; an action the panel does not know is shown as recorded. */
-export function auditActionLabel(t: Translate, action: string): string {
+export function auditActionLabel(t: TFunction,action: string): string {
   const labels = (t("admin:audit_actions", { returnObjects: true }) ?? {}) as Record<string, string>;
   if (typeof labels[action] === "string") return labels[action];
   if (action.startsWith("auth.") && action.endsWith(".failed")) return labels["auth.*.failed"] ?? action;

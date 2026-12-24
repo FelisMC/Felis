@@ -352,7 +352,7 @@ export function ChainNote({ job }: { job: ServerJob }) {
     }
     return (
       <span
-        className="max-w-[22rem] truncate text-xs text-amber-600 dark:text-amber-500"
+        className="max-w-88 truncate text-xs text-amber-600 dark:text-amber-500"
         title={text}
       >
         {text}

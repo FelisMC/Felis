@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Loader2, AlertTriangle, Inbox, ShieldX, ShieldQuestion, Moon, SearchX, RefreshCw, Snowflake } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
 import { MAX_AUTO_RESTARTS, shownPhase, type StartFailure } from "@/components/phase.utils";
 import { PowerButton } from "@/components/PowerButton";

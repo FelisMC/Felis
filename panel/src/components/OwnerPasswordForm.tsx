@@ -1,4 +1,4 @@
-import { type FormEvent, useId, useState } from "react";
+import { type SubmitEvent, useId, useState } from "react";
 import { CheckCircle2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -27,7 +27,7 @@ export function OwnerPasswordForm({
   const [saved, setSaved] = useState(false);
   const ready = Array.from(password).length >= MIN_PASSWORD_LENGTH && password === confirm;
 
-  function save(e: FormEvent) {
+  function save(e: SubmitEvent) {
     e.preventDefault();
     if (busy || !ready) return;
     setSaved(false);

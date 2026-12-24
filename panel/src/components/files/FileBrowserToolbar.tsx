@@ -1,4 +1,4 @@
-import { useRef, type FormEvent } from "react";
+import { useRef, type SubmitEvent } from "react";
 import {
   ArrowUp,
   ChevronRight,
@@ -58,7 +58,7 @@ export function FileBrowserToolbar({
   onQueryChange: (q: string) => void;
   searching: boolean;
   searchActive: boolean;
-  onSearch: (e: FormEvent) => void;
+  onSearch: (e: SubmitEvent) => void;
   onLoadDir: (path: string, cached?: boolean) => void;
   onAddFiles: (files: readonly File[]) => void;
   clipboard: { op: "copy" | "move"; paths: string[] } | null;

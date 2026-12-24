@@ -1,5 +1,5 @@
 import { ArrowRight } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
 import { AreaChart } from "@/components/AreaChart";
 import { MetricTile } from "@/components/MetricTile";
@@ -36,7 +36,7 @@ const IO_TONE_VIEW: Record<
 
 const AUDIT_LINK_CLASS = [
   "group inline-flex h-6 items-center gap-1 rounded-md border border-border bg-card px-2",
-  "text-[11px] font-medium text-foreground transition-[color,background-color,border-color,transform]",
+  "text-[11px] font-medium text-foreground transition-[color,background-color,border-color,scale]",
   "duration-150 ease-out hover:border-muted-foreground/30 hover:bg-accent/70 active:scale-[0.98]",
 ].join(" ");
 

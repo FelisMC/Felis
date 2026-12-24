@@ -1,5 +1,5 @@
-import { useState, useEffect, type FormEvent } from "react";
-import { Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { useState, useEffect, type SubmitEvent } from "react";
+import { Navigate, useLocation, useNavigate, useSearchParams } from "react-router";
 import { Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { AuthLayout } from "@/components/AuthLayout";
@@ -103,7 +103,7 @@ export function Login() {
     return <NoOwnerNotice onBound={() => setOwnerBound(true)} />;
   }
 
-  async function handleBindSubmit(e: FormEvent) {
+  async function handleBindSubmit(e: SubmitEvent) {
     e.preventDefault();
     const code = bindCode.trim();
     if (!code || submitting) return;
@@ -140,7 +140,7 @@ export function Login() {
     return wait >= 3600 ? `${humanizeError(err)} ${t("sign_in_locked_hint")}` : humanizeError(err);
   }
 
-  async function handleTOTPSubmit(e: FormEvent) {
+  async function handleTOTPSubmit(e: SubmitEvent) {
     e.preventDefault();
     if (!email.trim() || !totpCode.trim() || submitting) return;
     setSubmitting(true);
@@ -155,7 +155,7 @@ export function Login() {
     }
   }
 
-  async function handlePasswordSubmit(e: FormEvent) {
+  async function handlePasswordSubmit(e: SubmitEvent) {
     e.preventDefault();
     if (!email.trim() || !ownerPassword || submitting) return;
     setSubmitting(true);
@@ -170,7 +170,7 @@ export function Login() {
     }
   }
 
-  async function handleEmailSubmit(e: FormEvent) {
+  async function handleEmailSubmit(e: SubmitEvent) {
     e.preventDefault();
     if (!email.trim() || !otpCode.trim() || submitting) return;
     setSubmitting(true);
@@ -212,7 +212,7 @@ export function Login() {
     }
   }
 
-  async function handleOpStart(e?: FormEvent) {
+  async function handleOpStart(e?: SubmitEvent) {
     e?.preventDefault();
     if (!opEmail.trim() || submitting) return;
     setSubmitting(true);
@@ -229,7 +229,7 @@ export function Login() {
     }
   }
 
-  async function handleOpFinish(e: FormEvent) {
+  async function handleOpFinish(e: SubmitEvent) {
     e.preventDefault();
     if (!opRequestId || !opCode.trim() || submitting) return;
     setSubmitting(true);

@@ -136,7 +136,7 @@ export function ServerPropertiesEditor({ server, value, original, onChange, onSa
                       <code className="break-all text-[11px] text-muted-foreground">{field.key}</code>
                     </div>
                     {renderFieldControl(field, current, managed, attributes)}
-                    <p id={`${id}-hint`} className="break-words text-xs leading-relaxed text-muted-foreground">
+                    <p id={`${id}-hint`} className="wrap-break-word text-xs leading-relaxed text-muted-foreground">
                       {t(`properties_hint_${token}`)}
                       {managed && <> {t(field.managed === "login" ? "properties_managed_login" : "properties_managed_platform")}</>}
                     </p>

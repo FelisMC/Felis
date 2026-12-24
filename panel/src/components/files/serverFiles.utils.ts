@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 import { joinPath, parentOf, SECRET_CONFIG_PATH } from "@/components/files/names";
 import { holderText } from "@/components/files/useWorldJobs";
 import type { FileOp, ServerFileEntry } from "@/lib/types";
@@ -47,7 +48,7 @@ export function resolveWaitTitle(
 }
 
 export function downloadErrorText(
-  t: (key: string, opts?: Record<string, unknown>) => string,
+  t: TFunction,
   message?: string,
 ): string {
   if (message?.includes("OOMKilled")) return t("download_out_of_memory");
@@ -61,7 +62,7 @@ export function downloadSuccessKey(path: string): string {
 }
 
 export function namingDialogTitle(
-  t: (key: string, opts?: Record<string, unknown>) => string,
+  t: TFunction,
   naming: { kind: "file" | "folder" | "rename"; entry?: { name: string } },
 ): string {
   if (naming.kind === "rename" && naming.entry) return t("rename_title", { name: naming.entry.name });
@@ -69,7 +70,7 @@ export function namingDialogTitle(
 }
 
 export function downloadTooltipTitle(
-  t: (key: string, opts?: Record<string, unknown>) => string,
+  t: TFunction,
   isSecretConfig: boolean,
   isDownloading: boolean,
   changing: boolean,
@@ -83,7 +84,7 @@ export function downloadTooltipTitle(
 }
 
 export function renameTooltipTitle(
-  t: (key: string, opts?: Record<string, unknown>) => string,
+  t: TFunction,
   managed: boolean,
   changing: boolean,
   waitTitle: string,

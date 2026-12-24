@@ -1,4 +1,4 @@
-import type { FormEvent } from "react";
+import type { SubmitEvent } from "react";
 import { Loader2, ShieldCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -30,8 +30,8 @@ export function LoginOpPanel({
   opPoll: ReturnType<typeof useOpLoginPoll>;
   submitting: boolean;
   error: string | null;
-  onStart: (e?: FormEvent) => void;
-  onFinish: (e: FormEvent) => void;
+  onStart: (e?: SubmitEvent) => void;
+  onFinish: (e: SubmitEvent) => void;
   onBack: () => void;
   onRestart: () => void;
 }) {

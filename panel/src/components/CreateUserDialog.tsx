@@ -43,7 +43,7 @@ export function CreateUserDialog({ onCreated }: Props) {
     setErr(null);
   }
 
-  async function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.SubmitEvent) {
     e.preventDefault();
     if (submitting) return;
     setErr(null);
@@ -117,7 +117,7 @@ export function CreateUserDialog({ onCreated }: Props) {
             </p>
           </div>
 
-          <div className="space-y-2">
+          <div className="grid gap-2">
             <Label htmlFor="create-user-role">
               {t("users_field_role")}
             </Label>

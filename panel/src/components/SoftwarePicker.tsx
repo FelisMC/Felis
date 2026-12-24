@@ -96,7 +96,7 @@ export function SoftwarePicker({ value, onChange, idPrefix, disabled = false, ja
                 onClick={() => pickType(st)}
                 className={cn(
                   "flex flex-col items-start gap-0.5 rounded-lg border p-2.5 text-left transition-colors",
-                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60",
+                  "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60",
                   checked ? "border-primary bg-primary/5 ring-1 ring-primary" : "border-border hover:border-primary/40 hover:bg-accent",
                 )}
               >

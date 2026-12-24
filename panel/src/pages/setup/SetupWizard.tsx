@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router";
 import { MessageLine } from "@/components/MessageLine";
 import { overviewErrorText } from "@/pages/admin/platform/hostConfig.utils";
 import { api, type SetupState } from "@/lib/api";

@@ -1,4 +1,4 @@
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { AlertTriangle, ArrowRight, Loader2, RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -93,7 +93,7 @@ export function RecentAudit({ className }: { className?: string }) {
           </Link>
         </Button>
       </CardHeader>
-      <CardContent className="min-h-0 flex-1 overflow-y-auto p-0 max-h-[282px] min-[1400px]:max-h-none">
+      <CardContent className="min-h-0 flex-1 overflow-y-auto p-0 max-h-[282px] min-[87.5rem]:max-h-none">
         {renderAuditContent()}
       </CardContent>
     </Card>

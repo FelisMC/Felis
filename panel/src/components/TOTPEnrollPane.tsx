@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from "react";
+import { type SubmitEvent, useState } from "react";
 import { Copy } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -24,7 +24,7 @@ export function TOTPEnrollPane({ onEnrolled }: { onEnrolled: () => void | Promis
     });
   }
 
-  function finish(e: FormEvent) {
+  function finish(e: SubmitEvent) {
     e.preventDefault();
     if (!code.trim() || busy) return;
     void run(async () => {

@@ -89,7 +89,7 @@ export function WorldBackupCard() {
                   <span className="mr-1 text-xs text-muted-foreground">{t("world_backup_tags")}</span>
                   {tags.map((name) => (
                     <button key={name} type="button" aria-pressed={tag === name} onClick={() => setTag(tag === name ? null : name)}
-                      className={cn("rounded-full border px-2.5 py-0.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      className={cn("rounded-full border px-2.5 py-0.5 text-xs transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
                         tag === name ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground")}>
                       {name}
                     </button>

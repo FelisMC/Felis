@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, NavLink, useLocation } from "react-router-dom";
+import { Link, NavLink, useLocation } from "react-router";
 import { ChevronDown, Globe, LogOut, Menu, Moon, Monitor, Sun, WifiOff, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import * as SelectPrimitive from "@radix-ui/react-select";
@@ -24,8 +24,8 @@ import { type ActiveServerMeta } from "@/components/ShellContext";
 
 const TOP_BTN = cn(
   "inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md border border-border bg-card px-2 text-xs font-medium text-foreground",
-  "transition-[color,background-color,border-color,transform] duration-150 ease-out hover:border-muted-foreground/30 hover:bg-accent/70",
-  "active:scale-[0.97] active:duration-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+  "transition-[color,background-color,border-color,scale] duration-150 ease-out hover:border-muted-foreground/30 hover:bg-accent/70",
+  "active:scale-[0.97] active:duration-75 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring/40",
   "disabled:cursor-not-allowed disabled:opacity-45",
 );
 
@@ -85,7 +85,7 @@ export function SectionGroup({
           className={({ isActive }) =>
             cn(
               "group relative z-10 flex items-center gap-2.5 rounded-md px-3 py-[6.5px] text-[12.5px]",
-              "transition-[color,background-color,transform] duration-150 ease-out active:scale-[0.98]",
+              "transition-[color,background-color,scale] duration-150 ease-out active:scale-[0.98]",
               isActive
                 ? cn(
                     "font-medium text-foreground",
@@ -99,7 +99,7 @@ export function SectionGroup({
             <>
               <item.icon
                 className={cn(
-                  "h-3.5 w-3.5 shrink-0 transition-[color,opacity,transform] duration-150",
+                  "h-3.5 w-3.5 shrink-0 transition-[color,opacity] duration-150",
                   isActive ? "text-foreground opacity-95" : "opacity-65 group-hover:opacity-90",
                 )}
                 strokeWidth={1.7}
@@ -132,7 +132,7 @@ export function UserStrip({ compact = false }: { compact?: boolean }) {
           to="/account"
           className={cn(
             "inline-flex h-7 min-w-0 items-center gap-2 rounded-md border border-border bg-card px-2.5 text-xs",
-            "transition-[color,background-color,border-color,transform] duration-150 ease-out",
+            "transition-[color,background-color,border-color,scale] duration-150 ease-out",
             "hover:border-muted-foreground/30 hover:bg-accent/70 active:scale-[0.98]",
           )}
           title={email}
@@ -204,7 +204,7 @@ export function LangToggle() {
         <span className="hidden sm:inline">{shortLabel}</span>
         <ChevronDown className="h-3 w-3 text-muted-foreground/75 transition-transform duration-150 ease-out group-data-[state=open]:rotate-180" />
       </SelectPrimitive.Trigger>
-      <SelectContent align="end" className="min-w-[6.5rem]">
+      <SelectContent align="end" className="min-w-26">
         <SelectItem value="en-US">English</SelectItem>
         <SelectItem value="zh-CN">中文</SelectItem>
       </SelectContent>
@@ -343,7 +343,7 @@ export function MobileNav({ sections }: { sections: NavSection[] }) {
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay
           className={cn(
-            "fixed inset-0 z-50 bg-black/55 backdrop-blur-sm duration-200 ease-out md:hidden",
+            "fixed inset-0 z-50 bg-black/55 backdrop-blur-xs duration-200 ease-out md:hidden",
             "data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:duration-150",
             "data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
           )}

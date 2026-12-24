@@ -110,7 +110,7 @@ export function ScheduleTimingFields({
                   aria-label={t(`day_full_${d}`)}
                   onClick={() => onSetField("weekdays", form.weekdays ^ (1 << d))}
                   className={cn(
-                    "h-9 min-w-10 rounded-md border px-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    "h-9 min-w-10 rounded-md border px-2 text-sm font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
                     on
                       ? "border-primary bg-primary text-primary-foreground"
                       : "border-input text-muted-foreground hover:bg-accent hover:text-foreground",
