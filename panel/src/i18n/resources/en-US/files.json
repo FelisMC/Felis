@@ -362,7 +362,7 @@
   "properties_field_generate_structures": "Generate structures",
   "properties_hint_generate_structures": "Allows structures such as villages to generate in new terrain.",
   "properties_field_motd": "Server description",
-  "properties_hint_motd": "The server's own description in the multiplayer server list. For connections through the Felis entry, the list shows the server name and its state. Line breaks are stored as properties escapes.",
+  "properties_hint_motd": "The server's own description in the multiplayer server list. For connections through the server's own address, the list shows the server name and its state; for connections by IP address, it shows the platform's general description. Line breaks are stored as properties escapes.",
   "properties_field_enable_status": "Server list status",
   "properties_hint_enable_status": "Allows the server to respond to status requests from the multiplayer server list.",
   "properties_field_log_ips": "Log player IP addresses",

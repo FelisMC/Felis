@@ -91,7 +91,7 @@ func nodeCertFinding(ctx context.Context, n *corev1.Node, now time.Time) *Findin
 		f.SummaryEN = fmt.Sprintf("%s expires at %s (%d days left): once it does, the k3s components can no longer authenticate to each other, so the cluster API, the node and the panel's server management stop working", subjectEN, when, days)
 	}
 	if soonest.IsCA {
-		f.Hint = "a k3s CA certificate, which no restart renews: rotate it with `k3s certificate rotate-ca` (https://docs.felismc.com/en/operations/troubleshooting#k3s-certificates)"
+		f.Hint = "a k3s CA certificate, which no restart renews: rotate it with `sudo k3s certificate rotate-ca` (https://docs.felismc.com/en/operations/troubleshooting#k3s-certificates)"
 	} else {
 		f.Hint = fmt.Sprintf("on node %s run sudo systemctl restart k3s (k3s-agent on a worker): k3s renews its certificates near expiry as it starts, and running game servers keep running; check with sudo k3s certificate check (https://docs.felismc.com/en/operations/troubleshooting#k3s-certificates)", n.Name)
 	}

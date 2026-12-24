@@ -828,7 +828,7 @@
   "diag_crash_loop": "服务器容器在启动过程中连续异常退出。",
   "diag_crash_loop_hint": "展开下方「技术详情」可查看进程退出前的输出；启动参数或 JVM 参数有误时，请前往设置修改。",
   "diag_software_install_failed": "服务端软件未能安装完成。",
-  "diag_software_install_failed_hint": "「技术详情」显示安装过程的最后输出，完整输出显示在控制台中。请检查所选版本或自定义 jar 的路径；下载站暂时无法访问时，请稍后重试启动。",
+  "diag_software_install_failed_hint": "「技术详情」显示安装过程的最后输出，更多输出显示在控制台中。请检查所选版本或自定义 jar 的路径；下载站暂时无法访问时，请稍后重试启动。",
   "diag_container_config": "容器启动前配置校验失败。请检查环境变量、启动参数或镜像配置。",
   "diag_pod_missing": "集群中未检测到对应游戏 Pod，当前记录的运行状态已不同步。",
   "diag_not_ready": "容器已运行，但游戏就绪检查尚未通过。",

@@ -1,8 +1,9 @@
 Felis control plane has been deployed in namespace {{ .Release.Namespace }}.
 
 1. Generate your one-time Web /setup link (after pods are Ready):
-   felis setup-link
+   sudo felis setup-link
    (or without the host CLI wrapper: kubectl -n {{ .Release.Namespace }} exec deploy/felis-api -- felis setup-link)
+   If an earlier link expired or was lost, add -new-link to replace it.
 
 2. Check rollout status:
    felis status

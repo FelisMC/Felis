@@ -19,11 +19,12 @@ The installer sets up k3s, Helm, `/etc/profile.d/felis.sh` (`KUBECONFIG`), and `
 ## 2. Common Commands on the Controller
 
 ```bash
-felis setup-link   # print or regenerate one-time Web /setup link
-felis status       # check control-plane pods, services & cronjobs
-felis logs         # tail felis-api logs (or: felis logs operator / postgres)
-felis node token   # generate a worker join token
-felis node list    # list cluster nodes
+sudo felis setup-link            # print the one-time Web /setup link on first use
+sudo felis setup-link -new-link  # replace an expired or lost /setup link
+felis status                     # check control-plane pods, services & cronjobs
+felis logs                       # tail felis-api logs (or: felis logs operator / postgres)
+felis node token                 # generate a worker join token
+felis node list                  # list cluster nodes
 ```
 
 ## 3. Manual Helm Install (Existing k3s / Kubernetes)

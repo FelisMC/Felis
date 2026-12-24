@@ -835,7 +835,7 @@
   "diag_crash_loop": "The server container exited repeatedly during startup.",
   "diag_crash_loop_hint": "Expand Technical details below to see the process's last output. If the startup or JVM arguments are wrong, correct them in Settings.",
   "diag_software_install_failed": "The server software could not be installed.",
-  "diag_software_install_failed_hint": "Technical details show the last output of the installation, and the console shows all of it. Check the selected version or the path of the custom jar. If a download site is temporarily unavailable, try starting the server again later.",
+  "diag_software_install_failed_hint": "Technical details show the last output of the installation, and the console shows more of it. Check the selected version or the path of the custom jar. If a download site is temporarily unavailable, try starting the server again later.",
   "diag_container_config": "Container configuration failed before startup. Check environment variables, startup flags, or image settings.",
   "diag_pod_missing": "The running game Pod is no longer present on the cluster; recorded state is out of sync.",
   "diag_not_ready": "The container started, but the readiness check has not passed yet.",
