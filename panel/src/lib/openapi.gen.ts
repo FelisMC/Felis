@@ -4352,7 +4352,7 @@ export interface components {
             require_tls: boolean;
             /** @description Install-wide hourly mail cap; 0 is the default. */
             max_per_hour: number;
-            /** @description Changes with every save; empty while the panel has no relay. */
+            /** @description Changes when any setting other than the password changes; empty while the panel has no relay. */
             revision: string;
         };
         MailSettingsRequest: {
@@ -4361,7 +4361,7 @@ export interface components {
             port: 25 | 465 | 587 | 2525;
             from: string;
             username: string;
-            /** @description Absent keeps the current password. */
+            /** @description Absent keeps the current password while host, port and username are unchanged. */
             password?: string;
             require_tls: boolean;
             max_per_hour: number;

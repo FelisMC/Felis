@@ -574,7 +574,7 @@ components:
         password_set: { type: boolean }
         require_tls: { type: boolean }
         max_per_hour: { type: integer, description: "Install-wide hourly mail cap; 0 is the default." }
-        revision: { type: string, description: "Changes with every save; empty while the panel has no relay." }
+        revision: { type: string, description: "Changes when any setting other than the password changes; empty while the panel has no relay." }
     MailSettingsRequest:
       type: object
       additionalProperties: false
@@ -584,7 +584,7 @@ components:
         port: { type: integer, enum: [25, 465, 587, 2525] }
         from: { type: string }
         username: { type: string }
-        password: { type: string, description: "Absent keeps the current password." }
+        password: { type: string, description: "Absent keeps the current password while host, port and username are unchanged." }
         require_tls: { type: boolean }
         max_per_hour: { type: integer, minimum: 0 }
         revision: { type: string }
