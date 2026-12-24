@@ -56,6 +56,7 @@ type MyServerView struct {
 	DesiredState       string            `json:"desiredState,omitempty"`
 	AutostartPolicy    string            `json:"autostartPolicy,omitempty"`
 	PlayerCountUnknown bool              `json:"playerCountUnknown,omitempty"`
+	StopsInSeconds     int               `json:"stopsInSeconds,omitempty"`
 	AutoRestarts       int32             `json:"autoRestarts,omitempty"`
 	StartGaveUp        bool              `json:"startGaveUp,omitempty"`
 	CPU                string            `json:"cpu,omitempty"`

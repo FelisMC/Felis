@@ -75,6 +75,8 @@ type ServerInfo struct {
 	AutoStop *AutoStopInfo `json:"autoStop,omitempty"`
 	// CrashStopped servers start only by their owner or an admin, never by a join.
 	CrashStopped bool `json:"crashStopped,omitempty"`
+	// StopsInSeconds is set while an announced stop can still be cancelled.
+	StopsInSeconds int `json:"stopsInSeconds,omitempty"`
 	// Events, oldest first, are filled in for a single server only.
 	Events []ServerEvent `json:"events,omitempty"`
 }
@@ -198,6 +200,8 @@ type Cluster interface {
 	// RetryStart also resets the automatic restart budget; maintenance still blocks startup.
 	RetryStart(ctx context.Context, name string) error
 	RestartServer(ctx context.Context, name string) error
+	// CancelStop keeps a server running while players are still being warned of its stop.
+	CancelStop(ctx context.Context, name string) error
 	KillServer(ctx context.Context, name string) error
 	CheckFileAccess(ctx context.Context, name string) error
 	// AcquireMaintenance atomically checks the stopped state and locks against wakes; only system-config writes may run live.

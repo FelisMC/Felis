@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { pendingPower } from "@/components/phase.utils";
 import { RetiringBadge } from "@/components/Retirement";
+import { StopCountdown } from "@/components/StopCountdown";
 import { api, humanizeError } from "@/lib/api";
 import { isDisabledLobbyServer } from "@/lib/capabilities";
 import { DesiredState as DesiredStates, isServerLive, ServerPhase } from "@/lib/domain";
@@ -27,6 +28,8 @@ interface Props {
   playersOnline?: number;
   /** The operator cannot read the player count, so players may be online. */
   playerCountUnknown?: boolean;
+  /** Set while an announced stop can still be cancelled. */
+  stopsInSeconds?: number;
   /** A pending retirement: nothing starts the server until it is cancelled, so a badge replaces the control. */
   retiring?: RetireState;
   diskFull?: boolean;
@@ -84,6 +87,7 @@ export function PowerButton({
   failed = false,
   playersOnline,
   playerCountUnknown,
+  stopsInSeconds,
   retiring,
   diskFull = false,
   stopOnly = false,
@@ -278,6 +282,17 @@ export function PowerButton({
           )}
         {stopButton("outline", () => void run("stop"), "col-start-2")}
       </div>
+    );
+  } else if (stopsInSeconds && !effectiveStopOnly) {
+    control = (
+      <StopCountdown
+        name={name}
+        seconds={stopsInSeconds}
+        quiet={quiet}
+        size={size}
+        ended={inProgress("stop")}
+        onChanged={onChanged}
+      />
     );
   } else if (pending === "stop" || (phase === "Stopping" && pending === null)) {
     control = inProgress("stop");

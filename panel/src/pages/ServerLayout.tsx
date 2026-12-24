@@ -300,6 +300,7 @@ export function ServerLayout() {
                 failed={failure !== null}
                 playersOnline={data.playersOnline}
                 playerCountUnknown={data.playerCountUnknown}
+                stopsInSeconds={data.stopsInSeconds}
                 retiring={data.retiring}
                 diskFull={data.diskFull}
                 allowRestart={canOperate}

@@ -77,14 +77,14 @@ export function RestoreControls({
     );
   }
 
-  // Returns false after MAX_POLLS; restore must not proceed then.
-  async function waitForStopped(): Promise<boolean> {
+  async function waitForStopped(): Promise<"stopped" | "stop_canceled" | "stop_timeout"> {
     for (let i = 0; i < MAX_POLLS; i++) {
       await wait(POLL_MS);
       const s = await api.status(target);
-      if (s.phase === "Stopped") return true;
+      if (s.phase === "Stopped") return "stopped";
+      if (s.desiredState === "Running") return "stop_canceled";
     }
-    return false;
+    return "stop_timeout";
   }
 
   // The first attempt doubles as the check: the API answers not_stopped only when nothing else blocks the restore.
@@ -100,8 +100,9 @@ export function RestoreControls({
       if (!res) {
         setStep("stopping");
         await api.stop(target);
-        if (!(await waitForStopped())) {
-          setError(t("stop_timeout"));
+        const outcome = await waitForStopped();
+        if (outcome !== "stopped") {
+          setError(t(outcome));
           return;
         }
         setStep("restoring");

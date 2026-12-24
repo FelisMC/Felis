@@ -98,6 +98,13 @@ const (
 // MaxAutoRestarts bounds how often the operator retries a timed-out start.
 const MaxAutoRestarts = 3
 
+const StopNoticeWindow = 30 * time.Second
+
+// StopCancelable reports a stop whose countdown the operator has not committed yet.
+func StopCancelable(server *MinecraftServer) bool {
+	return server.Spec.DesiredState == DesiredStopped && server.Status.Phase == PhaseRunning && server.Status.StopNoticeAt != nil
+}
+
 // StartGaveUp reports a Failed server that only a person moves on: retries spent, or a failure the operator never retries.
 func StartGaveUp(s *MinecraftServerStatus) bool {
 	if s.Phase != PhaseFailed {

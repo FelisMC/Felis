@@ -168,6 +168,7 @@ export function ServerActions({
             failed={startFailure(server) !== null}
             playersOnline={server.playersOnline}
             playerCountUnknown={server.playerCountUnknown}
+            stopsInSeconds={server.stopsInSeconds}
             retiring={server.retiring}
             diskFull={server.diskFull}
             quiet={compact}

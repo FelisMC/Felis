@@ -671,8 +671,15 @@ func (r *Reconciler) reconcileStopped(ctx context.Context, server *v1alpha1.Mine
 		if liveBackupFreezing(server, r.now().Time) {
 			return ctrl.Result{RequeueAfter: liveBackupPoll}, nil
 		}
+		// Committing the stop before the save makes a late cancellation conflict instead of being undone by the scale-down.
+		if server.Status.StopNoticeAt != nil {
+			r.markStopping(server)
+			if err := r.patchStatus(ctx, server); err != nil {
+				return ctrl.Result{}, err
+			}
+			r.broadcast(ctx, server, stopNowText)
+		}
 		r.saveBeforeStop(ctx, server, &sts)
-		server.Status.StopNoticeAt = nil
 		zero := int32(0)
 		sts.Spec.Replicas = &zero
 		if err := r.Update(ctx, &sts); err != nil {
@@ -692,8 +699,6 @@ func (r *Reconciler) reconcileStopped(ctx context.Context, server *v1alpha1.Mine
 	return ctrl.Result{}, r.patchStatus(ctx, server)
 }
 
-const StopNoticeWindow = 30 * time.Second
-
 const (
 	stopNoticeText    = "[Felis] 服务器将在 30 秒后关闭，请尽快找安全的地方 / This server stops in 30 seconds"
 	stopNowText       = "[Felis] 正在保存世界并关闭服务器 / Saving the world and stopping now"
@@ -703,13 +708,9 @@ const (
 // noticeStop returns zero when no players can be notified; idle stops do not wait for an undeliverable warning.
 func (r *Reconciler) noticeStop(ctx context.Context, server *v1alpha1.MinecraftServer, sts *appsv1.StatefulSet) (time.Duration, error) {
 	if at := server.Status.StopNoticeAt; at != nil {
-		if wait := at.Time.Add(StopNoticeWindow).Sub(r.now().Time); wait > 0 {
-			return wait, nil
-		}
-		r.broadcast(ctx, server, stopNowText)
-		return 0, nil
+		return max(0, at.Time.Add(v1alpha1.StopNoticeWindow).Sub(r.now().Time)), nil
 	}
-	if !server.Spec.Rcon.Enabled || sts.Status.ReadyReplicas == 0 {
+	if server.Status.Phase == v1alpha1.PhaseStopping || !server.Spec.Rcon.Enabled || sts.Status.ReadyReplicas == 0 {
 		return 0, nil
 	}
 	password, err := r.rconPassword(ctx, server)
@@ -731,8 +732,8 @@ func (r *Reconciler) noticeStop(ctx context.Context, server *v1alpha1.MinecraftS
 		return 0, err
 	}
 	r.event(server, corev1.EventTypeNormal, "StopNotice",
-		fmt.Sprintf("players warned; stopping in %s", StopNoticeWindow))
-	return StopNoticeWindow, nil
+		fmt.Sprintf("players warned; stopping in %s", v1alpha1.StopNoticeWindow))
+	return v1alpha1.StopNoticeWindow, nil
 }
 
 func (r *Reconciler) callOffStop(ctx context.Context, server *v1alpha1.MinecraftServer) error {
@@ -1050,6 +1051,7 @@ func (r *Reconciler) markRunningReady(server *v1alpha1.MinecraftServer, players 
 
 func (r *Reconciler) markStopping(server *v1alpha1.MinecraftServer) {
 	server.Status.Phase = v1alpha1.PhaseStopping
+	server.Status.StopNoticeAt = nil
 	// A wake during scale-down must not inherit the previous run's idle timer.
 	server.Status.EmptySince = nil
 	server.Status.ReadySignalAt = nil
@@ -1063,6 +1065,7 @@ func (r *Reconciler) markStopping(server *v1alpha1.MinecraftServer) {
 func (r *Reconciler) markStopped(server *v1alpha1.MinecraftServer) {
 	server.Status.AutoRestarts = 0
 	server.Status.Phase = v1alpha1.PhaseStopped
+	server.Status.StopNoticeAt = nil
 	server.Status.Ready = false
 	server.Status.ObservedGeneration = server.Generation
 	server.Status.ReadySignalAt = nil

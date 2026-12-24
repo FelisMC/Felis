@@ -138,6 +138,26 @@ func (a *API) handleStop(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (a *API) handleCancelStop(w http.ResponseWriter, r *http.Request) {
+	rec, _, ok := a.authorizeServer(w, r, ActionOperate)
+	if !ok {
+		return
+	}
+	if rec.Retire != nil {
+		writeError(w, r, errServerRetiring)
+		return
+	}
+	if !a.requireServerStartAllowed(w, r, rec.Name) {
+		return
+	}
+	if err := a.Cluster.CancelStop(r.Context(), rec.Name); err != nil {
+		writeLookupError(w, r, err)
+		return
+	}
+	a.audit(r, "stop.cancel", rec.Name)
+	writeJSON(w, http.StatusAccepted, map[string]string{"name": rec.Name, "desiredState": "Running"})
+}
+
 func (a *API) stopServer(w http.ResponseWriter, r *http.Request, name string) bool {
 	if err := a.Cluster.SetDesiredState(r.Context(), name, v1alpha1.DesiredStopped); err != nil {
 		writeLookupError(w, r, err)
@@ -373,6 +393,7 @@ func (a *API) handleMyServers(w http.ResponseWriter, r *http.Request) {
 				v.DesiredState = info.DesiredState
 				v.AutostartPolicy = info.AutostartPolicy
 				v.PlayerCountUnknown = info.PlayerCountUnknown
+				v.StopsInSeconds = info.StopsInSeconds
 				v.AutoRestarts = info.AutoRestarts
 				v.StartGaveUp = info.StartGaveUp
 			}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"reflect"
 	"strconv"
@@ -361,6 +362,30 @@ func (k *K8sCluster) RetryStart(ctx context.Context, name string) error {
 
 func (k *K8sCluster) RestartServer(ctx context.Context, name string) error {
 	return k.startWith(ctx, name, v1alpha1.AnnotationRestart)
+}
+
+func (k *K8sCluster) CancelStop(ctx context.Context, name string) error {
+	if err := k.checkNodeMaintenance(ctx); err != nil {
+		return err
+	}
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var ms v1alpha1.MinecraftServer
+		if err := k.getServer(ctx, name, &ms); err != nil {
+			return err
+		}
+		if ms.Spec.DesiredState == v1alpha1.DesiredRunning {
+			return nil
+		}
+		if _, killing := ms.Annotations[v1alpha1.AnnotationKill]; killing || !v1alpha1.StopCancelable(&ms) {
+			return newError(http.StatusConflict, "stop_underway", "the server is already shutting down; start it again once it has stopped")
+		}
+		if err := k.checkDiskQuota(ctx, &ms); err != nil {
+			return err
+		}
+		patch := client.MergeFromWithOptions(ms.DeepCopy(), client.MergeFromWithOptimisticLock{})
+		ms.Spec.DesiredState = v1alpha1.DesiredRunning
+		return k.c.Patch(ctx, &ms, patch)
+	})
 }
 
 func (k *K8sCluster) KillServer(ctx context.Context, name string) error {
@@ -765,7 +790,16 @@ func serverInfo(ms *v1alpha1.MinecraftServer, now time.Time) *ServerInfo {
 		LastCrash:              crashInfo(ms.Status.LastCrash),
 		AutoStop:               autoStopInfo(ms.Status.AutoStop),
 		CrashStopped:           v1alpha1.CrashStopped(&ms.Status),
+		StopsInSeconds:         stopsInSeconds(ms, now),
 	}
+}
+
+func stopsInSeconds(ms *v1alpha1.MinecraftServer, now time.Time) int {
+	if !v1alpha1.StopCancelable(ms) {
+		return 0
+	}
+	left := ms.Status.StopNoticeAt.Add(v1alpha1.StopNoticeWindow).Sub(now)
+	return max(0, int(math.Ceil(left.Seconds())))
 }
 
 // frozen reports a hibernated server whose world was flushed before its process stopped, so the volume can be read.
