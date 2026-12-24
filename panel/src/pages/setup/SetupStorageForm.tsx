@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { HardDrive, Loader2, Save } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -7,12 +7,17 @@ import type { HostOverviewState } from "@/pages/admin/platform/hostConfig.utils"
 import { S3Fields, STORAGE_MODES, useStorageForm } from "@/pages/admin/platform/storageForm";
 import { SetupOptionCard } from "./SetupOptionCard";
 import { SetupTaskMessage } from "./SetupTaskMessage";
+import type { ReportDirty } from "./useStepLeave";
 
-export function SetupStorageForm({ overview }: { overview: HostOverviewState }) {
+export function SetupStorageForm({ overview, onDirty }: { overview: HostOverviewState; onDirty: ReportDirty }) {
   const { t } = useTranslation(["auth", "admin"]);
   const form = useStorageForm(overview);
-  const { host, draft } = form;
+  const { host, draft, dirty } = form;
   const [confirming, setConfirming] = useState(false);
+
+  useEffect(() => {
+    onDirty("storage", dirty);
+  }, [onDirty, dirty]);
 
   return (
     <div className="space-y-5">

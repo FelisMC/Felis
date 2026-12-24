@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { MailActions } from "@/components/mail-settings/MailActions";
 import { MailFields } from "@/components/mail-settings/MailFields";
@@ -5,19 +6,27 @@ import { useMailSettings } from "@/components/mail-settings/useMailSettings";
 import { MessageLine } from "@/components/MessageLine";
 import { humanizeError } from "@/lib/api";
 import { SetupOptionCard } from "./SetupOptionCard";
+import type { ReportDirty } from "./useStepLeave";
 
 export function SetupMailForm({
   skipped,
   onSkipChange,
   onSaved,
+  onDirty,
 }: {
   skipped: boolean;
   onSkipChange: (next: boolean) => void;
   onSaved: () => void;
+  onDirty: ReportDirty;
 }) {
   const { t } = useTranslation("auth");
   const form = useMailSettings(onSaved);
   const { query, message } = form;
+  const dirty = form.dirty && !skipped;
+
+  useEffect(() => {
+    onDirty("mail", dirty);
+  }, [onDirty, dirty]);
 
   return (
     <div className="space-y-5">

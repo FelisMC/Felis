@@ -15,10 +15,11 @@ import { useStable } from "@/lib/hooks";
 import {
   ACCESS_MODES,
   adminHostAfterDomain,
+  adminHostForMode,
   consoleHosts,
+  consoleMove,
   consoleMovePath,
   domainConfirmKeys,
-  movesAdminConsole,
   newRootDomainValid,
   tunnelTokenValid,
   type AccessMode,
@@ -26,15 +27,18 @@ import {
 } from "@/pages/admin/platform/hostConfig.utils";
 import { SetupOptionCard } from "./SetupOptionCard";
 import { SetupTaskMessage } from "./SetupTaskMessage";
+import type { ReportDirty } from "./useStepLeave";
 
 export function SetupAccessForm({
   overview,
   state,
   onGoToAuth,
+  onDirty,
 }: {
   overview: HostOverviewState;
   state: SetupState;
   onGoToAuth: () => void;
+  onDirty: ReportDirty;
 }) {
   const { t } = useTranslation(["auth", "admin"]);
   const navigate = useNavigate();
@@ -60,6 +64,11 @@ export function SetupAccessForm({
     if (conn.panelHost || conn.adminHost) setHostsOpen(true);
   }, [conn]);
 
+  const dirty = changed || domain !== "";
+  useEffect(() => {
+    onDirty("access", dirty);
+  }, [onDirty, dirty]);
+
   const rootDomain = overview.data?.rootDomain ?? "";
   const firstDomain = overview.data != null && rootDomain === "";
   const domainKeys = domainConfirmKeys(firstDomain);
@@ -68,25 +77,33 @@ export function SetupAccessForm({
   const cloudflareValid = mode !== "cloudflare" || tunnelTokenValid(tunnelToken);
   const domainValid = newRootDomainValid(domain, rootDomain);
   const domainAdmin = domainValid ? adminHostAfterDomain(rootDomain, conn?.adminHost ?? "", domain) : "";
-  const confirmAdmin = confirm === "domain" ? domainAdmin : effectiveAdmin;
-  const moveNote = movesAdminConsole(confirmAdmin) ? ` ${t("admin:console_move_note", { host: confirmAdmin })}` : "";
-  // Mirrors the server's console-move check: passkeys stay behind when the address changes.
-  const canSignInElsewhere = Boolean(state.has_totp || state.has_password || (state.email_verified && state.mail_available));
+  const currentMode = conn?.mode ?? mode;
+  const move =
+    confirm === "domain"
+      ? consoleMove(domainAdmin, currentMode, currentMode, conn?.panelPort)
+      : consoleMove(effectiveAdmin, currentMode, mode, conn?.panelPort);
+  // Mirrors the server's console-move check: passkeys stop working when the address changes.
+  const emailSignsIn = state.email_verified && state.mail_available;
+  const canSignInElsewhere = Boolean(state.has_totp || state.has_password || emailSignsIn);
+
+  function chooseMode(next: AccessMode) {
+    setMode(next);
+    if (conn) setAdminHost(adminHostForMode(rootDomain, conn, next, adminHost));
+    if (next !== "local") setHostsOpen(true);
+  }
 
   // A task that moves the admin console strands this wizard, so the hand-off page takes over.
-  function followMove(adminAfter: string, modeAfter: string, taskId: string) {
-    if (movesAdminConsole(adminAfter)) navigate(consoleMovePath(adminAfter, modeAfter, "setup", taskId));
+  function followMove(taskId: string) {
+    if (move) navigate(consoleMovePath(move.address, "setup", taskId), { state: { closesAddress: move.closesAddress } });
   }
 
   async function applyConnection() {
-    const params: Record<string, string> = { mode };
-    if (panelHost) params.panelHost = panelHost;
-    if (adminHost) params.adminHost = adminHost;
+    const params = { mode, panelHost, adminHost };
     const secrets = mode === "cloudflare" && tunnelToken ? { tunnelToken } : undefined;
     const created = await host.start({ action: "connection-configure", params, secrets, confirmMaintenance: true });
     if (created) {
       setTunnelToken("");
-      followMove(effectiveAdmin, mode, created.id);
+      followMove(created.id);
     }
   }
 
@@ -117,7 +134,7 @@ export function SetupAccessForm({
               title={t(`admin:access_mode_${opt}`)}
               description={t(`admin:access_mode_${opt}_hint`)}
               disabled={host.busy}
-              onSelect={() => setMode(opt)}
+              onSelect={() => chooseMode(opt)}
             />
           ))}
         </div>
@@ -145,6 +162,9 @@ export function SetupAccessForm({
         <details open={hostsOpen} onToggle={(e) => setHostsOpen(e.currentTarget.open)} className="group open:space-y-2.5">
           <DisclosureSummary size="sm">{t("auth:setup_access_hosts_section")}</DisclosureSummary>
           <p className="text-xs leading-relaxed text-muted-foreground">{t("auth:setup_access_hosts_policy")}</p>
+          {mode === "cloudflare" && (
+            <p className="text-xs leading-relaxed text-muted-foreground">{t("admin:access_tunnel_hosts_hint")}</p>
+          )}
           <div className="grid gap-4 md:grid-cols-2">
             <div className="space-y-1.5">
               <Label htmlFor="setup-access-panel-host">{t("admin:access_panel_host")}</Label>
@@ -252,14 +272,20 @@ export function SetupAccessForm({
           if (!open) setConfirm(null);
         }}
         title={t(confirm === "domain" ? domainKeys.title : "admin:access_confirm_title")}
-        description={(confirm === "domain" ? t(domainKeys.body, { domain }) : t("admin:access_confirm")) + moveNote}
+        description={[
+          confirm === "domain" ? t(domainKeys.body, { domain }) : t("admin:access_confirm"),
+          move && t("admin:console_move_note", { host: move.address }),
+          move?.opensPort && t("admin:console_move_port", { port: move.opensPort }),
+        ]
+          .filter(Boolean)
+          .join(" ")}
         confirmLabel={t(confirm === "domain" ? domainKeys.action : "admin:access_apply")}
         onConfirm={async () => {
           if (confirm === "domain") {
             const created = await host.start({ action: "domain-set", params: { domain }, confirmMaintenance: true });
             if (created) {
               setDomain("");
-              followMove(domainAdmin, conn?.mode || mode, created.id);
+              followMove(created.id);
             }
           } else {
             await applyConnection();

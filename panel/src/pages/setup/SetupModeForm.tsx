@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { Loader2, Save, Shield, Users } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { MessageLine } from "@/components/MessageLine";
@@ -6,16 +7,21 @@ import { useFeaturesForm } from "@/components/platform-mode/useFeaturesForm";
 import { Button } from "@/components/ui/button";
 import { humanizeError } from "@/lib/api";
 import { SetupOptionCard } from "./SetupOptionCard";
+import type { ReportDirty } from "./useStepLeave";
 
 const MODES = [
   { value: "team", icon: Shield },
   { value: "community", icon: Users },
 ] as const;
 
-export function SetupModeForm() {
+export function SetupModeForm({ onDirty }: { onDirty: ReportDirty }) {
   const { t } = useTranslation(["auth", "admin"]);
   const form = useFeaturesForm();
-  const { query, draft, change, busy, saving, message, canSave, modeChanged, save } = form;
+  const { query, draft, change, busy, saving, message, canSave, modeChanged, dirty, save } = form;
+
+  useEffect(() => {
+    onDirty("mode", dirty);
+  }, [onDirty, dirty]);
 
   return (
     <div className="space-y-5">

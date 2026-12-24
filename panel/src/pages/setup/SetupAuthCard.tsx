@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { CheckCircle2, Fingerprint, KeyRound, Mail, Smartphone } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
@@ -6,6 +6,7 @@ import { MessageLine } from "@/components/MessageLine";
 import type { SetupState } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { EmailVerifyStep, PasskeyStep } from "./SetupSteps";
+import type { ReportDirty } from "./useStepLeave";
 import { OwnerPasswordForm } from "@/components/OwnerPasswordForm";
 import { TOTPEnrollPane } from "@/components/TOTPEnrollPane";
 
@@ -51,11 +52,20 @@ function totpTabBadge(bound: boolean, passkeyAvailable: boolean): { textKey: str
 export function SetupAuthCard({
   state,
   onUpdated,
+  onDirty,
 }: {
   state: SetupState;
   onUpdated: () => Promise<void>;
+  onDirty?: ReportDirty;
 }) {
   const { t } = useTranslation("auth");
+  const [passwordDraft, setPasswordDraft] = useState(false);
+  const [totpDraft, setTotpDraft] = useState(false);
+  const dirty = passwordDraft || totpDraft;
+  useEffect(() => {
+    onDirty?.("auth", dirty);
+  }, [onDirty, dirty]);
+
   const hasOtherFactor = state.has_passkey || Boolean(state.has_totp) || state.email_verified;
   const passkeyAvailable = state.passkey_available !== false;
   const showTotp = state.totp_available !== false;
@@ -178,7 +188,7 @@ export function SetupAuthCard({
             ) : (
               <div className="space-y-4">
                 <p className="text-xs leading-relaxed text-muted-foreground">{t("setup_totp_desc")}</p>
-                <TOTPEnrollPane onEnrolled={onUpdated} />
+                <TOTPEnrollPane onEnrolled={onUpdated} onDraftChange={setTotpDraft} />
               </div>
             )}
           </MethodPanel>
@@ -203,6 +213,7 @@ export function SetupAuthCard({
               enabled={Boolean(state.has_password)}
               canRemove={hasOtherFactor}
               onChanged={onUpdated}
+              onDraftChange={setPasswordDraft}
             />
           </MethodPanel>
         )}

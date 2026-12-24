@@ -34,6 +34,7 @@ export function useStorageForm(overview: HostOverviewState) {
   const bucketValid = BUCKET_RE.test(bucket);
   const s3Valid = endpointValid && bucketValid && accessKey !== "" && secretKey !== "";
   const valid = mode === "local" ? current?.mode === "s3" : s3Valid;
+  const dirty = current !== undefined && JSON.stringify(draft) !== JSON.stringify({ ...EMPTY_DRAFT, ...current });
 
   function set(change: Partial<typeof draft>) {
     setDraft((previous) => ({ ...previous, ...change }));
@@ -49,7 +50,7 @@ export function useStorageForm(overview: HostOverviewState) {
     if (started) set({ accessKey: "", secretKey: "" });
   }
 
-  return { host, current, draft, set, endpointValid, bucketValid, valid, apply };
+  return { host, current, draft, set, endpointValid, bucketValid, valid, dirty, apply };
 }
 
 export function S3Fields({ idPrefix, form, className }: {

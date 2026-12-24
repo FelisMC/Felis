@@ -1,4 +1,4 @@
-import { type SubmitEvent, useId, useState } from "react";
+import { type SubmitEvent, useEffect, useId, useState } from "react";
 import { CheckCircle2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -14,10 +14,12 @@ export function OwnerPasswordForm({
   enabled,
   canRemove,
   onChanged,
+  onDraftChange,
 }: {
   enabled: boolean;
   canRemove: boolean;
   onChanged: () => Promise<void> | void;
+  onDraftChange?: (draft: boolean) => void;
 }) {
   const { t } = useTranslation("auth");
   const id = useId();
@@ -26,6 +28,11 @@ export function OwnerPasswordForm({
   const { run, busy, message } = useAsyncAction();
   const [saved, setSaved] = useState(false);
   const ready = Array.from(password).length >= MIN_PASSWORD_LENGTH && password === confirm;
+  const draft = password !== "" || confirm !== "";
+
+  useEffect(() => {
+    onDraftChange?.(draft);
+  }, [onDraftChange, draft]);
 
   function save(e: SubmitEvent) {
     e.preventDefault();

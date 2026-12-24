@@ -1,4 +1,4 @@
-import { type SubmitEvent, useState } from "react";
+import { type SubmitEvent, useEffect, useState } from "react";
 import { Copy } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -10,12 +10,23 @@ import { api } from "@/lib/api";
 import { useAsyncAction, useClipboard } from "@/lib/hooks";
 
 /** TOTPEnrollPane binds an authenticator app: it issues a secret, then checks the first code. */
-export function TOTPEnrollPane({ onEnrolled }: { onEnrolled: () => void | Promise<void> }) {
+export function TOTPEnrollPane({
+  onEnrolled,
+  onDraftChange,
+}: {
+  onEnrolled: () => void | Promise<void>;
+  onDraftChange?: (draft: boolean) => void;
+}) {
   const { t } = useTranslation("auth");
   const { run, busy, message } = useAsyncAction();
   const clipboard = useClipboard();
   const [pending, setPending] = useState<{ secret: string; otpauth_uri: string } | null>(null);
   const [code, setCode] = useState("");
+  const draft = pending !== null;
+
+  useEffect(() => {
+    onDraftChange?.(draft);
+  }, [onDraftChange, draft]);
 
   function begin() {
     return run(async () => {
