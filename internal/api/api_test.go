@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -1530,7 +1531,7 @@ func (f *fakeRepo) UserByID(_ context.Context, id string) (*StaffUser, error) {
 func (f *fakeRepo) UpsertOwner(_ context.Context, id, username, email string) error {
 	// Preserves the existing id so live sessions survive a re-bootstrap.
 	if existing, ok := f.staff[username]; ok {
-		id = existing.ID
+		id, email = existing.ID, cmp.Or(email, existing.Email)
 	}
 	f.staff[username] = &StaffUser{
 		ID: id, Username: username, Email: email, Role: "admin",

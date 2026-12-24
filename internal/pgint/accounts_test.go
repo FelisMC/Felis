@@ -168,6 +168,43 @@ func TestHostRecoveryRevivesARetiredOwner(t *testing.T) {
 	}
 }
 
+func TestHostRecoveryKeepsTheOwnersEmailUnlessItIsReplaced(t *testing.T) {
+	ctx := context.Background()
+	sfx := suffix(t)
+	ownerID, name, addr := "usr-em-"+sfx, "mail-owner-"+sfx, "owner-"+sfx+"@example.net"
+	if err := repo.UpsertOwner(ctx, ownerID, name, addr); err != nil {
+		t.Fatalf("UpsertOwner: %v", err)
+	}
+	for _, tc := range []struct {
+		name, entered, wantEmail string
+		wantVerified             bool
+	}{
+		{"nothing entered", "", addr, true},
+		{"same address in another case", strings.ToUpper(addr), strings.ToUpper(addr), true},
+		{"another address", "new-" + addr, "new-" + addr, false},
+	} {
+		mustExec(t, `UPDATE users SET email = $2, email_verified = true, owner_password_hash = 'hash' WHERE id = $1`, ownerID, addr)
+		mustExec(t, `INSERT INTO user_totp (user_id, secret_enc) VALUES ($1, 'secret')`, ownerID)
+		if err := repo.UpsertOwner(ctx, "usr-ignored-"+sfx, name, tc.entered); err != nil {
+			t.Fatalf("%s: UpsertOwner: %v", tc.name, err)
+		}
+		var email string
+		var verified, passwordLeft, totpLeft bool
+		if err := db.QueryRowContext(ctx,
+			`SELECT COALESCE(email, ''), email_verified, owner_password_hash IS NOT NULL,
+			        EXISTS(SELECT 1 FROM user_totp WHERE user_id = users.id)
+			   FROM users WHERE id = $1`, ownerID).Scan(&email, &verified, &passwordLeft, &totpLeft); err != nil {
+			t.Fatal(err)
+		}
+		if email != tc.wantEmail || verified != tc.wantVerified {
+			t.Errorf("%s: email = %q verified=%v, want %q verified=%v", tc.name, email, verified, tc.wantEmail, tc.wantVerified)
+		}
+		if passwordLeft || totpLeft {
+			t.Errorf("%s: password left=%v, authenticator left=%v; the reset must drop both", tc.name, passwordLeft, totpLeft)
+		}
+	}
+}
+
 func TestMigrationUnderConcurrency(t *testing.T) {
 	ctx := context.Background()
 	now := mustNow()

@@ -418,6 +418,10 @@ func (m *ownerModel) buildProvisionForm() *huh.Form {
 	case modeRootOverride:
 		desc = "Root override — the Owner will be reset."
 	}
+	emailHint := "optional"
+	if m.operation != bgAddOperator && (m.mode == modeRecovery || m.mode == modeRootOverride) {
+		emailHint = "leave empty to keep the current address"
+	}
 	if m.operation == bgAddOperator {
 		switch m.mode {
 		case modeRecovery:
@@ -444,7 +448,7 @@ func (m *ownerModel) buildProvisionForm() *huh.Form {
 			Validate(requiredField(lower + " username")),
 		huh.NewInput().
 			Title(subject + " email").
-			Description("optional").
+			Description(emailHint).
 			Placeholder("you@example.com").
 			Value(&m.ownerEmail),
 	}
