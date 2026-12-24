@@ -6,7 +6,7 @@ Felis control plane has been deployed in namespace {{ .Release.Namespace }}.
    If an earlier link expired or was lost, add -new-link to replace it.
 
 2. Check rollout status:
-   felis status
+   sudo felis status
 {{- if include "felis.tunnelMode" . }}
 
 3. Cloudflare Tunnel mode is active (origin NodePort is closed).
@@ -20,7 +20,7 @@ Felis control plane has been deployed in namespace {{ .Release.Namespace }}.
 
 4. To add a worker node:
    On the controller, generate a join token:
-     felis node token
+     sudo felis node token
    On the worker host, install worker software and bind to this controller:
      curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --worker
      sudo felis node join

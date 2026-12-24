@@ -88,7 +88,7 @@ func runHeadlessSetup(ctx context.Context, repo ownerStore, panelURL, osUser str
 			fmt.Fprintf(stdout, "Web panel: %s\n", panelURL)
 		}
 		if host := privateHost(panelURL); host != "" {
-			fmt.Fprintf(stdout, "The address %s is private. To use this host's public IP address in every link, rerun the installer with --public-ip <public IP>.\n", host)
+			fmt.Fprintf(stdout, "The address %s is private. If the panel must be reachable from outside this network, rerun the installer with --public-ip <public IP>.\n", host)
 		}
 		fmt.Fprintln(stdout, "Manage domain, Cloudflare Tunnel, mail, storage and backups in the Web panel (Platform settings).")
 		fmt.Fprintln(stdout, "Need a fresh setup link? Run: sudo felis setup-link -new-link (or sudo felis break-glass if locked out).")

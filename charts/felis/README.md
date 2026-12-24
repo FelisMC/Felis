@@ -21,10 +21,10 @@ The installer sets up k3s, Helm, `/etc/profile.d/felis.sh` (`KUBECONFIG`), and `
 ```bash
 sudo felis setup-link            # print the one-time Web /setup link on first use
 sudo felis setup-link -new-link  # replace an expired or lost /setup link
-felis status                     # check control-plane pods, services & cronjobs
-felis logs                       # tail felis-api logs (or: felis logs operator / postgres)
-felis node token                 # generate a worker join token
-felis node list                  # list cluster nodes
+sudo felis status                # check control-plane pods, services & cronjobs
+sudo felis logs                  # tail felis-api logs (or: sudo felis logs operator / postgres)
+sudo felis node token            # generate a worker join token
+sudo felis node list             # list cluster nodes
 ```
 
 ## 3. Manual Helm Install (Existing k3s / Kubernetes)
@@ -55,7 +55,7 @@ On the controller, allowlist the worker IP or CIDR for k3s control-plane/VXLAN f
 
 ```bash
 sudo felis node allow-peer <worker-ip>
-felis node token
+sudo felis node token
 ```
 
 Install worker software on the worker host (no controller IP or token needed at install time), then bind it:
