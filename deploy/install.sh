@@ -1288,7 +1288,7 @@ metadata_get() {
 # cloud_public_ipv4 prints this host's public address from its cloud provider; the hardware vendor picks the endpoint, since on any other network anyone could answer for it.
 cloud_public_ipv4() {
   local dmi=/sys/class/dmi/id base=http://169.254.169.254 vendor token ip=""
-  vendor="$(cat "${dmi}/sys_vendor" "${dmi}/product_name" "${dmi}/chassis_asset_tag" 2>/dev/null || true)"
+  vendor="$(cat "${dmi}/sys_vendor" "${dmi}/product_name" "${dmi}/chassis_asset_tag" "${dmi}/bios_version" 2>/dev/null || true)"
   case "$vendor" in
     *"Alibaba Cloud"*)
       ip="$(metadata_get http://100.100.100.200/latest/meta-data/eipv4)"
@@ -1297,7 +1297,8 @@ cloud_public_ipv4() {
     *"Tencent Cloud"*)
       ip="$(metadata_get http://metadata.tencentyun.com/latest/meta-data/public-ipv4)"
       ;;
-    *"Amazon EC2"*)
+    # Xen-based EC2 instances name Amazon only in the BIOS version, such as 4.11.amazon.
+    *"Amazon EC2"* | *[0-9].amazon*)
       token="$(metadata_get -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' "${base}/latest/api/token")"
       ip="$(metadata_get -H "X-aws-ec2-metadata-token: ${token}" "${base}/latest/meta-data/public-ipv4")"
       ;;
@@ -1307,6 +1308,11 @@ cloud_public_ipv4() {
     # Azure sets this chassis asset tag on every virtual machine.
     *7783-7084-3265-9085-8269-3286-77*)
       ip="$(metadata_get -H 'Metadata: true' "${base}/metadata/instance/network/interface/0/ipv4/ipAddress/0/publicIpAddress?api-version=2021-02-01&format=text")"
+      # Standard SKU addresses appear only in the load balancer metadata.
+      if [ -z "$ip" ]; then
+        ip="$(metadata_get -H 'Metadata: true' "${base}/metadata/loadbalancer?api-version=2020-10-01" | tr -d '[:space:]' \
+          | sed -n 's/.*"publicIpAddresses":\[\([^]]*\)\].*/\1/p' | sed -n 's/.*"frontendIpAddress":"\([0-9.]*\)".*/\1/p')"
+      fi
       ;;
   esac
   if is_ipv4 "$ip" && ! is_private_ipv4 "$ip" && [[ ! "$ip" =~ ^(0|127|169\.254|22[4-9]|2[345][0-9])\. ]]; then
