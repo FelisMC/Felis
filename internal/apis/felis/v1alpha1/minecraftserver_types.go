@@ -1,6 +1,7 @@
 package v1alpha1
 
 import (
+	"cmp"
 	"time"
 
 	"felis.lolicon.best/internal/naming"
@@ -289,6 +290,18 @@ type StartupSpec struct {
 	HealthHTTPPort int32 `json:"healthHTTPPort,omitempty"`
 	// HealthHTTPPath defaults to "/healthz" when HealthHTTPPort is set.
 	HealthHTTPPath string `json:"healthHTTPPath,omitempty"`
+}
+
+// Start time limits in seconds; the game proxy keeps a waiting player for at most MaxStartTimeoutSeconds.
+const (
+	DefaultStartTimeoutSeconds int32 = 300
+	MinStartTimeoutSeconds     int32 = 60
+	MaxStartTimeoutSeconds     int32 = 3600
+)
+
+// StartTimeoutSeconds is the longer of the two startup limits, each DefaultStartTimeoutSeconds if zero.
+func (s StartupSpec) StartTimeoutSeconds() int32 {
+	return max(cmp.Or(s.TimeoutSeconds, DefaultStartTimeoutSeconds), cmp.Or(s.ReadinessTimeoutSeconds, DefaultStartTimeoutSeconds))
 }
 
 // DefaultEmptySecondsBeforeStop is the empty time before idle auto-stop, used when no value is chosen.

@@ -61,6 +61,7 @@ const DETAIL_KEYS: Record<string, string> = {
   "the server did not stop within 15 minutes": "detail_stop_timeout",
   "another operation kept the world busy for 15 minutes": "detail_world_busy",
   "the server failed to start": "detail_start_failed",
+  "the server did not become ready in time": "detail_ready_timeout",
   "the server did not become ready within 15 minutes": "detail_ready_timeout",
   "the backup did not finish within 45 minutes": "detail_backup_timeout",
   "the backup Job is gone before it could be checked; see the Backups page": "detail_backup_gone",

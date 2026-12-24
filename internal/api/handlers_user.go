@@ -919,6 +919,8 @@ type patchServerRequest struct {
 	RestartOnCrash         *bool               `json:"restartOnCrash,omitempty"`
 	MaxCrashRestarts       *int32              `json:"maxCrashRestarts,omitempty"`
 	Notify                 *notifyPatchRequest `json:"notify,omitempty"`
+	// StartTimeoutSeconds bounds a start from the request until the server is ready.
+	StartTimeoutSeconds *int32 `json:"startTimeoutSeconds,omitempty"`
 }
 
 type notifyPatchRequest struct {
@@ -965,6 +967,9 @@ func validateSystemServerPatch(name string, body patchServerRequest) error {
 	if body.setsRecovery() {
 		return newError(http.StatusBadRequest, "bad_request", "system services always restart and resume, and their problems go to the platform watchdog")
 	}
+	if body.StartTimeoutSeconds != nil {
+		return newError(http.StatusBadRequest, "bad_request", "the start time limit of system services is fixed")
+	}
 	return nil
 }
 
@@ -973,7 +978,7 @@ func isEmptyServerPatch(body patchServerRequest) bool {
 		body.Memory == nil && body.Resources == nil && body.Storage == nil &&
 		body.IdleStopSeconds == nil && body.IdleAction == nil && body.Software == nil &&
 		!body.setsRecovery() && body.JavaFlags == nil && body.Args == nil &&
-		body.Env == nil && body.StopCommands == nil && body.ExtraPorts == nil
+		body.Env == nil && body.StopCommands == nil && body.ExtraPorts == nil && body.StartTimeoutSeconds == nil
 }
 
 func validateStoragePatch(raw string, disk *ServerDiskUsage) (string, error) {
@@ -1061,6 +1066,14 @@ func buildScalarServerPatch(body patchServerRequest) (ServerSpecPatch, []string,
 		}
 		patch.MaxCrashRestarts = body.MaxCrashRestarts
 		changed = append(changed, "maxCrashRestarts")
+	}
+	if body.StartTimeoutSeconds != nil {
+		if s := *body.StartTimeoutSeconds; s < v1alpha1.MinStartTimeoutSeconds || s > v1alpha1.MaxStartTimeoutSeconds {
+			return ServerSpecPatch{}, nil, newError(http.StatusBadRequest, "bad_start_timeout",
+				"startTimeoutSeconds must be between %d and %d", v1alpha1.MinStartTimeoutSeconds, v1alpha1.MaxStartTimeoutSeconds)
+		}
+		patch.StartTimeoutSeconds = body.StartTimeoutSeconds
+		changed = append(changed, "startTimeoutSeconds")
 	}
 	if n := body.Notify; n != nil && (n.Started != nil || n.Stopped != nil || n.Problems != nil) {
 		patch.NotifyStarted, patch.NotifyStopped, patch.NotifyProblems = n.Started, n.Stopped, n.Problems

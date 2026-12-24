@@ -15,6 +15,7 @@ import {
   DEFAULT_IDLE_STOP,
   IDLE_OPTIONS,
   MAX_CRASH_RESTARTS,
+  MAX_START_TIMEOUT_MINUTES,
   NOTIFY_KEYS,
   idleLabel,
   type EditServerForm,
@@ -36,6 +37,7 @@ export function RuntimeSettingsSection({
   playerCountUnknown,
   maxCrashChanged,
   maxCrash,
+  startTimeoutOk,
 }: {
   systemService: boolean;
   form: EditServerForm;
@@ -51,6 +53,7 @@ export function RuntimeSettingsSection({
   playerCountUnknown: boolean;
   maxCrashChanged: boolean;
   maxCrash: number | null;
+  startTimeoutOk: boolean;
 }) {
   const { t } = useTranslation("servers");
 
@@ -190,6 +193,30 @@ export function RuntimeSettingsSection({
           <SettingRow label={t("edit_server_resume")} hint={t("edit_server_resume_hint")} htmlFor="es-resume">
             <div className="flex lg:justify-end">
               <Switch id="es-resume" checked={form.resume} onCheckedChange={(v) => onSetField("resume", v)} />
+            </div>
+          </SettingRow>
+          <SettingRow
+            label={t("edit_server_start_timeout")}
+            htmlFor="es-start-timeout"
+            hint={
+              <span id="es-start-timeout-hint" className={startTimeoutOk ? undefined : "text-destructive"}>
+                {startTimeoutOk
+                  ? t("edit_server_start_timeout_hint")
+                  : t("edit_server_start_timeout_invalid", { max: MAX_START_TIMEOUT_MINUTES })}
+              </span>
+            }
+          >
+            <div className="flex items-center gap-2 text-sm lg:justify-end">
+              <Input
+                id="es-start-timeout"
+                inputMode="numeric"
+                className="w-20 text-center"
+                value={form.startTimeout}
+                onChange={(e) => onSetField("startTimeout", e.target.value)}
+                aria-invalid={!startTimeoutOk}
+                aria-describedby="es-start-timeout-hint"
+              />
+              <span className="text-muted-foreground">{t("edit_server_start_timeout_unit")}</span>
             </div>
           </SettingRow>
           <SettingRow

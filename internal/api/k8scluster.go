@@ -669,6 +669,9 @@ func applyServerSpecPatch(spec *v1alpha1.MinecraftServerSpec, p ServerSpecPatch)
 	if p.IdleAction != nil {
 		spec.Idle.Action = *p.IdleAction
 	}
+	if p.StartTimeoutSeconds != nil {
+		spec.Startup.TimeoutSeconds, spec.Startup.ReadinessTimeoutSeconds = *p.StartTimeoutSeconds, *p.StartTimeoutSeconds
+	}
 	if p.IdleStopSeconds != nil {
 		// Keep a duration when disabling so an explicit off differs from unset.
 		if *p.IdleStopSeconds == 0 {
@@ -786,6 +789,7 @@ func serverInfo(ms *v1alpha1.MinecraftServer, now time.Time) *ServerInfo {
 		RestartOnCrash:         ms.Spec.Recovery.RestartsOnCrash(),
 		MaxCrashRestarts:       maxCrashRestarts(ms.Spec.Recovery),
 		Notify:                 serverNotify(ms.Spec.Notify),
+		StartTimeoutSeconds:    ms.Spec.Startup.StartTimeoutSeconds(),
 		RecentCrashes:          recentCrashes(&ms.Status),
 		LastCrash:              crashInfo(ms.Status.LastCrash),
 		AutoStop:               autoStopInfo(ms.Status.AutoStop),

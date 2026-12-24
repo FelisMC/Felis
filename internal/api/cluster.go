@@ -68,6 +68,7 @@ type ServerInfo struct {
 	RestartOnCrash         bool         `json:"restartOnCrash"`
 	MaxCrashRestarts       int32        `json:"maxCrashRestarts"`
 	Notify                 ServerNotify `json:"notify"`
+	StartTimeoutSeconds    int32        `json:"startTimeoutSeconds"`
 	// RecentCrashes counts crashes in a row, the latest within the last hour.
 	RecentCrashes int32      `json:"recentCrashes,omitempty"`
 	LastCrash     *CrashInfo `json:"lastCrash,omitempty"`
@@ -163,6 +164,7 @@ type ServerSpecPatch struct {
 	NotifyStopped          *bool
 	NotifyProblems         *bool
 	IdleAction             *v1alpha1.IdleAction
+	StartTimeoutSeconds    *int32
 }
 
 func (s *ServerInfo) hibernated() bool {

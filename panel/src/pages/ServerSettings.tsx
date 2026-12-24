@@ -6,8 +6,10 @@ import { ServerConfigForm } from "@/components/ServerConfigForm";
 import { SettingRow, SettingsSection } from "@/components/server-config/SettingsLayout";
 import { EmptyState } from "@/components/States";
 import { Button } from "@/components/ui/button";
+import { Callout } from "@/components/ui/callout";
 import { useFeatures } from "@/lib/features";
 import { isSystemServer } from "@/lib/capabilities";
+import { AccessRoles } from "@/lib/domain";
 import { canCancelRetire, canDeleteServer, canReleaseServer } from "@/lib/ownership";
 import { useTier } from "@/lib/tier";
 import type { AutostartPolicy } from "@/lib/types";
@@ -24,6 +26,7 @@ export function ServerSettings() {
   const editable = canManage;
   const forwarding = isOwner && !system;
   const showAccessCard = !system && (isOwner || (isAdmin && !data.protected));
+  const releaseLocked = !teamMode && !!data.protected && !isOwner && accessRole === AccessRoles.Owner;
 
   if (!editable && !forwarding && !showAccessCard) {
     return <EmptyState title={t("settings_none_title")} hint={t("settings_none_hint")} />;
@@ -62,6 +65,7 @@ export function ServerSettings() {
           currentCrashRestart={data.restartOnCrash}
           currentMaxCrashRestarts={data.maxCrashRestarts}
           currentNotify={data.notify}
+          currentStartTimeoutSeconds={data.startTimeoutSeconds}
           currentExtraPorts={data.extraPorts}
           currentExtraPortsPending={data.extraPortsPending}
           onUpdated={reload}
@@ -88,6 +92,8 @@ export function ServerSettings() {
           onChanged={reload}
         />
       )}
+
+      {releaseLocked && <Callout>{t("protected_release_note")}</Callout>}
 
       {canManage && (
         <DangerZone

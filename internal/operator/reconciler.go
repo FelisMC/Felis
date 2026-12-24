@@ -2,6 +2,7 @@
 package operator
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -46,10 +47,8 @@ const (
 	runningProbeMissesBeforeDegrade = 3                // consecutive misses before readiness demotion
 	requeueFailed                   = 5 * time.Minute
 	requeueMaintenance              = 5 * time.Second
-	defaultTimeoutSeconds           = 300
 	maxAutoRestarts                 = v1alpha1.MaxAutoRestarts
 	autoRestartBaseBackoff          = time.Minute // initial restart backoff, doubled per attempt
-	defaultReadinessTimeoutSec      = 300
 	// Ignore empty samples during arrivalWindow so initial joining players do not trigger idle shutdown.
 	arrivalWindow = 3 * time.Minute
 )
@@ -1106,10 +1105,7 @@ func (r *Reconciler) startupTimedOut(server *v1alpha1.MinecraftServer) bool {
 }
 
 func startupTimeout(server *v1alpha1.MinecraftServer) time.Duration {
-	if t := time.Duration(server.Spec.Startup.TimeoutSeconds) * time.Second; t > 0 {
-		return t
-	}
-	return defaultTimeoutSeconds * time.Second
+	return time.Duration(cmp.Or(server.Spec.Startup.TimeoutSeconds, v1alpha1.DefaultStartTimeoutSeconds)) * time.Second
 }
 
 func (r *Reconciler) readinessTimedOut(server *v1alpha1.MinecraftServer) bool {
@@ -1120,10 +1116,7 @@ func (r *Reconciler) readinessTimedOut(server *v1alpha1.MinecraftServer) bool {
 }
 
 func readinessTimeout(server *v1alpha1.MinecraftServer) time.Duration {
-	if t := time.Duration(server.Spec.Startup.ReadinessTimeoutSeconds) * time.Second; t > 0 {
-		return t
-	}
-	return defaultReadinessTimeoutSec * time.Second
+	return time.Duration(cmp.Or(server.Spec.Startup.ReadinessTimeoutSeconds, v1alpha1.DefaultStartTimeoutSeconds)) * time.Second
 }
 
 func (r *Reconciler) startingRequeue(server *v1alpha1.MinecraftServer, timeout time.Duration) time.Duration {

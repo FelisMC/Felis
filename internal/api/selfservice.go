@@ -360,6 +360,7 @@ type ownerPatchRequest struct {
 	RestartOnCrash         *bool               `json:"restartOnCrash,omitempty"`
 	MaxCrashRestarts       *int32              `json:"maxCrashRestarts,omitempty"`
 	Notify                 *notifyPatchRequest `json:"notify,omitempty"`
+	StartTimeoutSeconds    *int32              `json:"startTimeoutSeconds,omitempty"`
 }
 
 func (a *API) handleOwnerPatchServer(w http.ResponseWriter, r *http.Request) {
@@ -397,6 +398,7 @@ func (a *API) handleOwnerPatchServer(w http.ResponseWriter, r *http.Request) {
 		RestartOnCrash:         body.RestartOnCrash,
 		MaxCrashRestarts:       body.MaxCrashRestarts,
 		Notify:                 body.Notify,
+		StartTimeoutSeconds:    body.StartTimeoutSeconds,
 	}
 	if body.CPU != nil {
 		patch.Resources = &patchResourceRequest{CPU: body.CPU}

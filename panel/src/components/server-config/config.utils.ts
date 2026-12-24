@@ -57,13 +57,21 @@ export interface EditServerForm {
   crashRestart: boolean;
   maxCrash: string;
   notify: ServerNotify;
+  /** Whole minutes as typed. */
+  startTimeout: string;
 }
 
 export const MAX_CRASH_RESTARTS = 20;
+export const MAX_START_TIMEOUT_MINUTES = 60;
 
-function crashLimit(text: string): number | null {
+/** startTimeoutText shows seconds as minutes with at most one decimal. */
+export function startTimeoutText(seconds: number): string {
+  return String(Math.round(seconds / 6) / 10);
+}
+
+function countUpTo(text: string, max: number): number | null {
   const n = Number(text.trim());
-  return /^\d+$/.test(text.trim()) && n >= 1 && n <= MAX_CRASH_RESTARTS ? n : null;
+  return /^\d+$/.test(text.trim()) && n >= 1 && n <= max ? n : null;
 }
 
 export const DEFAULT_NOTIFY: ServerNotify = { started: false, stopped: false, problems: true };
@@ -135,6 +143,7 @@ export function evaluateServerFormState(input: {
   currentCrashRestart: boolean;
   currentMaxCrash: string;
   currentNotify: ServerNotify;
+  currentStartTimeout: string;
   tagsChanged: boolean;
   tagError: string | null;
   extraPortsChanged: boolean;
@@ -175,7 +184,9 @@ export function evaluateServerFormState(input: {
       ? input.form.storage.trim() !== input.currentStorageGiB
       : storageGiB !== parseGiB(input.currentStorageGiB);
 
-  const maxCrash = crashLimit(input.form.maxCrash);
+  const maxCrash = countUpTo(input.form.maxCrash, MAX_CRASH_RESTARTS);
+  const startTimeout = countUpTo(input.form.startTimeout, MAX_START_TIMEOUT_MINUTES);
+  const startTimeoutChanged = !input.systemService && input.form.startTimeout.trim() !== input.currentStartTimeout;
   const maxCrashChanged = input.form.crashRestart && input.form.maxCrash.trim() !== input.currentMaxCrash;
   const notifyChanges = NOTIFY_KEYS.filter((k) => input.form.notify[k] !== input.currentNotify[k]);
   const recoveryChanged =
@@ -189,6 +200,7 @@ export function evaluateServerFormState(input: {
     input.extraPortsChanged ||
     Object.keys(input.startupChanges).length > 0 ||
     recoveryChanged ||
+    startTimeoutChanged ||
     input.tagsChanged ||
     displayName !== input.currentDisplayName ||
     input.form.autostartPolicy !== input.currentPolicy ||
@@ -208,6 +220,7 @@ export function evaluateServerFormState(input: {
     (!memoryChanged || memoryOk) &&
     (!storageChanged || storageOk) &&
     (!maxCrashChanged || maxCrash !== null) &&
+    (!startTimeoutChanged || startTimeout !== null) &&
     (!input.extraPortsChanged || input.extraPortsOk) &&
     !input.submitting &&
     (!imageChanged || input.imageConfirmed) &&
@@ -231,6 +244,8 @@ export function evaluateServerFormState(input: {
     storageChanged,
     maxCrash,
     maxCrashChanged,
+    startTimeout,
+    startTimeoutChanged,
     notifyChanges,
     hasChanges,
     canSubmit,
@@ -262,6 +277,8 @@ export function buildServerPatchPayload(input: {
   currentCrashRestart: boolean;
   maxCrashChanged: boolean;
   maxCrash: number | null;
+  startTimeoutChanged: boolean;
+  startTimeout: number | null;
   notifyChanges: readonly (typeof NOTIFY_KEYS)[number][];
   extraPortsChanged: boolean;
   extraPorts: ServerExtraPort[];
@@ -291,6 +308,7 @@ export function buildServerPatchPayload(input: {
   if (input.cpu !== input.currentCpu) {
     payload.resources = { cpu: input.cpu };
   }
+  if (input.startTimeoutChanged && input.startTimeout !== null) payload.startTimeoutSeconds = input.startTimeout * 60;
   if (!input.systemService) {
     if (input.form.idleStop !== input.currentIdleStop) payload.idleStopSeconds = Number(input.form.idleStop);
     if (input.form.idleAction !== input.currentIdleAction) payload.idleAction = input.form.idleAction;

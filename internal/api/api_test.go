@@ -2704,6 +2704,9 @@ func (c *fakeCluster) PatchServerSpec(_ context.Context, n string, p ServerSpecP
 	if p.MaxCrashRestarts != nil {
 		info.MaxCrashRestarts = *p.MaxCrashRestarts
 	}
+	if p.StartTimeoutSeconds != nil {
+		info.StartTimeoutSeconds = *p.StartTimeoutSeconds
+	}
 	if p.NotifyStarted != nil {
 		info.Notify.Started = *p.NotifyStarted
 	}

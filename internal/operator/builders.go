@@ -144,10 +144,10 @@ func readinessProbe(server *v1alpha1.MinecraftServer) *corev1.Probe {
 	}
 }
 
-// startupProbe outlasts operator startup timeout and initial backoff so kubelet cannot create an uncounted restart loop.
+// startupProbe outlasts any selectable start time limit, so only the operator restarts a slow start and saving a new limit keeps the pod.
 func startupProbe(server *v1alpha1.MinecraftServer) *corev1.Probe {
 	const period = 10
-	budget := startupTimeout(server) + autoRestartBaseBackoff
+	budget := max(startupTimeout(server), time.Duration(v1alpha1.MaxStartTimeoutSeconds)*time.Second) + autoRestartBaseBackoff
 	return &corev1.Probe{
 		ProbeHandler:     healthHandler(server),
 		PeriodSeconds:    period,

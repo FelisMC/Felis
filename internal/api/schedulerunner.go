@@ -506,8 +506,8 @@ func (a *API) advanceSettling(ctx context.Context, s *Schedule, pos RunPos, wait
 		return a.stepDone(ctx, s, pos, "")
 	case info.Phase == string(v1alpha1.PhaseFailed):
 		return a.endRun(ctx, s, pos, ScheduleFailed, "the server failed to start")
-	case waited >= startWait:
-		return a.endRun(ctx, s, pos, ScheduleFailed, "the server did not become ready within 15 minutes")
+	case waited >= max(startWait, time.Duration(info.StartTimeoutSeconds)*time.Second):
+		return a.endRun(ctx, s, pos, ScheduleFailed, "the server did not become ready in time")
 	}
 	return nil
 }

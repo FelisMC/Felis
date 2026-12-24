@@ -20,6 +20,7 @@ import {
   NO_TAGS,
   policyOptions,
   resolveOwnerLabel,
+  startTimeoutText,
   type EditServerForm,
 } from "./server-config/config.utils";
 import { GeneralAndSoftwareSection } from "./server-config/GeneralAndSoftwareSection";
@@ -51,6 +52,7 @@ export interface ServerConfigProps {
   currentCrashRestart?: boolean;
   currentMaxCrashRestarts?: number;
   currentNotify?: ServerNotify;
+  currentStartTimeoutSeconds?: number;
   currentExtraPorts?: ServerExtraPort[];
   currentExtraPortsPending?: boolean;
   /** owner edits a server of the caller's own (PATCH /me/servers/{name}), without an image and within their quota; admin is the staff patch. */
@@ -78,6 +80,7 @@ export function ServerConfigForm({
   currentCrashRestart = true,
   currentMaxCrashRestarts = 3,
   currentNotify = DEFAULT_NOTIFY,
+  currentStartTimeoutSeconds = 300,
   currentExtraPorts,
   currentExtraPortsPending = false,
   mode = "admin",
@@ -94,6 +97,7 @@ export function ServerConfigForm({
 }) {
   const currentIdleStop = String(currentIdleStopSeconds);
   const currentMaxCrash = String(currentMaxCrashRestarts);
+  const currentStartTimeout = startTimeoutText(currentStartTimeoutSeconds);
   const { started: notifyStarted, stopped: notifyStopped, problems: notifyProblems } = currentNotify;
   const { t } = useTranslation("servers");
   const { features } = useFeatures();
@@ -134,6 +138,7 @@ export function ServerConfigForm({
     crashRestart: currentCrashRestart,
     maxCrash: currentMaxCrash,
     notify: { started: notifyStarted, stopped: notifyStopped, problems: notifyProblems },
+    startTimeout: currentStartTimeout,
   });
   const [imageConfirmed, setImageConfirmed] = useState(false);
 
@@ -156,6 +161,7 @@ export function ServerConfigForm({
       crashRestart: currentCrashRestart,
       maxCrash: currentMaxCrash,
       notify: { started: notifyStarted, stopped: notifyStopped, problems: notifyProblems },
+      startTimeout: currentStartTimeout,
     });
     setTagDraft("");
     setError(null);
@@ -169,7 +175,7 @@ export function ServerConfigForm({
   }, [
     currentDisplayName, tagsKey, currentPolicy, currentImage, currentMemoryGiB, currentStorageGiB,
     currentCpu, currentIdleStop, currentIdleAction, softwareKey, currentResume, currentCrashRestart,
-    currentMaxCrash, notifyStarted, notifyStopped, notifyProblems, setError,
+    currentMaxCrash, notifyStarted, notifyStopped, notifyProblems, currentStartTimeout, setError,
   ]);
   useEffect(() => resetForm(), [resetForm]);
 
@@ -201,6 +207,7 @@ export function ServerConfigForm({
     currentCrashRestart,
     currentMaxCrash,
     currentNotify,
+    currentStartTimeout,
     tagsChanged,
     tagError,
     extraPortsChanged: drafts.extraPortsChanged,
@@ -239,6 +246,8 @@ export function ServerConfigForm({
       currentCrashRestart,
       maxCrashChanged: state.maxCrashChanged,
       maxCrash: state.maxCrash,
+      startTimeoutChanged: state.startTimeoutChanged,
+      startTimeout: state.startTimeout,
       notifyChanges: state.notifyChanges,
       extraPortsChanged: drafts.extraPortsChanged,
       extraPorts: drafts.extraPorts,
@@ -326,6 +335,7 @@ export function ServerConfigForm({
           playerCountUnknown={playerCountUnknown}
           maxCrashChanged={state.maxCrashChanged}
           maxCrash={state.maxCrash}
+          startTimeoutOk={!state.startTimeoutChanged || state.startTimeout !== null}
         />
 
         <NetworkAndStartupSection
