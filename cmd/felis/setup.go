@@ -1,15 +1,18 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -53,20 +56,29 @@ func cmdSetup(args []string, stdout, stderr io.Writer) int {
 }
 
 func setupPanelURL(cfg *config.Config, fallbackHost string) string {
-	host := defaultAdminHostname(cfg.Server.RootDomain, cfg.Auth.AdminHostname)
-	if host == "" {
-		host = strings.TrimSpace(fallbackHost)
-	}
-	if host == "" {
-		host = strings.TrimSpace(os.Getenv("FELIS_HOST_IP"))
-	}
+	host := cmp.Or(defaultAdminHostname(cfg.Server.RootDomain, cfg.Auth.AdminHostname), strings.TrimSpace(fallbackHost), consoleAddress())
 	if host == "" {
 		return ""
 	}
 	if cfg.Auth.DirectAccess() {
-		return fmt.Sprintf("https://%s:%d", host, setupPanelNodePort())
+		return "https://" + net.JoinHostPort(host, strconv.Itoa(setupPanelNodePort()))
 	}
 	return "https://" + host
+}
+
+var sharedAddressSpace = netip.MustParsePrefix("100.64.0.0/10")
+
+// privateHost returns the host of a link when it is an address the internet cannot reach.
+func privateHost(link string) string {
+	u, err := url.Parse(link)
+	if err != nil {
+		return ""
+	}
+	addr, err := netip.ParseAddr(u.Hostname())
+	if err != nil || !addr.IsPrivate() && !sharedAddressSpace.Contains(addr) {
+		return ""
+	}
+	return addr.String()
 }
 
 func runHeadlessSetup(ctx context.Context, repo ownerStore, panelURL, osUser string, adminExists, newLink bool, stdout io.Writer) error {
@@ -91,6 +103,10 @@ func runHeadlessSetup(ctx context.Context, repo ownerStore, panelURL, osUser str
 	if ipURL := directIPSetupURL(out.setupTokenURL); ipURL != "" {
 		fmt.Fprintf(stdout, "If DNS for that hostname is unavailable, open by IP directly:\n\n    %s\n\n", ipURL)
 	}
+	if host := privateHost(out.setupTokenURL); host != "" {
+		fmt.Fprintf(stdout, "The address %s is private. From outside this network, open the link with this host's public IP address instead, or run: sudo felis setup-link -new-link -public-host <public IP>\n", host)
+		fmt.Fprintln(stdout, "To use that address in every link, rerun the installer with --public-ip <public IP>.")
+	}
 	fmt.Fprintln(stdout, "The local HTTPS certificate is self-signed; accept the browser warning on first visit.")
 	if out.auditErr != nil {
 		fmt.Fprintf(stdout, "WARNING: the accountability audit row was NOT written: %v\n", out.auditErr)
@@ -109,32 +125,12 @@ func directIPSetupURL(rawURL string) string {
 	if port == "" || net.ParseIP(host) != nil {
 		return ""
 	}
-	ip := strings.TrimSpace(os.Getenv("FELIS_HOST_IP"))
-	if ip == "" {
-		ip = firstNonLoopbackIPv4()
-	}
+	ip := consoleAddress()
 	if ip == "" {
 		return ""
 	}
 	u.Host = net.JoinHostPort(ip, port)
 	return u.String()
-}
-
-func firstNonLoopbackIPv4() string {
-	addrs, err := net.InterfaceAddrs()
-	if err != nil {
-		return ""
-	}
-	for _, a := range addrs {
-		ipNet, ok := a.(*net.IPNet)
-		if !ok || ipNet.IP == nil || ipNet.IP.IsLoopback() {
-			continue
-		}
-		if v4 := ipNet.IP.To4(); v4 != nil {
-			return v4.String()
-		}
-	}
-	return ""
 }
 
 // provisionSystemServers prints its failures, so setup still reaches the panel link.

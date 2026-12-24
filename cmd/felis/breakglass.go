@@ -101,7 +101,7 @@ func cmdBreakGlass(args []string, stdout, stderr io.Writer) int {
 		}
 		return mailsettings.Parse(raw)
 	}, hostRecoveryMailer(cfg.SMTP, hostSMTPPasswordPath, platform.DefaultControlNamespace)), host: host,
-		console: setupPanelURL(cfg, firstNonLoopbackIPv4())}
+		console: setupPanelURL(cfg, "")}
 
 	res, err := runBreakGlassTUI(newRootModel(ctx, repo, cfg.K8s.Namespace, accountableOSUser(), adminExists, recovery))
 	if err != nil {

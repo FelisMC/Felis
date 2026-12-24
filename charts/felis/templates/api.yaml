@@ -93,6 +93,13 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: status.hostIP
+            {{- $publicAddress := .Values.access.publicAddress | default .Values.access.detectedAddress }}
+            {{- if and $publicAddress (ne $publicAddress "none") }}
+            - name: FELIS_PUBLIC_ADDRESS
+              value: {{ $publicAddress | quote }}
+            {{- end }}
+            - name: FELIS_PANEL_NODEPORT
+              value: {{ .Values.access.panelNodePort | quote }}
             - name: FELIS_NODE_NAME
               valueFrom:
                 fieldRef:

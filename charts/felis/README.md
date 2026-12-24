@@ -66,6 +66,8 @@ sudo felis node join
 
 Then approve the worker node in the Felis Web panel (**Nodes -> Approve**).
 
+Rerunning the worker install command on a joined worker updates its k3s; the node stays joined and needs no new token or approval.
+
 ## 5. Felis-nano (No k3s Required)
 
 Use `deploy/nano/docker-compose.yml` for standalone multi-Yggdrasil login control.

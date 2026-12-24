@@ -23,6 +23,10 @@ access:
   panelHostname: ""
   adminHostname: ""
   panelNodePort: 30443
+  # Public IPv4 address for links when no domain is set; "none" uses the node address.
+  publicAddress: ""
+  # Written by the installer from the cloud provider's metadata.
+  detectedAddress: ""
   clientIPHeader: ""
   # Add external reverse-proxy CIDRs/IPs when mode is "reverse-proxy" and traffic does not arrive via the k3s CNI gateway.
   trustedProxies: []

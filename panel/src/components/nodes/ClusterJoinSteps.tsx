@@ -1,19 +1,32 @@
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 
+export const CLUSTER_UPGRADE_ID = "cluster-worker-upgrade";
+
+const WORKER_INSTALL =
+  "curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --worker";
+
 const steps: { key: string; commands: string[] }[] = [
   { key: "node_control_cluster_step_allow", commands: ["sudo felis node allow-peer <worker-ip>"] },
   { key: "node_control_cluster_step_token", commands: ["sudo felis node token --out /root/worker.token"] },
   {
     key: "node_control_cluster_step_join",
     commands: [
-      "curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --worker",
+      WORKER_INSTALL,
       "sudo felis node join --server https://<controller-ip>:6443 --token-file /root/worker.token",
     ],
   },
   { key: "node_control_cluster_step_rerun", commands: [] },
   { key: "node_control_cluster_step_approve", commands: [] },
 ];
+
+function Command({ children }: { children: string }) {
+  return (
+    <pre className="overflow-x-auto rounded-md bg-muted px-3 py-2 font-mono text-xs">
+      <code>{children}</code>
+    </pre>
+  );
+}
 
 export function ClusterJoinSteps({ runbook }: { runbook: string }) {
   const { t } = useTranslation("admin");
@@ -25,14 +38,16 @@ export function ClusterJoinSteps({ runbook }: { runbook: string }) {
           <li key={step.key} className="space-y-1.5">
             <p>{t(step.key)}</p>
             {step.commands.map((command) => (
-              <pre key={command} className="overflow-x-auto rounded-md bg-muted px-3 py-2 font-mono text-xs">
-                <code>{command}</code>
-              </pre>
+              <Command key={command}>{command}</Command>
             ))}
           </li>
         ))}
       </ol>
-      <p className="text-sm leading-relaxed text-muted-foreground">{t("node_control_cluster_upgrade")}</p>
+      <div id={CLUSTER_UPGRADE_ID} className="space-y-1.5 border-t border-border pt-3">
+        <h3 className="text-sm font-medium">{t("node_control_cluster_upgrade_title")}</h3>
+        <p className="text-sm leading-relaxed text-muted-foreground">{t("node_control_cluster_upgrade")}</p>
+        <Command>{WORKER_INSTALL}</Command>
+      </div>
       <Button asChild variant="outline" size="sm">
         <a href={`${runbook}#add-workers`} target="_blank" rel="noopener noreferrer">{t("platform_distribution_runbook")}</a>
       </Button>

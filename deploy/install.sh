@@ -7,9 +7,15 @@ usage() {
 Controller:
   curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash
   curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --dev [--accept-eula]
+--version vX.Y.Z installs that release (default: the latest one); --dev installs the current build of main.
+--public-ip <IPv4|none> names the public address panel links use when no domain is set (default: read from the cloud provider's metadata when the host only has a private address).
+--no-swap leaves the host's swap as it is (default: create a swap file when the host has none, so idle servers can hibernate).
 
 Worker (installs k3s-agent binary + felis CLI only; bind later with `sudo felis node join`):
   curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --worker
+  ... | sudo bash -s -- --worker --version vX.Y.Z --cli-sha256 <sha256>
+--cli-sha256 checks the felis CLI against the checksum `sudo felis node token` prints on the controller; it needs that controller's --version.
+Rerunning the worker command on a joined worker updates its k3s; it stays joined.
 Rerunning the controller command after a worker joins turns on multi-node mode.
 
 Controller high availability (fresh installs; three or more controllers):
@@ -39,6 +45,13 @@ K3S_INSTALL_SHA256="${FELIS_K3S_INSTALL_SHA256:-$DEFAULT_K3S_INSTALL_SHA256}"
 FELIS_REPO="${FELIS_REPO:-FelisMC/Felis}"
 CLI_SHA256="${FELIS_CLI_SHA256:-}"
 ACCEPT_EULA="${FELIS_ACCEPT_EULA:-false}"
+PUBLIC_IP="${FELIS_PUBLIC_IP:-}"
+NO_SWAP="${FELIS_NO_SWAP:-false}"
+NO_SWAP_MARK=/var/lib/felis/no-swap
+SWAP_DIR=/var/lib/felis/swap
+SWAP_FILE="${SWAP_DIR}/swapfile"
+SWAP_UNIT=var-lib-felis-swap-swapfile.swap
+SWAPPINESS_FILE=/etc/sysctl.d/99-zz-felis-swappiness.conf
 # HA_MODE is "init" for the first controller of a highly available cluster and "join" for each further one.
 HA_MODE=""
 JOIN_SERVER=""
@@ -66,6 +79,8 @@ while [ "$#" -gt 0 ]; do
       ;;
     --worker) MODE="worker"; shift ;;
     --accept-eula) ACCEPT_EULA="true"; shift ;;
+    --public-ip) PUBLIC_IP="${2:?--public-ip requires an IPv4 address or none}"; shift 2 ;;
+    --no-swap) NO_SWAP="true"; shift ;;
     --cli-sha256) CLI_SHA256="${2:?--cli-sha256 requires the felis CLI checksum the controller printed}"; shift 2 ;;
     --ha) HA_MODE="init"; shift ;;
     --join-controller) HA_MODE="join"; shift ;;
@@ -90,6 +105,25 @@ case "$ACCEPT_EULA" in
   true|false) ;;
   *) die "invalid FELIS_ACCEPT_EULA ${ACCEPT_EULA}; expected true or false" ;;
 esac
+case "$NO_SWAP" in
+  true|false) ;;
+  *) die "invalid FELIS_NO_SWAP ${NO_SWAP}; expected true or false" ;;
+esac
+
+is_ipv4() {
+  local octet='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+  [[ "$1" =~ ^${octet}(\.${octet}){3}$ ]]
+}
+
+# is_private_ipv4 succeeds for the private and carrier-grade NAT ranges.
+is_private_ipv4() {
+  [[ "$1" =~ ^(10|192\.168|172\.(1[6-9]|2[0-9]|3[01])|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))\. ]]
+}
+
+if [ -n "$PUBLIC_IP" ]; then
+  [ "$PUBLIC_IP" = "none" ] || is_ipv4 "$PUBLIC_IP" || die "--public-ip ${PUBLIC_IP} is neither an IPv4 address nor none"
+  [ "$MODE" = "controller" ] || die "--public-ip goes with a controller; leave out --worker"
+fi
 [[ "$FELIS_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "invalid FELIS_REPO ${FELIS_REPO}; expected owner/name"
 if [ -n "$CLI_SHA256" ]; then
   CLI_SHA256="${CLI_SHA256,,}"
@@ -174,20 +208,84 @@ firewalld_active() {
   command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld 2>/dev/null
 }
 
+# host_firewall names the firewall that filters connections to this host.
+host_firewall() {
+  if firewalld_active; then
+    printf 'firewalld\n'
+  elif command -v ufw >/dev/null 2>&1 && [[ "$(LC_ALL=C ufw status 2>/dev/null || true)" == "Status: active"* ]]; then
+    printf 'ufw\n'
+  elif { iptables -S INPUT 2>/dev/null || true; } | grep -E '^(-P INPUT DROP|-A INPUT -j (DROP|REJECT))' >/dev/null; then
+    printf 'filtered\n'
+  else
+    printf 'none\n'
+  fi
+}
+
+# panel_access names how the panel is served: tunnel, proxy or direct, which is also the state of a fresh host.
+panel_access() {
+  local type config
+  type="$(/usr/local/bin/k3s kubectl -n "$NAMESPACE" get service felis-api -o jsonpath='{.spec.type}' --request-timeout=10s 2>/dev/null || true)"
+  config="$(/usr/local/bin/k3s kubectl -n "$NAMESPACE" get secret felis-config -o jsonpath='{.data.felis\.toml}' --request-timeout=10s 2>/dev/null | base64 -d 2>/dev/null || true)"
+  if [ "$type" = "ClusterIP" ]; then
+    printf 'tunnel\n'
+  elif grep -E '^[[:space:]]*client_ip_header *= *"[^"]+"' <<< "$config" >/dev/null; then
+    printf 'proxy\n'
+  else
+    printf 'direct\n'
+  fi
+}
+
+# explain_firewall prints what a firewall the installer does not manage must admit; blocked Pod ranges keep felis-api from becoming Ready.
+explain_firewall() {
+  local rule rules=("allow from 10.42.0.0/16" "allow from 10.43.0.0/16")
+  if [ "$MODE" = "controller" ]; then
+    rules=("allow 25565/tcp" "${rules[@]}")
+    [ "$(panel_access)" != "direct" ] || rules=("allow 30443/tcp" "${rules[@]}")
+  fi
+  case "$(host_firewall)" in
+    ufw)
+      log "WARNING: ufw is active and the installer does not change it; run these commands so players, the panel and Felis itself can connect:"
+      for rule in "${rules[@]}"; do
+        log "  sudo ufw ${rule}"
+      done
+      ;;
+    filtered)
+      log "WARNING: iptables on this host rejects connections it has no rule for, and the installer does not change it; make it:"
+      for rule in "${rules[@]}"; do
+        log "  ${rule}"
+      done
+      ;;
+  esac
+  if [ "$MODE" = "worker" ]; then
+    log "open 8472/udp on this worker to your controllers only and keep it closed to the internet."
+    return 0
+  fi
+  log "For multi-node only: open 6443/tcp and 8472/udp to your workers only and keep both closed to the internet."
+  [ -z "$HA_MODE" ] || log "WARNING: open 6443/tcp, 2379-2380/tcp, 10250/tcp and 8472/udp between the controllers only."
+}
+
+# report_public_ports names what a cloud security group or router in front of this host must admit.
+report_public_ports() {
+  local port
+  port="$(/usr/local/bin/k3s kubectl -n "$NAMESPACE" get service felis-api -o jsonpath='{.spec.ports[0].nodePort}' 2>/dev/null || true)"
+  port="${port:-30443}"
+  case "$(panel_access)" in
+    tunnel) log "open to the internet: 25565/tcp (game); the panel is served through Cloudflare Tunnel and needs no open port." ;;
+    proxy) log "open to the internet: 25565/tcp (game), and 80/tcp and 443/tcp on the reverse proxy; let only the proxy reach ${port}/tcp." ;;
+    *) log "open to the internet, in the cloud provider's security group and any firewall in front of this host: 25565/tcp (game) and ${port}/tcp (panel)." ;;
+  esac
+  log "servers with extra ports also need the ports the panel shows (30000-32767)."
+}
+
 configure_firewalld_for_k3s() {
   local peer
   if ! firewalld_active; then
-    if [ "$MODE" = "controller" ]; then
-      log "WARNING: firewalld is not active. Open 6443/tcp and 8472/udp to your workers only and keep both closed to the internet."
-      [ -z "$HA_MODE" ] || log "WARNING: open 6443/tcp, 2379-2380/tcp, 10250/tcp and 8472/udp between the controllers only."
-    else
-      log "WARNING: firewalld is not active. Open 8472/udp to your controllers only and keep it closed to the internet."
-    fi
+    explain_firewall
     return 0
   fi
   log "configuring firewalld for k3s overlay..."
   if [ "$MODE" = "controller" ]; then
-    firewall_add --add-port=30443/tcp
+    [ "$(panel_access)" != "direct" ] || firewall_add --add-port=30443/tcp
     firewall_add --add-port=25565/tcp
   fi
   firewall_add --zone=trusted --add-source=10.42.0.0/16
@@ -205,6 +303,116 @@ configure_firewalld_for_k3s() {
   else
     log "VXLAN (8472/udp) remains closed publicly; 'felis node join' opens it to the controller."
   fi
+}
+
+# disk_swap_kb adds up the active swap, leaving out compressed memory.
+disk_swap_kb() {
+  awk 'NR > 1 && $1 !~ /^\/dev\/zram/ { sum += $3 } END { print sum + 0 }' /proc/swaps
+}
+
+# swap_file_mib prints the size of the swap file: as large as the memory, at most half of the free disk, leaving a fifth of the disk and 10 GiB free; 0 when 2 GiB do not fit.
+swap_file_mib() {
+  local want size avail reserve room
+  want=$(( $(awk '/^MemTotal:/ { print $2 }' /proc/meminfo) / 1024 ))
+  read -r size avail < <(df -P -m "$SWAP_DIR" | awk 'NR == 2 { print $2, $4 }')
+  reserve=$(( size / 5 ))
+  [ "$reserve" -ge 10240 ] || reserve=10240
+  room=$(( avail - reserve ))
+  [ "$room" -le "$(( avail / 2 ))" ] || room=$(( avail / 2 ))
+  [ "$want" -ge 2048 ] || want=2048
+  [ "$want" -le "$room" ] || want="$room"
+  [ "$want" -ge 2048 ] || want=0
+  printf '%s\n' "$want"
+}
+
+# make_swap_file creates a swap file of $1 MiB and has systemd use it now and at every boot.
+make_swap_file() {
+  local mib="$1"
+  if [ "$(stat -f -c %T "$SWAP_DIR")" = "btrfs" ]; then
+    btrfs filesystem mkswapfile --size "${mib}m" "$SWAP_FILE" >/dev/null 2>&1 || return 1
+  else
+    install -m 0600 /dev/null "$SWAP_FILE" || return 1
+    fallocate -l "${mib}M" "$SWAP_FILE" 2>/dev/null \
+      || dd if=/dev/zero of="$SWAP_FILE" bs=1M count="$mib" status=none 2>/dev/null || return 1
+    mkswap "$SWAP_FILE" >/dev/null 2>&1 || return 1
+  fi
+  printf '[Unit]\nDescription=Felis swap file\n\n[Swap]\nWhat=%s\n\n[Install]\nWantedBy=swap.target\n' "$SWAP_FILE" \
+    > "/etc/systemd/system/${SWAP_UNIT}"
+  systemctl daemon-reload && systemctl enable --now "$SWAP_UNIT" >/dev/null 2>&1
+}
+
+drop_swap_file() {
+  systemctl disable --now "$SWAP_UNIT" >/dev/null 2>&1 || true
+  swapoff "$SWAP_FILE" >/dev/null 2>&1 || true
+  rm -f "/etc/systemd/system/${SWAP_UNIT}" "$SWAP_FILE"
+  systemctl daemon-reload || true
+}
+
+# prepare_swap_dir makes the swap file's directory, on btrfs as its own subvolume because a snapshot of its parent fails otherwise.
+prepare_swap_dir() {
+  local parent="${SWAP_DIR%/*}"
+  [ ! -d "$SWAP_DIR" ] || return 0
+  mkdir -p "$parent" || return 1
+  if [ "$(stat -f -c %T "$parent")" = "btrfs" ]; then
+    btrfs subvolume create "$SWAP_DIR" >/dev/null 2>&1 || return 1
+  fi
+  install -d -m 0700 "$SWAP_DIR"
+}
+
+# ensure_swap_space creates a swap file on a host that has no swap on disk; a host that cannot hold one installs without it.
+ensure_swap_space() {
+  local have memory mib
+  if [ -f "/etc/systemd/system/${SWAP_UNIT}" ]; then
+    systemctl enable --now "$SWAP_UNIT" >/dev/null 2>&1 || log "WARNING: could not start ${SWAP_UNIT}; idle servers stop instead of hibernating. See: systemctl status ${SWAP_UNIT}"
+    return 0
+  fi
+  have=$(( $(disk_swap_kb) / 1024 ))
+  if [ "$have" -gt 0 ]; then
+    memory=$(( $(awk '/^MemTotal:/ { print $2 }' /proc/meminfo) / 1024 ))
+    [ "$have" -ge "$memory" ] \
+      || log "WARNING: swap is ${have} MiB, less than the ${memory} MiB of memory; an idle server that does not fit in it stops instead of hibernating."
+    return 0
+  fi
+  if systemd-detect-virt --container --quiet; then
+    log "WARNING: this host is a container and cannot add swap; idle servers stop instead of hibernating."
+    return 0
+  fi
+  if ! prepare_swap_dir; then
+    log "WARNING: could not create ${SWAP_DIR} for a swap file; idle servers stop instead of hibernating."
+    return 0
+  fi
+  mib="$(swap_file_mib)"
+  if [ "$mib" = 0 ]; then
+    log "WARNING: the disk has no room for a swap file; idle servers stop instead of hibernating."
+    return 0
+  fi
+  log "creating a ${mib} MiB swap file so idle servers can hibernate (skip with --no-swap)..."
+  if ! make_swap_file "$mib"; then
+    drop_swap_file
+    log "WARNING: this host could not use ${SWAP_FILE} as swap; idle servers stop instead of hibernating."
+  fi
+}
+
+# ensure_swappiness raises a vm.swappiness of 0, under which the kernel moves no server memory to swap.
+ensure_swappiness() {
+  [ "$(disk_swap_kb)" -gt 0 ] && [ "$(sysctl -n vm.swappiness 2>/dev/null || true)" = 0 ] || return 0
+  printf 'vm.swappiness = 60\n' > "$SWAPPINESS_FILE"
+  sysctl -q -p "$SWAPPINESS_FILE" || true
+  log "vm.swappiness was 0, which keeps swap unused; set it to 60 in ${SWAPPINESS_FILE}."
+}
+
+# ensure_swap leaves the host's swap alone once --no-swap was given, on later reruns too.
+ensure_swap() {
+  if [ "$NO_SWAP" = "true" ]; then
+    mkdir -p "${NO_SWAP_MARK%/*}"
+    : > "$NO_SWAP_MARK"
+  fi
+  if [ -e "$NO_SWAP_MARK" ]; then
+    log "leaving the host's swap as it is; delete ${NO_SWAP_MARK} and rerun to have a swap file created."
+    return 0
+  fi
+  ensure_swap_space
+  ensure_swappiness
 }
 
 install_shell_profile() {
@@ -747,13 +955,21 @@ elif systemctl cat k3s >/dev/null 2>&1; then
 fi
 
 configure_firewalld_for_k3s
+ensure_swap
 
 if [ "$MODE" = "worker" ]; then
   have="$(installed_k3s_version)"
   controller="$(controller_k3s_version)"
+  joined=false
+  if [ -f /var/lib/rancher/k3s/agent/kubelet.kubeconfig ]; then
+    joined=true
+    log "this worker has already joined a controller; updating its software."
+  fi
   if [ ! -x /usr/local/bin/k3s ]; then
     log "installing k3s agent binary ${K3S_VERSION} (not started yet)..."
     run_verified_k3s_installer worker
+  elif [ "$joined" = "true" ] && [ -z "$controller" ] && [ "$have" != "$K3S_VERSION" ]; then
+    log "WARNING: could not read the controller's k3s version; k3s on this worker stays at ${have}. Rerun once the controller answers."
   elif [ -n "$controller" ] && k3s_older "$controller" "$K3S_VERSION"; then
     log "WARNING: the controller runs k3s ${controller}, older than ${K3S_VERSION}; k3s on this worker stays at ${have} until the controller is updated first."
   elif k3s_update_allowed "$have"; then
@@ -764,10 +980,15 @@ if [ "$MODE" = "worker" ]; then
   fi
   install_shell_profile
   install_felis_cli
-  log "worker software installed."
-  log "next step — bind this worker to your controller:"
-  log "  sudo felis node join"
-  log "  (or: sudo felis node join --server https://<controller-ip>:6443 --token-file /path/to/token)"
+  if [ "$joined" = "true" ]; then
+    log "worker software updated; this worker stays joined and needs no new token or approval."
+  else
+    log "worker software installed."
+    log "next step — bind this worker to your controller:"
+    log "  sudo felis node join"
+    log "  (or: sudo felis node join --server https://<controller-ip>:6443 --token-file /path/to/token)"
+  fi
+  log "if a server on this worker uses extra ports, open the ports the panel shows (30000-32767) on this worker as well."
   exit 0
 fi
 
@@ -1059,12 +1280,64 @@ list_set_args() {
   sort -u | awk -v key="$1" 'NF { printf "--set\n%s[%d]=%s\n", key, n++, $0 }'
 }
 
+# metadata_get asks a cloud metadata service and prints nothing when it does not answer.
+metadata_get() {
+  curl -fsS --noproxy '*' --max-time 2 "$@" 2>/dev/null || true
+}
+
+# cloud_public_ipv4 prints this host's public address from its cloud provider; the hardware vendor picks the endpoint, since on any other network anyone could answer for it.
+cloud_public_ipv4() {
+  local dmi=/sys/class/dmi/id base=http://169.254.169.254 vendor token ip=""
+  vendor="$(cat "${dmi}/sys_vendor" "${dmi}/product_name" "${dmi}/chassis_asset_tag" 2>/dev/null || true)"
+  case "$vendor" in
+    *"Alibaba Cloud"*)
+      ip="$(metadata_get http://100.100.100.200/latest/meta-data/eipv4)"
+      ip="${ip:-$(metadata_get http://100.100.100.200/latest/meta-data/public-ipv4)}"
+      ;;
+    *"Tencent Cloud"*)
+      ip="$(metadata_get http://metadata.tencentyun.com/latest/meta-data/public-ipv4)"
+      ;;
+    *"Amazon EC2"*)
+      token="$(metadata_get -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' "${base}/latest/api/token")"
+      ip="$(metadata_get -H "X-aws-ec2-metadata-token: ${token}" "${base}/latest/meta-data/public-ipv4")"
+      ;;
+    *"Google Compute Engine"*)
+      ip="$(metadata_get -H 'Metadata-Flavor: Google' "${base}/computeMetadata/v1/instance/network-interfaces/0/access-configs/0/external-ip")"
+      ;;
+    # Azure sets this chassis asset tag on every virtual machine.
+    *7783-7084-3265-9085-8269-3286-77*)
+      ip="$(metadata_get -H 'Metadata: true' "${base}/metadata/instance/network/interface/0/ipv4/ipAddress/0/publicIpAddress?api-version=2021-02-01&format=text")"
+      ;;
+  esac
+  if is_ipv4 "$ip" && ! is_private_ipv4 "$ip" && [[ ! "$ip" =~ ^(0|127|169\.254|22[4-9]|2[345][0-9])\. ]]; then
+    printf '%s\n' "$ip"
+  fi
+}
+
+# public_address_args prints Helm flags that record the public address for panel links; under high availability no single host's address fits.
+public_address_args() {
+  local node_ip ip=""
+  if [ -n "$PUBLIC_IP" ]; then
+    printf '%s\n' --set-string "access.publicAddress=${PUBLIC_IP}"
+    return 0
+  fi
+  ! ha_installed || return 0
+  read -r node_ip < <(node_addresses node-role.kubernetes.io/control-plane) || return 0
+  if is_private_ipv4 "$node_ip"; then
+    ip="$(cloud_public_ipv4)"
+    [ -n "$ip" ] || return 0
+    log "using public address ${ip} from the cloud provider's metadata in panel links (change it with --public-ip)." >&2
+  fi
+  printf '%s\n' --set-string "access.detectedAddress=${ip}"
+}
+
 # server_egress_deny_args prints Helm flags that keep game servers off every address of this host and of each node, public ones included, and off the ranges the release already denies.
 server_egress_deny_args() {
   {
     helm get values felis -n "$NAMESPACE" -o json 2>/dev/null \
       | sed -n 's/.*"serverEgressDenyCIDRs":\[\([^]]*\)\].*/\1/p' | tr -d '" ' | tr ',' '\n' || true
     {
+      printf '%s\n' "${PUBLIC_ADDRESS_ARGS[@]+"${PUBLIC_ADDRESS_ARGS[@]##*=}"}"
       ip -o addr show scope global 2>/dev/null | awk '$3 == "inet" || $3 == "inet6" { split($4, a, "/"); print a[1] }'
       /usr/local/bin/k3s kubectl get nodes -o jsonpath='{range .items[*]}{range .status.addresses[*]}{.address}{"\n"}{end}{end}' 2>/dev/null
     } | host_cidrs
@@ -1118,6 +1391,7 @@ deploy_chart() {
 }
 
 WORKER_INSTALL=""
+mapfile -t PUBLIC_ADDRESS_ARGS < <(public_address_args)
 mapfile -t EGRESS_DENY_ARGS < <(server_egress_deny_args)
 mapfile -t DISTRIBUTED_ARGS < <(distributed_args)
 if ha_installed; then
@@ -1129,7 +1403,7 @@ HELM_EULA_ARGS=()
 if [ "$ACCEPT_EULA" = "true" ]; then
   HELM_EULA_ARGS=(--set "velocity.lobbyEula=true")
 fi
-HELM_ARGS=("${EGRESS_DENY_ARGS[@]}" "${DISTRIBUTED_ARGS[@]+"${DISTRIBUTED_ARGS[@]}"}" "${HELM_EULA_ARGS[@]+"${HELM_EULA_ARGS[@]}"}")
+HELM_ARGS=("${EGRESS_DENY_ARGS[@]}" "${PUBLIC_ADDRESS_ARGS[@]+"${PUBLIC_ADDRESS_ARGS[@]}"}" "${DISTRIBUTED_ARGS[@]+"${DISTRIBUTED_ARGS[@]}"}" "${HELM_EULA_ARGS[@]+"${HELM_EULA_ARGS[@]}"}")
 if [ "$CHANNEL" = "dev" ]; then
   log "deploying Felis (dev) via Helm..."
   # Builds of main publish charts 0.0.0-main.<UTC timestamp> that pin their images by digest; the range excludes release charts.
@@ -1231,9 +1505,10 @@ done
 
 log "generating one-time Web /setup link..."
 /usr/local/bin/felis setup-link
+report_public_ports
 
 log "done. Useful commands:"
-log "  felis setup-link   # regenerate one-time Web /setup link"
-log "  felis status       # check control-plane pods & services"
-log "  felis logs         # tail felis-api logs"
-log "  felis node token   # generate a worker join token"
+log "  sudo felis setup-link -new-link   # print a fresh one-time Web /setup link"
+log "  sudo felis status                 # check control-plane pods & services"
+log "  sudo felis logs                   # tail felis-api logs"
+log "  sudo felis node token             # generate a worker join token"

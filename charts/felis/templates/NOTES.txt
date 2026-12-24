@@ -9,10 +9,12 @@ Felis control plane has been deployed in namespace {{ .Release.Namespace }}.
 {{- if include "felis.tunnelMode" . }}
 
 3. Cloudflare Tunnel mode is active (origin NodePort is closed).
+   Open 25565/tcp (game) in the firewall and the cloud provider's security group.
    Recommended: add a Cloudflare Zero Trust Access policy in front of your admin hostname.
 {{- else }}
 
 3. Panel HTTPS NodePort: {{ .Values.access.panelNodePort }} (ExternalTrafficPolicy: Local)
+   Open 25565/tcp (game) and {{ .Values.access.panelNodePort }}/tcp (panel) in the firewall and the cloud provider's security group.
 {{- end }}
 
 4. To add a worker node:
@@ -22,3 +24,4 @@ Felis control plane has been deployed in namespace {{ .Release.Namespace }}.
      curl -fsSL https://raw.githubusercontent.com/FelisMC/Felis/main/deploy/install.sh | sudo bash -s -- --worker
      sudo felis node join
    Then approve the node in the Felis Web panel (Nodes -> Approve).
+   Rerunning the worker install command on a joined worker updates its k3s; the node stays joined.

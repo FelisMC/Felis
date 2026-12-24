@@ -11,6 +11,9 @@ DATA_DIR="${DATA_DIR:-/var/lib/felis}"
 RETAIN_DIR="${DATA_DIR}/retained"
 FELIS_CLI=/usr/local/bin/felis
 PROFILE_SCRIPT=/etc/profile.d/felis.sh
+SWAP_FILE=/var/lib/felis/swap/swapfile
+SWAP_UNIT=/etc/systemd/system/var-lib-felis-swap-swapfile.swap
+SWAPPINESS_FILE=/etc/sysctl.d/99-zz-felis-swappiness.conf
 K3S_BIN_DIR="${K3S_BIN_DIR:-/usr/local/bin}"
 K3S_STORAGE="${K3S_STORAGE:-/var/lib/rancher/k3s/storage}"
 K3S_CONFIG_DIR=/etc/rancher/k3s
@@ -174,6 +177,7 @@ print_plan() {
   log "this will remove from $(uname -n):"
   log "  ${FELIS_CLI}, ${PROFILE_SCRIPT}, the installer's k3s node settings (${K3S_CONFIG_DIR}/config.yaml.d/10-felis-*.yaml)"
   log "  and the firewalld openings for the panel (${PANEL_NODEPORT}/tcp) and the game port (${GAME_PORT}/tcp)"
+  ! swap_present || log "  the swap file the installer created (${SWAP_FILE})"
   case "$K3S_MODE" in
     keep)
       [ "$RELEASE" = 1 ] && log "  the Helm release felis: every Felis Pod stops, and game servers shut down and save their worlds"
@@ -364,19 +368,45 @@ remove_firewalld_rules() {
   fi
 }
 
+# swap_present also finds a swap file whose unit an interrupted install never wrote.
+swap_present() {
+  [ -e "$SWAP_UNIT" ] || [ -e "$SWAP_FILE" ]
+}
+
+# remove_swap takes back the installer's swap file, or leaves it active while free memory cannot hold what is in it.
+remove_swap() {
+  swap_present || return 0
+  local used free
+  used="$(awk -v file="$SWAP_FILE" '$1 == file { print $4 }' /proc/swaps)"
+  free="$(awk '/^MemAvailable:/ { print $2 }' /proc/meminfo)"
+  if [ "${used:-0}" -ge "$free" ] || { [ -e "$SWAP_UNIT" ] && ! systemctl stop "${SWAP_UNIT##*/}" >/dev/null 2>&1; }; then
+    warn "the swap file ${SWAP_FILE} is still in use and does not fit in free memory; it stays. Remove it after a restart: sudo systemctl disable --now ${SWAP_UNIT##*/} && sudo rm -r ${SWAP_UNIT} ${SWAP_FILE%/*}"
+    return 0
+  fi
+  systemctl disable "${SWAP_UNIT##*/}" >/dev/null 2>&1 || true
+  rm -f "$SWAP_UNIT" "$SWAP_FILE"
+  rmdir "${SWAP_FILE%/*}" 2>/dev/null || true
+  systemctl daemon-reload || true
+  ok "swap file removed"
+}
+
 remove_host_files() {
-  rm -f "$FELIS_CLI" "$PROFILE_SCRIPT" \
+  rm -f "$FELIS_CLI" "$PROFILE_SCRIPT" "$SWAPPINESS_FILE" \
     "${K3S_CONFIG_DIR}/config.yaml.d/10-felis-controller.yaml" \
     "${K3S_CONFIG_DIR}/config.yaml.d/10-felis-worker.yaml" \
     "${K3S_CONFIG_DIR}/felis-worker-token"
-  [ "$PURGE" = 0 ] || rm -rf "$DATA_DIR"
+  if [ "$PURGE" = 1 ] && [ -e "$SWAP_FILE" ]; then
+    find "$DATA_DIR" -mindepth 1 -maxdepth 1 ! -path "${SWAP_FILE%/*}" -exec rm -rf {} +
+  elif [ "$PURGE" = 1 ]; then
+    rm -rf "$DATA_DIR"
+  fi
   ok "${FELIS_CLI} and the installer's host settings removed"
 }
 
 main() {
   parse_args "$@"
   [ "$(id -u)" = 0 ] || die "run as root: sudo bash $0"
-  k3s_present || [ -e "$FELIS_CLI" ] || [ -e "$PROFILE_SCRIPT" ] \
+  k3s_present || [ -e "$FELIS_CLI" ] || [ -e "$PROFILE_SCRIPT" ] || swap_present \
     || die "no Felis install here (${K3S_BIN_DIR}/k3s, ${FELIS_CLI} and ${PROFILE_SCRIPT} are all absent)"
   SELF="$(node_name)"
   decide_k3s
@@ -410,6 +440,7 @@ main() {
     absent) ;;
   esac
   remove_firewalld_rules
+  remove_swap
   remove_host_files
 
   if [ "$HA" = 1 ] && [ "$K3S_MODE" = remove ] && [ "$PURGE" = 0 ]; then

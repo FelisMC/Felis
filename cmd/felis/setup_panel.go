@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"os"
 	"strconv"
 	"strings"
@@ -8,6 +9,11 @@ import (
 	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/platform"
 )
+
+// consoleAddress is the address panel links carry when no domain is set.
+func consoleAddress() string {
+	return cmp.Or(strings.TrimSpace(os.Getenv("FELIS_PUBLIC_ADDRESS")), strings.TrimSpace(os.Getenv("FELIS_HOST_IP")))
+}
 
 func setupPanelNodePort() int {
 	raw := strings.TrimSpace(os.Getenv("FELIS_PANEL_NODEPORT"))

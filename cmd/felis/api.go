@@ -186,7 +186,7 @@ func cmdAPI(args []string, stdout, stderr io.Writer) int {
 	}
 	cluster := api.NewK8sCluster(cl, cfg.K8s.Namespace).WithServerCache(serverCache, serversSynced).WithDistributed(distribution != nil, os.Getenv("FELIS_CONTROLLER_NODE"))
 	cluster.DiskWorldResolver = worldResolver
-	cluster.ExtraPortsPublicIP = cfg.Velocity.PublicIP
+	cluster.ExtraPortsPublicIP = cmp.Or(cfg.Velocity.PublicIP, os.Getenv("FELIS_PUBLIC_ADDRESS"))
 	wireDistributionBackupRecorder(distribution, archive, drv.DB(), stdout, stderr)
 
 	jobStatus := api.NewK8sJobStatus(cl, cfg.K8s.Namespace)
@@ -499,7 +499,7 @@ func buildAPIHandler(d apiBuildDeps, stderr io.Writer) (*api.API, error) {
 		AdminHostname:           cfg.Auth.AdminHostname,
 		PanelHostname:           cfg.Auth.PanelHostname,
 		PanelPort:               panelLinkPort(cfg.Auth),
-		HostAddress:             os.Getenv("FELIS_HOST_IP"),
+		HostAddress:             consoleAddress(),
 		WakeCooldown:            30 * time.Second,
 		BackupCooldown:          d.rcfg.ManualCooldown,
 		BackupStoreCap:          d.rcfg.MaxLocalBytes,

@@ -10,7 +10,7 @@ import { api, humanizeError } from "@/lib/api";
 import { JobStatus } from "@/lib/domain";
 import { useAsync, usePolling, useRefreshSignal } from "@/lib/hooks";
 import type { NodeControlRequest, NodeControlTask } from "@/lib/types";
-import { ClusterJoinSteps } from "./nodes/ClusterJoinSteps";
+import { CLUSTER_UPGRADE_ID, ClusterJoinSteps } from "./nodes/ClusterJoinSteps";
 import { NodeControlFields } from "./nodes/NodeControlFields";
 import { NodeTaskProgress } from "./nodes/NodeTaskProgress";
 
@@ -61,17 +61,23 @@ export function NodeControlPanel({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Inside the cluster the panel only approves nodes; joining or updating one runs on the hosts.
+  const inCluster = tasks.data?.actions !== undefined;
   const presetSeq = preset?.seq;
   const presetAction = preset?.action;
   const presetName = preset?.name;
   useEffect(() => {
     if (presetSeq === undefined || !presetAction) return;
+    if (inCluster && presetAction === "upgrade") {
+      document.getElementById(CLUSTER_UPGRADE_ID)?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
     if (presetAction === "enable") setEnabling(true);
     setAction(presetAction);
     setName(presetName ?? "");
     setConfirmed(false);
     setError(null);
-  }, [presetSeq, presetAction, presetName]);
+  }, [presetSeq, presetAction, presetName, inCluster]);
 
   const progress = useAsync(() => (id ? api.nodeTask(id) : Promise.resolve(null)), [id], { coalesce: true });
   const task = progress.data;
@@ -79,8 +85,6 @@ export function NodeControlPanel({
     tasks.data?.tasks.some((entry) => entry.state === JobStatus.Running) || task?.state === JobStatus.Running;
   const busy = submitting || !!running;
   const available = tasks.data?.available === true && !tasks.error && distributed !== null;
-  // Inside the cluster the panel only approves nodes; joining one runs on the hosts.
-  const inCluster = tasks.data?.actions !== undefined;
 
   useEffect(() => {
     if (distributed === null) return;
