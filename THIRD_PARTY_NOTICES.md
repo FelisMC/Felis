@@ -11,33 +11,33 @@ For GPL-3.0-only components, exact upstream source archives at the commits liste
 
 ## Velocity Proxy Stack
 
-### PaperMC Velocity (3.5.1)
+### PaperMC Velocity (4.4.1)
 
 - **License**: GPL-3.0-only (`deploy/licenses/GPL-3.0.txt`)
-- **Artifact SHA-256**: `b4e3164df5377346854dc6cb9e6a78022b1946ff69e89676313f5f6f1c6f0fb3`
-- **Corresponding Source (commit)**: https://github.com/PaperMC/Velocity/tree/4498f1e03d3ef8b2005bb19a430cc78665ea3923
-- **Corresponding Source (archive)**: https://github.com/PaperMC/Velocity/archive/4498f1e03d3ef8b2005bb19a430cc78665ea3923.tar.gz
+- **Artifact SHA-256**: `b42e65870c967e066c4ec464fcebfa115658facb676e0cce6077116b094e0b78`
+- **Corresponding Source (commit)**: https://github.com/PaperMC/Velocity/tree/5138b837334144ed45e0584ac96f87c174b7883d
+- **Corresponding Source (archive)**: https://github.com/PaperMC/Velocity/archive/5138b837334144ed45e0584ac96f87c174b7883d.tar.gz
 
-### ViaVersion (5.12.0)
-
-- **License**: GPL-3.0-only (`deploy/licenses/GPL-3.0.txt`)
-- **Artifact SHA-256**: `72c40a6a702d67f226fc9a0d8ad82aba1483fdabe2e6159bcdddb2dc070750b0`
-- **Corresponding Source (commit)**: https://github.com/ViaVersion/ViaVersion/tree/50aa9fa3adfd4e40d5133383efadd29ae437906a
-- **Corresponding Source (archive)**: https://github.com/ViaVersion/ViaVersion/archive/50aa9fa3adfd4e40d5133383efadd29ae437906a.tar.gz
-
-### ViaBackwards (5.12.0)
+### ViaVersion (5.13.2)
 
 - **License**: GPL-3.0-only (`deploy/licenses/GPL-3.0.txt`)
-- **Artifact SHA-256**: `194e9250224632274d7b3c17e411e031a9223c1863c6f5138d53c721f07ab78d`
-- **Corresponding Source (commit)**: https://github.com/ViaVersion/ViaBackwards/tree/321f708674eb8a2c12fcabc208e9aa6e1e413dc3
-- **Corresponding Source (archive)**: https://github.com/ViaVersion/ViaBackwards/archive/321f708674eb8a2c12fcabc208e9aa6e1e413dc3.tar.gz
+- **Artifact SHA-256**: `89272f936bc2248a0329a35962f1d8ef56ce0fb4f1bab203ecb6145502f4dc00`
+- **Corresponding Source (commit)**: https://github.com/ViaVersion/ViaVersion/tree/66d297686744a8ea195b136c948237bc608299e4
+- **Corresponding Source (archive)**: https://github.com/ViaVersion/ViaVersion/archive/66d297686744a8ea195b136c948237bc608299e4.tar.gz
 
-### ViaRewind (4.2.0)
+### ViaBackwards (5.13.2)
 
 - **License**: GPL-3.0-only (`deploy/licenses/GPL-3.0.txt`)
-- **Artifact SHA-256**: `d6634ba57bb82d5161c68dfb393571cdf40511a0beb1b04b8c7ed794a3532c6a`
-- **Corresponding Source (commit)**: https://github.com/ViaVersion/ViaRewind/tree/d8e474605353bc4c29486482acf49ae36ac2ed43
-- **Corresponding Source (archive)**: https://github.com/ViaVersion/ViaRewind/archive/d8e474605353bc4c29486482acf49ae36ac2ed43.tar.gz
+- **Artifact SHA-256**: `5fa205c1fc9d2c87553bae9ef6f97a1519f4c17c71b5438ae58a46ac0e600dc0`
+- **Corresponding Source (commit)**: https://github.com/ViaVersion/ViaBackwards/tree/c6f0041a73dabe8b627c6be5fcaf73c9ce4aa69d
+- **Corresponding Source (archive)**: https://github.com/ViaVersion/ViaBackwards/archive/c6f0041a73dabe8b627c6be5fcaf73c9ce4aa69d.tar.gz
+
+### ViaRewind (4.2.1)
+
+- **License**: GPL-3.0-only (`deploy/licenses/GPL-3.0.txt`)
+- **Artifact SHA-256**: `6a3e948325025d521c881fc1be55aca4069ad58e1e8eca00aea90f0c2d4f74a6`
+- **Corresponding Source (commit)**: https://github.com/ViaVersion/ViaRewind/tree/35dbcfc39929210f7adfb923c9fa931425e3f3da
+- **Corresponding Source (archive)**: https://github.com/ViaVersion/ViaRewind/archive/35dbcfc39929210f7adfb923c9fa931425e3f3da.tar.gz
 
 ## Login Space
 
@@ -53,9 +53,9 @@ For GPL-3.0-only components, exact upstream source archives at the commits liste
 ### PaperMC Paper (Minecraft 26.3)
 
 - **License**: GPL-3.0-only with contributor MIT permissions (`deploy/licenses/GPL-3.0.txt`, `deploy/licenses/Paper-LICENSE.txt`)
-- **Artifact SHA-256**: `49399919246cbf443efc8507447dc948eb7477c41be560b0e87e2a455aff824a`
-- **Corresponding Source (commit)**: https://github.com/PaperMC/Paper/tree/beac08f83f965f86453bb0ef2803329d1ae8f443
-- **Corresponding Source (archive)**: https://github.com/PaperMC/Paper/archive/beac08f83f965f86453bb0ef2803329d1ae8f443.tar.gz
+- **Artifact SHA-256**: `4f241ca112ac83c862ef6ccb06fa9b6f89a2e65a3ca20d0d3e0ab90815683a80`
+- **Corresponding Source (commit)**: https://github.com/PaperMC/Paper/tree/3ea487e49eb132f29170873cde9bf5816a4dfda3
+- **Corresponding Source (archive)**: https://github.com/PaperMC/Paper/archive/3ea487e49eb132f29170873cde9bf5816a4dfda3.tar.gz
 
 ### LuckPerms (5.5.95)
 

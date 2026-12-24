@@ -5,7 +5,7 @@ set -euo pipefail
 lock="$(cd "$(dirname "$0")" && pwd)/game-stack.lock"
 url="$(sed -n 's/^VELOCITY_JAR_URL=//p' "$lock")"
 sum="$(sed -n 's/^VELOCITY_JAR_SHA256=//p' "$lock")"
-java="${JAVA_HOME_21_X64:?the runner provides Java 21}/bin/java"
+java="${JAVA_HOME_25_X64:?the runner provides Java 25}/bin/java"
 dir="$(mktemp -d)"
 proxy=""
 trap '[ -z "$proxy" ] || kill "$proxy" 2>/dev/null || true; rm -rf "$dir"' EXIT

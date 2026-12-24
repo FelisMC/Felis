@@ -31,8 +31,8 @@ repositories {
 }
 
 dependencies {
-    // Must match PAPER_JAR_URL in deploy/game-stack.lock, which deploy/bootstrap_test.sh checks.
-    compileOnly 'io.papermc.paper:paper-api:26.3.build.40-alpha'
+    // Matches PAPER_JAR_URL in deploy/game-stack.lock.
+    compileOnly 'io.papermc.paper:paper-api:26.3.build.278-stable'
 }
 
 // Compile only lobby, codec, and experience classes; exclude API clients and credential configuration.

@@ -5,16 +5,8 @@ plugins {
 group = 'best.lolicon.felis'
 version = '0.1.0'
 
-// Compile against a released Velocity API supporting the installed stack, without bundling it.
-def velocityApi = findProperty('velocityApi') ?: '3.5.1'
-
-// Keep deployed bytecode at Java 21; the JDK 25 snapshot compatibility check is separate from release verification.
-def javaTarget = JavaVersion.toVersion(findProperty('javaTarget') ?: '21')
-
-java {
-    sourceCompatibility = javaTarget
-    targetCompatibility = javaTarget
-}
+// Matches VELOCITY_VERSION in deploy/game-stack.lock.
+def velocityApi = '4.4.1'
 
 repositories {
     // Maven Central is never asked for Velocity artifacts, so its rate limit cannot fail their lookup.
@@ -54,8 +46,15 @@ sourceSets {
     }
 }
 
+// The bytecode stays at Java 21 so proxies still on Velocity 3.5 can load the plugin.
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
+    options.release = 21
+}
+
+// velocity-api 4 is published for Java 25, which a release-21 compile refuses to resolve on its own.
+configurations.compileClasspath {
+    attributes.attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 25)
 }
 
 // plugins/test.sh runs routingTest.

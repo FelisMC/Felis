@@ -1,28 +1,21 @@
 plugins {
-    // Exact release, not a range, so builds are reproducible.
-    id 'net.minecraftforge.gradle' version '6.0.54'
+    id 'net.neoforged.moddev.legacyforge' version '2.0.151'
     id 'java'
 }
 
 group = 'best.lolicon.felis'
 version = '0.1.0'
 
-// MC 1.20.1 / Forge 47.x is a Java 17 line.
 java {
-    sourceCompatibility = JavaVersion.VERSION_17
-    targetCompatibility = JavaVersion.VERSION_17
-}
-
-minecraft {
-    mappings channel: 'official', version: '1.20.1'
+    toolchain.languageVersion = JavaLanguageVersion.of(25)
 }
 
 repositories {
     mavenCentral()
 }
 
-dependencies {
-    minecraft 'net.minecraftforge:forge:1.20.1-47.3.0'
+legacyForge {
+    version = '1.20.1-47.4.32'
 }
 
 // The shared link core is compiled in and reobfuscated with the mod.
@@ -35,6 +28,8 @@ sourceSets {
     }
 }
 
+// MC 1.20.1 runs on Java 17.
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
+    options.release = 17
 }

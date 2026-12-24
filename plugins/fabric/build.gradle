@@ -1,16 +1,10 @@
 plugins {
-    id 'fabric-loom' version '1.7.4'
+    id 'net.fabricmc.fabric-loom-remap' version '1.20.2'
     id 'java'
 }
 
 group = 'best.lolicon.felis'
 version = '0.1.0'
-
-// MC 1.20.1 is a Java 17 line.
-java {
-    sourceCompatibility = JavaVersion.VERSION_17
-    targetCompatibility = JavaVersion.VERSION_17
-}
 
 repositories {
     mavenCentral()
@@ -23,9 +17,9 @@ repositories {
 dependencies {
     minecraft 'com.mojang:minecraft:1.20.1'
     mappings loom.officialMojangMappings()
-    modImplementation 'net.fabricmc:fabric-loader:0.16.5'
+    modImplementation 'net.fabricmc:fabric-loader:0.20.1'
     // Provides fabric-command-api-v2 (CommandRegistrationCallback).
-    modImplementation 'net.fabricmc.fabric-api:fabric-api:0.92.2+1.20.1'
+    modImplementation 'net.fabricmc.fabric-api:fabric-api:0.92.13+1.20.1'
 }
 
 // The shared link core is compiled into the remapped jar.
@@ -38,6 +32,8 @@ sourceSets {
     }
 }
 
+// MC 1.20.1 runs on Java 17.
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
+    options.release = 17
 }

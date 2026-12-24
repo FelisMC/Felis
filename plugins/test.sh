@@ -7,7 +7,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-# adventure-api 4.26.1 is what velocity-api 3.5.1 resolves through its adventure-bom.
+# adventure-api 5.2.0 is what velocity-api 4.4.1 resolves through its adventure-bom.
 fetch() { # relpath sha256 -> path
   local rel="$1" want="$2" file base
   file="$work/$(basename "$rel")"
@@ -21,12 +21,10 @@ fetch() { # relpath sha256 -> path
   printf '%s  %s\n' "$want" "$file" | sha256sum -c - >&2
   printf '%s\n' "$file"
 }
-adventure_api="$(fetch "adventure-api/4.26.1/adventure-api-4.26.1.jar" \
-  551e536b9ea868f30e72c7900a309b35124ee7d4889fa3b3aed0910299751a26)"
-adventure_key="$(fetch "adventure-key/4.26.1/adventure-key-4.26.1.jar" \
-  eec172d63db77b40eb7abeeb25f65eedea89bd30264d057b68b12fecb731be5e)"
-examination_api="$(fetch "examination-api/1.3.0/examination-api-1.3.0.jar" \
-  c9237ffecb05428f6eff86216246ac70ce0b47b04c08ea7ca35020fde57f8492)"
+adventure_api="$(fetch "adventure-api/5.2.0/adventure-api-5.2.0.jar" \
+  7e52fe7190be3e87b3b3f71712cfa12315fcd27109f302a7b440c12f01fae827)"
+adventure_key="$(fetch "adventure-key/5.2.0/adventure-key-5.2.0.jar" \
+  0184d173200e2eef8fbc791f622d1d58fd459f8930c616b5a4fe79e83eda6c55)"
 
 echo "==> ControlRoundTripTest (felis:control codec, shared)"
 mkdir -p "$work/shared-classes"
@@ -112,14 +110,12 @@ java -cp "$work/velocity-classes" best.lolicon.felis.velocity.InviteBookTest
 
 echo "==> OpApprovalTest (a click cannot approve an operator sign-in, velocity)"
 mkdir -p "$work/op-classes"
-# Adventure signatures require examination-api at compile time; include adventure-key for event payloads.
-javac -cp "$adventure_api:$adventure_key:$examination_api" -d "$work/op-classes" \
+javac -cp "$adventure_api:$adventure_key" -d "$work/op-classes" \
   plugins/shared/src/main/java/best/lolicon/felis/link/*.java \
   plugins/velocity/src/main/java/best/lolicon/felis/velocity/OpApprovalCard.java \
   plugins/velocity/src/main/java/best/lolicon/felis/velocity/OpConfirmations.java \
   plugins/velocity/test/best/lolicon/felis/velocity/OpApprovalTest.java
-java -cp "$work/op-classes:$adventure_api:$adventure_key:$examination_api" \
-  best.lolicon.felis.velocity.OpApprovalTest
+java -cp "$work/op-classes:$adventure_api:$adventure_key" best.lolicon.felis.velocity.OpApprovalTest
 
 for module in velocity paper; do
   echo "==> plugins/$module: ./gradlew --no-daemon build"

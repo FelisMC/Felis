@@ -53,7 +53,7 @@ else
 fi
 
 cat > "$DIR/velocity.toml" <<EOF
-config-version = "2.7"
+config-version = "2.9"
 bind = "0.0.0.0:${PORT}"
 motd = "A Felis server"
 show-max-players = 100
@@ -67,7 +67,6 @@ forwarding-secret-file = "forwarding.secret"
 
 announce-forge = false
 kick-existing-players = false
-ping-passthrough = "disabled"
 enable-player-address-logging = true
 
 [servers]

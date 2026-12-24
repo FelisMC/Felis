@@ -5,7 +5,8 @@ set -Eeuo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LOCK="${here}/game-stack.lock"
 NOTICES="${here}/../THIRD_PARTY_NOTICES.md"
-VELOCITY_LATEST_MINOR="3.5.1"
+# Matches the velocity-api pin in plugins/velocity/build.gradle.
+VELOCITY_VERSION="4.4.1"
 check=0
 case "${1:-}" in
   --check) check=1 ;;
@@ -39,12 +40,14 @@ is_hex() {
   [[ "${#val}" -eq "$len" ]] && [[ "$val" =~ ^[0-9a-f]+$ ]]
 }
 
-papermc_latest_jar() {
+# papermc_stable_jar prints nothing for a version whose builds are all still alpha or beta.
+papermc_stable_jar() {
   local project="$1" version="$2" json line url sha commit
-  json="$(meta_get "https://fill.papermc.io/v3/projects/${project}/versions/${version}/builds/latest")" || return 1
+  json="$(meta_get "https://fill.papermc.io/v3/projects/${project}/versions/${version}/builds?channel=STABLE")" || return 1
+  [ "$json" != "[]" ] || return 0
   line="$(printf '%s' "$json" | python3 -c '
 import json, sys
-d = json.load(sys.stdin)
+d = json.load(sys.stdin)[0]
 srv = d.get("downloads", {}).get("server:default", {})
 url = srv.get("url", "")
 sha = srv.get("checksums", {}).get("sha256", "")
@@ -111,40 +114,37 @@ print(obj.get("type", ""), obj.get("sha", ""), obj.get("url", ""))
 }
 
 resolve_latest_game_jars() {
-  local ci="https://ci.loohpjames.com/job/Limbo/lastSuccessfulBuild" meta line build file commit base rest paper lp
-  log "resolving the newest LOOHP/Limbo CI build"
-  meta="$(meta_get "${ci}/api/json")" \
+  local ci="https://ci.loohpjames.com/job/Limbo" meta lines build file commit base rest paper="" lp
+  log "resolving the newest LOOHP/Limbo CI build whose Minecraft version has a stable Paper build"
+  meta="$(meta_get "${ci}/api/json?tree=builds%5Bnumber,result,artifacts%5BfileName%5D,actions%5BlastBuiltRevision%5BSHA1%5D%5D%5D")" \
     || die "could not read the LOOHP/Limbo CI build metadata"
-  line="$(printf '%s' "$meta" | python3 -c '
+  lines="$(printf '%s' "$meta" | python3 -c '
 import json, sys
-d = json.load(sys.stdin)
-build = d.get("number", "")
-jar = next((a.get("fileName", "") for a in d.get("artifacts", []) if a.get("fileName", "").startswith("Limbo-") and a.get("fileName", "").endswith(".jar")), "")
-sha = ""
-for act in d.get("actions", []):
-    rev = act.get("lastBuiltRevision")
-    if rev and rev.get("SHA1"):
-        sha = rev["SHA1"]
-        break
-print(build, jar, sha)
+for b in json.load(sys.stdin)["builds"]:
+    jar = next((a["fileName"] for a in b["artifacts"] if a["fileName"].startswith("Limbo-") and a["fileName"].endswith(".jar")), "")
+    sha = next((a["lastBuiltRevision"]["SHA1"] for a in b["actions"] if a.get("lastBuiltRevision")), "")
+    if b["result"] == "SUCCESS" and jar and sha:
+        print(b["number"], jar, sha)
 ')" || die "could not parse LOOHP/Limbo CI build metadata"
-  read -r build file commit <<< "$line"
-  [ -n "$build" ] && [ -n "$file" ] && is_hex "$commit" 40 || die "incomplete LOOHP/Limbo CI metadata"
-  ci="https://ci.loohpjames.com/job/Limbo/${build}"
+  while read -r build file commit; do
+    base="${file%.jar}"
+    MC_VERSION="${base##*-}"
+    paper="$(papermc_stable_jar paper "$MC_VERSION")" \
+      || die "could not resolve a Paper build for Minecraft ${MC_VERSION}"
+    [ -z "$paper" ] || break
+    log "Paper ${MC_VERSION} has no stable build yet"
+  done <<< "$lines"
+  [ -n "$paper" ] || die "no LOOHP/Limbo CI build matches a stable Paper build"
+  is_hex "$commit" 40 || die "invalid LOOHP/Limbo source commit: ${commit}"
 
-  base="${file%.jar}"
-  MC_VERSION="${base##*-}"
   rest="${base%-*}"
   LIMBO_VERSION="${rest#Limbo-}"
   [ -n "$MC_VERSION" ] && [ -n "$LIMBO_VERSION" ] || die "cannot parse Limbo artifact name: ${file}"
-  LIMBO_JAR_URL="${ci}/artifact/target/${file}"
-  LIMBO_SCHEM_URL="${ci}/artifact/spawn.schem"
+  LIMBO_JAR_URL="${ci}/${build}/artifact/target/${file}"
+  LIMBO_SCHEM_URL="${ci}/${build}/artifact/spawn.schem"
   # shellcheck disable=SC2034 # read back through ${!key} below
   LIMBO_SOURCE_COMMIT="$commit"
 
-  log "resolving the newest Paper ${MC_VERSION} build"
-  paper="$(papermc_latest_jar paper "$MC_VERSION")" \
-    || die "could not resolve a Paper build for Minecraft ${MC_VERSION}"
   # shellcheck disable=SC2034
   read -r PAPER_JAR_URL PAPER_JAR_SHA256 PAPER_SOURCE_COMMIT <<< "$paper"
 
@@ -165,11 +165,9 @@ print(build, jar, sha)
 }
 
 resolve_latest_game_jars
-log "resolving the newest Velocity ${VELOCITY_LATEST_MINOR} build"
-velocity="$(papermc_latest_jar velocity "$VELOCITY_LATEST_MINOR")" \
-  || die "no Velocity build for ${VELOCITY_LATEST_MINOR}"
-# shellcheck disable=SC2034
-VELOCITY_VERSION="$VELOCITY_LATEST_MINOR"
+log "resolving the newest Velocity ${VELOCITY_VERSION} build"
+velocity="$(papermc_stable_jar velocity "$VELOCITY_VERSION")" && [ -n "$velocity" ] \
+  || die "no stable Velocity build for ${VELOCITY_VERSION}"
 # shellcheck disable=SC2034
 read -r VELOCITY_JAR_URL VELOCITY_JAR_SHA256 VELOCITY_SOURCE_COMMIT <<< "$velocity"
 
