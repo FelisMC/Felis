@@ -41,7 +41,7 @@
   "backup_store_full": "The backup store is full, so manual backups are paused — ask an administrator to free space.",
   "restore_unavailable": "Restoration is currently unavailable. Retry later.",
   "export_abandoned": "The download did not complete: the browser did not start it or left the page before it finished. Export the content again.",
-  "export_busy": "Export limits have been reached: one concurrent request per account, two across the platform, and six per account per hour. Retry after existing tasks complete or rate limits reset.",
+  "export_busy": "Export limits have been reached: one concurrent request per account, four across the platform, and twelve per account per hour. Retry after existing tasks complete or rate limits reset.",
   "export_expired": "The download link has expired or has already been used. Export the content again.",
   "export_not_ready": "Download preparation is incomplete. Retry later.",
   "export_unavailable": "World and backup downloads are not configured in this deployment. Contact an administrator.",

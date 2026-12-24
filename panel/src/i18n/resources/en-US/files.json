@@ -106,7 +106,7 @@
   "download_failed": "Download preparation failed.",
   "download_failed_because": "Download preparation failed: {{reason}}",
   "download_out_of_memory": "The packaging task terminated because its file list exceeded available memory. The download did not start. Split the content into smaller folders and download them separately.",
-  "download_busy": "File download limits have been reached: two concurrent requests per account, four across the platform, and thirty per account per hour. Retry after existing tasks complete or rate limits reset.",
+  "download_busy": "File download limits have been reached: four concurrent requests per account, eight across the platform, and 120 per account per hour. Retry after existing tasks complete or rate limits reset.",
   "secret_config_no_download": "config/paper-global.yml contains the shared proxy forwarding secret and cannot be downloaded.",
   "ops_label": "Background operations",
   "ops_refresh_failed": "Could not read the background operations: {{reason}}",

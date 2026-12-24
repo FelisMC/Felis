@@ -558,7 +558,7 @@
   "heartbeat_cleared": "The panel's heartbeat URL is removed; if the installer wrote one on the host, the watchdog uses that one.",
   "heartbeat_clear": "Remove heartbeat URL",
   "heartbeat_clear_confirm": "Once removed, the watchdog stops pinging this URL and the monitoring service alerts on the missing pings. Pause the check at the service as well.",
-  "heartbeat_footer": "The watchdog runs every two minutes.",
+  "heartbeat_footer": "The watchdog runs every five minutes.",
   "heartbeat_save": "Save heartbeat URL",
   "default_language_title": "Default interface language",
   "default_language_description": "Sets the interface language for new visitors and for users who have not chosen a language in the panel. A language chosen in the panel takes precedence. Notification emails remain bilingual.",
