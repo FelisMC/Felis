@@ -12,7 +12,7 @@ ARCHES="${FELIS_RELEASE_ARCHES:-amd64 arm64}"
 cd "$(dirname "$0")/.."
 
 # Keep in step with the Gradle image in deploy/{limbo,lobby,velocity}/Dockerfile and the plugin wrappers.
-PLUGIN_BUILD_IMAGE="gradle:9.9.3-jdk25@sha256:eac075c62b05b8129307dace8bdfd5da4e7c9c87ef0fc896324ef1608bab8742"
+PLUGIN_BUILD_IMAGE="gradle:9.9.4-jdk25@sha256:252142bf1c383d09281569bafad41e4cd4e5bb1e08f275fe3e735adb761e20e4"
 
 # lock_value reads one KEY=value line of deploy/game-stack.lock without sourcing it.
 lock_value() {

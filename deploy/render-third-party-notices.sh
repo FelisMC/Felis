@@ -168,11 +168,11 @@ EOF
 
 ## Base Container Images
 
-- **Eclipse Temurin JRE** (\`eclipse-temurin:21-jre\`, \`eclipse-temurin:25-jre\`): OpenJDK under GPL-2.0-only with Classpath Exception (source and build scripts at https://adoptium.net/ and https://github.com/adoptium/temurin-build) and Ubuntu base packages (sources via Ubuntu package archives).
+- **Eclipse Temurin JRE** (\`eclipse-temurin:25-jre\`): OpenJDK under GPL-2.0-only with Classpath Exception (source and build scripts at https://adoptium.net/ and https://github.com/adoptium/temurin-build) and Ubuntu base packages (sources via Ubuntu package archives).
 EOF
   if [ "$SCOPE" = "all" ]; then
     cat <<EOF
-- **Google Distroless Static** (\`gcr.io/distroless/static-debian12:nonroot\`): Debian 12 base files and CA certificates (sources via Debian snapshot/package archives at https://snapshot.debian.org/).
+- **Google Distroless Static** (\`gcr.io/distroless/static-debian13:nonroot\`): Debian 13 base files and CA certificates (sources via Debian snapshot/package archives at https://snapshot.debian.org/).
 EOF
   fi
 } > "$TMP"

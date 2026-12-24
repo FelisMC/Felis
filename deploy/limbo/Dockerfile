@@ -1,7 +1,7 @@
 # Lock Limbo artifacts; use game port 25565 and health port 8080, ready only after the first tick.
 
 # Build platform-independent plugin bytecode on the build architecture, with JDK 21+ for dependencies.
-FROM --platform=$BUILDPLATFORM gradle:9.9.3-jdk25@sha256:eac075c62b05b8129307dace8bdfd5da4e7c9c87ef0fc896324ef1608bab8742 AS plugin
+FROM --platform=$BUILDPLATFORM gradle:9.9.4-jdk25@sha256:252142bf1c383d09281569bafad41e4cd4e5bb1e08f275fe3e735adb761e20e4 AS plugin
 WORKDIR /src
 # Include the shared link sources alongside the Limbo module so they compile into its JAR.
 COPY plugins/limbo/ ./plugins/limbo/
@@ -15,8 +15,7 @@ RUN if [ -z "${LIMBO_VERSION:-}" ]; then \
     && gradle --no-daemon --console=plain --init-script ../shared/build-progress.gradle -PlimboVersion="$LIMBO_VERSION" build \
     && cp build/libs/*.jar /felis-limbo.jar
 
-# The Limbo jar is Java 21 bytecode, so an older JRE cannot run it.
-FROM eclipse-temurin:21-jre@sha256:29a28010cbba870b62ada5c495c258393aef8476c9ba886059de4901024bbd6b
+FROM eclipse-temurin:25-jre@sha256:daac5882d913911e9e6a8636545b89fa774963a97a2f18f57825d288246ff15a
 ARG LIMBO_JAR_URL
 ARG LIMBO_JAR_SHA256
 ARG LIMBO_SCHEM_URL

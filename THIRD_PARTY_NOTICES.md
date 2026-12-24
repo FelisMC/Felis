@@ -66,5 +66,5 @@ For GPL-3.0-only components, exact upstream source archives at the commits liste
 
 ## Base Container Images
 
-- **Eclipse Temurin JRE** (`eclipse-temurin:21-jre`, `eclipse-temurin:25-jre`): OpenJDK under GPL-2.0-only with Classpath Exception (source and build scripts at https://adoptium.net/ and https://github.com/adoptium/temurin-build) and Ubuntu base packages (sources via Ubuntu package archives).
-- **Google Distroless Static** (`gcr.io/distroless/static-debian12:nonroot`): Debian 12 base files and CA certificates (sources via Debian snapshot/package archives at https://snapshot.debian.org/).
+- **Eclipse Temurin JRE** (`eclipse-temurin:25-jre`): OpenJDK under GPL-2.0-only with Classpath Exception (source and build scripts at https://adoptium.net/ and https://github.com/adoptium/temurin-build) and Ubuntu base packages (sources via Ubuntu package archives).
+- **Google Distroless Static** (`gcr.io/distroless/static-debian13:nonroot`): Debian 13 base files and CA certificates (sources via Debian snapshot/package archives at https://snapshot.debian.org/).

@@ -1,7 +1,7 @@
 # Workloads and host commands share /usr/local/bin/felis; imported images use non-latest tags for IfNotPresent.
 
 # Build on BUILDPLATFORM and cross-compile Go; keep the target runtime stage COPY-only to avoid QEMU.
-FROM --platform=$BUILDPLATFORM node:22-bookworm@sha256:9e8b1147e80ab337b0f2f41bfac690fea276ca07260da6131096cee403152d63 AS panel
+FROM --platform=$BUILDPLATFORM node:26-trixie@sha256:92161bd46fb90ae229ff170d73c37f231bb152f52d2264b72b8ac5d00c760f21 AS panel
 WORKDIR /panel
 COPY panel/package*.json ./
 RUN npm ci
@@ -24,7 +24,7 @@ RUN CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="${TARGETARCH:-$(go env GOARCH)}" \
     && install -d -m 0755 /out/licenses /out/licenses/felis \
     && install -m 0644 LICENSE /out/licenses/felis/LICENSE
 
-FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 LABEL org.opencontainers.image.source="https://github.com/FelisMC/Felis" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 ENV PATH=/usr/local/bin:/usr/bin:/bin
