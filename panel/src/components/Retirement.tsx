@@ -178,15 +178,16 @@ function RetireDialog({
   const { run, busy, message } = useAsyncAction();
   const [typed, setTyped] = useState("");
   const del = mode === "delete";
+  const confirmed = typed.trim() === name;
 
   function setOpen(open: boolean) {
     if (!open && !busy) onClose();
   }
 
   function confirm() {
-    if (typed !== name || busy) return;
+    if (!confirmed || busy) return;
     void run(async () => {
-      await api.retireServer(name, { confirm: typed, delete: del });
+      await api.retireServer(name, { confirm: name, delete: del });
       onClose();
       onDone();
     });
@@ -206,6 +207,7 @@ function RetireDialog({
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-2">
+          {label !== name && <p className="text-sm text-muted-foreground">{t("retire_target", { label, id: name })}</p>}
           <label htmlFor="retire-confirm" className="text-sm">
             {t("retire_confirm_label")} <code className="rounded bg-muted px-1 font-mono text-xs">{name}</code>
           </label>
@@ -225,7 +227,7 @@ function RetireDialog({
         <ConfirmFooter
           onCancel={() => setOpen(false)}
           onConfirm={confirm}
-          disabled={typed !== name}
+          disabled={!confirmed}
           loading={busy}
           cancelLabel={t("access_cancel")}
           confirmLabel={del ? t("retire_confirm_delete") : t("retire_confirm_release")}

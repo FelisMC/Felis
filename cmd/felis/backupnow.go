@@ -361,7 +361,7 @@ func (r *backupNowRun) executeWorlds(ctx context.Context, worlds []backupNowWorl
 		err := r.backUp(ctx, w.name)
 		if errors.Is(err, errBackupAPIUnreachable) {
 			fmt.Fprintf(r.out, "  %s: failed: %v\n", w.name, err)
-			fmt.Fprintln(r.out, "Stopped: nothing more can be backed up until felis-api answers (kubectl -n felis get pods).")
+			fmt.Fprintln(r.out, "Stopped: nothing more can be backed up until felis-api answers (sudo k3s kubectl -n felis get pods).")
 			failed++
 			break
 		}
@@ -416,7 +416,7 @@ func (r *backupNowRun) stopWorld(ctx context.Context, name string) (halted bool,
 			return true, nil
 		}
 		if time.Since(start) >= backupNowStopWait {
-			return true, fmt.Errorf("did not stop within %s (kubectl -n %s describe minecraftserver %s)", backupNowStopWait, r.ns, name)
+			return true, fmt.Errorf("did not stop within %s (sudo k3s kubectl -n %s describe minecraftserver %s)", backupNowStopWait, r.ns, name)
 		}
 		if err := waitCtx(ctx, backupNowPoll); err != nil {
 			return true, err
@@ -456,7 +456,7 @@ func (r *backupNowRun) backUp(ctx context.Context, name string) error {
 		case job == nil && seen != "":
 			return fmt.Errorf("its backup Job %s was deleted before it finished", seen)
 		case job == nil && time.Since(start) >= backupNowJobAppear:
-			return fmt.Errorf("felis-api accepted the backup, but no backup Job appeared within %s (kubectl -n %s get jobs)", backupNowJobAppear, r.ns)
+			return fmt.Errorf("felis-api accepted the backup, but no backup Job appeared within %s (sudo k3s kubectl -n %s get jobs)", backupNowJobAppear, r.ns)
 		case job != nil && job.State == "succeeded":
 			fmt.Fprintf(r.out, "  %s: archived in %s\n", name, time.Since(start).Round(time.Second))
 			return nil
@@ -465,7 +465,7 @@ func (r *backupNowRun) backUp(ctx context.Context, name string) error {
 			if msg == "" {
 				msg = "the backup Job failed"
 			}
-			return fmt.Errorf("%s (kubectl -n %s logs job/%s)", msg, r.ns, job.Name)
+			return fmt.Errorf("%s (sudo k3s kubectl -n %s logs job/%s)", msg, r.ns, job.Name)
 		case job != nil:
 			seen = job.Name
 		}

@@ -533,8 +533,7 @@ public final class FelisVelocityPlugin {
         }
         boolean zh = zh(source);
         if (!routingActive) {
-            source.sendMessage(Component.text(
-                    zh ? "Felis 路由已禁用。" : "Felis routing is disabled.", NamedTextColor.YELLOW));
+            source.sendMessage(routingDisabled(zh));
             return;
         }
         List<ServerView> servers = registry.all().stream()
@@ -1072,10 +1071,18 @@ public final class FelisVelocityPlugin {
     }
 
     private Component routingDisabled(boolean zh) {
-        return Component.text(
-                zh ? "此代理已禁用 Felis 路由" + (onlineMode ? "（未设置 root-domain）。" : "（离线模式）。")
-                   : "Felis routing is disabled on this proxy" + (onlineMode ? " (no root-domain set)." : " (offline mode)."),
-                NamedTextColor.YELLOW);
+        String text;
+        if (!onlineMode) {
+            text = zh ? "此代理处于离线模式，Felis 功能已禁用。"
+                      : "Felis is disabled on this proxy because it runs in offline mode.";
+        } else if (config.nano()) {
+            text = zh ? "Felis 在此代理上只负责登录，服务器与路由由代理自行管理。"
+                      : "Felis only handles sign-in on this proxy; the proxy keeps its own servers and routing.";
+        } else {
+            text = zh ? "此代理上的 Felis 路由未能启动，请联系管理员查看代理日志。"
+                      : "Felis routing did not start on this proxy. Ask an administrator to check the proxy log.";
+        }
+        return Component.text(text, NamedTextColor.YELLOW);
     }
 
     private boolean isSystemServer(String name) {

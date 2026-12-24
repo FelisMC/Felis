@@ -10,7 +10,7 @@ import (
 
 // Retirement records intent and stops the server; the reaper later archives and releases or deletes it.
 
-// retireRequest requires the server name as typed confirmation.
+// retireRequest requires the server ID as typed confirmation.
 type retireRequest struct {
 	Confirm string `json:"confirm"`
 	Delete  bool   `json:"delete"`
@@ -58,7 +58,7 @@ func (a *API) handleRetire(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Confirm != rec.Name {
 		writeError(w, r, newError(http.StatusBadRequest, "confirm_mismatch",
-			"type the server's name to confirm"))
+			"type the server's ID to confirm"))
 		return
 	}
 	if req.Delete && !a.entryDoesNotTarget(w, r, rec.Name) {

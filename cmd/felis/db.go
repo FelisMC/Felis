@@ -183,7 +183,7 @@ func dbBackup(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.Wr
 	if errors.Is(err, dbbackup.ErrServersMissing) {
 		// Return failure for incomplete server exports while preserving the usable database bundle.
 		fmt.Fprintf(stdout, "felis db backup: wrote %s\n", path)
-		fmt.Fprintf(stderr, "felis db backup: %v\n  a restore from %s brings back the database but no servers; check `k3s kubectl get minecraftservers -A`, then run `felis db backup` again\n", err, filepath.Base(path))
+		fmt.Fprintf(stderr, "felis db backup: %v\n  a restore from %s brings back the database but no servers; check `sudo k3s kubectl get minecraftservers -A`, then run `felis db backup` again\n", err, filepath.Base(path))
 		return 1
 	}
 	if err != nil {
@@ -253,7 +253,7 @@ func dbRestore(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.W
 	if err != nil {
 		fmt.Fprintf(stderr, "felis db restore: %v\n", err)
 		if errors.Is(err, dbbackup.ErrClientsConnected) {
-			fmt.Fprintln(stderr, "  kubectl -n felis scale deployment felis-api felis-operator --replicas=0")
+			fmt.Fprintln(stderr, "  sudo k3s kubectl -n felis scale deployment felis-api felis-operator --replicas=0")
 		}
 		return 1
 	}
@@ -263,7 +263,7 @@ func dbRestore(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.W
 	}
 	// Apply newer migrations after restore unless rolling back to the bundle's original release.
 	fmt.Fprintf(stdout, "  next: felis migrate up -config %s (skip it when rolling back to felis %s, which wrote this bundle)\n", *cfgPath, orUnknown(m.FelisVersion))
-	fmt.Fprintln(stdout, "        kubectl -n felis scale deployment felis-api felis-operator --replicas=1")
+	fmt.Fprintln(stdout, "        sudo k3s kubectl -n felis scale deployment felis-api felis-operator --replicas=1")
 	return 0
 }
 

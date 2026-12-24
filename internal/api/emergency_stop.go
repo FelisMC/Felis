@@ -69,7 +69,7 @@ func (a *API) handleEmergencyStop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if body.Confirm != name {
-		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "type the exact server name to confirm"))
+		writeError(w, r, newError(http.StatusBadRequest, "bad_request", "type the exact server ID to confirm"))
 		return
 	}
 	stopper, ok := a.Cluster.(interface {

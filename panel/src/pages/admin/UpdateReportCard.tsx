@@ -21,10 +21,10 @@ const STATE_STYLE: Record<UpdateComponentState, string> = {
 
 const COMPONENT_NAMES: Record<string, string> = { "felis-api": "Felis", velocity: "Velocity", jre: "Java", postgresql: "PostgreSQL" };
 
-const FIX_COMMANDS = ["sudo felis update --record", "journalctl -u felis-update-check -n 50 --no-pager"];
+const FIX_COMMANDS = ["sudo felis update --record", "sudo journalctl -u felis-update-check -n 50 --no-pager"];
 const CLUSTER_FIX_COMMANDS = [
-  "sudo kubectl -n felis create job felis-update-check-$(date +%s) --from=cronjob/felis-update-check",
-  "sudo kubectl -n felis logs -l app.kubernetes.io/component=update-check --tail=50",
+  "sudo k3s kubectl -n felis create job felis-update-check-$(date +%s) --from=cronjob/felis-update-check",
+  "sudo k3s kubectl -n felis logs -l app.kubernetes.io/component=update-check --tail=50",
 ];
 
 const GRID = "sm:grid sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)_minmax(0,1fr)_7.5rem] sm:items-center sm:gap-3";

@@ -164,8 +164,8 @@ func renderServerNotice(f *ServerEventFeed, events []ServerEvent, panel string) 
 		fmt.Fprintf(&zh, "在控制台查看：%s/servers/%s\n", panel, f.Name)
 		fmt.Fprintf(&en, "Open it in the console: %s/servers/%s\n", panel, f.Name)
 	}
-	zh.WriteString("通知设置位于服务器的“编辑”对话框。\n")
-	en.WriteString("Notification settings are in the server's Edit dialog.\n")
+	zh.WriteString("通知设置位于服务器页面的「设置」标签页。\n")
+	en.WriteString("Notification settings are in the Settings tab of the server's page.\n")
 	return subject, zh.String() + "\n" + en.String()
 }
 

@@ -243,8 +243,8 @@ func (p Plan) Message(host string, now time.Time) (subject, body string) {
 			fmt.Fprintf(&b, "  [%s] %s / %s\r\n", a.Severity, a.Summary, a.SummaryEN)
 		}
 	}
-	fmt.Fprintf(&b, "\r\n在主控上运行 `k3s kubectl -n felis logs -l app.kubernetes.io/component=watchdog --tail 40` 查看最近一次巡检的全部检查结果。\r\n"+
-		"Run `k3s kubectl -n felis logs -l app.kubernetes.io/component=watchdog --tail 40` on the controller for every check of the latest run.\r\n")
+	fmt.Fprintf(&b, "\r\n在主控上运行 `sudo k3s kubectl -n felis logs -l app.kubernetes.io/component=watchdog --tail 40` 查看最近一次巡检的全部检查结果。\r\n"+
+		"Run `sudo k3s kubectl -n felis logs -l app.kubernetes.io/component=watchdog --tail 40` on the controller for every check of the latest run.\r\n")
 	return subject, b.String()
 }
 

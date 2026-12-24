@@ -194,7 +194,7 @@ func (c Cluster) deployment(ctx context.Context, name, impact, impactEN string) 
 		Key: "deployment/" + name, Severity: Critical, For: controlPlaneFor,
 		Summary:   fmt.Sprintf("控制面组件 %s 没有可用副本（%d/%d 就绪）：%s", name, d.Status.ReadyReplicas, want, impact),
 		SummaryEN: fmt.Sprintf("control-plane Deployment %s has no available replica (%d/%d ready): %s", name, d.Status.ReadyReplicas, want, impactEN),
-		Hint:      fmt.Sprintf("kubectl -n %s get pods; kubectl -n %s logs deploy/%s --all-containers", c.ControlNamespace, c.ControlNamespace, name),
+		Hint:      fmt.Sprintf("sudo k3s kubectl -n %s get pods; sudo k3s kubectl -n %s logs deploy/%s --all-containers", c.ControlNamespace, c.ControlNamespace, name),
 	}, nil
 }
 
@@ -232,7 +232,7 @@ func velocityFinding(ns string, available, want int32) *Finding {
 		Key: "deployment/" + platform.VelocityName, Severity: Critical, For: controlPlaneFor,
 		Summary:   fmt.Sprintf("游戏代理 %s 没有可用副本（%d/%d 可用）：玩家无法进入游戏", platform.VelocityName, available, want),
 		SummaryEN: fmt.Sprintf("the game proxy %s has no available pod (%d/%d available): no player can join", platform.VelocityName, available, want),
-		Hint: fmt.Sprintf("kubectl -n %s get pods -l app.kubernetes.io/component=velocity -o wide; kubectl -n %s logs -l app.kubernetes.io/component=velocity --tail 200",
+		Hint: fmt.Sprintf("sudo k3s kubectl -n %s get pods -l app.kubernetes.io/component=velocity -o wide; sudo k3s kubectl -n %s logs -l app.kubernetes.io/component=velocity --tail 200",
 			ns, ns),
 	}
 	if available > 0 {
@@ -258,7 +258,7 @@ func serverFinding(ms *v1alpha1.MinecraftServer, ns string) *Finding {
 			Key: "system-server/" + ms.Name, Severity: Warning, For: systemServerFor,
 			Summary:   fmt.Sprintf("系统服务器 %s 处于 %s（应为 Running）%s", ms.Name, phase, why),
 			SummaryEN: fmt.Sprintf("system server %s is %s, not Running%s", ms.Name, phase, why),
-			Hint:      fmt.Sprintf("kubectl -n %s describe minecraftserver %s; https://docs.felismc.com/en/operations/troubleshooting#server-stuck-starting", ns, ms.Name),
+			Hint:      fmt.Sprintf("sudo k3s kubectl -n %s describe minecraftserver %s; https://docs.felismc.com/en/operations/troubleshooting#server-stuck-starting", ns, ms.Name),
 		}
 		if role == naming.SystemLoginServer {
 			f.Severity = Critical
@@ -274,7 +274,7 @@ func serverFinding(ms *v1alpha1.MinecraftServer, ns string) *Finding {
 		Key: "server-failed/" + ms.Name, Severity: Warning, For: failedServerFor,
 		Summary:   fmt.Sprintf("服务器 %s 启动失败（Failed）%s", ms.Name, why),
 		SummaryEN: fmt.Sprintf("server %s is Failed%s", ms.Name, why),
-		Hint:      fmt.Sprintf("kubectl -n %s describe minecraftserver %s; https://docs.felismc.com/en/operations/troubleshooting#server-failed", ns, ms.Name),
+		Hint:      fmt.Sprintf("sudo k3s kubectl -n %s describe minecraftserver %s; https://docs.felismc.com/en/operations/troubleshooting#server-failed", ns, ms.Name),
 	}
 }
 
@@ -290,7 +290,7 @@ func diskScanFinding(ms *v1alpha1.MinecraftServer, ns string, now time.Time) *Fi
 		Key: "disk-scan/" + ms.Name, Severity: Warning, For: diskScanFor,
 		Summary:   fmt.Sprintf("服务器 %s 的磁盘用量未能统计，其磁盘配额暂不生效", ms.Name),
 		SummaryEN: fmt.Sprintf("server %s has no current disk usage measurement, so its disk quota is not enforced", ms.Name),
-		Hint:      fmt.Sprintf("kubectl -n %s get events --field-selector reason=FailedScheduling; https://docs.felismc.com/en/guide/servers#disk-quota", ns),
+		Hint:      fmt.Sprintf("sudo k3s kubectl -n %s get events --field-selector reason=FailedScheduling; https://docs.felismc.com/en/guide/server-resources#disk-quota", ns),
 	}
 }
 
@@ -328,7 +328,7 @@ func jobFinding(j *batchv1.Job, now time.Time) *Finding {
 			Key: "job-failed/" + j.Name, Severity: Warning, Event: true,
 			Summary:   fmt.Sprintf("%s %s 失败%s", kind, j.Name, reason),
 			SummaryEN: fmt.Sprintf("%s %s failed%s", kindEN, j.Name, reason),
-			Hint:      fmt.Sprintf("kubectl -n %s logs job/%s", j.Namespace, j.Name),
+			Hint:      fmt.Sprintf("sudo k3s kubectl -n %s logs job/%s", j.Namespace, j.Name),
 		}
 	}
 	return nil
@@ -349,7 +349,7 @@ func reaperFinding(cj *batchv1.CronJob, now time.Time) *Finding {
 		Key: "reaper-stale", Severity: Warning,
 		Summary:   fmt.Sprintf("世界回收任务已超过 %s 没有成功运行", roundHours(now.Sub(last))),
 		SummaryEN: fmt.Sprintf("the world reaper has not succeeded for %s", roundHours(now.Sub(last))),
-		Hint:      fmt.Sprintf("kubectl -n %s get jobs; https://docs.felismc.com/en/operations/troubleshooting#world-cleanup-failed", cj.Namespace),
+		Hint:      fmt.Sprintf("sudo k3s kubectl -n %s get jobs; https://docs.felismc.com/en/operations/troubleshooting#world-cleanup-failed", cj.Namespace),
 	}
 }
 
@@ -362,7 +362,7 @@ func nodeFindings(n *corev1.Node) []Finding {
 				Key: "node/" + n.Name + "/NotReady", Severity: Critical, For: nodeNotReadyFor,
 				Summary:   fmt.Sprintf("节点 %s 未就绪：%s", n.Name, c.Message),
 				SummaryEN: fmt.Sprintf("node %s is not Ready: %s", n.Name, c.Message),
-				Hint:      "systemctl status k3s; journalctl -u k3s -n 200",
+				Hint:      "systemctl status k3s; sudo journalctl -u k3s -n 200",
 			})
 		case c.Type != corev1.NodeReady && c.Status == corev1.ConditionTrue &&
 			(c.Type == corev1.NodeDiskPressure || c.Type == corev1.NodeMemoryPressure || c.Type == corev1.NodePIDPressure):
@@ -391,7 +391,7 @@ func KubeAPIDown(err error) Finding {
 		Key: "kube-api", Severity: Critical, For: kubeAPIFor,
 		Summary:   "Kubernetes API 无法访问：面板、登录和所有服务器的状态都无法确认",
 		SummaryEN: "the Kubernetes API is unreachable: the panel, sign-in and every server are in doubt",
-		Hint:      fmt.Sprintf("systemctl status k3s; journalctl -u k3s -n 200 (%v)", err),
+		Hint:      fmt.Sprintf("systemctl status k3s; sudo journalctl -u k3s -n 200 (%v)", err),
 	}
 }
 
@@ -401,7 +401,7 @@ func PostgresDown(err error) Finding {
 		Key: "postgres", Severity: Critical, For: postgresFor,
 		Summary:   "PostgreSQL 无法连接：登录、面板和服务器管理都会失败",
 		SummaryEN: "PostgreSQL is unreachable: sign-in, the panel and server management fail",
-		Hint: fmt.Sprintf("k3s kubectl -n %s get pods -l app.kubernetes.io/component=%s; k3s kubectl -n %s logs deploy/%s --tail=100 (%v)",
+		Hint: fmt.Sprintf("sudo k3s kubectl -n %s get pods -l app.kubernetes.io/component=%s; sudo k3s kubectl -n %s logs deploy/%s --tail=100 (%v)",
 			ns, platform.ComponentPostgres, ns, platform.PostgresName, err),
 	}
 }
@@ -416,7 +416,7 @@ func RecordedBackupFinding(st *dbbackup.Status, now time.Time) *Finding {
 		Key: "db-backup", Severity: Critical, For: backupFor,
 		Summary:   "没有任何控制面数据库备份的记录",
 		SummaryEN: "no control-plane database backup is recorded",
-		Hint: fmt.Sprintf("kubectl -n %s get cronjob felis-db-backup; kubectl -n %s logs -l app.kubernetes.io/component=db-backup --tail=50 (https://docs.felismc.com/en/operations/backup#verify-bundle)",
+		Hint: fmt.Sprintf("sudo k3s kubectl -n %s get cronjob felis-db-backup; sudo k3s kubectl -n %s logs -l app.kubernetes.io/component=db-backup --tail=50 (https://docs.felismc.com/en/operations/backup#verify-bundle)",
 			ns, ns),
 	}
 	switch {
@@ -434,7 +434,7 @@ func RecordedBackupFinding(st *dbbackup.Status, now time.Time) *Finding {
 
 // OffsiteFinding warns when no clean sync has completed within offsite.StaleAfter.
 func OffsiteFinding(statusFile string, now time.Time) *Finding {
-	const hint = "the Web panel's off-site copy card shows the last error; kubectl -n felis logs -l app.kubernetes.io/component=offsite --tail=100 (https://docs.felismc.com/en/operations/troubleshooting#offsite-stopped)"
+	const hint = "the Web panel's off-site copy card shows the last error; sudo k3s kubectl -n felis logs -l app.kubernetes.io/component=offsite --tail=100 (https://docs.felismc.com/en/operations/troubleshooting#offsite-stopped)"
 	st, err := offsite.ReadStatus(statusFile)
 	if err != nil {
 		return &Finding{
@@ -495,7 +495,7 @@ func OffsiteFinding(statusFile string, now time.Time) *Finding {
 	return f
 }
 
-const scanDBHint = "k3s kubectl -n felis get jobs -l app.kubernetes.io/component=build-tools; refresh now with `sudo felis mirror-build-tools` (https://docs.felismc.com/en/operations/troubleshooting#build-pods-not-starting)"
+const scanDBHint = "sudo k3s kubectl -n felis get jobs -l app.kubernetes.io/component=build-tools; refresh now with `sudo felis mirror-build-tools` (https://docs.felismc.com/en/operations/troubleshooting#build-pods-not-starting)"
 
 // ScanDBFinding warns when tool refreshes are older than maxScanDBAge.
 func ScanDBFinding(statusFile string, now time.Time) *Finding {

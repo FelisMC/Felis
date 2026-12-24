@@ -184,7 +184,7 @@ func cronJobWatchdogFlags(ctx context.Context, env doctorEnv, report *watchdog.R
 	if err != nil {
 		report.Findings = append(report.Findings, cronJobFinding(
 			fmt.Sprintf("cannot read the %s CronJob: %v", watchdogCronJobName, err),
-			fmt.Sprintf("kubectl -n %s get cronjob %s", podNamespace(), watchdogCronJobName)))
+			fmt.Sprintf("sudo k3s kubectl -n %s get cronjob %s", podNamespace(), watchdogCronJobName)))
 		return w, defaults
 	}
 	var args []string
@@ -208,11 +208,11 @@ func cronJobWatchdogFlags(ctx context.Context, env doctorEnv, report *watchdog.R
 
 // watchdogCronJobFinding reports a suspended watchdog CronJob, or one whose latest run did not succeed.
 func watchdogCronJobFinding(cj *batchv1.CronJob, now time.Time) *watchdog.Finding {
-	logs := fmt.Sprintf("kubectl -n %s get jobs -l app.kubernetes.io/component=watchdog, then kubectl -n %s logs job/<the newest>", cj.Namespace, cj.Namespace)
+	logs := fmt.Sprintf("sudo k3s kubectl -n %s get jobs -l app.kubernetes.io/component=watchdog, then sudo k3s kubectl -n %s logs job/<the newest>", cj.Namespace, cj.Namespace)
 	if cj.Spec.Suspend != nil && *cj.Spec.Suspend {
 		return new(cronJobFinding(
 			fmt.Sprintf("the %s CronJob is suspended: nothing checks this cluster or mails anyone when it breaks", watchdogCronJobName),
-			fmt.Sprintf(`kubectl -n %s patch cronjob %s -p '{"spec":{"suspend":false}}'`, cj.Namespace, watchdogCronJobName)))
+			fmt.Sprintf(`sudo k3s kubectl -n %s patch cronjob %s -p '{"spec":{"suspend":false}}'`, cj.Namespace, watchdogCronJobName)))
 	}
 	scheduled, succeeded := cj.Status.LastScheduleTime, cj.Status.LastSuccessfulTime
 	switch {
@@ -220,7 +220,7 @@ func watchdogCronJobFinding(cj *batchv1.CronJob, now time.Time) *watchdog.Findin
 		if now.Sub(cj.CreationTimestamp.Time) > watchdogCronJobNeverRanAfter {
 			return new(cronJobFinding(
 				fmt.Sprintf("the %s CronJob has never run since it was created %s ago", watchdogCronJobName, now.Sub(cj.CreationTimestamp.Time).Round(time.Minute)),
-				fmt.Sprintf("kubectl -n %s describe cronjob %s", cj.Namespace, watchdogCronJobName)))
+				fmt.Sprintf("sudo k3s kubectl -n %s describe cronjob %s", cj.Namespace, watchdogCronJobName)))
 		}
 	case (succeeded == nil || succeeded.Before(scheduled)) && now.Sub(scheduled.Time) > watchdogRunTimeout:
 		return new(cronJobFinding(

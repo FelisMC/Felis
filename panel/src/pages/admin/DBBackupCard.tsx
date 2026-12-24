@@ -23,8 +23,8 @@ function Field({ label, children, title }: { label: string; children: React.Reac
 }
 
 const CLUSTER_FIX_COMMANDS = [
-  "sudo kubectl -n felis create job felis-db-backup-$(date +%s) --from=cronjob/felis-db-backup",
-  "sudo kubectl -n felis logs -l app.kubernetes.io/component=db-backup --tail=50",
+  "sudo k3s kubectl -n felis create job felis-db-backup-$(date +%s) --from=cronjob/felis-db-backup",
+  "sudo k3s kubectl -n felis logs -l app.kubernetes.io/component=db-backup --tail=50",
 ];
 
 /** onBackup starts a backup on the host; offsite says whether the off-site copy runs; cluster marks an in-cluster install, which backs up through a CronJob. */

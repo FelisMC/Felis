@@ -27,13 +27,20 @@ const SERVER_NAME_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 export function hostRecoveryCommands(name: string): string | null {
   if (!SERVER_NAME_RE.test(name)) return null;
   return [
-    `kubectl patch minecraftserver ${name} -n minecraft --type=merge -p '{"spec":{"desiredState":"Stopped"}}'`,
-    `kubectl scale statefulset ${name} -n minecraft --replicas=0`,
-    `kubectl get pods -n minecraft -l felis.lolicon.best/server=${name},felis.lolicon.best/component=server -o wide`,
+    `sudo k3s kubectl patch minecraftserver ${name} -n minecraft --type=merge -p '{"spec":{"desiredState":"Stopped"}}'`,
+    `sudo k3s kubectl scale statefulset ${name} -n minecraft --replicas=0`,
+    `sudo k3s kubectl get pods -n minecraft -l felis.lolicon.best/server=${name},felis.lolicon.best/component=server -o wide`,
   ].join("\n");
 }
 
-function classifyStartupReason(reason: string, message: string): Pick<ServerDiagnosis, "summaryKey" | "suggestionKey" | "actionKind"> {
+type StartupClass = Pick<ServerDiagnosis, "summaryKey" | "suggestionKey" | "actionKind">;
+
+const INSTALL_CONTAINER = "install-server";
+
+function classifyStartupReason(reason: string, message: string, container?: string): StartupClass {
+  if (container === INSTALL_CONTAINER && reason === "Error") {
+    return { summaryKey: "diag_software_install_failed", suggestionKey: "diag_software_install_failed_hint", actionKind: "settings" };
+  }
   if (reason === "Unschedulable") {
     if (message.includes("Insufficient memory")) return { summaryKey: "startup_memory", actionKind: "settings" };
     if (message.includes("Insufficient cpu")) return { summaryKey: "diag_unschedulable_cpu", actionKind: "settings" };
@@ -66,7 +73,7 @@ function classifyStartupReason(reason: string, message: string): Pick<ServerDiag
 export function diagnoseStartup(startup: NonNullable<ServerStatus["startup"]>): ServerDiagnosis | null {
   const reason = startup.reason?.trim() ?? "";
   const message = startup.message?.trim() ?? "";
-  const matched = classifyStartupReason(reason, message);
+  const matched = classifyStartupReason(reason, message, startup.container);
   // An unrecognised reason before failure is ordinary progress such as PodInitializing or RconNotReachable.
   if (startup.stage !== "failed" && matched.summaryKey === "diag_startup_generic") return null;
 

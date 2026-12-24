@@ -534,7 +534,7 @@ func bindVolume(ctx context.Context, cl client.Client, ns, pvcName string, kind 
 			return err
 		}
 	}
-	return fmt.Errorf("the %s %s/%s did not bind within 3 minutes; see kubectl -n %s describe pod %s", kind.what, ns, pvcName, ns, pod.Name)
+	return fmt.Errorf("the %s %s/%s did not bind within 3 minutes; see sudo k3s kubectl -n %s describe pod %s", kind.what, ns, pvcName, ns, pod.Name)
 }
 
 func offsiteStatus(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) int {
@@ -565,7 +565,7 @@ func offsiteStatus(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) in
 		return 1
 	}
 	if st == nil {
-		fmt.Fprintln(stdout, "last sync:    never (k3s kubectl -n felis create job --from=cronjob/felis-offsite felis-offsite-now)")
+		fmt.Fprintln(stdout, "last sync:    never (sudo k3s kubectl -n felis create job --from=cronjob/felis-offsite felis-offsite-now)")
 		return 1
 	}
 	return printOffsiteStatus(st, time.Now(), stdout)
@@ -634,7 +634,7 @@ func printOffsiteSyncSummary(st *offsite.Status, now time.Time, stdout io.Writer
 		fmt.Fprintf(stdout, "not whole:    %s\n", m)
 	}
 	if st.LastSuccess.IsZero() || now.Sub(st.LastSuccess) > offsite.StaleAfter {
-		fmt.Fprintf(stdout, "\nThe last successful sync is older than %s: k3s kubectl -n felis logs -l app.kubernetes.io/component=offsite --tail 50\n", dbbackup.Age(offsite.StaleAfter))
+		fmt.Fprintf(stdout, "\nThe last successful sync is older than %s: sudo k3s kubectl -n felis logs -l app.kubernetes.io/component=offsite --tail 50\n", dbbackup.Age(offsite.StaleAfter))
 		return 1
 	}
 	return 0

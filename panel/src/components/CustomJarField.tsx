@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SegmentedControl } from "@/components/SegmentedControl";
-import { api } from "@/lib/api";
+import { api, humanizeError } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
 import { useAsync } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
@@ -22,7 +22,7 @@ interface Props {
   /** The dialog uploads the jar once the server exists; without onFile the field offers no upload. */
   file: File | null;
   onFile?: (file: File | null) => void;
-  // List existing JARs only while stopped; running servers accept an explicit path.
+  /** The existing server whose files are listed; a server being created has none. */
   server?: string;
   disabled?: boolean;
 }
@@ -205,7 +205,9 @@ export function CustomJarField({ idPrefix, path, onPath, file, onFile, server, d
       </div>
 
       {server && listing.error != null && (
-        <p className="text-xs text-muted-foreground">{t("software_jar_running")}</p>
+        <p className="text-xs text-muted-foreground">
+          {t("software_jar_unreadable", { reason: humanizeError(listing.error) })}
+        </p>
       )}
 
       {mode === "existing" && renderExistingJars()}
