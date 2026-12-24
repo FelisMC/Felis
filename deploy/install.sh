@@ -916,6 +916,7 @@ install_helm() {
     fi
     return 0
   fi
+  command -v tar >/dev/null 2>&1 || die "tar is missing, and this installer needs it to unpack Helm; install it (sudo dnf install -y tar, or sudo apt install -y tar) and rerun"
   local expected_sha=""
   if [ -n "${FELIS_HELM_SHA256:-}" ]; then
     expected_sha="$FELIS_HELM_SHA256"
