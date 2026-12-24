@@ -197,6 +197,10 @@ jobs:
       - run: npm ci
         working-directory: panel
 
+      - name: Check the generated API types
+        run: npm run gen:api && git diff --exit-code src/lib/openapi.gen.ts
+        working-directory: panel
+
       - run: npm test
         working-directory: panel
 
