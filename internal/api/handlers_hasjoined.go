@@ -119,7 +119,7 @@ func (a *API) handleHasJoined(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Apply the reclaim blacklist to the canonical dashed UUID on every login, including clients without the limbo plugin.
+	// Apply the global blacklist to the canonical dashed UUID on every login, including clients without the limbo plugin.
 	barred, err := a.Repo.IsUsernameBlacklisted(r.Context(), canonical.String())
 	if err != nil {
 		writeError(w, r, err)

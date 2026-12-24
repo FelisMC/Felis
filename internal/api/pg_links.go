@@ -185,6 +185,61 @@ func (p *PGRepo) IsUsernameBlacklisted(ctx context.Context, mcUUID string) (bool
 	return ok, err
 }
 
+func (p *PGRepo) ListPlayerBlacklist(ctx context.Context) ([]BlacklistEntry, error) {
+	rows, err := p.db.QueryContext(ctx,
+		`SELECT mc_uuid::text, username, reason, blacklisted_at
+		   FROM username_blacklist ORDER BY blacklisted_at DESC, mc_uuid`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []BlacklistEntry{}
+	for rows.Next() {
+		var e BlacklistEntry
+		if err := rows.Scan(&e.MCUUID, &e.Username, &e.Reason, &e.BlacklistedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+func (p *PGRepo) AddPlayerBlacklist(ctx context.Context, e BlacklistEntry) (bool, error) {
+	var staff bool
+	if err := p.db.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM account_links al JOIN users u ON u.id = al.user_id
+		  WHERE al.mc_uuid = $1 AND u.role IN ('admin', 'owner') AND u.deleted_at IS NULL)`, e.MCUUID).Scan(&staff); err != nil {
+		return false, err
+	}
+	if staff {
+		return false, ErrConflict
+	}
+	res, err := p.db.ExecContext(ctx,
+		`INSERT INTO username_blacklist (mc_uuid, username, reason, blacklisted_at)
+		 VALUES ($1, $2, $3, $4) ON CONFLICT (mc_uuid) DO NOTHING`,
+		e.MCUUID, e.Username, e.Reason, e.BlacklistedAt)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+func (p *PGRepo) RemovePlayerBlacklist(ctx context.Context, mcUUID string) error {
+	res, err := p.db.ExecContext(ctx, `DELETE FROM username_blacklist WHERE mc_uuid = $1`, mcUUID)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (p *PGRepo) ListUserLinks(ctx context.Context, userID string) ([]LinkedAccount, error) {
 	rows, err := p.db.QueryContext(ctx,
 		`SELECT mc_uuid::text, COALESCE(auth_source, 'mojang'), verified_at, confirmed

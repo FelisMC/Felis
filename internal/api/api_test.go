@@ -1054,6 +1054,30 @@ func (f *fakeRepo) IsUsernameBlacklisted(_ context.Context, mcUUID string) (bool
 	return f.blacklist[mcUUID], nil
 }
 
+func (f *fakeRepo) ListPlayerBlacklist(context.Context) ([]BlacklistEntry, error) {
+	entries := []BlacklistEntry{}
+	for id := range f.blacklist {
+		entries = append(entries, BlacklistEntry{MCUUID: id})
+	}
+	return entries, nil
+}
+
+func (f *fakeRepo) AddPlayerBlacklist(_ context.Context, e BlacklistEntry) (bool, error) {
+	if f.blacklist[e.MCUUID] {
+		return false, nil
+	}
+	f.blacklist[e.MCUUID] = true
+	return true, nil
+}
+
+func (f *fakeRepo) RemovePlayerBlacklist(_ context.Context, mcUUID string) error {
+	if !f.blacklist[mcUUID] {
+		return ErrNotFound
+	}
+	delete(f.blacklist, mcUUID)
+	return nil
+}
+
 func (f *fakeRepo) ClaimServer(_ context.Context, n, u string) (bool, error) {
 	if rec, exists := f.byName[n]; exists && rec.Protected {
 		return false, nil

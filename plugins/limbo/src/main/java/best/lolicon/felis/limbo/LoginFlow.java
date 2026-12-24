@@ -57,7 +57,7 @@ final class LoginFlow {
     static final long RELEASE_WINDOW_MILLIS = 120_000L; // how long the release is re-sent after sign-in
     static final long POLL_OUTAGE_REPEAT_MILLIS = 5 * 60_000L; // link-status outage summary interval
     static final String BLACKLISTED =
-            "该用户名已被回收保护 / This username is under reclaim protection. Contact staff.";
+            "此游戏身份已被禁止登录，请联系平台所有者 / This game identity is barred. Contact the platform owner.";
     static final String UNAVAILABLE =
             "登录服务暂不可用，请稍后重连 / Login service unavailable, please reconnect shortly.";
     static final String TIMED_OUT = "登录超时，请重连 / Login timed out. Please reconnect.";

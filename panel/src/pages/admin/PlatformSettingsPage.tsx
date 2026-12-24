@@ -6,6 +6,7 @@ import { AccessCard } from "./platform/AccessCard";
 import { overviewErrorText } from "./platform/hostConfig.utils";
 import { ConvergeCard, CredentialsCard, ProxyCard } from "./platform/HostMaintenanceCards";
 import { StorageCard } from "./platform/StorageCard";
+import { PlayerBlacklistCard } from "./platform/PlayerBlacklistCard";
 import { WakePolicyCard } from "./platform/WakePolicyCard";
 import { useTranslation } from "react-i18next";
 import { PlayerEntrySettings } from "@/components/PlayerEntrySettings";
@@ -105,6 +106,7 @@ export function PlatformSettingsPage() {
         <div {...panel("entry")}>
           <PlayerEntrySettings onSaved={cards.refresh} onOpenGeneral={() => openTab("general")} />
           <WakePolicyCard />
+          <PlayerBlacklistCard />
         </div>
         <div {...panel("notices")}>
           <MailSettingsCard />

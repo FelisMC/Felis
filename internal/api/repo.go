@@ -398,6 +398,10 @@ type Repo interface {
 	AdvanceCredentialSignCount(ctx context.Context, credentialID string, newSignCount uint32, usedAt time.Time) error
 
 	IsUsernameBlacklisted(ctx context.Context, mcUUID string) (bool, error)
+	ListPlayerBlacklist(ctx context.Context) ([]BlacklistEntry, error)
+	// AddPlayerBlacklist reports whether the entry is new and returns ErrConflict for an identity linked to an admin or Owner.
+	AddPlayerBlacklist(ctx context.Context, e BlacklistEntry) (bool, error)
+	RemovePlayerBlacklist(ctx context.Context, mcUUID string) error
 
 	UserByUsername(ctx context.Context, username string) (*StaffUser, error)
 	UserByID(ctx context.Context, id string) (*StaffUser, error)
@@ -506,6 +510,14 @@ type AllowlistEntry struct {
 	Username string    `json:"username,omitempty"`
 	AddedAt  time.Time `json:"added_at"`
 	CanWake  bool      `json:"can_wake"`
+}
+
+// BlacklistEntry bars a game identity platform-wide; Username is empty when the source could not name it.
+type BlacklistEntry struct {
+	MCUUID        string    `json:"mc_uuid"`
+	Username      string    `json:"username"`
+	Reason        string    `json:"reason"`
+	BlacklistedAt time.Time `json:"blacklisted_at"`
 }
 
 type LinkedAccount struct {

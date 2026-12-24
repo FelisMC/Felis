@@ -7,6 +7,7 @@ import { MailSettingsCard } from "@/components/MailSettingsCard";
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { RefreshContext, usePageRefresh } from "@/lib/hooks";
+import { PlayerBlacklistCard } from "./platform/PlayerBlacklistCard";
 
 /** NanoSettingsPage is the Felis-nano Owner's settings: what sign-in needs, with no server or host cards. */
 export function NanoSettingsPage() {
@@ -16,6 +17,7 @@ export function NanoSettingsPage() {
     <PageHeader title={t("platform_title")} subtitle={t("nano_settings_subtitle")}
       actions={<Button variant="outline" size="sm" disabled={cards.dirty} onClick={cards.refresh}><RefreshCw />{t("platform_reload")}</Button>} />
     <MailSettingsCard />
+    <PlayerBlacklistCard />
     <DefaultLanguageCard />
     <APITokenSettingsCard />
     <BrandingCard />
