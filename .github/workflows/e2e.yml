@@ -102,7 +102,7 @@ jobs:
   helm-e2e:
     # Pin to ubuntu-24.04 until k3s ships containerd v2.3.8+ (containerd/containerd#14485 breaks postgres signals on Ubuntu 26.04).
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -702,6 +702,98 @@ jobs:
           fi
           test "$(sql "SELECT count(*) FROM world_backups WHERE server_name = 'e2e' AND status = 'present'")" -ge 1
 
+      - name: Build images from an uploaded context
+        env:
+          KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+        run: |
+          trap 'rm -rf /tmp/e2e-body.json /tmp/e2e-context /tmp/e2e-context.tar.gz' EXIT
+          base="https://${NODE_IP}:30443"
+          json='Content-Type: application/json'
+          request() {
+            local method="$1" path="$2"
+            shift 2
+            code="$(curl -sk -b /tmp/e2e-cookies.txt -X "$method" "$@" -o /tmp/e2e-body.json -w '%{http_code}' "${base}${path}")"
+            echo "${method} ${path} -> ${code}"
+            case "$code" in 2??) ;; *) cat /tmp/e2e-body.json; exit 1 ;; esac
+          }
+          field() { python3 -c 'import json, sys; print(json.load(open("/tmp/e2e-body.json")).get(sys.argv[1]) or "")' "$1"; }
+          await_build() {
+            local pods="felis.lolicon.best/build-id=$1" status=""
+            for _ in $(seq 1 200); do
+              request GET "/api/v1/images/build/$1"
+              status="$(field status)"
+              case "$status" in succeeded|failed|cancelled) break ;; esac
+              sleep 3
+            done
+            if [ "$status" != succeeded ]; then
+              cat /tmp/e2e-body.json
+              k3s kubectl -n felis-build describe jobs,pods -l "$pods"
+              k3s kubectl -n felis-build logs -l "$pods" --all-containers --prefix --tail=100 || true
+              exit 1
+            fi
+            k3s kubectl -n felis-build logs -l "$pods" -c build --tail=-1
+            test "$(k3s kubectl -n felis-build get pods -l "$pods" -o jsonpath='{.items[0].spec.hostUsers}')" = "$2"
+          }
+          check_image() {
+            sudo k3s crictl pull "$1"
+            sudo mkdir -p /mnt/e2e-image
+            sudo k3s ctr -n k8s.io images mount "$1" /mnt/e2e-image
+            sudo cmp /tmp/e2e-context/marker /mnt/e2e-image/srv/marker
+            test "$(sudo stat -c %u:%g /mnt/e2e-image/srv/marker)" = 1000:1000
+            sudo k3s ctr -n k8s.io images unmount /mnt/e2e-image
+          }
+
+          request GET /api/v1/settings/features
+          features="$(python3 -c '
+          import json
+          f = json.load(open("/tmp/e2e-body.json"))
+          print(json.dumps({"mode": f["mode"], "customImages": True, "allowSubmissions": True, "revision": f["revision"]}))
+          ')"
+          request PUT /api/v1/settings/features -H "$json" --data "$features"
+          # Turning custom images on starts a copy of the build tools into the registry.
+          copy="$(k3s kubectl -n felis get jobs -o name | grep -E '/felis-build-tools-[0-9]{8}-[0-9]{6}$')"
+          k3s kubectl -n felis wait --for=condition=complete "$copy" --timeout=15m \
+            || { k3s kubectl -n felis logs "$copy" --tail=50; exit 1; }
+
+          mkdir /tmp/e2e-context
+          echo "built for ${GITHUB_SHA}" > /tmp/e2e-context/marker
+          cat > /tmp/e2e-context/Dockerfile <<'EOF'
+          # syntax=docker.io/docker/dockerfile:1
+          FROM registry.felis.svc:5000/mirror/eclipse-temurin:21-jre AS build
+          COPY marker /marker
+          RUN test "$(stat -c %u:%g /marker)" = 0:0 && java -version && install -D -o 1000 -g 1000 /marker /out/srv/marker
+          FROM scratch
+          COPY --from=build /out/ /
+          EOF
+          tar -czf /tmp/e2e-context.tar.gz -C /tmp/e2e-context Dockerfile marker
+          digest="$(sha256sum /tmp/e2e-context.tar.gz | cut -d' ' -f1)"
+          request POST /api/v1/me/submissions -H "$json" --data '{"display_name":"e2e"}'
+          submission="$(field id)"
+          context="$(field context_ref)"
+          request POST "/api/v1/me/submissions/${submission}/context" -H 'Content-Type: application/gzip' \
+            -H "Content-Digest: sha-256=:$(xxd -r -p <<< "$digest" | base64):" --data-binary @/tmp/e2e-context.tar.gz
+          # An approval names the bytes the reviewer downloaded.
+          request GET "/api/v1/submissions/${submission}/context"
+          cmp /tmp/e2e-body.json /tmp/e2e-context.tar.gz
+          request POST "/api/v1/submissions/${submission}/approve" -H "$json" --data "{\"expected_digest\":\"${digest}\"}"
+          await_build "$(field build_id)" false
+          check_image "registry.felis.svc:5000/user-uploads/${submission}:latest"
+
+          # Nodes whose pods cannot have a user namespace build with rootless BuildKit.
+          sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
+          toml="$(k3s kubectl -n felis get secret felis-config -o jsonpath='{.data.felis\.toml}' | base64 -d \
+            | sed -e '/^build_user_namespaces/d' -e '/^\[registry\]$/a build_user_namespaces = "off"')"
+          k3s kubectl -n felis patch secret felis-config --type merge \
+            -p "$(TOML="$toml" python3 -c 'import json, os; print(json.dumps({"stringData": {"felis.toml": os.environ["TOML"]}}))')"
+          k3s kubectl -n felis rollout restart deploy/felis-api
+          k3s kubectl -n felis rollout status deploy/felis-api --timeout=3m
+          curl -sk -o /dev/null --retry 30 --retry-delay 2 --retry-all-errors --max-time 5 "${base}/"
+          rootless=registry.felis.svc:5000/e2e/rootless:latest
+          request POST /api/v1/images/build -H "$json" \
+            --data "{\"image_ref\":\"${rootless}\",\"dockerfile\":\"FROM scratch\",\"context_ref\":\"${context}\"}"
+          await_build "$(field id)" ''
+          check_image "$rootless"
+
       - name: Run the panel's backup, restore and off-site tasks
         env:
           KUBECONFIG: /etc/rancher/k3s/k3s.yaml
@@ -951,7 +1043,7 @@ jobs:
         env:
           FELIS_TEST_KUBECONFIG: /etc/rancher/k3s/k3s.yaml
           FELIS_TEST_NAMESPACE: felis
-        run: go test -tags k8sint -count=1 -run '^TestAdmission' ./cmd/felis/ ./internal/operator/
+        run: go test -tags k8sint -count=1 -run '^TestAdmission' ./cmd/felis/ ./internal/build/ ./internal/operator/
 
       - name: Rerun the installer after a failed upgrade
         env:

@@ -1,5 +1,6 @@
 {{- if .Values.namespaces.create }}
-{{- range $ns := list .Values.namespaces.minecraft .Values.namespaces.build }}
+{{- /* Image builds nest containers, so the felis-build-pods admission policy restricts the build namespace. */}}
+{{- range $ns, $level := dict .Values.namespaces.minecraft "baseline" .Values.namespaces.build "privileged" }}
 ---
 apiVersion: v1
 kind: Namespace
@@ -10,9 +11,9 @@ metadata:
   labels:
     {{- include "felis.labels" $ | nindent 4 }}
     kubernetes.io/metadata.name: {{ $ns | quote }}
-    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/enforce: {{ $level }}
     pod-security.kubernetes.io/enforce-version: latest
-    pod-security.kubernetes.io/warn: baseline
+    pod-security.kubernetes.io/warn: {{ $level }}
     pod-security.kubernetes.io/warn-version: latest
     pod-security.kubernetes.io/audit: restricted
     pod-security.kubernetes.io/audit-version: latest

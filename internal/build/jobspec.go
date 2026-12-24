@@ -31,23 +31,28 @@ const (
 // Container names of the build Pod; the build-log streamer and the outcome reader use the same names.
 const (
 	ContainerGate     = "egress-gate"
-	ContainerKaniko   = "kaniko"
+	ContainerFetch    = "context-fetch"
+	ContainerBuild    = "build"
 	ContainerTrivy    = "trivy"
 	ContainerSBOM     = "sbom"
 	ContainerScanGate = "scan-gate"
 	ContainerPush     = "push"
-	ContainerFetch    = "context-fetch" // rendered only for an http(s) ContextRef
 
-	// The fetch container writes the extracted context here; kaniko reads it read-only.
+	// The fetch container writes the extracted context here; the build container reads it read-only.
 	contextVolume    = "context"
 	contextMountPath = "/context"
 
-	// The image tarball goes from kaniko to trivy to push.
+	// The image tarball goes from the build container to trivy to push.
 	imageVolume    = "image"
 	imageMountPath = "/image"
 	imageTarPath   = imageMountPath + "/image.tar"
 
-	// Kaniko never mounts reports, so a Dockerfile cannot write its own scan verdict.
+	// BuildKit unpacks here; the volume its image declares would escape the Pod's disk limit.
+	stateVolume            = "buildkit"
+	stateMountPath         = "/var/lib/buildkit"
+	rootlessStateMountPath = "/home/user/.local/share/buildkit"
+
+	// The build container never mounts reports, so a Dockerfile cannot write its own scan verdict.
 	reportsVolume    = "reports"
 	reportsMountPath = "/reports"
 	trivyReportPath  = reportsMountPath + "/trivy.json"
@@ -61,15 +66,15 @@ var imageSizeLimit = resource.MustParse("10Gi")
 // contextSizeLimit bounds the extracted, attacker-controlled context; the compressed upload is capped at 1 GiB.
 var contextSizeLimit = resource.MustParse("4Gi")
 
-// Kaniko's disk limit determines the Pod cap; Trivy also needs room for unpacked databases and downloads.
+// The build container's disk limit determines the Pod cap; Trivy also needs room for unpacked databases and downloads.
 var (
-	gateDisk     = diskBounds{request: resource.MustParse("16Mi"), limit: resource.MustParse("64Mi")}
-	fetchDisk    = diskBounds{request: resource.MustParse("64Mi"), limit: resource.MustParse("256Mi")}
-	kanikoDiskRq = resource.MustParse("1Gi")
-	trivyDisk    = diskBounds{request: resource.MustParse("3Gi"), limit: resource.MustParse("8Gi")}
-	sbomDisk     = diskBounds{request: resource.MustParse("16Mi"), limit: resource.MustParse("256Mi")}
-	scanGateDisk = diskBounds{request: resource.MustParse("16Mi"), limit: resource.MustParse("64Mi")}
-	pushDisk     = diskBounds{request: resource.MustParse("16Mi"), limit: resource.MustParse("256Mi")}
+	gateDisk         = diskBounds{request: resource.MustParse("16Mi"), limit: resource.MustParse("64Mi")}
+	fetchDisk        = diskBounds{request: resource.MustParse("64Mi"), limit: resource.MustParse("256Mi")}
+	buildDiskRequest = resource.MustParse("1Gi")
+	trivyDisk        = diskBounds{request: resource.MustParse("3Gi"), limit: resource.MustParse("8Gi")}
+	sbomDisk         = diskBounds{request: resource.MustParse("16Mi"), limit: resource.MustParse("256Mi")}
+	scanGateDisk     = diskBounds{request: resource.MustParse("16Mi"), limit: resource.MustParse("64Mi")}
+	pushDisk         = diskBounds{request: resource.MustParse("16Mi"), limit: resource.MustParse("256Mi")}
 )
 
 type diskBounds struct{ request, limit resource.Quantity }
@@ -90,7 +95,7 @@ type JobParams struct {
 	TrivyDBRepository string
 	// Empty TrivyJavaDBRepository keeps Trivy's default, which the egress lock denies, so an image with jars fails the scan.
 	TrivyJavaDBRepository string
-	KanikoImage           string
+	BuildKitImage         string // the rootless variant unless UserNamespaces is set
 	TrivyImage            string
 	// ScanFailOn, ScanFailUnfixed and ScanAccept are the scan-gate policy; empty ScanFailOn applies DefaultScanFailOn.
 	ScanFailOn      []string
@@ -99,7 +104,7 @@ type JobParams struct {
 	Deadline        time.Duration
 	CPULimit        string
 	MemLimit        string
-	DiskLimit       string // kaniko ephemeral storage and the pod cap; empty applies defaultDiskLimit
+	DiskLimit       string // build container ephemeral storage and the pod cap; empty applies defaultDiskLimit
 	UserNamespaces  bool   // hostUsers: false; needs idmapped mounts
 	RuntimeClass    string
 	NodeSelector    map[string]string
@@ -118,17 +123,11 @@ func buildLabels(p JobParams) map[string]string {
 	}
 }
 
-func buildSecurityContexts() (base, kaniko, gate, push *corev1.SecurityContext) {
+func buildSecurityContexts() (base, gate, push *corev1.SecurityContext) {
 	base = &corev1.SecurityContext{
 		Privileged:               new(false),
 		AllowPrivilegeEscalation: new(false),
 		Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
-	}
-	// Unpacking base-image layers must chown/chmod files, which fails under drop-ALL.
-	kaniko = base.DeepCopy()
-	kaniko.Capabilities = &corev1.Capabilities{
-		Drop: []corev1.Capability{"ALL"},
-		Add:  []corev1.Capability{"CHOWN", "DAC_OVERRIDE", "FOWNER"},
 	}
 	gate = base.DeepCopy()
 	gate.ReadOnlyRootFilesystem = new(true)
@@ -137,7 +136,29 @@ func buildSecurityContexts() (base, kaniko, gate, push *corev1.SecurityContext) 
 
 	push = base.DeepCopy()
 	push.ReadOnlyRootFilesystem = new(true)
-	return base, kaniko, gate, push
+	return base, gate, push
+}
+
+// buildKitSecurityContext grants what BuildKit needs to nest containers; the chart's felis-build-pods policy admits exactly these two shapes.
+func buildKitSecurityContext(userNamespaces bool) *corev1.SecurityContext {
+	if userNamespaces {
+		// Privileged reaches only the Pod's own user namespace.
+		return &corev1.SecurityContext{Privileged: new(true)}
+	}
+	return &corev1.SecurityContext{
+		Privileged:   new(false),
+		RunAsNonRoot: new(true),
+		RunAsUser:    new(int64(rootlessUID)),
+		RunAsGroup:   new(int64(rootlessUID)),
+		// newuidmap and newgidmap raise these two to map the build's own user namespace.
+		AllowPrivilegeEscalation: new(true),
+		Capabilities: &corev1.Capabilities{
+			Drop: []corev1.Capability{"ALL"},
+			Add:  []corev1.Capability{"SETUID", "SETGID"},
+		},
+		SeccompProfile:  &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeUnconfined},
+		AppArmorProfile: &corev1.AppArmorProfile{Type: corev1.AppArmorProfileTypeUnconfined},
+	}
 }
 
 func emptyDirVolume(name string, size resource.Quantity) corev1.Volume {
@@ -173,11 +194,7 @@ func buildGateContainer(p JobParams, gateSec *corev1.SecurityContext) corev1.Con
 	}
 }
 
-func buildFetchContainer(p JobParams, limits corev1.ResourceList, baseSec *corev1.SecurityContext) corev1.Container {
-	// Fetch runs as root like kaniko: kaniko chowns its copy of the Dockerfile to the source file's owner, which fails for any other uid.
-	fetchSec := baseSec.DeepCopy()
-	fetchSec.RunAsUser = new(int64(0))
-	fetchSec.RunAsGroup = new(int64(0))
+func buildFetchContainer(p JobParams, limits corev1.ResourceList, gateSec *corev1.SecurityContext) corev1.Container {
 	tokenEnv := corev1.EnvVar{
 		Name: "FELIS_SERVICE_TOKEN",
 		ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
@@ -189,33 +206,53 @@ func buildFetchContainer(p JobParams, limits corev1.ResourceList, baseSec *corev
 		Name:  ContainerFetch,
 		Image: p.FelisImage,
 		Args:  fetchArgs(p),
-		// Only this container gets the context-read token; kaniko runs the untrusted Dockerfile.
+		// Only this container gets the context-read token; the build container runs the untrusted Dockerfile.
 		Env:                      []corev1.EnvVar{tokenEnv},
 		VolumeMounts:             []corev1.VolumeMount{{Name: contextVolume, MountPath: contextMountPath}},
 		Resources:                withDisk(limits, fetchDisk),
-		SecurityContext:          fetchSec,
+		SecurityContext:          gateSec,
 		TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
 	}
 }
 
-func buildKanikoContainer(p JobParams, contextPath string, mounts []corev1.VolumeMount, limits corev1.ResourceList, disk diskBounds, kanikoSec *corev1.SecurityContext) corev1.Container {
+// buildKitLauncher writes the daemon config, which buildkitd reads only from a file, and runs the image's one-shot daemon script.
+const buildKitLauncher = `printf '%s' "$BUILDKITD_CONFIG" >/tmp/buildkitd.toml && exec buildctl-daemonless.sh "$@"`
+
+func buildBuildKitContainer(p JobParams, limits corev1.ResourceList, disk diskBounds) corev1.Container {
+	stateMount, daemonFlags := stateMountPath, "--config=/tmp/buildkitd.toml"
+	if !p.UserNamespaces {
+		stateMount = rootlessStateMountPath
+		// Without a user namespace the runtime masks parts of /proc, so RUN steps cannot mount their own.
+		daemonFlags += " --oci-worker-no-process-sandbox"
+	}
 	return corev1.Container{
-		Name:  ContainerKaniko,
-		Image: p.KanikoImage,
+		Name:    ContainerBuild,
+		Image:   p.BuildKitImage,
+		Command: []string{"sh", "-c", buildKitLauncher, "sh"},
 		Args: []string{
-			"--dockerfile=Dockerfile",
-			"--context=" + contextPath,
-			// --destination only names the image inside the tarball; --no-push keeps kaniko off the registry.
-			"--destination=" + p.ImageRef,
-			"--no-push",
-			"--tar-path=" + imageTarPath,
-			// The in-cluster registry serves plain HTTP; without these, FROM a platform image fails.
-			"--insecure-pull",
-			"--skip-tls-verify-pull",
+			"build",
+			"--progress", "plain",
+			"--frontend", "dockerfile.v0",
+			// An empty cmdline makes the built-in frontend ignore "# syntax=" lines, whose image the egress lock denies.
+			"--opt", "cmdline=",
+			"--local", "context=" + contextMountPath,
+			"--local", "dockerfile=" + contextMountPath,
+			// name= only labels the image inside the tarball; the push container publishes it.
+			"--output", "type=docker,name=" + p.ImageRef + ",dest=" + imageTarPath,
 		},
-		VolumeMounts:             mounts,
+		Env: []corev1.EnvVar{
+			// The in-cluster registry serves plain HTTP; without this, FROM a platform image fails.
+			{Name: "BUILDKITD_CONFIG", Value: fmt.Sprintf("[registry.%q]\nhttp = true\n", registryHost(p.RegistryURL))},
+			{Name: "BUILDKITD_FLAGS", Value: daemonFlags},
+			{Name: "BUILDCTL_CONNECT_RETRIES_MAX", Value: "60"},
+		},
+		VolumeMounts: []corev1.VolumeMount{
+			{Name: contextVolume, MountPath: contextMountPath, ReadOnly: true},
+			{Name: imageVolume, MountPath: imageMountPath},
+			{Name: stateVolume, MountPath: stateMount},
+		},
 		Resources:                withDisk(limits, disk),
-		SecurityContext:          kanikoSec,
+		SecurityContext:          buildKitSecurityContext(p.UserNamespaces),
 		TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
 	}
 }
@@ -314,13 +351,13 @@ func BuildJob(p JobParams) (*batchv1.Job, error) {
 	if diskCap == "" {
 		diskCap = defaultDiskLimit
 	}
-	kanikoDisk, err := resource.ParseQuantity(diskCap)
+	diskLimit, err := resource.ParseQuantity(diskCap)
 	if err != nil {
 		return nil, fmt.Errorf("build: invalid disk limit %q: %w", diskCap, err)
 	}
-	kanikoRq := kanikoDiskRq.DeepCopy()
-	if kanikoDisk.Cmp(kanikoRq) < 0 {
-		kanikoRq = kanikoDisk.DeepCopy()
+	diskRequest := buildDiskRequest.DeepCopy()
+	if diskLimit.Cmp(diskRequest) < 0 {
+		diskRequest = diskLimit.DeepCopy()
 	}
 	if p.FelisImage == "" {
 		return nil, fmt.Errorf("build: FelisImage is required: the push container runs it")
@@ -330,26 +367,14 @@ func BuildJob(p JobParams) (*batchv1.Job, error) {
 		deadline = int64(defaultDeadline / time.Second)
 	}
 
-	sec, kanikoSec, gateSec, pushSec := buildSecurityContexts()
-	contextPath := p.ContextRef
-	initContainers := []corev1.Container{buildGateContainer(p, gateSec)}
-	kanikoMounts := []corev1.VolumeMount{{Name: imageVolume, MountPath: imageMountPath}}
-	podVolumes := []corev1.Volume{emptyDirVolume(imageVolume, imageSizeLimit)}
-
-	// An http(s) ref is fetched into a shared emptyDir; any other ref is read by kaniko in place.
-	if IsHTTPContextRef(p.ContextRef) {
-		contextPath = contextMountPath
-		initContainers = append(initContainers, buildFetchContainer(p, limits, sec))
-		kanikoMounts = append(kanikoMounts, corev1.VolumeMount{Name: contextVolume, MountPath: contextMountPath, ReadOnly: true})
-		podVolumes = append(podVolumes, emptyDirVolume(contextVolume, contextSizeLimit))
+	sec, gateSec, pushSec := buildSecurityContexts()
+	initContainers := []corev1.Container{
+		buildGateContainer(p, gateSec),
+		buildFetchContainer(p, limits, gateSec),
+		buildBuildKitContainer(p, limits, diskBounds{request: diskRequest, limit: diskLimit}),
 	}
-
-	kaniko := buildKanikoContainer(p, contextPath, kanikoMounts, limits, diskBounds{request: kanikoRq, limit: kanikoDisk}, kanikoSec)
-	initContainers = append(initContainers, kaniko)
 	initContainers = append(initContainers, buildScanContainers(p, limits, sec, gateSec)...)
-	podVolumes = append(podVolumes, emptyDirVolume(reportsVolume, reportsSizeLimit))
 
-	// RUN steps execute in kaniko's container; RuntimeDefault blocks kernel-escape syscalls (unshare, mount, keyctl, bpf).
 	podSpec := corev1.PodSpec{
 		RestartPolicy:                corev1.RestartPolicyNever,
 		ServiceAccountName:           p.ServiceAccount,
@@ -359,7 +384,12 @@ func BuildJob(p JobParams) (*batchv1.Job, error) {
 		},
 		InitContainers: initContainers,
 		Containers:     []corev1.Container{buildPushContainer(p, limits, pushSec)},
-		Volumes:        podVolumes,
+		Volumes: []corev1.Volume{
+			emptyDirVolume(contextVolume, contextSizeLimit),
+			emptyDirVolume(stateVolume, diskLimit),
+			emptyDirVolume(imageVolume, imageSizeLimit),
+			emptyDirVolume(reportsVolume, reportsSizeLimit),
+		},
 	}
 	placePod(&podSpec, p.NodeSelector, p.Tolerations)
 	if p.UserNamespaces {
@@ -386,8 +416,10 @@ func BuildJob(p JobParams) (*batchv1.Job, error) {
 	}, nil
 }
 
-// nonRootUID is the distroless nonroot user the platform image ships as.
-const nonRootUID = 65532
+const (
+	nonRootUID  = 65532 // the distroless nonroot user of the platform image
+	rootlessUID = 1000  // the user of the rootless BuildKit image
+)
 
 // placePod runs the Pod on the control plane unless the config selects other nodes.
 func placePod(spec *corev1.PodSpec, selector map[string]string, tolerations []corev1.Toleration) {
@@ -413,10 +445,6 @@ func fetchArgs(p JobParams) []string {
 		args = append(args, "--sha256="+p.ContextDigest)
 	}
 	return args
-}
-
-func IsHTTPContextRef(ref string) bool {
-	return strings.HasPrefix(ref, "http://") || strings.HasPrefix(ref, "https://")
 }
 
 func ClusterDNSPeer() networkingv1.NetworkPolicyPeer {

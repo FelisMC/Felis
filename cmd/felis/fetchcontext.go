@@ -81,7 +81,7 @@ func cmdFetchContext(args []string, _, stderr io.Writer) int {
 		return 1
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != *want {
-		// A failing init container is what keeps Kaniko from starting on the extracted tree.
+		// A failing init container is what keeps the build from starting on the extracted tree.
 		fmt.Fprintf(stderr, "felis fetch-context: the context's sha256 is %s, the approved digest is %s: it changed after approval; refusing to build\n", got, *want)
 		return 1
 	}

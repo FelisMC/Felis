@@ -34,21 +34,12 @@ func usernsProbeContainer(image string) corev1.Container {
 			corev1.ResourceEphemeralStorage: resource.MustParse("16Mi"),
 		},
 	}
-	sec := &corev1.SecurityContext{
-		Privileged:               new(false),
-		AllowPrivilegeEscalation: new(false),
-		RunAsUser:                new(int64(0)),
-		Capabilities: &corev1.Capabilities{
-			Drop: []corev1.Capability{"ALL"},
-			Add:  []corev1.Capability{"CHOWN", "DAC_OVERRIDE", "FOWNER"},
-		},
-	}
 	return corev1.Container{
-		Name:            "probe",
+		Name:            ContainerBuild,
 		Image:           image,
 		Args:            []string{"version"},
 		Resources:       small,
-		SecurityContext: sec,
+		SecurityContext: buildKitSecurityContext(true),
 		VolumeMounts:    []corev1.VolumeMount{{Name: "scratch", MountPath: "/scratch"}},
 	}
 }
@@ -92,6 +83,9 @@ func (k *K8sJobs) ProbeUserNamespaces(ctx context.Context, image string) (bool, 
 	name := "userns-probe-" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	job := UsernsProbeJob(k.cfg.Namespace, k.cfg.ServiceAccount, image, name)
 	placePod(&job.Spec.Template.Spec, k.cfg.NodeSelector, k.cfg.Tolerations)
+	if k.cfg.RuntimeClass != "" {
+		job.Spec.Template.Spec.RuntimeClassName = new(k.cfg.RuntimeClass)
+	}
 	if err := k.c.Create(ctx, job); err != nil {
 		return false, fmt.Errorf("create the probe job: %w", err)
 	}
@@ -102,6 +96,10 @@ func (k *K8sJobs) ProbeUserNamespaces(ctx context.Context, image string) (bool, 
 		defer cancel()
 		_ = k.c.Delete(delCtx, del, &client.DeleteOptions{PropagationPolicy: &bg})
 	}()
+	// A cluster without the UserNamespacesSupport feature drops the field and answers with the Job it stored.
+	if job.Spec.Template.Spec.HostUsers == nil {
+		return false, nil
+	}
 	deadline := time.Now().Add(usernsProbeTimeout)
 	for {
 		var got batchv1.Job

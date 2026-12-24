@@ -264,7 +264,7 @@ func (m *Manager) OpenContext(ctx context.Context, id string) (io.ReadCloser, st
 	return rc, sub.ContextSHA256, nil
 }
 
-// auditDockerfile records provenance only; Kaniko executes the Dockerfile inside the uploaded context.
+// auditDockerfile records provenance only; the build executes the Dockerfile inside the uploaded context.
 func auditDockerfile(id, contextRef string) string {
 	return fmt.Sprintf(
 		"# felis user-modpack submission %s\n"+
@@ -663,15 +663,13 @@ func (m *Manager) Approve(ctx context.Context, id string, reviewer Reviewer, exp
 
 	imageRef := m.deriveImageRef(id)
 	req := build.Request{
-		ImageRef:    imageRef,
-		Dockerfile:  auditDockerfile(id, sub.ContextRef),
-		ContextRef:  sub.ContextRef,
-		BaseImage:   "",
-		RequestedBy: reviewedBy,
-	}
-	// Pin HTTP context fetches to the reviewed digest so an already-streaming re-upload cannot substitute unseen bytes.
-	if build.IsHTTPContextRef(sub.ContextRef) {
-		req.ContextDigest = sub.ContextSHA256
+		ImageRef:   imageRef,
+		Dockerfile: auditDockerfile(id, sub.ContextRef),
+		ContextRef: sub.ContextRef,
+		// Pinned to the reviewed digest so an already-streaming re-upload cannot substitute unseen bytes.
+		ContextDigest: sub.ContextSHA256,
+		BaseImage:     "",
+		RequestedBy:   reviewedBy,
 	}
 	// Prevalidate with the Builder's registry before CAS to avoid stranding approved rows on deterministic config errors.
 	if err := build.Validate(req, build.Config{RegistryURL: m.Registry, ContextOrigin: m.ContextBaseURL}); err != nil {

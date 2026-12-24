@@ -42,7 +42,7 @@ const (
 	JobPending
 	JobRunning
 	JobSucceeded // scan gate passed and the image was pushed
-	JobFailed    // kaniko, the scan gate or the push failed; nothing is admitted
+	JobFailed    // the build, the scan gate or the push failed; nothing is admitted
 )
 
 // Values of image_whitelist.source.
@@ -63,8 +63,8 @@ var ErrInvalid = errors.New("build: invalid request")
 type Request struct {
 	ImageRef   string // push target; must be under the configured internal registry
 	Dockerfile string
-	ContextRef string // tar.gz context location, or an http(s) URL on the internal API face
-	// ContextDigest is the lowercase hex sha256 the fetch step enforces; requires an http(s) ContextRef.
+	ContextRef string // URL of an uploaded submission's tar.gz context on the internal API face
+	// ContextDigest is the lowercase hex sha256 the fetch step enforces.
 	ContextDigest string
 	BaseImage     string // base image after FROM, audit only
 	RequestedBy   string // admin email: audit actor and added_by of an admitted image
@@ -162,15 +162,16 @@ type Config struct {
 	ServiceAccount string
 	// RegistryURL is the internal registry builds push to; image refs must be under it.
 	RegistryURL string
-	// FelisImage provides the fetch-context entrypoint; needed only for http(s) ContextRefs.
+	// FelisImage runs every step of a build Pod except the build and the scan.
 	FelisImage string
 	// TrivyDBRepository overrides --db-repository; empty uses the platform registry's copy when RegistryURL is set.
 	TrivyDBRepository string
 	// TrivyJavaDBRepository overrides --java-db-repository and defaults like TrivyDBRepository.
 	TrivyJavaDBRepository string
-	// KanikoImage and TrivyImage default to the platform registry's copies (Tools).
-	KanikoImage string
-	TrivyImage  string
+	// Tool images default to the platform registry's copies (Tools); builds without a user namespace use the rootless one.
+	BuildKitImage         string
+	BuildKitRootlessImage string
+	TrivyImage            string
 	// ScanFailOn lists blocking severities (empty applies DefaultScanFailOn); see ScanPolicy.
 	ScanFailOn      []string
 	ScanFailUnfixed bool
@@ -185,7 +186,7 @@ type Config struct {
 	// UserNamespaces is UserNamespacesOn, UserNamespacesOff or UserNamespacesAuto (default, follows UserNamespacesProbe).
 	UserNamespaces string
 	// UserNamespacesProbe carries ProbeUserNamespaces' verdict to every copy of this Config; nil keeps "auto" off.
-	UserNamespacesProbe *atomic.Bool
+	UserNamespacesProbe *atomic.Pointer[bool]
 	RuntimeClass        string
 
 	// MaxConcurrent caps running build Jobs, up to MaxConcurrentLimit; excess builds stay pending until SyncAll starts them.
@@ -204,16 +205,24 @@ const (
 	UserNamespacesOff  = "off"
 )
 
-func (c Config) userNamespaces() bool {
+// userNamespaces is undecided under "auto" until the startup probe answers; builds stay queued meanwhile.
+func (c Config) userNamespaces() (enabled, decided bool) {
 	switch c.UserNamespaces {
 	case UserNamespacesOn:
-		return true
+		return true, true
 	case UserNamespacesOff:
-		return false
+		return false, true
 	case UserNamespacesAuto, "":
-		return c.UserNamespacesProbe != nil && c.UserNamespacesProbe.Load()
+		if c.UserNamespacesProbe == nil {
+			return false, true
+		}
+		verdict := c.UserNamespacesProbe.Load()
+		if verdict == nil {
+			return false, false
+		}
+		return *verdict, true
 	default:
-		return false
+		return false, true
 	}
 }
 
@@ -238,8 +247,11 @@ func (c Config) withDefaults() Config {
 	if c.ServiceAccount == "" {
 		c.ServiceAccount = defaultServiceAccount
 	}
-	if c.KanikoImage == "" {
-		c.KanikoImage = toolRef(c.RegistryURL, "kaniko")
+	if c.BuildKitImage == "" {
+		c.BuildKitImage = toolRef(c.RegistryURL, "buildkit")
+	}
+	if c.BuildKitRootlessImage == "" {
+		c.BuildKitRootlessImage = toolRef(c.RegistryURL, "buildkit-rootless")
 	}
 	if c.TrivyImage == "" {
 		c.TrivyImage = toolRef(c.RegistryURL, "trivy")
@@ -325,8 +337,9 @@ func (b *Builder) Submit(ctx context.Context, req Request) (*Build, error) {
 
 	b.startMu.Lock()
 	defer b.startMu.Unlock()
+	_, decided := cfg.userNamespaces()
 	running, err := b.running(ctx)
-	if err != nil || running >= cfg.MaxConcurrent {
+	if err != nil || !decided || running >= cfg.MaxConcurrent {
 		return bld, nil // queued; SyncAll retries the start
 	}
 	return b.start(ctx, bld, cfg)
@@ -367,6 +380,11 @@ func (b *Builder) start(ctx context.Context, bld *Build, cfg Config) (*Build, er
 }
 
 func buildJobParams(bld *Build, cfg Config) JobParams {
+	userNamespaces, _ := cfg.userNamespaces()
+	buildKitImage := cfg.BuildKitRootlessImage
+	if userNamespaces {
+		buildKitImage = cfg.BuildKitImage
+	}
 	return JobParams{
 		BuildID:               bld.ID,
 		ImageRef:              bld.ImageRef,
@@ -378,7 +396,7 @@ func buildJobParams(bld *Build, cfg Config) JobParams {
 		FelisImage:            cfg.FelisImage,
 		TrivyDBRepository:     cfg.TrivyDBRepository,
 		TrivyJavaDBRepository: cfg.TrivyJavaDBRepository,
-		KanikoImage:           cfg.KanikoImage,
+		BuildKitImage:         buildKitImage,
 		TrivyImage:            cfg.TrivyImage,
 		ScanFailOn:            cfg.ScanFailOn,
 		ScanFailUnfixed:       cfg.ScanFailUnfixed,
@@ -387,7 +405,7 @@ func buildJobParams(bld *Build, cfg Config) JobParams {
 		CPULimit:              cfg.CPULimit,
 		MemLimit:              cfg.MemLimit,
 		DiskLimit:             cfg.DiskLimit,
-		UserNamespaces:        cfg.userNamespaces(),
+		UserNamespaces:        userNamespaces,
 		RuntimeClass:          cfg.RuntimeClass,
 		NodeSelector:          cfg.NodeSelector,
 		Tolerations:           cfg.Tolerations,
@@ -496,7 +514,7 @@ func (b *Builder) settle(ctx context.Context, id string) (*Build, error) {
 var stepNames = map[string]string{
 	ContainerGate:     "the egress gate",
 	ContainerFetch:    "fetching the build context",
-	ContainerKaniko:   "the image build",
+	ContainerBuild:    "the image build",
 	ContainerTrivy:    "the vulnerability scan",
 	ContainerSBOM:     "writing the SBOM",
 	ContainerScanGate: "the scan gate",
@@ -581,6 +599,9 @@ func (b *Builder) SyncAll(ctx context.Context) (int, error) {
 // startQueued starts pending builds oldest first and returns how many failed outright, which count as advanced.
 func (b *Builder) startQueued(ctx context.Context) (int, error) {
 	cfg := b.Config.withDefaults()
+	if _, decided := cfg.userNamespaces(); !decided {
+		return 0, nil
+	}
 	b.startMu.Lock()
 	defer b.startMu.Unlock()
 	builds, err := b.Store.ListUnfinishedBuilds(ctx)

@@ -236,7 +236,7 @@ func (k *K8sLogStreamer) StreamLogs(ctx context.Context, name string) (io.ReadCl
 	return stream, nil
 }
 
-// K8sBuildLogStreamer follows only kaniko logs; an active init container may still have Pod phase Pending.
+// K8sBuildLogStreamer follows only the build container; an active init container may still have Pod phase Pending.
 type K8sBuildLogStreamer struct {
 	clientset kubernetes.Interface
 	namespace string
@@ -263,7 +263,7 @@ func (k *K8sBuildLogStreamer) StreamLogs(ctx context.Context, buildID string) (i
 	podName := pods.Items[0].Name
 
 	stream, err := k.clientset.CoreV1().Pods(k.namespace).GetLogs(podName,
-		podLogOptions(ctx, build.ContainerKaniko, k.tailLines)).Stream(ctx)
+		podLogOptions(ctx, build.ContainerBuild, k.tailLines)).Stream(ctx)
 	if err != nil {
 		return nil, ErrConsoleUnavailable
 	}

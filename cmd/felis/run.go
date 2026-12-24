@@ -28,7 +28,7 @@ Commands:
   fetch-context     Fetch and extract a submission's build context (internal Job entrypoint)
   scan-gate         Apply the scan policy to a build's Trivy report and hand felis-api the report and SBOM (internal Job entrypoint)
   push-image        Push a scanned image tarball to the registry (internal Job entrypoint)
-  mirror-build-tools Copy kaniko, trivy, Trivy's DBs and the servers' Java runtimes into the registry (the felis-build-tools CronJob runs it)
+  mirror-build-tools Copy BuildKit, Trivy, Trivy's DBs and the servers' Java runtimes into the registry (the felis-build-tools CronJob runs it)
   server-migrate    Move a stopped world between approved nodes (start|status|retry|abort)
   node              Bind a worker host to the controller (join, on the worker), or approve and fence nodes (approve|fence)
   node-io           Serve this machine's disk counters to felis-api (felis-node-io DaemonSet)

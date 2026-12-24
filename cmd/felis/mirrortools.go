@@ -31,7 +31,7 @@ func cmdMirrorBuildTools(args []string, stdout, stderr io.Writer) int {
 	secrets := fs.String("secrets-env", "/etc/felis/secrets.env", "installer secrets file holding REGISTRY_PLATFORM_TOKEN, read when FELIS_REGISTRY_PASSWORD is unset")
 	platformFlag := fs.String("platform", "", "os/arch of the images to copy (default: this machine's)")
 	cfgPath := fs.String("config", "", "optional path to felis.toml to read the custom_images feature state")
-	includeBuildTools := fs.String("include-build-tools", "auto", "whether to mirror kaniko/trivy build tools: auto, true, or false")
+	includeBuildTools := fs.String("include-build-tools", "auto", "whether to mirror the build tools (BuildKit, Trivy and its databases): auto, true, or false")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0

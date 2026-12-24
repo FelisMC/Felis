@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -252,15 +253,17 @@ type RegistryConfig struct {
 	URL            string `toml:"url"`
 	BuildNamespace string `toml:"build_namespace"`
 	// Empty overrides keep the build defaults: the mirror/ copies in this registry, 2 CPU and 4Gi.
-	KanikoImage   string `toml:"kaniko_image"`
-	TrivyImage    string `toml:"trivy_image"`
-	BuildCPULimit string `toml:"build_cpu_limit"`
-	BuildMemLimit string `toml:"build_mem_limit"`
+	BuildKitImage string `toml:"buildkit_image"`
+	// BuildKitRootlessImage builds on nodes whose build pods cannot have a user namespace.
+	BuildKitRootlessImage string `toml:"buildkit_rootless_image"`
+	TrivyImage            string `toml:"trivy_image"`
+	BuildCPULimit         string `toml:"build_cpu_limit"`
+	BuildMemLimit         string `toml:"build_mem_limit"`
 	// BuildDiskLimit caps a build pod's ephemeral storage; empty keeps 12Gi.
 	BuildDiskLimit string `toml:"build_disk_limit"`
 	// BuildUserNamespaces is "auto" (default; on when the startup probe pod ran with it), "on" or "off".
 	BuildUserNamespaces string `toml:"build_user_namespaces"`
-	// BuildRuntimeClass runs build pods under a sandbox RuntimeClass such as gVisor; empty uses the node default.
+	// BuildRuntimeClass runs build pods under a RuntimeClass that can nest containers, such as Kata; empty uses the node default.
 	BuildRuntimeClass string `toml:"build_runtime_class"`
 	// MaxConcurrentBuilds caps concurrent builds; zero keeps 2, the maximum is 6 (the build namespace pod quota).
 	MaxConcurrentBuilds int `toml:"max_concurrent_builds"`
@@ -412,18 +415,23 @@ const (
 	defaultSMTPPort           = 587
 )
 
+// retiredKeys may still be in the file of an upgraded install and are ignored.
+var retiredKeys = []string{"registry.kaniko_image"}
+
 func decodeConfig(path string) (Config, error) {
 	var cfg Config
 	md, err := toml.DecodeFile(path, &cfg)
 	if err != nil {
 		return cfg, fmt.Errorf("config: decode %s: %w", path, err)
 	}
-	if undecoded := md.Undecoded(); len(undecoded) > 0 {
-		keys := make([]string, len(undecoded))
-		for i, k := range undecoded {
-			keys[i] = k.String()
+	var unknown []string
+	for _, k := range md.Undecoded() {
+		if !slices.Contains(retiredKeys, k.String()) {
+			unknown = append(unknown, k.String())
 		}
-		return cfg, fmt.Errorf("config: unknown keys in %s: %s", path, strings.Join(keys, ", "))
+	}
+	if len(unknown) > 0 {
+		return cfg, fmt.Errorf("config: unknown keys in %s: %s", path, strings.Join(unknown, ", "))
 	}
 	return cfg, nil
 }

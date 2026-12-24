@@ -14,7 +14,8 @@ type Tool struct {
 }
 
 var Tools = []Tool{
-	{Name: "kaniko", Source: "gcr.io/kaniko-project/executor:v1.24.0@sha256:4e7a52dd1f14872430652bb3b027405b8dfd17c4538751c620ac005741ef9698", Mirror: "mirror/kaniko-executor:v1.24.0"},
+	{Name: "buildkit", Source: "docker.io/moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c", Mirror: "mirror/buildkit:v0.35.2"},
+	{Name: "buildkit-rootless", Source: "docker.io/moby/buildkit:v0.35.2-rootless@sha256:0d706fe3ed5604c894881c3c2b15a15f786f90520c3e40d3954b93c03db52585", Mirror: "mirror/buildkit:v0.35.2-rootless"},
 	{Name: "trivy", Source: "ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36", Mirror: "mirror/trivy:0.77.0"},
 	{Name: "trivy-db", Source: "mirror.gcr.io/aquasec/trivy-db:2", Mirror: "mirror/trivy-db:2"},
 	{Name: "trivy-java-db", Source: "mirror.gcr.io/aquasec/trivy-java-db:1", Mirror: "mirror/trivy-java-db:1"},
@@ -38,10 +39,10 @@ func toolRef(registry, name string) string {
 	return strings.TrimSuffix(registry, "/") + "/" + t.Mirror
 }
 
-// ToolRefs returns the kaniko and trivy images and the two Trivy DB repositories a build reads, after defaults; the registry pruner keeps them.
+// ToolRefs returns the images and Trivy DB repositories a build reads, after defaults; the registry pruner keeps them.
 func (c Config) ToolRefs() []string {
 	c = c.withDefaults()
-	return []string{c.KanikoImage, c.TrivyImage, c.TrivyDBRepository, c.TrivyJavaDBRepository}
+	return []string{c.BuildKitImage, c.BuildKitRootlessImage, c.TrivyImage, c.TrivyDBRepository, c.TrivyJavaDBRepository}
 }
 
 // Mirror digest-pinned Java runtimes alongside tools; protect mirror repositories from pruning.

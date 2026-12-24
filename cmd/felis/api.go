@@ -707,13 +707,14 @@ func buildConfig(cfg *config.Config) build.Config {
 	return build.Config{
 		Namespace:             cfg.Registry.BuildNamespace,
 		RegistryURL:           cfg.Registry.URL,
-		KanikoImage:           cfg.Registry.KanikoImage,
+		BuildKitImage:         cfg.Registry.BuildKitImage,
+		BuildKitRootlessImage: cfg.Registry.BuildKitRootlessImage,
 		TrivyImage:            cfg.Registry.TrivyImage,
 		CPULimit:              cfg.Registry.BuildCPULimit,
 		MemLimit:              cfg.Registry.BuildMemLimit,
 		DiskLimit:             cfg.Registry.BuildDiskLimit,
 		UserNamespaces:        cfg.Registry.BuildUserNamespaces,
-		UserNamespacesProbe:   new(atomic.Bool),
+		UserNamespacesProbe:   new(atomic.Pointer[bool]),
 		RuntimeClass:          cfg.Registry.BuildRuntimeClass,
 		MaxConcurrent:         cfg.Registry.MaxConcurrentBuilds,
 		TrivyDBRepository:     cfg.Registry.TrivyDBRepository,
@@ -728,24 +729,25 @@ func buildConfig(cfg *config.Config) build.Config {
 	}
 }
 
-// probeBuildUserNamespaces settles build_user_namespaces = "auto" with one hostUsers: false probe pod; builds submitted before it answers run without.
+// probeBuildUserNamespaces settles build_user_namespaces = "auto" with one hostUsers: false probe pod; builds stay queued until it stores a verdict.
 func probeBuildUserNamespaces(ctx context.Context, jobs *build.K8sJobs, cfg build.Config, stderr io.Writer) {
 	if mode := cfg.UserNamespaces; mode != "" && mode != build.UserNamespacesAuto {
 		return
 	}
 	if cfg.FelisImage == "" {
-		fmt.Fprintln(stderr, "felis api: FELIS_IMAGE unset — build pods run without a user namespace")
+		cfg.UserNamespacesProbe.Store(new(false))
+		fmt.Fprintln(stderr, "felis api: FELIS_IMAGE unset — builds use rootless BuildKit")
 		return
 	}
 	ok, err := jobs.ProbeUserNamespaces(ctx, cfg.FelisImage)
-	cfg.UserNamespacesProbe.Store(ok)
+	cfg.UserNamespacesProbe.Store(&ok)
 	switch {
 	case ok:
 		fmt.Fprintln(stderr, "felis api: build pods run in a user namespace (hostUsers: false)")
 	case err != nil:
-		fmt.Fprintf(stderr, "felis api: build pods run without a user namespace: the probe failed: %v\n", err)
+		fmt.Fprintf(stderr, "felis api: builds use rootless BuildKit: the user namespace probe failed: %v\n", err)
 	default:
-		fmt.Fprintln(stderr, "felis api: build pods run without a user namespace: this node cannot start a pod with hostUsers: false")
+		fmt.Fprintln(stderr, "felis api: builds use rootless BuildKit: this node cannot start a pod with hostUsers: false")
 	}
 }
 

@@ -13,7 +13,7 @@ func invalidf(format string, a ...any) error {
 	return fmt.Errorf("%w: "+format, append([]any{ErrInvalid}, a...)...)
 }
 
-// imageNameRE matches the path+tag under the registry host; strict so no shell metacharacters reach the kaniko/trivy argv.
+// imageNameRE matches the path+tag under the registry host; strict because BuildKit parses it inside a comma-separated output option.
 var imageNameRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9._/-]*[a-z0-9])?(:[a-zA-Z0-9._-]+)?$`)
 
 func Validate(req Request, cfg Config) error {
@@ -30,18 +30,11 @@ func Validate(req Request, cfg Config) error {
 	if strings.TrimSpace(req.ContextRef) == "" {
 		return invalidf("context reference is required")
 	}
-	if IsHTTPContextRef(req.ContextRef) {
-		if err := validateContextURL(req.ContextRef, cfg.ContextOrigin); err != nil {
-			return err
-		}
+	if err := validateContextURL(req.ContextRef, cfg.ContextOrigin); err != nil {
+		return err
 	}
-	if req.ContextDigest != "" {
-		if !IsSHA256Hex(req.ContextDigest) {
-			return invalidf("context digest %q is not a lowercase hex sha256", req.ContextDigest)
-		}
-		if !IsHTTPContextRef(req.ContextRef) {
-			return invalidf("a context digest needs an http(s) context reference, whose fetch step checks it")
-		}
+	if req.ContextDigest != "" && !IsSHA256Hex(req.ContextDigest) {
+		return invalidf("context digest %q is not a lowercase hex sha256", req.ContextDigest)
 	}
 	return nil
 }
@@ -51,12 +44,12 @@ var internalContextPathRE = regexp.MustCompile(`^/api/v1/internal/submissions/[A
 // validateContextURL admits only an uploaded submission on the internal face: the fetch step sends the service token to whatever host the URL names.
 func validateContextURL(ref, origin string) error {
 	if origin == "" {
-		return invalidf("an http(s) context reference is fetched from the platform's internal API, which this builder is not configured with")
+		return invalidf("a build context is fetched from the platform's internal API, which this builder is not configured with")
 	}
 	u, err := url.Parse(ref)
 	if err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
 		URLOrigin(ref) != URLOrigin(origin) || !internalContextPathRE.MatchString(u.Path) {
-		return invalidf("an http(s) context reference must be an uploaded submission on the internal API (%s/api/v1/internal/submissions/<id>/context)",
+		return invalidf("the context reference must be an uploaded submission on the internal API (%s/api/v1/internal/submissions/<id>/context)",
 			strings.TrimRight(origin, "/"))
 	}
 	return nil
