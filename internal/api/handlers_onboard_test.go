@@ -1,6 +1,8 @@
 package api
 
 import (
+	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 )
@@ -22,6 +24,43 @@ func mintBindCode(t *testing.T, api *API, repo *fakeRepo, code, uuid, authSource
 	t.Helper()
 	if err := repo.CreateLinkCode(t.Context(), code, uuid, authSource, api.now().Add(LinkCodeTTL)); err != nil {
 		t.Fatalf("mint bind code: %v", err)
+	}
+}
+
+func TestTeamModeBindCodeLinksWithoutOpeningThePanel(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		linkRequired bool
+		wantStatus   int
+	}{
+		{"players must link", true, http.StatusOK},
+		{"players join without linking", false, http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api, repo := seedBindAPI(t)
+			api.DefaultMode = ModeTeam
+			policy := defaultEntryPolicy(false, false, true)
+			policy.RequireAccountLink = tc.linkRequired
+			raw, err := json.Marshal(policy)
+			if err != nil {
+				t.Fatal(err)
+			}
+			repo.settings[entryPolicyKey] = raw
+			mintBindCode(t, api, repo, "DEMO2345", bindTestUUID, authSourceMojang)
+
+			w := do(api.ExternalHandler(), "POST", "/api/v1/auth/bind", `{"code":"DEMO2345"}`, jsonHeader)
+			if w.Code != tc.wantStatus {
+				t.Fatalf("bind = %d (%s), want %d", w.Code, w.Body.String(), tc.wantStatus)
+			}
+			if _, linked := repo.links[bindTestUUID]; linked != tc.linkRequired {
+				t.Fatalf("player linked = %v, want %v", linked, tc.linkRequired)
+			}
+			for _, c := range w.Result().Cookies() {
+				if c.Name == sessionCookieName && c.Value != "" {
+					t.Fatal("a player without server access was signed in to the panel in team mode")
+				}
+			}
+		})
 	}
 }
 

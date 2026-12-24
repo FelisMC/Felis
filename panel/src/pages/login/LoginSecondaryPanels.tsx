@@ -2,6 +2,7 @@ import type { SubmitEvent } from "react";
 import { KeyRound, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
+import { Callout } from "@/components/ui/callout";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { CopyAddress } from "@/components/CopyAddress";
@@ -141,6 +142,21 @@ export function LoginPasswordForm({
         onBack={onBack}
       />
     </form>
+  );
+}
+
+export function BindLinkedNotice({ onBack }: { onBack: () => void }) {
+  const { t } = useTranslation("auth");
+  return (
+    <div className="space-y-4">
+      <Callout tone="success">
+        <p className="font-medium">{t("bind_linked_title")}</p>
+        <p>{t("bind_linked_body")}</p>
+      </Callout>
+      <Button type="button" variant="ghost" className="w-full" onClick={onBack}>
+        {t("back_to_login")}
+      </Button>
+    </div>
   );
 }
 

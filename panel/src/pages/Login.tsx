@@ -14,7 +14,7 @@ import type { ApiError, PlatformMode } from "@/lib/types";
 import { opLoginDeadline, useOpLoginPoll } from "@/lib/opLoginPoll";
 import { LoginMainPanel } from "./login/LoginMainPanel";
 import { LoginOpPanel } from "./login/LoginOpPanel";
-import { LoginBindForm, LoginPasswordForm, LoginTOTPForm } from "./login/LoginSecondaryPanels";
+import { BindLinkedNotice, LoginBindForm, LoginPasswordForm, LoginTOTPForm } from "./login/LoginSecondaryPanels";
 import { NoOwnerNotice } from "./login/NoOwnerNotice";
 
 export function Login() {
@@ -37,6 +37,7 @@ export function Login() {
   const [otpSent, setOtpSent] = useState(false);
   const [countdown, setCountdown] = useState(0);
   const [bindCode, setBindCode] = useState("");
+  const [bindLinked, setBindLinked] = useState(false);
   // Op-login request_id doubles as the handle approved in-game before finishing with email code.
   const [opEmail, setOpEmail] = useState("");
   const [opRequestId, setOpRequestId] = useState<string | null>(null);
@@ -110,7 +111,12 @@ export function Login() {
     setSubmitting(true);
     setError(null);
     try {
-      await api.bind(code);
+      const { signed_in } = await api.bind(code);
+      if (!signed_in) {
+        setBindLinked(true);
+        setSubmitting(false);
+        return;
+      }
       await refresh();
       navigate(next, { replace: true });
     } catch (err) {
@@ -247,6 +253,8 @@ export function Login() {
   function switchTab(tab: "main" | "bind" | "op" | "totp" | "password") {
     setError(null);
     setOwnerPassword("");
+    setBindCode("");
+    setBindLinked(false);
     setActiveTab(tab);
   }
 
@@ -329,7 +337,8 @@ export function Login() {
             />
           )}
 
-          {activeTab === "bind" && (
+          {activeTab === "bind" && bindLinked && <BindLinkedNotice onBack={() => switchTab("main")} />}
+          {activeTab === "bind" && !bindLinked && (
             <LoginBindForm
               bindCode={bindCode}
               onBindCodeChange={setBindCode}

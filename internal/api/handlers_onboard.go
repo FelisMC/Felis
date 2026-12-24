@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -14,7 +15,7 @@ type bindRedeemRequest struct {
 	Code string `json:"code"`
 }
 
-// handleBindRedeem permits returning-player login but never mints staff sessions; team mode admits only existing accounts with server access.
+// handleBindRedeem permits returning-player login but never mints staff sessions; in team mode only accounts with server access get a session, and others are linked only where the entry policy requires it.
 func (a *API) handleBindRedeem(w http.ResponseWriter, r *http.Request) {
 	if !localAuthEnabled(r.Context(), a.Repo) {
 		writeError(w, r, newError(http.StatusForbidden, "local_auth_disabled",
@@ -36,16 +37,14 @@ func (a *API) handleBindRedeem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	team, linkRequired, err := a.teamLinkRequired(r.Context())
+	if err != nil {
+		writeError(w, r, errAuthUnavailable)
+		return
+	}
 	newUserID := randid.Hex(16)
-	if !a.Nano {
-		mode, err := a.effectiveMode(r.Context())
-		if err != nil {
-			writeError(w, r, errAuthUnavailable)
-			return
-		}
-		if mode == ModeTeam {
-			newUserID = ""
-		}
+	if team && !linkRequired {
+		newUserID = ""
 	}
 	userID, mcUUID, authSource, err := a.Repo.RedeemPlayerBindCode(r.Context(), newUserID, code, a.now())
 	switch {
@@ -77,18 +76,32 @@ func (a *API) handleBindRedeem(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, errAuthUnavailable)
 		return
 	}
-	if !allowed {
+	if !allowed && !linkRequired {
 		a.authFailure(r, "bind_redeem", "team_mode_staff_only", nil)
 		writeError(w, r, errTeamModeOnly)
 		return
 	}
-
-	if err := a.startSession(w, r, userID, bindCodeSignIn); err != nil {
-		writeError(w, r, err)
-		return
+	if allowed {
+		if err := a.startSession(w, r, userID, bindCodeSignIn); err != nil {
+			writeError(w, r, err)
+			return
+		}
 	}
 	a.auditEntry(r, AuditEntry{Actor: "mc:" + mcUUID, ActorUserID: userID, Action: "account.bind_redeem"})
 	writeJSON(w, http.StatusOK, map[string]any{
-		"user_id": userID, "linked": true, "mc_uuid": mcUUID, "auth_source": authSource,
+		"user_id": userID, "linked": true, "mc_uuid": mcUUID, "auth_source": authSource, "signed_in": allowed,
 	})
+}
+
+// teamLinkRequired reports whether the platform runs in team mode and whether its players must then still link an account before they can play.
+func (a *API) teamLinkRequired(ctx context.Context) (team, linkRequired bool, err error) {
+	if a.Nano {
+		return false, false, nil
+	}
+	mode, err := a.effectiveMode(ctx)
+	if err != nil || mode != ModeTeam {
+		return false, false, err
+	}
+	policy, _, err := a.readEntryPolicyForMode(ctx, true)
+	return true, policy.RequireAccountLink, err
 }
