@@ -31,7 +31,7 @@ jobs:
 
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
-          version: v3.17.3
+          version: v4.3.3
 
       - name: gofmt
         run: |
@@ -41,9 +41,9 @@ jobs:
           fi
       - run: go vet ./...
       - run: go test -race ./...
-      # Pinned by hand to a master commit, because Dependabot does not read go run and 2026.2.1 cannot read Go 1.27.2's export data.
+      # Dependabot does not read go run, so this pin and govulncheck's move by hand.
       - name: staticcheck
-        run: go run honnef.co/go/tools/cmd/staticcheck@v0.7.0-0.dev.0.20261009230814-452d5bb86b45 ./...
+        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
 
   # Check reachable vulnerabilities separately; standard-library fixes also require updating the Dockerfile toolchain.
   vuln:
@@ -57,7 +57,7 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 ./...
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
   # Test real PostgreSQL contracts across supported majors using matching container-side client tools.
   pgint:
@@ -115,10 +115,10 @@ jobs:
       - name: shellcheck
         run: |
           curl -fsSL -o shellcheck.tar.xz \
-            https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
-          echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  shellcheck.tar.xz" | sha256sum -c
+            https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.xz
+          echo "28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754  shellcheck.tar.xz" | sha256sum -c
           tar -xJf shellcheck.tar.xz
-          ./shellcheck-v0.11.0/shellcheck -S warning $(git ls-files '*.sh')
+          ./shellcheck-v0.12.0/shellcheck -S warning $(git ls-files '*.sh')
 
       - name: Installer pins match the upstream downloads
         run: |
@@ -168,9 +168,9 @@ jobs:
       - name: promtool
         run: |
           curl -fsSL -o prometheus.tar.gz \
-            https://github.com/prometheus/prometheus/releases/download/v3.15.0/prometheus-3.15.0.linux-amd64.tar.gz
-          echo "2a542df32eac02ee17b9d844fb2aa1de00dafa5476579ba8a3ba862e9d572ea0  prometheus.tar.gz" | sha256sum -c
-          tar -xzf prometheus.tar.gz --strip-components=1 prometheus-3.15.0.linux-amd64/promtool
+            https://github.com/prometheus/prometheus/releases/download/v3.17.0/prometheus-3.17.0.linux-amd64.tar.gz
+          echo "9a73a05033c76ccec9dba2285eabdd897d347186908fa79417356f915fdb9427  prometheus.tar.gz" | sha256sum -c
+          tar -xzf prometheus.tar.gz --strip-components=1 prometheus-3.17.0.linux-amd64/promtool
           ./promtool check rules charts/felis/files/felis-alerts.yaml
 
   panel:
@@ -188,7 +188,7 @@ jobs:
           [ -n "$version" ] || { echo "Dockerfile has no 'FROM ... node:<major>' line"; exit 1; }
           echo "version=${version}" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ steps.node.outputs.version }}
           cache: npm
@@ -221,7 +221,10 @@ jobs:
           distribution: temurin
           java-version: '25'
 
-      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+      # The default cache provider is proprietary; basic is the open-source one.
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-provider: basic
 
       - run: bash plugins/test.sh
 
@@ -238,6 +241,8 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-provider: basic
 
       - run: bash plugins/test-mods.sh
