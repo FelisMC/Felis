@@ -2,7 +2,6 @@ package updater
 
 import (
 	"context"
-	"time"
 
 	"felis.lolicon.best/internal/updates"
 )
@@ -34,9 +33,9 @@ func (rn *Runner) Run(ctx context.Context) Result {
 			res.GatherErrors[spec.Name] = err
 			continue
 		}
-		comps = append(comps, updates.Component{Name: spec.Name, Current: cur, Policy: spec.Policy, Manageable: spec.Manageable})
+		comps = append(comps, updates.Component{Name: spec.Name, Current: cur, Policy: spec.Policy})
 	}
 
-	res.RunResult = updates.Check(ctx, rn.Source, comps, time.Now())
+	res.RunResult = updates.Check(ctx, rn.Source, comps)
 	return res
 }

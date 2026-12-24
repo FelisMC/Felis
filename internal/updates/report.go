@@ -19,8 +19,6 @@ func Report(plan []Action) string {
 	for _, a := range plan {
 		fmt.Fprintf(&b, "%-*s  %-*s", nameW, a.Component, curW, a.Current.String())
 		switch a.Kind {
-		case ActionApply:
-			fmt.Fprintf(&b, " -> %-*s  apply (scheduled window)", curW, a.Latest.String())
 		case ActionNotify:
 			fmt.Fprintf(&b, " -> %-*s  update available (notify)", curW, a.Latest.String())
 		case ActionPinned:

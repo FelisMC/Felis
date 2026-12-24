@@ -1,9 +1,6 @@
 package updates
 
-import (
-	"context"
-	"time"
-)
+import "context"
 
 // ReleaseSource is never queried for pinned components.
 type ReleaseSource interface {
@@ -18,7 +15,7 @@ type RunResult struct {
 }
 
 // Check looks up the newest release of every component that is not pinned and plans what is due.
-func Check(ctx context.Context, source ReleaseSource, components []Component, now time.Time) RunResult {
+func Check(ctx context.Context, source ReleaseSource, components []Component) RunResult {
 	res := RunResult{SourceErrors: map[string]error{}}
 	latest := map[string]Version{}
 	for _, c := range components {
@@ -32,6 +29,6 @@ func Check(ctx context.Context, source ReleaseSource, components []Component, no
 		}
 		latest[c.Name] = v
 	}
-	res.Plan = PlanUpdates(components, latest, now)
+	res.Plan = PlanUpdates(components, latest)
 	return res
 }
