@@ -17,6 +17,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"felis.lolicon.best/internal/artifactcache"
 	"felis.lolicon.best/internal/software"
@@ -94,9 +96,28 @@ func levelName(dataDir string) string {
 		return "world"
 	}
 	if name, _ := propertyValue(content, "level-name"); name != "" {
-		return name
+		return unescapeProperty(name)
 	}
 	return "world"
+}
+
+// unescapeProperty decodes the \x and \uXXXX escapes the game writes in server.properties.
+func unescapeProperty(v string) string {
+	var units []uint16
+	for v != "" {
+		if v[0] == '\\' && len(v) > 1 {
+			if v[1] == 'u' && len(v) >= 6 {
+				if u, err := strconv.ParseUint(v[2:6], 16, 16); err == nil {
+					units, v = append(units, uint16(u)), v[6:]
+					continue
+				}
+			}
+			v = v[1:]
+		}
+		r, size := utf8.DecodeRuneInString(v)
+		units, v = utf16.AppendRune(units, r), v[size:]
+	}
+	return string(utf16.Decode(units))
 }
 
 func describeLaunch(l software.Launch) string {

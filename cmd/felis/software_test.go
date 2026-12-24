@@ -8,6 +8,26 @@ import (
 	"felis.lolicon.best/internal/software"
 )
 
+func TestLevelNameIsTheFolderTheGameUses(t *testing.T) {
+	for _, tc := range []struct{ props, want string }{
+		{"motd=hi\n", "world"},
+		{"level-name=\n", "world"},
+		{"level-name=My World\n", "My World"},
+		{`level-name=Survival\!` + "\n", "Survival!"},
+		{`level-name=\u4e16\u754C` + "\n", "世界"},
+		{`level-name=\uD83D\uDE00` + "\n", "😀"},
+		{"level-name=世界\n", "世界"},
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "server.properties"), []byte(tc.props), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := levelName(dir); got != tc.want {
+			t.Errorf("%q: level name = %q, want %q", tc.props, got, tc.want)
+		}
+	}
+}
+
 func TestHibernationGivesBackTheOwnersMaxTickTime(t *testing.T) {
 	for _, tc := range []struct {
 		name, owner string
