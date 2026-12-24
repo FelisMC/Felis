@@ -277,7 +277,7 @@ func collectDoctorConfigChecks(ctx context.Context, env doctorEnv, w watchdogFla
 		skip["offsite"] = "not configured"
 	}
 	// watchdogProbes already reported an unreadable setting.
-	customImages, _ := effectiveCustomImages(ctx, cfg)
+	customImages, _ := effectiveCustomImages(ctx, cfg, 0)
 	if !usesMirroredScanDB(cfg, customImages) {
 		if cfg.Registry.URL != "" && !customImages {
 			skip["scan-db"] = "custom images are disabled"

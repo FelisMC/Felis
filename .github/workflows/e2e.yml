@@ -727,7 +727,7 @@ jobs:
             done
             if [ "$status" != succeeded ]; then
               cat /tmp/e2e-body.json
-              k3s kubectl -n felis-build describe jobs,pods -l "$pods"
+              k3s kubectl -n felis-build describe jobs,pods -l "$pods" --show-events
               k3s kubectl -n felis-build logs -l "$pods" --all-containers --prefix --tail=100 || true
               exit 1
             fi
@@ -754,6 +754,7 @@ jobs:
           copy="$(k3s kubectl -n felis get jobs -o name | grep -E '/felis-build-tools-[0-9]{8}-[0-9]{6}$')"
           k3s kubectl -n felis wait --for=condition=complete "$copy" --timeout=15m \
             || { k3s kubectl -n felis logs "$copy" --tail=50; exit 1; }
+          k3s kubectl -n felis logs "$copy"
 
           mkdir /tmp/e2e-context
           echo "built for ${GITHUB_SHA}" > /tmp/e2e-context/marker

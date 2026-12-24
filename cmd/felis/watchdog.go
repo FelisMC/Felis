@@ -198,7 +198,7 @@ func watchdogProbes(ctx context.Context, w watchdogFlags, cfg *config.Config, no
 	if cfg.Offsite.Enabled() {
 		add(watchdog.OffsiteFinding(w.offsiteStatus, now))
 	}
-	customImages, err := effectiveCustomImages(ctx, cfg)
+	customImages, err := effectiveCustomImages(ctx, cfg, 0)
 	if err != nil && ownersErr == nil {
 		f := watchdog.PostgresDown(err)
 		add(&f)

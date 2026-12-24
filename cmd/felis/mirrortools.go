@@ -51,7 +51,7 @@ func cmdMirrorBuildTools(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	withBuildTools, err := resolveIncludeBuildTools(ctx, *includeBuildTools, cfg, stderr)
+	withBuildTools, err := resolveIncludeBuildTools(ctx, *includeBuildTools, cfg)
 	if err != nil {
 		fmt.Fprintf(stderr, "felis mirror-build-tools: %v\n", err)
 		return 2
@@ -97,15 +97,15 @@ func cmdMirrorBuildTools(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// effectiveCustomImages prefers the panel's choice; with an error it returns felis.toml's.
-func effectiveCustomImages(ctx context.Context, cfg *config.Config) (bool, error) {
+// effectiveCustomImages prefers the panel's choice, retrying an unanswered database for window; with an error it returns felis.toml's.
+func effectiveCustomImages(ctx context.Context, cfg *config.Config, window time.Duration) (bool, error) {
 	def := cfg.Features.DefaultCustomImages()
 	if cfg.Database.URL == "" {
 		return def, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, window+10*time.Second)
 	defer cancel()
-	drv, err := store.Open(ctx, cfg.Database.URL)
+	drv, err := store.OpenRetrying(ctx, cfg.Database.URL, window, podDBInterval, nil)
 	if err != nil {
 		return def, err
 	}
@@ -117,15 +117,15 @@ func effectiveCustomImages(ctx context.Context, cfg *config.Config) (bool, error
 	return stored.CustomImages, nil
 }
 
-func resolveIncludeBuildTools(ctx context.Context, mode string, cfg *config.Config, stderr io.Writer) (bool, error) {
+func resolveIncludeBuildTools(ctx context.Context, mode string, cfg *config.Config) (bool, error) {
 	switch strings.TrimSpace(mode) {
 	case "", "auto":
 		if cfg == nil {
 			return true, nil
 		}
-		enabled, err := effectiveCustomImages(ctx, cfg)
+		enabled, err := effectiveCustomImages(ctx, cfg, podDBWindow)
 		if err != nil {
-			fmt.Fprintf(stderr, "felis mirror-build-tools: the custom image setting is unreadable, felis.toml stands: %v\n", err)
+			return false, fmt.Errorf("read the custom image setting: %w", err)
 		}
 		return enabled, nil
 	case "true":
