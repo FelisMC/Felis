@@ -359,6 +359,9 @@ func restoreClusterDatabase(ctx context.Context, cl client.Client, ns, cfgPath, 
 	if err != nil {
 		return err
 	}
+	if err := waitForDatabase(ctx, db, "db restore-cluster", out); err != nil {
+		return err
+	}
 	if err := scaleClusterControlPlane(ctx, cl, ns, 0, out); err != nil {
 		return err
 	}

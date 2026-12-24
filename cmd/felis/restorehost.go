@@ -401,9 +401,9 @@ func printRestoreSummary(w io.Writer, st *restoreState, rootDomain string, tookO
 }
 
 func countServers(ctx context.Context, url string) (int, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, podDBWindow+10*time.Second)
 	defer cancel()
-	drv, err := store.Open(ctx, url)
+	drv, err := store.OpenRetrying(ctx, url, podDBWindow, podDBInterval, nil)
 	if err != nil {
 		return 0, err
 	}

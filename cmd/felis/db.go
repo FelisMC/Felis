@@ -136,6 +136,18 @@ func dbTools(db config.DatabaseConfig) (dbbackup.Tools, error) {
 	}, nil
 }
 
+// waitForDatabase waits for the first connection of tools that dial the database over the network.
+func waitForDatabase(ctx context.Context, db config.DatabaseConfig, prog string, stderr io.Writer) error {
+	if db.Deployment != "" {
+		return nil
+	}
+	drv, err := dialPodStore(ctx, db.URL, prog, stderr)
+	if err != nil {
+		return err
+	}
+	return drv.Close()
+}
+
 // libpqQuote renders v as a single-quoted libpq connection-string value.
 func libpqQuote(v string) string {
 	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(v) + "'"
@@ -179,6 +191,10 @@ func dbBackup(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.Wr
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
+	if err := waitForDatabase(ctx, db, "db backup", stderr); err != nil {
+		fmt.Fprintf(stderr, "felis db backup: %v\n", err)
+		return 1
+	}
 	path, err := dbbackup.Backup(ctx, o)
 	if errors.Is(err, dbbackup.ErrServersMissing) {
 		// Return failure for incomplete server exports while preserving the usable database bundle.
@@ -506,14 +522,14 @@ func dbDelete(fs *flag.FlagSet, dir *string, args []string, stdout, stderr io.Wr
 	if !*record {
 		return 0
 	}
-	if err := recordNewestBackup(*cfgPath, *dir); err != nil {
+	if err := recordNewestBackup(*cfgPath, *dir, stderr); err != nil {
 		fmt.Fprintf(stderr, "felis db delete: refresh the panel's list of backups: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func recordNewestBackup(cfgPath, dir string) error {
+func recordNewestBackup(cfgPath, dir string, stderr io.Writer) error {
 	db, err := dbDatabase(cfgPath)
 	if err != nil {
 		return err
@@ -524,5 +540,8 @@ func recordNewestBackup(cfgPath, dir string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
+	if err := waitForDatabase(ctx, db, "db delete", stderr); err != nil {
+		return err
+	}
 	return dbbackup.RecordNewest(ctx, db.URL, tools, dir)
 }

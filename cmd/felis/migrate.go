@@ -99,11 +99,15 @@ const (
 	podDBInterval = time.Second
 )
 
-// openPodStore retries the first dial, which comes milliseconds after the pod starts.
-func openPodStore(ctx context.Context, url, prog string, stderr io.Writer) (*store.PostgresDriver, error) {
-	drv, err := store.OpenRetrying(ctx, url, podDBWindow, podDBInterval, func(err error) {
+// dialPodStore retries the first dial, which comes milliseconds after the pod starts.
+func dialPodStore(ctx context.Context, url, prog string, stderr io.Writer) (*store.PostgresDriver, error) {
+	return store.OpenRetrying(ctx, url, podDBWindow, podDBInterval, func(err error) {
 		fmt.Fprintf(stderr, "felis %s: %v; retrying (a pod that has just started waits for the network policy to admit it)\n", prog, err)
 	})
+}
+
+func openPodStore(ctx context.Context, url, prog string, stderr io.Writer) (*store.PostgresDriver, error) {
+	drv, err := dialPodStore(ctx, url, prog, stderr)
 	if err != nil {
 		return nil, err
 	}
