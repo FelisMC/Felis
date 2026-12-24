@@ -4142,13 +4142,14 @@ export interface components {
             uuid: string;
             name: string;
         };
-        ListedPlayer: {
-            /** Format: uuid */
-            uuid: string;
-            name: string;
+        ListedPlayer: components["schemas"]["AccessPlayer"] & {
             reason?: string;
             /** @description The game's expiry text, such as forever or a timestamp. */
             expires?: string;
+        };
+        AuthSource: {
+            tag: string;
+            lookup_available: boolean;
         };
         /** @description Adding identifies the player by name together with either source (a configured authentication source tag, looked up live) or joined (a player this server has seen, matched in its usercache.json). Removing identifies the listed entry by uuid. */
         AccessPlayerChange: {
@@ -5899,6 +5900,7 @@ export interface components {
         CollaboratorCandidate: {
             id: string;
             username: string;
+            /** @description The address with its local part masked. */
             email?: string;
             /** @enum {string} */
             role: "admin" | "user";
@@ -6085,6 +6087,38 @@ export interface components {
         };
         /** @description The file editor is not configured (files_unavailable), or the server's node has no memory or CPU left to run the file Job now (files_no_room), in which case the operation did not run; retry once a backup or another file operation has finished. */
         FilesUnavailable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description Node operations are unavailable. */
+        NodeOperationsUnavailable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content?: never;
+        };
+        /** @description Host task execution is unavailable. */
+        HostTasksUnavailable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content?: never;
+        };
+        /** @description No such server, or no such player at the source (minecraft_profile_not_found) or among players who joined (joined_player_not_found). */
+        AccessPlayerNotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The authentication source did not answer the lookup. */
+        AccessSourceUnavailable: {
             headers: {
                 [name: string]: unknown;
             };
@@ -7473,13 +7507,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description Host task execution is unavailable. */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
+            503: components["responses"]["HostTasksUnavailable"];
         };
     };
     internalStartNodeTask: {
@@ -7520,13 +7548,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Host task execution is unavailable. */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
+            503: components["responses"]["HostTasksUnavailable"];
         };
     };
     wake: {
@@ -8236,15 +8258,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            /** @description No such server, or no such player at the source (minecraft_profile_not_found) or among players who joined (joined_player_not_found). */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
+            404: components["responses"]["AccessPlayerNotFound"];
             /** @description The server is hibernated, starting, stopping, or busy with another world operation. */
             409: {
                 headers: {
@@ -8263,15 +8277,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The authentication source did not answer the lookup. */
-            502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
+            502: components["responses"]["AccessSourceUnavailable"];
             503: components["responses"]["ServiceUnavailable"];
         };
     };
@@ -8293,10 +8299,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        sources: {
-                            tag: string;
-                            lookup_available: boolean;
-                        }[];
+                        sources: components["schemas"]["AuthSource"][];
                     };
                 };
             };
@@ -8415,15 +8418,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            /** @description No such server, or no such player at the source (minecraft_profile_not_found) or among players who joined (joined_player_not_found). */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
+            404: components["responses"]["AccessPlayerNotFound"];
             /** @description The server is hibernated, starting, stopping, or busy with another world operation, or it is running and has no unambiguous record of the player (ban_needs_stop). */
             409: {
                 headers: {
@@ -8442,15 +8437,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The authentication source did not answer the lookup. */
-            502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
+            502: components["responses"]["AccessSourceUnavailable"];
             503: components["responses"]["ServiceUnavailable"];
         };
     };
@@ -10260,13 +10247,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Node operations are unavailable. */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
+            503: components["responses"]["NodeOperationsUnavailable"];
         };
     };
     startNodeTask: {
@@ -10301,13 +10282,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Node operations are unavailable. */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
+            503: components["responses"]["NodeOperationsUnavailable"];
         };
     };
     nodeTask: {
@@ -10341,13 +10316,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Node operations are unavailable. */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
+            503: components["responses"]["NodeOperationsUnavailable"];
         };
     };
     retryNodeTask: {
@@ -10381,13 +10350,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Node operations are unavailable. */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
+            503: components["responses"]["NodeOperationsUnavailable"];
         };
     };
     nodeTaskArtifact: {
@@ -10413,13 +10376,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description Node operations are unavailable. */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
+            503: components["responses"]["NodeOperationsUnavailable"];
         };
     };
     hostOverview: {
@@ -10442,13 +10399,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            /** @description Node operations are unavailable. */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
+            503: components["responses"]["NodeOperationsUnavailable"];
         };
     };
     holdAlerts: {
@@ -10480,13 +10431,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            /** @description Node operations are unavailable. */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
+            503: components["responses"]["NodeOperationsUnavailable"];
         };
     };
     ignoreAlert: {
@@ -10516,13 +10461,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            /** @description Node operations are unavailable. */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
+            503: components["responses"]["NodeOperationsUnavailable"];
         };
     };
     revealOffsiteKey: {
@@ -10548,13 +10487,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description Node operations are unavailable. */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
+            503: components["responses"]["NodeOperationsUnavailable"];
         };
     };
     listAudit: {
@@ -14864,10 +14797,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        sources: {
-                            tag: string;
-                            lookup_available: boolean;
-                        }[];
+                        sources: components["schemas"]["AuthSource"][];
                     };
                 };
             };
