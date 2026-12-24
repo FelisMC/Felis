@@ -740,7 +740,7 @@ jobs:
             sudo k3s ctr -n k8s.io images mount "$1" /mnt/e2e-image
             sudo cmp /tmp/e2e-context/marker /mnt/e2e-image/srv/marker
             test "$(sudo stat -c %u:%g /mnt/e2e-image/srv/marker)" = 1000:1000
-            sudo k3s ctr -n k8s.io images unmount /mnt/e2e-image
+            sudo k3s ctr -n k8s.io images unmount --rm /mnt/e2e-image
           }
 
           request GET /api/v1/settings/features
