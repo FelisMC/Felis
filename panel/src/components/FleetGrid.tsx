@@ -1,20 +1,11 @@
 import { Link } from "react-router-dom";
-import { Info } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { PHASE_KEY, phaseColor } from "@/components/phase.utils";
 import { isServerTransient } from "@/lib/domain";
 import { cn } from "@/lib/utils";
 import type { MyServerView } from "@/lib/types";
 
-export type FleetGridReason = "webgl" | "error";
-
-export function FleetGrid({
-  servers,
-  reason,
-}: {
-  servers: Pick<MyServerView, "name" | "displayName" | "phase">[];
-  reason?: FleetGridReason;
-}) {
+export function FleetGrid({ servers }: { servers: Pick<MyServerView, "name" | "displayName" | "phase">[] }) {
   const { t } = useTranslation(["dashboard", "servers"]);
 
   return (
@@ -48,12 +39,6 @@ export function FleetGrid({
             );
           })}
         </div>
-      )}
-      {reason && (
-        <p className="flex items-center gap-1.5 text-[11px] leading-snug text-muted-foreground">
-          <Info className="h-3.5 w-3.5 shrink-0" />
-          {reason === "webgl" ? t("dashboard:fleet_flat_webgl") : t("dashboard:fleet_flat_error")}
-        </p>
       )}
     </div>
   );

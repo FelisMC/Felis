@@ -1,7 +1,6 @@
 import { DesiredState, ServerPhase } from "@/lib/domain";
 import type { Phase } from "@/lib/types";
 
-// Keep phase colors aligned with the voxel palette.
 export const PHASE_COLOR: Record<Phase, string> = {
   Running: "#2eb86b",
   Starting: "#eab308",
