@@ -139,11 +139,14 @@ type mailSettingsRequest struct {
 	Revision   string  `json:"revision"`
 }
 
+// mailRevision leaves the password out so that the revision cannot be used to check guesses at it.
 func mailRevision(panel *mailsettings.Settings) string {
 	if panel == nil {
 		return ""
 	}
-	return revisionOf(panel)
+	visible := *panel
+	visible.Password = ""
+	return revisionOf(visible)
 }
 
 func (a *API) mailSettingsReady(w http.ResponseWriter, r *http.Request) bool {
