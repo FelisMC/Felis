@@ -1285,9 +1285,9 @@ metadata_get() {
   curl -fsS --noproxy '*' --max-time 2 "$@" 2>/dev/null || true
 }
 
-# cloud_public_ipv4 prints this host's public address from its cloud provider; the hardware vendor picks the endpoint, since on any other network anyone could answer for it.
+# cloud_public_ipv4 prints the public address the cloud provider maps to this host's address $1; the hardware vendor picks the endpoint, since on any other network anyone could answer for it.
 cloud_public_ipv4() {
-  local dmi=/sys/class/dmi/id base=http://169.254.169.254 vendor token ip=""
+  local host_ip="$1" dmi=/sys/class/dmi/id base=http://169.254.169.254 vendor token ip=""
   vendor="$(cat "${dmi}/sys_vendor" "${dmi}/product_name" "${dmi}/chassis_asset_tag" "${dmi}/bios_version" 2>/dev/null || true)"
   case "$vendor" in
     *"Alibaba Cloud"*)
@@ -1311,7 +1311,8 @@ cloud_public_ipv4() {
       # Standard SKU addresses appear only in the load balancer metadata.
       if [ -z "$ip" ]; then
         ip="$(metadata_get -H 'Metadata: true' "${base}/metadata/loadbalancer?api-version=2020-10-01" | tr -d '[:space:]' \
-          | sed -n 's/.*"publicIpAddresses":\[\([^]]*\)\].*/\1/p' | sed -n 's/.*"frontendIpAddress":"\([0-9.]*\)".*/\1/p')"
+          | sed -n 's/.*"publicIpAddresses":\[\([^]]*\)\].*/\1/p' | tr '}' '\n' \
+          | sed -n "/\"privateIpAddress\":\"${host_ip}\"/s/.*\"frontendIpAddress\":\"\([0-9.]*\)\".*/\1/p")"
       fi
       ;;
   esac
@@ -1330,9 +1331,11 @@ public_address_args() {
   ! ha_installed || return 0
   read -r node_ip < <(node_addresses node-role.kubernetes.io/control-plane) || return 0
   if is_private_ipv4 "$node_ip"; then
-    ip="$(cloud_public_ipv4)"
+    ip="$(cloud_public_ipv4 "$node_ip")"
     [ -n "$ip" ] || return 0
-    log "using public address ${ip} from the cloud provider's metadata in panel links (change it with --public-ip)." >&2
+    if ! helm get values felis -n "$NAMESPACE" -o json 2>/dev/null | grep '"publicAddress":"[^"]' >/dev/null; then
+      log "found public address ${ip} in the cloud provider's metadata; panel links use it when no domain is set (change it with --public-ip)." >&2
+    fi
   fi
   printf '%s\n' --set-string "access.detectedAddress=${ip}"
 }
