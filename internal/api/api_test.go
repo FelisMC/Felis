@@ -82,8 +82,7 @@ type fakeRepo struct {
 	otpBudget              map[string]*fakeOTPBudget // keyed user|purpose
 	opLogins               map[string]*fakeOpLogin
 	setupTokens            map[string]fakeSetupToken
-	blacklist              map[string]bool         // mc_uuid -> barred
-	holds                  map[string]fakeDataHold // keyed by the held mc_uuid
+	blacklist              map[string]bool // mc_uuid -> barred
 	passkeyCreds           map[string]PasskeyCredential
 	totps                  map[string]TOTPRecord
 	ownerPasswords         map[string]string
@@ -120,13 +119,6 @@ type fakeDiscoverableChallenge struct {
 	expiresAt   time.Time
 	consumed    bool
 	source      string
-}
-
-type fakeDataHold struct {
-	id        string
-	username  string
-	dataRef   string
-	expiresAt time.Time
 }
 
 type fakeOTPBudget struct {
@@ -237,7 +229,6 @@ func newFakeRepo() *fakeRepo {
 		opLogins:          map[string]*fakeOpLogin{},
 		setupTokens:       map[string]fakeSetupToken{},
 		blacklist:         map[string]bool{},
-		holds:             map[string]fakeDataHold{},
 		passkeyCreds:      map[string]PasskeyCredential{},
 		passkeyChallenges: map[string]*fakePasskeyChallenge{},
 
@@ -1056,30 +1047,8 @@ func (f *fakeRepo) UserByMCUUID(_ context.Context, uuid string) (string, error) 
 	return "", ErrNotFound
 }
 
-func (f *fakeRepo) ReclaimUsername(_ context.Context, id, squatterUUID, username, dataRef string, expiresAt time.Time) (time.Time, error) {
-	if h, ok := f.holds[squatterUUID]; ok {
-		return h.expiresAt, nil
-	}
-	f.blacklist[squatterUUID] = true
-	f.holds[squatterUUID] = fakeDataHold{id: id, username: username, dataRef: dataRef, expiresAt: expiresAt}
-	return expiresAt, nil
-}
-
 func (f *fakeRepo) IsUsernameBlacklisted(_ context.Context, mcUUID string) (bool, error) {
 	return f.blacklist[mcUUID], nil
-}
-
-func (f *fakeRepo) IsProtectedAdminLink(_ context.Context, mcUUID string) (bool, error) {
-	userID, ok := f.links[mcUUID]
-	if !ok {
-		return false, nil
-	}
-	for _, u := range f.staff {
-		if u.ID == userID && staffRole(u.Role) {
-			return true, nil
-		}
-	}
-	return false, nil
 }
 
 func (f *fakeRepo) ClaimServer(_ context.Context, n, u string) (bool, error) {

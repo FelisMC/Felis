@@ -1203,8 +1203,6 @@
     "platform.node.failover": "节点故障转移",
     "platform.self_service_quota": "修改自助创建配额",
     "platform.wake_policy": "修改唤醒策略",
-    "player.reclaim": "找回玩家身份",
-    "player.reclaim.refused": "拒绝找回玩家身份",
     "ready": "服务器就绪",
     "reap_world": "回收闲置世界",
     "release_world": "回收已放弃的世界",

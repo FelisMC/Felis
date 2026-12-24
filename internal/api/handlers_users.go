@@ -593,7 +593,6 @@ func (a *API) handleLinkAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if body.AuthSource == "" {
-		// Infer third-party UUID sources as on code minting so force-linked accounts retain reclaim protection.
 		body.AuthSource = deriveAuthSource(mcUUID)
 	}
 	if !validAuthSource(body.AuthSource) {

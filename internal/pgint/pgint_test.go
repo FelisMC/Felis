@@ -739,46 +739,6 @@ func TestCompleteOwnerSetupCreationRollsBack(t *testing.T) {
 	}
 }
 
-func TestIsProtectedAdminLinkStaffRoles(t *testing.T) {
-	ctx := context.Background()
-	now := mustNow()
-	link := func(userID, source string) string {
-		t.Helper()
-		mc := testUUID(t)
-		code := "pro-" + suffix(t)
-		if err := repo.CreateLinkCode(ctx, code, mc, source, now.Add(10*time.Minute)); err != nil {
-			t.Fatalf("CreateLinkCode(%s): %v", source, err)
-		}
-		if _, _, err := repo.VerifyLinkCode(ctx, userID, code, now); err != nil {
-			t.Fatalf("VerifyLinkCode(%s): %v", source, err)
-		}
-		return mc
-	}
-
-	ownerID := "usr-" + suffix(t)
-	if err := repo.UpsertOwner(ctx, ownerID, "prot-owner-"+suffix(t), ""); err != nil {
-		t.Fatalf("UpsertOwner: %v", err)
-	}
-	admin := newUser(t, "admin", "prot-admin")
-	player := newUser(t, "user", "prot-player")
-
-	for _, tc := range []struct {
-		name string
-		mc   string
-		want bool
-	}{
-		{"owner via thirdparty", link(ownerID, "thirdparty"), true},
-		{"admin via thirdparty", link(admin.ID, "thirdparty"), true},
-		{"player via thirdparty", link(player.ID, "thirdparty"), false},
-		{"admin via mojang", link(admin.ID, "mojang"), true},
-	} {
-		got, err := repo.IsProtectedAdminLink(ctx, tc.mc)
-		if err != nil || got != tc.want {
-			t.Fatalf("%s = (%v, %v), want %v", tc.name, got, err, tc.want)
-		}
-	}
-}
-
 func TestSubmitPendingCapHoldsUnderConcurrency(t *testing.T) {
 	ctx := context.Background()
 	u := newUser(t, "user", "subcap")

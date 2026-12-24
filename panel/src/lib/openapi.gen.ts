@@ -487,26 +487,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/internal/player/reclaim": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Record a Mojang-priority username reclaim — bar the squatter UUID and stash its data.
-         * @description Internal-only. Velocity records a username-collision reclaim: the non-genuine squatter UUID is barred and its world/player data stashed for a 30-day window so a new account can inherit it. Idempotent — a repeat reclaim of an already-barred UUID is a no-op. The bar is keyed by UUID, never the contested name, so the genuine Mojang player always passes.
-         */
-        post: operations["reclaimUsername"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/internal/player/blacklist/{mc_uuid}": {
         parameters: {
             query?: never;
@@ -515,7 +495,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Report whether an in-game UUID was barred by a prior reclaim.
+         * Report whether an in-game UUID is on the global blacklist.
          * @description Internal-only. The velocity login gate calls it to reject a barred squatter before letting them in; the genuine Mojang UUID — same username, different UUID — is never on the list and always passes.
          */
         get: operations["checkUsernameBlacklist"];
@@ -3157,7 +3137,7 @@ export interface paths {
         put?: never;
         /**
          * Force-link a Minecraft UUID to a user, bypassing the code-verification flow (admin only).
-         * @description The UUID must not already be bound to a different user (409). Same (user, uuid) pair is idempotent (200). When auth_source is omitted it is derived from the UUID's version nibble exactly as on the mint path (v3 → thirdparty, else mojang), so a force-linked thirdparty account keeps its reclaim-guard protection.
+         * @description The UUID must not already be bound to a different user (409). Same (user, uuid) pair is idempotent (200). When auth_source is omitted it is derived from the UUID's version nibble exactly as on the mint path (v3 → thirdparty, else mojang).
          */
         post: operations["linkAccount"];
         delete?: never;
@@ -7152,53 +7132,6 @@ export interface operations {
                 };
             };
             /** @description The source account has already been retired by a completed migration (account_retired), or it is the Owner account (owner_protected). */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    reclaimUsername: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    /** Format: uuid */
-                    squatter_uuid: string;
-                    username: string;
-                    /** @description Optional opaque handle to the data already archived for the hold (server-side only, never returned). Archival may be deferred, in which case this is omitted. */
-                    data_ref?: string;
-                };
-            };
-        };
-        responses: {
-            /** @description Reclaim recorded. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @constant */
-                        blacklisted: true;
-                        username: string;
-                        /** Format: date-time */
-                        hold_expires_at: string;
-                    };
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            /** @description The linked account holds a staff role and is never reclaimed (protected_admin). */
             409: {
                 headers: {
                     [name: string]: unknown;

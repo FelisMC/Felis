@@ -395,10 +395,7 @@ type Repo interface {
 	// AdvanceCredentialSignCount requires accepted clone policy; missing credentials are a no-op and counters cannot regress.
 	AdvanceCredentialSignCount(ctx context.Context, credentialID string, newSignCount uint32, usedAt time.Time) error
 
-	// ReclaimUsername atomically bans and holds data, preserving the first expiry on retry; empty dataRef stores NULL.
-	ReclaimUsername(ctx context.Context, id, squatterUUID, username, dataRef string, expiresAt time.Time) (time.Time, error)
 	IsUsernameBlacklisted(ctx context.Context, mcUUID string) (bool, error)
-	IsProtectedAdminLink(ctx context.Context, mcUUID string) (bool, error)
 
 	UserByUsername(ctx context.Context, username string) (*StaffUser, error)
 	UserByID(ctx context.Context, id string) (*StaffUser, error)

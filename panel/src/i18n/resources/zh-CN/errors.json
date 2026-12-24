@@ -127,7 +127,6 @@
   "op_login_not_found": "管理员登录请求不存在。",
   "op_login_mismatch": "该管理员登录请求属于另一个账户。",
   "too_many_streams": "同时打开的实时连接过多——请关闭一些页面后再试。",
-  "protected_admin": "该名字属于已绑定的管理员账户，不能被认领。",
   "auth_unavailable": "登录服务当前不可用。",
   "setup_token_invalid": "初始化令牌无效或已过期。",
   "network_error": "无法连接 Felis。请检查网络；网络正常时，请刷新页面并重新登录。",

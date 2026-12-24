@@ -178,49 +178,10 @@ func (p *PGRepo) UserByMCUUID(ctx context.Context, mcUUID string) (string, error
 	return userID, nil
 }
 
-// ReclaimUsername preserves the original hold expiry on retry; empty dataRef stores NULL.
-func (p *PGRepo) ReclaimUsername(ctx context.Context, id, squatterUUID, username, dataRef string, expiresAt time.Time) (time.Time, error) {
-	tx, err := p.db.BeginTx(ctx, nil)
-	if err != nil {
-		return time.Time{}, err
-	}
-	defer tx.Rollback()
-
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO username_blacklist (mc_uuid, username) VALUES ($1, $2)
-		 ON CONFLICT (mc_uuid) DO NOTHING`,
-		squatterUUID, username); err != nil {
-		return time.Time{}, fmt.Errorf("blacklist squatter uuid: %w", err)
-	}
-	var effective time.Time
-	if err := tx.QueryRowContext(ctx,
-		`INSERT INTO player_data_holds (id, mc_uuid, username, data_ref, expires_at)
-		 VALUES ($1, $2, $3, NULLIF($4, ''), $5)
-		 ON CONFLICT (mc_uuid) DO UPDATE SET mc_uuid = EXCLUDED.mc_uuid
-		 RETURNING expires_at`,
-		id, squatterUUID, username, dataRef, expiresAt).Scan(&effective); err != nil {
-		return time.Time{}, fmt.Errorf("stash data hold: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return time.Time{}, err
-	}
-	return effective, nil
-}
-
 func (p *PGRepo) IsUsernameBlacklisted(ctx context.Context, mcUUID string) (bool, error) {
 	var ok bool
 	err := p.db.QueryRowContext(ctx,
 		`SELECT EXISTS(SELECT 1 FROM username_blacklist WHERE mc_uuid = $1)`, mcUUID).Scan(&ok)
-	return ok, err
-}
-
-func (p *PGRepo) IsProtectedAdminLink(ctx context.Context, mcUUID string) (bool, error) {
-	var ok bool
-	err := p.db.QueryRowContext(ctx,
-		`SELECT EXISTS(
-			SELECT 1 FROM account_links al JOIN users u ON u.id = al.user_id
-			WHERE al.mc_uuid = $1 AND u.role IN ('admin', 'owner'))`,
-		mcUUID).Scan(&ok)
 	return ok, err
 }
 

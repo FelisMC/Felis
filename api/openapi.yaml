@@ -3626,64 +3626,11 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
 
-  /api/v1/internal/player/reclaim:
-    post:
-      tags: [account-internal]
-      operationId: reclaimUsername
-      summary: Record a Mojang-priority username reclaim — bar the squatter UUID and stash its data.
-      description: >
-        Internal-only. Velocity records a username-collision reclaim: the
-        non-genuine squatter UUID is barred and its world/player data stashed for
-        a 30-day window so a new account can inherit it. Idempotent — a repeat
-        reclaim of an already-barred UUID is a no-op. The bar is keyed by UUID,
-        never the contested name, so the genuine Mojang player always passes.
-      x-felis-face: [internal]
-      x-felis-tier: service
-      x-felis-callers: [velocity]
-      security: [{ serviceToken: [] }]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [squatter_uuid, username]
-              properties:
-                squatter_uuid: { type: string, format: uuid }
-                username: { type: string }
-                data_ref:
-                  type: string
-                  description: >
-                    Optional opaque handle to the data already archived for the
-                    hold (server-side only, never returned). Archival may be
-                    deferred, in which case this is omitted.
-      responses:
-        '200':
-          description: Reclaim recorded.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [blacklisted, username, hold_expires_at]
-                properties:
-                  blacklisted: { type: boolean, const: true }
-                  username: { type: string }
-                  hold_expires_at: { type: string, format: date-time }
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '409':
-          description: The linked account holds a staff role and is never reclaimed (protected_admin).
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Error' }
-
   /api/v1/internal/player/blacklist/{mc_uuid}:
     get:
       tags: [account-internal]
       operationId: checkUsernameBlacklist
-      summary: Report whether an in-game UUID was barred by a prior reclaim.
+      summary: Report whether an in-game UUID is on the global blacklist.
       description: >
         Internal-only. The velocity login gate calls it to reject a barred
         squatter before letting them in; the genuine Mojang UUID — same username,
@@ -10759,8 +10706,7 @@ paths:
         The UUID must not already be bound to a different user (409). Same (user, uuid)
         pair is idempotent (200). When auth_source is omitted it is derived from the
         UUID's version nibble exactly as on the mint path (v3 → thirdparty, else
-        mojang), so a force-linked thirdparty account keeps its reclaim-guard
-        protection.
+        mojang).
       x-felis-face: [external]
       x-felis-tier: owner
       security: [{ sessionCookie: [] }]

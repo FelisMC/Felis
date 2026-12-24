@@ -1213,8 +1213,6 @@
     "platform.node.failover": "Node failover",
     "platform.self_service_quota": "Change the self-service quota",
     "platform.wake_policy": "Change the wake policy",
-    "player.reclaim": "Reclaim a player identity",
-    "player.reclaim.refused": "Refuse to reclaim a player identity",
     "ready": "Server ready",
     "reap_world": "Archive an idle world",
     "release_world": "Archive a released world",

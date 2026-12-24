@@ -127,7 +127,6 @@
   "op_login_not_found": "No pending operator sign-in request matches this ID.",
   "op_login_mismatch": "That operator sign-in is for a different account.",
   "too_many_streams": "Too many live streams are open — close some pages and try again.",
-  "protected_admin": "This name belongs to a linked administrator account and cannot be claimed.",
   "auth_unavailable": "The sign-in service is currently unavailable.",
   "setup_token_invalid": "The setup token is invalid or expired.",
   "network_error": "Unable to connect to Felis. Check the network. If the network is working, reload the page and sign in again.",
