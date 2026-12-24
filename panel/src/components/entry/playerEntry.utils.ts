@@ -37,19 +37,7 @@ export function applyLobbyAvailability(draft: EntryPolicySettings, useLobby: boo
 }
 
 export function modeChangePatch(mode: EntryPolicySettings["mode"]): Partial<EntryPolicySettings> {
-  if (mode === EntryModes.Lobby) {
-    return { mode, defaultServer: "" };
-  }
-  if (mode === EntryModes.Direct) {
-    return {
-      mode,
-      requireAccountLink: false,
-      offlineAction: OfflineActions.Disconnect,
-      waitingSpace: SystemSpace.Login,
-      fallbackServer: "",
-    };
-  }
-  return { mode };
+  return mode === EntryModes.Lobby ? { mode, defaultServer: "" } : { mode };
 }
 
 export function previewTargetLabel(draft: EntryPolicySettings, t: (key: string) => string): string {

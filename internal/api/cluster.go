@@ -59,6 +59,7 @@ type ServerInfo struct {
 	AccessRole string `json:"accessRole,omitempty"`
 	// Resources stays off the wire and supplies unchanged values when patching the spec.
 	Resources corev1.ResourceRequirements `json:"-"`
+	CreatedAt time.Time                   `json:"-"`
 	// Software is nil for a server image.
 	Software *ServerSoftware `json:"software,omitempty"`
 	Startup  *StartupStatus  `json:"startup,omitempty"`

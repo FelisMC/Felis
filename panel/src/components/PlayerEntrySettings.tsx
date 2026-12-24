@@ -8,7 +8,7 @@ import { SettingToggleRow } from "@/components/ui/form-field";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { MessageLine } from "@/components/MessageLine";
+import { InlineError, MessageLine } from "@/components/MessageLine";
 import { SettingsCard } from "@/components/SettingsCard";
 import { api, humanizeError } from "@/lib/api";
 import { entryComponentsHintKey, entryWaitingHintKey, SystemSpace } from "@/lib/capabilities";
@@ -60,14 +60,20 @@ export function PlayerEntrySettings({ onSaved, onOpenGeneral }: { onSaved: () =>
   const servers = (fleet.data ?? []).filter(
     (server) => !server.system && server.name !== SystemSpace.Login && server.name !== SystemSpace.Lobby,
   );
+  const fallbackIsDefault = !!draft.fallbackServer && draft.fallbackServer === draft.defaultServer;
   const valid =
     (draft.mode !== EntryModes.Direct || !!draft.defaultServer) &&
-    (draft.offlineAction !== OfflineActions.Fallback ||
-      (!!draft.fallbackServer && draft.fallbackServer !== draft.defaultServer));
+    (draft.offlineAction !== OfflineActions.Fallback || (!!draft.fallbackServer && !fallbackIsDefault));
 
   function change(update: Partial<EntryPolicySettings>) {
     setDraft((value) => ({ ...value, ...update }));
     clear();
+  }
+
+  function changeMode(update: Partial<EntryPolicySettings>) {
+    const only = servers.length === 1 ? servers[0].name : "";
+    const preselect = update.mode === EntryModes.Direct && !draft.defaultServer && only !== draft.fallbackServer;
+    change(preselect ? { ...update, defaultServer: only } : update);
   }
 
   function discard() {
@@ -87,7 +93,13 @@ export function PlayerEntrySettings({ onSaved, onOpenGeneral }: { onSaved: () =>
           <SelectValue placeholder={t("entry_select_server")} />
         </SelectTrigger>
         <SelectContent>
-          {optional && <SelectItem value="__unset__">{t("entry_no_default")}</SelectItem>}
+          {optional && (
+            <SelectItem value="__unset__">
+              {saved?.automaticServer && effectiveNoLobby
+                ? t("entry_automatic", { name: saved.automaticServer })
+                : t("entry_no_default")}
+            </SelectItem>
+          )}
           {!optional && !value && <SelectItem value="__unset__" disabled>{t("entry_select_server")}</SelectItem>}
           {value && !servers.some((server) => server.name === value) && <SelectItem value={value}>{value}</SelectItem>}
           {servers.map((server) => (
@@ -139,7 +151,7 @@ export function PlayerEntrySettings({ onSaved, onOpenGeneral }: { onSaved: () =>
         </div>
       )}
 
-      <EntryModeSelector draft={draft} effectiveNoLobby={effectiveNoLobby} busy={busy} onModeChange={change} />
+      <EntryModeSelector draft={draft} effectiveNoLobby={effectiveNoLobby} busy={busy} onModeChange={changeMode} />
 
       <div className="grid gap-6 md:grid-cols-2">
         {draft.mode !== EntryModes.Lobby && (
@@ -180,6 +192,7 @@ export function PlayerEntrySettings({ onSaved, onOpenGeneral }: { onSaved: () =>
           <div className="space-y-2">
             <Label htmlFor="entry-fallbackServer">{t("entry_fallback_server")}</Label>
             {serverSelect("fallbackServer")}
+            <InlineError message={fallbackIsDefault ? t("entry_fallback_is_default") : null} className="text-xs" />
           </div>
         )}
         {draft.offlineAction === OfflineActions.Wake && (

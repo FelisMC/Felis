@@ -723,6 +723,7 @@ func serverInfo(ms *v1alpha1.MinecraftServer, now time.Time) *ServerInfo {
 	extraPorts, extraPortsPending := serverExtraPorts(ms)
 	return &ServerInfo{
 		UID:               string(ms.UID),
+		CreatedAt:         ms.CreationTimestamp.Time,
 		Name:              ms.Name,
 		NodeName:          node,
 		Subdomain:         ms.Spec.Subdomain,

@@ -1,10 +1,13 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
+	"strings"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/naming"
@@ -26,6 +29,8 @@ type entryPolicyView struct {
 	entryPolicy
 	Revision        string `json:"revision"`
 	AcceptLobbyEULA bool   `json:"acceptLobbyEula,omitempty"`
+	// AutomaticServer is the implied default server; it is ignored on save.
+	AutomaticServer string `json:"automaticServer,omitempty"`
 }
 
 func defaultEntryPolicy(noLobby, lobbyDisabled, teamMode bool) entryPolicy {
@@ -132,13 +137,62 @@ func (a *API) entryDoesNotTarget(w http.ResponseWriter, r *http.Request, name st
 	return true
 }
 
+// impliedEntryServer picks the only server, or the oldest one when no root domain can tell several apart.
+func impliedEntryServer(servers []ServerInfo, owners map[string]ServerOwnership, rootDomain string) string {
+	candidates := slices.DeleteFunc(slices.Clone(servers), func(s ServerInfo) bool {
+		return naming.IsSystemServer(s.Name) || owners[s.Name].Retire != nil
+	})
+	if len(candidates) == 0 || len(candidates) > 1 && rootDomain != "" {
+		return ""
+	}
+	oldest := slices.MinFunc(candidates, func(a, b ServerInfo) int {
+		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), strings.Compare(a.Name, b.Name))
+	})
+	return oldest.Name
+}
+
+func (a *API) impliedEntryTarget(ctx context.Context, p entryPolicy) (string, error) {
+	if p.Mode != string(EntryModeDomain) || p.DefaultServer != "" || p.UseLobby {
+		return "", nil
+	}
+	servers, err := a.Cluster.ListServers(ctx)
+	if err != nil {
+		return "", err
+	}
+	owners, err := a.Repo.ServerOwners(ctx)
+	if err != nil {
+		return "", err
+	}
+	return impliedEntryServer(servers, owners, a.RootDomain), nil
+}
+
 func (a *API) handleGetEntryPolicy(w http.ResponseWriter, r *http.Request) {
 	view, _, err := a.readEntryPolicy(r.Context())
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
-	writeJSON(w, 200, view)
+	view.AutomaticServer, err = a.impliedEntryTarget(r.Context(), view.entryPolicy)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, view)
+}
+
+func (a *API) handleInternalEntryPolicy(w http.ResponseWriter, r *http.Request) {
+	view, _, err := a.readEntryPolicy(r.Context())
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	implied, err := a.impliedEntryTarget(r.Context(), view.entryPolicy)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	view.DefaultServer = cmp.Or(view.DefaultServer, implied)
+	writeJSON(w, http.StatusOK, view)
 }
 
 func (a *API) syncLobbyServer(ctx context.Context, useLobby bool) error {
@@ -228,10 +282,5 @@ func (a *API) handleSetEntryPolicy(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	a.audit(r, "platform.entry_policy", "platform")
-	view, _, err := a.readEntryPolicy(r.Context())
-	if err != nil {
-		writeError(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, view)
+	a.handleGetEntryPolicy(w, r)
 }
