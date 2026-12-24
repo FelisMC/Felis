@@ -339,12 +339,13 @@ func applySoftware(pod *corev1.PodSpec, server *v1alpha1.MinecraftServer, o podO
 	data := corev1.VolumeMount{Name: dataVolumeName, MountPath: dataMountPath}
 
 	installSelf := corev1.Container{
-		Name:            "install-self",
-		Image:           o.FelisImage,
-		Command:         []string{felisBinaryPath, "install-self", "--to", felisBinDir},
-		VolumeMounts:    []corev1.VolumeMount{{Name: felisBinVolume, MountPath: felisBinDir}},
-		Resources:       initContainerResources(),
-		SecurityContext: hardenedContainerSecurityContext(true),
+		Name:                     "install-self",
+		Image:                    o.FelisImage,
+		Command:                  []string{felisBinaryPath, "install-self", "--to", felisBinDir},
+		VolumeMounts:             []corev1.VolumeMount{{Name: felisBinVolume, MountPath: felisBinDir}},
+		TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
+		Resources:                initContainerResources(),
+		SecurityContext:          hardenedContainerSecurityContext(true),
 	}
 	install := corev1.Container{
 		Name:    "install-server",
@@ -355,10 +356,11 @@ func applySoftware(pod *corev1.PodSpec, server *v1alpha1.MinecraftServer, o podO
 			{Name: envArtifacts, Value: o.ArtifactCache},
 			{Name: "HOME", Value: "/tmp"},
 		},
-		WorkingDir:      dataMountPath,
-		VolumeMounts:    []corev1.VolumeMount{data, binRO, {Name: installTmp, MountPath: "/tmp"}},
-		Resources:       server.Spec.Resources,
-		SecurityContext: hardenedContainerSecurityContext(true),
+		WorkingDir:               dataMountPath,
+		VolumeMounts:             []corev1.VolumeMount{data, binRO, {Name: installTmp, MountPath: "/tmp"}},
+		TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
+		Resources:                server.Spec.Resources,
+		SecurityContext:          hardenedContainerSecurityContext(true),
 	}
 	forwarding := forwardingInitContainer(o.FelisImage, server)
 	forwarding.Env = append(forwarding.Env, corev1.EnvVar{Name: envSoftware, Value: spec})
@@ -466,8 +468,9 @@ func forwardingInitContainer(felisImage string, server *v1alpha1.MinecraftServer
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: dataVolumeName, MountPath: dataMountPath},
 		},
-		Resources:       initContainerResources(),
-		SecurityContext: hardenedContainerSecurityContext(true),
+		TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
+		Resources:                initContainerResources(),
+		SecurityContext:          hardenedContainerSecurityContext(true),
 	}
 }
 
@@ -485,11 +488,12 @@ func egressGateInitContainer(felisImage, gateProbe string) corev1.Container {
 		cmd = append(cmd, "--probe", gateProbe)
 	}
 	return corev1.Container{
-		Name:            "egress-gate",
-		Image:           felisImage,
-		Command:         cmd,
-		Resources:       initContainerResources(),
-		SecurityContext: hardenedContainerSecurityContext(true),
+		Name:                     "egress-gate",
+		Image:                    felisImage,
+		Command:                  cmd,
+		TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
+		Resources:                initContainerResources(),
+		SecurityContext:          hardenedContainerSecurityContext(true),
 	}
 }
 

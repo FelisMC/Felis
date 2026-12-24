@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
@@ -11,6 +12,7 @@ import (
 
 type StartupStatus struct {
 	Stage         string `json:"stage"`
+	Container     string `json:"container,omitempty"`
 	Reason        string `json:"reason,omitempty"`
 	Message       string `json:"message,omitempty"`
 	StartedAt     string `json:"startedAt,omitempty"`
@@ -28,7 +30,7 @@ func latestActivePod(pods []corev1.Pod) *corev1.Pod {
 }
 
 func failedExit(s *StartupStatus, container string, t *corev1.ContainerStateTerminated) {
-	s.Stage, s.Reason, s.Message = "failed", t.Reason, t.Message
+	s.Stage, s.Container, s.Reason, s.Message = "failed", container, t.Reason, strings.TrimSpace(t.Message)
 	if s.Message == "" {
 		s.Message = fmt.Sprintf("Container %s exited with code %d", container, t.ExitCode)
 	}
@@ -52,7 +54,13 @@ func applyContainerStartupStatus(s *StartupStatus, c corev1.ContainerStatus) {
 	if t := c.State.Terminated; t != nil && (t.ExitCode != 0 || c.Name == serverLogContainer) {
 		failedExit(s, c.Name, t)
 	}
-	if c.Name == serverLogContainer && c.State.Running != nil && s.Stage != "failed" {
+	if c.State.Running == nil || s.Stage == "failed" {
+		return
+	}
+	switch c.Name {
+	case installContainer:
+		s.Stage = "installing"
+	case serverLogContainer:
 		s.Stage = "booting"
 	}
 }
@@ -89,7 +97,7 @@ func startupStatus(ms *v1alpha1.MinecraftServer, pods []corev1.Pod) *StartupStat
 			return s
 		}
 	}
-	s.LogsAvailable = p.Status.Phase == corev1.PodRunning
+	s.LogsAvailable = logContainer(p) != ""
 	for _, c := range slices.Concat(p.Status.InitContainerStatuses, p.Status.ContainerStatuses) {
 		applyContainerStartupStatus(s, c)
 	}

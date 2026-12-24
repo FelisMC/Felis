@@ -16,7 +16,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 )
 
-// LogStreamer returns ErrNotFound without a running pod and ErrConsoleUnavailable on open failure; the caller closes the stream.
+// LogStreamer returns ErrNotFound without a container that has output and ErrConsoleUnavailable on open failure; the caller closes the stream.
 type LogStreamer interface {
 	StreamLogs(ctx context.Context, name string) (io.ReadCloser, error)
 }
@@ -194,6 +194,26 @@ func writeChunk(rc *http.ResponseController, w io.Writer, chunk string) bool {
 // serverLogContainer must match the operator's containerName.
 const serverLogContainer = "minecraft"
 
+// installContainer must match the operator's install step.
+const installContainer = "install-server"
+
+// logContainer names the container whose output the console shows: the game, or the install step before it; empty when neither has any.
+func logContainer(p *corev1.Pod) string {
+	if p.Status.Phase == corev1.PodRunning {
+		return serverLogContainer
+	}
+	if p.Status.Phase != corev1.PodPending {
+		return ""
+	}
+	for _, c := range p.Status.InitContainerStatuses {
+		started := c.State.Running != nil || c.State.Terminated != nil || c.LastTerminationState.Terminated != nil
+		if c.Name == installContainer && started {
+			return installContainer
+		}
+	}
+	return ""
+}
+
 const defaultLogTailLines = 200
 
 // K8sLogStreamer requires pods:list and pods/log:get; log streaming does not require RCON credentials.
@@ -207,7 +227,7 @@ func NewK8sLogStreamer(cs kubernetes.Interface, namespace string) *K8sLogStreame
 	return &K8sLogStreamer{clientset: cs, namespace: namespace, tailLines: defaultLogTailLines}
 }
 
-// StreamLogs maps missing running pods to ErrNotFound and stream-open failures to ErrConsoleUnavailable.
+// StreamLogs maps pods without output to ErrNotFound and stream-open failures to ErrConsoleUnavailable.
 func (k *K8sLogStreamer) StreamLogs(ctx context.Context, name string) (io.ReadCloser, error) {
 	// The server name is validated upstream as a DNS-1123 label.
 	pods, err := k.clientset.CoreV1().Pods(k.namespace).List(ctx, metav1.ListOptions{
@@ -217,23 +237,19 @@ func (k *K8sLogStreamer) StreamLogs(ctx context.Context, name string) (io.ReadCl
 		return nil, ErrConsoleUnavailable
 	}
 
-	podName := ""
 	for i := range pods.Items {
-		if pods.Items[i].Status.Phase == corev1.PodRunning {
-			podName = pods.Items[i].Name
-			break
+		container := logContainer(&pods.Items[i])
+		if container == "" {
+			continue
 		}
+		stream, err := k.clientset.CoreV1().Pods(k.namespace).GetLogs(pods.Items[i].Name,
+			podLogOptions(ctx, container, k.tailLines)).Stream(ctx)
+		if err != nil {
+			return nil, ErrConsoleUnavailable
+		}
+		return stream, nil
 	}
-	if podName == "" {
-		return nil, ErrNotFound
-	}
-
-	stream, err := k.clientset.CoreV1().Pods(k.namespace).GetLogs(podName,
-		podLogOptions(ctx, serverLogContainer, k.tailLines)).Stream(ctx)
-	if err != nil {
-		return nil, ErrConsoleUnavailable
-	}
-	return stream, nil
+	return nil, ErrNotFound
 }
 
 // K8sBuildLogStreamer follows only the build container; an active init container may still have Pod phase Pending.

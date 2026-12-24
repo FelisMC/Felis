@@ -701,6 +701,37 @@ jobs:
           fi
           test "$(sql "SELECT count(*) FROM world_backups WHERE server_name = 'e2e' AND status = 'present'")" -ge 1
 
+      - name: Show a failed software installation in the panel
+        env:
+          KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+        run: |
+          trap 'rm -f /tmp/e2e-body.json /tmp/e2e-console.txt' EXIT
+          base="https://${NODE_IP}:30443"
+          post() {
+            code="$(curl -sk -b /tmp/e2e-cookies.txt -H 'Content-Type: application/json' -X POST --data "${2:-}" -o /tmp/e2e-body.json -w '%{http_code}' "${base}$1")"
+            echo "POST $1 -> $code"
+            case "$code" in 2??) ;; *) cat /tmp/e2e-body.json; exit 1 ;; esac
+          }
+          missing="the custom jar missing.jar is not in the server's files yet"
+          post /api/v1/servers '{"name":"nojar","subdomain":"nojar","memory":"1Gi","storage":"1Gi","acceptEula":true,"software":{"type":"custom","jar":"missing.jar"}}'
+          post /api/v1/servers/nojar/wake
+          for _ in $(seq 1 60); do
+            curl -sk -b /tmp/e2e-cookies.txt -o /tmp/e2e-body.json "${base}/api/v1/servers/nojar/status"
+            grep -qF "$missing" /tmp/e2e-body.json && break
+            sleep 3
+          done
+          python3 -c '
+          import json, sys
+          s = json.load(open("/tmp/e2e-body.json")).get("startup") or {}
+          assert s.get("stage") == "failed" and s.get("container") == "install-server" and sys.argv[1] in s.get("message", ""), s
+          ' "$missing"
+          curl -skN --max-time 10 -b /tmp/e2e-cookies.txt -o /tmp/e2e-console.txt "${base}/api/v1/servers/nojar/console" || true
+          grep -qF "$missing" /tmp/e2e-console.txt || { echo "the console shows no installation output"; cat /tmp/e2e-console.txt; exit 1; }
+          k3s kubectl -n minecraft delete minecraftserver/nojar --timeout=3m
+          k3s kubectl -n minecraft delete pvc/world-nojar-0 --ignore-not-found --timeout=3m
+          # The rebuild from the off-site copy refuses an install that still holds servers.
+          k3s kubectl -n felis exec deploy/felis-postgres -c postgres -- psql -U felis -d felis -tAc "UPDATE servers SET deleted_at = now() WHERE name = 'nojar'"
+
       - name: Build images from an uploaded context
         env:
           KUBECONFIG: /etc/rancher/k3s/k3s.yaml
