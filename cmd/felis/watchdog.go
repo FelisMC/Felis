@@ -349,10 +349,11 @@ func smtpSecretPassword(ctx context.Context, cl client.Client, ns string) (strin
 	return string(sec.Data[platform.SMTPSecretPasswordKey]), nil
 }
 
+// ownerEmails is the run's first database access, so it waits for the network policy to admit the new pod.
 func ownerEmails(ctx context.Context, url string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	drv, err := store.Open(ctx, url)
+	drv, err := store.OpenRetrying(ctx, url, 10*time.Second, podDBInterval, nil)
 	if err != nil {
 		return nil, err
 	}

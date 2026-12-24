@@ -357,7 +357,7 @@ func runOffsiteSync(cfg *config.Config, env *offsiteEnv, src offsiteSources, lea
 		}
 		uploadsDir = dir
 	}
-	drv, err := openStore(ctx, cfg.Database.URL)
+	drv, err := openPodStore(ctx, cfg.Database.URL, "offsite", log)
 	if err != nil {
 		return offsite.Result{}, fmt.Errorf("open database: %w", err)
 	}

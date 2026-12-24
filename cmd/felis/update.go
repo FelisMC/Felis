@@ -13,8 +13,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/updater"
 	"felis.lolicon.best/internal/updates"
@@ -173,7 +171,7 @@ func checkUpdates(ctx context.Context, cfgPath string, selected map[string]bool,
 		}
 		rctx, rcancel := context.WithTimeout(ctx, recordTimeout)
 		defer rcancel()
-		if err := recordUpdateStatus(rctx, cfgPath, rep); err != nil {
+		if err := recordUpdateStatus(rctx, cfgPath, rep, stderr); err != nil {
 			fmt.Fprintf(stderr, "felis update: record the check for the panel: %v\n", err)
 			return 1
 		}
@@ -232,7 +230,7 @@ func buildStatusReport(res updater.Result, notes map[string]string, felis string
 }
 
 // recordUpdateStatus upserts the row the panel's Updates page reads.
-func recordUpdateStatus(ctx context.Context, cfgPath string, rep updates.StatusReport) error {
+func recordUpdateStatus(ctx context.Context, cfgPath string, rep updates.StatusReport, stderr io.Writer) error {
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		return err
@@ -241,12 +239,12 @@ func recordUpdateStatus(ctx context.Context, cfgPath string, rep updates.StatusR
 	if err != nil {
 		return err
 	}
-	conn, err := pgx.Connect(ctx, cfg.Database.URL)
+	drv, err := openPodStore(ctx, cfg.Database.URL, "update", stderr)
 	if err != nil {
 		return err
 	}
-	defer conn.Close(context.Background())
-	_, err = conn.Exec(ctx, `INSERT INTO platform_settings (key, value) VALUES ($1, $2::jsonb)
+	defer drv.Close()
+	_, err = drv.DB().ExecContext(ctx, `INSERT INTO platform_settings (key, value) VALUES ($1, $2::jsonb)
 		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, updates.StatusKey, string(v))
 	return err
 }
@@ -325,5 +323,5 @@ func selectedCovers(selected map[string]bool, component string) bool {
 	return false
 }
 
-// recordTimeout bounds the database write, so an unreachable database cannot hold up the report.
-const recordTimeout = 3 * time.Second
+// recordTimeout covers the wait for the network policy to admit the pod and the write itself.
+const recordTimeout = podDBWindow + 10*time.Second
