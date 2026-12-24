@@ -57,17 +57,17 @@ import (
 // mojangSessionServer is the only auth source marked Identity (UUIDs trusted verbatim); config cannot add another.
 const mojangSessionServer = "https://sessionserver.mojang.com/session/minecraft/hasJoined"
 
-// passkeyRelyingParty returns the WebAuthn rp id (the player console host) and its allowed origins; empty id means no panel host.
+// passkeyRelyingParty returns the WebAuthn rp id and its allowed origins, the two console hosts; empty id means no panel host.
 func passkeyRelyingParty(cfg *config.Config, port int) (string, []string) {
-	rpID := defaultPanelHostname(cfg.Server.RootDomain, cfg.Auth.PanelHostname)
-	if rpID == "" {
+	panel := defaultPanelHostname(cfg.Server.RootDomain, cfg.Auth.PanelHostname)
+	if panel == "" {
 		return "", nil
 	}
-	origins := []string{"https://" + rpID, fmt.Sprintf("https://%s:%d", rpID, port)}
-	if admin := defaultAdminHostname(cfg.Server.RootDomain, cfg.Auth.AdminHostname); admin != "" && admin != rpID {
+	origins := []string{"https://" + panel, fmt.Sprintf("https://%s:%d", panel, port)}
+	if admin := defaultAdminHostname(cfg.Server.RootDomain, cfg.Auth.AdminHostname); admin != "" && admin != panel {
 		origins = append(origins, "https://"+admin, fmt.Sprintf("https://%s:%d", admin, port))
 	}
-	return rpID, origins
+	return cmp.Or(cfg.Auth.PasskeyDomain, panel), origins
 }
 
 // authSourcesFromConfig prepends Mojang when mojangEnabled is true; shared by `felis api` and `felis nano`.
@@ -203,7 +203,7 @@ func cmdAPI(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	if !reportTOTPMigration(ctx, a, "felis api", stderr) {
+	if !reportTOTPMigration(ctx, a, "felis api", stderr) || !assignPasskeyDomain(ctx, a, repo, cfg, "felis api", stderr) {
 		return 1
 	}
 
@@ -498,6 +498,7 @@ func buildAPIHandler(d apiBuildDeps, stderr io.Writer) (*api.API, error) {
 		RootDomain:              cfg.Server.RootDomain,
 		AdminHostname:           cfg.Auth.AdminHostname,
 		PanelHostname:           cfg.Auth.PanelHostname,
+		PasskeyDomain:           cfg.Auth.PasskeyDomain,
 		PanelPort:               panelLinkPort(cfg.Auth),
 		HostAddress:             consoleAddress(),
 		WakeCooldown:            30 * time.Second,
@@ -539,7 +540,6 @@ func buildAPIHandler(d apiBuildDeps, stderr io.Writer) (*api.API, error) {
 	a.MailSettings = &api.MailSettings{Repo: d.repo, Host: hostMailSettings(cfg.SMTP, d.smtpPassword), NewMailer: func(s mailsettings.Settings) api.OTPMailer { return s.SMTP() }}
 	fmt.Fprintf(stderr, "felis api: hasJoined multiplexer active — Mojang enabled=%t + %d default third-party source(s); panel settings take precedence\n", cfg.Auth.DefaultMojang(), len(cfg.AuthSources))
 
-	// One relying party spans both web faces: the panel host is a domain suffix of the operator host.
 	if rpID, origins := passkeyRelyingParty(cfg, setupPanelNodePort()); rpID == "" {
 		fmt.Fprintln(stderr, "felis api: passkey verifier disabled (no panel host: set server.root_domain or auth.panel_hostname) — passkey endpoints return 503")
 	} else if pv, err := passkey.New(rpID, "Felis", origins); err != nil {
@@ -782,6 +782,19 @@ func reportTOTPMigration(ctx context.Context, a *api.API, prog string, stderr io
 	}
 	if len(unreadable) > 0 {
 		fmt.Fprintf(stderr, "%s: the TOTP secrets of user(s) %s do not open with this host's factor key; they sign in another way and enroll their authenticator app again\n", prog, strings.Join(unreadable, ", "))
+	}
+	return true
+}
+
+// assignPasskeyDomain records the current domain on passkeys that predate the domain column.
+func assignPasskeyDomain(ctx context.Context, a *api.API, repo *api.PGRepo, cfg *config.Config, prog string, stderr io.Writer) bool {
+	if a.Passkey == nil {
+		return true
+	}
+	domain, _ := passkeyRelyingParty(cfg, 0)
+	if err := repo.AssignPasskeyDomain(ctx, domain); err != nil {
+		fmt.Fprintf(stderr, "%s: record the passkey domain: %v\n", prog, err)
+		return false
 	}
 	return true
 }

@@ -99,7 +99,7 @@ func (a *API) handleSetupStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) buildSetupStatusView(r *http.Request, u *StaffUser) (map[string]any, error) {
-	creds, err := a.Repo.PasskeyCredentialsForUser(r.Context(), u.ID)
+	creds, err := a.usablePasskeys(r.Context(), u.ID)
 	if err != nil {
 		return nil, err
 	}

@@ -48,7 +48,17 @@ helm.sh/chart: {{ .root.Chart.Name }}-{{ .root.Chart.Version | replace "+" "_" }
 {{- if .Values.access.adminHostname -}}
 {{- .Values.access.adminHostname -}}
 {{- else if .Values.domain -}}
-{{- printf "op.console.%s" .Values.domain -}}
+{{- printf (ternary "op-console.%s" "op.console.%s" (eq .Values.access.mode "cloudflare")) .Values.domain -}}
+{{- end -}}
+{{- end -}}
+
+{{/* The root domain when only it covers both console hosts, as naming.PasskeyDomain chooses for a first install. */}}
+{{- define "felis.passkeyDomain" -}}
+{{- $panel := printf ".%s" (include "felis.panelHost" .) -}}
+{{- $admin := printf ".%s" (include "felis.adminHost" .) -}}
+{{- $root := printf ".%s" .Values.domain -}}
+{{- if and .Values.domain (not (hasSuffix $panel $admin)) (hasSuffix $root $panel) (hasSuffix $root $admin) -}}
+{{- .Values.domain -}}
 {{- end -}}
 {{- end -}}
 
@@ -423,6 +433,9 @@ lobby_enabled = {{ if $root.Values.velocity.lobbyEula }}true{{ else }}false{{ en
 [auth]
 panel_hostname = {{ $panelHost | quote }}
 admin_hostname = {{ $adminHost | quote }}
+{{- with include "felis.passkeyDomain" $root }}
+passkey_domain = {{ . | quote }}
+{{- end }}
 {{- if eq $root.Values.access.mode "cloudflare" }}
 {{- if $root.Values.access.cloudflareAccessAud }}
 access_jwt_aud = {{ $root.Values.access.cloudflareAccessAud | quote }}

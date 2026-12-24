@@ -202,7 +202,7 @@ func (a *API) handleUnlinkMyAccount(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, err)
 		return
 	}
-	if err := a.Repo.UnlinkOwnAccount(r.Context(), p.UserID, mcUUID); err != nil {
+	if err := a.Repo.UnlinkOwnAccount(r.Context(), p.UserID, mcUUID, a.passkeyDomain()); err != nil {
 		if errors.Is(err, ErrNotFound) {
 			writeError(w, r, newError(http.StatusNotFound, "not_found",
 				"no linked account for this UUID"))

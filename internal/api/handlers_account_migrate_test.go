@@ -119,7 +119,7 @@ func TestMigratePasskeyCloneRejected(t *testing.T) {
 	repo := newFakeRepo()
 	repo.seedUser(UserView{ID: "u1", Username: "old", Email: "old@example.net", Role: "user"})
 	repo.links[uuid] = "u1"
-	repo.passkeyCreds["row1"] = PasskeyCredential{ID: "row1", UserID: "u1", CredentialID: "cred-1", PublicKey: "k", UserVerified: true, CreatedAt: frozenNow}
+	repo.passkeyCreds["row1"] = PasskeyCredential{ID: "row1", UserID: "u1", CredentialID: "cred-1", Domain: testPasskeyDomain, PublicKey: "k", UserVerified: true, CreatedAt: frozenNow}
 
 	mk, _, v := migrateEnv(repo)
 	v.assertion = VerifiedAssertion{CredentialID: "cred-1", UserVerified: true, CloneWarning: true}
@@ -199,7 +199,7 @@ func TestMigrateConfirmHoldsForOneSessionBriefly(t *testing.T) {
 	repo.seedUser(UserView{ID: "u2", Username: "new", Email: "new@example.net", EmailVerified: true, Role: "user"})
 	repo.links[uuid] = "u1"
 	repo.byName["alpha"] = &ServerRecord{Name: "alpha", OwnerID: "u1"}
-	repo.passkeyCreds["row1"] = PasskeyCredential{ID: "row1", UserID: "u1", CredentialID: "cred-1", PublicKey: "k", UserVerified: true, CreatedAt: frozenNow}
+	repo.passkeyCreds["row1"] = PasskeyCredential{ID: "row1", UserID: "u1", CredentialID: "cred-1", Domain: testPasskeyDomain, PublicKey: "k", UserVerified: true, CreatedAt: frozenNow}
 
 	mk, mail, _ := migrateEnv(repo)
 	now := time.Unix(1_700_000_000, 0)
@@ -345,7 +345,7 @@ func TestMigrateConfirmFallsBackToEmailWhenPasskeysAreOff(t *testing.T) {
 	repo := newFakeRepo()
 	repo.seedUser(UserView{ID: "u1", Username: "old", Email: "old@example.net", EmailVerified: true, Role: "user"})
 	repo.links[uuid] = "u1"
-	repo.passkeyCreds["row1"] = PasskeyCredential{ID: "row1", UserID: "u1", CredentialID: "cred-1", PublicKey: "k", UserVerified: true, CreatedAt: frozenNow}
+	repo.passkeyCreds["row1"] = PasskeyCredential{ID: "row1", UserID: "u1", CredentialID: "cred-1", Domain: testPasskeyDomain, PublicKey: "k", UserVerified: true, CreatedAt: frozenNow}
 
 	mk, mailer, _ := migrateEnv(repo)
 	withPasskeys := mk(src)

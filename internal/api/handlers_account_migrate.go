@@ -152,7 +152,7 @@ func (a *API) passkeyMustConfirm(ctx context.Context, userID string) (bool, erro
 	if a.Passkey == nil {
 		return false, nil
 	}
-	creds, err := a.Repo.PasskeyCredentialsForUser(ctx, userID)
+	creds, err := a.usablePasskeys(ctx, userID)
 	if err != nil {
 		return false, err
 	}

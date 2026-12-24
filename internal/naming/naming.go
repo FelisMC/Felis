@@ -78,6 +78,17 @@ func ValidateServerName(name string) error {
 	return nil
 }
 
+// ValidateNewServerName also refuses the admin console label a Cloudflare Tunnel uses, which an existing server may already hold.
+func ValidateNewServerName(name string) error {
+	if err := ValidateServerName(name); err != nil {
+		return err
+	}
+	if name+"." == TunnelAdminHostPrefix {
+		return fmt.Errorf("naming: server name %q is reserved", name)
+	}
+	return nil
+}
+
 // ValidateSystemServerName checks the format but skips the reserved-name list; only the setup provisioner calls it directly.
 func ValidateSystemServerName(name string) error {
 	if !serverNameRE.MatchString(name) {
@@ -141,20 +152,30 @@ func Hostname(subdomain, rootDomain string) (string, error) {
 	return subdomain + "." + rootDomain, nil
 }
 
-// ValidateConsoleHosts requires the admin console host to be the player console host or a name under it, because passkeys are bound to the player console host.
-func ValidateConsoleHosts(panel, admin string) error {
-	p := strings.ToLower(strings.TrimSuffix(panel, "."))
-	a := strings.ToLower(strings.TrimSuffix(admin, "."))
-	if a == p || strings.HasSuffix(a, "."+p) {
-		return nil
+// PasskeyDomain returns the domain passkeys belong to: current while it covers both hosts, then panel, then rootDomain; empty without a panel host.
+func PasskeyDomain(current, rootDomain, panel, admin string) (string, error) {
+	if panel == "" {
+		return "", nil
 	}
-	return fmt.Errorf("the admin console hostname %s must be the player console hostname %s or a name under it, such as op.%s: passkeys belong to the player console hostname and cannot be registered or used on any other name", admin, panel, p)
+	for _, domain := range []string{current, panel, rootDomain} {
+		if domain != "" && isOrUnder(panel, domain) && isOrUnder(admin, domain) {
+			return domain, nil
+		}
+	}
+	return "", fmt.Errorf("the admin console hostname %s must be the player console hostname %s, a name under it such as op.%s, or a name that shares the root domain with it: passkeys cannot be registered or used on any other name", admin, panel, panel)
 }
 
-// PanelHostPrefix and AdminHostPrefix put the default player and admin console hostnames under the root domain.
+func isOrUnder(host, domain string) bool {
+	h := strings.ToLower(strings.TrimSuffix(host, "."))
+	d := strings.ToLower(strings.TrimSuffix(domain, "."))
+	return h == d || strings.HasSuffix(h, "."+d)
+}
+
+// The default player and admin console hostnames under the root domain; the panel offers TunnelAdminHostPrefix behind a Cloudflare Tunnel, whose free certificate covers one subdomain level.
 const (
-	PanelHostPrefix = "console."
-	AdminHostPrefix = "op.console."
+	PanelHostPrefix       = "console."
+	AdminHostPrefix       = "op.console."
+	TunnelAdminHostPrefix = "op-console."
 )
 
 // ConsoleHosts fills unset player and admin console hostnames with their defaults under rootDomain.
@@ -174,8 +195,11 @@ func MovedConsoleHosts(rootDomain, panel, admin, newRoot string) (string, string
 	if panel == "" || panel == PanelHostPrefix+rootDomain {
 		panel = PanelHostPrefix + newRoot
 	}
-	if admin == "" || admin == AdminHostPrefix+rootDomain {
+	switch admin {
+	case "", AdminHostPrefix + rootDomain:
 		admin = AdminHostPrefix + newRoot
+	case TunnelAdminHostPrefix + rootDomain:
+		admin = TunnelAdminHostPrefix + newRoot
 	}
 	return panel, admin
 }

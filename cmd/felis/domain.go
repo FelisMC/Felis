@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
+	"felis.lolicon.best/internal/config"
 	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/nodecontrol"
 	"felis.lolicon.best/internal/platform"
@@ -45,6 +47,24 @@ type domainNames struct {
 
 func effectiveDomainNames(root, panel, admin string) domainNames {
 	return domainNames{root: root, panel: defaultPanelHostname(root, panel), admin: defaultAdminHostname(root, admin)}
+}
+
+func configuredNames(cfg *config.Config) domainNames {
+	return effectiveDomainNames(cfg.Server.RootDomain, cfg.Auth.PanelHostname, cfg.Auth.AdminHostname)
+}
+
+// movePasskeyDomain keeps the passkey domain covering both console hosts once cfg holds names other than before; an install whose names stay keeps its passkeys.
+func movePasskeyDomain(cfg *config.Config, before domainNames) error {
+	names := configuredNames(cfg)
+	if names.panel == before.panel && names.admin == before.admin {
+		return nil
+	}
+	domain, err := naming.PasskeyDomain(cmp.Or(cfg.Auth.PasskeyDomain, before.panel), names.root, names.panel, names.admin)
+	if domain == names.panel {
+		domain = ""
+	}
+	cfg.Auth.PasskeyDomain = domain
+	return err
 }
 
 // normalizeRootDomain lowercases a root domain and refuses anything that is not a DNS name.

@@ -1,7 +1,8 @@
 // Must match internal/naming, so the form refuses a name before the API answers 400.
 
-// RESERVED_SERVER_NAMES mirrors `reserved` in internal/naming/naming.go.
+// RESERVED_SERVER_NAMES mirrors the names ValidateNewServerName in internal/naming/naming.go refuses.
 const RESERVED_SERVER_NAMES: readonly string[] = [
+  "op-console",
   "login",
   "lobby",
   "admin",

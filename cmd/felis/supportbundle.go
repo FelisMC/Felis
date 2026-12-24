@@ -437,6 +437,7 @@ func configSummary(c *config.Config, path string) []byte {
 	line("velocity.lobby_enabled", c.Velocity.DefaultUseLobby())
 	line("auth.panel_hostname", c.Auth.PanelHostname)
 	line("auth.admin_hostname", c.Auth.AdminHostname)
+	line("auth.passkey_domain", c.Auth.PasskeyDomain)
 	line("auth.client_ip_header", c.Auth.ClientIPHeader)
 	line("k8s.namespace", c.K8s.Namespace)
 	line("k8s.egress_mode", c.K8s.EgressMode)

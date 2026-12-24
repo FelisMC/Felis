@@ -156,8 +156,10 @@ func (v VelocityConfig) DefaultUseLobby() bool {
 
 // AuthConfig configures web hostnames, client IP extraction, and optional Cloudflare Access origin checks.
 type AuthConfig struct {
-	AdminHostname    string `toml:"admin_hostname"`
-	PanelHostname    string `toml:"panel_hostname"`
+	AdminHostname string `toml:"admin_hostname"`
+	PanelHostname string `toml:"panel_hostname"`
+	// PasskeyDomain is the domain passkeys belong to; empty means the player console host.
+	PasskeyDomain    string `toml:"passkey_domain,omitempty"`
 	AccessJWTAud     string `toml:"access_jwt_aud"`
 	AccessTeamDomain string `toml:"access_team_domain"`
 	// ClientIPHeader defaults to the TCP peer, or CF-Connecting-IP when AccessJWTAud is set.

@@ -17,12 +17,14 @@ export function hostnameIssue(value: string, required = false): HostnameIssue | 
   return DNS_NAME_RE.test(value) ? null : "access_host_invalid";
 }
 
-/** consoleHosts mirrors naming.ConsoleHosts and ValidateConsoleHosts: the effective hostnames and what blocks applying them. */
+const covers = (domain: string, host: string) => host === domain || host.endsWith(`.${domain}`);
+
+/** consoleHosts mirrors naming.ConsoleHosts and naming.PasskeyDomain: the effective hostnames and what blocks applying them. */
 export function consoleHosts(rootDomain: string, mode: AccessMode, panelHost: string, adminHost: string) {
   const panel = panelHost || (rootDomain && `console.${rootDomain}`);
   const admin = adminHost || (rootDomain && `op.console.${rootDomain}`);
-  // Passkeys are bound to the panel hostname, so the admin console must be that name or one under it.
-  const sharesPasskeys = !panel || !admin || admin === panel || admin.endsWith(`.${panel}`);
+  const sharesRoot = rootDomain !== "" && covers(rootDomain, panel) && covers(rootDomain, admin);
+  const sharesPasskeys = !panel || !admin || covers(panel, admin) || sharesRoot;
   const adminRequired = mode !== "local" || (!rootDomain && panelHost !== "");
   const panelIssue = hostnameIssue(panelHost);
   const adminIssue = hostnameIssue(adminHost, adminRequired) ?? (sharesPasskeys ? null : "access_admin_host_passkeys");
@@ -43,20 +45,50 @@ export function domainConfirmKeys(firstDomain: boolean) {
     : { title: "admin:domain_confirm_title", body: "admin:domain_confirm", action: "admin:domain_set" };
 }
 
+/** adminHostForMode offers the tunnel an admin hostname one level under the domain, which Cloudflare's free certificate covers, and takes it back when another method is chosen. */
+export function adminHostForMode(
+  root: string,
+  saved: { mode: AccessMode; adminHost: string },
+  next: AccessMode,
+  adminHost: string,
+): string {
+  if (!root || saved.mode === "cloudflare") return adminHost;
+  const tunnelHost = `op-console.${root}`;
+  if (next !== "cloudflare") return adminHost === tunnelHost ? saved.adminHost : adminHost;
+  return adminHost === "" || adminHost === `op.console.${root}` ? tunnelHost : adminHost;
+}
+
 /** adminHostAfterDomain mirrors naming.MovedConsoleHosts: an unset or default admin hostname follows the new root domain. */
 export function adminHostAfterDomain(root: string, adminHost: string, newRoot: string): string {
+  if (root && adminHost === `op-console.${root}`) return `op-console.${newRoot}`;
   const current = adminHost || (root && `op.console.${root}`);
   return !current || current === `op.console.${root}` ? `op.console.${newRoot}` : current;
 }
 
-/** movesAdminConsole reports whether adminHost is an address other than the one this page is served from. */
-export function movesAdminConsole(adminHost: string): boolean {
-  return adminHost !== "" && adminHost !== window.location.hostname.toLowerCase();
+export interface ConsoleMove {
+  address: string;
+  /** The port the firewall must admit first; empty when it is already in use. */
+  opensPort: string;
+  /** The change ends this page's address before the new one is served. */
+  closesAddress: boolean;
 }
 
-/** consoleMovePath is the hand-off page that follows a task moving the admin console to adminHost. */
-export function consoleMovePath(adminHost: string, mode: string, from: "setup" | "platform", taskId: string): string {
-  return `/console-moved?${new URLSearchParams({ host: adminHost, mode, from, task: taskId })}`;
+/** consoleMove is where a change puts the admin console, or null when it stays at this page's address. */
+export function consoleMove(adminHost: string, from: AccessMode, to: AccessMode, panelPort?: number): ConsoleMove | null {
+  const { hostname, port: currentPort } = window.location;
+  let port = currentPort;
+  if (from !== to) port = to === "local" && panelPort ? String(panelPort) : "";
+  if (adminHost === "" || (adminHost === hostname.toLowerCase() && port === currentPort)) return null;
+  return {
+    address: port ? `${adminHost}:${port}` : adminHost,
+    opensPort: to === "local" && port !== currentPort ? port : "",
+    closesAddress: from !== to && (from === "cloudflare" || to === "cloudflare"),
+  };
+}
+
+/** consoleMovePath is the hand-off page that follows a task moving the admin console to address. */
+export function consoleMovePath(address: string, from: "setup" | "platform", taskId: string): string {
+  return `/console-moved?${new URLSearchParams({ host: address, from, task: taskId })}`;
 }
 
 export function overviewErrorText(overview: HostOverviewState) {

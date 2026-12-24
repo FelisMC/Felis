@@ -62,17 +62,18 @@ func cmdNano(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	defer drv.Close()
-	a, err := nanoAPI(cfg, api.NewPGRepo(drv.DB()), *publicPort, func(ctx context.Context, since, until time.Time, w io.Writer) (int, error) {
+	repo := api.NewPGRepo(drv.DB())
+	a, err := nanoAPI(cfg, repo, *publicPort, func(ctx context.Context, since, until time.Time, w io.Writer) (int, error) {
 		return retention.ExportAudit(ctx, drv.DB(), since, until, w)
 	}, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, "felis nano:", err)
 		return 1
 	}
-	if !reportTOTPMigration(ctx, a, "felis nano", stderr) {
+	if !reportTOTPMigration(ctx, a, "felis nano", stderr) || !assignPasskeyDomain(ctx, a, repo, cfg, "felis nano", stderr) {
 		return 1
 	}
-	archive := &api.ArchivePolicy{Repo: api.NewPGRepo(drv.DB()), HostAudit: logAuditRetention(cfg, stdout)}
+	archive := &api.ArchivePolicy{Repo: repo, HostAudit: logAuditRetention(cfg, stdout)}
 	go retention.Loop(ctx, drv.DB(), func(ctx context.Context) retention.Policy {
 		return retention.Policy{Audit: archive.Audit(ctx)}
 	}, retentionInterval, slog.Default())
@@ -132,6 +133,7 @@ func nanoAPI(cfg *config.Config, repo api.Repo, publicPort int, auditExport func
 		RootDomain:                  cfg.Server.RootDomain,
 		AdminHostname:               cfg.Auth.AdminHostname,
 		PanelHostname:               cfg.Auth.PanelHostname,
+		PasskeyDomain:               cfg.Auth.PasskeyDomain,
 		PanelPort:                   publicPort,
 		AuditExport:                 auditExport,
 		AuthDoorLimit:               api.RateLimit{Burst: 20, PerMinute: 20},

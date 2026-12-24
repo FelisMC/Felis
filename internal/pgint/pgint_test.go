@@ -618,7 +618,7 @@ func TestLastPasskeyGuardInPG(t *testing.T) {
 			wg.Add(1)
 			go func(j int, id string) {
 				defer wg.Done()
-				errs[j] = repo.DeletePasskeyCredential(ctx, u.ID, id)
+				errs[j] = repo.DeletePasskeyCredential(ctx, u.ID, id, "")
 			}(j, id)
 		}
 		wg.Wait()
@@ -640,14 +640,22 @@ func TestLastPasskeyGuardInPG(t *testing.T) {
 
 	u := newUser(t, "admin", "lastpk")
 	last := seed(t, u.ID)
-	if err := repo.DeletePasskeyCredential(ctx, u.ID, last); !errors.Is(err, api.ErrLastPasskey) {
+	if err := repo.DeletePasskeyCredential(ctx, u.ID, last, ""); !errors.Is(err, api.ErrLastPasskey) {
 		t.Fatalf("last passkey, unverified: %v, want ErrLastPasskey", err)
 	}
-	if err := repo.DeletePasskeyCredential(ctx, u.ID, "cred-none-"+suffix(t)); !errors.Is(err, api.ErrNotFound) {
+	elsewhere := seed(t, u.ID)
+	mustExec(t, `UPDATE webauthn_credentials SET domain = 'console.old.example' WHERE id = $1`, elsewhere)
+	if err := repo.DeletePasskeyCredential(ctx, u.ID, last, ""); !errors.Is(err, api.ErrLastPasskey) {
+		t.Fatalf("last passkey of this domain beside one of another: %v, want ErrLastPasskey", err)
+	}
+	if err := repo.DeletePasskeyCredential(ctx, u.ID, elsewhere, ""); err != nil {
+		t.Fatalf("passkey of another domain: %v, want nil", err)
+	}
+	if err := repo.DeletePasskeyCredential(ctx, u.ID, "cred-none-"+suffix(t), ""); !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("unknown id: %v, want ErrNotFound", err)
 	}
 	other := newUser(t, "user", "lastpk")
-	if err := repo.DeletePasskeyCredential(ctx, other.ID, last); !errors.Is(err, api.ErrNotFound) {
+	if err := repo.DeletePasskeyCredential(ctx, other.ID, last, ""); !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("another user's passkey: %v, want ErrNotFound", err)
 	}
 
@@ -658,11 +666,38 @@ func TestLastPasskeyGuardInPG(t *testing.T) {
 	if _, err := repo.VerifyEmailOTP(ctx, u.ID, "onboard_email", "h", now); err != nil {
 		t.Fatalf("VerifyEmailOTP: %v", err)
 	}
-	if err := repo.DeletePasskeyCredential(ctx, u.ID, last); err != nil {
+	if err := repo.DeletePasskeyCredential(ctx, u.ID, last, ""); err != nil {
 		t.Fatalf("last passkey, verified: %v", err)
 	}
 	if n := count(t, u.ID); n != 0 {
 		t.Fatalf("%d passkeys left after the allowed delete, want 0", n)
+	}
+}
+
+func TestAssignPasskeyDomainFillsOnlyEmptyRows(t *testing.T) {
+	ctx := context.Background()
+	r, isolated := setupRepository(t)
+	u, err := r.CreateUser(ctx, api.CreateUserInput{Username: "pkdomain", Role: "user"}, "pgint")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, domain := range map[string]string{"unmarked": "", "elsewhere": "console.old.example"} {
+		if _, err := isolated.ExecContext(ctx,
+			`INSERT INTO webauthn_credentials (id, user_id, credential_id, public_key, domain) VALUES ($1,$2,$1,'pk',$3)`,
+			id, u.ID, domain); err != nil {
+			t.Fatalf("seed %s: %v", id, err)
+		}
+	}
+	for _, domain := range []string{"console.first.example", "console.second.example"} {
+		if err := r.AssignPasskeyDomain(ctx, domain); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for id, want := range map[string]string{"unmarked": "console.first.example", "elsewhere": "console.old.example"} {
+		var got string
+		if err := isolated.QueryRowContext(ctx, `SELECT domain FROM webauthn_credentials WHERE id = $1`, id).Scan(&got); err != nil || got != want {
+			t.Fatalf("%s belongs to %q (%v), want %q", id, got, err, want)
+		}
 	}
 }
 

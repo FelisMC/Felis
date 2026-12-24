@@ -92,6 +92,9 @@ type API struct {
 	// PanelHostname is the player console host used for panel URLs; empty falls back to console.<RootDomain>.
 	PanelHostname string
 
+	// PasskeyDomain is the domain passkeys belong to; empty means the player console host.
+	PasskeyDomain string
+
 	// PanelPort goes into panel URLs when the console is not served on 443; zero leaves it out.
 	PanelPort int
 

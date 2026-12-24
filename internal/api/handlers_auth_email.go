@@ -115,7 +115,7 @@ func (a *API) checkLoginEmailEligibility(w http.ResponseWriter, r *http.Request,
 	// Staff with a passkey must use it; the check follows consumption so the response cannot reveal staff accounts.
 	staff = staffRole(u.Role)
 	if staff {
-		creds, err := a.Repo.PasskeyCredentialsForUser(r.Context(), u.ID)
+		creds, err := a.usablePasskeys(r.Context(), u.ID)
 		if err != nil {
 			writeError(w, r, err)
 			return false, false

@@ -38,7 +38,7 @@ func stepUpPasskeyUser(p *Principal, creds []PasskeyCredential) PasskeyUser {
 
 // beginStepUpPasskey requires a configured Passkey verifier.
 func (a *API) beginStepUpPasskey(w http.ResponseWriter, r *http.Request, p *Principal, purpose, noPasskey string) {
-	creds, err := a.Repo.PasskeyCredentialsForUser(r.Context(), p.UserID)
+	creds, err := a.usablePasskeys(r.Context(), p.UserID)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -78,7 +78,7 @@ func (a *API) finishStepUpPasskey(w http.ResponseWriter, r *http.Request, p *Pri
 		writeError(w, r, err)
 		return false
 	}
-	creds, err := a.Repo.PasskeyCredentialsForUser(r.Context(), p.UserID)
+	creds, err := a.usablePasskeys(r.Context(), p.UserID)
 	if err != nil {
 		writeError(w, r, err)
 		return false

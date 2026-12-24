@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/randid"
 )
 
@@ -70,6 +72,19 @@ var errPasskeyUnavailable = newError(http.StatusServiceUnavailable, "passkey_una
 var errPasskeyClonedAuthenticator = errors.New("passkey assertion rejected: clone warning")
 
 var errPasskeyUserNotVerified = errors.New("passkey assertion rejected: user not verified")
+
+// passkeyDomain returns the WebAuthn domain of this installation's passkeys.
+func (a *API) passkeyDomain() string {
+	panel, _ := naming.ConsoleHosts(a.RootDomain, a.PanelHostname, a.AdminHostname)
+	return cmp.Or(a.PasskeyDomain, panel)
+}
+
+// usablePasskeys leaves out passkeys registered for another domain, which no browser offers here.
+func (a *API) usablePasskeys(ctx context.Context, userID string) ([]PasskeyCredential, error) {
+	creds, err := a.Repo.PasskeyCredentialsForUser(ctx, userID)
+	domain := a.passkeyDomain()
+	return slices.DeleteFunc(creds, func(c PasskeyCredential) bool { return c.Domain != domain }), err
+}
 
 // Before minting a session, require verified credential/assertion state, reject clones, and advance the counter.
 func (a *API) applyAssertion(ctx context.Context, va VerifiedAssertion, creds []PasskeyCredential) error {
@@ -230,6 +245,7 @@ func (a *API) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Request
 		ID:             randid.Hex(16),
 		UserID:         p.UserID,
 		CredentialID:   vc.CredentialID,
+		Domain:         a.passkeyDomain(),
 		PublicKey:      vc.PublicKey,
 		SignCount:      vc.SignCount,
 		AAGUID:         vc.AAGUID,
@@ -250,7 +266,7 @@ func (a *API) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Request
 	}
 	a.audit(r, "account.passkey.registered", cred.ID)
 	a.notifyPasskeyAdded(r, p)
-	writeJSON(w, http.StatusCreated, passkeyView(cred))
+	writeJSON(w, http.StatusCreated, a.passkeyView(cred))
 }
 
 // passkeyCredentialView is the display projection of a bound passkey; the public key is never returned.
@@ -258,15 +274,17 @@ type passkeyCredentialView struct {
 	ID         string     `json:"id"`
 	Name       string     `json:"name"`
 	AAGUID     string     `json:"aaguid,omitempty"`
+	Usable     bool       `json:"usable"`
 	CreatedAt  time.Time  `json:"created_at"`
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
 }
 
-func passkeyView(c PasskeyCredential) passkeyCredentialView {
+func (a *API) passkeyView(c PasskeyCredential) passkeyCredentialView {
 	return passkeyCredentialView{
 		ID:         c.ID,
 		Name:       c.Name,
 		AAGUID:     c.AAGUID,
+		Usable:     c.Domain == a.passkeyDomain(),
 		CreatedAt:  c.CreatedAt.UTC(),
 		LastUsedAt: c.LastUsedAt,
 	}
@@ -281,7 +299,7 @@ func (a *API) handlePasskeyList(w http.ResponseWriter, r *http.Request) {
 	}
 	views := make([]passkeyCredentialView, 0, len(creds))
 	for _, c := range creds {
-		views = append(views, passkeyView(c))
+		views = append(views, a.passkeyView(c))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"credentials": views})
 }
@@ -296,7 +314,7 @@ func (a *API) handlePasskeyDelete(w http.ResponseWriter, r *http.Request) {
 	if !requireNoAPIKey(w, r, p) {
 		return
 	}
-	if err := a.Repo.DeletePasskeyCredential(r.Context(), p.UserID, id); err != nil {
+	if err := a.Repo.DeletePasskeyCredential(r.Context(), p.UserID, id, a.passkeyDomain()); err != nil {
 		if errors.Is(err, ErrNotFound) {
 			writeError(w, r, newError(http.StatusNotFound, "not_found", "no such passkey"))
 			return

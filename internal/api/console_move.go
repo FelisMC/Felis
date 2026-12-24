@@ -23,45 +23,62 @@ func (a *API) consoleHostsAfter(req nodecontrol.Request) (root, panel, admin str
 		panel, admin = naming.MovedConsoleHosts(root, panel, admin, newRoot)
 		root = newRoot
 	case nodecontrol.ActionConnectionConfigure:
-		if h := strings.TrimSpace(req.Params["panelHost"]); h != "" {
-			panel = h
+		if h, ok := req.Params["panelHost"]; ok {
+			panel = strings.TrimSpace(h)
 		}
-		if h := strings.TrimSpace(req.Params["adminHost"]); h != "" {
-			admin = h
+		if h, ok := req.Params["adminHost"]; ok {
+			admin = strings.TrimSpace(h)
 		}
 	}
 	return root, panel, admin
 }
 
-// checkConsoleMove refuses a domain or connection change that moves the admin console off the requesting origin unless the caller can reach and sign in to the new one.
+// checkConsoleMove refuses a domain or connection change that moves the admin console off the requesting origin or invalidates passkeys unless the caller can reach and sign in to the new one.
 func (a *API) checkConsoleMove(r *http.Request, p *Principal, req nodecontrol.Request) error {
 	if req.Action != nodecontrol.ActionDomainSet && req.Action != nodecontrol.ActionConnectionConfigure {
 		return nil
 	}
 	root, panel, admin := a.consoleHostsAfter(req)
-	if hostIsAdminConsole(r, root, panel, admin) {
-		return nil
-	}
-	newPanel, newAdmin := naming.ConsoleHosts(root, panel, admin)
-	if newAdmin == "" {
+	adminStays := hostIsAdminConsole(r, root, panel, admin)
+	panel, admin = naming.ConsoleHosts(root, panel, admin)
+	if !adminStays && admin == "" {
 		return newError(http.StatusConflict, "console_host_missing",
 			"no hostname would serve the admin console after this change; set an admin console hostname or a root domain with it")
 	}
-	if err := a.lookupConsoleHost(r.Context(), newAdmin); err != nil {
-		return newError(http.StatusConflict, "console_host_unresolved",
-			"%s does not resolve from the control plane; add its DNS record before moving the admin console there", newAdmin)
+	passkeysStay, err := a.passkeysStay(root, panel, admin)
+	if err != nil && req.Action == nodecontrol.ActionConnectionConfigure {
+		return newError(http.StatusBadRequest, "console_hosts_unrelated", "%v", err)
 	}
-	oldPanel, _ := naming.ConsoleHosts(a.RootDomain, a.PanelHostname, a.AdminHostname)
-	ok, err := a.canSignInAfterMove(r.Context(), p, newPanel == oldPanel)
+	if adminStays && passkeysStay {
+		return nil
+	}
+	if !adminStays {
+		if err := a.lookupConsoleHost(r.Context(), admin); err != nil {
+			return newError(http.StatusConflict, "console_host_unresolved",
+				"%s does not resolve from the control plane; add its DNS record before moving the admin console there", admin)
+		}
+	}
+	ok, err := a.canSignInAfterMove(r.Context(), p, passkeysStay)
 	if err != nil {
 		log.Printf("api: read sign-in factors before a console move (request_id=%s): %v", requestIDFromContext(r.Context()), err)
 		return errAuthUnavailable
 	}
 	if !ok {
 		return newError(http.StatusConflict, "console_move_needs_sign_in",
-			"set up TOTP or a password first: this session stays on the current address and existing passkeys do not carry over to %s", newAdmin)
+			"set up TOTP or a password first: this account would have no way to sign in on %s after the change", admin)
 	}
 	return nil
+}
+
+// passkeysStay reports whether existing passkeys keep working once the consoles are served on panel and admin.
+func (a *API) passkeysStay(root, panel, admin string) (bool, error) {
+	oldPanel, oldAdmin := naming.ConsoleHosts(a.RootDomain, a.PanelHostname, a.AdminHostname)
+	if panel == oldPanel && admin == oldAdmin {
+		return true, nil
+	}
+	current := a.passkeyDomain()
+	next, err := naming.PasskeyDomain(current, root, panel, admin)
+	return err == nil && next == current, err
 }
 
 func (a *API) lookupConsoleHost(ctx context.Context, host string) error {
@@ -75,19 +92,10 @@ func (a *API) lookupConsoleHost(ctx context.Context, host string) error {
 	return err
 }
 
-// canSignInAfterMove reports whether p holds a factor that signs in on the moved console; passkeys count only while their relying party, the panel hostname, stays.
-func (a *API) canSignInAfterMove(ctx context.Context, p *Principal, panelStays bool) (bool, error) {
-	if p.EmailVerified && a.mailer(ctx) != nil {
-		return true, nil
-	}
-	if panelStays {
-		creds, err := a.Repo.PasskeyCredentialsForUser(ctx, p.UserID)
-		if err != nil {
-			return false, err
-		}
-		if hasVerifiedPasskey(creds) {
-			return true, nil
-		}
+func (a *API) canSignInAfterMove(ctx context.Context, p *Principal, passkeysStay bool) (bool, error) {
+	ok, err := a.signsInByPasskeyOrEmail(ctx, p, passkeysStay)
+	if err != nil || ok {
+		return ok, err
 	}
 	hasTOTP, err := a.userHasConfirmedTOTP(ctx, p.UserID)
 	if err != nil || hasTOTP {

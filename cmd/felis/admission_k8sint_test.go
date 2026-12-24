@@ -5,6 +5,8 @@ package main
 import (
 	"context"
 	"io"
+	"strconv"
+	"strings"
 	"testing"
 
 	"felis.lolicon.best/internal/config"
@@ -142,6 +144,58 @@ func TestAdmissionKeepsTheAPIServiceAccountFromEscalating(t *testing.T) {
 	proxy.Spec.Template.Spec.Containers[0].Image = "docker.io/library/busybox:1.37"
 	if err := api.Update(ctx, &proxy); !k8sint.DeniedBy(err, "felis-api-deployments") {
 		t.Errorf("felis-api swapping the proxy image: %v, want the deployments policy to refuse it", err)
+	}
+}
+
+func TestAdmissionPanelPortSurvivesTheTunnel(t *testing.T) {
+	const port = 32743
+	t.Setenv("FELIS_PANEL_NODEPORT", strconv.Itoa(port))
+	cl, ns := k8sint.Scratch(t)
+	c := newInClusterNodeControl(cl, ns, nil)
+	ctx := context.Background()
+	service := func(name string, kind corev1.ServiceType, nodePort int32) *corev1.Service {
+		return &corev1.Service{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
+			Spec: corev1.ServiceSpec{
+				Type:     kind,
+				Selector: map[string]string{"app": name},
+				Ports:    []corev1.ServicePort{{Name: "https", Port: 443, NodePort: nodePort}},
+			},
+		}
+	}
+	panel := func() corev1.ServiceSpec {
+		t.Helper()
+		var svc corev1.Service
+		if err := cl.Get(ctx, client.ObjectKey{Namespace: ns, Name: platform.SAAPI}, &svc); err != nil {
+			t.Fatal(err)
+		}
+		return svc.Spec
+	}
+	if err := cl.Create(ctx, service(platform.SAAPI, corev1.ServiceTypeNodePort, port)); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, kind := range []corev1.ServiceType{corev1.ServiceTypeClusterIP, corev1.ServiceTypeNodePort} {
+		if err := c.setAPIServiceType(ctx, kind); err != nil {
+			t.Fatalf("switch to %s: %v", kind, err)
+		}
+	}
+	if got := panel(); got.Type != corev1.ServiceTypeNodePort || got.Ports[0].NodePort != port {
+		t.Errorf("panel after the tunnel: %s on port %d, want NodePort on %d", got.Type, got.Ports[0].NodePort, port)
+	}
+
+	if err := c.setAPIServiceType(ctx, corev1.ServiceTypeClusterIP); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Create(ctx, service("holder", corev1.ServiceTypeNodePort, port)); err != nil {
+		t.Fatal(err)
+	}
+	err := c.setAPIServiceType(ctx, corev1.ServiceTypeNodePort)
+	if err == nil || !strings.Contains(err.Error(), strconv.Itoa(port)) || !strings.Contains(err.Error(), ns+"/holder") {
+		t.Errorf("port held by another Service: %v, want an error naming the port and its holder", err)
+	}
+	if got := panel(); got.Type != corev1.ServiceTypeClusterIP {
+		t.Errorf("panel after a refused port: %s, want ClusterIP", got.Type)
 	}
 }
 

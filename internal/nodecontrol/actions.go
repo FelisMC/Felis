@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"felis.lolicon.best/internal/config"
-	"felis.lolicon.best/internal/naming"
 )
 
 // Action names the task a node or host operation runs.
@@ -397,11 +396,6 @@ func checkConnection(r Request) error {
 	}
 	if err := host("adminHost"); err != nil {
 		return err
-	}
-	if panel, admin := r.Params["panelHost"], r.Params["adminHost"]; panel != "" && admin != "" {
-		if err := naming.ValidateConsoleHosts(panel, admin); err != nil {
-			return err
-		}
 	}
 	mode, aud, team := r.Params["mode"], r.Params["accessAud"], r.Params["accessTeamDomain"]
 	if mode != "cloudflare" && (aud != "" || team != "") {

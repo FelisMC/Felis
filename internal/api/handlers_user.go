@@ -477,10 +477,10 @@ type resourceRequest struct {
 }
 
 func parseServerCreateIdentity(name, subdomain, rawDisplayName string) (string, error) {
-	if err := naming.ValidateServerName(name); err != nil {
+	if err := naming.ValidateNewServerName(name); err != nil {
 		return "", newError(http.StatusBadRequest, "bad_name", "invalid server name: %v", err)
 	}
-	if err := naming.ValidateServerName(subdomain); err != nil {
+	if err := naming.ValidateNewServerName(subdomain); err != nil {
 		return "", newError(http.StatusBadRequest, "bad_subdomain", "invalid subdomain: %v", err)
 	}
 	displayName, err := naming.CleanDisplayName(rawDisplayName)

@@ -556,11 +556,16 @@ func (c *inClusterNodeControl) configureConnection(ctx context.Context, req node
 	if err != nil {
 		return err
 	}
-	if host := strings.TrimSpace(req.Params["panelHost"]); host != "" {
-		cfg.Auth.PanelHostname = host
+	before := configuredNames(cfg)
+	// A present empty hostname returns the console to its default name.
+	if host, ok := req.Params["panelHost"]; ok {
+		cfg.Auth.PanelHostname = strings.TrimSpace(host)
 	}
-	if host := strings.TrimSpace(req.Params["adminHost"]); host != "" {
-		cfg.Auth.AdminHostname = host
+	if host, ok := req.Params["adminHost"]; ok {
+		cfg.Auth.AdminHostname = strings.TrimSpace(host)
+	}
+	if err := movePasskeyDomain(cfg, before); err != nil {
+		return err
 	}
 	params := platform.Params{
 		ControlNamespace:   c.controlNS,
@@ -629,15 +634,9 @@ func (c *inClusterNodeControl) connectTunnel(ctx context.Context, params platfor
 
 var directModeLabel = map[string]string{"reverse-proxy": "Reverse-proxy", "local": "Local NodePort"}
 
-// connectDirect removes the tunnel and serves felis-api on its NodePort.
+// connectDirect serves felis-api on its NodePort and then removes the tunnel, which keeps working when the port is refused.
 func (c *inClusterNodeControl) connectDirect(ctx context.Context, params platform.Params, reqParams map[string]string, auth *config.AuthConfig, stage func(string), out io.Writer) error {
 	stage("update_config")
-	if err := c.applyObject(ctx, platform.APIInternalIngressPolicy(params)); err != nil {
-		return fmt.Errorf("apply API ingress policy: %w", err)
-	}
-	if err := c.removeCloudflared(ctx); err != nil {
-		return fmt.Errorf("remove cloudflared deployment: %w", err)
-	}
 	auth.AccessJWTAud, auth.AccessTeamDomain = "", ""
 	mode := reqParams["mode"]
 	if mode == "reverse-proxy" {
@@ -652,6 +651,12 @@ func (c *inClusterNodeControl) connectDirect(ctx context.Context, params platfor
 	}
 	if err := c.setAPIServiceType(ctx, corev1.ServiceTypeNodePort); err != nil {
 		return err
+	}
+	if err := c.applyObject(ctx, platform.APIInternalIngressPolicy(params)); err != nil {
+		return fmt.Errorf("apply API ingress policy: %w", err)
+	}
+	if err := c.removeCloudflared(ctx); err != nil {
+		return fmt.Errorf("remove cloudflared deployment: %w", err)
 	}
 	fmt.Fprintf(out, "%s mode applied in cluster\n", directModeLabel[mode])
 	return nil
@@ -819,24 +824,45 @@ func (c *inClusterNodeControl) setAPIServiceType(ctx context.Context, svcType co
 	if err := c.cl.Get(ctx, client.ObjectKey{Namespace: c.controlNS, Name: platform.SAAPI}, &svc); err != nil {
 		return fmt.Errorf("get service %s/%s: %w", c.controlNS, platform.SAAPI, err)
 	}
+	if len(svc.Spec.Ports) == 0 {
+		svc.Spec.Ports = []corev1.ServicePort{{Name: "https", Port: 443, TargetPort: intstr.FromString("https")}}
+	}
 	svc.Spec.Type = svcType
-	if svcType == corev1.ServiceTypeClusterIP {
+	switch svcType {
+	case corev1.ServiceTypeClusterIP:
 		svc.Spec.ExternalTrafficPolicy = ""
 		for i := range svc.Spec.Ports {
 			svc.Spec.Ports[i].NodePort = 0
 		}
-	} else {
+		return c.cl.Update(ctx, &svc)
+	case corev1.ServiceTypeNodePort:
+		port := int32(setupPanelNodePort())
 		svc.Spec.ExternalTrafficPolicy = corev1.ServiceExternalTrafficPolicyTypeLocal
-		if len(svc.Spec.Ports) == 0 {
-			svc.Spec.Ports = []corev1.ServicePort{{
-				Name:       "https",
-				Port:       443,
-				TargetPort: intstr.FromString("https"),
-				NodePort:   platform.DefaultPanelNodePort,
-			}}
+		svc.Spec.Ports[0].NodePort = port
+		err := c.cl.Update(ctx, &svc)
+		if apierrors.IsInvalid(err) {
+			return c.panelPortRefused(ctx, port, err)
+		}
+		return err
+	default:
+		return fmt.Errorf("unsupported service type %q for %s", svcType, platform.SAAPI)
+	}
+}
+
+// panelPortRefused names the Service that holds the panel's NodePort, or returns why Kubernetes refused it.
+func (c *inClusterNodeControl) panelPortRefused(ctx context.Context, port int32, refused error) error {
+	for _, ns := range []string{c.controlNS, c.worldNamespace()} {
+		var services corev1.ServiceList
+		if err := c.cl.List(ctx, &services, client.InNamespace(ns)); err != nil {
+			return errors.Join(fmt.Errorf("open the panel on port %d: %w", port, refused), fmt.Errorf("list services in %s: %w", ns, err))
+		}
+		for _, svc := range services.Items {
+			if slices.ContainsFunc(svc.Spec.Ports, func(p corev1.ServicePort) bool { return p.NodePort == port }) {
+				return fmt.Errorf("port %d is held by Service %s/%s; remove that extra port, then apply the access method again (it is unchanged)", port, ns, svc.Name)
+			}
 		}
 	}
-	return c.cl.Update(ctx, &svc)
+	return fmt.Errorf("open the panel on port %d: %w", port, refused)
 }
 
 func (c *inClusterNodeControl) configureStorage(ctx context.Context, req nodecontrol.Request, stage func(string), out io.Writer) error {
@@ -893,9 +919,13 @@ func (c *inClusterNodeControl) setDomain(ctx context.Context, req nodecontrol.Re
 		return err
 	}
 	stage("update_domain")
+	before := configuredNames(cfg)
 	cfg.Auth.PanelHostname, cfg.Auth.AdminHostname = naming.MovedConsoleHosts(
 		cfg.Server.RootDomain, cfg.Auth.PanelHostname, cfg.Auth.AdminHostname, domain)
 	cfg.Server.RootDomain = domain
+	if err := movePasskeyDomain(cfg, before); err != nil {
+		fmt.Fprintf(out, "Passkeys cannot be used on the admin console until its hostname changes: %v\n", err)
+	}
 	if err := c.saveClusterConfig(ctx, sec, cfg); err != nil {
 		return err
 	}
@@ -912,7 +942,7 @@ func (c *inClusterNodeControl) checkDomain(ctx context.Context, out io.Writer) e
 	if err != nil {
 		return err
 	}
-	want := effectiveDomainNames(cfg.Server.RootDomain, cfg.Auth.PanelHostname, cfg.Auth.AdminHostname)
+	want := configuredNames(cfg)
 	if want == (domainNames{}) {
 		fmt.Fprintln(out, noDomainToCheck)
 		return nil
@@ -925,7 +955,7 @@ func (c *inClusterNodeControl) checkDomain(ctx context.Context, out io.Writer) e
 	h := domainHost{cl: c.cl, controlNS: c.controlNS, lookupHost: c.lookupHost}
 	h.checkConfigSecrets(ctx, cfg.K8s.Namespace, want, add)
 	if c.cfg != nil {
-		live := effectiveDomainNames(c.cfg.Server.RootDomain, c.cfg.Auth.PanelHostname, c.cfg.Auth.AdminHostname)
+		live := configuredNames(c.cfg)
 		if live == want {
 			add(checkOK, "felis-api", "runs on the names")
 		} else {

@@ -16,10 +16,11 @@ import { Choice } from "./Choice";
 import {
   ACCESS_MODES,
   adminHostAfterDomain,
+  adminHostForMode,
   consoleHosts,
+  consoleMove,
   consoleMovePath,
   domainConfirmKeys,
-  movesAdminConsole,
   newRootDomainValid,
   tunnelTokenValid,
   type AccessMode,
@@ -90,20 +91,26 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
   const proxiesValid = proxyList.every((p) => PROXY_RE.test(p));
   const domainValid = newRootDomainValid(domain, rootDomain);
   const domainAdmin = domainValid ? adminHostAfterDomain(rootDomain, current?.adminHost ?? "", domain) : "";
-  const confirmAdmin = confirm === "domain" ? domainAdmin : effectiveAdmin;
-  const moveNote = movesAdminConsole(confirmAdmin) ? ` ${t("console_move_note", { host: confirmAdmin })}` : "";
+  const currentMode = current?.mode ?? mode;
+  const move =
+    confirm === "domain"
+      ? consoleMove(domainAdmin, currentMode, currentMode, current?.panelPort)
+      : consoleMove(effectiveAdmin, currentMode, mode, current?.panelPort);
   const firstDomain = overview.data != null && rootDomain === "";
   const domainKeys = domainConfirmKeys(firstDomain);
 
+  function chooseMode(next: AccessMode) {
+    setMode(next);
+    if (current) setAdminHost(adminHostForMode(rootDomain, current, next, adminHost));
+  }
+
   // A task that moves the admin console strands this page, so the hand-off page takes over.
-  function followMove(adminAfter: string, modeAfter: string, taskId: string) {
-    if (movesAdminConsole(adminAfter)) navigate(consoleMovePath(adminAfter, modeAfter, "platform", taskId));
+  function followMove(taskId: string) {
+    if (move) navigate(consoleMovePath(move.address, "platform", taskId), { state: { closesAddress: move.closesAddress } });
   }
 
   async function apply() {
-    const params: Record<string, string> = { mode };
-    if (panelHost) params.panelHost = panelHost;
-    if (adminHost) params.adminHost = adminHost;
+    const params: Record<string, string> = { mode, panelHost, adminHost };
     if (mode === "cloudflare") {
       params.accessAud = accessAud;
       params.accessTeamDomain = accessTeam;
@@ -117,7 +124,7 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
     });
     if (task) {
       setTunnelToken("");
-      followMove(effectiveAdmin, mode, task.id);
+      followMove(task.id);
     }
   }
 
@@ -136,7 +143,7 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
         <Choice
           value={mode}
           options={ACCESS_MODES}
-          onChange={setMode}
+          onChange={chooseMode}
           disabled={host.busy}
           label={t("access_mode")}
           describe={(m) => t(`access_mode_${m}`)}
@@ -179,6 +186,7 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
           </div>
           {mode === "cloudflare" && (
             <>
+              <p className="text-xs leading-relaxed text-muted-foreground md:col-span-2">{t("access_tunnel_hosts_hint")}</p>
               <div className="space-y-2 md:col-span-2">
                 <Label htmlFor="access-tunnel-token">{t("access_tunnel_token")}</Label>
                 <Input
@@ -309,14 +317,20 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
           if (!open) setConfirm(null);
         }}
         title={t(confirm === "domain" ? domainKeys.title : "access_confirm_title")}
-        description={(confirm === "domain" ? t(domainKeys.body, { domain }) : t("access_confirm")) + moveNote}
+        description={[
+          confirm === "domain" ? t(domainKeys.body, { domain }) : t("access_confirm"),
+          move && t("console_move_note", { host: move.address }),
+          move?.opensPort && t("console_move_port", { port: move.opensPort }),
+        ]
+          .filter(Boolean)
+          .join(" ")}
         confirmLabel={t(confirm === "domain" ? domainKeys.action : "access_apply")}
         onConfirm={async () => {
           if (confirm === "domain") {
             const task = await host.start({ action: "domain-set", params: { domain }, confirmMaintenance: true });
             if (task) {
               setDomain("");
-              followMove(domainAdmin, current?.mode ?? mode, task.id);
+              followMove(task.id);
             }
           } else {
             await apply();

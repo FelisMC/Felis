@@ -108,7 +108,7 @@ func TestAPITokensSwitchedOff(t *testing.T) {
 
 func TestAdminAPIToken(t *testing.T) {
 	f := newTokenFixture(t)
-	f.repo.passkeyCreds["owner-key"] = PasskeyCredential{ID: "owner-key", UserID: "owner1", UserVerified: true}
+	f.repo.passkeyCreds["owner-key"] = PasskeyCredential{ID: "owner-key", UserID: "owner1", Domain: testPasskeyDomain, UserVerified: true}
 	expiry := func(d time.Duration) string { return f.api.now().Add(d).Format(time.RFC3339) }
 	adminBody := func(d time.Duration) string { return `{"name":"ops","admin":true,"expires_at":"` + expiry(d) + `"}` }
 
@@ -140,7 +140,7 @@ func TestAdminAPIToken(t *testing.T) {
 
 func TestAPITokenRevokesOnFactorChange(t *testing.T) {
 	f := newTokenFixture(t)
-	f.repo.passkeyCreds["player-key"] = PasskeyCredential{ID: "player-key", UserID: "u1", CredentialID: "c-u1", UserVerified: true}
+	f.repo.passkeyCreds["player-key"] = PasskeyCredential{ID: "player-key", UserID: "u1", CredentialID: "c-u1", Domain: testPasskeyDomain, UserVerified: true}
 
 	key, _ := f.create(t, tokenPlayerHost, "player-session", f.keyBody("ci"))
 	if w := f.withKey("GET", tokenPlayerHost, "/api/v1/me", "", key); w.Code != http.StatusOK {

@@ -251,7 +251,7 @@ func (a *API) userHasOwnerPassword(ctx context.Context, userID, role string) (bo
 }
 
 func (a *API) hasPasskeyOrTOTP(ctx context.Context, userID string) (bool, error) {
-	creds, err := a.Repo.PasskeyCredentialsForUser(ctx, userID)
+	creds, err := a.usablePasskeys(ctx, userID)
 	if err != nil {
 		return false, err
 	}
@@ -445,11 +445,20 @@ func (a *API) handleTOTPDelete(w http.ResponseWriter, r *http.Request) {
 
 // signsInWithoutTOTP reports whether a sign-in method that works on this host remains once the authenticator app is gone.
 func (a *API) signsInWithoutTOTP(ctx context.Context, p *Principal) (bool, error) {
-	if p.EmailVerified && a.mailer(ctx) != nil {
-		return true, nil
+	ok, err := a.signsInByPasskeyOrEmail(ctx, p, a.Passkey != nil)
+	if err != nil || ok {
+		return ok, err
 	}
-	if a.Passkey != nil {
-		creds, err := a.Repo.PasskeyCredentialsForUser(ctx, p.UserID)
+	if staffRole(p.Role) {
+		return a.userHasOwnerPassword(ctx, p.UserID, p.Role)
+	}
+	return a.Repo.IsLinked(ctx, p.UserID)
+}
+
+// signsInByPasskeyOrEmail reports whether a passkey, where passkeysWork, or an email code signs p in.
+func (a *API) signsInByPasskeyOrEmail(ctx context.Context, p *Principal, passkeysWork bool) (bool, error) {
+	if passkeysWork {
+		creds, err := a.usablePasskeys(ctx, p.UserID)
 		if err != nil {
 			return false, err
 		}
@@ -457,10 +466,7 @@ func (a *API) signsInWithoutTOTP(ctx context.Context, p *Principal) (bool, error
 			return true, nil
 		}
 	}
-	if staffRole(p.Role) {
-		return a.userHasOwnerPassword(ctx, p.UserID, p.Role)
-	}
-	return a.Repo.IsLinked(ctx, p.UserID)
+	return p.EmailVerified && a.mailer(ctx) != nil, nil
 }
 
 var errAuthBusy = newError(http.StatusTooManyRequests, "rate_limited", "authentication busy; retry shortly").retryAfter(2 * time.Second)
@@ -671,16 +677,17 @@ func (a *API) handleOwnerPasswordDisable(w http.ResponseWriter, r *http.Request)
 	if !requireNoAPIKey(w, r, p) {
 		return
 	}
-	if !p.EmailVerified {
-		hasAlt, err := a.hasPasskeyOrTOTP(r.Context(), p.UserID)
-		if err != nil {
-			writeError(w, r, err)
-			return
-		}
-		if !hasAlt {
-			writeError(w, r, newError(http.StatusConflict, "last_auth_factor", "enroll a passkey, authenticator app, or verified email before disabling password login"))
-			return
-		}
+	hasAlt, err := a.signsInByPasskeyOrEmail(r.Context(), p, a.Passkey != nil)
+	if err == nil && !hasAlt {
+		hasAlt, err = a.userHasConfirmedTOTP(r.Context(), p.UserID)
+	}
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if !hasAlt {
+		writeError(w, r, newError(http.StatusConflict, "last_auth_factor", "enroll a passkey, authenticator app, or verified email before disabling password login"))
+		return
 	}
 	if err := a.Repo.SetOwnerPasswordFallback(r.Context(), p.UserID, ""); err != nil {
 		writeError(w, r, err)

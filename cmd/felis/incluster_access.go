@@ -40,7 +40,7 @@ func chartIssuedCert(c *x509.Certificate, ns string) bool {
 
 // refreshAPICert reissues the chart's self-signed felis-api certificate when it does not cover the console hostnames.
 func (c *inClusterNodeControl) refreshAPICert(ctx context.Context, cfg *config.Config, out io.Writer) error {
-	n := effectiveDomainNames(cfg.Server.RootDomain, cfg.Auth.PanelHostname, cfg.Auth.AdminHostname)
+	n := configuredNames(cfg)
 	hosts := slices.DeleteFunc([]string{n.panel, n.admin}, func(h string) bool { return h == "" })
 	var sec corev1.Secret
 	err := c.cl.Get(ctx, client.ObjectKey{Namespace: c.controlNS, Name: platform.APITLSSecretName}, &sec)

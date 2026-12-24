@@ -118,10 +118,10 @@ func cmdApply(args []string, stdout, stderr io.Writer) int {
 
 // buildMinecraftServerFromApplyRequest validates the request without I/O; the CRD is always Stopped and unowned.
 func buildMinecraftServerFromApplyRequest(req applyRequest, namespace string) (*v1alpha1.MinecraftServer, error) {
-	if err := naming.ValidateServerName(req.Name); err != nil {
+	if err := naming.ValidateNewServerName(req.Name); err != nil {
 		return nil, fmt.Errorf("invalid name: %w", err)
 	}
-	if err := naming.ValidateServerName(req.Subdomain); err != nil {
+	if err := naming.ValidateNewServerName(req.Subdomain); err != nil {
 		return nil, fmt.Errorf("invalid subdomain: %w", err)
 	}
 	displayName, err := naming.CleanDisplayName(req.DisplayName)

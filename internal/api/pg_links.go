@@ -204,7 +204,7 @@ func (p *PGRepo) ListUserLinks(ctx context.Context, userID string) ([]LinkedAcco
 	return out, rows.Err()
 }
 
-func (p *PGRepo) UnlinkOwnAccount(ctx context.Context, userID, mcUUID string) error {
+func (p *PGRepo) UnlinkOwnAccount(ctx context.Context, userID, mcUUID, passkeyDomain string) error {
 	tx, err := p.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -234,9 +234,9 @@ func (p *PGRepo) UnlinkOwnAccount(ctx context.Context, userID, mcUUID string) er
 	if PlatformRole(role) == RoleUser && totalLinks == 1 && !emailVerified {
 		// An authenticator signs in by username, which the unlink renames when it is the player's UUID.
 		if err := tx.QueryRowContext(ctx,
-			`SELECT (SELECT count(*) FROM webauthn_credentials WHERE user_id = $1)
+			`SELECT (SELECT count(*) FROM webauthn_credentials WHERE user_id = $1 AND domain = $3)
 			      + (SELECT count(*) FROM user_totp WHERE user_id = $1 AND NOT pending AND $2)`,
-			userID, username != mcUUID).Scan(&otherMethods); err != nil {
+			userID, username != mcUUID, passkeyDomain).Scan(&otherMethods); err != nil {
 			return err
 		}
 		if otherMethods == 0 {

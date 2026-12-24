@@ -25,6 +25,8 @@ import (
 
 const testRoot = "mc.example.net" // neutral; never a deployment domain
 
+const testPasskeyDomain = "console." + testRoot
+
 type fakeRepo struct {
 	apiTokens    []fakeAPIToken
 	bySub        map[string]*ServerRecord
@@ -617,15 +619,15 @@ func (f *fakeRepo) PasskeyCredentialsForUser(_ context.Context, userID string) (
 	return out, nil
 }
 
-func (f *fakeRepo) DeletePasskeyCredential(_ context.Context, userID, id string) error {
+func (f *fakeRepo) DeletePasskeyCredential(_ context.Context, userID, id, domain string) error {
 	c, ok := f.passkeyCreds[id]
 	if !ok || c.UserID != userID {
 		return ErrNotFound
 	}
-	total := 0
+	usable := 0
 	for _, other := range f.passkeyCreds {
-		if other.UserID == userID {
-			total++
+		if other.UserID == userID && other.Domain == domain {
+			usable++
 		}
 	}
 	verified := false
@@ -634,7 +636,7 @@ func (f *fakeRepo) DeletePasskeyCredential(_ context.Context, userID, id string)
 			verified = u.EmailVerified
 		}
 	}
-	if total == 1 && !verified {
+	if c.Domain == domain && usable == 1 && !verified {
 		totp, ok := f.totps[userID]
 		hasTOTP := ok && !totp.Pending
 		role := ""
@@ -2224,7 +2226,7 @@ func (f *fakeRepo) ListUserLinks(_ context.Context, userID string) ([]LinkedAcco
 	return out, nil
 }
 
-func (f *fakeRepo) UnlinkOwnAccount(_ context.Context, userID, mcUUID string) error {
+func (f *fakeRepo) UnlinkOwnAccount(_ context.Context, userID, mcUUID, passkeyDomain string) error {
 	if f.links[mcUUID] != userID {
 		return ErrNotFound
 	}
@@ -2245,7 +2247,7 @@ func (f *fakeRepo) UnlinkOwnAccount(_ context.Context, userID, mcUUID string) er
 	if role == "user" && totalLinks == 1 && !emailVerified {
 		passkeys := 0
 		for _, c := range f.passkeyCreds {
-			if c.UserID == userID {
+			if c.UserID == userID && c.Domain == passkeyDomain {
 				passkeys++
 			}
 		}

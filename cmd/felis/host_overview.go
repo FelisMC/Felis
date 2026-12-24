@@ -104,6 +104,8 @@ type hostConnection struct {
 	AccessTeamDomain string `json:"accessTeamDomain"`
 	// TrustedProxies lists reverse-proxy ranges trusted beyond loopback and the cluster nodes.
 	TrustedProxies []string `json:"trustedProxies"`
+	// PanelPort is the node port that serves the panel under direct access.
+	PanelPort int `json:"panelPort"`
 }
 
 type hostStorage struct {
@@ -136,7 +138,7 @@ func hostAlertsFrom(open map[string]*watchdog.Alert, ignored map[string]bool) ([
 }
 
 func connectionOf(cfg *config.Config, defaultProxies []string) hostConnection {
-	c := hostConnection{Mode: "local", PanelHost: cfg.Auth.PanelHostname, AdminHost: cfg.Auth.AdminHostname, TrustedProxies: []string{}}
+	c := hostConnection{Mode: "local", PanelHost: cfg.Auth.PanelHostname, AdminHost: cfg.Auth.AdminHostname, TrustedProxies: []string{}, PanelPort: setupPanelNodePort()}
 	switch {
 	case cfg.Auth.AccessJWTAud != "":
 		c.Mode = "cloudflare"

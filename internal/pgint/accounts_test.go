@@ -535,7 +535,7 @@ func TestUnlinkCountsAnAuthenticatorReachableByUsername(t *testing.T) {
 		t.Fatalf("LinkAccount: %v", err)
 	}
 	withTOTP(named.ID)
-	if err := repo.UnlinkOwnAccount(ctx, named.ID, namedUUID); err != nil {
+	if err := repo.UnlinkOwnAccount(ctx, named.ID, namedUUID, ""); err != nil {
 		t.Fatalf("unlink with an authenticator under a kept username = %v, want nil", err)
 	}
 
@@ -549,7 +549,7 @@ func TestUnlinkCountsAnAuthenticatorReachableByUsername(t *testing.T) {
 		t.Fatalf("RedeemPlayerBindCode: %v", err)
 	}
 	withTOTP(playerID)
-	if err := repo.UnlinkOwnAccount(ctx, playerID, playerUUID); !errors.Is(err, api.ErrLastLoginMethod) {
+	if err := repo.UnlinkOwnAccount(ctx, playerID, playerUUID, ""); !errors.Is(err, api.ErrLastLoginMethod) {
 		t.Fatalf("unlink whose username is the UUID = %v, want ErrLastLoginMethod", err)
 	}
 }

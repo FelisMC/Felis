@@ -188,6 +188,7 @@ type PasskeyCredential struct {
 	ID             string
 	UserID         string
 	CredentialID   string // base64url
+	Domain         string // WebAuthn domain it was registered for; it signs in on no other
 	PublicKey      string // base64 COSE key
 	SignCount      uint32
 	AAGUID         string
@@ -372,8 +373,8 @@ type Repo interface {
 	ConsumeDiscoverableChallenge(ctx context.Context, id string, now time.Time) (sessionData []byte, err error)
 	CreatePasskeyCredential(ctx context.Context, c PasskeyCredential) error
 	PasskeyCredentialsForUser(ctx context.Context, userID string) ([]PasskeyCredential, error)
-	// DeletePasskeyCredential locks across checking the last factor and deletion; an unverified account cannot lose its last passkey.
-	DeletePasskeyCredential(ctx context.Context, userID, id string) error
+	// DeletePasskeyCredential locks across checking the last factor and deletion; an unverified account cannot lose its last passkey of domain.
+	DeletePasskeyCredential(ctx context.Context, userID, id, domain string) error
 	// DeleteAllPasskeyCredentialsForUser must be paired with a session revoke; zero rows is success.
 	DeleteAllPasskeyCredentialsForUser(ctx context.Context, userID string) error
 
@@ -456,7 +457,8 @@ type Repo interface {
 	RevokeAllUserSessions(ctx context.Context, userID string) error
 
 	ListUserLinks(ctx context.Context, userID string) ([]LinkedAccount, error)
-	UnlinkOwnAccount(ctx context.Context, userID, mcUUID string) error
+	// UnlinkOwnAccount counts only passkeys of passkeyDomain when it protects an account's last login method.
+	UnlinkOwnAccount(ctx context.Context, userID, mcUUID, passkeyDomain string) error
 	UnlinkAccount(ctx context.Context, userID, mcUUID string) error
 	LinkAccount(ctx context.Context, userID, mcUUID, authSource string) error
 

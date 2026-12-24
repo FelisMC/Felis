@@ -225,11 +225,11 @@ func (p *PGRepo) CreatePasskeyCredential(ctx context.Context, c PasskeyCredentia
 	res, err := p.db.ExecContext(ctx,
 		`INSERT INTO webauthn_credentials
 		   (id, user_id, credential_id, public_key, sign_count, aaguid, name, created_at,
-		    user_verified, backup_eligible, backup_state)
-		 VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), $8, $9, $10, $11)
+		    user_verified, backup_eligible, backup_state, domain)
+		 VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), $8, $9, $10, $11, $12)
 		 ON CONFLICT (credential_id) DO NOTHING`,
 		c.ID, c.UserID, c.CredentialID, c.PublicKey, int64(c.SignCount), c.AAGUID, c.Name, c.CreatedAt,
-		c.UserVerified, c.BackupEligible, c.BackupState)
+		c.UserVerified, c.BackupEligible, c.BackupState, c.Domain)
 	if err != nil {
 		return err
 	}
@@ -246,7 +246,7 @@ func (p *PGRepo) CreatePasskeyCredential(ctx context.Context, c PasskeyCredentia
 func (p *PGRepo) PasskeyCredentialsForUser(ctx context.Context, userID string) ([]PasskeyCredential, error) {
 	const q = `SELECT id, user_id, credential_id, public_key, sign_count,
 		COALESCE(aaguid, ''), COALESCE(name, ''), created_at, last_used_at,
-		user_verified, backup_eligible, backup_state
+		user_verified, backup_eligible, backup_state, domain
 		FROM webauthn_credentials WHERE user_id = $1 ORDER BY created_at DESC`
 	rows, err := p.db.QueryContext(ctx, q, userID)
 	if err != nil {
@@ -262,7 +262,7 @@ func (p *PGRepo) PasskeyCredentialsForUser(ctx context.Context, userID string) (
 		)
 		if err := rows.Scan(&c.ID, &c.UserID, &c.CredentialID, &c.PublicKey, &signCount,
 			&c.AAGUID, &c.Name, &c.CreatedAt, &lastUsed,
-			&c.UserVerified, &c.BackupEligible, &c.BackupState); err != nil {
+			&c.UserVerified, &c.BackupEligible, &c.BackupState, &c.Domain); err != nil {
 			return nil, err
 		}
 		c.SignCount = uint32(signCount)
@@ -284,7 +284,13 @@ func (p *PGRepo) AdvanceCredentialSignCount(ctx context.Context, credentialID st
 	return err
 }
 
-func (p *PGRepo) DeletePasskeyCredential(ctx context.Context, userID, id string) error {
+// AssignPasskeyDomain gives passkeys stored without a domain the one in force now.
+func (p *PGRepo) AssignPasskeyDomain(ctx context.Context, domain string) error {
+	_, err := p.db.ExecContext(ctx, `UPDATE webauthn_credentials SET domain = $1 WHERE domain = ''`, domain)
+	return err
+}
+
+func (p *PGRepo) DeletePasskeyCredential(ctx context.Context, userID, id, domain string) error {
 	tx, err := p.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -302,16 +308,18 @@ func (p *PGRepo) DeletePasskeyCredential(ctx context.Context, userID, id string)
 	case err != nil:
 		return err
 	}
-	var mine, total int
+	var mine, usable, usableLeft int
 	if err := tx.QueryRowContext(ctx,
-		`SELECT count(*) FILTER (WHERE id = $2), count(*) FROM webauthn_credentials WHERE user_id = $1`,
-		userID, id).Scan(&mine, &total); err != nil {
+		`SELECT count(*) FILTER (WHERE id = $2), count(*) FILTER (WHERE id = $2 AND domain = $3),
+		        count(*) FILTER (WHERE id <> $2 AND domain = $3)
+		   FROM webauthn_credentials WHERE user_id = $1`,
+		userID, id, domain).Scan(&mine, &usable, &usableLeft); err != nil {
 		return err
 	}
 	if mine == 0 {
 		return ErrNotFound
 	}
-	if total == 1 && !verified {
+	if usable == 1 && usableLeft == 0 && !verified {
 		var hasTOTP bool
 		if err := tx.QueryRowContext(ctx,
 			`SELECT EXISTS (SELECT 1 FROM user_totp WHERE user_id = $1 AND pending = false)`,

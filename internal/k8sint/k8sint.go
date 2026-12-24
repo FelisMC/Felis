@@ -4,10 +4,13 @@
 package k8sint
 
 import (
+	"context"
 	"os"
 	"strings"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -29,6 +32,27 @@ func ServiceAccount(name string) string {
 // As returns a client that acts as user, or as the kubeconfig's own user when user is empty, and only dry-runs its writes.
 func As(t testing.TB, user string, groups ...string) client.Client {
 	t.Helper()
+	return client.NewDryRunClient(connect(t, user, groups...))
+}
+
+// Scratch returns a client that writes as the kubeconfig's own user, and a namespace that is deleted with everything in it after the test.
+func Scratch(t testing.TB) (client.Client, string) {
+	t.Helper()
+	cl := connect(t, "")
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "felis-k8sint-"}}
+	if err := cl.Create(context.Background(), ns); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := cl.Delete(context.Background(), ns); err != nil {
+			t.Errorf("delete namespace %s: %v", ns.Name, err)
+		}
+	})
+	return cl, ns.Name
+}
+
+func connect(t testing.TB, user string, groups ...string) client.Client {
+	t.Helper()
 	path := os.Getenv("FELIS_TEST_KUBECONFIG")
 	if path == "" {
 		t.Fatal("FELIS_TEST_KUBECONFIG must name a kubeconfig for a cluster with the Felis chart installed")
@@ -44,7 +68,7 @@ func As(t testing.TB, user string, groups ...string) client.Client {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return client.NewDryRunClient(cl)
+	return cl
 }
 
 func AsServiceAccount(t testing.TB, name string) client.Client {

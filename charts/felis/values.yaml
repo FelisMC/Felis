@@ -5,7 +5,7 @@ image:
   digest: ""
   pullPolicy: IfNotPresent
 
-# Root domain for console.<domain> and op.console.<domain>; leave empty for IP-only access.
+# Root domain for console.<domain> and op.console.<domain> (op-console.<domain> with access.mode "cloudflare"); leave empty for IP-only access.
 domain: ""
 
 # StorageClass for PVCs; leave empty to use the cluster default (e.g. k3s local-path).
@@ -32,7 +32,7 @@ access:
   trustedProxies: []
   # Required only when mode is "cloudflare".
   cloudflareTunnelToken: ""
-  # Optional Cloudflare Access JWT origin validation for op.console hostnames.
+  # Optional Cloudflare Access JWT origin validation for the admin console hostname.
   cloudflareAccessAud: ""
   cloudflareAccessTeamDomain: ""
 
