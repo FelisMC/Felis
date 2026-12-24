@@ -129,7 +129,7 @@ decide_k3s() {
   fi
   CLUSTER=1
   [ "$HA" = 0 ] || PEERS="$(controller_peers)" || die "k3s did not list the other controllers; nothing was changed, rerun once it answers"
-  if kube -n "$CONTROL_NS" get secret -l owner=helm,name=felis -o name 2>/dev/null | grep -q .; then
+  if [ -n "$(kube -n "$CONTROL_NS" get secret -l owner=helm,name=felis -o name 2>/dev/null)" ]; then
     RELEASE=1
   fi
   OTHERS="$(foreign_workloads)" || die "k3s did not list what it holds; nothing was changed, rerun once it answers"

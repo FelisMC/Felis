@@ -1111,7 +1111,7 @@ deploy_chart() {
   helm pull "$CHART_OCI" --version "$version" -d "$dir" >/dev/null || die "could not pull the Felis chart ${version} from ${CHART_OCI}"
   chart="$(find "$dir" -maxdepth 1 -name '*.tgz' -print -quit)"
   app_version="$(helm show chart "$chart" | awk '$1 == "appVersion:" { gsub(/"/, "", $2); print $2; exit }')"
-  if { [ -n "$release" ] && [ "$app_version" != "$release" ]; } || ! helm show values "$chart" | grep -Eq '^  digest: "?sha256:[0-9a-f]{64}"?$'; then
+  if { [ -n "$release" ] && [ "$app_version" != "$release" ]; } || ! grep -Eq '^  digest: "?sha256:[0-9a-f]{64}"?$' < <(helm show values "$chart"); then
     die "the chart ${version} at ${CHART_OCI} names release '${app_version}' or leaves its image unpinned; refusing to install it"
   fi
   run_helm "$chart" "$@" || die "Helm deployment of ${chart##*/} failed; see the Helm output above"
