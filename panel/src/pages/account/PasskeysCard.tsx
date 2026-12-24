@@ -47,6 +47,8 @@ export function PasskeysCard({
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
+  const mustKeep = (cred: PasskeyCredential) => keepLastPasskey && cred.usable;
+
   function cancelRegistration() {
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
@@ -177,6 +179,9 @@ export function PasskeysCard({
                         <KeyRound className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                         <span className="truncate">{cred.name}</span>
                       </p>
+                      {available && !cred.usable && (
+                        <p className="text-xs text-amber-700 dark:text-amber-300">{t("passkey_other_domain")}</p>
+                      )}
                       <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
                         <span>
                           {t("created_at")}
@@ -195,9 +200,9 @@ export function PasskeysCard({
                         setDeleteError(null);
                         setPendingDelete(cred);
                       }}
-                      disabled={keepLastPasskey}
+                      disabled={mustKeep(cred)}
                       aria-label={t("passkey_delete_aria", { name: cred.name })}
-                      title={keepLastPasskey ? t("passkey_last_hint") : t("passkey_delete_aria", { name: cred.name })}
+                      title={mustKeep(cred) ? t("passkey_last_hint") : t("passkey_delete_aria", { name: cred.name })}
                       className="shrink-0 text-muted-foreground hover:text-destructive"
                     >
                       <Trash2 className="h-4 w-4" />
@@ -231,7 +236,7 @@ export function PasskeysCard({
               onCancel={() => setPendingDelete(null)}
               onConfirm={() => void confirmDeletePasskey()}
               loading={deletingPasskey}
-              disabled={deletingPasskey || keepLastPasskey}
+              disabled={deletingPasskey || (pendingDelete !== null && mustKeep(pendingDelete))}
               cancelLabel={t("common:cancel")}
               confirmLabel={t("passkey_delete_confirm")}
             />

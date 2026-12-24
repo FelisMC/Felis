@@ -21,6 +21,7 @@ import { InlineError } from "@/components/MessageLine";
 import { PoweredBy } from "@/components/PoweredBy";
 import { phaseColor } from "@/components/phase.utils";
 import { type ActiveServerMeta } from "@/components/ShellContext";
+import { accountLabel } from "./identity.utils";
 
 const TOP_BTN = cn(
   "inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md border border-border bg-card px-2 text-xs font-medium text-foreground",
@@ -117,7 +118,7 @@ export function UserStrip({ compact = false }: { compact?: boolean }) {
   const { identity } = useTier();
   const { signOut, signingOut, error } = useSignOut();
   const { t } = useTranslation("account");
-  const email = identity?.email;
+  const account = accountLabel(identity);
   const roleLabel = identity ? t(`admin:${ROLE_LABEL_KEY[identity.role]}`) : null;
 
   if (compact) {
@@ -135,14 +136,14 @@ export function UserStrip({ compact = false }: { compact?: boolean }) {
             "transition-[color,background-color,border-color,scale] duration-150 ease-out",
             "hover:border-muted-foreground/30 hover:bg-accent/70 active:scale-[0.98]",
           )}
-          title={email}
+          title={account}
         >
-          {email && (
+          {account && (
             <span className="max-w-[160px] truncate font-medium text-foreground">
-              {email}
+              {account}
             </span>
           )}
-          <span className={cn("shrink-0", email ? "text-[11px] text-muted-foreground" : "font-medium text-foreground")}>
+          <span className={cn("shrink-0", account ?"text-[11px] text-muted-foreground" : "font-medium text-foreground")}>
             {roleLabel ?? <span className="text-muted-foreground/50">—</span>}
           </span>
         </Link>
@@ -164,12 +165,12 @@ export function UserStrip({ compact = false }: { compact?: boolean }) {
     <div className="px-3 py-1.5">
       <div className="flex min-w-0 items-center gap-2">
         <Link to="/account" className="min-w-0 flex-1 leading-tight">
-          {email && (
-            <div className="truncate text-xs font-medium text-foreground" title={email}>
-              {email}
+          {account && (
+            <div className="truncate text-xs font-medium text-foreground" title={account}>
+              {account}
             </div>
           )}
-          <div className={email ? "mt-0.5 text-[11px] text-muted-foreground" : "text-xs font-medium text-foreground"}>
+          <div className={account ?"mt-0.5 text-[11px] text-muted-foreground" : "text-xs font-medium text-foreground"}>
             {roleLabel ?? <span className="text-muted-foreground/50">—</span>}
           </div>
         </Link>

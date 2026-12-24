@@ -329,6 +329,7 @@ func (a *API) handleMe(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"user_id":           p.UserID,
+		"username":          u.Username,
 		"email":             p.Email,
 		"role":              p.Role,
 		"is_admin":          p.IsAdmin(),

@@ -16,6 +16,7 @@ import { EmailCard } from "./account/EmailCard";
 import { MigrationCard } from "./account/MigrationCard";
 import { LinkedState, LinkForm, MinecraftGuide, StaffLinkForm } from "./account/MinecraftLinkCards";
 import { PasskeysCard } from "./account/PasskeysCard";
+import { ProfileCard } from "./account/ProfileCard";
 
 export function Account() {
   const status = useAsync(() => api.linkStatus(), []);
@@ -35,11 +36,12 @@ export function Account() {
 
   const credentials = passkeys.data?.credentials ?? [];
   const passkeyAvailable = identity?.passkey_available !== false;
-  const keepLastPasskey = credentials.length === 1 && !identity?.email_verified;
+  const usablePasskeys = credentials.filter((cred) => cred.usable).length;
+  const keepLastPasskey = usablePasskeys === 1 && !identity?.email_verified;
   const links = myLinks.data?.links ?? [];
   const linked = verifiedUUID !== null || links.length > 0 || status.data?.linked === true;
   const keepLastLink =
-    identity?.is_admin !== true && links.length <= 1 && !identity?.email_verified && credentials.length === 0;
+    identity?.is_admin !== true && links.length <= 1 && !identity?.email_verified && usablePasskeys === 0;
 
   function reloadLinks() {
     myLinks.reload();
@@ -104,6 +106,8 @@ export function Account() {
     <>
       <PageHeader title={t("title")} subtitle={t("subtitle")} />
 
+      {identity && <ProfileCard identity={identity} collaborators={cfg?.nano === false} />}
+
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
@@ -146,7 +150,7 @@ export function Account() {
       <AuthFactorsCard isOwner={identity?.role === "owner"} />
 
       {cfg && !cfg.nano && (
-        <MigrationCard userId={identity?.user_id} hasPasskey={passkeyAvailable && credentials.length > 0} />
+        <MigrationCard userId={identity?.user_id} hasPasskey={passkeyAvailable && usablePasskeys > 0} />
       )}
 
       <AccountSessionsCard version={sessionsVersion} />
