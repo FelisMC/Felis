@@ -175,7 +175,7 @@ confirm() {
 
 print_plan() {
   log "this will remove from $(uname -n):"
-  log "  ${FELIS_CLI}, ${PROFILE_SCRIPT}, the installer's k3s node settings (${K3S_CONFIG_DIR}/config.yaml.d/10-felis-*.yaml)"
+  log "  ${FELIS_CLI} and its link in /usr/bin, ${PROFILE_SCRIPT}, the installer's k3s node settings (${K3S_CONFIG_DIR}/config.yaml.d/10-felis-*.yaml)"
   log "  and the firewalld openings for the panel (${PANEL_NODEPORT}/tcp) and the game port (${GAME_PORT}/tcp)"
   ! swap_present || log "  the swap file the installer created (${SWAP_FILE})"
   case "$K3S_MODE" in
@@ -395,6 +395,12 @@ remove_host_files() {
     "${K3S_CONFIG_DIR}/config.yaml.d/10-felis-controller.yaml" \
     "${K3S_CONFIG_DIR}/config.yaml.d/10-felis-worker.yaml" \
     "${K3S_CONFIG_DIR}/felis-worker-token"
+  local name
+  for name in felis k3s; do
+    if [ "$(readlink "/usr/bin/${name}")" = "/usr/local/bin/${name}" ] && [ ! -e "/usr/bin/${name}" ]; then
+      rm -f "/usr/bin/${name}"
+    fi
+  done
   if [ "$PURGE" = 1 ] && [ -e "$SWAP_FILE" ]; then
     find "$DATA_DIR" -mindepth 1 -maxdepth 1 ! -path "${SWAP_FILE%/*}" -exec rm -rf {} +
   elif [ "$PURGE" = 1 ]; then

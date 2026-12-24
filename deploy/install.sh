@@ -815,6 +815,17 @@ install_felis_cli() {
   install -m 0755 "${WORK_DIR}/${asset}" /usr/local/bin/felis
 }
 
+# link_host_commands puts felis, k3s and helm on sudo's default PATH, which leaves out /usr/local/bin on RHEL-family hosts.
+link_host_commands() {
+  local name
+  for name in felis k3s helm; do
+    if [ -x "/usr/local/bin/${name}" ] && [ ! -e "/usr/bin/${name}" ]; then
+      ln -sf "/usr/local/bin/${name}" "/usr/bin/${name}" \
+        || log "WARNING: could not link /usr/bin/${name}; if sudo does not find ${name}, run sudo /usr/local/bin/${name}"
+    fi
+  done
+}
+
 run_verified_k3s_installer() {
   local role="$1" k3s_tag_url install_url script="${WORK_DIR}/k3s-install.sh"
   k3s_tag_url="${K3S_VERSION//+/%2B}"
@@ -980,6 +991,7 @@ if [ "$MODE" = "worker" ]; then
   fi
   install_shell_profile
   install_felis_cli
+  link_host_commands
   if [ "$joined" = "true" ]; then
     log "worker software updated; this worker stays joined and needs no new token or approval."
   else
@@ -1429,6 +1441,7 @@ else
 fi
 
 install_controller_cli_wrapper
+link_host_commands
 
 # configure_registry_mirror lets containerd pull server images from the in-cluster registry through its Service address.
 configure_registry_mirror() {
