@@ -115,7 +115,7 @@ func TestServerProtectionRequiresOwner(t *testing.T) {
 	}
 }
 
-func TestProtectedServerIsolatesUnauthorizedAdminAndServerOwner(t *testing.T) {
+func TestProtectedServerIsolatesUnauthorizedAdminButNotItsOwner(t *testing.T) {
 	a, _, _, ext := seedCollaboratorFixture(t, "Stopped", true)
 	h := a.ExternalHandler()
 
@@ -160,6 +160,7 @@ func TestProtectedServerIsolatesUnauthorizedAdminAndServerOwner(t *testing.T) {
 	}{
 		{"POST", "/api/v1/servers/survival/wake", "", nil},
 		{"POST", "/api/v1/servers/survival/stop", "", nil},
+		{"DELETE", "/api/v1/servers/survival/stop", "", nil},
 		{"POST", "/api/v1/servers/survival/restart", "", nil},
 		{"POST", "/api/v1/servers/survival/kill", "", nil},
 		{"POST", "/api/v1/servers/survival/command", `{"command":"list"}`, jsonHeader},
@@ -186,17 +187,21 @@ func TestProtectedServerIsolatesUnauthorizedAdminAndServerOwner(t *testing.T) {
 		}
 	}
 
-	// Non-collaborator server owner also loses access once server is marked protected.
+	// The server's owner keeps operating it, but cannot give it up or lift the protection.
 	ext.set(&Principal{UserID: "u-srv-owner", Role: "user"}, nil)
-	for _, tc := range []struct{ method, path, body string }{
-		{"POST", "/api/v1/servers/survival/wake", ""},
-		{"GET", "/api/v1/servers/survival/files", ""},
-		{"PATCH", "/api/v1/me/servers/survival", `{"displayName":"Hijack"}`},
-		{"PUT", "/api/v1/servers/survival/retirement", `{"confirm":"survival"}`},
+	for _, tc := range []struct {
+		method, path, body string
+		refused            bool
+	}{
+		{"PATCH", "/api/v1/me/servers/survival", `{"displayName":"Renamed"}`, false},
+		{"POST", "/api/v1/servers/survival/wake", "", false},
+		{"PUT", "/api/v1/servers/survival/retirement", `{"confirm":"survival"}`, true},
+		{"PUT", "/api/v1/servers/survival/protection", `{"protected":false}`, true},
+		{"PUT", "/api/v1/servers/survival/collaborators/u-op", `{"role":"manager"}`, true},
 	} {
 		w := do(h, tc.method, tc.path, tc.body, jsonHeader)
-		if w.Code != http.StatusForbidden {
-			t.Errorf("non-collaborator owner on protected server %s %s: %d %s", tc.method, tc.path, w.Code, w.Body.String())
+		if refused := w.Code == http.StatusForbidden; refused != tc.refused || (!refused && w.Code/100 != 2) {
+			t.Errorf("owner of the protected server %s %s: %d %s, want refused=%v", tc.method, tc.path, w.Code, w.Body.String(), tc.refused)
 		}
 	}
 }
@@ -240,6 +245,7 @@ func TestCollaboratorManagementAndRoleBoundaries(t *testing.T) {
 		{"GET", "/api/v1/servers/survival/status", "", nil, http.StatusOK},
 		{"POST", "/api/v1/servers/survival/wake", "", nil, http.StatusAccepted},
 		{"POST", "/api/v1/servers/survival/stop", "", nil, http.StatusAccepted},
+		{"DELETE", "/api/v1/servers/survival/stop", "", nil, http.StatusAccepted},
 		{"POST", "/api/v1/servers/survival/restart", "", nil, http.StatusAccepted},
 		{"POST", "/api/v1/servers/survival/kill", "", nil, http.StatusAccepted},
 		{"GET", "/api/v1/servers/survival/console/history", "", nil, http.StatusOK},

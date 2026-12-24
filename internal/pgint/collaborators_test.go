@@ -19,7 +19,8 @@ func TestProtectedServersAndCollaboratorsPGContract(t *testing.T) {
 	admin := newUser(t, "admin", "pa-"+sfx)
 	opUser := newUser(t, "user", "op-"+sfx)
 	mgrUser := newUser(t, "user", "mg-"+sfx)
-	formerOwner := newUser(t, "user", "fo-"+sfx)
+	srvOwner := newUser(t, "user", "so-"+sfx)
+	prevOwner := newUser(t, "user", "previous")
 
 	protSrv := "pg-prot-" + sfx
 	openSrv := "pg-open-" + sfx
@@ -29,7 +30,7 @@ func TestProtectedServersAndCollaboratorsPGContract(t *testing.T) {
 			t.Fatalf("SeedServer(%s): %v", n, err)
 		}
 	}
-	if _, _, err := repo.AssignServer(ctx, protSrv, formerOwner.ID, api.ResourceSpec{CPUMilli: 100, MemoryMB: 128, StorageMB: 1}, true); err != nil {
+	if _, _, err := repo.AssignServer(ctx, protSrv, srvOwner.ID, api.ResourceSpec{CPUMilli: 100, MemoryMB: 128, StorageMB: 1}, true); err != nil {
 		t.Fatalf("AssignServer(prot): %v", err)
 	}
 	if _, _, err := repo.AssignServer(ctx, openSrv, opUser.ID, api.ResourceSpec{CPUMilli: 100, MemoryMB: 128, StorageMB: 1}, true); err != nil {
@@ -83,20 +84,20 @@ func TestProtectedServersAndCollaboratorsPGContract(t *testing.T) {
 	for _, c := range matched {
 		got[c.ID] = true
 	}
-	if !got[admin.ID] || !got[formerOwner.ID] || got[opUser.ID] || got[mgrUser.ID] || got[owner.ID] || len(got) != 2 {
-		t.Fatalf("CollaboratorCandidates(%q) = %+v; want only the unassigned admin and former owner", sfx, matched)
+	if !got[admin.ID] || !got[srvOwner.ID] || got[opUser.ID] || got[mgrUser.ID] || got[owner.ID] || len(got) != 2 {
+		t.Fatalf("CollaboratorCandidates(%q) = %+v; want only the unassigned admin and the server's owner", sfx, matched)
 	}
 	if literal, err := repo.CollaboratorCandidates(ctx, protSrv, "pa_"+sfx, 200); err != nil || len(literal) != 0 {
 		t.Fatalf("CollaboratorCandidates(pa_) = %+v, %v; an underscore must match only itself", literal, err)
 	}
 	addr := "hidden-" + sfx + "@candidate.test"
-	if err := repo.SetUserEmail(ctx, formerOwner.ID, addr); err != nil {
+	if err := repo.SetUserEmail(ctx, srvOwner.ID, addr); err != nil {
 		t.Fatalf("SetUserEmail: %v", err)
 	}
 	if part, err := repo.CollaboratorCandidates(ctx, protSrv, "@candidate.test", 200); err != nil || len(part) != 0 {
 		t.Fatalf("CollaboratorCandidates(part of an email) = %+v, %v; want none", part, err)
 	}
-	if whole, err := repo.CollaboratorCandidates(ctx, protSrv, strings.ToUpper(addr), 200); err != nil || len(whole) != 1 || whole[0].ID != formerOwner.ID {
+	if whole, err := repo.CollaboratorCandidates(ctx, protSrv, strings.ToUpper(addr), 200); err != nil || len(whole) != 1 || whole[0].ID != srvOwner.ID {
 		t.Fatalf("CollaboratorCandidates(complete email) = %+v, %v; want its account", whole, err)
 	}
 
@@ -133,18 +134,21 @@ func TestProtectedServersAndCollaboratorsPGContract(t *testing.T) {
 		t.Fatalf("ClaimServer(protected) = %v, %v; want false, nil", ok, err)
 	}
 
-	// PatchServerPorts allows manager collaborator and refuses operator or non-collaborator owner on protected servers.
+	// On a protected server, PatchServerPorts admits its owner and managers and refuses operators and unrelated accounts.
 	if err := repo.PatchServerPorts(ctx, protSrv, mgrUser.ID, func() error { return nil }); err != nil {
 		t.Fatalf("PatchServerPorts(manager): %v", err)
 	}
 	if err := repo.PatchServerPorts(ctx, protSrv, opUser.ID, func() error { return nil }); err == nil {
 		t.Fatal("PatchServerPorts(operator) unexpectedly succeeded")
 	}
-	if err := repo.PatchServerPorts(ctx, protSrv, formerOwner.ID, func() error { return nil }); err == nil {
-		t.Fatal("PatchServerPorts(non-collab owner on protected) unexpectedly succeeded")
+	if err := repo.PatchServerPorts(ctx, protSrv, srvOwner.ID, func() error { return nil }); err != nil {
+		t.Fatalf("PatchServerPorts(owner on protected): %v", err)
+	}
+	if err := repo.PatchServerPorts(ctx, protSrv, prevOwner.ID, func() error { return nil }); err == nil {
+		t.Fatal("PatchServerPorts(previous owner on protected) unexpectedly succeeded")
 	}
 
-	// Backups scoping across Admin, former-owner, and Collaborator.
+	// Backups scoping across Admin, owner, previous owner and Collaborator.
 	now := time.Now().UTC()
 	insBackup := func(id, srv, former string) {
 		mustExec(t, `INSERT INTO world_backups (id, server_name, former_owner, backup_ref, size_bytes, reason, status, created_at, expires_at)
@@ -152,8 +156,8 @@ func TestProtectedServersAndCollaboratorsPGContract(t *testing.T) {
 			id, srv, former, "/arc/"+id+".tar.gz", now, now.Add(24*time.Hour))
 	}
 	bProtOwned, bProtPrev, bOpen := "bpo-"+sfx, "bpp-"+sfx, "bo-"+sfx
-	insBackup(bProtOwned, protSrv, formerOwner.ID)
-	insBackup(bProtPrev, protSrv, "someone-else")
+	insBackup(bProtOwned, protSrv, srvOwner.ID)
+	insBackup(bProtPrev, protSrv, prevOwner.ID)
 	insBackup(bOpen, openSrv, opUser.ID)
 
 	adminBackups, _, err := repo.BackupsForAdmin(ctx, admin.ID, api.BackupListOpts{Limit: 100})
@@ -174,12 +178,19 @@ func TestProtectedServersAndCollaboratorsPGContract(t *testing.T) {
 		t.Fatalf("BackupsForUser(mgr) = %+v, want only %s (must exclude previous owner's %s)", mgrBackups, bProtOwned, bProtPrev)
 	}
 
-	foBackups, _, err := repo.BackupsForUser(ctx, formerOwner.ID, api.BackupListOpts{Server: protSrv, Limit: 100})
+	ownBackups, _, err := repo.BackupsForUser(ctx, srvOwner.ID, api.BackupListOpts{Server: protSrv, Limit: 100})
 	if err != nil {
-		t.Fatalf("BackupsForUser(non-collab formerOwner on protected): %v", err)
+		t.Fatalf("BackupsForUser(owner of the protected server): %v", err)
 	}
-	if len(foBackups) != 0 {
-		t.Fatalf("BackupsForUser leaked protected server backup to non-collaborator former owner: %+v", foBackups)
+	if len(ownBackups) != 1 || ownBackups[0].ID != bProtOwned {
+		t.Fatalf("BackupsForUser(owner of the protected server) = %+v, want only %s", ownBackups, bProtOwned)
+	}
+	prevBackups, _, err := repo.BackupsForUser(ctx, prevOwner.ID, api.BackupListOpts{Server: protSrv, Limit: 100})
+	if err != nil {
+		t.Fatalf("BackupsForUser(previous owner): %v", err)
+	}
+	if len(prevBackups) != 0 {
+		t.Fatalf("BackupsForUser leaked a protected server's backup to its previous owner: %+v", prevBackups)
 	}
 
 	// Claiming/Assigning/Seeding/Deleting clears collaborators cleanly.

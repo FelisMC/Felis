@@ -1263,7 +1263,7 @@ func (f *fakeRepo) BackupsForUser(_ context.Context, userID string, opts BackupL
 		if b.view.FormerOwner != userID {
 			return false
 		}
-		return rec == nil || !rec.Protected
+		return rec == nil || !rec.Protected || rec.OwnerID == userID
 	})
 }
 
@@ -1955,7 +1955,7 @@ func (f *fakeRepo) PatchServerPorts(_ context.Context, name, ownerID string, app
 	}
 	if ownerID != "" {
 		isManager := f.collaborators[name][ownerID] == CollabRoleManager
-		if (!isManager && (record.Protected || record.OwnerID != ownerID)) || f.deletedIDs[ownerID] {
+		if (!isManager && record.OwnerID != ownerID) || f.deletedIDs[ownerID] {
 			return errForbidden
 		}
 		if record.Retire != nil {

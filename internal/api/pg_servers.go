@@ -533,10 +533,10 @@ func (p *PGRepo) PatchServerPorts(ctx context.Context, name, ownerID string, app
 	}
 	defer tx.Rollback()
 	var owner string
-	var protected, retiring bool
+	var retiring bool
 	if err := tx.QueryRowContext(ctx,
-		`SELECT COALESCE(owner_id, ''), protected, retire_requested_at IS NOT NULL FROM servers WHERE name = $1 AND deleted_at IS NULL FOR UPDATE`,
-		name).Scan(&owner, &protected, &retiring); err != nil {
+		`SELECT COALESCE(owner_id, ''), retire_requested_at IS NOT NULL FROM servers WHERE name = $1 AND deleted_at IS NULL FOR UPDATE`,
+		name).Scan(&owner, &retiring); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -549,7 +549,7 @@ func (p *PGRepo) PatchServerPorts(ctx context.Context, name, ownerID string, app
 			name, ownerID).Scan(&isManager); err != nil {
 			return err
 		}
-		if !isManager && (protected || owner != ownerID) {
+		if !isManager && owner != ownerID {
 			return errForbidden
 		}
 		var live bool

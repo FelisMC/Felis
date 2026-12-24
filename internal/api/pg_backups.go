@@ -16,6 +16,7 @@ func (p *PGRepo) BackupsForAdmin(ctx context.Context, adminUserID string, opts B
 	return p.pageBackups(ctx, ` AND NOT EXISTS (
 		SELECT 1 FROM servers s
 		WHERE s.name = world_backups.server_name AND s.deleted_at IS NULL AND s.protected = true
+		  AND COALESCE(s.owner_id, '') <> $2
 		  AND NOT EXISTS (
 		    SELECT 1 FROM server_collaborators sc WHERE sc.server_name = s.name AND sc.user_id = $2
 		  )
@@ -29,6 +30,7 @@ func (p *PGRepo) BackupsForUser(ctx context.Context, userID string, opts BackupL
 			AND NOT EXISTS (
 				SELECT 1 FROM servers s
 				WHERE s.name = world_backups.server_name AND s.deleted_at IS NULL AND s.protected = true
+				  AND COALESCE(s.owner_id, '') <> $2
 				  AND NOT EXISTS (SELECT 1 FROM server_collaborators sc WHERE sc.server_name = s.name AND sc.user_id = $2)
 			)
 		)

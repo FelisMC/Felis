@@ -45,12 +45,16 @@ func validCollaboratorRole(role string) bool {
 }
 
 func effectiveAccessRole(in serverAccessInput) string {
+	ownServer := in.ServerOwner != "" && in.ServerOwner == in.UserID
 	switch PlatformRole(in.PlatformRole) {
 	case RoleOwner:
 		return AccessRoleOwner
 	case RoleAdmin:
 		if !in.Protected || in.System {
 			return AccessRoleAdmin
+		}
+		if ownServer {
+			return AccessRoleOwner
 		}
 		if validCollaboratorRole(in.CollabRole) {
 			return in.CollabRole
@@ -60,13 +64,7 @@ func effectiveAccessRole(in serverAccessInput) string {
 		if in.System {
 			return AccessRoleNone
 		}
-		if in.Protected {
-			if validCollaboratorRole(in.CollabRole) {
-				return in.CollabRole
-			}
-			return AccessRoleNone
-		}
-		if in.ServerOwner != "" && in.ServerOwner == in.UserID {
+		if ownServer {
 			return AccessRoleOwner
 		}
 		if validCollaboratorRole(in.CollabRole) {
