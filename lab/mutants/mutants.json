@@ -104,8 +104,8 @@
     "package": "internal/api",
     "test": "TestLuckPermsUndoRestoresOnlyWhatWasRead",
     "file": "internal/api/luckperms.go",
-    "old": "if strings.EqualFold(m[1], p.player) && m[2] == p.info.none {",
-    "new": "if m[2] == p.info.none {"
+    "old": "if strings.EqualFold(m[1], l.player) && m[2] == l.info.none {",
+    "new": "if m[2] == l.info.none {"
   },
   {
     "name": "LuckPerms takes a temporary entry for a lasting one when its expiry was lost",
@@ -113,8 +113,8 @@
     "package": "internal/api",
     "test": "TestLuckPermsUndoRestoresOnlyWhatWasRead",
     "file": "internal/api/luckperms.go",
-    "old": "return p.bare[entry] >= lpBareReplies",
-    "new": "return p.bare[entry] >= 1"
+    "old": "return l.bare[entry] >= lpBareReplies",
+    "new": "return l.bare[entry] >= 1"
   },
   {
     "name": "LuckPerms reports a change where a repeated command found nothing to change",

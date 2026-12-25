@@ -37,11 +37,12 @@ func TestRealLuckPerms(t *testing.T) {
 	settle("lp creategroup staff")
 	settle("lp creategroup vip")
 
-	for n, size := range []int{0, 1, 4, 19, 45} {
+	for n, size := range []int{0, 1, 4, 19, 37, 45} {
 		player := fmt.Sprintf("4eea3d86-263e-3c61-af11-0ca429d0f5%02d", n)
-		want := []string{"group.default", "group.staff"}
-		settle("lp user " + player + " parent add staff")
+		want := []string{"group.default"}
 		if size > 0 {
+			settle("lp user " + player + " parent add staff")
+			want = append(want, "group.staff")
 			settle("lp user " + player + " permission settemp lab.short true 5h")
 			want = append(want, text(lpEntry{Node: "lab.short", Value: value(true), Temporary: true}))
 		}

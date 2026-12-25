@@ -156,13 +156,7 @@ unplug w2
 sleep 90
 felis api main GET /api/v1/servers/one/migrations
 plug w2
-migration_ends one succeeded 420 || {
-  operation="$(felis api main GET /api/v1/servers/one/migrations | head -1)"
-  note "the migration did not survive the outage by itself: $(jq -c '{state, stage, error}' <<< "$operation")"
-  check "the reason is shown" jq -e '.state == "failed" and .error != ""' <<< "$operation"
-  check "retry" felis api main POST "/api/v1/servers/one/migrations/$(jq -r .id <<< "$operation")/retry"
-  check "the migration ends well after the retry" migration_ends one succeeded
-}
+check "the migration waits for the target and ends well" migration_ends one succeeded 420
 dump ctl outage
 check "it starts" awake one
 check "it runs on w2" on_node one w2
@@ -171,12 +165,24 @@ check "the panel shows two running again" felis wait two Running 180
 check "two kept running through the outage" untouched two "$two"
 check "stop one" stopped one
 
+say "k3s restarts on the controller during a migration"
+for target in w1 w2; do
+  check "start the migration to $target" migrate one "$target"
+  sleep 4
+  root ctl 'systemctl restart k3s'
+  check "the migration ends well" migration_ends one succeeded 420
+done
+check "the world is still whole" within 60 felis expect one marker.txt "moved once"
+
 say "worker reboots with a running server"
 check "a new server on w1" felis mksrv three paper 26.3 1Gi 2Gi w1
 never_idle three
 check "it runs" awake three 480
 check "marker" felis put three marker.txt "on w1"
+three="$(game_pod three)"
 reboot_vm w1
+started_again() { ! untouched three "$three"; }
+check "three was started again" within 300 started_again
 check "three runs again" felis wait three Running 480
 check "its world is whole" within 60 felis expect three marker.txt "on w1"
 
