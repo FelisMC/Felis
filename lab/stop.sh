@@ -45,15 +45,15 @@ rcon() { timeout 60 python3 "$here/rcon.py" 127.0.0.1 25575 lab 30 "$@" 2>&1 | s
 
 size() { du -sh "$1/logs/latest.log" 2>/dev/null | cut -f1; }
 
-stop() { # dir java
+stop() { # dir java [console command instead of the signal]
   local i=0
-  kill -TERM $pid
+  if [ -n "${3:-}" ]; then rcon "$3"; else kill -TERM $pid; fi
   while [ $i -lt 240 ] && kill -0 $pid 2>/dev/null; do
     sleep 1
     i=$((i + 1))
     [ $i != 20 ] || "$2/bin/jstack" -l $pid > "$1/threads.txt" 2>&1 || "$2/bin/jstack" -F $pid > "$1/threads.txt" 2>&1
   done
-  echo "  ended ${i}s after SIGTERM, log $(size "$1"), level.dat $(date -r "$1/world/level.dat" +%T), now $(date +%T)"
+  echo "  ended ${i}s after ${3:-SIGTERM}, log $(size "$1"), level.dat $(date -r "$1/world/level.dat" +%T), now $(date +%T)"
   exec {input}>&-
   if [ $i -ge 20 ]; then
     grep -v -e '^$' "$1/threads.txt" | head -n 160
@@ -75,6 +75,11 @@ for spec in "$@"; do
   echo " only the signal"
   rcon list
   stop "$dir" "$java"
+  start "$dir" "$java"
+  echo " only the console command"
+  rcon list
+  stop "$dir" "$java" stop
+  [ "$type" != vanilla ] || { rm -rf "$dir"; continue; }
   for save in "save-all" "save-all flush"; do
     start "$dir" "$java"
     echo " $save, then the signal"

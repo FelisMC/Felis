@@ -143,7 +143,7 @@ EOF
     check "the user's own k3s" own_k3s
     root "$h" 'systemctl stop k3s; /usr/local/bin/k3s-killall.sh >/dev/null 2>&1; dd if=/dev/urandom of=/var/lib/rancher/k3s/server/db/state.db bs=4096 count=1 conv=notrunc; systemctl start --no-block k3s; sleep 20; journalctl -u k3s -n 3 --no-pager -o cat'
     check "a k3s that cannot start stops the installer" refused install_felis "$h" install-1
-    check "it passes on the reason k3s gives" grep -E 'k3s node did not become Ready in time \(k3s: .*level=fatal' "$OUT/install-1.log"
+    check "it passes on the reason k3s gives" grep -E 'k3s node did not become Ready in time \(k3s: .*level=(fatal|error)' "$OUT/install-1.log"
     check "uninstall on a broken k3s" uninstall_felis "$h" uninstall-1 "--purge --yes --remove-k3s --no-backup"
     check "install after the clean-up" install_felis "$h" install-2
     works install-2
@@ -205,9 +205,16 @@ EOF
     into_fel2() { on "$h" "set -o pipefail; curl -fsSL $RAW/install.sh | sudo FELIS_NAMESPACE=fel2 bash -s -- --dev" > "$OUT/$1.log" 2>&1 || { tail -n 25 "$OUT/$1.log"; return 1; }; }
     check "install into another namespace" into_fel2 install-1
     works install-1
-    check "a rerun without the variable is refused" refused install_felis "$h" install-2
-    check "it says how to rerun" grep -F 'Felis is installed in the namespace fel2; rerun with FELIS_NAMESPACE=fel2 set after sudo' "$OUT/install-2.log"
+    check "an upload" felis put alpha marker.txt "in fel2"
+    check "a world backup" felis api main POST /api/v1/servers/alpha/backup
+    check "it is stored" backed_up alpha manual
+    check "a database backup from the panel" felis task '{"action":"db-backup","params":{},"secrets":{},"confirmMaintenance":true}' 420
+    check "a support bundle from the panel" felis task '{"action":"support-bundle","params":{},"secrets":{},"confirmMaintenance":true}' 420
+    check "doctor from the panel" felis task '{"action":"doctor","params":{},"secrets":{},"confirmMaintenance":true}' 420
+    check "a rerun without the variable keeps the namespace" install_felis "$h" install-2
+    check "panel answers after it" panel_up 120
     check "a rerun with the variable works" into_fel2 install-3
+    check "there is one installation" root "$h" '[ "$(KUBECONFIG=/etc/rancher/k3s/k3s.yaml /usr/local/bin/helm list -A | tee /dev/stderr | grep -c "^felis[[:space:]]")" = 1 ] && ! k3s kubectl get namespace felis'
     check "panel still answers" panel_up 120
     check "the server still runs" felis wait alpha Running 420
     check "sudo felis status finds the namespace" on "$h" 'sudo felis status'

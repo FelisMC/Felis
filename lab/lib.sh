@@ -165,7 +165,7 @@ install_felis() {
   for _ in 1 2 3; do
     on "$host" "set -o pipefail; curl -fsSL $RAW/install.sh | sudo bash -s -- $args" > "$OUT/$log.log" 2>&1
     rc=$?
-    grep -qE '^curl: \(22\).*50[0-9]' "$OUT/$log.log" || break
+    [ "$rc" -ne 0 ] && grep -qE '^curl: \(22\).*50[0-9]' "$OUT/$log.log" || break
     sleep 10
   done
   tail -n 12 "$OUT/$log.log"

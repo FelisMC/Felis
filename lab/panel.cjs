@@ -6,7 +6,7 @@ const path = require("path");
 const { chromium, request } = require("playwright");
 
 const { FELIS_BASE: BASE, HUNT_ROOT, OUT, PANEL_RESULTS } = process.env;
-const PASSWORD = "lab-owner-password-1";
+const PASSWORD = "Tr0ub4dor&Horse#2026";
 const LANGS = { zh: "zh-CN", en: "en-US" };
 const NAMESPACES = [
   "account", "admin", "auth", "authSources", "backups", "common", "dashboard", "errors",
@@ -181,8 +181,9 @@ class Desk {
   static all = new Set();
   static left = [];
 
-  static async open(browser, { tag, jar, lang = "zh", width = WIDE, me = 200 }) {
+  static async open(browser, { tag, jar, lang = "zh", width = WIDE, me = 200, ...more }) {
     const context = await browser.newContext({
+      ...more,
       ignoreHTTPSErrors: true,
       acceptDownloads: true,
       locale: LANGS[lang],
@@ -334,7 +335,7 @@ async function picture(desk) {
   return [`picture: ${file}`];
 }
 
-async function evidence(desk, err) {
+async function scene(desk) {
   const spoken = await desk.page
     .evaluate(() =>
       [...document.querySelectorAll("[role=dialog], [role=alertdialog], [role=alert], [role=status]")]
@@ -344,12 +345,18 @@ async function evidence(desk, err) {
     )
     .catch(() => []);
   return [
-    brief(err),
     `at ${desk.page.url().replace(BASE, "")}`,
     ...[...new Set(spoken)].slice(0, 6).map((text) => `shows: ${text}`),
     ...desk.watch.refusals.slice(-4),
     ...(await picture(desk)),
   ];
+}
+
+// evidence also describes the other open desks, since a step can fail on a page that is not its own.
+async function evidence(desk, err) {
+  const lines = [brief(err), ...(await scene(desk))];
+  for (const other of [...Desk.all].filter((one) => one !== desk).slice(-3)) lines.push(...(await scene(other)).map((line) => `${other.tag}: ${line}`));
+  return lines;
 }
 
 async function step(desk, title, run) {
@@ -438,16 +445,18 @@ function inspect({ want, css, ban, loading, english }) {
   };
 }
 
-// look opens the path, or takes the page as it is, waits until it rests and returns its problems.
+// look opens the path, or takes the page as it is, waits until it rests and returns its problems; see may be {field: label}.
 async function look(desk, { path: to, at, see, css = null, waiting = false, broken = false }) {
   const { page, watch, words } = desk;
+  const field = see?.field;
+  const text = field ? null : see;
   if (to) {
     watch.reset();
     await page.goto(BASE + to, { waitUntil: "domcontentloaded", timeout: 45000 });
   }
   const banned = ["common:crash_title", ...REFUSALS, ...(broken ? [] : ["common:try_again"])].filter((key) => words.forms(key).length);
   const facts = {
-    want: see ? words.exact(see).source : null,
+    want: text ? words.exact(text).source : null,
     css,
     ban: banned.map((key) => ({ key, source: words.exact(key).source })),
     loading: words.loading,
@@ -460,7 +469,8 @@ async function look(desk, { path: to, at, see, css = null, waiting = false, brok
     view = await page.evaluate(inspect, facts).catch(() => null);
     const [open] = watch.open;
     if (!view) wait = "the page keeps navigating";
-    else if (view.missing) wait = `the page does not show ${[see && named(see), css].filter(Boolean).join(" and ")}`;
+    else if (view.missing) wait = `the page does not show ${[text && named(text), css].filter(Boolean).join(" and ")}`;
+    else if (field && !(await desk.field(field).isVisible())) wait = `the page does not show the field ${named(field)}`;
     else if (!waiting && view.loading.length) wait = `the page still shows ${view.loading.join(", ")}`;
     else if (open) wait = `no answer to ${address(open)}`;
     else wait = "";
@@ -501,7 +511,7 @@ function tabText(server, tab, level) {
   const operate = manage || level === "operate";
   switch (tab) {
     case "":
-      if (operate) return running ? "servers:command_label" : "servers:wake";
+      if (operate) return running ? { field: "servers:command_label" } : "servers:wake";
       return level === "readonly" ? "servers:protected_readonly_title" : "servers:console_not_yours_title";
     case "monitor":
       return ["servers:events_title", "servers:events_empty_title"];
@@ -559,7 +569,8 @@ function routes(who) {
   member("/archives", "backups:archives_title");
   member("/account", "account:title");
   member("/no-such-page", HOME, { at: "/" });
-  add("/console-moved", "admin:console_moved_waiting_title", { waiting: true });
+  // This page asks for no session, so its link back to the platform settings is the same for every visitor.
+  add("/console-moved", "admin:console_moved_waiting_title", { waiting: true, anyone: true });
   if (out) {
     add("/login", LOGIN);
     add("/setup", "auth:setup_invalid_title", { refused: true });
@@ -627,7 +638,7 @@ async function walkJob(browser, { who, mode, lang, width }) {
       const { problems: found, links } = await look(desk, route).catch((err) => ({ problems: [brief(err)], links: [] }));
       if (found.length) await note(`${route.path}: ${found.slice(0, 4).join("; ")}`);
       seen.add(route.path).add(route.at);
-      if (!route.refused) for (const link of links) if (!offered.has(link)) offered.set(link, route.path);
+      if (!route.refused && !route.anyone) for (const link of links) if (!offered.has(link)) offered.set(link, route.path);
     }
     if (width === NARROW && who !== "out") await walkMenu(desk).catch((err) => note(`the menu on a phone: ${brief(err)}`));
     if (width === WIDE && lang === "zh" && who !== "out") problems.push(...(await walkOffered(desk, offered, seen, list)));
@@ -967,7 +978,7 @@ async function flowSettings(desk) {
       await desk.click("radio", "files:properties_form", { within: box });
       await box.locator("#property-motd").fill("Lab panel flow");
       await desk.choose(box.locator("#property-difficulty"), "files:properties_option_hard");
-      await box.locator("#property-max-players").fill("17");
+      await box.locator("#property-max_players").fill("17");
       await fit(desk, /^server\.properties$/);
       await desk.click("button", "files:save", { within: box });
       await desk.see({ key: "files:saved", vars: { path: "server.properties" } });
@@ -1652,7 +1663,9 @@ async function adminMaintenance(desk) {
   await section("update page and nodes", async () => {
     await step(desk, "the update page names the installed version", async () => {
       const { version } = (await desk.api("GET", "/config.json")).json.build;
-      await desk.go("/admin/updates?tab=updates", "admin:versions_title");
+      await desk.go("/admin/updates?tab=updates");
+      // A badge stands in the same heading, so the heading only begins with the title.
+      await desk.find("heading", "admin:versions_title", { loose: true }).waitFor({ timeout: 30000 });
       await desk.see({ key: "admin:versions_checked", vars: { felis: version } }, { secs: 30 });
       await fit(desk, "admin:versions_title");
     });
@@ -1847,9 +1860,7 @@ async function admin(browser) {
   await desk.close();
 }
 
-const actions = { wizard, walk, flows, admin };
-
-(async () => {
+async function launch(actions) {
   const [action, ...args] = process.argv.slice(2);
   await loadTexts();
   // At the time limit the whole script has to end, which Playwright's own handler would prevent.
@@ -1860,7 +1871,17 @@ const actions = { wizard, walk, flows, admin };
     await browser.close();
   }
   console.log(`${action} reached its end`);
-})().catch((err) => {
-  console.error(err.stack ?? String(err));
-  process.exit(1);
-});
+}
+
+const run = (actions) =>
+  launch(actions).catch((err) => {
+    console.error(err.stack ?? String(err));
+    process.exit(1);
+  });
+
+module.exports = {
+  BASE, Desk, HUNT_ROOT, LOGIN, PASSWORD, WIDE,
+  consoleText, freshCode, hostTask, look, need, ok, openFile, power, run, saveSettings, section, shownSecret, signIn, sleep, step, totp, typeAtEnd, until,
+};
+
+if (require.main === module) run({ wizard, walk, flows, admin });

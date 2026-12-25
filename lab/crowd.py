@@ -30,7 +30,7 @@ SEED = os.environ["CROWD_SEED"]
 STATE = os.path.join(os.environ["HUNT_ROOT"], "crowd.json")
 PORT = 30443
 API = "/api/v1"
-OWNER_PASSWORD = "lab-owner-password-1"
+OWNER_PASSWORD = "Tr0ub4dor&Horse#2026"
 SSH = ["ssh", "-i", KEY, "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR",
        "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=6"]
 TLS = ssl._create_unverified_context()

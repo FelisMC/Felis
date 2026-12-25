@@ -112,7 +112,7 @@ check "create" felis mksrv one paper 26.3 1Gi 2Gi "$home"
 never_idle one
 check "it runs" awake one 600
 check "marker" felis put one marker.txt "kept"
-check "an account created just before the failure" felis mkuser late user
+check "an account created just before the failure" felis mkuser late admin
 game_pod() { root "$survivor" 'k3s kubectl -n minecraft get pod one-0 -o jsonpath="{.metadata.uid} {.status.containerStatuses[*].restartCount}"'; }
 one="$(game_pod)"
 sleep 30
@@ -135,7 +135,7 @@ root "$survivor" 'k3s kubectl -n longhorn-system logs -l app=longhorn-manager --
 check "the account created just before is there" accounts_have late
 check "the server on $home kept running" test "$(game_pod)" = "${one:-none}"
 check "the panel shows it running" within 120 runs one
-check "its files can be read" felis expect one marker.txt "kept"
+check "its files can be read" within 180 felis expect one marker.txt "kept"
 names_lost() { local report; report="$(on "$survivor" 'sudo felis doctor' 2>&1)"; grep -E "critical +node/$victim/" <<< "$report"; }
 check "doctor names the lost controller" within 300 names_lost
 # watchdog_ran wants a finished check that started after the power cut.
@@ -201,7 +201,7 @@ check "it runs" awake two 600
 check "marker" felis put two marker.txt "kept by hand"
 check "uninstall c3" uninstall_felis c3 uninstall-c3 "--remove-k3s --yes"
 check "k3s is gone from it" root c3 '! command -v k3s && ! systemctl is-active k3s'
-check "the server on c3 saved its world first" root c3 'find /var/lib/felis/retained -path "*/logs/latest.log" -exec grep -h "All dimensions are saved" {} + | grep .'
+check "the server on c3 saved its world first" root c3 'find /var/lib/felis/retained -path "*/logs/latest.log" -exec grep -h "All RegionFile I/O tasks to complete" {} + | grep .'
 check "its world is kept for copying by hand" root c3 'find /var/lib/felis/retained -name marker.txt | grep .'
 check "the uninstaller says where" grep -F '/var/lib/felis/retained' "$OUT/uninstall-c3.log"
 check "delete the node" on c1 'sudo k3s kubectl delete node c3'

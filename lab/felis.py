@@ -6,7 +6,7 @@ ROOT = os.environ["HUNT_ROOT"]
 BASE = os.environ["FELIS_BASE"]
 # Ordinary users are refused on the address of the admin console.
 USER_BASE = os.environ.get("FELIS_USER_BASE", BASE)
-PASSWORD = "lab-owner-password-1"
+PASSWORD = "Tr0ub4dor&Horse#2026"
 OWNER = {"email": "owner", "password": PASSWORD}
 TASKS = "/api/v1/settings/node-control/tasks"
 

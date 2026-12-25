@@ -18,7 +18,12 @@ jobs:
         include:
           - { script: luckperms, servers: "paper:26.3" }
           - { script: luckperms, servers: "fabric:26.3" }
-          - { script: luckperms, servers: "paper:1.21.11 paper:1.12.2" }
+          - { script: luckperms, servers: "paper:1.21.11 paper:1.20.4" }
+          - { script: stop, servers: "vanilla:1.8 vanilla:1.12.2 vanilla:1.13.2" }
+          - { script: stop, servers: "vanilla:1.14 vanilla:1.14.4" }
+          - { script: stop, servers: "vanilla:1.15 vanilla:1.15.2 vanilla:1.16.5" }
+          - { script: stop, servers: "vanilla:1.17.1 vanilla:1.18.2 vanilla:1.20.4 vanilla:26.3" }
+          - { script: stop, servers: "purpur:1.14.1" }
     name: ${{ matrix.script }} ${{ matrix.servers }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -89,7 +89,7 @@ sign_in_addresses() { felis api main GET /api/v1/account/sessions | head -1 | jq
 own_address_recorded() { sign_in_addresses | tee -a /dev/stderr | grep -xF "$NET.1"; }
 check "the visitor's own address is recorded" own_address_recorded
 forged_sign_in() {
-  curl -sk -m 10 -H 'X-Forwarded-For: 1.2.3.4' -H 'Content-Type: application/json' -d '{"email":"owner","password":"lab-owner-password-1"}' "$FELIS_BASE/api/v1/auth/password/login" -o /dev/null -w '%{http_code}\n' | grep -x 200 || return 1
+  curl -sk -m 10 -H 'X-Forwarded-For: 1.2.3.4' -H 'Content-Type: application/json' -d '{"email":"owner","password":"Tr0ub4dor&Horse#2026"}' "$FELIS_BASE/api/v1/auth/password/login" -o /dev/null -w '%{http_code}\n' | grep -x 200 || return 1
   own_address_recorded && ! sign_in_addresses | grep -xF 1.2.3.4
 }
 check "a forged X-Forwarded-For is not believed" forged_sign_in

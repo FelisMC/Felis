@@ -76,8 +76,10 @@ func TestRealLuckPerms(t *testing.T) {
 			}
 			slices.Sort(got)
 			if !list.read || !slices.Equal(got, want) {
+				if wrong == 0 {
+					t.Errorf("%d entries: read %t\n got %v\nwant %v", size, list.read, got, want)
+				}
 				wrong++
-				t.Errorf("%d entries: read %t\n got %v\nwant %v", size, list.read, got, want)
 			}
 			time.Sleep(50 * time.Millisecond)
 		}

@@ -433,9 +433,10 @@ same_entries() {
   client entries "$1" LabAnna > "$OUT/luckperms-$1-after.txt" && diff "$OUT/luckperms-$1-before.txt" "$OUT/luckperms-$1-after.txt"
 }
 
-# permissions TYPE FOLDER JAR_URL
+# permissions TYPE FOLDER JAR_URL [unknown]: the console of some servers leaves out whether a permission is granted or denied.
 permissions() {
-  local type="$1" folder="$2" jar="$LAB/luckperms-$1.jar" name="perm-$1"
+  local type="$1" folder="$2" jar="$LAB/luckperms-$1.jar" name="perm-$1" unknown="${4:-}"
+  local replaced="${unknown:+refusable}"
   say "LuckPerms on $type 26.3"
   check "download LuckPerms for $type" curl -fsSL -m 300 --retry 3 -A lab-check/1 -o "$jar" "$3"
   must "create $type 26.3" client make "$name" "$type" 26.3 || return
@@ -444,22 +445,22 @@ permissions() {
   started "$name" "$type 26.3 with LuckPerms" || return
   must "LabAnna enters" client enter "$name" LabAnna "$(native_protocol)" || return
   must "give LabAnna a group and four permissions in the game" client grant "$name" LabAnna || return
-  check "the page receives exactly this group and these permissions" client visible "$name" LabAnna
+  check "the page receives exactly this group and these permissions" client visible "$name" LabAnna "$unknown"
 
   client entries "$name" LabAnna > "$OUT/luckperms-$name-before.txt"
   check "the page shows them, adds a permission and a group, and takes both back" \
-    env NODE_PATH="$LAB/browser/node_modules" node "$LAB/luckperms.cjs" "$FELIS_BASE" "$name" LabAnna "$OUT/luckperms-$type"
+    env NODE_PATH="$LAB/browser/node_modules" node "$LAB/luckperms.cjs" "$FELIS_BASE" "$name" LabAnna "$OUT/luckperms-$type" "$unknown"
   check "LuckPerms holds the same entries as before the visit to the page" same_entries "$name"
 
   check "undo of a new group" client undo "$name" LabAnna group add vip
   check "undo of a removed group" client undo "$name" LabAnna group remove staff
   check "undo of a new permission" client undo "$name" LabAnna permission set lab.new true
   check "undo of a new denial" client undo "$name" LabAnna permission set lab.deny false
-  check "undo restores the denial that a grant replaced" client undo "$name" LabAnna permission set lab.no true
-  check "undo restores the grant that a denial replaced" client undo "$name" LabAnna permission set lab.yes false
-  check "undo of a removed permission" client undo "$name" LabAnna permission unset lab.yes
-  check "undo restores the grant in one world" client undo "$name" LabAnna permission set lab.place false world_nether
-  check "undo of a permission removed in one world" client undo "$name" LabAnna permission unset lab.place "" world_nether
+  check "undo restores the denial that a grant replaced" client undo "$name" LabAnna permission set lab.no true "" "$replaced"
+  check "undo restores the grant that a denial replaced" client undo "$name" LabAnna permission set lab.yes false "" "$replaced"
+  check "undo of a removed permission" client undo "$name" LabAnna permission unset lab.yes "" "" "$replaced"
+  check "undo restores the grant in one world" client undo "$name" LabAnna permission set lab.place false world_nether "$replaced"
+  check "undo of a permission removed in one world" client undo "$name" LabAnna permission unset lab.place "" world_nether "$replaced"
   check "beside a temporary entry, undo is exact or not offered" client undo "$name" LabAnna permission set lab.short true "" refusable
   check "$type stops" client down "$name"
   check "$type stopped cleanly" client ended "$name"
@@ -469,7 +470,8 @@ group_luckperms() {
   check "headless Chromium" chromium
   cat > "$LAB/luckperms.cjs" <<'EOF'
 const { chromium } = require("playwright");
-const [url, server, player, out] = process.argv.slice(2);
+const [url, server, player, out, unknown] = process.argv.slice(2);
+const [YES, NO] = unknown ? ["未知", "未知"] : ["TRUE", "FALSE"];
 
 (async () => {
   const browser = await chromium.launch();
@@ -484,7 +486,7 @@ const [url, server, player, out] = process.argv.slice(2);
     await box.fill(player);
     await box.press("Enter");
     await button("移除权限组 staff").waitFor();
-    await row("lab.yes", "TRUE").waitFor();
+    await row("lab.yes", YES).waitFor();
   };
   const undo = async () => {
     await button("撤销").first().click();
@@ -494,20 +496,20 @@ const [url, server, player, out] = process.argv.slice(2);
     await page.goto(url + "/login");
     const status = await page.evaluate(
       async () =>
-        (await fetch("/api/v1/auth/password/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: "owner", password: "lab-owner-password-1" }) })).status,
+        (await fetch("/api/v1/auth/password/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: "owner", password: "Tr0ub4dor&Horse#2026" }) })).status,
     );
     if (status !== 200) throw new Error("password sign-in answered " + status);
     await look();
-    await row("lab.no", "FALSE").waitFor();
+    await row("lab.no", NO).waitFor();
     await row("lab.place", "world_nether").waitFor();
-    await row("lab.short", "TRUE").waitFor();
+    await row("lab.short", YES).waitFor();
     await page.screenshot({ path: out + "-shown.png", fullPage: true });
 
     await page.locator("#lp-node-input").fill("lab.page");
     await button("添加权限").click();
-    await row("lab.page", "TRUE").waitFor();
+    await row("lab.page", YES).waitFor();
     await undo();
-    await row("lab.page", "TRUE").waitFor({ state: "detached" });
+    await row("lab.page", YES).waitFor({ state: "detached" });
 
     await page.locator("#lp-group-name").fill("vip");
     await button("添加用户组").click();
@@ -516,7 +518,7 @@ const [url, server, player, out] = process.argv.slice(2);
     await button("移除权限组 vip").waitFor({ state: "detached" });
 
     await look();
-    if (await row("lab.page", "TRUE").count()) throw new Error("lab.page is back after a reload");
+    if (await row("lab.page", YES).count()) throw new Error("lab.page is back after a reload");
     if (await button("移除权限组 vip").count()) throw new Error("vip is back after a reload");
     console.log("shown, changed and taken back");
   } catch (e) {
@@ -529,7 +531,7 @@ const [url, server, player, out] = process.argv.slice(2);
 })();
 EOF
   permissions paper plugins https://cdn.modrinth.com/data/Vebnzrzj/versions/kDV5uNjT/LuckPerms-Bukkit-5.5.95.jar
-  permissions fabric mods https://cdn.modrinth.com/data/Vebnzrzj/versions/DzQPkkXY/LuckPerms-Fabric-5.5.85.jar
+  permissions fabric mods https://cdn.modrinth.com/data/Vebnzrzj/versions/DzQPkkXY/LuckPerms-Fabric-5.5.85.jar unknown
 }
 
 platform() {

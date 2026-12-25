@@ -28,7 +28,7 @@ const store = "/var/lib/lab/passkey.json";
       await page.goto(url + "/login");
       const res = await page.evaluate(
         async () =>
-          (await fetch("/api/v1/auth/password/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: "owner", password: "lab-owner-password-1" }) })).status,
+          (await fetch("/api/v1/auth/password/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: "owner", password: "Tr0ub4dor&Horse#2026" }) })).status,
       );
       if (res !== 200) throw new Error("password sign-in answered " + res);
       await page.goto(url + "/account");

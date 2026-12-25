@@ -905,7 +905,12 @@ def identity(name, player):
     found = [row["uuid"] for row in json.loads(read(name, "usercache.json")) if row["name"] == given]
     print(f"forwarding {forwarding}, {given}: {found}, expected {want}")
     # The newest entry comes first; an id from before a change of the forwarding stays behind it.
-    if found[:1] != [want]:
+    if found[:1] == [want]:
+        return
+    # Vanilla 1.8 writes usercache.json only when a command looks a name up.
+    saved = [e["name"] for e in must("GET", f"{base(name)}/files?path=world/playerdata", patience=90)["entries"]]
+    print(f"playerdata: {saved}")
+    if found or f"{want}.dat" not in saved:
         sys.exit(1)
 
 
@@ -978,7 +983,7 @@ def exported(name, player):
 def shown(name, player):
     """The player's groups and permissions as the page gets them."""
     answer = must("GET", f"{base(name)}/access/luckperms/{player}", patience=30)
-    rows = [(p["node"], bool(p["value"]), p.get("world") or "", bool(p.get("temporary"))) for p in answer.get("permissions") or []]
+    rows = [(p["node"], p.get("value"), p.get("world") or "", bool(p.get("temporary"))) for p in answer.get("permissions") or []]
     return sorted(g for g in answer.get("groups") or [] if g != "default"), sorted(rows)
 
 
@@ -997,9 +1002,10 @@ def grant(name, player):
         sys.exit("LuckPerms did not take the five entries")
 
 
-def visible(name, player):
-    want = ["staff"], [("lab.no", False, "", False), ("lab.place", True, "world_nether", False),
-                       ("lab.short", True, "", True), ("lab.yes", True, "", False)]
+def visible(name, player, unknown=""):
+    yes, no = (None, None) if unknown else (True, False)
+    want = ["staff"], [("lab.no", no, "", False), ("lab.place", yes, "world_nether", False),
+                       ("lab.short", yes, "", True), ("lab.yes", yes, "", False)]
     got = shown(name, player)
     if got != want:
         sys.exit(f"shown:    {got}\nexpected: {want}")

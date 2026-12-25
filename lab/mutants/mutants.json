@@ -113,8 +113,8 @@
     "package": "internal/api",
     "test": "TestLuckPermsUndoRestoresOnlyWhatWasRead",
     "file": "internal/api/luckperms.go",
-    "old": "last && !ended && !e.Temporary {",
-    "new": "last && !ended && e.Node == \"\" {"
+    "old": "return p.bare[entry] >= lpBareReplies",
+    "new": "return p.bare[entry] >= 1"
   },
   {
     "name": "LuckPerms reports a change where a repeated command found nothing to change",
@@ -1609,5 +1609,23 @@
     "file": "internal/platform/cloudflared.go",
     "old": "Values:   []string{\"felis-files\", \"felis-export\", \"felis-restore\", \"felis-backup\"},",
     "new": "Values:   []string{\"felis-files\", \"felis-export\", \"felis-restore\"},"
+  },
+  {
+    "name": "TestVolumesLeaveOnlyAControllerThatIsOff services of a healthy node",
+    "kind": "go",
+    "package": "internal/distributed",
+    "test": "TestVolumesLeaveOnlyAControllerThatIsOff",
+    "file": "internal/distributed/controllerwatch.go",
+    "old": "if p.Spec.NodeName != node || p.DeletionTimestamp != nil || !startsAnywhere(p) {",
+    "new": "if p.DeletionTimestamp != nil || !startsAnywhere(p) {"
+  },
+  {
+    "name": "TestFirstReaperRunAfterAClockJumpKeepsBackups",
+    "kind": "pgint",
+    "package": "internal/pgint",
+    "test": "TestFirstReaperRunAfterAClockJumpKeepsBackups",
+    "file": "internal/store/migrations/0055_reaper_notice_and_restore_point.sql",
+    "old": "INSERT INTO reaper_state (last_run_at) VALUES (now());",
+    "new": "SELECT 1;"
   }
 ]

@@ -45,7 +45,7 @@ STAFF_SITE = "op.console.play.test:30443"
 API = "/api/v1"
 BARE = ("/api/", "/healthz", "/readyz", "/metrics", "/session/")
 METHODS = ("get", "post", "put", "patch", "delete")
-OWNER_PASSWORD = "lab-owner-password-1"
+OWNER_PASSWORD = "Tr0ub4dor&Horse#2026"
 MODES = ("community", "team")
 TLS = ssl._create_unverified_context()
 

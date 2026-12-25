@@ -194,7 +194,7 @@ database() {
   link="$(tr -d '\r' < "$OUT/break-glass.txt" | grep -oE 'setup#token=[A-Za-z0-9_-]+' | tail -1)"
   link="${link#setup#token=}"
   check "break-glass prints a sign-in link" test -n "$link"
-  check "the old password no longer works" felis refusal main POST /api/v1/auth/password/login '{"email":"owner","password":"lab-owner-password-1"}' 403 password_login_disabled
+  check "the old password no longer works" felis refusal main POST /api/v1/auth/password/login '{"email":"owner","password":"Tr0ub4dor&Horse#2026"}' 403 password_login_disabled
   check "the Owner's old session is over" felis refusal main GET /api/v1/users "" 401 .
   check "the link signs the Owner in, who sets a new password" felis setup "$link"
   check "the used link is refused" felis refusal anna POST /api/v1/auth/setup/redeem "{\"token\":\"$link\"}" 400 setup_token_invalid
@@ -214,7 +214,7 @@ backup_schedule() { root "$h" 'k3s kubectl -n felis get cronjob felis-db-backup 
 settings_hold() {
   check "$1: the proxy runs with 768M" within 180 proxy_has 768M
   check "$1: the database backup runs at 04:30" test "$(backup_schedule)" = "30 4 * * *"
-  check "$1: the panel shows the settings" within 60 in_view'.settings == {"dbBackupTime": "04:30", "dbBackupKeep": 5, "velocityXmx": "768M"}'
+  check "$1: the panel shows the settings" within 60 in_view '.settings == {"dbBackupTime": "04:30", "dbBackupKeep": 5, "velocityXmx": "768M"}'
 }
 
 # bundle_is_clean ID downloads the support bundle of the task and looks for the platform's own credentials in it.
@@ -267,10 +267,12 @@ platform() {
   check "helm rollback" on "$h" "sudo KUBECONFIG=/etc/rancher/k3s/k3s.yaml helm rollback felis $revision -n felis"
   check "sudo felis status" on "$h" 'sudo felis status'
   alive "after the rollback"
+  check "save the backup plan again, as the documentation says" node_task "$(body host-settings '{"velocityXmx":"768M","dbBackupTime":"04:30","dbBackupKeep":"5"}')"
   settings_hold "after the rollback"
   check "the installer returns to the new version" install_felis "$h" install-3
   check "panel answers" panel_up 420
   alive "after the return"
+  settings_hold "after the return"
   check "the world is whole" felis expect alpha marker.txt "$MARKER"
   check "doctor" doctor "$h"
 }
