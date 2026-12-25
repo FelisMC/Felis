@@ -772,6 +772,23 @@ async function carefulBottom(desk) {
         ok(!found.length, found.join("; "));
       });
     }
+    await step(desk, `an alert with a long address stays inside a window of ${PHONE} px`, async () => {
+      const source = "**/api/v1/platform/host";
+      const address = "https://docs.felismc.com/en/operations/troubleshooting#server-stuck-starting";
+      const alert = { key: "system-server/login", severity: "critical", summary: "lab alert", summary_en: "lab alert", hint: `see ${address}`, firstSeen: new Date().toISOString() };
+      await desk.page.route(source, async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({ response, json: { ...(await response.json()), alerts: [alert] } });
+      });
+      try {
+        await desk.page.setViewportSize({ width: PHONE, height: 900 });
+        const { problems } = await look(desk, { path: "/admin/updates", see: "admin:updates_title" });
+        await desk.page.getByText(address).waitFor({ timeout: 15000 });
+        ok(!problems.length, problems.join("; "));
+      } finally {
+        await desk.page.unroute(source);
+      }
+    });
     await desk.page.setViewportSize({ width: WIDE, height: 900 });
   });
 }

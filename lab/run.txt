@@ -1,3 +1,5 @@
 # "source:" names the branch to build and test, then one scenario per line
 source: hunt-fix
-software ubuntu2404 vanilla
+panel ubuntu2404 careful
+panel rocky9 walk team
+ha ubuntu2404 ubuntu2404 debian13
