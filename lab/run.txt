@@ -1,5 +1,4 @@
 # "source:" names the branch to build and test, then one scenario per line
 source: hunt-fix
-panel ubuntu2404 careful
-panel rocky9 walk team
-ha ubuntu2404 ubuntu2404 debian13
+upgrade ubuntu2404
+upgrade rocky9
