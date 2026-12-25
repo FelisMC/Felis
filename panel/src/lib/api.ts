@@ -33,6 +33,7 @@ import type {
   ServerTags,
   ServerStartupSettings,
   ServerExtraPortRequest,
+  ServerSettingsBase,
   StartupSettingsPatch,
   ServerQuota,
   SoftwareRequest,
@@ -49,6 +50,7 @@ import type {
   KickResult,
   LinkedAccount,
   LinkResult,
+  LuckPermsInfo,
   MinecraftAuthSource,
   MojangAuthSourceConfig,
   PlayerBlacklistEntry,
@@ -178,6 +180,17 @@ function networkError(e: unknown): ApiError {
   };
 }
 
+const REQUEST_TIMEOUT_MS = 30_000;
+// The longest server budget is three minutes: a change made through a file pod and the world flush of a live backup.
+const LONG_REQUEST_TIMEOUT_MS = 200_000;
+
+// The server may still carry out a write whose answer did not arrive in time.
+function timeoutError(init: RequestInit): ApiError | null {
+  const reason: unknown = init.signal?.reason;
+  if (!(reason instanceof DOMException) || reason.name !== "TimeoutError") return null;
+  return clientError((init.method ?? "GET") === "GET" ? "request_timeout" : "request_outcome_unknown");
+}
+
 // Encode individual path segments and reject empty, dot, and parent segments before authenticated fetches.
 function urlPath(strings: TemplateStringsArray, ...values: string[]): string {
   let out = strings[0];
@@ -203,6 +216,8 @@ async function fetchOK(path: string, init: RequestInit): Promise<Response> {
   try {
     res = await fetch(`${apiBase}${path}`, { ...init, credentials: "include" });
   } catch (e) {
+    const timedOut = timeoutError(init);
+    if (timedOut) throw timedOut;
     if (e instanceof DOMException && e.name === "AbortError") throw e;
     reportConnection(false);
     throw networkError(e);
@@ -257,17 +272,19 @@ function failed(
   return err;
 }
 
-// send returns a 2xx response's parsed JSON body (null for an empty one).
+// send returns a 2xx response's parsed JSON body (null for 204).
 async function send<T>(path: string, init: RequestInit): Promise<T> {
   const res = await fetchOK(path, init);
+  if (res.status === 204) return null as T;
   let text: string;
   try {
     text = await res.text();
   } catch (e) {
+    const timedOut = timeoutError(init);
+    if (timedOut) throw timedOut;
     reportConnection(false);
     throw networkError(e);
   }
-  if (!text) return null as T;
   try {
     return JSON.parse(text) as T;
   } catch {
@@ -287,12 +304,18 @@ async function downloadBlob(path: string): Promise<{ blob: Blob; filename: strin
   return { blob: await res.blob(), filename };
 }
 
-function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+function request<T>(method: string, path: string, body?: unknown, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
   return send<T>(path, {
     method,
     headers: body ? { "Content-Type": "application/json" } : undefined,
     body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(timeoutMs),
   });
+}
+
+/** longRequest is for calls that wait for a file pod, a live backup, the mail relay or an outside catalog. */
+function longRequest<T>(method: string, path: string, body?: unknown): Promise<T> {
+  return request<T>(method, path, body, LONG_REQUEST_TIMEOUT_MS);
 }
 
 // XMLHttpRequest supplies upload progress; cancellation rejects with AbortError.
@@ -330,7 +353,7 @@ async function sendWithProgress<T>(
         return;
       }
       try {
-        resolve((xhr.responseText ? JSON.parse(xhr.responseText) : null) as T);
+        resolve((xhr.status === 204 ? null : JSON.parse(xhr.responseText)) as T);
       } catch {
         const err: ApiError = {
           status: xhr.status,
@@ -535,20 +558,20 @@ export const api = rejectingSync({
     request<{ name: string; claimed: boolean }>("POST", urlPath`/servers/${name}/claim`),
 
   // Only administrators can request deletion; the owner may cancel a give-up, an administrator a deletion.
-  retireServer: (name: string, body: { confirm: string; delete: boolean }) =>
+  retireServer: (name: string, body: { confirm: string; delete: boolean; world_lost?: boolean }) =>
     request<{ name: string; retiring: RetireState }>("PUT", urlPath`/servers/${name}/retirement`, body),
 
   cancelRetire: (name: string) => request<void>("DELETE", urlPath`/servers/${name}/retirement`),
 
   // Replaces the whole tag set; the response carries the set as stored.
-  setServerTags: (name: string, tags: string[]) =>
-    request<ServerTags>("PUT", urlPath`/servers/${name}/tags`, { tags }),
+  setServerTags: (name: string, tags: string[], base?: string[]) =>
+    request<ServerTags>("PUT", urlPath`/servers/${name}/tags`, { tags, base }),
 
   // Owner only; the preview names the current owner and the quota caps the account would pass.
   previewServerAssignment: (name: string, userId: string) =>
     request<ServerAssignment>("GET", urlPath`/servers/${name}/assignment` + `?user_id=${encodeURIComponent(userId)}`),
 
-  assignServer: (name: string, body: { user_id: string; allow_over_quota: boolean }) =>
+  assignServer: (name: string, body: { user_id: string; expected_owner_id: string; allow_over_quota: boolean }) =>
     request<ServerAssignment>("POST", urlPath`/servers/${name}/assignment`, body),
 
   setServerProtection: (name: string, isProtected: boolean) =>
@@ -571,29 +594,29 @@ export const api = rejectingSync({
     request<ConsoleCommandResult>("POST", urlPath`/servers/${name}/command`, { command, console: true }),
 
   serverConsoleHistory: async (name: string, cursor?: string) => {
-    const page = await request<ConsoleHistoryPage>("GET", urlPath`/servers/${name}/console/history` + (cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""));
+    const page = await longRequest<ConsoleHistoryPage>("GET", urlPath`/servers/${name}/console/history` + (cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""));
     await verifyContentDigest(page.content, page.content_sha256);
     return page;
   },
 
   // Whitelist and bans are the game's own files, readable and editable while the server runs or is fully stopped.
   accessWhitelistList: (name: string) =>
-    request<AccessListResult>("GET", urlPath`/servers/${name}/access/whitelist`),
+    longRequest<AccessListResult>("GET", urlPath`/servers/${name}/access/whitelist`),
 
   accessWhitelistAdd: (name: string, player: string, origin: PlayerOrigin) =>
-    request<AccessListChange>("POST", urlPath`/servers/${name}/access/whitelist`, { action: "add", player, ...origin }),
+    longRequest<AccessListChange>("POST", urlPath`/servers/${name}/access/whitelist`, { action: "add", player, ...origin }),
 
   accessWhitelistRemove: (name: string, uuid: string) =>
-    request<AccessListChange>("POST", urlPath`/servers/${name}/access/whitelist`, { action: "remove", uuid }),
+    longRequest<AccessListChange>("POST", urlPath`/servers/${name}/access/whitelist`, { action: "remove", uuid }),
 
   accessBanList: (name: string) =>
-    request<AccessListResult>("GET", urlPath`/servers/${name}/access/ban`),
+    longRequest<AccessListResult>("GET", urlPath`/servers/${name}/access/ban`),
 
   accessBan: (name: string, player: string, origin: PlayerOrigin) =>
-    request<AccessListChange>("POST", urlPath`/servers/${name}/access/ban`, { action: "ban", player, ...origin }),
+    longRequest<AccessListChange>("POST", urlPath`/servers/${name}/access/ban`, { action: "ban", player, ...origin }),
 
   accessPardon: (name: string, uuid: string) =>
-    request<AccessListChange>("POST", urlPath`/servers/${name}/access/ban`, { action: "pardon", uuid }),
+    longRequest<AccessListChange>("POST", urlPath`/servers/${name}/access/ban`, { action: "pardon", uuid }),
 
   accessSources: (name: string) =>
     request<{ sources: MinecraftAuthSource[] }>("GET", urlPath`/servers/${name}/access/sources`),
@@ -616,12 +639,7 @@ export const api = rejectingSync({
     request<void>("PUT", urlPath`/servers/${name}/allowlist/${mcUUID}`, { can_wake: canWake }),
 
   accessLuckPermsInfo: (name: string, player: string) =>
-    request<{
-      player: string;
-      groups: string[];
-      permissions: { node: string; value: boolean; world?: string }[];
-      output: string;
-    }>("GET", urlPath`/servers/${name}/access/luckperms/${player}`),
+    longRequest<LuckPermsInfo>("GET", urlPath`/servers/${name}/access/luckperms/${player}`),
 
   accessPermission: (
     name: string,
@@ -631,11 +649,7 @@ export const api = rejectingSync({
     value?: boolean,
     world?: string
   ) =>
-    request<AccessResult & { node: string; value?: boolean; world?: string }>(
-      "POST",
-      urlPath`/servers/${name}/access/permission`,
-      { action, player, node, value, world }
-    ),
+    longRequest<AccessResult>("POST", urlPath`/servers/${name}/access/permission`, { action, player, node, value, world }),
 
   accessGroup: (
     name: string,
@@ -643,23 +657,19 @@ export const api = rejectingSync({
     player: string,
     group: string
   ) =>
-    request<AccessResult & { group: string }>(
-      "POST",
-      urlPath`/servers/${name}/access/group`,
-      { action, player, group }
-    ),
+    longRequest<AccessResult>("POST", urlPath`/servers/${name}/access/group`, { action, player, group }),
 
   listImages: () =>
     request<{ images: WhitelistImage[] }>("GET", "/images").then((r) => r.images ?? []),
 
   addImage: (imageRef: string) =>
-    request<WhitelistImage>("POST", "/images", { image_ref: imageRef }),
+    longRequest<WhitelistImage>("POST", "/images", { image_ref: imageRef }),
 
   removeImage: (imageRef: string) =>
     request<void>("DELETE", `/images?ref=${encodeURIComponent(imageRef)}`),
 
   buildImage: (req: { image_ref: string; dockerfile: string; context_ref: string; base_image?: string }) =>
-    request<Build>("POST", "/images/build", req),
+    longRequest<Build>("POST", "/images/build", req),
 
   /** One page of the build history, newest first; rows leave out the Dockerfile. */
   listBuilds: (params?: { query?: string; limit?: number; offset?: number }) => {
@@ -727,10 +737,10 @@ export const api = rejectingSync({
   // Failover (Owner) restores each server on targetNode from its newest intact backup.
   failoverPlan: (node: string) => request<FailoverPlan>("GET", urlPath`/nodes/${node}/failover`),
   failOverNode: (node: string, targetNode: string, confirm: string) =>
-    request<FailoverResult>("POST", urlPath`/nodes/${node}/failover`, { targetNode, confirm }),
+    longRequest<FailoverResult>("POST", urlPath`/nodes/${node}/failover`, { targetNode, confirm }),
 
   createServer: (req: CreateServerRequest) =>
-    request<{ name: string; subdomain: string; desiredState: string }>(
+    longRequest<{ name: string; subdomain: string; desiredState: string }>(
       "POST",
       "/servers",
       req,
@@ -739,14 +749,15 @@ export const api = rejectingSync({
   softwareCatalog: () =>
     request<{ types: { type: SoftwareType; builds: boolean }[]; runtimes: number[] }>("GET", "/software"),
   softwareVersions: (type: SoftwareType) =>
-    request<{ versions: SoftwareVersion[] }>("GET", urlPath`/software/${type}/versions`).then((r) => r.versions ?? []),
+    longRequest<{ versions: SoftwareVersion[] }>("GET", urlPath`/software/${type}/versions`).then((r) => r.versions ?? []),
   softwareVersion: (type: SoftwareType, version: string) =>
-    request<SoftwareVersionInfo>("GET", urlPath`/software/${type}/versions/${version}`),
+    longRequest<SoftwareVersionInfo>("GET", urlPath`/software/${type}/versions/${version}`),
 
   myServerQuota: () => request<ServerQuota>("GET", "/me/server-quota"),
   createMyServer: (req: SelfCreateRequest) =>
-    request<{ name: string; subdomain: string; desiredState: string }>("POST", "/me/servers", req),
+    longRequest<{ name: string; subdomain: string; desiredState: string }>("POST", "/me/servers", req),
   patchMyServer: (name: string, req: StartupSettingsPatch & {
+    base?: ServerSettingsBase;
     extraPorts?: ServerExtraPortRequest[] | null;
     displayName?: string;
     autostartPolicy?: AutostartPolicy;
@@ -763,7 +774,7 @@ export const api = rejectingSync({
     maxCrashRestarts?: number;
     notify?: Partial<ServerNotify>;
     startTimeoutSeconds?: number;
-  }) => request<{ name: string; patched: string[] }>("PATCH", urlPath`/me/servers/${name}`, req),
+  }) => longRequest<{ name: string; patched: string[] }>("PATCH", urlPath`/me/servers/${name}`, req),
 
   // The Owner's default quota: the caps of every user without one of their own.
   getSelfServiceQuota: () => request<SelfServiceQuotaSettings>("GET", "/settings/self-service"),
@@ -771,6 +782,7 @@ export const api = rejectingSync({
     request<SelfServiceQuotaSettings>("PUT", "/settings/self-service", body),
 
   patchServer: (name: string, req: StartupSettingsPatch & {
+    base?: ServerSettingsBase;
     extraPorts?: ServerExtraPortRequest[] | null;
     /** Trimmed server-side; an empty one clears it. */
     displayName?: string;
@@ -806,7 +818,7 @@ export const api = rejectingSync({
     /** Seconds from a start request until the server must be ready (60–3600). */
     startTimeoutSeconds?: number;
   }) =>
-    request<{ name: string; patched: string[] }>(
+    longRequest<{ name: string; patched: string[] }>(
       "PATCH",
       urlPath`/servers/${name}`,
       req,
@@ -843,7 +855,7 @@ export const api = rejectingSync({
 
   // 202 means the manual backup is queued; follow serverJobs for completion.
   backupNow: (name: string) =>
-    request<{ name: string; status: string }>("POST", urlPath`/servers/${name}/backup`),
+    longRequest<{ name: string; status: string }>("POST", urlPath`/servers/${name}/backup`),
 
   // Export tickets are single-use, expire after 90 seconds ready, and are subject to per-user and platform limits.
   startBackupExport: (name: string, id: string) =>
@@ -855,6 +867,8 @@ export const api = rejectingSync({
     const { apiBase } = await loadConfig();
     return `${apiBase}${urlPath`/exports/${ticket}/download`}`;
   },
+
+  endExports: (name: string) => request<void>("DELETE", urlPath`/servers/${name}/exports`),
 
   // Job status may return 503 when its reader is unavailable.
   serverJobs: (name: string) =>
@@ -877,47 +891,47 @@ export const api = rejectingSync({
   updateSchedule: (name: string, id: number, input: ScheduleInput) =>
     request<Schedule>("PUT", urlPath`/servers/${name}/schedules/${String(id)}`, input),
 
-  // deleteSchedule answers 204; 409 schedule_running while it runs.
+  // deleteSchedule answers 204; 409 schedule_running while it runs, except in a queued run that has not stopped the server.
   deleteSchedule: (name: string, id: number) =>
     request<null>("DELETE", urlPath`/servers/${name}/schedules/${String(id)}`),
 
   // Manual runs preserve the next scheduled time; restart/backup progress continues asynchronously.
   runSchedule: (name: string, id: number) =>
-    request<Schedule>("POST", urlPath`/servers/${name}/schedules/${String(id)}/run`),
+    longRequest<Schedule>("POST", urlPath`/servers/${name}/schedules/${String(id)}/run`),
 
   // File paths use query parameters and binary contents use base64; listings include free space.
   listServerFiles: (name: string, path: string) =>
-    request<{ path: string; entries: ServerFileEntry[]; truncated: boolean; free_bytes: number | null }>(
+    longRequest<{ path: string; entries: ServerFileEntry[]; truncated: boolean; free_bytes: number | null }>(
       "GET",
       urlPath`/servers/${name}/files` + `?path=${encodeURIComponent(path)}`,
     ),
 
   listServerExtensions: (name: string) =>
-    request<ServerExtensionsListing>("GET", urlPath`/servers/${name}/extensions`),
+    longRequest<ServerExtensionsListing>("GET", urlPath`/servers/${name}/extensions`),
 
   serverPaperGlobal: (name: string) =>
-    request<PaperGlobalConfig>("GET", urlPath`/servers/${name}/config/paper-global`),
+    longRequest<PaperGlobalConfig>("GET", urlPath`/servers/${name}/config/paper-global`),
 
   patchServerPaperGlobal: (name: string, values: PaperGlobalValues, expect: string) =>
-    request<PaperGlobalConfig>("PATCH", urlPath`/servers/${name}/config/paper-global`, { values, expect_sha256: expect }),
+    longRequest<PaperGlobalConfig>("PATCH", urlPath`/servers/${name}/config/paper-global`, { values, expect_sha256: expect }),
 
   searchServerFiles: (name: string, path: string, query: string) =>
-    request<{ path: string; entries: ServerFileEntry[]; truncated: boolean; free_bytes: number | null }>(
+    longRequest<{ path: string; entries: ServerFileEntry[]; truncated: boolean; free_bytes: number | null }>(
       "GET", urlPath`/servers/${name}/files/search` + `?path=${encodeURIComponent(path)}&q=${encodeURIComponent(query)}`,
     ),
 
   transferServerFiles: (name: string, op: "copy" | "move", paths: string[], to: string, overwrite = false) =>
-    request<{ op: FileOp }>("POST", urlPath`/servers/${name}/files/transfer`, { op, paths, to, overwrite }),
+    longRequest<{ op: FileOp }>("POST", urlPath`/servers/${name}/files/transfer`, { op, paths, to, overwrite }),
 
   zipServerFiles: (name: string, paths: string[], to: string, overwrite = false) =>
-    request<{ op: FileOp }>("POST", urlPath`/servers/${name}/files/zip`, { paths, to, overwrite }),
+    longRequest<{ op: FileOp }>("POST", urlPath`/servers/${name}/files/zip`, { paths, to, overwrite }),
 
   fetchServerFile: (name: string, url: string, path: string, overwrite = false) =>
-    request<{ op: FileOp }>("POST", urlPath`/servers/${name}/files/from-url`, { url, path, overwrite }),
+    longRequest<{ op: FileOp }>("POST", urlPath`/servers/${name}/files/from-url`, { url, path, overwrite }),
 
   // Reject oversized or digest-damaged reads so subsequent saves cannot truncate or corrupt the original.
   readServerFile: async (name: string, path: string) => {
-    const r = await request<{ path: string; content: string; sha256: string; content_sha256: string }>(
+    const r = await longRequest<{ path: string; content: string; sha256: string; content_sha256: string }>(
       "GET",
       urlPath`/servers/${name}/file` + `?path=${encodeURIComponent(path)}`,
     );
@@ -927,7 +941,7 @@ export const api = rejectingSync({
 
   // An empty body truncates; verify content digest and expected prior hash before atomic replacement.
   writeServerFile: async (name: string, path: string, content: string, expectSha256?: string) =>
-    request<{ path: string; status: string; sha256: string }>(
+    longRequest<{ path: string; status: string; sha256: string }>(
       "PUT",
       urlPath`/servers/${name}/file` + `?path=${encodeURIComponent(path)}`,
       {
@@ -939,7 +953,7 @@ export const api = rejectingSync({
 
   // createServerFile never replaces: a file that appeared meanwhile is 409 file_exists.
   createServerFile: async (name: string, path: string, content: string) =>
-    request<{ path: string; status: string; sha256: string }>(
+    longRequest<{ path: string; status: string; sha256: string }>(
       "PUT",
       urlPath`/servers/${name}/file` + `?path=${encodeURIComponent(path)}`,
       { content, content_sha256: await base64Sha256(content), create_only: true },
@@ -947,21 +961,21 @@ export const api = rejectingSync({
 
   // deleteServerFile deletes a folder with everything in it and a link without its target; the page confirms first.
   deleteServerFile: (name: string, path: string) =>
-    request<{ path: string; status: string }>(
+    longRequest<{ path: string; status: string }>(
       "DELETE",
       urlPath`/servers/${name}/file` + `?path=${encodeURIComponent(path)}`,
     ),
 
   // mkdirServerFolder needs an existing parent (404 otherwise); anything already at the path is 409 file_exists.
   mkdirServerFolder: (name: string, path: string) =>
-    request<{ path: string; status: string }>(
+    longRequest<{ path: string; status: string }>(
       "POST",
       urlPath`/servers/${name}/files/mkdir` + `?path=${encodeURIComponent(path)}`,
     ),
 
-  // renameServerFile never replaces: an existing `to` is 409 file_exists, and a file Felis manages is 400 bad_path.
+  // renameServerFile never replaces: an existing `to` is 409 file_exists, and a file Felis manages is 400 path_protected.
   renameServerFile: (name: string, path: string, to: string) =>
-    request<{ path: string; to: string; status: string }>(
+    longRequest<{ path: string; to: string; status: string }>(
       "POST",
       urlPath`/servers/${name}/files/rename` + `?path=${encodeURIComponent(path)}`,
       { to },
@@ -986,14 +1000,14 @@ export const api = rejectingSync({
 
   // Upload sessions stay usable after a failed landing and expire after six idle hours.
   beginServerFileUpload: (name: string, path: string, size: number) =>
-    request<FileUploadSession>(
+    longRequest<FileUploadSession>(
       "POST",
       urlPath`/servers/${name}/files/uploads` + `?path=${encodeURIComponent(path)}`,
       { size },
     ),
 
   getServerFileUpload: (name: string, id: string) =>
-    request<FileUploadSession>("GET", urlPath`/servers/${name}/files/uploads/${id}`),
+    longRequest<FileUploadSession>("GET", urlPath`/servers/${name}/files/uploads/${id}`),
 
   putServerFileUploadPart: (
     name: string,
@@ -1010,14 +1024,14 @@ export const api = rejectingSync({
     ),
 
   deleteServerFileUpload: (name: string, id: string) =>
-    request<null>("DELETE", urlPath`/servers/${name}/files/uploads/${id}`),
+    longRequest<null>("DELETE", urlPath`/servers/${name}/files/uploads/${id}`),
 
   commitServerFileUpload: (name: string, id: string, overwrite: boolean) =>
-    request<{ op: FileOp }>("POST", urlPath`/servers/${name}/files/uploads/${id}/commit`, { overwrite }),
+    longRequest<{ op: FileOp }>("POST", urlPath`/servers/${name}/files/uploads/${id}/commit`, { overwrite }),
 
   // Extraction conflicts require confirmation before retrying with overwrite.
   unzipServerFile: (name: string, path: string, overwrite: boolean) =>
-    request<{ op: FileOp }>(
+    longRequest<{ op: FileOp }>(
       "POST",
       urlPath`/servers/${name}/files/unzip` + `?path=${encodeURIComponent(path)}`,
       { overwrite },
@@ -1027,15 +1041,18 @@ export const api = rejectingSync({
   listServerFileOps: (name: string) =>
     request<{ ops: FileOp[] }>("GET", urlPath`/servers/${name}/files/ops`),
 
+  cancelServerFileDownload: (name: string, id: string) =>
+    request<null>("DELETE", urlPath`/servers/${name}/files/ops/${id}`),
+
   // downloadServerFile answers a ticket for exportStatus and exportDownloadURL; the world is held until the download ends.
   downloadServerFile: (name: string, path: string, dir: boolean) =>
-    request<ExportTicket>(
+    longRequest<ExportTicket>(
       "POST",
       urlPath`/servers/${name}/files/download` + `?path=${encodeURIComponent(path)}&dir=${dir}`,
     ),
 
   downloadServerFiles: (name: string, paths: string[]) =>
-    request<ExportTicket>("POST", urlPath`/servers/${name}/files/download`, { paths }),
+    longRequest<ExportTicket>("POST", urlPath`/servers/${name}/files/download`, { paths }),
 
   // Link codes originate in-game; the web client can only redeem them.
   linkStatus: () => request<LinkStatus>("POST", "/account/link/start"),
@@ -1083,9 +1100,9 @@ export const api = rejectingSync({
   setFailoverPolicy: (policy: Omit<FailoverPolicySettings, "managed">) => request<FailoverPolicySettings>("PUT", "/settings/failover", policy),
   // Saving proves the relay first, clearing hands it back to felis.toml, and a test mails the caller without saving.
   getMailSettings: () => request<MailSettings>("GET", "/settings/smtp"),
-  setMailSettings: (body: MailSettingsRequest) => request<MailSettings>("PUT", "/settings/smtp", body),
+  setMailSettings: (body: MailSettingsRequest) => longRequest<MailSettings>("PUT", "/settings/smtp", body),
   clearMailSettings: () => request<MailSettings>("DELETE", "/settings/smtp"),
-  testMailSettings: (body: MailSettingsRequest) => request<{ sent_to: string }>("POST", "/settings/smtp/test", body),
+  testMailSettings: (body: MailSettingsRequest) => longRequest<{ sent_to: string }>("POST", "/settings/smtp/test", body),
   getAuthSources: () => request<AuthSourcesSettings>("GET", "/settings/auth-sources"),
   setAuthSources: (mojang: MojangAuthSourceConfig, sources: AuthSourceConfig[], revision: string) =>
     request<AuthSourcesSettings>("PUT", "/settings/auth-sources", { mojang, sources, revision }),
@@ -1098,7 +1115,7 @@ export const api = rejectingSync({
     request<LinkResult>("POST", "/account/link/profile", { source, profile_uuid }),
 
   emailStart: (email: string) =>
-    request<{ sent: boolean; expires_at: string }>("POST", "/account/email/start", { email }),
+    longRequest<{ sent: boolean; expires_at: string }>("POST", "/account/email/start", { email }),
 
   emailVerify: (code: string) =>
     request<{ verified: boolean; email: string }>("POST", "/account/email/verify", { code }),
@@ -1148,10 +1165,13 @@ export const api = rejectingSync({
     }>("GET", "/account/migrate"),
 
   migrateConfirmOTPStart: () =>
-    request<{ sent: boolean; expires_at: string }>("POST", "/account/migrate/confirm/otp/start"),
+    longRequest<{ sent: boolean; expires_at: string }>("POST", "/account/migrate/confirm/otp/start"),
 
   migrateConfirmOTPVerify: (code: string) =>
     request<{ confirmed: boolean }>("POST", "/account/migrate/confirm/otp/verify", { code }),
+
+  migrateConfirmTOTP: (code: string) =>
+    request<{ confirmed: boolean }>("POST", "/account/migrate/confirm/totp", { code }),
 
   migrateConfirmPasskeyBegin: () =>
     request<any>("POST", "/account/migrate/confirm/passkey/begin"),
@@ -1178,7 +1198,7 @@ export const api = rejectingSync({
 
   // expectedDigest is the sha256 of the context the reviewer read; an upload changed since is refused with 409 context_changed.
   approveSubmission: (id: string, expectedDigest: string) =>
-    request<Submission>("POST", urlPath`/submissions/${id}/approve`, { expected_digest: expectedDigest }),
+    longRequest<Submission>("POST", urlPath`/submissions/${id}/approve`, { expected_digest: expectedDigest }),
 
   rejectSubmission: (id: string, reason: string) =>
     request<Submission>("POST", urlPath`/submissions/${id}/reject`, { reason }),
@@ -1194,8 +1214,8 @@ export const api = rejectingSync({
   },
 
   listMySubmissions: (params?: SubmissionListParams) => submissionPage("/me/submissions", params),
-  /** The per-upload context cap, checked before a file is sent. */
-  submissionLimits: () => request<{ max_context_bytes: number }>("GET", "/me/submissions/limits"),
+  /** The per-upload context cap, checked before a file is sent, and the internal registry base images come from. */
+  submissionLimits: () => request<{ max_context_bytes: number; registry: string }>("GET", "/me/submissions/limits"),
 
   createSubmission: (displayName: string) =>
     request<Submission>("POST", "/me/submissions", { display_name: displayName }),
@@ -1218,7 +1238,7 @@ export const api = rejectingSync({
     ),
 
   completeContextUpload: (id: string) =>
-    request<Submission>("POST", urlPath`/me/submissions/${id}/context/upload/complete`),
+    longRequest<Submission>("POST", urlPath`/me/submissions/${id}/context/upload/complete`),
 
   // Withdrawing a pending submission frees its slot and storage budget; reviewed ones are frozen.
   withdrawSubmission: (id: string) => request<Submission>("DELETE", urlPath`/me/submissions/${id}`),
@@ -1267,8 +1287,8 @@ export const api = rejectingSync({
 
   getUserQuotas: (id: string) => request<QuotaView>("GET", urlPath`/users/${id}/quotas`),
 
-  setUserQuotas: (id: string, quotas: QuotaInput) =>
-    request<QuotaView>("PUT", urlPath`/users/${id}/quotas`, quotas),
+  setUserQuotas: (id: string, quotas: QuotaInput, revision: string) =>
+    request<QuotaView>("PUT", urlPath`/users/${id}/quotas`, { ...quotas, revision }),
   // clearUserQuotas removes the user's own quota, returning them to the default.
   clearUserQuotas: (id: string) => request<QuotaView>("DELETE", urlPath`/users/${id}/quotas`),
 
@@ -1284,6 +1304,9 @@ export const api = rejectingSync({
   // Unbinding passkeys preserves other sign-in methods and succeeds if none exist.
   unbindUserPasskeys: (id: string) =>
     request<{ ok: boolean }>("DELETE", urlPath`/users/${id}/passkeys`),
+
+  removeUserTOTP: (id: string) =>
+    request<{ ok: boolean }>("DELETE", urlPath`/users/${id}/totp`),
 
   // url is empty when no console hostname is configured.
   createUserSetupLink: (id: string) =>
@@ -1310,6 +1333,18 @@ export function consoleStreamURL(apiBase: string, name: string): string {
 
 export function buildLogsStreamURL(apiBase: string, id: string): string {
   return apiBase + urlPath`/images/build/${id}/logs`;
+}
+
+/** streamRefusal rejects with the reason a stream is refused, which EventSource does not expose. */
+export async function streamRefusal(url: string): Promise<null> {
+  const { apiBase } = await loadConfig();
+  const abort = new AbortController();
+  try {
+    await fetchOK(url.slice(apiBase.length), { signal: abort.signal });
+    return null;
+  } finally {
+    abort.abort();
+  }
 }
 
 /** clientError shapes a failure the panel itself detects like a server error, so humanizeError words it from the code. */

@@ -104,7 +104,7 @@ export function HostStatusCard({ overview }: { overview: AsyncState<HostOverview
         {overview.error != null && <MessageLine kind="error" message={humanizeError(overview.error)} />}
         {data && <>
           {(data.disks.length > 0 || data.memory) && (
-            <div className="grid gap-4 md:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               {data.disks.map((d) => <UsageBar key={d.path} icon={HardDrive} mono label={d.path} used={d.total - d.available} total={d.total} />)}
               {data.memory && <UsageBar icon={MemoryStick} label={t("host_memory")} used={data.memory.total - data.memory.available} total={data.memory.total} />}
             </div>
@@ -203,7 +203,7 @@ export function HostStatusCard({ overview }: { overview: AsyncState<HostOverview
           {(data.units.length > 0 || data.proxy.address) && <section aria-label={t("host_units_title")} className="space-y-3">
             {data.units.length > 0 && <>
               <h3 className="text-sm font-semibold">{failedUnits.length ? t("host_units_problem", { count: failedUnits.length }) : t("host_units_title")}</h3>
-              <ul className="grid gap-2 sm:grid-cols-2">
+              <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {data.units.map((u) => {
                   // The off-site task still runs on schedule without a target, copying nothing.
                   const idle = u.name === "felis-offsite" && !data.offsite.configured;

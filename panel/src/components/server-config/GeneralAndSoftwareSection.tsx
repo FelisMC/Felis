@@ -1,27 +1,22 @@
 import { AlertTriangle, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { AssignServerDialog } from "@/components/AssignServerDialog";
+import { ImageSelect } from "@/components/ImageSelect";
 import { SegmentedControl } from "@/components/SegmentedControl";
+import { SoftwareIdentity } from "@/components/SoftwareIdentity";
 import { EulaCheckbox, SoftwarePicker } from "@/components/SoftwarePicker";
 import type { SoftwareChoice } from "@/components/software.utils";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { splitImageRef } from "@/lib/format";
 import { DISPLAY_NAME_MAX } from "@/lib/naming";
 import { MAX_SERVER_TAGS, MAX_SERVER_TAG_LENGTH } from "@/lib/tags";
 import type { ServerSoftware, WhitelistImage } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { choiceOf, softwareSummary, type EditServerForm } from "./config.utils";
-import { ImageLabel, SettingRow, SettingsSection } from "./SettingsLayout";
+import { SettingRow, SettingsSection } from "./SettingsLayout";
 
 function imagePlaceholderKey(loading: boolean, hasImages: boolean) {
   if (loading) return "create_server_image_loading";
@@ -76,6 +71,7 @@ export function GeneralAndSoftwareSection({
   onSourceChange,
   onChangingSoftwareChange,
   currentSoftware,
+  legacyForwarding,
   pickingSoftware,
   software,
   onSoftwareChange,
@@ -116,6 +112,7 @@ export function GeneralAndSoftwareSection({
   onSourceChange: (next: "software" | "image") => void;
   onChangingSoftwareChange: (next: boolean) => void;
   currentSoftware?: ServerSoftware;
+  legacyForwarding: boolean;
   pickingSoftware: boolean;
   software: SoftwareChoice;
   onSoftwareChange: (next: SoftwareChoice) => void;
@@ -175,23 +172,26 @@ export function GeneralAndSoftwareSection({
       );
     }
     return (
-      <div className="flex items-center justify-between gap-3 lg:justify-end">
-        <span className="min-w-0 text-sm">
-          {currentSoftware
-            ? t("edit_server_software_current", { summary: softwareSummary(t, currentSoftware), java: currentSoftware.java })
-            : t("edit_server_software_image", { image: splitImageRef(currentImage).tag || currentImage })}
-        </span>
-        <Button
-          variant="outline"
-          size="sm"
-          className="shrink-0"
-          onClick={() => {
-            onSourceChange("software");
-            onChangingSoftwareChange(true);
-          }}
-        >
-          {t(currentSoftware ? "edit_server_software_change" : "edit_server_software_switch")}
-        </Button>
+      <div className="grid gap-2">
+        <div className="flex items-center justify-between gap-3 lg:justify-end">
+          <span className="min-w-0 text-sm">
+            {currentSoftware
+              ? t("edit_server_software_current", { summary: softwareSummary(t, currentSoftware), java: currentSoftware.java })
+              : t("edit_server_software_image", { image: splitImageRef(currentImage).tag || currentImage })}
+          </span>
+          <Button
+            variant="outline"
+            size="sm"
+            className="shrink-0"
+            onClick={() => {
+              onSourceChange("software");
+              onChangingSoftwareChange(true);
+            }}
+          >
+            {t(currentSoftware ? "edit_server_software_change" : "edit_server_software_switch")}
+          </Button>
+        </div>
+        {currentSoftware && <SoftwareIdentity software={currentSoftware} legacyForwarding={legacyForwarding} />}
       </div>
     );
   }
@@ -327,30 +327,14 @@ export function GeneralAndSoftwareSection({
             hint={!imageChanged && pinnedBuild ? t("edit_server_image_pinned_hint", { id: pinnedBuild }) : undefined}
           >
             <div className="grid gap-2">
-              <Select value={form.image} onValueChange={(v) => onSetField("image", v)}>
-                <SelectTrigger id="edit-server-image">
-                  <SelectValue placeholder={t(imagePlaceholderKey(imagesLoading, enabledImages.length > 0))} />
-                </SelectTrigger>
-                <SelectContent>
-                  {form.image && !enabledImages.some((img) => img.image_ref === form.image) && (
-                    <SelectItem value={form.image}>
-                      <ImageLabel imageRef={form.image} />
-                    </SelectItem>
-                  )}
-                  {currentImage &&
-                    form.image !== currentImage &&
-                    !enabledImages.some((img) => img.image_ref === currentImage) && (
-                      <SelectItem value={currentImage}>
-                        <ImageLabel imageRef={currentImage} />
-                      </SelectItem>
-                    )}
-                  {enabledImages.map((img) => (
-                    <SelectItem key={img.image_ref} value={img.image_ref}>
-                      {img.image_ref}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <ImageSelect
+                id="edit-server-image"
+                value={form.image}
+                entries={enabledImages.map((img) => img.image_ref)}
+                current={currentImage}
+                placeholder={t(imagePlaceholderKey(imagesLoading, enabledImages.length > 0))}
+                onChange={(v) => onSetField("image", v)}
+              />
               {imageChanged && (
                 <ChangeConfirm
                   warning={t("edit_server_image_warning")}

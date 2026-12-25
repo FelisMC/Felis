@@ -1,8 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { sortEntries } from "@/components/files/names";
-import { api, humanizeError } from "@/lib/api";
+import i18next from "i18next";
+import { parentOf, sortEntries } from "@/components/files/names";
+import { api, errorCode, humanizeError } from "@/lib/api";
 import type { ActionMessage } from "@/lib/hooks";
 import type { ServerFileEntry } from "@/lib/types";
+
+/** listNearest lists path, or its nearest parent that exists. */
+async function listNearest(server: string, path: string) {
+  for (let at = path; ; at = parentOf(at)) {
+    try {
+      return { at, listing: await api.listServerFiles(server, at) };
+    } catch (e) {
+      if (at === "" || errorCode(e) !== "not_found") throw e;
+    }
+  }
+}
 
 export function useDirectoryListing({
   name,
@@ -46,17 +58,18 @@ export function useDirectoryListing({
       setListErr(null);
       try {
         const fresh = cached && previous && Date.now() - previous.at < 30_000;
-        const r = fresh ? previous.listing : await api.listServerFiles(name, p);
+        const { at, listing: r } = fresh ? { at: p, listing: previous.listing } : await listNearest(name, p);
         if (ticket !== loadSeq.current) return;
         if (folders.current.size >= 20) folders.current.delete(folders.current.keys().next().value!);
-        folders.current.set(`${name}:${p}`, { at: fresh ? previous.at : Date.now(), listing: r });
+        folders.current.set(`${name}:${at}`, { at: fresh ? previous.at : Date.now(), listing: r });
         setEntries(sortEntries(r.entries ?? []));
         setTruncated(r.truncated === true);
         setFree(r.free_bytes ?? null);
-        setDir(p);
+        setDir(at);
         setSearchActive(false);
         setChecked(new Set());
         setMenuPath(null);
+        if (at !== p) setMsg({ kind: "error", text: i18next.t("files:folder_gone", { path: p }) });
       } catch (e) {
         if (ticket !== loadSeq.current) return;
         setEntries(null);
@@ -65,7 +78,7 @@ export function useDirectoryListing({
         if (ticket === loadSeq.current) setListLoading(false);
       }
     },
-    [name, setChecked, setMenuPath],
+    [name, setChecked, setMenuPath, setMsg],
   );
 
   const clearFolderCache = useCallback(() => {

@@ -21,6 +21,8 @@ export function opErrorText(op: FileOp["op"], e: FileOpError): string {
         : humanizeError({ status: 0, code: e.code, message: e.message });
     case "archive_invalid":
       return entry ? t("archive_invalid_entry", { entry }) : t("archive_invalid");
+    case "archive_encrypted":
+      return t("archive_encrypted");
     case "archive_unsafe":
     case "archive_symlink":
     case "type_conflict":
@@ -29,6 +31,10 @@ export function opErrorText(op: FileOp["op"], e: FileOpError): string {
     case "job_failed":
       if (e.message.includes("OOMKilled")) return op === "unzip" ? t("job_out_of_memory_unzip") : t("job_out_of_memory");
       return e.message.includes("DeadlineExceeded") ? t("job_timed_out") : t("job_failed");
+    case "unauthorized":
+      return t("op_session_ended");
+    case "forbidden":
+      return humanizeError({ status: 403, code: e.code, message: e.message });
     default:
       return humanizeError({ status: 0, code: e.code, message: e.message });
   }

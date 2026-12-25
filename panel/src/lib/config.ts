@@ -1,5 +1,11 @@
 // Load deployment settings from /config.json so one panel build serves any domain.
 
+/** The internal registry of a default install, shown until the server has named its own. */
+export const DEFAULT_REGISTRY = "registry.felis.svc:5000";
+
+/** The control plane's namespace in a default install. */
+export const DEFAULT_NAMESPACE = "felis";
+
 /** BuildInfo is the server's build stamp (internal/panel buildInfo). */
 export interface BuildInfo {
   /** The raw stamp, e.g. "v1.0.0-earlyAccess+g1a2b3c4". */

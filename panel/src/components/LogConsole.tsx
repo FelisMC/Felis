@@ -1,7 +1,10 @@
 import { memo, useEffect, useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { ArrowDown, RotateCw, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { InlineError } from "@/components/MessageLine";
 import { Button } from "@/components/ui/button";
+import { humanizeError, streamRefusal } from "@/lib/api";
+import { useAsync } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 import { useLogStream } from "@/lib/useLogStream";
 import { chunkLines, sameChunk } from "@/lib/logchunks";
@@ -53,8 +56,10 @@ export function LogRow({ line }: { line: Pick<LogLine, "text" | "segments" | "le
   </div>;
 }
 
+// Paper, vanilla and Forge line starts, in this order; Forge adds a date and a logger name.
+const INFO_PREFIX = /^(?:\[\d{2}:\d{2}:\d{2} INFO\]|\[(?:\S+ )?\d{2}:\d{2}:\d{2}(?:\.\d+)?\] \[[^\]]+\/INFO\](?: \[[^\]]+\])?): /;
 // Match only INFO lifecycle messages; RCON failures and command output remain visible.
-export const RCON_LIFECYCLE = /^(?:\[\d{2}:\d{2}:\d{2} INFO\]|\[\d{2}:\d{2}:\d{2}(?:\.\d+)?\] \[[^\]]+\/INFO\]): Thread RCON Client \/\S+ (?:started|shutting down)$/;
+export const RCON_LIFECYCLE = new RegExp(INFO_PREFIX.source + String.raw`Thread RCON Client \/\S+ (?:started|stopped|shutting down)$`);
 
 // Before its first layout an off-screen chunk is sized as 100 unwrapped lines of text-xs at leading-relaxed (19.5px each).
 const LogChunk = memo(function LogChunk({ lines }: { lines: LogLine[] }) {
@@ -102,9 +107,16 @@ function StatusIndicator({ status }: { status: StreamStatus }) {
 }
 
 // Logs are read-only SSE, so onWriter hands out a way to echo typed commands into them.
-export function LogConsole({ url, className, starting = false, onWriter }: { url: string; className?: string; starting?: boolean; onWriter?: (write: LogWriter | null) => void }) {
+// While live is false nothing is requested and the lines so far stay.
+export function LogConsole({ url, className, live = true, starting = false, onWriter }: {
+  url: string;
+  className?: string;
+  live?: boolean;
+  starting?: boolean;
+  onWriter?: (write: LogWriter | null) => void;
+}) {
   const { t } = useTranslation("servers");
-  const { lines, status, retryable, clear, reconnect, write } = useLogStream(url);
+  const { lines, status, retryable, clear, reconnect, write } = useLogStream(url, live);
   useEffect(() => {
     if (!onWriter) return;
     onWriter(write);
@@ -115,6 +127,8 @@ export function LogConsole({ url, className, starting = false, onWriter }: { url
     const timer = window.setTimeout(reconnect, 5000);
     return () => window.clearTimeout(timer);
   }, [starting, retryable, status, reconnect]);
+  const refused = status === "ended" && retryable && !starting;
+  const refusal = useAsync(() => (refused ? streamRefusal(url) : Promise.resolve(null)), [refused, url]).error;
   const [showRcon, setShowRcon] = useState(false);
   const visibleLines = useMemo(() => showRcon ? lines : lines.filter((line) => !RCON_LIFECYCLE.test(line.text)), [lines, showRcon]);
   const hiddenCount = lines.length - visibleLines.length;
@@ -165,6 +179,7 @@ export function LogConsole({ url, className, starting = false, onWriter }: { url
           </Button>
         </div>
       </div>
+      <InlineError message={refusal ? humanizeError(refusal) : null} className="shrink-0 px-3 pt-2 text-xs" />
 
       <div className="relative flex-1 min-h-0">
         <div
@@ -174,7 +189,7 @@ export function LogConsole({ url, className, starting = false, onWriter }: { url
         >
           {visibleLines.length === 0 ? (
             <p className="select-none py-8 text-center text-zinc-600">
-              {emptyLogMessage(t, status, starting, retryable, hiddenCount)}
+              {live ? emptyLogMessage(t, status, starting, retryable, hiddenCount) : t("console_waiting_logs")}
             </p>
           ) : (
             chunks.map((chunk) => <LogChunk key={chunk.key} lines={chunk.lines} />)

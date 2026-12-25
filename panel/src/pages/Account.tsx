@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { PageHeader } from "@/components/PageHeader";
 import { ErrorState, Loading } from "@/components/States";
+import { Callout } from "@/components/ui/callout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { api, humanizeError } from "@/lib/api";
@@ -17,12 +18,16 @@ import { MigrationCard } from "./account/MigrationCard";
 import { LinkedState, LinkForm, MinecraftGuide, StaffLinkForm } from "./account/MinecraftLinkCards";
 import { PasskeysCard } from "./account/PasskeysCard";
 import { ProfileCard } from "./account/ProfileCard";
+import { lacksSignInMethod, mustKeepLastLink, mustKeepLastPasskey } from "./account/account.utils";
 
 export function Account() {
   const status = useAsync(() => api.linkStatus(), []);
   const myLinks = useAsync(() => api.listMyLinks(), []);
   const passkeys = useAsync(() => api.passkeyList(), []);
   const { identity, refresh } = useTier();
+  const isOwner = identity?.role === "owner";
+  const totp = useAsync(() => api.totpStatus(), []);
+  const ownerPassword = useAsync(async () => (isOwner ? api.ownerPasswordStatus() : { enabled: false }), [isOwner]);
   const cfg = useConfig();
   const { t } = useTranslation("account");
 
@@ -36,12 +41,20 @@ export function Account() {
 
   const credentials = passkeys.data?.credentials ?? [];
   const passkeyAvailable = identity?.passkey_available !== false;
+  const mailAvailable = identity?.mail_available !== false;
   const usablePasskeys = credentials.filter((cred) => cred.usable).length;
-  const keepLastPasskey = usablePasskeys === 1 && !identity?.email_verified;
+  const methods = {
+    email: identity?.email_verified === true && mailAvailable,
+    usablePasskeys,
+    totp: totp.data?.enabled === true,
+    password: ownerPassword.data?.enabled === true,
+  };
+  const keepLastPasskey = mustKeepLastPasskey(methods);
   const links = myLinks.data?.links ?? [];
   const linked = verifiedUUID !== null || links.length > 0 || status.data?.linked === true;
-  const keepLastLink =
-    identity?.is_admin !== true && links.length <= 1 && !identity?.email_verified && usablePasskeys === 0;
+  const keepLastLink = mustKeepLastLink(identity, links, methods);
+  const methodsKnown = [status, myLinks, passkeys, totp, ownerPassword].every((read) => read.data);
+  const locksOut = methodsKnown && !linked && lacksSignInMethod(methods);
 
   function reloadLinks() {
     myLinks.reload();
@@ -106,6 +119,8 @@ export function Account() {
     <>
       <PageHeader title={t("title")} subtitle={t("subtitle")} />
 
+      {locksOut && <Callout tone="warning">{t("no_sign_in_method")}</Callout>}
+
       {identity && <ProfileCard identity={identity} collaborators={cfg?.nano === false} />}
 
       <Card>
@@ -134,7 +149,7 @@ export function Account() {
 
       <EmailCard
         identity={identity}
-        mailAvailable={identity?.mail_available !== false}
+        mailAvailable={mailAvailable}
         refresh={refresh}
         onSessionsInvalidated={() => setSessionsVersion((v) => v + 1)}
       />
@@ -147,15 +162,25 @@ export function Account() {
         onSessionsInvalidated={() => setSessionsVersion((v) => v + 1)}
       />
 
-      <AuthFactorsCard isOwner={identity?.role === "owner"} />
+      <AuthFactorsCard
+        isOwner={isOwner}
+        totp={totp}
+        ownerPassword={ownerPassword}
+        onSessionsInvalidated={() => setSessionsVersion((v) => v + 1)}
+      />
 
       {cfg && !cfg.nano && (
-        <MigrationCard userId={identity?.user_id} hasPasskey={passkeyAvailable && usablePasskeys > 0} />
+        <MigrationCard
+          userId={identity?.user_id}
+          hasPasskey={passkeyAvailable && usablePasskeys > 0}
+          hasTOTP={methods.totp}
+          mailWorks={methods.email}
+        />
       )}
 
       <AccountSessionsCard version={sessionsVersion} />
 
-      <AccountAPITokensCard />
+      <AccountAPITokensCard version={sessionsVersion} />
 
       <ConfirmDialog
         open={pendingUnlink !== null}

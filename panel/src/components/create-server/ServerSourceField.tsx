@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { ImageSelect } from "@/components/ImageSelect";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { SoftwarePicker } from "@/components/SoftwarePicker";
 import type { SoftwareChoice } from "@/components/software.utils";
@@ -75,18 +75,13 @@ export function ServerSourceField({
       ) : (
         <div className="grid gap-2">
           <Label htmlFor="create-server-image">{t("create_server_image")}</Label>
-          <Select value={image} onValueChange={onImageChange}>
-            <SelectTrigger id="create-server-image">
-              <SelectValue placeholder={imagePlaceholder()} />
-            </SelectTrigger>
-            <SelectContent>
-              {enabledImages.map((img) => (
-                <SelectItem key={img.image_ref} value={img.image_ref}>
-                  {img.image_ref}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <ImageSelect
+            id="create-server-image"
+            value={image}
+            entries={enabledImages.map((img) => img.image_ref)}
+            placeholder={imagePlaceholder()}
+            onChange={onImageChange}
+          />
           {!!imagesError && (
             <div role="alert" className="flex items-center justify-between gap-3 text-xs text-destructive">
               <span>{t("create_server_image_failed", { reason: humanizeError(imagesError) })}</span>

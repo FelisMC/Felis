@@ -12,6 +12,7 @@ import type {
   MyServerView,
   Phase,
   RetireState,
+  ServerDiskUsage,
 } from "@/lib/types";
 
 export const PHASES: Phase[] = [
@@ -46,6 +47,7 @@ export const SORT_LABEL: Record<SortKey, string> = {
 
 export interface UnifiedServer {
   diskFull?: boolean;
+  disk?: ServerDiskUsage;
   cpu?: string;
   memory?: string;
   cpuMilli?: number;
@@ -74,6 +76,7 @@ export interface UnifiedServer {
   tags?: string[];
   protected?: boolean;
   accessRole?: AccessRole;
+  removalAt?: string;
 }
 
 const labelOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
@@ -148,6 +151,7 @@ function toBaseServer(
     ready,
     desiredState: s.desiredState,
     diskFull: s.diskFull,
+    disk: s.disk,
     autostartPolicy: s.autostartPolicy,
     playersOnline: s.playersOnline,
     playersMax: s.playersMax,
@@ -176,6 +180,7 @@ function fromFleet(s: FleetServer): UnifiedServer {
     endpointAddress: s.endpointAddress,
     ownerUnknown: s.ownerUnknown,
     system: s.system,
+    removalAt: s.removalAt,
   };
 }
 
@@ -183,6 +188,7 @@ function fromMine(s: MyServerView, mineLabel: string): UnifiedServer {
   return {
     ...toBaseServer(s, s.phase ?? ServerPhase.Unknown, s.phase === ServerPhase.Running),
     owner: s.owned ? mineLabel : undefined,
+    removalAt: s.removalAt,
   };
 }
 

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useToast } from "@/components/Toaster";
 import { droppedFiles } from "@/components/files/folderUpload";
-import { joinPath } from "@/components/files/names";
+import { isWithin, joinPath, topPaths } from "@/components/files/names";
 import { opErrorText } from "@/components/files/opText";
 import { useFileOps } from "@/components/files/useFileOps";
 import { useUploads } from "@/components/files/useUploads";
@@ -15,6 +15,7 @@ import type { FileOp, ServerFileEntry } from "@/lib/types";
 import {
   downloadErrorText,
   downloadSuccessKey,
+  existingTargetOp,
   OP_FINISHED_KEY,
   resolveWaitTitle,
   taskTargets,
@@ -84,7 +85,7 @@ export function useFileActions({
       toast.success(t(OP_FINISHED_KEY[op.op]));
     } else if (op.error?.code === "file_exists" && startedHere.current.has(op.id)) {
       showConflicts(op);
-    } else {
+    } else if (op.error?.code !== "download_cancelled") {
       toast.error(opErrorText(op.op, op.error ?? { code: "job_failed", message: "" }));
     }
   }
@@ -197,6 +198,11 @@ export function useFileActions({
       fileOps.started(op);
       if (op.state !== "running") opEnded(op);
       setChecked(new Set());
+    } catch (e) {
+      if (overwrite || request.kind !== "url" || errorCode(e) !== "file_exists") throw e;
+      const refused = existingTargetOp(request.path);
+      taskRequests.current.set(refused.id, request);
+      showConflicts(refused);
     } finally {
       setStartingTask(false);
     }
@@ -219,15 +225,30 @@ export function useFileActions({
     });
   }
 
+  async function cancelDownload(id: string) {
+    setMsg(null);
+    try {
+      await api.cancelServerFileDownload(name, id);
+    } catch (e) {
+      // upload_not_found means the download has already ended, which its row shows.
+      if (errorCode(e) !== "upload_not_found") setMsg({ kind: "error", text: humanizeError(e) });
+    }
+    fileOps.refresh();
+  }
+
   async function deleteChecked() {
     const paths = [...checked];
     requireWorldConfirmation(paths);
     setStartingTask(true);
     try {
-      for (const path of paths) {
+      for (const path of topPaths(paths)) {
         requireWorldConfirmation([path]);
-        await api.deleteServerFile(name, path);
-        setChecked((all) => new Set([...all].filter((p) => p !== path)));
+        try {
+          await api.deleteServerFile(name, path);
+        } catch (e) {
+          if (errorCode(e) !== "not_found") throw e;
+        }
+        setChecked((all) => new Set([...all].filter((p) => !isWithin(p, path))));
       }
       setMsg({ kind: "success", text: t("batch_deleted", { count: paths.length }) });
     } finally {
@@ -297,5 +318,6 @@ export function useFileActions({
     deleteChecked,
     copyPaths,
     download,
+    cancelDownload,
   };
 }

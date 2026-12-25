@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { formatAbsolute, formatRelative } from "@/lib/format";
 import type { Submission } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { SubmitterLabel } from "./SubmitterLabel";
 
 interface AdminSubmissionRowProps {
   sub: Submission;
@@ -75,12 +76,12 @@ export function AdminSubmissionRow({
           </span>
         </div>
 
-        <div className="col-span-3 truncate text-muted-foreground" title={sub.submitted_by}>
-          {sub.submitted_by}
+        <div className="col-span-3 min-w-0">
+          <SubmitterLabel submission={sub} />
         </div>
 
         <div className="col-span-2 md:text-center py-0.5">
-          <SubmissionStatusBadge status={sub.status} />
+          <SubmissionStatusBadge submission={sub} />
         </div>
 
         <div className="col-span-2 text-muted-foreground" title={formatAbsolute(sub.created_at, locale)}>

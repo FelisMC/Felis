@@ -7,8 +7,9 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ConfirmFooter } from "@/components/ConfirmFooter";
+import { EditConflict } from "@/components/EditConflict";
 import { InlineError } from "@/components/MessageLine";
-import { api, humanizeError } from "@/lib/api";
+import { api, errorCode, humanizeError } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { Schedule, ScheduleStep, ScheduleStepType, ScheduleWarnMinutes } from "@/lib/types";
 import { FieldNote, ScheduleStepsFieldset } from "./ScheduleStepsFieldset";
@@ -19,6 +20,7 @@ import {
   draftOf,
   draftsOf,
   EVERY_OPTIONS,
+  fromSchedule,
   HOURLY,
   MAX_LABEL,
   MAX_RUNS,
@@ -52,12 +54,15 @@ export function ScheduleDialog({
   const { t: tc } = useTranslation("common");
   const id = useId();
   const [form, setForm] = useState(initial);
-  const [saving, setSaving] = useState(false);
+  const [base, setBase] = useState(editing);
+  const [busy, setBusy] = useState<"load" | "save" | null>(null);
+  const [conflict, setConflict] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const focusAfter = useRef<string | null>(null);
   const browser = browserZone();
   const zones = useMemo(() => zoneList(browser), [browser]);
-  const bad = problems(form, t, Date.now(), editing?.enabled ? editing.run_count : 0);
+  const bad = problems(form, t, Date.now(), base?.enabled ? base.run_count : 0);
+  const invalid = Object.keys(bad).length > 0;
   const labelLength = [...form.label.trim()].length;
   const stepId = (key: number, part: string) => `${id}-step-${key}-${part}`;
 
@@ -123,19 +128,41 @@ export function ScheduleDialog({
     ["tpl_save_backup", () => [{ type: "command", command: "save-all" }, { type: "backup" }]],
   ];
 
-  async function save() {
-    setSaving(true);
+  async function save(overwrite = false) {
+    setBusy("save");
     setError(null);
     try {
       const input = toInput(form);
+      const update = base && !overwrite ? { ...input, updated_at: base.updated_at } : input;
       onSaved(
-        editing
-          ? await api.updateSchedule(serverName, editing.id, { ...input, updated_at: editing.updated_at })
+        base
+          ? await api.updateSchedule(serverName, base.id, update)
           : await api.createSchedule(serverName, input),
       );
     } catch (e) {
+      if (errorCode(e) === "schedule_changed") setConflict(true);
+      else setError(humanizeError(e));
+      setBusy(null);
+    }
+  }
+
+  async function loadLatest() {
+    setBusy("load");
+    setError(null);
+    try {
+      const { schedules } = await api.listSchedules(serverName);
+      const latest = schedules.find((s) => s.id === base?.id);
+      if (!latest) {
+        setError(t("conflict_gone"));
+        return;
+      }
+      setBase(latest);
+      setForm(fromSchedule(latest));
+      setConflict(false);
+    } catch (e) {
       setError(humanizeError(e));
-      setSaving(false);
+    } finally {
+      setBusy(null);
     }
   }
 
@@ -146,10 +173,10 @@ export function ScheduleDialog({
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !saving) onClose();
+        if (!open && !busy) onClose();
       }}
     >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" hideClose={saving}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" hideClose={busy !== null}>
         <DialogHeader>
           <DialogTitle>{editing ? t("edit_title") : t("create_title")}</DialogTitle>
           <DialogDescription>{t("dialog_desc")}</DialogDescription>
@@ -263,12 +290,22 @@ export function ScheduleDialog({
           </label>
         </div>
 
+        {conflict && (
+          <EditConflict
+            title={t("conflict_title")}
+            body={t("conflict_body")}
+            busy={busy !== null}
+            valid={!invalid}
+            onLoadLatest={() => void loadLatest()}
+            onOverwrite={() => void save(true)}
+          />
+        )}
         <InlineError message={error} />
         <ConfirmFooter
           onCancel={onClose}
           onConfirm={() => void save()}
-          disabled={Object.keys(bad).length > 0}
-          loading={saving}
+          disabled={invalid || conflict}
+          loading={busy === "save"}
           cancelLabel={tc("cancel")}
           confirmLabel={editing ? t("save") : t("create")}
           confirmVariant="default"

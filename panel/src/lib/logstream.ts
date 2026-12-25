@@ -59,6 +59,8 @@ export class LogStreamController {
   private frame: number | null = null;
   private status: StreamStatus = "connecting";
   private seq = 0;
+  // A new connection starts with lines that are already on screen.
+  private readonly seenIds = new Set<string>();
   private readonly url: string;
   private readonly listeners = new Set<() => void>();
   // Rebuilt only in commit(), because useSyncExternalStore loops forever unless getSnapshot returns a stable reference.
@@ -94,19 +96,22 @@ export class LogStreamController {
 
   readonly write: LogWriter = (raw, input = false) => this.pushLine(raw, input);
 
+  /** close ends the stream and keeps the lines, so that open can go on after them. */
   close(): void {
-    this.dropPending();
     this.disconnect();
+    this.setStatus("connecting");
   }
 
-  /** Call once, after construction. */
   open(): void {
     this.retryable = true;
     this.setStatus("connecting");
     const es = new EventSource(this.url, { withCredentials: true });
     this.es = es;
     es.onopen = () => this.setStatus("open");
-    es.onmessage = (ev) => this.pushLine(ev.data);
+    es.onmessage = (ev) => {
+      if (this.isRepeat(ev.lastEventId)) return;
+      this.pushLine(ev.data);
+    };
     // Treat the server's revoked event as final instead of retrying an expired or unauthorized stream.
     es.addEventListener("revoked", () => {
       if (this.es !== es) return;
@@ -128,6 +133,18 @@ export class LogStreamController {
     this.es.onerror = null;
     this.es.close();
     this.es = null;
+  }
+
+  // Ids are compared for equality only, because a server that moves to another node continues on that node's clock.
+  private isRepeat(id: string): boolean {
+    if (!id) return false;
+    if (this.seenIds.has(id)) return true;
+    this.seenIds.add(id);
+    if (this.seenIds.size > MAX_LINES) {
+      const [oldest] = this.seenIds;
+      this.seenIds.delete(oldest);
+    }
+    return false;
   }
 
   private pushLine(raw: string, input = false): void {

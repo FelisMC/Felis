@@ -35,6 +35,7 @@ export function ServerPlayers() {
             autoRestarts={data.autoRestarts}
             retiring={data.retiring}
             diskFull={data.diskFull}
+            disk={data.disk}
             onWoken={reload}
           />
           {stopped && (

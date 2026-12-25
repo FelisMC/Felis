@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router";
-import { Info, Snowflake, Square, Upload } from "lucide-react";
+import { ArrowLeft, Info, Snowflake, Square, Upload } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { FileActionDialogs } from "@/components/files/FileActionDialogs";
 import { FileBrowserToolbar } from "@/components/files/FileBrowserToolbar";
@@ -20,6 +20,7 @@ import { DiskUsage } from "@/components/ResourceUsage";
 import { ErrorState, Loading, NotYours } from "@/components/States";
 import { TabHeader } from "@/components/TabHeader";
 import { MessageLine } from "@/components/MessageLine";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { STATUS_POLL_FAST_MS, usePolling, type ActionMessage } from "@/lib/hooks";
@@ -122,7 +123,9 @@ export function ServerFiles() {
 
   const diskCard = (
     <div className="space-y-2">
-      <DiskUsage disk={statusError && status.disk ? { ...status.disk, stale: true } : status.disk} diskFull={status.diskFull} />
+      <Card>
+        <DiskUsage disk={statusError && status.disk ? { ...status.disk, stale: true } : status.disk} diskFull={status.diskFull} />
+      </Card>
       {status.diskFull && <p className="text-xs text-muted-foreground">{t("disk_cleanup_hint")}</p>}
     </div>
   );
@@ -148,6 +151,7 @@ export function ServerFiles() {
               playerCountUnknown={status.playerCountUnknown}
               retiring={status.retiring}
               diskFull={status.diskFull}
+              disk={status.disk}
               stopOnly={!hibernated}
               onChanged={reloadStatus}
               className="items-center"
@@ -157,7 +161,19 @@ export function ServerFiles() {
       );
     }
     if (listing.listLoading && listing.entries === null) return <Loading />;
-    if (listing.listErr) return <ErrorState error={listing.listErr} onRetry={() => { void listing.load(listing.dir); reloadWorlds(); }} />;
+    if (listing.listErr) {
+      return (
+        <div>
+          {listing.dir !== "" && (
+            <Button variant="outline" size="sm" onClick={() => void listing.load("")}>
+              <ArrowLeft className="h-3.5 w-3.5" />
+              {t("back_to_root")}
+            </Button>
+          )}
+          <ErrorState error={listing.listErr} onRetry={() => { void listing.load(listing.dir); reloadWorlds(); }} />
+        </div>
+      );
+    }
     return (
       <Card
         className="relative overflow-hidden"
@@ -205,7 +221,13 @@ export function ServerFiles() {
             onOpenUrlDialog={() => { dialogs.setTaskPath(joinPath(listing.dir, "")); dialogs.setSourceURL(""); dialogs.setTaskDialog("url"); }}
             onRefresh={() => { void listing.load(listing.dir); actions.fileOps.refresh(); reloadWorlds(); }}
           />
-          <FileOps ops={actions.fileOps.ops} error={actions.fileOps.error} onDismiss={actions.fileOps.dismiss} onConflicts={actions.showConflicts} />
+          <FileOps
+            ops={actions.fileOps.ops}
+            error={actions.fileOps.error}
+            onDismiss={actions.fileOps.dismiss}
+            onConflicts={actions.showConflicts}
+            onCancel={(id) => void actions.cancelDownload(id)}
+          />
           <UploadQueue uploads={actions.uploads} dir={listing.dir} />
           <FileTable
             dir={listing.dir}
@@ -317,6 +339,7 @@ export function ServerFiles() {
         taskDialog={dialogs.taskDialog}
         onCloseTaskDialog={() => dialogs.setTaskDialog(null)}
         taskPath={dialogs.taskPath}
+        taskTarget={dialogs.taskTarget}
         onTaskPathChange={dialogs.setTaskPath}
         sourceURL={dialogs.sourceURL}
         onSourceURLChange={dialogs.setSourceURL}

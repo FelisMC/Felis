@@ -1,5 +1,6 @@
 import { useState, useId } from "react";
-import { Trash2, Power, PowerOff, Fingerprint, Lock } from "lucide-react";
+import type { NavigateFunction } from "react-router";
+import { Trash2, Power, PowerOff, Fingerprint, Lock, Smartphone } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -7,6 +8,8 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { UserDetail } from "@/lib/types";
+
+type DangerDialog = "disable" | "delete" | "passkeys" | "totp" | null;
 
 export function DangerZone({
   user,
@@ -17,10 +20,10 @@ export function DangerZone({
   user: UserDetail;
   isSelf: boolean;
   onChanged: () => void;
-  navigate: (path: string) => void;
+  navigate: NavigateFunction;
 }) {
   const { t } = useTranslation("admin");
-  const [dlg, setDlg] = useState<"disable" | "delete" | "passkeys" | null>(null);
+  const [dlg, setDlg] = useState<DangerDialog>(null);
   const reasonId = useId();
 
   // Explain self/owner protection before confirmation; re-enabling a disabled owner remains permitted.
@@ -75,6 +78,17 @@ export function DangerZone({
           btnLabel={t("users_danger_passkeys_btn")}
           btnVariant="outline"
           onAction={() => setDlg("passkeys")}
+          blocked={isSelf ? blocked : undefined}
+        />
+
+        <DangerRow
+          icon={Smartphone}
+          title={t("users_danger_totp")}
+          desc={t("users_danger_totp_desc")}
+          btnLabel={t("users_danger_totp_btn")}
+          btnVariant="outline"
+          onAction={() => setDlg("totp")}
+          blocked={isSelf ? blocked : undefined}
         />
 
         <DangerDialogs dlg={dlg} setDlg={setDlg} user={user} onChanged={onChanged} navigate={navigate} />
@@ -137,11 +151,11 @@ function DangerDialogs({
   onChanged,
   navigate,
 }: {
-  dlg: "disable" | "delete" | "passkeys" | null;
+  dlg: DangerDialog;
   setDlg: (v: null) => void;
   user: UserDetail;
   onChanged: () => void;
-  navigate: (path: string) => void;
+  navigate: NavigateFunction;
 }) {
   const { t } = useTranslation("admin");
   const toggle = user.disabled ? "enable" : "disable";
@@ -168,7 +182,7 @@ function DangerDialogs({
         confirmLabel={t("users_danger_delete_yes")}
         onConfirm={async () => {
           await api.deleteUser(user.id);
-          navigate("/admin/users");
+          navigate("/admin/users", { replace: true });
         }}
       />
       <ConfirmDialog
@@ -179,6 +193,17 @@ function DangerDialogs({
         confirmLabel={t("users_danger_passkeys_yes")}
         onConfirm={async () => {
           await api.unbindUserPasskeys(user.id);
+          onChanged();
+        }}
+      />
+      <ConfirmDialog
+        open={dlg === "totp"}
+        onOpenChange={() => setDlg(null)}
+        title={t("users_danger_totp_dlg_title")}
+        description={t("users_danger_totp_dlg_desc")}
+        confirmLabel={t("users_danger_totp_yes")}
+        onConfirm={async () => {
+          await api.removeUserTOTP(user.id);
           onChanged();
         }}
       />

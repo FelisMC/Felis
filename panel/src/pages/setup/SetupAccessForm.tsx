@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useHostTask } from "@/components/HostTask";
 import type { SetupState } from "@/lib/api";
+import { DEFAULT_NAMESPACE } from "@/lib/config";
 import { useStable } from "@/lib/hooks";
 import {
   ACCESS_MODES,
@@ -94,7 +95,7 @@ export function SetupAccessForm({
 
   // A task that moves the admin console strands this wizard, so the hand-off page takes over.
   function followMove(taskId: string) {
-    if (move) navigate(consoleMovePath(move.address, "setup", taskId), { state: { closesAddress: move.closesAddress } });
+    if (move) navigate(consoleMovePath(move.address, "setup", taskId), { replace: true, state: { closesAddress: move.closesAddress } });
   }
 
   async function applyConnection() {
@@ -132,7 +133,7 @@ export function SetupAccessForm({
               key={opt}
               active={mode === opt}
               title={t(`admin:access_mode_${opt}`)}
-              description={t(`admin:access_mode_${opt}_hint`)}
+              description={t(`admin:access_mode_${opt}_hint`, { namespace: overview.data?.namespace ?? DEFAULT_NAMESPACE })}
               disabled={host.busy}
               onSelect={() => chooseMode(opt)}
             />

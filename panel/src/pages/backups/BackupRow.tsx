@@ -4,11 +4,12 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { api, errorCode } from "@/lib/api";
+import { backupReasonLabel } from "@/lib/backupReason";
 import { formatBytes, formatRelative, formatAbsolute, isExpired } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { BackupView, ServerJob } from "@/lib/types";
 import { RestoreControls } from "./RestoreControls";
-import { backupReasonLabel, restoreMayRead } from "./backups.utils";
+import { restoreMayRead } from "./backups.utils";
 
 const CELL = "whitespace-nowrap md:px-3.5 md:py-2.5";
 
@@ -47,6 +48,7 @@ export function BackupRow({
   const { t } = useTranslation("backups");
   const expired = isExpired(b.expires_at, now);
   const reasonLabel = backupReasonLabel(t, b.reason);
+  const restoring = restoreMayRead(jobs, b.id);
 
   function renderManageActions() {
     if (b.corrupt) {
@@ -67,6 +69,7 @@ export function BackupRow({
               locale={locale}
               onReloadStatus={onReloadStatus}
               buttonVariant="outline"
+              restoring={restoring}
             />
           )}
           <DownloadBackupButton id={b.id} exporting={exporting} onExport={onExport} />
@@ -136,7 +139,7 @@ export function BackupRow({
               now={now}
               locale={locale}
               only={only}
-              busy={restoreMayRead(jobs, b.id)}
+              busy={restoring}
               onDeleted={onDeleted}
             />
           </div>
@@ -342,7 +345,7 @@ export function ChainNote({ job }: { job: ServerJob }) {
     return <span className="text-xs text-muted-foreground">{t("chain_started")}</span>;
   }
   if (job.then_restore === "abandoned") {
-    const known = ["snapshot_failed", "not_configured", "server_gone", "server_started", "restore_busy"];
+    const known = ["snapshot_failed", "not_configured", "server_gone", "server_started", "restore_busy", "backup_corrupt"];
     const reason = job.then_restore_reason;
     let text = t("chain_abandoned");
     if (reason && known.includes(reason)) {

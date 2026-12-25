@@ -45,10 +45,12 @@ export function LuckPermsPlayerSidebar({
       <button
         key={player}
         type="button"
+        disabled={submitting}
         onClick={() => onSelectPlayer(player)}
         className={cn(
           "flex w-full items-center justify-between rounded-md border px-3 py-2 text-left font-mono text-xs transition-colors",
           "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring/40",
+          "disabled:pointer-events-none disabled:opacity-50",
           selectedPlayer === player
             ? "bg-primary/10 border-primary/20 text-primary font-semibold"
             : "hover:bg-muted/40 text-muted-foreground bg-transparent border-transparent",

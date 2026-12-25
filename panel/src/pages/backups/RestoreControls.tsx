@@ -1,5 +1,5 @@
 import { Checkbox } from "@/components/ui/checkbox";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { AlertTriangle, CheckCircle2, Loader2, RotateCcw, ShieldCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -12,7 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { softwareSummary } from "@/components/server-config/config.utils";
 import { api, errorCode, humanizeError } from "@/lib/api";
 import { wait } from "@/lib/clock";
-import { formatRelative, formatAbsolute } from "@/lib/format";
+import { formatAbsolute, formatBytes, formatRelative } from "@/lib/format";
 import { useAsync } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 import type { BackupView } from "@/lib/types";
@@ -34,6 +34,7 @@ export function RestoreControls({
   onReloadStatus,
   buttonVariant = "destructive",
   targets,
+  restoring = true,
 }: {
   serverName?: string;
   backup: BackupView;
@@ -42,10 +43,12 @@ export function RestoreControls({
   onReloadStatus?: () => void;
   buttonVariant?: "destructive" | "outline";
   targets?: RestoreTarget[];
+  /** Whether the accepted restore is still underway; callers that cannot tell leave it out. */
+  restoring?: boolean;
 }) {
   const { t } = useTranslation("backups");
   const [picked, setPicked] = useState(serverName);
-  const target = targets && !targets.some((s) => s.name === picked) ? (targets[0]?.name ?? "") : picked;
+  const target = targets && !targets.some((s) => s.name === picked) ? "" : picked;
   const [open, setOpen] = useState(false);
   // submitting is set before the first await so a double-click cannot launch two restore chains
   const [submitting, setSubmitting] = useState(false);
@@ -62,8 +65,15 @@ export function RestoreControls({
     !!archived &&
     !!current &&
     (archived.type !== current.type || (archived.minecraftVersion ?? "") !== (current.minecraftVersion ?? ""));
+  const diskLimit = targetQ.data?.disk?.limitBytes ?? 0;
+  const exceedsQuota = diskLimit > 0 && backup.size_bytes >= diskLimit;
 
-  if (done) {
+  // An ended restore is forgotten, so a later restore of another backup leaves this row alone.
+  useEffect(() => {
+    if (restoring) return () => setDone(null);
+  }, [restoring]);
+
+  if (done && restoring) {
     return (
       <div className="flex items-center gap-1.5 text-xs text-emerald-500 font-medium">
         <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
@@ -180,6 +190,12 @@ export function RestoreControls({
         <div className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 p-3 text-xs text-amber-700 dark:text-amber-400">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span>{t("restore_software_mismatch", { current: softwareSummary(ts, current) })}</span>
+        </div>
+      )}
+      {exceedsQuota && (
+        <div className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 p-3 text-xs text-amber-700 dark:text-amber-400">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>{t("restore_exceeds_quota", { size: formatBytes(backup.size_bytes), limit: formatBytes(diskLimit) })}</span>
         </div>
       )}
 

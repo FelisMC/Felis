@@ -16,8 +16,8 @@ function resolveOffsiteStateKey(configured: boolean, healthy: boolean): string {
 // Hide host-health summaries when host state cannot be read.
 export function PlatformHealthBanner({ inline = false }: { inline?: boolean }) {
   const { t, i18n } = useTranslation("admin");
-  const overview = useAsync(api.hostOverview, []);
-  const backup = useAsync(api.getDBBackup, []);
+  const overview = useAsync(api.hostOverview, [], { coalesce: true });
+  const backup = useAsync(api.getDBBackup, [], { coalesce: true });
   const supports = useHostSupport();
   usePolling(() => {
     overview.reload();

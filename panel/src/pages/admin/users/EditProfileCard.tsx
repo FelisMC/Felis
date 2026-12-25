@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Loader2, Save } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { MessageLine } from "@/components/MessageLine";
@@ -9,18 +9,30 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api, errorCode, humanizeError } from "@/lib/api";
-import type { PatchUserRequest, UserDetail } from "@/lib/types";
+import { useUnsavedGuard } from "@/lib/hooks";
+import type { UserDetail } from "@/lib/types";
+import { profileOf, profilePatch, rebaseProfile, type ProfileForm } from "./profile.utils";
 
 export function EditProfileCard({ user, onSaved, isSelf }: { user: UserDetail; onSaved: () => void; isSelf: boolean }) {
   const { t } = useTranslation("admin");
-  const [username, setUsername] = useState(user.username);
-  const [email, setEmail] = useState(user.email ?? "");
-  const [role, setRole] = useState(user.role);
+  const [{ form, stored }, setState] = useState(() => ({ form: profileOf(user), stored: profileOf(user) }));
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
 
-  const dirty = username !== user.username || email !== (user.email ?? "") || role !== user.role;
+  useEffect(() => {
+    const next = profileOf(user);
+    setState((prev) => ({ form: rebaseProfile(prev.form, prev.stored, next), stored: next }));
+  }, [user]);
+
+  const patch = profilePatch(form, stored);
+  const dirty = Object.keys(patch).length > 0;
+  useUnsavedGuard(dirty);
+  const emailLocked = isSelf && user.email_verified;
+
+  function setField(change: Partial<ProfileForm>) {
+    setState((prev) => ({ ...prev, form: { ...prev.form, ...change } }));
+  }
 
   async function handleSave() {
     if (!dirty) return;
@@ -28,11 +40,8 @@ export function EditProfileCard({ user, onSaved, isSelf }: { user: UserDetail; o
     setErr(null);
     setOk(null);
     try {
-      const patch: PatchUserRequest = {};
-      if (username !== user.username) patch.username = username;
-      if (email !== (user.email ?? "")) patch.email = email;
-      if (role !== user.role && (role === "admin" || role === "user")) patch.role = role;
-      await api.patchUser(user.id, patch);
+      const saved = profileOf(await api.patchUser(user.id, patch));
+      setState((prev) => ({ form: rebaseProfile(prev.form, form, saved), stored: saved }));
       setOk(t("users_save_ok"));
       onSaved();
     } catch (e) {
@@ -56,8 +65,8 @@ export function EditProfileCard({ user, onSaved, isSelf }: { user: UserDetail; o
           <Label htmlFor="user-detail-username">{t("users_field_username")}</Label>
           <Input
             id="user-detail-username"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
+            value={form.username}
+            onChange={(e) => setField({ username: e.target.value })}
             className="text-sm"
           />
         </div>
@@ -65,11 +74,18 @@ export function EditProfileCard({ user, onSaved, isSelf }: { user: UserDetail; o
           <Label htmlFor="user-detail-email">{t("users_field_email")}</Label>
           <Input
             id="user-detail-email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            value={form.email}
+            onChange={(e) => setField({ email: e.target.value })}
             placeholder="user@example.com"
             className="text-sm"
+            disabled={emailLocked}
+            aria-describedby={emailLocked ? "user-detail-email-locked" : undefined}
           />
+          {emailLocked && (
+            <p id="user-detail-email-locked" className="text-xs text-muted-foreground">
+              {t("users_email_locked_self")}
+            </p>
+          )}
         </div>
         {isSelf || user.role === "owner" ? (
           <div className="space-y-2">
@@ -82,7 +98,7 @@ export function EditProfileCard({ user, onSaved, isSelf }: { user: UserDetail; o
         ) : (
           <div className="space-y-2">
             <Label htmlFor="user-detail-role">{t("users_field_role")}</Label>
-            <Select value={role} onValueChange={(v: "admin" | "user") => setRole(v)}>
+            <Select value={form.role} onValueChange={(role: "admin" | "user") => setField({ role })}>
               <SelectTrigger id="user-detail-role" className="text-sm">
                 <SelectValue />
               </SelectTrigger>

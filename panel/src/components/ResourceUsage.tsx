@@ -3,9 +3,10 @@ import { AreaChart } from "@/components/AreaChart";
 import { MetricTile } from "@/components/MetricTile";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { api } from "@/lib/api";
+import { serverNow } from "@/lib/clock";
 import { useAsync, usePolling } from "@/lib/hooks";
 import { formatAbsolute, formatBytes } from "@/lib/format";
-import { cpuUsage, memoryLimit, memoryUsage } from "@/lib/resourceUsage";
+import { cpuUsage, measuredDisk, memoryLimit, memoryUsage } from "@/lib/resourceUsage";
 import type { ServerDiskUsage } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -27,27 +28,39 @@ function resolveUsageFootnoteKey(running: boolean, hasCurrent: boolean): string 
   return "usage_cpu_basis";
 }
 
-export function DiskUsage({ disk, diskFull = false }: { disk?: ServerDiskUsage; diskFull?: boolean }) {
+function DiskSampleNote({ disk }: { disk: ServerDiskUsage }) {
   const { t, i18n } = useTranslation("servers");
-  const fraction = disk ? disk.usedBytes / disk.limitBytes : 0;
-  const value = disk
-    ? t("disk_value", { used: formatBytes(disk.usedBytes), limit: formatBytes(disk.limitBytes) })
+  if (disk.coverage === "partial") return <>{t("disk_partial")}</>;
+  return (
+    <>
+      {t(disk.stale ? "disk_stale" : "disk_sampled")}{" "}
+      <time dateTime={disk.sampledAt}>{formatAbsolute(disk.sampledAt, i18n.language)}</time>
+    </>
+  );
+}
+
+export function DiskUsage({ disk, diskFull = false }: { disk?: ServerDiskUsage; diskFull?: boolean }) {
+  const { t } = useTranslation("servers");
+  const measured = measuredDisk(disk);
+  const fraction = measured ? measured.usedBytes / measured.limitBytes : 0;
+  const value = measured
+    ? t("disk_value", { used: formatBytes(measured.usedBytes), limit: formatBytes(measured.limitBytes) })
     : "—";
   const tone = resolveDiskTone(diskFull, fraction);
   const barClass = resolveDiskBarClass(diskFull, fraction);
 
   return (
     <section aria-label={t("disk_title")} className="grid min-w-0">
-      <MetricTile label={t("disk_title")} value={value} muted={!disk} tone={tone}>
+      <MetricTile label={t("disk_title")} value={value} muted={!measured} tone={tone}>
         <div className="space-y-2">
-          {disk ? (
+          {measured ? (
             <>
               <div
                 role="meter"
                 aria-label={t("disk_title")}
                 aria-valuemin={0}
-                aria-valuemax={disk.limitBytes}
-                aria-valuenow={Math.min(disk.usedBytes, disk.limitBytes)}
+                aria-valuemax={measured.limitBytes}
+                aria-valuenow={Math.min(measured.usedBytes, measured.limitBytes)}
                 aria-valuetext={value}
                 className="h-1.5 overflow-hidden rounded-full bg-secondary"
               >
@@ -60,8 +73,7 @@ export function DiskUsage({ disk, diskFull = false }: { disk?: ServerDiskUsage; 
                 />
               </div>
               <p className="text-[11px] text-muted-foreground">
-                {t(disk.stale ? "disk_stale" : "disk_sampled")}{" "}
-                <time dateTime={disk.sampledAt}>{formatAbsolute(disk.sampledAt, i18n.language)}</time>
+                <DiskSampleNote disk={measured} />
               </p>
             </>
           ) : (
@@ -69,7 +81,7 @@ export function DiskUsage({ disk, diskFull = false }: { disk?: ServerDiskUsage; 
           )}
           {diskFull && (
             <p role="status" className="text-xs text-destructive">
-              {t("disk_full_blocked")}
+              {t(disk?.unmeasured ? "disk_unmeasured_blocked" : "disk_full_blocked")}
             </p>
           )}
           {!diskFull && fraction >= 0.9 && (
@@ -88,6 +100,7 @@ export function ResourceUsage({
   running,
   cpu,
   memory,
+  limitsPending = false,
   disk,
   diskFull,
 }: {
@@ -95,6 +108,7 @@ export function ResourceUsage({
   running: boolean;
   cpu?: string;
   memory?: string;
+  limitsPending?: boolean;
   disk?: ServerDiskUsage;
   diskFull?: boolean;
 }) {
@@ -102,7 +116,7 @@ export function ResourceUsage({
   const { data, error, reload } = useAsync(() => api.serverUsage(name), [name], { coalesce: true });
   usePolling(reload, 15_000);
   const current =
-    running && !error && data?.current && Date.parse(data.current.at) >= Date.now() - 45_000 ? data.current : null;
+    running && !error && data?.current && Date.parse(data.current.at) >= serverNow() - 45_000 ? data.current : null;
   const history = data?.history ?? [];
   const cpuLimit = cpu?.endsWith("m") ? Number(cpu.slice(0, -1)) : Number(cpu) * 1000;
   const cpuValue = cpuUsage(t, current?.cpuMilli, cpu);
@@ -136,7 +150,7 @@ export function ResourceUsage({
           <DiskUsage disk={disk} diskFull={diskFull} />
         </div>
         <p aria-live="polite" className="border-t border-border/60 px-3.5 py-2 text-[11px] text-muted-foreground">
-          {t(footnoteKey)}
+          {t(footnoteKey)} {limitsPending && t("usage_limits_pending")}
         </p>
       </CardContent>
     </Card>

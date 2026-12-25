@@ -1,6 +1,19 @@
 import type { TFunction } from "i18next";
 import { formatBytes } from "./format";
-import type { PlatformUsagePoint } from "./types";
+import type { PlatformUsagePoint, ServerDiskUsage, ServerStatus } from "./types";
+
+export function measuredDisk(disk?: ServerDiskUsage): ServerDiskUsage | undefined {
+  return disk?.coverage === "none" ? undefined : disk;
+}
+
+/** limitsInForce prefers the limits of the running process, which keeps the old ones until a restart. */
+export function limitsInForce(data: Pick<ServerStatus, "cpu" | "memory" | "runningCpu" | "runningMemory">) {
+  return {
+    cpu: data.runningCpu ?? data.cpu,
+    memory: data.runningMemory ?? data.memory,
+    pending: data.runningCpu !== undefined || data.runningMemory !== undefined,
+  };
+}
 
 export function cpuLimitMilli(limit?: string): number | null {
   const milli = limit?.endsWith("m") ? Number(limit.slice(0, -1)) : Number(limit) * 1000;

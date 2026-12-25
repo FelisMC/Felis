@@ -47,7 +47,7 @@ export function MessageLine({ kind, message, compact, className }: Props) {
       )}
     >
       <Icon className="h-4 w-4 shrink-0" />
-      <p>{message}</p>
+      <p className="min-w-0">{message}</p>
     </div>
   );
 }

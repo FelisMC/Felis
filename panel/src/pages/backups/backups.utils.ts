@@ -1,4 +1,3 @@
-import type { TFunction } from "i18next";
 import { ServerPhase } from "@/lib/domain";
 import type { Phase, ServerJob } from "@/lib/types";
 
@@ -30,18 +29,9 @@ export function liveBackupTitle(
   return undefined;
 }
 
-const BACKUP_REASON_KEY: Record<string, string> = {
-  inactive_15d: "reason_inactive",
-  released: "reason_released",
-  manual: "reason_manual",
-  pre_restore: "reason_pre_restore",
-  scheduled: "reason_scheduled",
-  replica: "reason_replica",
-};
-
-export function backupReasonLabel(t: TFunction,reason: string): string {
-  const key = BACKUP_REASON_KEY[reason];
-  return key ? t(key) : t("reason_label", { reason });
+/** jobReason translates why a live backup was dropped; any other failure has only the Job's own message. */
+export function jobReason(t: (key: string) => string, job: ServerJob): string | undefined {
+  return job.dropped ? t(`job_dropped_${job.dropped}`) : job.message;
 }
 
 /** Mirrors the backend delete gate: a running restore Job, or a safety snapshot whose restore has not started, may be reading the archive. */

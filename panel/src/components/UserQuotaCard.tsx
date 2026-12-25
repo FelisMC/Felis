@@ -39,8 +39,9 @@ export function UserQuotaCard({ userId }: { userId: string }) {
   const dirty = !!saved && (mode !== modeOf(saved) || (custom && capsChanged));
 
   async function save() {
+    if (!saved) return;
     const stored = custom
-      ? caps && (await run(() => api.setUserQuotas(userId, caps), t("user_quota_saved")))
+      ? caps && (await run(() => api.setUserQuotas(userId, caps, saved.revision), t("user_quota_saved")))
       : await run(() => api.clearUserQuotas(userId), t("user_quota_cleared"));
     if (stored) quotas.reload();
   }
@@ -103,7 +104,7 @@ export function UserQuotaCard({ userId }: { userId: string }) {
         {message && <MessageLine kind={message.kind} message={message.text} />}
       </CardContent>
       <CardFooter className="justify-end">
-        <Button size="sm" disabled={!dirty || (custom && !caps)} loading={busy} onClick={() => void save()}>
+        <Button size="sm" disabled={!dirty || quotas.loading || (custom && !caps)} loading={busy} onClick={() => void save()}>
           {!busy && <Save />}
           {t("user_quota_save")}
         </Button>

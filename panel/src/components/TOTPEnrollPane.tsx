@@ -13,9 +13,11 @@ import { useAsyncAction, useClipboard } from "@/lib/hooks";
 export function TOTPEnrollPane({
   onEnrolled,
   onDraftChange,
+  beginLabel,
 }: {
   onEnrolled: () => void | Promise<void>;
   onDraftChange?: (draft: boolean) => void;
+  beginLabel?: string;
 }) {
   const { t } = useTranslation("auth");
   const { run, busy, message } = useAsyncAction();
@@ -50,7 +52,7 @@ export function TOTPEnrollPane({
       <div className="space-y-2">
         <InlineError message={message?.text} />
         <Button type="button" variant="outline" loading={busy} onClick={() => void begin()}>
-          {t("setup_totp_begin")}
+          {beginLabel ?? t("setup_totp_begin")}
         </Button>
       </div>
     );

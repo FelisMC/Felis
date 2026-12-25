@@ -48,7 +48,8 @@ export function WorldBackupCard() {
   function request() {
     const params: Record<string, string> = {};
     if (stop) params.stop = "true";
-    if (!all) params.servers = chosen.join(",");
+    if (all) params.all = "true";
+    else params.servers = chosen.join(",");
     return host.start({ action: "backup-now", params, confirmMaintenance: stop });
   }
   return (
@@ -122,7 +123,7 @@ export function WorldBackupCard() {
           </div>
           <Switch id="world-backup-stop" checked={stop} disabled={host.busy} onCheckedChange={setStop} />
         </div>
-        <Button disabled={!host.available || host.busy || !ready} onClick={() => (stop ? setConfirming(true) : void request())}>
+        <Button disabled={!host.available || host.busy || !ready} onClick={() => (stop || all ? setConfirming(true) : void request())}>
           {host.starting ? <Loader2 className="animate-spin" /> : <Play />}
           {all || chosen.length === 0 ? t("world_backup_start") : t("world_backup_start_some", { count: chosen.length })}
         </Button>
@@ -132,8 +133,9 @@ export function WorldBackupCard() {
       <ConfirmDialog
         open={confirming}
         onOpenChange={setConfirming}
-        title={t("world_backup_stop_title")}
-        description={t("world_backup_stop_confirm")}
+        title={t(stop ? "world_backup_stop_title" : "world_backup_all_title")}
+        description={[all && t("world_backup_all_confirm"), stop && t("world_backup_stop_confirm")].filter(Boolean).join(" ")}
+        confirmVariant={stop ? "destructive" : "default"}
         confirmLabel={t("world_backup_start")}
         onConfirm={async () => { await request(); }}
       />

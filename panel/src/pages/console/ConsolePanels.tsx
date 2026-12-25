@@ -5,20 +5,21 @@ import { useTranslation } from "react-i18next";
 import { MAX_AUTO_RESTARTS, type StartFailure } from "@/components/phase.utils";
 import { DiagnosisAction, TechnicalDetails } from "@/components/TechnicalDetails";
 import { formatBytes, formatDuration } from "@/lib/format";
-import { cpuLimitMilli, cpuUsage, memoryLimit, memoryUsage } from "@/lib/resourceUsage";
-import { diagnoseHibernation, diagnoseStartup, type TechnicalDetailEntry } from "@/lib/serverDiagnosis";
+import { cpuLimitMilli, cpuUsage, limitsInForce, measuredDisk, memoryLimit, memoryUsage } from "@/lib/resourceUsage";
+import { diagnoseHibernation, diagnoseStartup, type HibernationDiagnosis, type TechnicalDetailEntry } from "@/lib/serverDiagnosis";
 import type { Phase, ServerHibernation, ServerStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const STRIP_CLASS = "shrink-0 space-y-2 border-b border-zinc-800 bg-zinc-900/70 px-4 py-3 text-sm text-zinc-300";
 const STRIP_BLOCKED_CLASS = "border-l-2 border-l-amber-500";
 
-type HibernationKind = "freezing" | "frozen" | "wake_blocked" | "waking";
+type HibernationKind = "freezing" | "frozen" | "waking" | HibernationDiagnosis["kind"];
 
 const HIBERNATION_ICONS: Record<HibernationKind, { Icon: LucideIcon; className: string }> = {
   freezing: { Icon: Loader2, className: "animate-spin text-primary" },
   frozen: { Icon: Snowflake, className: "text-indigo-300" },
   wake_blocked: { Icon: ShieldAlert, className: "text-amber-400" },
+  wake_blocked_cpu: { Icon: ShieldAlert, className: "text-amber-400" },
   waking: { Icon: Loader2, className: "animate-spin text-primary" },
 };
 
@@ -34,15 +35,17 @@ function percent(used: number | undefined, limit: number | null | undefined): nu
 
 export function LiveTelemetryStrip({ name, data, interactive }: { name: string; data: ServerStatus; interactive: boolean }) {
   const { t } = useTranslation("servers");
-  const cpuText = cpuUsage(t, data.cpuMilli, data.cpu);
-  const memText = memoryUsage(data.memoryBytes, data.memory);
-  const diskText = data.disk ? `${formatBytes(data.disk.usedBytes)} / ${formatBytes(data.disk.limitBytes)}` : "—";
+  const limits = limitsInForce(data);
+  const disk = measuredDisk(data.disk);
+  const cpuText = cpuUsage(t, data.cpuMilli, limits.cpu);
+  const memText = memoryUsage(data.memoryBytes, limits.memory);
+  const diskText = disk ? `${formatBytes(disk.usedBytes)} / ${formatBytes(disk.limitBytes)}` : "—";
   const playersText =
     data.phase === "Running" && !data.playerCountUnknown ? `${data.playersOnline} / ${data.playersMax}` : "—";
 
-  const cpuPct = percent(data.cpuMilli, cpuLimitMilli(data.cpu));
-  const memPct = percent(data.memoryBytes, memoryLimit(data.memory));
-  const diskPct = percent(data.disk?.usedBytes, data.disk?.limitBytes);
+  const cpuPct = percent(data.cpuMilli, cpuLimitMilli(limits.cpu));
+  const memPct = percent(data.memoryBytes, memoryLimit(limits.memory));
+  const diskPct = percent(disk?.usedBytes, disk?.limitBytes);
   const playerPct = data.phase === "Running" ? percent(data.playersOnline, data.playersMax) : 0;
 
   const cells = [
@@ -100,9 +103,8 @@ export function LiveTelemetryStrip({ name, data, interactive }: { name: string; 
   );
 }
 
-function useNotStreamingCopy(phase: Phase, waitingForContainer: boolean): { icon: LucideIcon; title: string; body: string; spin?: boolean } {
+function useNotStreamingCopy(phase: Phase): { icon: LucideIcon; title: string; body: string; spin?: boolean } {
   const { t } = useTranslation("servers");
-  if (waitingForContainer) return { icon: HelpCircle, title: t("logs_unavailable_title"), body: t("logs_unavailable_body") };
   switch (phase) {
     case "Starting":
       return {
@@ -117,12 +119,6 @@ function useNotStreamingCopy(phase: Phase, waitingForContainer: boolean): { icon
         title: t("server_asleep_title"),
         body: t("server_asleep_body"),
       };
-    case "Stopping":
-      return {
-        icon: Moon,
-        title: t("server_shutting_down_title"),
-        body: t("server_shutting_down_body"),
-      };
     default:
       return {
         icon: HelpCircle,
@@ -132,13 +128,26 @@ function useNotStreamingCopy(phase: Phase, waitingForContainer: boolean): { icon
   }
 }
 
-export function NotStreaming({ phase, waitingForContainer = false }: { phase: Phase; waitingForContainer?: boolean }) {
-  const { icon: Icon, title, body, spin } = useNotStreamingCopy(phase, waitingForContainer);
+export function NotStreaming({ phase }: { phase: Phase }) {
+  const { icon: Icon, title, body, spin } = useNotStreamingCopy(phase);
   return (
     <div className="flex max-w-md flex-col items-center gap-2 text-sm text-zinc-500">
       <Icon className={cn("h-5 w-5 text-zinc-600", spin && "animate-spin")} />
       <p className="font-medium text-zinc-300">{title}</p>
       <p>{body}</p>
+    </div>
+  );
+}
+
+export function StoppingStrip() {
+  const { t } = useTranslation("servers");
+  return (
+    <div role="status" className={STRIP_CLASS}>
+      <p className="flex items-center gap-2 font-medium text-zinc-100">
+        <Loader2 className="h-4 w-4 animate-spin text-primary" />
+        {t("server_shutting_down_title")}
+      </p>
+      <p>{t("server_shutting_down_body")}</p>
     </div>
   );
 }
@@ -194,36 +203,21 @@ export function StartupStrip({
   );
 }
 
-export function HibernationStrip({
-  name,
-  hibernation,
-  waking,
-  canManage,
-}: {
-  name: string;
-  hibernation: ServerHibernation;
-  waking: boolean;
-  canManage: boolean;
-}) {
+export function HibernationStrip({ hibernation, waking }: { hibernation: ServerHibernation; waking: boolean }) {
   const { t } = useTranslation("servers");
   const diagnosis = diagnoseHibernation(hibernation);
-  const blocked = !!diagnosis;
   const frozen = hibernation.stage === "Frozen" && !waking;
-  let kind: HibernationKind = "waking";
+  let kind: HibernationKind = diagnosis?.kind ?? "waking";
   if (hibernation.stage === "Freezing") kind = "freezing";
   else if (frozen) kind = "frozen";
-  else if (blocked) kind = "wake_blocked";
 
-  const { Icon, className: iconClass } = HIBERNATION_ICONS[blocked ? "wake_blocked" : kind];
+  const { Icon, className: iconClass } = HIBERNATION_ICONS[diagnosis?.kind ?? kind];
   return (
-    <div role="status" className={cn(STRIP_CLASS, blocked && STRIP_BLOCKED_CLASS)}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="flex items-center gap-2 font-medium text-zinc-100">
-          <Icon className={cn("h-4 w-4", iconClass)} />
-          {t(`hibernation_${kind}_title`)}
-        </p>
-        <DiagnosisAction serverName={name} actionKind={diagnosis?.actionKind} canManage={canManage} tone="console" />
-      </div>
+    <div role="status" className={cn(STRIP_CLASS, diagnosis && STRIP_BLOCKED_CLASS)}>
+      <p className="flex items-center gap-2 font-medium text-zinc-100">
+        <Icon className={cn("h-4 w-4", iconClass)} />
+        {t(`hibernation_${kind}_title`)}
+      </p>
       <p>{t(`hibernation_${kind}_body`, { size: formatBytes(hibernation.swappedBytes ?? 0) })}</p>
       {diagnosis && <TechnicalDetails tone="console" rawLine={diagnosis.rawLine} entries={diagnosis.details} />}
     </div>

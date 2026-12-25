@@ -40,7 +40,7 @@ export interface AsyncState<T> {
 export interface AsyncOptions {
   // Retain prior rows while filter or pagination dependencies reload.
   keepPrevious?: boolean;
-  /** Polling must not supersede a request that is still awaiting its timeout. */
+  /** A reload during a pending request runs once after it instead of superseding it. */
   coalesce?: boolean;
 }
 
@@ -60,43 +60,44 @@ export function useAsync<T>(
   { keepPrevious = false, coalesce = false }: AsyncOptions = {},
 ): AsyncState<T> {
   const [settled, setSettled] = useState<Settled<T> | null>(null);
-  const seq = useRef(0);
-  const inFlight = useRef<{ run: () => Promise<T>; ticket: number } | null>(null);
+  /** The request whose response counts; a response of any other request is dropped. */
+  const inFlight = useRef<{ run: () => Promise<T>; again: boolean } | null>(null);
 
   // eslint-disable-next-line react-hooks/exhaustive-deps -- Caller supplies explicit deps for fn.
   const run = useCallback(fn, deps);
 
   const reload = useCallback(() => {
-    if (coalesce && inFlight.current?.run === run) return;
-    const ticket = ++seq.current;
-    inFlight.current = { run, ticket };
-    setSettled((s) => ({
-      run,
-      data: s?.run === run || keepPrevious ? (s?.data ?? null) : null,
-      error: s?.run === run ? s.error : null,
-      updatedAt: s?.run === run ? s.updatedAt : null,
-      loading: true,
-    }));
-    run().then(
-      (d) => {
-        if (inFlight.current?.ticket === ticket) inFlight.current = null;
-        if (ticket === seq.current) setSettled({ run, data: d, error: null, loading: false, updatedAt: Date.now() });
-      },
-      (e) => {
-        if (inFlight.current?.ticket === ticket) inFlight.current = null;
-        if (ticket === seq.current) {
-          setSettled((s) => ({ run, data: s?.data ?? null, error: e, loading: false, updatedAt: s?.updatedAt ?? null }));
-        }
-      },
-    );
+    if (coalesce && inFlight.current?.run === run) {
+      inFlight.current.again = true;
+      return;
+    }
+    const start = () => {
+      const flight = { run, again: false };
+      inFlight.current = flight;
+      setSettled((s) => ({
+        run,
+        data: s?.run === run || keepPrevious ? (s?.data ?? null) : null,
+        error: s?.run === run ? s.error : null,
+        updatedAt: s?.run === run ? s.updatedAt : null,
+        loading: true,
+      }));
+      const settle = (next: (s: Settled<T> | null) => Settled<T>) => {
+        if (inFlight.current !== flight) return;
+        inFlight.current = null;
+        setSettled(next);
+        if (flight.again) start();
+      };
+      run().then(
+        (data) => settle(() => ({ run, data, error: null, loading: false, updatedAt: Date.now() })),
+        (error) => settle((s) => ({ run, data: s?.data ?? null, error, loading: false, updatedAt: s?.updatedAt ?? null })),
+      );
+    };
+    start();
   }, [run, keepPrevious, coalesce]);
 
   useEffect(() => {
     reload();
-    // Bumping the ticket on cleanup drops any response still in flight.
-    const tickets = seq;
     return () => {
-      tickets.current++;
       inFlight.current = null;
     };
   }, [reload]);
@@ -112,7 +113,15 @@ export function useAsync<T>(
   };
 }
 
+const unsavedGuards = new Set<string>();
+
+export function hasUnsavedChanges(): boolean {
+  return unsavedGuards.size > 0;
+}
+
+/** useUnsavedGuard asks before the tab closes or, through UnsavedPrompt, before another page opens while dirty. */
 export function useUnsavedGuard(dirty: boolean): void {
+  const id = useId();
   useEffect(() => {
     if (!dirty) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
@@ -120,9 +129,13 @@ export function useUnsavedGuard(dirty: boolean): void {
       // Older Chromium and Safari need returnValue set to show the prompt.
       e.returnValue = "";
     };
+    unsavedGuards.add(id);
     window.addEventListener("beforeunload", onBeforeUnload);
-    return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [dirty]);
+    return () => {
+      unsavedGuards.delete(id);
+      window.removeEventListener("beforeunload", onBeforeUnload);
+    };
+  }, [dirty, id]);
 }
 
 /** How often a server page rereads its status: fast while it waits on the server, slow otherwise. */

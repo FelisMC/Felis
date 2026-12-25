@@ -15,9 +15,11 @@ interface Props {
   onDismiss: (id: string) => void;
   /** Opens the list of files an extraction stopped short of replacing. */
   onConflicts: (op: FileOp) => void;
+  /** Ends a download from a URL that is still receiving. */
+  onCancel: (id: string) => void;
 }
 
-export function FileOps({ ops, error, onDismiss, onConflicts }: Props) {
+export function FileOps({ ops, error, onDismiss, onConflicts, onCancel }: Props) {
   const { t } = useTranslation("files");
   if (ops.length === 0 && error == null) return null;
 
@@ -30,14 +32,27 @@ export function FileOps({ ops, error, onDismiss, onConflicts }: Props) {
       )}
       <ul className="divide-y divide-border/60 px-4 py-1">
         {ops.map((op) => (
-          <OpRow key={op.id} op={op} onDismiss={() => onDismiss(op.id)} onConflicts={() => onConflicts(op)} />
+          <OpRow
+            key={op.id}
+            op={op}
+            onDismiss={() => onDismiss(op.id)}
+            onConflicts={() => onConflicts(op)}
+            onCancel={() => onCancel(op.id)}
+          />
         ))}
       </ul>
     </section>
   );
 }
 
-function OpRow({ op, onDismiss, onConflicts }: { op: FileOp; onDismiss: () => void; onConflicts: () => void }) {
+interface OpRowProps {
+  op: FileOp;
+  onDismiss: () => void;
+  onConflicts: () => void;
+  onCancel: () => void;
+}
+
+function OpRow({ op, onDismiss, onConflicts, onCancel }: OpRowProps) {
   const { t } = useTranslation("files");
   const title = t(`op_${op.op}`, { path: op.path });
   const Kind = op.op === "upload" ? Upload : FileArchive;
@@ -47,10 +62,10 @@ function OpRow({ op, onDismiss, onConflicts }: { op: FileOp; onDismiss: () => vo
   const conflicts = op.state === "failed" && failure.code === "file_exists" && op.op !== "upload";
 
   let status: string;
-  if (op.state === "running") {
-    status = counted
-      ? t("op_progress", { done: formatBytes(op.done), total: formatBytes(op.total), percent })
-      : t("op_preparing");
+  if (op.state === "running" && counted) {
+    status = t("op_progress", { done: formatBytes(op.done), total: formatBytes(op.total), percent });
+  } else if (op.state === "running") {
+    status = op.done > 0 ? t("op_progress_unsized", { done: formatBytes(op.done) }) : t("op_preparing");
   } else if (op.state === "succeeded") {
     if (op.op === "unzip") {
       status = t("op_unzip_done", { count: op.files ?? 0, bytes: formatBytes(op.bytes ?? 0) });
@@ -111,6 +126,11 @@ function OpRow({ op, onDismiss, onConflicts }: { op: FileOp; onDismiss: () => vo
             </div>
           )}
         </div>
+        {op.receiving && (
+          <Button size="sm" variant="outline" className="h-7 shrink-0 text-xs" onClick={onCancel}>
+            {t("op_cancel")}
+          </Button>
+        )}
         {op.state !== "running" && (
           <div className="flex shrink-0 items-center gap-1">
             {conflicts && (

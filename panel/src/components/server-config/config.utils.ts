@@ -1,6 +1,7 @@
 import type { TFunction } from "i18next";
 import { EMPTY_SOFTWARE,LOADERS, softwareReady, softwareRequest, type SoftwareChoice } from "@/components/software.utils";
 import { gibQuantity, isWholeGiB, parseGiB } from "@/components/gib.utils";
+import { imageReady } from "@/components/image.utils";
 import type { api } from "@/lib/api";
 import { MAX_SERVER_TAGS, mergeTags, tagIssue } from "@/lib/tags";
 import type {
@@ -8,6 +9,7 @@ import type {
   IdleAction,
   ServerExtraPort,
   ServerNotify,
+  ServerSettingsBase,
   ServerSoftware,
   ServerStartupSettings,
 } from "@/lib/types";
@@ -61,6 +63,25 @@ export interface EditServerForm {
   startTimeout: string;
 }
 
+export const sameValue = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** rebase takes over newly stored values for every field that still equals the one it started from. */
+export function rebase<T extends object>(edited: T, stored: T, next: T): T {
+  const kept = (Object.keys(next) as (keyof T)[]).filter((key) => !sameValue(edited[key], stored[key]));
+  return { ...next, ...Object.fromEntries(kept.map((key) => [key, edited[key]])) };
+}
+
+/** rebaseForm takes over newly stored values for every field the user has not edited. */
+export function rebaseForm(form: EditServerForm, stored: EditServerForm, next: EditServerForm): EditServerForm {
+  return { ...rebase(form, stored, next), notify: rebase(form.notify, stored.notify, next.notify) };
+}
+
+/** rebaseStored keeps the tags an edit started from, so a save can tell whether somebody else changed them. */
+export function rebaseStored(form: EditServerForm, stored: EditServerForm, next: EditServerForm): EditServerForm {
+  const tagsEdited = !sameValue(form.tags, stored.tags) && !sameValue(form.tags, next.tags);
+  return tagsEdited ? { ...next, tags: stored.tags } : next;
+}
+
 export const MAX_CRASH_RESTARTS = 20;
 export const MAX_START_TIMEOUT_MINUTES = 60;
 
@@ -101,6 +122,11 @@ export function softwareSummary(
   if (s.type === "custom") return s.jar ? `${name} · ${s.jar}` : name;
   const build = s.build && t(LOADERS.includes(s.type) ? "software_summary_loader" : "software_summary_build", { id: s.build });
   return [name, s.minecraftVersion, build].filter(Boolean).join(" ");
+}
+
+export function forwardingLabelKey(legacyForwarding: boolean, software?: ServerSoftware): string {
+  if (legacyForwarding) return "forwarding_legacy";
+  return software?.forwarding === "none" ? "software_identity_none_badge" : "forwarding_modern";
 }
 
 export function extraPortsValid(extraPorts: ServerExtraPort[]): boolean {
@@ -223,7 +249,7 @@ export function evaluateServerFormState(input: {
     (!startTimeoutChanged || startTimeout !== null) &&
     (!input.extraPortsChanged || input.extraPortsOk) &&
     !input.submitting &&
-    (!imageChanged || input.imageConfirmed) &&
+    (!imageChanged || (imageReady(input.form.image) && input.imageConfirmed)) &&
     (!softwareMoves || input.softwareConfirmed) &&
     (!softwareChanged || !!input.currentSoftware || input.eula);
 
@@ -283,9 +309,11 @@ export function buildServerPatchPayload(input: {
   extraPortsChanged: boolean;
   extraPorts: ServerExtraPort[];
   startupChanges: Partial<ServerStartupSettings>;
+  settingsBase: ServerSettingsBase;
 }): Parameters<typeof api.patchServer>[1] {
   const payload: Parameters<typeof api.patchServer>[1] = { ...input.startupChanges };
   if (input.extraPortsChanged) payload.extraPorts = input.extraPorts;
+  if (Object.keys(input.settingsBase).length > 0) payload.base = input.settingsBase;
   if (input.displayName !== input.currentDisplayName) payload.displayName = input.displayName;
   if (!input.systemService && input.form.autostartPolicy !== input.currentPolicy) {
     payload.autostartPolicy = input.form.autostartPolicy;

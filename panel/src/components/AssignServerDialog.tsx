@@ -8,7 +8,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { api, humanizeError } from "@/lib/api";
+import { api, errorCode, humanizeError } from "@/lib/api";
 import { useAsync, useSearchDebounce } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 import type { QuotaExcess } from "@/lib/types";
@@ -53,6 +53,13 @@ export function AssignServerDialog({ open, onOpenChange, server, user, onAssigne
   );
 }
 
+/** previewAssignment also names the present owner, whom an open page may still show wrongly. */
+async function previewAssignment(serverName: string, userId: string) {
+  const change = await api.previewServerAssignment(serverName, userId);
+  const owner = change.owner_id && (await api.getUser(change.owner_id).then(userIdentity, () => change.owner_id));
+  return { ...change, owner };
+}
+
 function AssignForm({
   server,
   user,
@@ -75,7 +82,7 @@ function AssignForm({
   const assignee = user ?? pickedUser;
 
   const preview = useAsync(
-    () => (target && assignee ? api.previewServerAssignment(target.name, assignee.id) : Promise.resolve(null)),
+    () => (target && assignee ? previewAssignment(target.name, assignee.id) : Promise.resolve(null)),
     [target?.name, assignee?.id],
   );
   const over = preview.data?.over ?? [];
@@ -91,12 +98,20 @@ function AssignForm({
     setBusy(true);
     setError(null);
     try {
-      await api.assignServer(target.name, { user_id: assignee.id, allow_over_quota: over.length > 0 && allowOver });
+      await api.assignServer(target.name, {
+        user_id: assignee.id,
+        expected_owner_id: preview.data.owner_id,
+        allow_over_quota: over.length > 0 && allowOver,
+      });
       toast.success(t("assign_done", { server: target.label, user: assignee.label }));
       onClose();
       onAssigned();
     } catch (e) {
       setError(humanizeError(e));
+      if (errorCode(e) === "conflict") {
+        setAllowOver(false);
+        preview.reload();
+      }
     } finally {
       setBusy(false);
     }
@@ -108,7 +123,6 @@ function AssignForm({
     if (resource === "cpu_milli") return t("user_quota_cores", { n: round(n / 1000) });
     return t("user_quota_gb", { n: round(n / 1024) });
   };
-  const from = preview.data ? target?.owner || preview.data.owner_id : "";
 
   return (
     <div className="grid gap-4">
@@ -144,7 +158,7 @@ function AssignForm({
       {target && assignee && preview.data && (
         <p className="text-sm">
           {preview.data.owner_id
-            ? t("assign_change", { server: target.label, from, to: assignee.label })
+            ? t("assign_change", { server: target.label, from: preview.data.owner, to: assignee.label })
             : t("assign_from_unclaimed", { server: target.label, to: assignee.label })}
         </p>
       )}
@@ -173,7 +187,7 @@ function AssignForm({
         onCancel={onClose}
         onConfirm={() => void assign()}
         loading={busy}
-        disabled={!preview.data || (over.length > 0 && !allowOver)}
+        disabled={!preview.data || preview.loading || (over.length > 0 && !allowOver)}
         cancelLabel={t("common:cancel")}
         confirmLabel={t("assign_confirm")}
         confirmVariant="default"

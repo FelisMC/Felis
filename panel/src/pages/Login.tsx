@@ -7,8 +7,9 @@ import { Card, CardContent } from "@/components/ui/card";
 import { useTier } from "@/lib/tier";
 import { useBranding } from "@/lib/branding";
 import { loginReturnPath } from "@/lib/auth";
-import { api, humanizeError } from "@/lib/api";
+import { api, humanizeError, isTransient } from "@/lib/api";
 import { entryAddress, loadConfig } from "@/lib/config";
+import { STATUS_POLL_FAST_MS, useAsync, usePolling } from "@/lib/hooks";
 import { requestAssertion } from "@/lib/passkey";
 import type { ApiError, PlatformMode } from "@/lib/types";
 import { opLoginDeadline, useOpLoginPoll } from "@/lib/opLoginPoll";
@@ -18,7 +19,9 @@ import { BindLinkedNotice, LoginBindForm, LoginPasswordForm, LoginTOTPForm } fro
 import { NoOwnerNotice } from "./login/NoOwnerNotice";
 
 export function Login() {
-  const { loading, identity, refresh } = useTier();
+  const { loading, identity, refresh, sessionEnded: identityEnded } = useTier();
+  // An ended session keeps its identity while a page holds unsaved edits.
+  const signedIn = identity !== null && !identityEnded;
   const navigate = useNavigate();
   const { t } = useTranslation("auth");
   const { name } = useBranding();
@@ -31,7 +34,6 @@ export function Login() {
   const [activeTab, setActiveTab] = useState<"main" | "bind" | "op" | "totp" | "password">("main");
   const [totpCode, setTotpCode] = useState("");
   const [ownerPassword, setOwnerPassword] = useState("");
-  const [methods, setMethods] = useState<string[] | null>(null);
   const [email, setEmail] = useState("");
   const [otpCode, setOtpCode] = useState("");
   const [otpSent, setOtpSent] = useState(false);
@@ -49,6 +51,9 @@ export function Login() {
   const [joinAddr, setJoinAddr] = useState("");
   const [ownerBound, setOwnerBound] = useState<boolean | null | undefined>(undefined);
   const [platformMode, setPlatformMode] = useState<PlatformMode>("community");
+  const loginOptions = useAsync(() => api.authOptions("owner@check.local"), []);
+  usePolling(loginOptions.reload, isTransient(loginOptions.error) ? STATUS_POLL_FAST_MS : null);
+  const optionsPending = !loginOptions.data && !loginOptions.error;
 
   useEffect(() => {
     if (countdown <= 0) return;
@@ -69,10 +74,6 @@ export function Login() {
 
   useEffect(() => {
     let alive = true;
-    api.authOptions("owner@check.local").then(
-      (res) => { if (alive) setMethods(res.methods); },
-      () => {},
-    );
     api.authOwnerStatus().then(
       (res) => {
         if (!alive) return;
@@ -88,8 +89,8 @@ export function Login() {
 
   const opPoll = useOpLoginPoll(opRequestId, opDeadline);
 
-  // Wait for identity and owner detection before displaying sign-in choices.
-  if (loading || (!identity && ownerBound === undefined)) {
+  // Wait for identity, owner detection and the offered methods before displaying sign-in choices.
+  if (loading || (!signedIn && (ownerBound === undefined || optionsPending))) {
     return (
       <AuthLayout title={name}>
         <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
@@ -99,9 +100,14 @@ export function Login() {
       </AuthLayout>
     );
   }
-  if (identity) return <Navigate to={next} replace />;
+  if (signedIn) return <Navigate to={next} replace />;
   if (ownerBound === false) {
-    return <NoOwnerNotice onBound={() => setOwnerBound(true)} />;
+    // Binding the Owner enables local sign-in, which the first read of the methods found disabled.
+    const onBound = () => {
+      loginOptions.reload();
+      setOwnerBound(true);
+    };
+    return <NoOwnerNotice onBound={onBound} />;
   }
 
   async function handleBindSubmit(e: SubmitEvent) {
@@ -138,6 +144,13 @@ export function Login() {
     } finally {
       setSubmitting(false);
     }
+  }
+
+  function changeEmail() {
+    setOtpSent(false);
+    setOtpCode("");
+    setCountdown(0);
+    setError(null);
   }
 
   // Waits of an hour or more come only from the per-account sign-in limit.
@@ -259,9 +272,8 @@ export function Login() {
   }
 
   const teamMode = platformMode === "team";
-  // Until the server answers, every method stays on offer.
-  const offered = (method: string) => methods?.includes(method) ?? true;
-  const passwordEnabled = methods?.includes("password") === true;
+  // While the methods cannot be read, every method stays on offer.
+  const offered = (method: string) => loginOptions.data?.methods.includes(method) ?? true;
   let subtitleKey = "login_subtitle";
   if (isOpHost) {
     subtitleKey = "login_subtitle_op";
@@ -292,7 +304,7 @@ export function Login() {
           {activeTab === "main" && (
             <LoginMainPanel
               isOpHost={isOpHost}
-              passwordEnabled={passwordEnabled}
+              passwordEnabled={offered("password")}
               emailEnabled={offered("email_otp")}
               passkeyEnabled={offered("passkey")}
               totpEnabled={offered("totp")}
@@ -305,6 +317,7 @@ export function Login() {
               submitting={submitting}
               error={error}
               onSendOtp={() => void handleSendOtp()}
+              onChangeEmail={changeEmail}
               onEmailSubmit={(e) => void handleEmailSubmit(e)}
               onPasskeyLogin={() => void handlePasskeyLoginClick()}
               onSwitchTab={switchTab}
@@ -324,7 +337,7 @@ export function Login() {
             />
           )}
 
-          {activeTab === "password" && passwordEnabled && (
+          {activeTab === "password" && (
             <LoginPasswordForm
               email={email}
               onEmailChange={setEmail}

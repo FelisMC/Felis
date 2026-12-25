@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, type ReactNode } from "react";
+import { useState, useEffect, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { splitImageRef } from "@/lib/format";
@@ -9,11 +9,9 @@ import { useTier } from "@/lib/tier";
 import type { AutostartPolicy, IdleAction, Phase, ServerExtraPort, ServerNotify, ServerSoftware } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { quantityGiB } from "@/components/gib.utils";
-import { EMPTY_SOFTWARE, type SoftwareChoice } from "@/components/software.utils";
 import {
   applyCommaTagDraft,
   buildServerPatchPayload,
-  choiceOf,
   DEFAULT_NOTIFY,
   evaluateServerFormState,
   evaluateTagDraft,
@@ -29,6 +27,8 @@ import { RuntimeSettingsSection } from "./server-config/RuntimeSettingsSection";
 import { ServerConfigFooter } from "./server-config/ServerConfigFooter";
 import { InDialog } from "./server-config/SettingsLayout";
 import { useServerConfigSave } from "./server-config/useServerConfigSave";
+import { useServerForm } from "./server-config/useServerForm";
+import { useSoftwareDraft } from "./server-config/useSoftwareDraft";
 import { useStartupDraft } from "./server-config/useStartupDraft";
 
 export interface ServerConfigProps {
@@ -48,6 +48,7 @@ export interface ServerConfigProps {
   playerCountUnknown?: boolean;
   /** What the server runs from the runtime image; absent for a server image. */
   currentSoftware?: ServerSoftware;
+  legacyForwarding?: boolean;
   currentResume?: boolean;
   currentCrashRestart?: boolean;
   currentMaxCrashRestarts?: number;
@@ -76,6 +77,7 @@ export function ServerConfigForm({
   currentIdleAction = "hibernate",
   playerCountUnknown = false,
   currentSoftware,
+  legacyForwarding = false,
   currentResume = true,
   currentCrashRestart = true,
   currentMaxCrashRestarts = 3,
@@ -88,17 +90,18 @@ export function ServerConfigForm({
   inDialog = false,
   onDone,
   network,
+  resourcesHint,
 }: ServerConfigProps & {
   inDialog?: boolean;
   /** onDone closes the dialog after a save or a cancel. */
   onDone?: () => void;
   /** network adds rows the page manages itself to the network section. */
   network?: ReactNode;
+  resourcesHint?: string;
 }) {
   const currentIdleStop = String(currentIdleStopSeconds);
   const currentMaxCrash = String(currentMaxCrashRestarts);
   const currentStartTimeout = startTimeoutText(currentStartTimeoutSeconds);
-  const { started: notifyStarted, stopped: notifyStopped, problems: notifyProblems } = currentNotify;
   const { t } = useTranslation("servers");
   const { features } = useFeatures();
   const teamMode = features.mode === "team";
@@ -113,18 +116,17 @@ export function ServerConfigForm({
   const ownerName = ownerRow?.owner ?? "";
   const ownerLabel = resolveOwnerLabel(ownerName, fleet.loading, !!fleet.data, ownerRow?.ownerUnknown, !!ownerRow, t);
 
-  const [source, setSource] = useState<"software" | "image">(currentSoftware ? "software" : "image");
-  const [changingSoftware, setChangingSoftware] = useState(false);
-  const [software, setSoftware] = useState<SoftwareChoice>(choiceOf(currentSoftware));
-  const [softwareConfirmed, setSoftwareConfirmed] = useState(false);
-  const [eula, setEula] = useState(false);
-  const [jarFile, setJarFile] = useState<File | null>(null);
+  const {
+    source, setSource, changingSoftware, setChangingSoftware, software, setSoftware, softwareConfirmed, setSoftwareConfirmed,
+    imageConfirmed, setImageConfirmed, eula, setEula, jarFile, setJarFile, resetSoftware,
+  } = useSoftwareDraft(serverName, currentImage, currentSoftware);
 
   const currentMemoryGiB = quantityGiB(currentMemory);
   const currentStorageGiB = quantityGiB(currentStorage);
   const tagsKey = JSON.stringify(currentTags);
   const [tagDraft, setTagDraft] = useState("");
-  const [form, setForm] = useState<EditServerForm>({
+  useEffect(() => setTagDraft(""), [serverName]);
+  const { form, tagsBase, setField, discardForm, commitForm } = useServerForm(serverName, {
     displayName: currentDisplayName,
     tags: currentTags,
     autostartPolicy: currentPolicy,
@@ -137,51 +139,24 @@ export function ServerConfigForm({
     resume: currentResume,
     crashRestart: currentCrashRestart,
     maxCrash: currentMaxCrash,
-    notify: { started: notifyStarted, stopped: notifyStopped, problems: notifyProblems },
+    notify: currentNotify,
     startTimeout: currentStartTimeout,
   });
-  const [imageConfirmed, setImageConfirmed] = useState(false);
 
   const drafts = useStartupDraft(serverName, currentExtraPorts);
   const { error, setError, submitting, uploaded, executeSave } = useServerConfigSave(serverName);
 
-  const softwareKey = currentSoftware ? JSON.stringify(choiceOf(currentSoftware)) : "";
-  const resetForm = useCallback(() => {
-    setForm({
-      displayName: currentDisplayName,
-      tags: JSON.parse(tagsKey) as string[],
-      autostartPolicy: currentPolicy,
-      image: currentImage,
-      memory: currentMemoryGiB,
-      storage: currentStorageGiB,
-      cpu: currentCpu,
-      idleStop: currentIdleStop,
-      idleAction: currentIdleAction,
-      resume: currentResume,
-      crashRestart: currentCrashRestart,
-      maxCrash: currentMaxCrash,
-      notify: { started: notifyStarted, stopped: notifyStopped, problems: notifyProblems },
-      startTimeout: currentStartTimeout,
-    });
+  function set<K extends keyof EditServerForm>(k: K, v: EditServerForm[K]) {
+    setField(k, v);
+    if (k === "image") setImageConfirmed(false);
+  }
+
+  function discard() {
+    discardForm();
+    resetSoftware();
+    drafts.discardDrafts();
     setTagDraft("");
     setError(null);
-    setImageConfirmed(false);
-    setSource(softwareKey ? "software" : "image");
-    setChangingSoftware(false);
-    setSoftware(softwareKey ? (JSON.parse(softwareKey) as SoftwareChoice) : EMPTY_SOFTWARE);
-    setSoftwareConfirmed(false);
-    setEula(false);
-    setJarFile(null);
-  }, [
-    currentDisplayName, tagsKey, currentPolicy, currentImage, currentMemoryGiB, currentStorageGiB,
-    currentCpu, currentIdleStop, currentIdleAction, softwareKey, currentResume, currentCrashRestart,
-    currentMaxCrash, notifyStarted, notifyStopped, notifyProblems, currentStartTimeout, setError,
-  ]);
-  useEffect(() => resetForm(), [resetForm]);
-
-  function set<K extends keyof EditServerForm>(k: K, v: EditServerForm[K]) {
-    setForm((f) => ({ ...f, [k]: v }));
-    if (k === "image") setImageConfirmed(false);
   }
 
   const enabledImages = (images.data ?? []).filter((i) => i.enabled);
@@ -252,16 +227,26 @@ export function ServerConfigForm({
       extraPortsChanged: drafts.extraPortsChanged,
       extraPorts: drafts.extraPorts,
       startupChanges: drafts.startupChanges,
+      settingsBase: drafts.settingsBase,
     });
+    if (state.canSubmit && tagsChanged) {
+      set("tags", nextTags);
+      setTagDraft("");
+    }
     await executeSave({
       canSubmit: state.canSubmit,
       tagsChanged,
       nextTags,
+      tagsBase,
       jarUpload: state.jarUpload,
       jarPath: software.jar.trim(),
       admin,
       payload,
-      onCommitted: drafts.commitDrafts,
+      onCommitted: () => {
+        commitForm({ ...form, tags: nextTags });
+        drafts.commitDrafts();
+        resetSoftware();
+      },
       onDone,
       onUpdated,
     });
@@ -301,6 +286,7 @@ export function ServerConfigForm({
           onSourceChange={setSource}
           onChangingSoftwareChange={setChangingSoftware}
           currentSoftware={currentSoftware}
+          legacyForwarding={legacyForwarding}
           pickingSoftware={state.pickingSoftware}
           software={software}
           onSoftwareChange={setSoftware}
@@ -336,6 +322,7 @@ export function ServerConfigForm({
           maxCrashChanged={state.maxCrashChanged}
           maxCrash={state.maxCrash}
           startTimeoutOk={!state.startTimeoutChanged || state.startTimeout !== null}
+          resourcesHint={resourcesHint}
         />
 
         <NetworkAndStartupSection
@@ -352,10 +339,7 @@ export function ServerConfigForm({
           onSetPortDraft={drafts.setPortDraft}
           startupId={drafts.startupId}
           startupOpen={drafts.startupOpen}
-          onToggleStartupOpen={() => {
-            drafts.setStartupOpen(!drafts.startupOpen);
-            if (!drafts.startupOpen && !drafts.currentStartup) void drafts.loadStartup();
-          }}
+          onToggleStartupOpen={drafts.toggleStartup}
           currentStartupDraft={drafts.currentStartup?.draft ?? null}
           startupLoading={drafts.startupLoading}
           startupError={drafts.startupError}
@@ -382,7 +366,7 @@ export function ServerConfigForm({
           submitting={submitting}
           hasChanges={state.hasChanges}
           onDone={onDone}
-          onDiscard={() => { resetForm(); drafts.discardDrafts(); }}
+          onDiscard={discard}
           onSubmit={() => void submit()}
         />
       </div>

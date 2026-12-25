@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
-import { BookOpen, Loader2, MessageSquare, RotateCw, Save, Shield, Sun, type LucideIcon } from "lucide-react";
+import { Loader2, MessageSquare, MessageSquareText, RotateCw, Save, Shield, Sun, type LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { EditConflict } from "@/components/EditConflict";
 import { InlineError, MessageLine } from "@/components/MessageLine";
 import { SUBMITTED_HOLD_MS } from "@/components/PowerButton";
+import { sameValue } from "@/components/server-config/config.utils";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { SettingToggleRow } from "@/components/ui/form-field";
@@ -12,7 +14,8 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { api, humanizeError } from "@/lib/api";
+import { api, errorCode, humanizeError } from "@/lib/api";
+import { diskBlockedText } from "@/lib/diskRefusal";
 import {
   experienceValid,
   LOBBY_GROUPS,
@@ -25,12 +28,13 @@ import {
 import { useAsync, useUnsavedGuard } from "@/lib/hooks";
 import type { ServerStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { rebaseExperience } from "./experience.utils";
 
 const GROUP_ICONS: Record<string, LucideIcon> = {
   appearance: MessageSquare,
   players: Shield,
   world: Sun,
-  loginBook: BookOpen,
+  loginNotice: MessageSquareText,
 };
 
 function ExperienceFieldControl({
@@ -123,10 +127,11 @@ export function ExperienceSettings({
   const { t } = useTranslation("lobby");
   const groups = name === "login" ? LOGIN_GROUPS : LOBBY_GROUPS;
   const query = useAsync(() => readExperience(name, groups), [name]);
-  const [draft, setDraft] = useState<{ values: Experience; original: string; sha256: string; damaged: boolean } | null>(
+  const [draft, setDraft] = useState<{ values: Experience; base: Experience; sha256: string; damaged: boolean } | null>(
     null,
   );
-  const [saving, setSaving] = useState(false);
+  const [busy, setBusy] = useState<"read" | "save" | null>(null);
+  const [conflict, setConflict] = useState(false);
   const [needsRestart, setNeedsRestart] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const [confirmRestart, setConfirmRestart] = useState(false);
@@ -144,33 +149,53 @@ export function ExperienceSettings({
   }, [running, restarting]);
 
   useEffect(() => {
-    if (query.data && !draft) {
-      // Mark damaged files dirty until explicitly re-saved cleanly.
-      setDraft({ ...query.data, original: query.data.damaged ? "" : JSON.stringify(query.data.values) });
-    }
+    if (query.data && !draft) setDraft({ ...query.data, base: query.data.values });
   }, [query.data, draft]);
 
-  const dirty = draft !== null && JSON.stringify(draft.values) !== draft.original;
-  useUnsavedGuard(dirty);
-  useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
+  const edited = draft !== null && !sameValue(draft.values, draft.base);
+  // A damaged file stays unsaved until a save replaces it.
+  const dirty = edited || draft?.damaged === true;
+  const valid = draft !== null && experienceValid(draft.values, groups);
+  const locked = !draft || busy !== null || restarting;
+  useUnsavedGuard(edited);
+  useEffect(() => onDirtyChange(edited), [edited, onDirtyChange]);
 
   function setValue(key: string, value: unknown) {
     setDraft((current) => current && { ...current, values: { ...current.values, [key]: value } });
   }
 
-  async function save() {
-    if (!draft || saving || !experienceValid(draft.values, groups)) return;
-    setSaving(true);
+  async function save(overwrite = false) {
+    if (!draft || busy || !valid) return;
+    setBusy("save");
     setMessage(null);
     try {
-      const sha256 = await writeExperience(name, draft.values, draft.sha256);
-      setDraft({ ...draft, original: JSON.stringify(draft.values), sha256, damaged: false });
+      const latest = overwrite ? await readExperience(name, groups) : null;
+      const values = latest ? rebaseExperience(draft.values, draft.base, latest.values) : draft.values;
+      const sha256 = await writeExperience(name, values, latest ? latest.sha256 : draft.sha256);
+      setDraft({ values, base: values, sha256, damaged: false });
+      setConflict(false);
       setNeedsRestart(true);
       setMessage({ kind: "success", text: t("saved") });
     } catch (error) {
+      if (["file_changed", "file_exists"].includes(errorCode(error) ?? "")) setConflict(true);
+      else setMessage({ kind: "error", text: humanizeError(error) });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function loadLatest() {
+    if (busy) return;
+    setBusy("read");
+    setMessage(null);
+    try {
+      const latest = await readExperience(name, groups);
+      setDraft({ ...latest, base: latest.values });
+      setConflict(false);
+    } catch (error) {
       setMessage({ kind: "error", text: humanizeError(error) });
     } finally {
-      setSaving(false);
+      setBusy(null);
     }
   }
 
@@ -243,31 +268,33 @@ export function ExperienceSettings({
                         field={field}
                         value={value}
                         loading={!draft && query.loading}
-                        disabled={!draft || saving || restarting}
+                        disabled={locked}
                         onChange={(next) => setValue(field.key, next)}
                       />
                     </div>
                   );
                 })}
               </div>
-              <div className={cn("grid gap-x-6 border-t border-border/60", switches.length > 1 && "sm:grid-cols-2")}>
-                {switches.map((field) => (
-                  <SettingToggleRow
-                    key={field.key}
-                    id={`experience-${field.key}`}
-                    className="py-3"
-                    label={t(field.key)}
-                    control={
-                      <Switch
-                        id={`experience-${field.key}`}
-                        checked={draft ? ((draft.values[field.key] ?? field.value) as boolean) : false}
-                        onCheckedChange={(value) => setValue(field.key, value)}
-                        disabled={!draft || saving || restarting}
-                      />
-                    }
-                  />
-                ))}
-              </div>
+              {switches.length > 0 && (
+                <div className={cn("grid gap-x-6 border-t border-border/60", switches.length > 1 && "sm:grid-cols-2")}>
+                  {switches.map((field) => (
+                    <SettingToggleRow
+                      key={field.key}
+                      id={`experience-${field.key}`}
+                      className="py-3"
+                      label={t(field.key)}
+                      control={
+                        <Switch
+                          id={`experience-${field.key}`}
+                          checked={draft ? ((draft.values[field.key] ?? field.value) as boolean) : false}
+                          onCheckedChange={(value) => setValue(field.key, value)}
+                          disabled={locked}
+                        />
+                      }
+                    />
+                  ))}
+                </div>
+              )}
             </CardContent>
           </Card>
         );
@@ -275,8 +302,18 @@ export function ExperienceSettings({
       <p className="text-sm text-muted-foreground">
         {t(name === "login" ? "login_settings_hint" : "lobby_settings_hint")}
       </p>
+      {conflict && (
+        <EditConflict
+          title={t("files:conflict_title")}
+          body={t("files:paper_global_conflict")}
+          busy={locked}
+          valid={valid}
+          onLoadLatest={() => void loadLatest()}
+          onOverwrite={() => void save(true)}
+        />
+      )}
       {message && <MessageLine kind={message.kind} message={message.text} />}
-      {draft && !experienceValid(draft.values, groups) && <InlineError message={t("invalid_values")} />}
+      {draft && !valid && <InlineError message={t("invalid_values")} />}
       <Card className={cn(needsRestart && "border-amber-500/30 bg-amber-500/5")}>
         <CardFooter className="border-t-0">
           <p className={cn("text-xs", needsRestart ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground")}>
@@ -285,7 +322,7 @@ export function ExperienceSettings({
           <div className="flex flex-wrap gap-2">
             <Button
               variant="outline"
-              disabled={!draft || !running || dirty || saving || restarting || server?.diskFull}
+              disabled={locked || !running || dirty || server?.diskFull}
               onClick={() => {
                 if ((server?.playersOnline ?? 0) > 0 || server?.playerCountUnknown) setConfirmRestart(true);
                 else void restart().catch((error) => setMessage({ kind: "error", text: humanizeError(error) }));
@@ -294,19 +331,16 @@ export function ExperienceSettings({
               <RotateCw className={cn(restarting && "animate-spin")} />
               {t(restarting ? "restarting" : "restart")}
             </Button>
-            <Button
-              onClick={() => void save()}
-              disabled={!draft || !dirty || saving || restarting || !experienceValid(draft.values, groups)}
-            >
+            <Button onClick={() => void save()} disabled={locked || conflict || !dirty || !valid}>
               <Save className="h-4 w-4" />
-              {t(saving ? "saving" : "save")}
+              {t(busy === "save" ? "saving" : "save")}
             </Button>
           </div>
         </CardFooter>
       </Card>
       {server?.diskFull && (
         <p role="status" className="text-xs text-destructive">
-          {t("servers:disk_full_blocked")}
+          {diskBlockedText(server.disk, t)}
         </p>
       )}
       <ConfirmDialog

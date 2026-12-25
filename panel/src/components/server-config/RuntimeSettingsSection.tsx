@@ -38,6 +38,7 @@ export function RuntimeSettingsSection({
   maxCrashChanged,
   maxCrash,
   startTimeoutOk,
+  resourcesHint,
 }: {
   systemService: boolean;
   form: EditServerForm;
@@ -54,12 +55,13 @@ export function RuntimeSettingsSection({
   maxCrashChanged: boolean;
   maxCrash: number | null;
   startTimeoutOk: boolean;
+  resourcesHint?: string;
 }) {
   const { t } = useTranslation("servers");
 
   return (
     <>
-      <SettingsSection title={t("settings_section_resources")}>
+      <SettingsSection title={t("settings_section_resources")} description={resourcesHint}>
         <SettingRow
           label={t("create_server_memory")}
           htmlFor="edit-server-memory"

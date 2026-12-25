@@ -6,7 +6,7 @@ export type HostOverviewState = AsyncState<HostOverview>;
 export type AccessMode = "local" | "reverse-proxy" | "cloudflare";
 export const ACCESS_MODES: readonly AccessMode[] = ["local", "reverse-proxy", "cloudflare"];
 export const DNS_NAME_RE = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
-export const S3_ENDPOINT_RE = /^https?:\/\/[^\s"'\\]+$/;
+export const S3_ENDPOINT_RE = /^https?:\/\/[^\s"'\\/?#]+\/*$/;
 export const BUCKET_RE = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
 
 type HostnameIssue = "access_host_invalid" | "access_admin_host_required" | "access_admin_host_passkeys";

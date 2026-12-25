@@ -1,4 +1,4 @@
-import { Trash2 } from "lucide-react";
+import { Trash2, Upload } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { BuildStatusBadge } from "@/components/BuildStatusBadge";
 import { ExpandToggle } from "@/components/ExpandToggle";
@@ -21,6 +21,7 @@ export function MySubmissionRow({
   onRequestWithdraw,
   onCancelWithdraw,
   onConfirmWithdraw,
+  onContinueUpload,
 }: {
   sub: Submission;
   locale: string;
@@ -33,6 +34,7 @@ export function MySubmissionRow({
   onRequestWithdraw: () => void;
   onCancelWithdraw: () => void;
   onConfirmWithdraw: () => void;
+  onContinueUpload: () => void;
 }) {
   const { t } = useTranslation("submissions");
 
@@ -63,7 +65,7 @@ export function MySubmissionRow({
         </div>
 
         <div className="col-span-1 md:col-span-3 md:text-center">
-          <SubmissionStatusBadge status={sub.status} />
+          <SubmissionStatusBadge submission={sub} />
         </div>
 
         <div className="col-span-1 md:col-span-3 text-muted-foreground text-xs" title={formatAbsolute(sub.created_at, locale)}>
@@ -93,6 +95,16 @@ export function MySubmissionRow({
               </div>
             )}
           </div>
+
+          {sub.status === "pending_review" && !sub.context_sha256 && (
+            <div className="pt-2 border-t border-border/20 mt-2 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] text-muted-foreground/80">{t("awaiting_file_hint")}</span>
+              <Button variant="outline" size="sm" className="h-7 shrink-0" onClick={onContinueUpload}>
+                <Upload />
+                {t("resume_btn")}
+              </Button>
+            </div>
+          )}
 
           {sub.status === "pending_review" && (
             <div className="pt-2 border-t border-border/20 mt-2 flex flex-wrap items-center justify-between gap-2">

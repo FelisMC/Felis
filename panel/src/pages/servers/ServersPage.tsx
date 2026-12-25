@@ -56,6 +56,7 @@ export function ServersPage() {
         ? api.fleet().then((servers) => ({ kind: "fleet" as const, servers }))
         : api.myServers().then((servers) => ({ kind: "mine" as const, servers })),
     [isAdmin],
+    { coalesce: true },
   );
   const quota = useAsync(() => (isAdmin || teamMode ? Promise.resolve(null) : api.myServerQuota()), [isAdmin, teamMode]);
   const selfCreate =

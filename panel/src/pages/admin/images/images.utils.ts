@@ -9,7 +9,6 @@ export type ImageStatusFilter = "all" | "enabled" | "disabled";
 const SOURCE_KEYS: Record<string, string> = {
   built: "image_source_built",
   external: "image_source_external",
-  recommended: "image_source_recommended",
 };
 
 export function sourceLabel(source: string, t: TFunction): string {

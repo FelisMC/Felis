@@ -1,10 +1,12 @@
 import { Archive, Clock, Download, RotateCcw } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ErrorState } from "@/components/States";
 import { formatAbsolute, formatRelative } from "@/lib/format";
 import type { ServerJob } from "@/lib/types";
 import { ChainNote, JobStateBadge } from "./BackupRow";
+import { jobReason } from "./backups.utils";
 
 function backupJobIcon(kind: string) {
   if (kind === "restore") return <RotateCcw className="h-3.5 w-3.5 shrink-0 text-muted-foreground/60" />;
@@ -39,6 +41,11 @@ interface BackupJobHistoryCardProps {
   now: number;
   locale: string;
   onRetry: () => void;
+  onEndDownloads?: () => void;
+}
+
+function holdsVolume(j: ServerJob): boolean {
+  return j.state === "running" && (j.kind === "export_files" || j.kind === "export_world");
 }
 
 export function BackupJobHistoryCard({
@@ -47,6 +54,7 @@ export function BackupJobHistoryCard({
   now,
   locale,
   onRetry,
+  onEndDownloads,
 }: BackupJobHistoryCardProps) {
   const { t } = useTranslation("backups");
   if (error) return <ErrorState error={error} onRetry={onRetry} />;
@@ -64,6 +72,7 @@ export function BackupJobHistoryCard({
           <ul className="divide-y divide-border/50">
             {jobs.map((j) => {
               const at = j.started_at || j.finished_at;
+              const reason = jobReason(t, j);
               return (
                 <li key={j.name} className="flex items-start justify-between gap-3 py-2.5">
                   <div className="flex min-w-0 items-center gap-2">
@@ -77,9 +86,14 @@ export function BackupJobHistoryCard({
                   </div>
                   <div className="flex min-w-0 flex-col items-end gap-0.5">
                     <JobStateBadge state={j.state} />
-                    {j.state === "failed" && j.message && (
-                      <span className="max-w-88 truncate text-xs text-destructive" title={j.message}>
-                        {j.message}
+                    {onEndDownloads && holdsVolume(j) && (
+                      <Button variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={onEndDownloads}>
+                        {t("end_downloads")}
+                      </Button>
+                    )}
+                    {j.state === "failed" && reason && (
+                      <span className="max-w-88 truncate text-xs text-destructive" title={reason}>
+                        {reason}
                       </span>
                     )}
                     {j.then_restore && <ChainNote job={j} />}

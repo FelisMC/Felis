@@ -19,6 +19,12 @@ import { cn } from "@/lib/utils";
 
 const draftOf = ({ name, notice, show_powered_by }: BrandingSettings) => ({ name, notice, show_powered_by });
 
+/** Keeps the revision the form was loaded with when the text changed since, so saving reports the conflict. */
+function withImagesOf(next: BrandingSettings, before: BrandingSettings | null): BrandingSettings {
+  if (!before || JSON.stringify(draftOf(next)) === JSON.stringify(draftOf(before))) return next;
+  return { ...next, ...draftOf(before), revision: before.revision };
+}
+
 export function BrandingCard() {
   const { t } = useTranslation("admin");
   const live = useBranding();
@@ -41,7 +47,7 @@ export function BrandingCard() {
     const next = await images.run(change, t(done));
     setChanging(null);
     if (!next) return;
-    form.setSaved(next);
+    form.setSaved((before) => withImagesOf(next, before));
     refreshBranding();
   }
 

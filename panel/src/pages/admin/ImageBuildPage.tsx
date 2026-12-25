@@ -15,7 +15,7 @@ import type { Build } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { ImageBuildRow } from "./image-build/ImageBuildRow";
 import { TriggerBuildDialog } from "./image-build/TriggerBuildDialog";
-import { BUILD_ROW_GRID, isActive, PAGE_SIZE, POLL_MS, serverQuery } from "./image-build/imageBuild.utils";
+import { BUILD_ROW_GRID, isActive, PAGE_SIZE, POLL_MS, requestedBy, serverQuery } from "./image-build/imageBuild.utils";
 
 export function ImageBuildPage({ actionsHost }: { actionsHost: HTMLElement | null }) {
   const { t, i18n } = useTranslation("admin");
@@ -39,7 +39,7 @@ export function ImageBuildPage({ actionsHost }: { actionsHost: HTMLElement | nul
     () => api.listBuilds({ query: query || undefined, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE }),
     [query, page],
   );
-  const { data, error, reload } = useAsync(listBuilds, [listBuilds], { keepPrevious: true });
+  const { data, error, reload } = useAsync(listBuilds, [listBuilds], { keepPrevious: true, coalesce: true });
   const builds = useMemo(() => data?.builds ?? [], [data]);
 
   usePolling(reload, builds.some(isActive) ? POLL_MS : null);
@@ -107,7 +107,7 @@ export function ImageBuildPage({ actionsHost }: { actionsHost: HTMLElement | nul
               build={build}
               locale={locale}
               now={now}
-              isOwnBuild={identity?.email === build.requested_by}
+              isOwnBuild={requestedBy(build, identity)}
               logsOpen={activeLogBuildId === build.id}
               logsUrl={buildLogsStreamURL(apiBase, build.id)}
               onToggleLogs={() => setActiveLogBuildId(activeLogBuildId === build.id ? null : build.id)}

@@ -122,7 +122,8 @@ export function DistributedNodes({
     return map;
   }, [fleetUsage.data]);
 
-  const localControllerName = hostOverview?.host || fleetUsage.data?.nodes?.[0]?.name || "localhost";
+  const cluster = hostOverview?.host === "kubernetes";
+  const localControllerName = (!cluster && hostOverview?.host) || fleetUsage.data?.nodes?.[0]?.name || "localhost";
   const effectiveNodes = useMemo<ExecutionNode[]>(
     () => buildEffectiveNodes(mode, localControllerName, hostOverview?.version, buildVersion, nodes.data),
     [mode, localControllerName, hostOverview?.version, buildVersion, nodes.data],
@@ -197,13 +198,13 @@ export function DistributedNodes({
         </div>
         {showModeHeader && (
           <div className="flex flex-wrap items-center gap-2">
-            {isOwner && onSelectAction && mode === "distributed" && (
+            {isOwner && onSelectAction && (mode === "distributed" || (mode === "single" && cluster)) && (
               <Button type="button" size="sm" onClick={() => onSelectAction("join")}>
                 <Plus className="mr-1 h-3.5 w-3.5" />
                 {t("nodes_add_worker")}
               </Button>
             )}
-            {isOwner && onSelectAction && mode === "single" && (
+            {isOwner && onSelectAction && mode === "single" && !cluster && (
               <Button type="button" size="sm" onClick={() => onSelectAction("enable")}>
                 {t("nodes_enable_distributed")}
               </Button>

@@ -33,6 +33,7 @@ export function MySubmissionsPage() {
   const now = Date.now();
 
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [unfinished, setUnfinished] = useState<Submission | null>(null);
   const [confirmingWithdraw, setConfirmingWithdraw] = useState<string | null>(null);
   const [withdrawing, setWithdrawing] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -58,7 +59,10 @@ export function MySubmissionsPage() {
     });
   }, [submissionsEnabled, statusFilter, query, page]);
 
-  const { data, error: fetchError, loading, reload } = useAsync(listMine, [listMine], { keepPrevious: true });
+  const { data, error: fetchError, loading, reload } = useAsync(listMine, [listMine], {
+    keepPrevious: true,
+    coalesce: true,
+  });
   const submissions = useMemo<Submission[]>(() => data?.submissions ?? [], [data]);
   const matching = data?.total ?? 0;
   const building = submissions.some((s) => s.build_status === "pending" || s.build_status === "building");
@@ -76,6 +80,11 @@ export function MySubmissionsPage() {
 
   const filtering = query !== "" || statusFilter !== "all";
   useStepBackOnEmptyPage(!loading && data?.submissions.length === 0 && page > 1, setPage);
+
+  function openDialog(sub: Submission | null) {
+    setUnfinished(sub);
+    setDialogOpen(true);
+  }
 
   async function handleWithdraw(id: string) {
     if (withdrawing) return;
@@ -142,6 +151,7 @@ export function MySubmissionsPage() {
               onRequestWithdraw={() => setConfirmingWithdraw(sub.id)}
               onCancelWithdraw={() => setConfirmingWithdraw(null)}
               onConfirmWithdraw={() => void handleWithdraw(sub.id)}
+              onContinueUpload={() => openDialog(sub)}
             />
           ))}
         </div>
@@ -161,7 +171,7 @@ export function MySubmissionsPage() {
         title={t("title")}
         subtitle={t("subtitle")}
         actions={
-          <Button onClick={() => setDialogOpen(true)} size="sm" className="gap-1.5">
+          <Button onClick={() => openDialog(null)} size="sm" className="gap-1.5">
             <Plus className="h-4 w-4" />
             {t("submit_card_title")}
           </Button>
@@ -203,7 +213,7 @@ export function MySubmissionsPage() {
         </CardContent>
       </Card>
 
-      <SubmitModpackDialog open={dialogOpen} onOpenChange={setDialogOpen} onSubmitted={reload} />
+      <SubmitModpackDialog open={dialogOpen} unfinished={unfinished} onOpenChange={setDialogOpen} onSubmitted={reload} />
     </div>
   );
 }

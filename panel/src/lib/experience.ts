@@ -47,14 +47,15 @@ export const LOBBY_GROUPS: ExperienceGroup[] = [
 ];
 
 export const LOGIN_GROUPS: ExperienceGroup[] = [
-  { key: "loginBook", fields: [
-    { key: "bookTitle", value: "Felis Login" },
-    { key: "bookAuthor", value: "Felis" },
+  { key: "loginNotice", fields: [
     { key: "bookHeading", value: "Felis 登录 / Login" },
     { key: "loginTimeoutSeconds", value: 600, min: 30, max: 3600 },
-    { key: "bookAction", value: "▶ 点此打开登录页\n▶ Open login page", multiline: true },
-    { key: "bookHelp", value: "在系统浏览器中完成。\nUse your SYSTEM browser —\nnot WeChat / QQ (passkey\nwon't work there).", multiline: true },
-    { key: "openBook", value: true },
+    { key: "bookAction", value: "▶ 点此打开登录页 / Open login page", multiline: true },
+    {
+      key: "bookHelp",
+      value: "请在系统浏览器中完成登录，勿使用微信、QQ 的内置浏览器。\nUse your system browser, not the one inside WeChat or QQ.",
+      multiline: true,
+    },
   ] },
 ];
 

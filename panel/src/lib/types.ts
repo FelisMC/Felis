@@ -56,13 +56,20 @@ export interface StartupSettingsPatch {
 export interface RetireState {
   requested_at: string;
   delete: boolean;
+  /** The world is archived and is deleted once its off-site copy is complete. */
+  awaiting_offsite?: boolean;
+  /** The platform Owner confirmed that the world is lost, so it is deleted without an archive. */
+  world_lost?: boolean;
 }
 
 export interface ServerDiskUsage {
   usedBytes: number;
   limitBytes: number;
+  /** partial makes usedBytes a lower bound; none means that no scan has succeeded yet. */
+  coverage?: "complete" | "partial" | "none";
   sampledAt: string;
   stale: boolean;
+  unmeasured?: boolean;
 }
 
 export interface ServerExtraPortRequest {
@@ -73,6 +80,11 @@ export interface ServerExtraPortRequest {
 export interface ServerExtraPort extends ServerExtraPortRequest {
   nodePort?: number;
   address?: string;
+}
+
+/** The lists an edit started from; the save is refused when a stored one has changed since. */
+export interface ServerSettingsBase extends Partial<ServerStartupSettings> {
+  extraPorts?: ServerExtraPortRequest[];
 }
 
 // Only /me/servers reports ownership and claimability; private lifecycle fields appear on owned rows.
@@ -107,6 +119,8 @@ export interface MyServerView {
   startGaveUp?: boolean;
   /** A pending retirement; present on the caller's own rows only. */
   retiring?: RetireState;
+  /** When an idle server is archived and released; present on the caller's own rows only. */
+  removalAt?: string;
   /** Present on the caller's own rows only. */
   tags?: string[];
 }
@@ -146,6 +160,9 @@ export interface ServerStatus {
   cpu?: string;
   cpuMilli?: number;
   memoryBytes?: number;
+  /** The limits of the running server while they differ from `cpu` and `memory`; "0" means no limit. */
+  runningCpu?: string;
+  runningMemory?: string;
   /** Seconds empty before idle auto-stop; 0 when the server never idles out. */
   idleStopSeconds: number;
   /** Owner and admin view only; absent means hibernate. */
@@ -155,7 +172,7 @@ export interface ServerStatus {
   playerCountUnknown?: boolean;
   /** Seconds until an announced stop begins, during which it can be cancelled. */
   stopsInSeconds?: number;
-  /** The proxy forwards this server's players BungeeCord-style, for a 1.8 backend behind ViaVersion. */
+  /** The proxy forwards this server's players BungeeCord-style, for a Spigot or Paper version without modern forwarding. */
   legacyForwarding?: boolean;
   /** How often the operator recreated the pod of this start after it timed out. */
   autoRestarts?: number;
@@ -167,6 +184,8 @@ export interface ServerStatus {
   software?: ServerSoftware;
   /** Owner and admin view only. */
   retiring?: RetireState;
+  /** When an idle server is archived and released; owner, collaborator and admin view only. */
+  removalAt?: string;
   /** Owner and admin view only. */
   tags?: string[];
   protected?: boolean;
@@ -400,10 +419,41 @@ export interface AllowlistEntry {
   can_wake: boolean;
 }
 
+/** The request that restores what a LuckPerms change replaced. */
+export interface LuckPermsUndo {
+  action: "set" | "unset" | "add" | "remove";
+  value?: boolean;
+}
+
 export interface AccessResult {
   name: string;
   action: string;
   player: string;
+  node?: string;
+  group?: string;
+  /** unknown: LuckPerms sent no answer, so the change may or may not have taken effect. */
+  result: "changed" | "unchanged" | "unknown";
+  undo: LuckPermsUndo | null;
+  output: string;
+}
+
+export interface LuckPermsEntry {
+  node: string;
+  /** Absent when the server strips colours from the reply. */
+  value?: boolean;
+  world?: string;
+  /** Conditions other than a world, such as server=survival. */
+  contexts?: string;
+  temporary?: boolean;
+}
+
+export interface LuckPermsInfo {
+  player: string;
+  /** False when LuckPerms' answer did not arrive completely. */
+  read: boolean;
+  truncated: boolean;
+  groups: string[];
+  permissions: LuckPermsEntry[];
   output: string;
 }
 
@@ -438,6 +488,8 @@ export interface FleetServer extends ServerStatus {
 
 export interface ServerTagsRequest {
   tags: string[];
+  /** The tags the edit started from; the server answers 409 when it holds different ones. */
+  base?: string[];
 }
 
 export interface ServerTags {
@@ -523,6 +575,7 @@ export interface ServerJob {
   kind: string; // "backup" | "restore" | "export_world" | "export_backup" | "export_files"
   state: string; // "running" | "succeeded" | "failed"
   message?: string;
+  dropped?: "server_stopped" | "copy_timeout";
   started_at?: string;
   finished_at?: string;
   // Safety snapshots hold pending until the chained restore starts or is abandoned.
@@ -563,6 +616,7 @@ export type ScheduleWarnMinutes = 0 | 1 | 5 | 10 | 15 | 30;
 export type ScheduleRunState =
   | ""
   | "claimed"
+  | "queued"
   | "delaying"
   | "stopping"
   | "backup_stopping"
@@ -570,7 +624,8 @@ export type ScheduleRunState =
   | "backing_up"
   | "backup_restart"
   | "starting"
-  | "settling";
+  | "settling"
+  | "returning";
 /** How the last run ended; empty before the first and during a run. */
 export type ScheduleResult = "" | "ok" | "skipped" | "failed" | "missed";
 
@@ -596,6 +651,8 @@ export interface Schedule {
   run_state: ScheduleRunState;
   /** Index of the step in progress, from 0. */
   run_step: number;
+  /** The run stopped the server and still has to start it again; such a task cannot be deleted. */
+  run_resume: boolean;
   last_run_at: string | null;
   last_result: ScheduleResult;
   last_detail: string;
@@ -861,12 +918,13 @@ export interface PaperGlobalPatch {
   expect_sha256: string;
 }
 
-// done/total are progress bytes; files/bytes report extracted output.
+// done/total are progress bytes; files/bytes report extracted output; a receiving download blocks no other file operation.
 export interface FileOp {
   id: string;
   op: "upload" | "unzip" | "copy" | "move" | "zip";
   path: string;
   state: "running" | "succeeded" | "failed";
+  receiving?: boolean;
   started_at: string;
   finished_at?: string;
   done: number;
@@ -959,6 +1017,9 @@ export type SubmissionStatus = "pending_review" | "approved" | "rejected";
 export interface Submission {
   id: string;
   submitted_by: string;
+  /** Only the admin list carries the submitter's name and account state. */
+  submitter_name?: string;
+  submitter_state?: "active" | "disabled" | "deleted";
   display_name: string;
   context_ref: string;
   status: SubmissionStatus;
@@ -1099,6 +1160,7 @@ export interface QuotaView {
   user_id: string;
   /** False means the default quota, when on, applies and every cap is absent. */
   custom: boolean;
+  revision: string;
   max_servers?: number | null;
   max_cpu_milli?: number | null;
   max_memory_mb?: number | null;
@@ -1321,6 +1383,7 @@ export interface FailoverBackup {
   id: string;
   createdAt: string;
   sizeBytes: number;
+  reason: string;
 }
 
 export interface FailoverServer {
@@ -1401,6 +1464,7 @@ export interface HostAlert {
 }
 export interface HostOverview {
   host: string;
+  namespace: string;
   at: string;
   version: string;
   disks: { path: string; total: number; available: number }[];
@@ -1423,6 +1487,7 @@ export interface HostOverview {
     prefix?: string;
     dbKeep?: number;
     keyKept: boolean;
+    syncing?: boolean;
     status?: Record<string, unknown>;
     error?: string;
   };

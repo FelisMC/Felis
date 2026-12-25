@@ -13,9 +13,11 @@ import {
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ConfirmFooter } from "@/components/ConfirmFooter";
 import { MessageLine } from "@/components/MessageLine";
+import { WorldLostConfirm } from "@/components/WorldLostConfirm";
 import { api } from "@/lib/api";
 import { formatAbsolute, formatRelative } from "@/lib/format";
 import { useAsyncAction } from "@/lib/hooks";
+import { useTier } from "@/lib/tier";
 import type { RetireState } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -36,19 +38,42 @@ export function RetiringBadge({ retiring, className }: { retiring: RetireState; 
   );
 }
 
+/** IdleRemovalNotice announces when an idle server is archived and released. */
+export function IdleRemovalNotice({ removalAt }: { removalAt: string }) {
+  const { t, i18n } = useTranslation("servers");
+  return (
+    <div role="status" className="flex shrink-0 items-start gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-4 text-sm">
+      <Hourglass className="mt-0.5 h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" />
+      <div className="min-w-0 flex-1 space-y-1">
+        <p className="font-medium text-foreground">{t("idle_removal_title")}</p>
+        <p className="text-muted-foreground">{t("idle_removal_body", { when: formatAbsolute(removalAt, i18n.language) })}</p>
+      </div>
+    </div>
+  );
+}
+
+function retiringBody(retiring: RetireState) {
+  if (retiring.awaiting_offsite) return "retiring_body_offsite";
+  if (retiring.world_lost) return "world_lost_confirmed";
+  return retiring.delete ? "retiring_body_delete" : "retiring_body_release";
+}
+
 /** RetireNotice explains a pending retirement and how to cancel it. */
 export function RetireNotice({
   name,
+  nodeName,
   retiring,
   canCancel,
   onChanged,
 }: {
   name: string;
+  nodeName?: string;
   retiring: RetireState;
   canCancel: boolean;
   onChanged: () => void;
 }) {
   const { t, i18n } = useTranslation("servers");
+  const { isOwner } = useTier();
   const { run, busy, message } = useAsyncAction();
   const when = formatRelative(retiring.requested_at, Date.now(), i18n.language);
 
@@ -70,10 +95,13 @@ export function RetireNotice({
           {retiring.delete ? t("retiring_title_delete") : t("retiring_title_release")}
         </p>
         <p className="text-muted-foreground" title={formatAbsolute(retiring.requested_at, i18n.language)}>
-          {retiring.delete ? t("retiring_body_delete", { when }) : t("retiring_body_release", { when })}
+          {t(retiringBody(retiring), { when })}
         </p>
-        {!canCancel && <p className="text-xs text-muted-foreground">{t("retiring_cancel_admin_only")}</p>}
+        {!canCancel && <p className="text-xs text-muted-foreground">{t(retiring.delete ? "retiring_cancel_admin_only" : "retiring_cancel_owner_only")}</p>}
         {message && <MessageLine kind="error" message={message.text} compact />}
+        {isOwner && retiring.delete && !retiring.awaiting_offsite && nodeName && (
+          <WorldLostConfirm name={name} nodeName={nodeName} confirmed={retiring.world_lost === true} onChanged={onChanged} />
+        )}
       </div>
       {canCancel && (
         <Button size="sm" variant="outline" className="shrink-0 self-start" onClick={cancel} loading={busy}>

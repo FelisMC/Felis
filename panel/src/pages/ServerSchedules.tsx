@@ -14,13 +14,26 @@ import { useServer } from "@/pages/ServerLayout";
 import { ScheduleDialog } from "./schedules/ScheduleDialog";
 import { Why } from "./schedules/ScheduleStepsFieldset";
 import { ScheduleRow } from "./schedules/ScheduleRow";
-import { browserZone, commandsOf, draftsOf, fromSchedule, newForm, stepsText, titleOf, toInput, warns, type Form } from "./schedules/schedule.utils";
+import {
+  browserZone,
+  commandsOf,
+  draftsOf,
+  fromSchedule,
+  newForm,
+  runNote,
+  stepsText,
+  titleOf,
+  toInput,
+  type Form,
+} from "./schedules/schedule.utils";
 
 export function ServerSchedules() {
   const { name, reload: reloadStatus, canManage } = useServer();
   const { t, i18n } = useTranslation("schedules");
   // The route answers 403 to anyone who may not manage the server.
-  const listQ = useAsync(() => (canManage ? api.listSchedules(name) : Promise.resolve(null)), [name, canManage]);
+  const listQ = useAsync(() => (canManage ? api.listSchedules(name) : Promise.resolve(null)), [name, canManage], {
+    coalesce: true,
+  });
   // A run in progress advances every few seconds and takes the server with it, so both reads follow it closely.
   const running = (listQ.data?.schedules ?? []).some((s) => s.run_state !== "");
   const pollMs = running ? STATUS_POLL_FAST_MS : STATUS_POLL_SLOW_MS;
@@ -67,6 +80,7 @@ export function ServerSchedules() {
   const locale = i18n.language;
   const browser = browserZone();
   const list = listQ.data;
+  const note = runTarget && runNote(runTarget.steps);
   const full = !!list && list.schedules.length >= list.limit;
   const templates: [string, LucideIcon, () => Partial<Form>][] = [
     ["template_restart", RotateCw, () => ({})],
@@ -226,10 +240,10 @@ export function ServerSchedules() {
                   {command}
                 </code>
               ))}
-              {warns(runTarget.steps) && (
+              {note && (
                 <span className="mt-3 flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-2.5 text-amber-700 dark:text-amber-300">
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                  {t("run_kick")}
+                  {t(note)}
                 </span>
               )}
               {runTarget.max_runs > 0 && (
@@ -239,7 +253,7 @@ export function ServerSchedules() {
             </>
           }
           confirmLabel={t("run_confirm")}
-          confirmVariant={warns(runTarget.steps) ? "destructive" : "default"}
+          confirmVariant={note === "run_kick" ? "destructive" : "default"}
           onConfirm={async () => {
             await api.runSchedule(name, runTarget.id);
             setMsg({ kind: "success", text: t("run_started", { name: titleOf(runTarget, t) }) });

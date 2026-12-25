@@ -1,8 +1,9 @@
 import { useTranslation } from "react-i18next";
 import { ForwardingDialog } from "@/components/ForwardingDialog";
-import { DangerZone, RetireNotice } from "@/components/Retirement";
+import { DangerZone, IdleRemovalNotice, RetireNotice } from "@/components/Retirement";
 import { ServerAccessCard } from "@/components/ServerAccessCard";
 import { ServerConfigForm } from "@/components/ServerConfigForm";
+import { forwardingLabelKey } from "@/components/server-config/config.utils";
 import { SettingRow, SettingsSection } from "@/components/server-config/SettingsLayout";
 import { EmptyState } from "@/components/States";
 import { Button } from "@/components/ui/button";
@@ -35,7 +36,7 @@ export function ServerSettings() {
   const forwardingRow = forwarding && (
     <SettingRow label={t("forwarding_title")} hint={t("settings_network_desc")}>
       <div className="flex items-center justify-between gap-3 lg:justify-end">
-        <span className="text-sm">{t(data.legacyForwarding ? "forwarding_legacy" : "forwarding_modern")}</span>
+        <span className="text-sm">{t(forwardingLabelKey(!!data.legacyForwarding, data.software))}</span>
         <ForwardingDialog serverName={name} legacy={!!data.legacyForwarding} onUpdated={reload}
           trigger={<Button size="sm" variant="outline">{t("settings_change_forwarding")}</Button>} />
       </div>
@@ -61,6 +62,7 @@ export function ServerSettings() {
           currentIdleAction={data.idleAction}
           playerCountUnknown={data.playerCountUnknown}
           currentSoftware={data.software}
+          legacyForwarding={data.legacyForwarding}
           currentResume={data.resumeAfterHostRestart}
           currentCrashRestart={data.restartOnCrash}
           currentMaxCrashRestarts={data.maxCrashRestarts}
@@ -70,6 +72,7 @@ export function ServerSettings() {
           currentExtraPortsPending={data.extraPortsPending}
           onUpdated={reload}
           network={forwardingRow}
+          resourcesHint={!isAdmin && accessRole === AccessRoles.Manager ? t("settings_resources_manager_hint") : undefined}
         />
       ) : forwardingRow && (
         <SettingsSection title={t("settings_network_title")}>{forwardingRow}</SettingsSection>
@@ -87,11 +90,14 @@ export function ServerSettings() {
       {canManage && data.retiring && (
         <RetireNotice
           name={name}
+          nodeName={data.nodeName}
           retiring={data.retiring}
           canCancel={canCancelRetire(data.retiring, { isOwner, isAdmin, accessRole, isProtected: data.protected })}
           onChanged={reload}
         />
       )}
+
+      {data.removalAt && <IdleRemovalNotice removalAt={data.removalAt} />}
 
       {releaseLocked && <Callout>{t("protected_release_note")}</Callout>}
 

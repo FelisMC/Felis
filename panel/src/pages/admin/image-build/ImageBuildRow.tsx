@@ -70,7 +70,7 @@ export function ImageBuildRow({
               {t("build_requested_by_you")}
             </Badge>
           )}
-          <span className="truncate">{build.requested_by}</span>
+          <span className="truncate">{build.requested_by || "—"}</span>
         </div>
 
         <div className="h-0 basis-full md:hidden" aria-hidden="true" />

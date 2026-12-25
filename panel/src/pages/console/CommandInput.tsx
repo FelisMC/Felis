@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type KeyboardEvent,
+  type SetStateAction,
+} from "react";
 import { Loader2, SendHorizontal } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -13,9 +22,16 @@ const MAX_HISTORY = 50;
 
 export type Echo = (raw: string, input?: boolean) => boolean;
 
-export function CommandInput({ name, echo }: { name: string; echo: Echo }) {
+interface Props {
+  name: string;
+  /** The unsent line, kept by the page because this box is unmounted whenever the server takes no input. */
+  command: string;
+  setCommand: Dispatch<SetStateAction<string>>;
+  echo: Echo;
+}
+
+export function CommandInput({ name, command, setCommand, echo }: Props) {
   const { t } = useTranslation("servers");
-  const [command, setCommand] = useState("");
   const [sending, setSending] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useState<Formatted | null>(null);
@@ -50,10 +66,10 @@ export function CommandInput({ name, echo }: { name: string; echo: Echo }) {
     cursorRef.current = h.length;
     try {
       const res = await api.sendCommand(name, text);
+      setCommand((current) => (current.trim() === text ? "" : current));
       if (ticket !== generation.current) return;
-      setCommand("");
       if (res.transport === "platform") {
-        setNote({ text: t("command_stop_platform") });
+        setNote({ text: t(/restart$/i.test(text) ? "command_restart_platform" : "command_stop_platform") });
         return;
       }
       const reply = res.transport === "rcon" ? rconLines(res.output.trim()) : "";
@@ -65,7 +81,7 @@ export function CommandInput({ name, echo }: { name: string; echo: Echo }) {
     } finally {
       if (ticket === generation.current) { inFlight.current = false; setSending(false); }
     }
-  }, [userID, name, t, echo]);
+  }, [userID, name, setCommand, t, echo]);
 
   useLayoutEffect(() => {
     if (!sending) inputRef.current?.focus();
@@ -97,7 +113,7 @@ export function CommandInput({ name, echo }: { name: string; echo: Echo }) {
       setCommand(next);
       setTimeout(() => { inputRef.current?.setSelectionRange(next.length, next.length); }, 0);
     }
-  }, [command, send]);
+  }, [command, setCommand, send]);
 
   return (
     <div className="space-y-2">

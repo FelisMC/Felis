@@ -1,4 +1,4 @@
-import type { ComponentProps } from "react";
+import { useRef, type ComponentProps } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -41,9 +41,12 @@ export function DialogContent({
   hideClose,
   size = "md",
   scrollable = false,
+  onInput,
+  onInteractOutside,
   ...props
 }: DialogContentProps) {
   const { t } = useTranslation("common");
+  const edited = useRef<HTMLElement | null>(null);
   return (
     <DialogPrimitive.Portal>
       <DialogOverlay />
@@ -58,6 +61,15 @@ export function DialogContent({
           scrollable && "max-h-[90dvh] overflow-y-auto",
           className,
         )}
+        onInput={(e) => {
+          edited.current = e.currentTarget;
+          onInput?.(e);
+        }}
+        onInteractOutside={(e) => {
+          // Typed text survives a click beside the dialog; a reopened dialog has a new element.
+          if (edited.current?.isConnected) e.preventDefault();
+          onInteractOutside?.(e);
+        }}
         {...props}
       >
         {children}

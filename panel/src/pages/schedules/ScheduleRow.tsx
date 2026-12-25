@@ -6,7 +6,8 @@ import { Switch } from "@/components/ui/switch";
 import { formatAbsolute, formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { Schedule } from "@/lib/types";
-import { commandsOf, detailText, progress, RESULT_STYLE, STEP_ICONS, stepsText, summary, titleOf } from "./schedule.utils";
+import { commandsOf, progress, RESULT_STYLE, STEP_ICONS, stepsText, summary, titleOf } from "./schedule.utils";
+import { detailText } from "./scheduleDetail.utils";
 import { Why } from "./ScheduleStepsFieldset";
 
 export function ScheduleRow({
@@ -37,6 +38,7 @@ export function ScheduleRow({
   const commands = commandsOf(s.steps);
   const busy = s.run_state !== "";
   const why = busy ? t("busy_hint") : undefined;
+  const deletable = !busy || (s.run_state === "queued" && !s.run_resume);
   const result = s.last_result ? RESULT_STYLE[s.last_result] : null;
   const detail = detailText(s, t);
 
@@ -160,13 +162,13 @@ export function ScheduleRow({
               {t("edit")}
             </Button>
           </Why>
-          <Why why={why}>
+          <Why why={deletable ? undefined : why}>
             <Button
               size="sm"
               variant="outline"
               className="text-destructive hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
               onClick={onDelete}
-              disabled={busy}
+              disabled={!deletable}
             >
               <Trash2 className="h-3.5 w-3.5" />
               {t("delete")}

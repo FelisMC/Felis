@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { basicSetup } from "codemirror";
 import { EditorView, keymap } from "@codemirror/view";
-import { EditorState, Compartment } from "@codemirror/state";
+import { Annotation, EditorState, Compartment } from "@codemirror/state";
 import { StreamLanguage, syntaxHighlighting, HighlightStyle } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 import { yaml } from "@codemirror/legacy-modes/mode/yaml";
@@ -11,14 +11,12 @@ import { json, javascript } from "@codemirror/legacy-modes/mode/javascript";
 import { xml } from "@codemirror/legacy-modes/mode/xml";
 import { shell } from "@codemirror/legacy-modes/mode/shell";
 import { useTheme } from "@/lib/theme";
+import { dominantLineBreak } from "./encoding";
 
 const languages = { yaml, yml: yaml, properties, toml, json, js: javascript, xml, sh: shell };
 
-function detectLineBreak(text: string): "\r\n" | "\r" | "\n" {
-  if (text.includes("\r\n")) return "\r\n";
-  if (text.includes("\r") && !text.includes("\n")) return "\r";
-  return "\n";
-}
+/** Marks a change that applies a new value, which must not be reported back as an edit. */
+const fromValue = Annotation.define<boolean>();
 
 export function TextFileEditor({ path, value, onChange, onSave, label, readOnly = false }: {
   path: string;
@@ -33,13 +31,17 @@ export function TextFileEditor({ path, value, onChange, onSave, label, readOnly 
   const themeConfig = useRef(new Compartment());
   const readOnlyConfig = useRef(new Compartment());
   const callbacks = useRef({ onChange, onSave });
+  // The value last received or reported; any other value comes from outside the editor.
+  const shown = useRef(value);
+  const lineBreak = useRef("\n");
   const { theme } = useTheme();
   useEffect(() => { callbacks.current = { onChange, onSave }; }, [onChange, onSave]);
 
   useEffect(() => {
     const extension = path.split(".").pop()?.toLowerCase() ?? "";
     const language = languages[extension as keyof typeof languages];
-    const lineBreak = detectLineBreak(value);
+    shown.current = value;
+    lineBreak.current = dominantLineBreak(value);
     const editor = new EditorView({
       parent: host.current!,
       state: EditorState.create({
@@ -48,11 +50,12 @@ export function TextFileEditor({ path, value, onChange, onSave, label, readOnly 
           basicSetup,
           language ? StreamLanguage.define(language) : [],
           EditorState.tabSize.of(2),
-          EditorState.lineSeparator.of(lineBreak),
           readOnlyConfig.current.of(EditorState.readOnly.of(readOnly)),
           EditorView.contentAttributes.of({ "aria-label": label }),
           EditorView.updateListener.of((update) => {
-            if (update.docChanged) callbacks.current.onChange(update.state.sliceDoc());
+            if (!update.docChanged || update.transactions.some((tr) => tr.annotation(fromValue))) return;
+            shown.current = update.state.doc.sliceString(0, undefined, lineBreak.current);
+            callbacks.current.onChange(shown.current);
           }),
           keymap.of([{ key: "Mod-s", run: () => { callbacks.current.onSave(); return true; } }]),
           themeConfig.current.of(editorTheme(theme === "dark")),
@@ -67,9 +70,13 @@ export function TextFileEditor({ path, value, onChange, onSave, label, readOnly 
 
   useEffect(() => {
     const editor = view.current;
-    if (editor && editor.state.sliceDoc() !== value) {
-      editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: value } });
-    }
+    if (!editor || value === shown.current) return;
+    shown.current = value;
+    lineBreak.current = dominantLineBreak(value);
+    editor.dispatch({
+      changes: { from: 0, to: editor.state.doc.length, insert: value },
+      annotations: fromValue.of(true),
+    });
   }, [value]);
   useEffect(() => {
     view.current?.dispatch({ effects: themeConfig.current.reconfigure(editorTheme(theme === "dark")) });

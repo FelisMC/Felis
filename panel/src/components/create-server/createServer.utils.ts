@@ -1,4 +1,5 @@
 import { gibQuantity, isWholeGiB, parseGiB } from "@/components/gib.utils";
+import { imageReady } from "@/components/image.utils";
 import { softwareReady, softwareRequest, type SoftwareChoice } from "@/components/software.utils";
 import { serverNameIssue } from "@/lib/naming";
 import type {
@@ -258,7 +259,7 @@ export function createFormBlocker({
 }): CreateFormBlocker | null {
   if (serverNameIssue(form.name) !== null || serverNameIssue(form.subdomain) !== null) return "create_blocker_name";
   if (useSoftware && !softwareReady(software)) return "create_blocker_software";
-  if (!useSoftware && !image) return "create_blocker_image";
+  if (!useSoftware && !imageReady(image)) return "create_blocker_image";
   if (showOwner && owner === "other" && !ownerUserPresent) return "create_blocker_owner";
   if (staff && distributed && !workers.some((n) => n.name === form.nodeName)) return "create_blocker_node";
   if (resources.memoryIssue || resources.storageIssue || resources.cpu?.issue) return "create_blocker_resources";

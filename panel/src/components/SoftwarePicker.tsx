@@ -152,10 +152,10 @@ export function SoftwarePicker({ value, onChange, idPrefix, disabled = false, ja
             <SelectContent>
               {(info?.builds ?? []).map((b) => {
                 let buildLabelText = b.id;
-                if (b.recommended) {
-                  buildLabelText = t("software_build_recommended", { id: b.id });
-                } else if (!b.stable) {
+                if (!b.stable) {
                   buildLabelText = t("software_build_unstable", { id: b.id });
+                } else if (b.recommended) {
+                  buildLabelText = t("software_build_recommended", { id: b.id });
                 }
                 return (
                   <SelectItem key={b.id} value={b.id}>

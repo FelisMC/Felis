@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { InlineError, MessageLine } from "@/components/MessageLine";
 import { api, humanizeError } from "@/lib/api";
+import { backupReasonLabel } from "@/lib/backupReason";
 import { formatBytes, formatRelative } from "@/lib/format";
 import { useAsync, usePolling } from "@/lib/hooks";
 import type { FailoverResult, FailoverServer } from "@/lib/types";
@@ -20,13 +21,14 @@ function failingOver(s: FailoverServer): boolean {
 
 export function FailoverDialog({ node, controllers = [], onChanged }: { node: string; controllers?: string[]; onChanged: () => void }) {
   const { t, i18n } = useTranslation("servers");
+  const { t: tBackups } = useTranslation("backups");
   const [open, setOpen] = useState(false);
   const [target, setTarget] = useState("");
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<FailoverResult | null>(null);
-  const plan = useAsync(() => (open ? api.failoverPlan(node) : Promise.resolve(null)), [open, node]);
+  const plan = useAsync(() => (open ? api.failoverPlan(node) : Promise.resolve(null)), [open, node], { coalesce: true });
   usePolling(() => { if (open) plan.reload(); }, 5_000);
   const p = plan.data;
   const now = Date.now();
@@ -75,6 +77,7 @@ export function FailoverDialog({ node, controllers = [], onChanged }: { node: st
         <p className="text-muted-foreground">
           {t("failover_backup", {
             when: formatRelative(s.backup.createdAt, now, i18n.language),
+            reason: backupReasonLabel(tBackups, s.backup.reason),
             size: formatBytes(s.backup.sizeBytes),
           })}
         </p>

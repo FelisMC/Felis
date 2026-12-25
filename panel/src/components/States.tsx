@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { humanizeError } from "@/lib/api";
 import { isServerTransient } from "@/lib/domain";
 import { useTier } from "@/lib/tier";
-import type { DesiredState, Phase, RetireState } from "@/lib/types";
+import type { DesiredState, Phase, RetireState, ServerDiskUsage } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 export function Loading({ label }: { label?: string }) {
@@ -189,6 +189,7 @@ export interface NotRunningProps {
   autoRestarts?: number;
   retiring?: RetireState;
   diskFull?: boolean;
+  disk?: ServerDiskUsage;
   onWoken: () => void;
 }
 
@@ -203,6 +204,7 @@ export function NotRunning({
   autoRestarts = 0,
   retiring,
   diskFull,
+  disk,
   onWoken,
 }: NotRunningProps) {
   const { t } = useTranslation("servers");
@@ -254,6 +256,7 @@ export function NotRunning({
           failed={failure !== null}
           retiring={retiring}
           diskFull={diskFull}
+          disk={disk}
           onChanged={onWoken}
           className="items-center"
         />

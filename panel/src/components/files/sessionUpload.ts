@@ -7,7 +7,7 @@ import type { FileOp, FileUploadSession } from "@/lib/types";
 // Remember per-path upload sessions; resume matching files from digest-verified staged offsets.
 
 export const OP_POLL_MS = 2000;
-const MAX_OP_MISSES = 5; // missed reads of the ops list before an op counts as lost
+export const MAX_OP_MISSES = 5; // missed reads of the ops list before an op counts as lost
 const STALE_SESSION_MS = 5 * 60 * 1000; // idle time before a remembered session may be given back; younger ones may still be sending
 
 const KEY_PREFIX = "felis-file-upload:";

@@ -94,7 +94,7 @@ export function LuckPermsHistoryCard({
                       )}
                       {!h.reverted && !revertible && (
                         <span className="text-[10px] text-muted-foreground select-none">
-                          {t("luckperms_revert_unknown")}
+                          {t(h.confirmed ? "luckperms_revert_unknown" : "luckperms_history_unconfirmed")}
                         </span>
                       )}
                       {h.reverted && (

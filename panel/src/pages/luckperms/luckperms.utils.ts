@@ -1,7 +1,9 @@
 import type { TFunction } from "i18next";
+import type { LuckPermsUndo } from "@/lib/types";
 
-export const LP_NODE = /^[A-Za-z0-9_.*-]{1,64}$/;
-export const LP_CTX = /^[A-Za-z0-9_-]{1,48}$/;
+export const LP_NODE = /^[A-Za-z0-9_.*+:/-]{1,200}$/;
+export const LP_WORLD = /^[A-Za-z0-9_.:/-]{1,64}$/;
+export const LP_GROUP = /^[A-Za-z0-9_.+-]{1,36}$/;
 
 export const PRESET_GROUPS = ["default", "vip", "vip+", "mvp", "admin", "moderator", "helper", "builder"];
 export const PRESET_PERMS = [
@@ -23,8 +25,10 @@ export interface ActionHistoryItem {
   target: string;
   value?: boolean;
   world?: string;
-  // Revert only known prior values; guessing after removing a deny could grant access.
-  undo?: { action: "add" | "remove" | "unset" } | { action: "set"; value: boolean };
+  /** False when LuckPerms sent no answer. */
+  confirmed: boolean;
+  /** Null when the API could not establish the earlier state. */
+  undo: LuckPermsUndo | null;
   output: string;
   reverted?: boolean;
 }

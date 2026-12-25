@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { Shield } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/callout";
 import { Card } from "@/components/ui/card";
 import { shownPhase, startFailure } from "@/components/phase.utils";
 import { NotYours, NotRunning } from "@/components/States";
 import { TabHeader } from "@/components/TabHeader";
-import { api, humanizeError } from "@/lib/api";
+import { api, errorCode, humanizeError } from "@/lib/api";
 import { STATUS_POLL_SLOW_MS, STATUS_POLL_FAST_MS, useAsync, usePolling } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 import { useServer } from "@/pages/ServerLayout";
@@ -15,6 +16,9 @@ import { LuckPermsHistoryCard } from "./luckperms/LuckPermsHistoryCard";
 import { LuckPermsPermissionsCard } from "./luckperms/LuckPermsPermissionsCard";
 import { LuckPermsPlayerSidebar } from "./luckperms/LuckPermsPlayerSidebar";
 import { useLuckPermsEditor } from "./luckperms/useLuckPermsEditor";
+
+const LP_UNEDITABLE = ["luckperms_missing", "luckperms_player_unknown"];
+const FEEDBACK_TONE = { ok: "success", warn: "warning", err: "destructive" } as const;
 
 export function ServerLuckPerms() {
   const { name, data, reload, canManage } = useServer();
@@ -36,22 +40,13 @@ export function ServerLuckPerms() {
     [name, selectedPlayer],
   );
 
-  // LuckPerms commands finish after RCON flushes; an empty reply does not prove an empty permission set.
-  const lpSilent =
-    !!lpInfo &&
-    !(lpInfo.output ?? "").trim() &&
-    (lpInfo.groups?.length ?? 0) === 0 &&
-    (lpInfo.permissions?.length ?? 0) === 0;
-  // Unknown LuckPerms reads still allow removal by explicit group or node name.
-  const lpUnread = lpSilent || !!lpError;
+  const lpUnread = !!lpError || lpInfo?.read === false;
+  const editable = !LP_UNEDITABLE.includes(errorCode(lpError) ?? "");
 
   const editor = useLuckPermsEditor({
     name,
     selectedPlayer,
     onSelectedPlayerChange: setSelectedPlayer,
-    lpInfo,
-    lpUnread,
-    lpLoading,
     reloadLp,
   });
 
@@ -78,6 +73,7 @@ export function ServerLuckPerms() {
           autoRestarts={data.autoRestarts}
           retiring={data.retiring}
           diskFull={data.diskFull}
+          disk={data.disk}
           onWoken={reload}
         />
       </>
@@ -115,7 +111,7 @@ export function ServerLuckPerms() {
                 </span>
               </div>
 
-              {lpInfo?.output?.trim() && (
+              {lpInfo?.output && (
                 <details className="group/details">
                   <summary
                     className={cn(
@@ -139,45 +135,58 @@ export function ServerLuckPerms() {
 
               {lpError && <Callout tone="destructive">{humanizeError(lpError)}</Callout>}
 
-              {lpSilent && <Callout className="border-dashed">{t("luckperms_no_reply")}</Callout>}
+              {lpInfo?.read === false && (
+                <Callout className="border-dashed justify-items-start">
+                  {t("luckperms_no_reply")}
+                  <Button size="sm" variant="outline" disabled={lpLoading || editor.submitting} onClick={reloadLp}>
+                    {t("luckperms_read_again")}
+                  </Button>
+                </Callout>
+              )}
+
+              {lpInfo?.truncated && <Callout>{t("luckperms_truncated")}</Callout>}
 
               {editor.formFeedback && (
                 <Callout
-                  tone={editor.formFeedback.kind === "ok" ? "success" : "destructive"}
+                  tone={FEEDBACK_TONE[editor.formFeedback.kind]}
                   className="whitespace-pre-wrap break-all animate-in fade-in duration-200"
                 >
                   {editor.formFeedback.msg}
                 </Callout>
               )}
 
-              <LuckPermsGroupsCard
-                groups={lpInfo?.groups}
-                initialLoading={lpLoading && !lpInfo}
-                refreshing={lpLoading}
-                lpUnread={lpUnread}
-                submitting={editor.submitting}
-                groupNameInput={editor.groupNameInput}
-                onGroupNameInputChange={editor.setGroupNameInput}
-                onAddGroup={editor.handleAddGroup}
-                onRemoveGroup={editor.handleRemoveGroup}
-              />
+              {editable && (
+                <>
+                  <LuckPermsGroupsCard
+                    groups={lpInfo?.groups}
+                    initialLoading={lpLoading && !lpInfo}
+                    refreshing={lpLoading}
+                    lpUnread={lpUnread}
+                    submitting={editor.submitting}
+                    groupNameInput={editor.groupNameInput}
+                    onGroupNameInputChange={editor.setGroupNameInput}
+                    onAddGroup={editor.handleAddGroup}
+                    onRemoveGroup={editor.handleRemoveGroup}
+                  />
 
-              <LuckPermsPermissionsCard
-                permissions={lpInfo?.permissions}
-                initialLoading={lpLoading && !lpInfo}
-                refreshing={lpLoading}
-                lpUnread={lpUnread}
-                submitting={editor.submitting}
-                permNodeInput={editor.permNodeInput}
-                onPermNodeInputChange={editor.setPermNodeInput}
-                permValueInput={editor.permValueInput}
-                onPermValueInputChange={editor.setPermValueInput}
-                permWorldInput={editor.permWorldInput}
-                onPermWorldInputChange={editor.setPermWorldInput}
-                onAddPermission={editor.handleAddPermission}
-                onRemovePermission={editor.handleRemovePermission}
-                onRemoveTypedPermission={editor.handleRemoveTypedPermission}
-              />
+                  <LuckPermsPermissionsCard
+                    permissions={lpInfo?.permissions}
+                    initialLoading={lpLoading && !lpInfo}
+                    refreshing={lpLoading}
+                    lpUnread={lpUnread}
+                    submitting={editor.submitting}
+                    permNodeInput={editor.permNodeInput}
+                    onPermNodeInputChange={editor.setPermNodeInput}
+                    permValueInput={editor.permValueInput}
+                    onPermValueInputChange={editor.setPermValueInput}
+                    permWorldInput={editor.permWorldInput}
+                    onPermWorldInputChange={editor.setPermWorldInput}
+                    onAddPermission={editor.handleAddPermission}
+                    onRemovePermission={editor.handleRemovePermission}
+                    onRemoveTypedPermission={editor.handleRemoveTypedPermission}
+                  />
+                </>
+              )}
             </>
           )}
 

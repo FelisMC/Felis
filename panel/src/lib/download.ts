@@ -1,16 +1,30 @@
-import { api } from "./api";
+import { api, isTransient } from "./api";
 import { wait } from "./clock";
+import { MAX_ATTEMPTS, retryDelay } from "./contextUpload";
 import type { ExportStatus } from "./types";
 
 /** How often a ticket is read while its export Job gets the archive ready. */
 const EXPORT_POLL_MS = 2000;
+
+/** retryTransient repeats a read that failed for a passing reason; use it only for requests that change nothing. */
+export async function retryTransient<T>(read: () => Promise<T>): Promise<T> {
+  for (let failures = 1; ; failures++) {
+    try {
+      return await read();
+    } catch (e) {
+      if (!isTransient(e) || failures >= MAX_ATTEMPTS) throw e;
+      await wait(retryDelay(failures));
+    }
+  }
+}
 
 // Tickets live 90 seconds once ready, and a pending one ends as 410 export_expired after 10 minutes.
 export async function awaitExport(ticket: string, alive: () => boolean): Promise<ExportStatus | null> {
   for (;;) {
     await wait(EXPORT_POLL_MS);
     if (!alive()) return null;
-    const s = await api.exportStatus(ticket);
+    const s = await retryTransient(() => api.exportStatus(ticket));
+    if (!alive()) return null;
     if (s.state !== "pending") return s;
   }
 }

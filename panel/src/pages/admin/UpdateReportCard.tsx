@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { CopyField } from "@/components/CopyButton";
 import { MessageLine } from "@/components/MessageLine";
 import { api, humanizeError } from "@/lib/api";
+import { DEFAULT_NAMESPACE } from "@/lib/config";
 import { useAsync, useRefreshSignal } from "@/lib/hooks";
 import { formatAbsolute, formatRelative, shortCommit } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -22,14 +23,14 @@ const STATE_STYLE: Record<UpdateComponentState, string> = {
 const COMPONENT_NAMES: Record<string, string> = { "felis-api": "Felis", velocity: "Velocity", jre: "Java", postgresql: "PostgreSQL" };
 
 const FIX_COMMANDS = ["sudo felis update --record", "sudo journalctl -u felis-update-check -n 50 --no-pager"];
-const CLUSTER_FIX_COMMANDS = [
-  "sudo k3s kubectl -n felis create job felis-update-check-$(date +%s) --from=cronjob/felis-update-check",
-  "sudo k3s kubectl -n felis logs -l app.kubernetes.io/component=update-check --tail=50",
+const clusterFixCommands = (namespace: string) => [
+  `sudo k3s kubectl -n ${namespace} create job felis-update-check-$(date +%s) --from=cronjob/felis-update-check`,
+  `sudo k3s kubectl -n ${namespace} logs -l app.kubernetes.io/component=update-check --tail=50`,
 ];
 
 const GRID = "sm:grid sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)_minmax(0,1fr)_7.5rem] sm:items-center sm:gap-3";
 
-export function UpdateReportCard({ cluster = false }: { cluster?: boolean }) {
+export function UpdateReportCard({ cluster = false, namespace = DEFAULT_NAMESPACE }: { cluster?: boolean; namespace?: string }) {
   const { t, i18n } = useTranslation("admin");
   const locale = i18n.language;
   const { data, error, reload } = useAsync(() => api.getUpdateReport(), []);
@@ -37,6 +38,7 @@ export function UpdateReportCard({ cluster = false }: { cluster?: boolean }) {
   const report = data?.report ?? null;
   const maxAgeHours = data ? Math.round(data.max_age_seconds / 3600) : 26;
   const available = report?.components.filter((c) => c.state === "available") ?? [];
+  const incomplete = report?.components.some((c) => c.state === "unknown" || c.state === "unreadable") ?? false;
   const selectors = [...new Set(available.map((c) => c.selector).filter((s): s is string => !!s))];
 
   const state = recordState(data, error, report !== null);
@@ -51,12 +53,16 @@ export function UpdateReportCard({ cluster = false }: { cluster?: boolean }) {
       );
     }
     if (state !== "ok") return null;
-    return available.length > 0 ? (
-      <Badge className="gap-1 border-transparent bg-amber-500/15 text-amber-600 dark:text-amber-400">
-        <ArrowUpCircle className="h-3 w-3" />
-        {t("versions_status_available", { count: available.length })}
-      </Badge>
-    ) : (
+    if (available.length > 0) {
+      return (
+        <Badge className="gap-1 border-transparent bg-amber-500/15 text-amber-600 dark:text-amber-400">
+          <ArrowUpCircle className="h-3 w-3" />
+          {t("versions_status_available", { count: available.length })}
+        </Badge>
+      );
+    }
+    if (incomplete) return <Badge variant="muted">{t("versions_status_incomplete")}</Badge>;
+    return (
       <Badge className="gap-1 border-transparent bg-emerald-500/15 text-emerald-500">
         <CheckCircle2 className="h-3 w-3" />
         {t("versions_status_current")}
@@ -146,7 +152,7 @@ export function UpdateReportCard({ cluster = false }: { cluster?: boolean }) {
               </div>
             </div>
             <div className="space-y-2">
-              {(cluster ? CLUSTER_FIX_COMMANDS : FIX_COMMANDS).map((cmd) => (
+              {(cluster ? clusterFixCommands(namespace) : FIX_COMMANDS).map((cmd) => (
                 <CopyField key={cmd} text={cmd} label={t("dbbackup_copy")} />
               ))}
             </div>

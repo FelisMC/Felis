@@ -64,6 +64,7 @@ export function useUploads(server: string, { onLanded, onOp, beforeUpload, hold 
   hooks.current = { onLanded, onOp, beforeUpload };
   const room = useRef(free);
   room.current = free;
+  // Folders created for this batch; a missing one clears the set, so the next attempt creates it again.
   const directories = useRef(new Set<string>());
   useEffect(() => {
     directories.current.clear();
@@ -174,6 +175,7 @@ export function useUploads(server: string, { onLanded, onOp, beforeUpload, hold 
           // The file appeared after the listing; one sent in parts keeps its session, so replacing it reuses the bytes already sent.
           patch(next.id, { state: "exists", sent: 0, landing: null });
         } else {
+          if (errorCode(e) === "not_found") directories.current.clear();
           const opError = (e as Partial<OpFailure>).opError;
           patch(next.id, {
             state: "failed",
@@ -189,6 +191,7 @@ export function useUploads(server: string, { onLanded, onOp, beforeUpload, hold 
 
   // Check total queued space before sending; existing names require replace or skip.
   const add = useCallback((files: readonly File[], dir: string, entries: readonly ServerFileEntry[] | null, paths?: readonly string[]) => {
+    directories.current.clear();
     const t = i18next.getFixedT(null, "files");
     let budget = room.current;
     const added = files.map((file, index): UploadItem => {

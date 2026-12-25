@@ -1,15 +1,17 @@
 import { Suspense } from "react";
-import { BrowserRouter, Routes, Route, Navigate } from "react-router";
+import { createBrowserRouter, Navigate, Route, RouterProvider, Routes } from "react-router";
 import { ThemeProvider } from "@/lib/theme";
 import { BrandingProvider } from "@/lib/branding";
 import { FeaturesProvider } from "@/lib/features";
 import { TierProvider } from "@/lib/tier";
 import { AppShell } from "@/components/AppShell";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { RequireAdmin } from "@/components/RequireAdmin";
 import { RequireAuth } from "@/components/RequireAuth";
 import { RequireOwner } from "@/components/RequireOwner";
 import { FullFelisOnly, NanoSwitch } from "@/components/InstallGate";
 import { SetupRequiredRedirect } from "@/components/SetupRequiredRedirect";
+import { UnsavedPrompt } from "@/components/shell/UnsavedPrompt";
 import { Loading } from "@/components/States";
 import { ToastProvider } from "@/components/Toaster";
 import { ValidParam } from "@/components/ValidParam";
@@ -79,16 +81,14 @@ const NanoSettingsPage = lazyWithReload(() => import("@/pages/admin/NanoSettings
 const AuthSourcesPage = lazyWithReload(() => import("@/pages/admin/AuthSourcesPage").then((m) => ({ default: m.AuthSourcesPage })));
 const AuditPage = lazyWithReload(() => import("@/pages/admin/AuditPage").then((m) => ({ default: m.AuditPage })));
 
-// TierProvider fetches /me once at boot.
-export default function App() {
-  return (
-    <ThemeProvider>
-      <BrandingProvider>
-      <ToastProvider>
-      <TierProvider>
-        <FeaturesProvider>
-        <BrowserRouter>
+// One splat route, because useBlocker in UnsavedPrompt requires a data router.
+const router = createBrowserRouter([
+  {
+    path: "*",
+    element: (
+      <ErrorBoundary variant="screen">
         <SetupRequiredRedirect />
+        <UnsavedPrompt />
         <Routes>
           {/* Outside RequireAuth, which redirects here, and outside AppShell, whose navigation needs a session. */}
           <Route path="/login" element={<Login />} />
@@ -160,11 +160,24 @@ export default function App() {
             </Route>
           </Route>
         </Routes>
-        </BrowserRouter>
-        </FeaturesProvider>
-      </TierProvider>
-      </ToastProvider>
+      </ErrorBoundary>
+    ),
+  },
+]);
+
+// TierProvider fetches /me once at boot.
+export default function App() {
+  return (
+    <ThemeProvider>
+      <BrandingProvider>
+        <ToastProvider>
+          <TierProvider>
+            <FeaturesProvider>
+              <RouterProvider router={router} />
+            </FeaturesProvider>
+          </TierProvider>
+        </ToastProvider>
       </BrandingProvider>
-  </ThemeProvider>
+    </ThemeProvider>
   );
 }

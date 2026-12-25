@@ -1,23 +1,42 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { api, humanizeError } from "@/lib/api";
-import type { ServerExtraPort, ServerStartupSettings } from "@/lib/types";
-import { extraPortsValid, STARTUP_KEYS, type ExtraPortDraft } from "./config.utils";
+import type { ServerExtraPort, ServerExtraPortRequest, ServerSettingsBase, ServerStartupSettings } from "@/lib/types";
+import { extraPortsValid, sameValue, STARTUP_KEYS, type ExtraPortDraft } from "./config.utils";
 
 function portDraftOf(portsKey: string): ExtraPortDraft[] {
   return (JSON.parse(portsKey) as ServerExtraPort[]).map(({ protocol, port }) => ({ protocol, port: String(port) }));
 }
 
+const portsOf = (draft: ExtraPortDraft[]) => draft.map(({ protocol, port }) => ({ protocol, port: Number(port) }));
+
+/** An edited draft keeps the list it started from, so a save can tell whether somebody else changed it. */
+interface PortsState {
+  name: string;
+  original: string;
+  draft: ExtraPortDraft[];
+}
+
+interface StartupState {
+  name: string;
+  original: ServerStartupSettings;
+  draft: ServerStartupSettings;
+}
+
+const portsEdited = ({ original, draft }: PortsState) => JSON.stringify(portsOf(draft)) !== original;
+
+const editedStartupKeys = ({ original, draft }: StartupState) =>
+  STARTUP_KEYS.filter((key) => !sameValue(draft[key], original[key]));
+
+const pick = (settings: ServerStartupSettings, keys: readonly (keyof ServerStartupSettings)[]) =>
+  Object.fromEntries(keys.map((key) => [key, settings[key]])) as Partial<ServerStartupSettings>;
+
 export function useStartupDraft(serverName: string, currentExtraPorts?: ServerExtraPort[]) {
   const portsId = useId();
   const portsKey = JSON.stringify((currentExtraPorts ?? []).map(({ protocol, port }) => ({ protocol, port })));
-  const [ports, setPorts] = useState<{ name: string; original: string; draft: ExtraPortDraft[] } | null>(null);
+  const [ports, setPorts] = useState<PortsState | null>(null);
   const startupId = useId();
   const [startupOpen, setStartupOpen] = useState(false);
-  const [startup, setStartup] = useState<{
-    name: string;
-    original: ServerStartupSettings;
-    draft: ServerStartupSettings;
-  } | null>(null);
+  const [startup, setStartup] = useState<StartupState | null>(null);
   const [startupLoading, setStartupLoading] = useState(false);
   const [startupError, setStartupError] = useState<string | null>(null);
   const startupGeneration = useRef(0);
@@ -38,15 +57,15 @@ export function useStartupDraft(serverName: string, currentExtraPorts?: ServerEx
 
   useEffect(() => {
     setPorts((previous) =>
-      previous?.name === serverName
+      previous?.name === serverName && portsEdited(previous)
         ? previous
         : { name: serverName, original: portsKey, draft: portDraftOf(portsKey) },
     );
   }, [serverName, portsKey]);
 
   const currentPorts = ports?.name === serverName ? ports : null;
-  const extraPorts = (currentPorts?.draft ?? []).map(({ protocol, port }) => ({ protocol, port: Number(port) }));
-  const extraPortsChanged = currentPorts !== null && JSON.stringify(extraPorts) !== currentPorts.original;
+  const extraPorts = portsOf(currentPorts?.draft ?? []);
+  const extraPortsChanged = currentPorts !== null && portsEdited(currentPorts);
   const extraPortsOk = extraPortsValid(extraPorts);
 
   function setPortDraft(draft: ExtraPortDraft[]) {
@@ -54,13 +73,14 @@ export function useStartupDraft(serverName: string, currentExtraPorts?: ServerEx
   }
 
   const currentStartup = startup?.name === serverName ? startup : null;
-  const startupChanges: Partial<ServerStartupSettings> = currentStartup
-    ? Object.fromEntries(
-        STARTUP_KEYS.filter(
-          (key) => JSON.stringify(currentStartup.draft[key]) !== JSON.stringify(currentStartup.original[key]),
-        ).map((key) => [key, currentStartup.draft[key]]),
-      )
-    : {};
+  const editedKeys = currentStartup ? editedStartupKeys(currentStartup) : [];
+  const startupChanges = currentStartup ? pick(currentStartup.draft, editedKeys) : {};
+  const settingsBase: ServerSettingsBase = {
+    ...(currentStartup ? pick(currentStartup.original, editedKeys) : {}),
+    ...(currentPorts && extraPortsChanged
+      ? { extraPorts: JSON.parse(currentPorts.original) as ServerExtraPortRequest[] }
+      : {}),
+  };
   const launchChanged = ["java_flags", "args", "env"].some((key) => key in startupChanges);
 
   async function loadStartup() {
@@ -71,7 +91,13 @@ export function useStartupDraft(serverName: string, currentExtraPorts?: ServerEx
     setStartupError(null);
     try {
       const value = await api.getStartupSettings(serverName);
-      if (ticket === startupGeneration.current) setStartup({ name: serverName, original: value, draft: value });
+      if (ticket === startupGeneration.current) {
+        setStartup((previous) =>
+          previous && editedStartupKeys(previous).length > 0
+            ? previous
+            : { name: serverName, original: value, draft: value },
+        );
+      }
     } catch (reason) {
       if (ticket === startupGeneration.current) setStartupError(humanizeError(reason));
     } finally {
@@ -88,14 +114,21 @@ export function useStartupDraft(serverName: string, currentExtraPorts?: ServerEx
     );
   }
 
+  function toggleStartup() {
+    setStartupOpen(!startupOpen);
+    if (!startupOpen && editedKeys.length === 0) void loadStartup();
+  }
+
   function discardDrafts() {
-    setPorts((previous) => previous && { ...previous, draft: portDraftOf(previous.original) });
+    setPorts({ name: serverName, original: portsKey, draft: portDraftOf(portsKey) });
     setStartup((previous) => previous && { ...previous, draft: previous.original });
+    if (currentStartup) void loadStartup();
   }
 
   function commitDrafts() {
     setPorts((previous) => previous && { ...previous, original: JSON.stringify(extraPorts) });
     setStartup((previous) => previous && { ...previous, original: previous.draft });
+    if (currentStartup) void loadStartup();
   }
 
   return {
@@ -107,11 +140,12 @@ export function useStartupDraft(serverName: string, currentExtraPorts?: ServerEx
     setPortDraft,
     startupId,
     startupOpen,
-    setStartupOpen,
+    toggleStartup,
     currentStartup,
     startupLoading,
     startupError,
     startupChanges,
+    settingsBase,
     launchChanged,
     loadStartup,
     setStartupField,

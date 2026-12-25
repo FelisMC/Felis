@@ -14,15 +14,22 @@ import { MessageLine } from "@/components/MessageLine";
 import { api, humanizeError } from "@/lib/api";
 import { formatAbsolute, formatRelative } from "@/lib/format";
 import type { AsyncState } from "@/lib/hooks";
-import { useUnsavedGuard } from "@/lib/hooks";
+import { usePolling, useUnsavedGuard } from "@/lib/hooks";
 import type { HostOverview, OffsiteStatus } from "@/lib/types";
 import { BUCKET_RE, S3_ENDPOINT_RE } from "@/pages/admin/platform/hostConfig.utils";
 
+const SYNC_POLL_MS = 10_000;
+
 const blank = { endpoint: "", bucket: "", region: "", prefix: "", dbKeep: "", accessKey: "", secretKey: "", key: "" };
 
-function offsiteBadge(configured: boolean, healthy: boolean) {
-  if (!configured) return { variant: "muted", key: "offsite_state_off" } as const;
-  if (healthy) return { variant: "default", key: "offsite_state_ok" } as const;
+function offsiteBadge(offsite: HostOverview["offsite"], status: OffsiteStatus | undefined) {
+  if (!offsite.configured) return { variant: "muted", key: "offsite_state_off" } as const;
+  if (offsite.syncing) return { variant: "default", key: "offsite_state_syncing" } as const;
+  if (!status && !offsite.error) return { variant: "muted", key: "offsite_state_first" } as const;
+  const stopped = status?.key_mismatch || status?.standby || status?.displaced;
+  if (status?.last_success && !stopped && (!status.last_attempt || status.last_attempt <= status.last_success)) {
+    return { variant: "default", key: "offsite_state_ok" } as const;
+  }
   return { variant: "destructive", key: "offsite_state_attention" } as const;
 }
 
@@ -40,6 +47,7 @@ export function OffsiteCard({ overview }: { overview: AsyncState<HostOverview> }
   );
   const offsite = overview.data?.offsite;
   const status = offsite?.status as OffsiteStatus | undefined;
+  usePolling(overview.reload, offsite?.syncing ? SYNC_POLL_MS : null);
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState(blank);
   const [key, setKey] = useState<string | null>(null);
@@ -47,7 +55,8 @@ export function OffsiteCard({ overview }: { overview: AsyncState<HostOverview> }
   const [confirm, setConfirm] = useState<"take-over" | "disable" | null>(null);
   useUnsavedGuard(editing && (form.accessKey !== "" || form.secretKey !== "" || form.key !== ""));
   const needsKeys = !offsite?.configured;
-  const valid = S3_ENDPOINT_RE.test(form.endpoint) && BUCKET_RE.test(form.bucket)
+  const endpointValid = S3_ENDPOINT_RE.test(form.endpoint);
+  const valid = endpointValid && BUCKET_RE.test(form.bucket)
     && (!form.dbKeep || (/^\d+$/.test(form.dbKeep) && Number(form.dbKeep) >= 1 && Number(form.dbKeep) <= 1000))
     && (needsKeys ? !!form.accessKey && !!form.secretKey : (!form.accessKey) === (!form.secretKey));
   function edit() {
@@ -99,14 +108,13 @@ export function OffsiteCard({ overview }: { overview: AsyncState<HostOverview> }
       />
     </FormField>
   );
-  const healthy = !!status?.last_success && !status.key_mismatch && !status.standby && !status.displaced && (!status.last_attempt || status.last_attempt <= status.last_success);
-  const badge = offsiteBadge(!!offsite?.configured, healthy);
+  const badge = offsite && offsiteBadge(offsite, status);
   return (
     <>
       <HostTaskCard
         icon={CloudUpload}
         title={t("offsite_title")}
-        badge={offsite && <Badge variant={badge.variant}>{t(badge.key)}</Badge>}
+        badge={badge && <Badge variant={badge.variant}>{t(badge.key)}</Badge>}
         description={t("offsite_description")}
         host={host}
       >
@@ -165,14 +173,17 @@ export function OffsiteCard({ overview }: { overview: AsyncState<HostOverview> }
         {editing ? (
           <section aria-label={t("offsite_configure")} className="space-y-4 rounded-lg border border-border p-4">
             <div className="grid gap-4 md:grid-cols-2">
-              {field("endpoint", t("offsite_endpoint"), { placeholder: "https://s3.example.com" })}
+              {field("endpoint", t("offsite_endpoint"), {
+                placeholder: "https://s3.example.com",
+                hint: form.endpoint && !endpointValid ? t("storage_endpoint_invalid") : undefined,
+              })}
               {field("bucket", t("offsite_bucket"), { placeholder: "felis-backup" })}
               {field("region", t("offsite_region"), { placeholder: "auto" })}
               {field("prefix", t("offsite_prefix"), { placeholder: "host-a/", hint: t("offsite_prefix_hint") })}
               {field("accessKey", t("offsite_access_key"), { hint: needsKeys ? undefined : t("offsite_keys_keep") })}
               {field("secretKey", t("offsite_secret_key"), { type: "password" })}
               {field("dbKeep", t("offsite_db_keep"), { type: "number", placeholder: "30" })}
-              {needsKeys && field("key", t("offsite_seal_key"), { type: "password", hint: t("offsite_seal_key_hint") })}
+              {field("key", t("offsite_seal_key"), { type: "password", hint: t(offsite?.keyKept ? "offsite_seal_key_change_hint" : "offsite_seal_key_hint") })}
             </div>
             <div className="flex flex-wrap gap-3">
               <Button disabled={!valid || host.busy} onClick={() => void save()}>{host.starting ? <Loader2 className="animate-spin" /> : <Save />}{t("offsite_save")}</Button>

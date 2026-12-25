@@ -19,6 +19,8 @@ export interface OpenFile {
   path: string;
   text: string;
   original: string;
+  /** Whether the file starts with a byte order mark, which text leaves out and a save writes back. */
+  bom?: boolean;
   editable: boolean;
   sha256: string;
   conflict: boolean;
@@ -105,6 +107,39 @@ export function taskTargets(request: FileTask): string[] {
   return request.kind === "transfer" && request.op === "move" ? [...targets, ...request.paths] : targets;
 }
 
+/** urlTargetPath gives a target that names only a folder the file name of the URL; it is empty when no file name is known. */
+export function urlTargetPath(path: string, url: string): string {
+  const target = path.trim();
+  if (target !== "" && !target.endsWith("/")) return target;
+  const name = urlFileName(url.trim());
+  return name === "" ? "" : target + name;
+}
+
+function urlFileName(url: string): string {
+  try {
+    const name = decodeURIComponent(new URL(url).pathname.split("/").pop() ?? "");
+    return name.includes("/") ? "" : name;
+  } catch {
+    return "";
+  }
+}
+
+/** conflictCount is the number of files in the way; a written file is refused without a list and counts as one. */
 export function conflictCount(op: FileOp | null): number {
-  return op?.error?.conflict_count ?? op?.error?.conflicts?.length ?? 0;
+  if (op?.error?.code !== "file_exists") return 0;
+  return op.error.conflict_count ?? op.error.conflicts?.length ?? 1;
+}
+
+/** existingTargetOp describes a download refused over an existing file in the form the conflict dialog shows. */
+export function existingTargetOp(path: string): FileOp {
+  return {
+    id: `refused:${path}`,
+    op: "upload",
+    path,
+    state: "failed",
+    started_at: "",
+    done: 0,
+    total: 0,
+    error: { code: "file_exists", message: "", conflicts: [path] },
+  };
 }

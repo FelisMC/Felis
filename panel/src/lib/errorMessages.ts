@@ -1,4 +1,5 @@
 import i18next, { type TFunction } from "i18next";
+import { diskRefusalText } from "./diskRefusal";
 import { formatDuration } from "./format";
 import type { ApiError } from "./types";
 
@@ -26,6 +27,8 @@ const NON_CODE_KEYS: ReadonlySet<string> = new Set([
   "forbidden",
   "payload_too_large",
   "rate_limited_wait",
+  "mail_rate_limited_wait",
+  "backup_cooldown_wait",
 ]);
 
 type ErrorFormatter = (err: Partial<ApiError>, t: TFunction) => string;
@@ -40,15 +43,19 @@ function formatInternalError(err: Partial<ApiError>, t: TFunction): string {
   return `${base} ${t("request_id", { id: err.request_id })}`;
 }
 
-function formatRateLimited(err: Partial<ApiError>, t: TFunction): string {
-  return err.retry_after ? t("rate_limited_wait", { wait: formatDuration(err.retry_after, t) }) : t("rate_limited");
+function formatWithWait(key: string): ErrorFormatter {
+  return (err, t) => (err.retry_after ? t(`${key}_wait`, { wait: formatDuration(err.retry_after, t) }) : t(key));
 }
 
 const CUSTOM_ERROR_FORMATTERS: Readonly<Record<string, ErrorFormatter>> = {
   bad_request: formatWithDetail("bad_request"),
   bad_schedule: formatWithDetail("bad_schedule"),
+  bad_build_context: formatWithDetail("bad_build_context"),
   internal: formatInternalError,
-  rate_limited: formatRateLimited,
+  rate_limited: formatWithWait("rate_limited"),
+  mail_rate_limited: formatWithWait("mail_rate_limited"),
+  backup_cooldown: formatWithWait("backup_cooldown"),
+  disk_full: (err, t) => diskRefusalText(err.message ?? "", t) ?? t("disk_full"),
 };
 
 function resolveDomErrorKey(e: unknown): string | null {

@@ -49,5 +49,5 @@ export function canCancelRetire(
   who: { isOwner: boolean; isAdmin: boolean; accessRole: EffectiveAccessRole; isProtected?: boolean },
 ): boolean {
   if (retiring.delete) return canDeleteServer(who.isOwner, who.isAdmin, who.isProtected);
-  return canReleaseServer(who.accessRole, who.isProtected);
+  return who.isOwner || canReleaseServer(who.accessRole, who.isProtected);
 }

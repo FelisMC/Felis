@@ -14,7 +14,6 @@ import { useAsync, useAsyncAction, useRefreshSignal } from "@/lib/hooks";
 import type { UpdateWindow } from "@/lib/types";
 import { browserZone, localInput } from "@/pages/schedules/schedule.utils";
 import { PanelUpdateCard } from "../PanelUpdateCard";
-import { UpdateReportCard } from "../UpdateReportCard";
 import { windowStatus, type WindowStatus } from "./updateWindow.utils";
 
 const STAT_TEXT = "text-sm sm:text-base";
@@ -27,14 +26,15 @@ const STATUS_COLOR: Record<WindowStatus, string> = {
 
 const inputOf = (instant: string | null) => (instant ? localInput(instant, browserZone()) : "");
 
-export function UpdateWindowSection() {
+export function UpdateWindowSection({ cluster }: { cluster: boolean }) {
   const { t, i18n } = useTranslation("admin");
   const { data, error, loading, reload } = useAsync(api.getUpdateWindow, []);
   const { run, message, setMessage } = useAsyncAction();
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
   const [pending, setPending] = useState<"save" | "clear" | null>(null);
-  useRefreshSignal(reload);
+  const dirty = data !== null && (start !== inputOf(data.start) || end !== inputOf(data.end));
+  useRefreshSignal(reload, dirty);
 
   useEffect(() => {
     if (!data) return;
@@ -67,8 +67,7 @@ export function UpdateWindowSection() {
 
   return (
     <div className="space-y-6">
-      <UpdateReportCard />
-      <PanelUpdateCard windowClosed={status === "pending"} />
+      {!cluster && <PanelUpdateCard windowClosed={status === "pending"} />}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
         <StatCard

@@ -1,5 +1,5 @@
 import type { TFunction } from "i18next";
-import type { Build, BuildStatus } from "@/lib/types";
+import type { Build, BuildStatus, Identity } from "@/lib/types";
 
 export const PAGE_SIZE = 10;
 export const POLL_MS = 4000;
@@ -9,6 +9,12 @@ export const SUBMISSION_PICK_LIMIT = 100;
 export const BUILD_ROW_GRID = "md:grid md:grid-cols-[minmax(0,1fr)_6rem_minmax(0,11rem)_5.5rem_5.5rem_10.5rem] md:gap-4";
 
 export const isActive = (b: Build): boolean => b.status === "pending" || b.status === "building";
+
+/** requestedBy reports whether a build was started by this account; the server records its email, username or ID. */
+export function requestedBy(build: Build, identity: Identity | null): boolean {
+  if (!identity || !build.requested_by) return false;
+  return [identity.email, identity.username, identity.user_id].includes(build.requested_by);
+}
 
 export const BUILD_STATUSES: BuildStatus[] = ["pending", "building", "succeeded", "failed", "cancelled"];
 

@@ -9,6 +9,16 @@ export function parentOf(dir: string): string {
   return i === -1 ? "" : dir.slice(0, i);
 }
 
+/** isWithin reports whether path is dir itself or an entry below it. */
+export function isWithin(path: string, dir: string): boolean {
+  return path === dir || path.startsWith(`${dir}/`);
+}
+
+/** topPaths leaves out every path that lies inside another one of the list. */
+export function topPaths(paths: readonly string[]): string[] {
+  return paths.filter((path) => !paths.some((other) => other !== path && isWithin(path, other)));
+}
+
 /** Must match fileedit.secretConfigPath, the file the read path refuses outright. */
 export const SECRET_CONFIG_PATH = "config/paper-global.yml";
 
@@ -22,9 +32,12 @@ export function isManaged(path: string): boolean {
 /** The longest name a Linux filesystem takes, in bytes (NAME_MAX). */
 const NAME_MAX = 255;
 
+/** One byte that is not UTF-8 in a name on the server, as the file API writes it. */
+const BYTE_MARK = /\uFFFD[89a-f][0-9a-f]/g;
+
 /** nameTooLong counts bytes, because a Mac or Windows disk allows names in characters that exceed NAME_MAX on the server. */
 export function nameTooLong(name: string): boolean {
-  return new TextEncoder().encode(name).length > NAME_MAX;
+  return new TextEncoder().encode(name.replace(BYTE_MARK, "x")).length > NAME_MAX;
 }
 
 export type NameProblem = "name_required" | "name_slash" | "name_dots" | "name_too_long" | "name_taken";

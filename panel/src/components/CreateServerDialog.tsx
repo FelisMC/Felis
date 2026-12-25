@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { EulaCheckbox } from "@/components/SoftwarePicker";
+import { entryOf } from "@/components/image.utils";
 import { EMPTY_SOFTWARE, type SoftwareChoice } from "@/components/software.utils";
 import { uploadFile } from "@/components/files/uploadFile";
 import { api, humanizeError } from "@/lib/api";
@@ -134,7 +135,7 @@ export function CreateServerDialog({ cfg, onCreated, onOpenChange, self, trigger
 
   const useSoftware = !canUseImages || source === "software";
   const enabledImages = (images.data ?? []).filter((i) => i.enabled);
-  const image = enabledImages.some((i) => i.image_ref === form.image) ? form.image : "";
+  const image = entryOf(form.image, enabledImages.map((i) => i.image_ref)) ? form.image : "";
   const nameIssue = serverNameIssue(form.name);
   const subdomainIssue = serverNameIssue(form.subdomain);
 

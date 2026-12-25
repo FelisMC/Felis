@@ -31,7 +31,7 @@ export function UpdatesPage() {
   const [params, setParams] = useSearchParams();
   const requested = params.get("tab");
   const cards = usePageRefresh();
-  const overview = useAsync(api.hostOverview, []);
+  const overview = useAsync(api.hostOverview, [], { coalesce: true });
   const db = useHostTask(["db-backup", "db-verify", "db-delete", "db-restore"], overview.reload);
   const { supports } = db;
   const cluster = overview.data?.host === "kubernetes";
@@ -49,7 +49,7 @@ export function UpdatesPage() {
             <Button
               variant="outline"
               size="sm"
-              disabled={cards.dirty || overview.loading}
+              disabled={cards.dirty || (overview.loading && !overview.data)}
               onClick={() => {
                 overview.reload();
                 cards.refresh();
@@ -77,6 +77,7 @@ export function UpdatesPage() {
             offsite={overview.data?.offsite.configured}
             backupBusy={db.busy}
             cluster={cluster}
+            namespace={overview.data?.namespace}
             onBackup={db.available ? () => void db.start({ action: "db-backup", confirmMaintenance: false }) : undefined}
           />
           {!db.unsupported && <DatabaseBundlesCard overview={overview} db={db} />}
@@ -96,7 +97,8 @@ export function UpdatesPage() {
           </div>
         )}
         <div role="tabpanel" id="maintenance-panel-updates" aria-labelledby="maintenance-tab-updates" hidden={tab !== "updates"} className="space-y-6">
-          {cluster ? <UpdateReportCard cluster /> : <UpdateWindowSection />}
+          <UpdateReportCard cluster={cluster} namespace={overview.data?.namespace} />
+          <UpdateWindowSection cluster={cluster} />
         </div>
       </div>
     </RefreshContext.Provider>

@@ -24,6 +24,8 @@ export function isTransient(e: unknown): boolean {
   if (!err || typeof err.code !== "string") return false;
   return (
     err.code === "network_error" ||
+    err.code === "request_timeout" ||
+    err.code === "request_outcome_unknown" ||
     err.code === "upstream_unavailable" ||
     err.code === "uploads_store_unavailable" ||
     err.code === "upload_busy" ||

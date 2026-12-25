@@ -3,13 +3,14 @@ import { useEffect, useRef, useState } from "react";
 import { Archive, Download, Info, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { MessageLine } from "@/components/MessageLine";
 import { shownPhase } from "@/components/phase.utils";
 import { NotYours } from "@/components/States";
 import { TabHeader } from "@/components/TabHeader";
 import { api, errorCode, humanizeError } from "@/lib/api";
 import { wait } from "@/lib/clock";
-import { awaitExport, saveDownload } from "@/lib/download";
+import { awaitExport, retryTransient, saveDownload } from "@/lib/download";
 import { useAsync, usePolling, useStepBackOnEmptyPage, type ActionMessage } from "@/lib/hooks";
 import { loginOwnerOnly } from "@/lib/ownership";
 import { useTier } from "@/lib/tier";
@@ -18,7 +19,7 @@ import { useServer } from "@/pages/ServerLayout";
 import { BackupJobHistoryCard } from "./backups/BackupJobHistoryCard";
 import type { ExportTarget } from "./backups/BackupRow";
 import { BackupsTableCard } from "./backups/BackupsTableCard";
-import { BACKUP_PAGE_SIZE, liveBackupTitle, worldExportTitle } from "./backups/backups.utils";
+import { BACKUP_PAGE_SIZE, jobReason, liveBackupTitle, worldExportTitle } from "./backups/backups.utils";
 
 const JOBS_POLL_MS = 5000;
 const PACK_POLL_MS = 3000;
@@ -56,7 +57,9 @@ export function ServerBackups() {
   useStepBackOnEmptyPage(!backupsQ.loading && !!backupsQ.data && backupsQ.data.backups.length === 0 && page > 1, setPage);
 
   // Job history is read only for callers allowed to operate this server.
-  const jobsQ = useAsync(() => (canOperate ? api.serverJobs(name) : Promise.resolve([])), [name, canOperate]);
+  const jobsQ = useAsync(() => (canOperate ? api.serverJobs(name) : Promise.resolve([])), [name, canOperate], {
+    coalesce: true,
+  });
   const jobActive = (jobsQ.data ?? []).some((j) => j.state === "running" || j.then_restore === "pending");
   usePolling(jobsQ.reload, jobActive ? JOBS_POLL_MS : null);
   const runningBackups = useRef<Set<string>>(new Set());
@@ -97,6 +100,14 @@ export function ServerBackups() {
     backupsQ.reload();
   }
 
+  const [endingDownloads, setEndingDownloads] = useState(false);
+
+  async function endDownloads() {
+    await api.endExports(name);
+    setBackupMsg({ kind: "success", text: t("downloads_ended") });
+    jobsQ.reload();
+  }
+
   // The ref blocks duplicate clicks before the disabled button state commits.
   const [exporting, setExporting] = useState<ExportTarget | null>(null);
   const exportRun = useRef(false);
@@ -123,10 +134,11 @@ export function ServerBackups() {
     let unseen = 0;
     while (alive.current) {
       await wait(PACK_POLL_MS);
-      const job = (await api.serverJobs(name)).find((j) => j.kind === "backup" && !known.has(j.name));
-      if (job?.state === "failed") throw new PackFailed(job.message);
+      const jobs = await retryTransient(() => api.serverJobs(name));
+      const job = jobs.find((j) => j.kind === "backup" && !known.has(j.name));
+      if (job?.state === "failed") throw new PackFailed(jobReason(t, job));
       if (job?.state === "running") continue;
-      const latest = (await api.listBackups({ server: name, limit: 1 })).backups[0];
+      const latest = (await retryTransient(() => api.listBackups({ server: name, limit: 1 }))).backups[0];
       if (latest && latest.id !== previous) return latest;
       if (!job && ++unseen >= PACK_UNSEEN_LIMIT) throw new PackFailed();
     }
@@ -143,7 +155,7 @@ export function ServerBackups() {
       if (target.kind === "world") {
         setPacking(true);
         const packed = await packWorld();
-        if (!packed) return;
+        if (!packed || !alive.current) return;
         setPacking(false);
         backupID = packed.id;
       }
@@ -273,6 +285,7 @@ export function ServerBackups() {
           now={now}
           locale={locale}
           onRetry={jobsQ.reload}
+          onEndDownloads={canManage ? () => setEndingDownloads(true) : undefined}
         />
       </div>
     );
@@ -282,6 +295,14 @@ export function ServerBackups() {
     <>
       {header}
       {renderBackupsContent()}
+      <ConfirmDialog
+        open={endingDownloads}
+        onOpenChange={setEndingDownloads}
+        title={t("end_downloads_title")}
+        description={t("end_downloads_desc")}
+        confirmLabel={t("end_downloads")}
+        onConfirm={endDownloads}
+      />
     </>
   );
 }

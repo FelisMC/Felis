@@ -10,6 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { HostTaskCard, useHostTask } from "@/components/HostTask";
+import { DEFAULT_NAMESPACE } from "@/lib/config";
 import { useStable, useUnsavedGuard } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 import { Choice } from "./Choice";
@@ -106,7 +107,7 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
 
   // A task that moves the admin console strands this page, so the hand-off page takes over.
   function followMove(taskId: string) {
-    if (move) navigate(consoleMovePath(move.address, "platform", taskId), { state: { closesAddress: move.closesAddress } });
+    if (move) navigate(consoleMovePath(move.address, "platform", taskId), { replace: true, state: { closesAddress: move.closesAddress } });
   }
 
   async function apply() {
@@ -148,7 +149,9 @@ export function AccessCard({ overview }: { overview: HostOverviewState }) {
           label={t("access_mode")}
           describe={(m) => t(`access_mode_${m}`)}
         />
-        <p className="text-xs leading-relaxed text-muted-foreground">{t(`access_mode_${mode}_hint`)}</p>
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          {t(`access_mode_${mode}_hint`, { namespace: overview.data?.namespace ?? DEFAULT_NAMESPACE })}
+        </p>
         <div className="grid gap-4 md:grid-cols-2">
           <div className="space-y-2">
             <Label htmlFor="access-panel-host">{t("access_panel_host")}</Label>

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { BINARY_EXTENSION, decodeText } from "@/components/files/encoding";
+import { BINARY_EXTENSION, decodeText, encodeText, hasBOM } from "@/components/files/encoding";
 import { imageMime } from "@/components/files/imagePreview";
 import { joinPath, SECRET_CONFIG_PATH } from "@/components/files/names";
 import { YAML_FIELDS } from "@/components/files/yamlFields";
@@ -53,7 +53,7 @@ export function useFileEditor({
 
   const invalidConfig = !!open && (open.path === "server.properties" || !!YAML_FIELDS[open.path]) && !configValid;
   const dirty = open !== null && open.editable && open.text !== open.original;
-  const dirtyBytes = open ? new TextEncoder().encode(open.text).length : 0;
+  const dirtyBytes = open ? encodeText(open.text, open.bom).length : 0;
   const tooLarge = dirtyBytes > MAX_WRITE_BYTES;
   useUnsavedGuard(dirty);
 
@@ -88,6 +88,7 @@ export function useFileEditor({
       path: p,
       text: text ?? "",
       original: text ?? "",
+      bom: hasBOM(bytes),
       editable: text !== null,
       sha256: r.sha256 ?? "",
       conflict: false,
@@ -174,7 +175,7 @@ export function useFileEditor({
       await api.writeServerFile(
         name,
         open.path,
-        bytesToBase64(new TextEncoder().encode(open.text)),
+        bytesToBase64(encodeText(open.text, open.bom)),
         overwrite ? undefined : open.sha256 || undefined,
       );
       setMsg({ kind: "success", text: t("saved", { path: open.path }) });

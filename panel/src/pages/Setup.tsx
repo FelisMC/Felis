@@ -53,7 +53,9 @@ export function Setup() {
         if (!alive) return;
         tokenRef.current = null;
         if (st.role !== "owner" && !st.setup_required) {
-          navigate("/", { replace: true });
+          await refresh();
+          const hasMethod = st.has_passkey || Boolean(st.has_totp) || st.email_verified;
+          navigate(hasMethod ? "/" : "/account", { replace: true });
           return;
         }
         setState(st);
@@ -117,6 +119,7 @@ export function Setup() {
         <Card>
           <CardContent className="space-y-4 pt-6 text-sm">
             <p role="alert" className="text-muted-foreground">{fatal.message}</p>
+            <p className="text-muted-foreground">{t("setup_invalid_ask_owner")}</p>
             <p className="text-muted-foreground">
               {t("setup_invalid_hint_prefix")}
               <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">

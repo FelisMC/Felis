@@ -50,7 +50,7 @@ export function SetupLinkDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={(v) => { if (!v) close(); }}>
+    <Dialog open={open} onOpenChange={(v) => { if (!v && !loading) close(); }}>
       <DialogContent className="sm:max-w-md" hideClose={loading}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">

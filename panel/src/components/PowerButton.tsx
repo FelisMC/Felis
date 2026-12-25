@@ -7,9 +7,10 @@ import { RetiringBadge } from "@/components/Retirement";
 import { StopCountdown } from "@/components/StopCountdown";
 import { api, humanizeError } from "@/lib/api";
 import { isDisabledLobbyServer } from "@/lib/capabilities";
+import { diskBlockedText } from "@/lib/diskRefusal";
 import { DesiredState as DesiredStates, isServerLive, ServerPhase } from "@/lib/domain";
 import { useCapabilities } from "@/lib/features";
-import type { DesiredState, Phase, RetireState } from "@/lib/types";
+import type { DesiredState, Phase, RetireState, ServerDiskUsage } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 /** How long a sent wake or stop shows as in progress when the view never reflects it. */
@@ -33,6 +34,8 @@ interface Props {
   /** A pending retirement: nothing starts the server until it is cancelled, so a badge replaces the control. */
   retiring?: RetireState;
   diskFull?: boolean;
+  /** Names the reason and the usage while diskFull blocks the start. */
+  disk?: ServerDiskUsage;
   /** Offer only ways down, for a page that needs the server stopped (the file editor). */
   stopOnly?: boolean;
   allowRestart?: boolean;
@@ -90,6 +93,7 @@ export function PowerButton({
   stopsInSeconds,
   retiring,
   diskFull = false,
+  disk,
   stopOnly = false,
   allowRestart = false,
   quiet = false,
@@ -347,7 +351,7 @@ export function PowerButton({
   return (
     <div className={cn("flex flex-col items-end gap-1", className)}>
       {control}
-      {diskFull && !effectiveStopOnly && !retiring && <p role="status" className="max-w-xs text-right text-xs text-destructive">{t("disk_full_blocked")}</p>}
+      {diskFull && !effectiveStopOnly && !retiring && <p role="status" className="max-w-xs text-right text-xs text-destructive">{diskBlockedText(disk, t)}</p>}
       {error && (
         <p role="alert" className="max-w-xs animate-slide-down text-right text-xs text-destructive">
           {error}

@@ -1,21 +1,16 @@
 import type { SubmitEvent } from "react";
 import { Loader2, Plus, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Table, TableBody, TableCell, TableEmptyRow, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Table, TableBody, TableEmptyRow, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import type { LuckPermsEntry } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { LuckPermsPermissionRow } from "./LuckPermsPermissionRow";
 import { PRESET_PERMS } from "./luckperms.utils";
-
-interface PermissionEntry {
-  node: string;
-  value: boolean;
-  world?: string;
-}
 
 export function LuckPermsPermissionsCard({
   permissions,
@@ -33,7 +28,7 @@ export function LuckPermsPermissionsCard({
   onRemovePermission,
   onRemoveTypedPermission,
 }: {
-  permissions: PermissionEntry[] | undefined;
+  permissions: LuckPermsEntry[] | undefined;
   initialLoading: boolean;
   refreshing: boolean;
   lpUnread: boolean;
@@ -45,7 +40,7 @@ export function LuckPermsPermissionsCard({
   permWorldInput: string;
   onPermWorldInputChange: (value: string) => void;
   onAddPermission: (e: SubmitEvent) => Promise<void> | void;
-  onRemovePermission: (node: string, world?: string, value?: boolean) => Promise<boolean>;
+  onRemovePermission: (node: string, world?: string) => Promise<boolean>;
   onRemoveTypedPermission: () => Promise<void> | void;
 }) {
   const { t } = useTranslation("servers");
@@ -55,36 +50,12 @@ export function LuckPermsPermissionsCard({
       return <TableEmptyRow colSpan={4}>{t(lpUnread ? "luckperms_perms_unread" : "luckperms_no_perms")}</TableEmptyRow>;
     }
     return permissions.map((p, idx) => (
-      <TableRow key={`${p.node}-${p.world || "global"}-${idx}`}>
-        <TableCell className="break-all font-mono font-medium text-foreground">{p.node}</TableCell>
-        <TableCell className="text-center">
-          <Badge variant={p.value ? "success" : "destructive"} className="font-mono">
-            {p.value ? "TRUE" : "FALSE"}
-          </Badge>
-        </TableCell>
-        <TableCell>
-          {p.world ? (
-            <Badge variant="muted" className="font-mono">
-              {p.world}
-            </Badge>
-          ) : (
-            <span className="italic text-muted-foreground">{t("luckperms_global")}</span>
-          )}
-        </TableCell>
-        <TableCell className="text-center">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            disabled={submitting}
-            onClick={() => void onRemovePermission(p.node, p.world, p.value)}
-            aria-label={t("luckperms_remove_perm", { node: p.node })}
-            title={t("luckperms_remove_perm", { node: p.node })}
-            className="hover:text-destructive"
-          >
-            <Trash2 />
-          </Button>
-        </TableCell>
-      </TableRow>
+      <LuckPermsPermissionRow
+        key={`${p.node}-${p.world || "global"}-${idx}`}
+        entry={p}
+        submitting={submitting}
+        onRemove={() => void onRemovePermission(p.node, p.world)}
+      />
     ));
   }
 

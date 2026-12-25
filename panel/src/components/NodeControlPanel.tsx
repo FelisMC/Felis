@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Loader2, Play } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -66,10 +66,13 @@ export function NodeControlPanel({
   const presetSeq = preset?.seq;
   const presetAction = preset?.action;
   const presetName = preset?.name;
+  const joinSteps = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (presetSeq === undefined || !presetAction) return;
-    if (inCluster && presetAction === "upgrade") {
-      document.getElementById(CLUSTER_UPGRADE_ID)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (inCluster && presetAction !== "approve") {
+      const target = presetAction === "upgrade" ? document.getElementById(CLUSTER_UPGRADE_ID) : joinSteps.current;
+      target?.scrollIntoView({ behavior: "smooth", block: "start" });
+      joinSteps.current?.focus({ preventScroll: true });
       return;
     }
     if (presetAction === "enable") setEnabling(true);
@@ -191,7 +194,11 @@ export function NodeControlPanel({
         {distributed === null && (
           <p role="status" className="text-sm text-muted-foreground">{t("node_control_mode_loading")}</p>
         )}
-        {inCluster && <ClusterJoinSteps runbook={runbook} />}
+        {inCluster && (
+          <div ref={joinSteps} tabIndex={-1} className="rounded-lg">
+            <ClusterJoinSteps runbook={runbook} />
+          </div>
+        )}
         {distributed === false && !enabling && !inCluster && (
           <div className="space-y-3 rounded-lg border border-border p-4">
             <p className="text-sm leading-relaxed">{t("node_control_enable_required")}</p>

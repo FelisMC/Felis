@@ -82,6 +82,9 @@ import type {
   ExtensionMetadata,
   Schedule,
   ScheduleInput,
+  AccessResult,
+  LuckPermsInfo,
+  LuckPermsUndo,
   AccessRole,
   CollaboratorRole,
   CollaboratorCandidate,
@@ -116,9 +119,10 @@ interface MockAccount {
   disabled?: boolean;
   created_at?: string;
   updated_at?: string;
-  quota?: Omit<QuotaView, "custom">; // the default quota applies when absent
+  quota?: Omit<QuotaView, "custom" | "revision">; // the default quota applies when absent
   sessions?: SessionView[];
   pendingEmail?: string; // address the email-change code was last sent to
+  hasTOTP?: boolean; // the owner's is in mockConfig.setup
 }
 
 interface MockServer extends ServerStatus {
@@ -150,6 +154,7 @@ interface MockState {
   jobs: Record<string, ServerJob[]>; // backup/restore jobs by server, newest first
   builds: Build[];
   passkeys: Record<AccountID, { id: string; name: string; usable: boolean; created_at: string }[]>;
+  migrations: Record<AccountID, { confirmedUntil: number }>; // 0 while unconfirmed
   submissions: Submission[];
   updateWindow: { start: string | null; end: string | null };
   authSources: AuthSourcesSettings;
@@ -172,7 +177,7 @@ interface MockState {
   host: MockHost;
   files: Record<string, MockTree>; // per-server world volume, seeded on first visit
   fileOps: Record<string, FileOp[]>;
-  fileExports: Record<string, { owner: string; filename: string; data: Buffer; contentType: string; expires: number; spent?: boolean }>;
+  fileExports: Record<string, { owner: string; server: string; filename: string; data: Buffer; contentType: string; expires: number; spent?: boolean }>;
 }
 
 // MockHost stands in for node-control; its tasks finish at once.
@@ -295,6 +300,29 @@ function setupStateView(state: MockState) {
     totp_available: true,
     setup_required: s.active && !ready,
     mail_available: s.mailAvailable,
+  };
+}
+
+function totpEnabled(state: MockState, acc: MockAccount): boolean {
+  return Boolean(acc.id === "owner" ? state.mockConfig.setup.hasTOTP : acc.hasTOTP);
+}
+
+interface MigrationStatus {
+  active: boolean;
+  state?: "initiated" | "confirmed";
+  confirm_factor?: "totp";
+  confirm_expires_at?: string;
+}
+
+function migrationStatus(state: MockState, id: AccountID): MigrationStatus {
+  const migration = state.migrations[id];
+  if (!migration) return { active: false };
+  if (migration.confirmedUntil <= Date.now()) return { active: true, state: "initiated" };
+  return {
+    active: true,
+    state: "confirmed",
+    confirm_factor: "totp",
+    confirm_expires_at: new Date(migration.confirmedUntil).toISOString(),
   };
 }
 
@@ -524,6 +552,19 @@ async function handleMockControlRoute(ctx: RequestContext, setState: (next: Mock
     };
     setSessionCookie(ctx.res, "owner");
     sendJSON(ctx.res, 200, setupStateView(ctx.state));
+    return true;
+  }
+
+  // Stands in for the in-game /felis migrate command.
+  if (action === "POST migrate/start") {
+    const body = await readJSON<{ account?: string }>(ctx.req);
+    const acc = ctx.state.accounts[body.account ?? "linked"];
+    if (!acc) {
+      sendError(ctx.res, 404, "not_found", "unknown mock account");
+      return true;
+    }
+    ctx.state.migrations[acc.id] = { confirmedUntil: 0 };
+    sendJSON(ctx.res, 201, { started: true, state: "initiated" });
     return true;
   }
 
@@ -779,6 +820,7 @@ function initialState(): MockState {
       user: [],
       setup: [],
     },
+    migrations: {},
     submissions: [
       {
         id: "sub-1",
@@ -933,6 +975,7 @@ function mockStartupMessage(): string {
     `    Link code: ${MOCK_LINK_CODE}                  → linked (user, linked)`,
     "    Passkey:   auto-mocked by WebAuthn shim (switchable in DevTools)",
     `    Op login:  any email / code ${MOCK_OTP_CODE}, or click Approve in DevTools`,
+    `  Migration:   curl -X POST http://127.0.0.1:5173${API_BASE}/__mock/migrate/start (linked)`,
     `  Reset state: curl -X POST http://127.0.0.1:5173${RESET_ROUTE}`,
     "",
   ].join("\n");
@@ -1355,6 +1398,8 @@ function statusView(state: MockState, serverInfo: MockServer, accountInfo: MockA
 
 function setPhase(serverInfo: MockServer, phase: Phase): void {
   serverInfo.phase = phase;
+  serverInfo.runningCpu = undefined;
+  serverInfo.runningMemory = undefined;
   serverInfo.ready = phase === "Running";
   serverInfo.desiredState = phase === "Stopped" ? "Stopped" : "Running";
   serverInfo.playersOnline = phase === "Running" ? Math.max(serverInfo.playersOnline ?? 0, 1) : 0;
@@ -1461,7 +1506,7 @@ const MOCK_SOFTWARE: Record<Exclude<SoftwareType, "custom">, MockSoftwareVersion
     { id: "1.20.1", stable: true, java: 17, forwarding: false },
     { id: "1.16.5", stable: true, java: 8, forwarding: false },
     { id: "1.12.2", stable: true, java: 8, forwarding: false },
-    { id: "1.7.10", stable: true, java: 8, forwarding: false },
+    { id: "1.8.9", stable: true, java: 8, forwarding: false },
   ],
 };
 const SOFTWARE_TYPES: SoftwareType[] = ["paper", "purpur", "fabric", "quilt", "forge", "neoforge", "vanilla", "custom"];
@@ -1709,6 +1754,18 @@ async function patchMockServer(ctx: SessionContext, serverInfo: MockServer, owne
   }
   const cpu = ownerPatch ? body.cpu : body.resources?.cpu;
   if (body.memory !== undefined || cpu !== undefined) {
+    if (serverInfo.phase === "Running") {
+      next.runningMemory = serverInfo.runningMemory ?? serverInfo.memory;
+      next.runningCpu = serverInfo.runningCpu ?? serverInfo.cpu ?? "0";
+    }
+    if (ownerPatch && !serverInfo.owner) {
+      const memoryGrows = body.memory !== undefined && quantityMB(body.memory) > quantityMB(serverInfo.memory);
+      const cpuGrows = cpu !== undefined && (cpuMilli(cpu) || Infinity) > (cpuMilli(serverInfo.cpu) || Infinity);
+      if (memoryGrows || cpuGrows) {
+        sendError(ctx.res, 403, "resize_admin_only", "only a platform administrator can raise the CPU, memory or storage of a server without an owner");
+        return;
+      }
+    }
     if (ownerPatch && serverInfo.owner) {
       const q = quotaState(ctx.state, ctx.account);
       const add = {
@@ -2179,7 +2236,7 @@ function mockHostOverview(state: MockState): HostOverview {
   const stamp = (d: Date) => d.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
   const h = state.host;
   return {
-    host: "kubernetes", at: new Date().toISOString(), version: `${h.version}-dev`,
+    host: "kubernetes", namespace: "felis", at: new Date().toISOString(), version: `${h.version}-dev`,
     disks: [],
     units: [],
     proxy: {},
@@ -3054,7 +3111,7 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
       return true;
     }
     case "GET account/totp": {
-      const enabled = ctx.account.id === "owner" && Boolean(ctx.state.mockConfig.setup.hasTOTP);
+      const enabled = totpEnabled(ctx.state, ctx.account);
       sendJSON(ctx.res, 200, { enabled, confirmed_at: enabled ? new Date().toISOString() : null });
       return true;
     }
@@ -3080,12 +3137,15 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
         ctx.state.mockConfig.setup.hasTOTP = true;
         ctx.state.mockConfig.setup.active = false;
         ctx.state.mockConfig.ownerBound = true;
+      } else {
+        ctx.account.hasTOTP = true;
       }
       sendJSON(ctx.res, 200, { enabled: true });
       return true;
     }
     case "DELETE account/totp": {
       if (ctx.account.id === "owner") ctx.state.mockConfig.setup.hasTOTP = false;
+      else ctx.account.hasTOTP = false;
       sendJSON(ctx.res, 200, { enabled: false });
       return true;
     }
@@ -3140,9 +3200,27 @@ async function handleSession(ctx: SessionContext): Promise<boolean> {
       return true;
     }
     case "GET account/migrate":
-      // No migration is pending until one is started in-game.
-      sendJSON(ctx.res, 200, { active: false });
+      sendJSON(ctx.res, 200, migrationStatus(ctx.state, ctx.account.id));
       return true;
+    case "POST account/migrate/confirm/totp": {
+      const code = (await readJSON<{ code?: string }>(ctx.req)).code?.trim() ?? "";
+      const migration = migrationStatus(ctx.state, ctx.account.id);
+      if (!migration.active) {
+        sendError(ctx.res, 404, "no_migration", "no migration is in progress; start one in-game with /felis migrate");
+      } else if (migration.state !== "initiated") {
+        sendError(ctx.res, 409, "already_confirmed", "this migration has already been confirmed");
+      } else if (ctx.state.passkeys[ctx.account.id]?.some((k) => k.usable)) {
+        sendError(ctx.res, 409, "passkey_required", "this account has a passkey; confirm the migration with your passkey");
+      } else if (!totpEnabled(ctx.state, ctx.account)) {
+        sendError(ctx.res, 409, "no_step_up_factor", "no authenticator that works on this host is set up for this account");
+      } else if (!code || code === "invalid" || code === "000000") {
+        sendError(ctx.res, 400, "invalid_totp_code", "invalid authenticator code");
+      } else {
+        ctx.state.migrations[ctx.account.id] = { confirmedUntil: Date.now() + 10 * 60_000 };
+        sendJSON(ctx.res, 200, { confirmed: true });
+      }
+      return true;
+    }
     case "GET account/sessions": {
       const here = thisSessionHash(ctx.account);
       const sessions = accountSessions(ctx.account)
@@ -3493,12 +3571,16 @@ async function handleUserRoute(ctx: SessionContext): Promise<boolean> {
 
     // Returns the user's own quota, or none when the default applies.
     if (is("GET", ctx) && subAction === "quotas") {
-      sendJSON(ctx.res, 200, acc.quota ? { ...acc.quota, custom: true } : { user_id: acc.id, custom: false });
+      sendJSON(ctx.res, 200, userQuotaView(acc));
       return true;
     }
 
     if (is("PUT", ctx) && subAction === "quotas") {
-      const body = await readJSON<QuotaInput>(ctx.req);
+      const body = await readJSON<QuotaInput & { revision?: string }>(ctx.req);
+      if (body.revision && body.revision !== userQuotaView(acc).revision) {
+        sendError(ctx.res, 409, "conflict", "the user's quota changed; reload before saving");
+        return true;
+      }
       const caps = [body.max_servers, body.max_cpu_milli, body.max_memory_mb, body.max_storage_gb];
       if (!caps.every((v) => v == null || (Number.isInteger(v) && v >= 0 && v <= 2147483647))) {
         sendError(ctx.res, 400, "invalid_quota", "each cap must be a whole number from 0 to 2147483647, or null for unlimited");
@@ -3512,14 +3594,14 @@ async function handleUserRoute(ctx: SessionContext): Promise<boolean> {
         ...(body.max_storage_gb != null && { max_storage_gb: body.max_storage_gb }),
       };
       acc.updated_at = new Date().toISOString();
-      sendJSON(ctx.res, 200, { ...acc.quota, custom: true });
+      sendJSON(ctx.res, 200, userQuotaView(acc));
       return true;
     }
 
     if (is("DELETE", ctx) && subAction === "quotas") {
       acc.quota = undefined;
       acc.updated_at = new Date().toISOString();
-      sendJSON(ctx.res, 200, { user_id: acc.id, custom: false });
+      sendJSON(ctx.res, 200, userQuotaView(acc));
       return true;
     }
 
@@ -3542,6 +3624,16 @@ async function handleUserRoute(ctx: SessionContext): Promise<boolean> {
 
     if (is("DELETE", ctx) && subAction === "sessions" && !ctx.parts[5]) {
       acc.sessions = [];
+      sendJSON(ctx.res, 200, { ok: true });
+      return true;
+    }
+
+    if (is("DELETE", ctx) && subAction === "totp") {
+      if (ctx.account.id === acc.id) {
+        sendError(ctx.res, 403, "self_protected", "replace or remove your own authenticator app on your account page");
+        return true;
+      }
+      acc.hasTOTP = false;
       sendJSON(ctx.res, 200, { ok: true });
       return true;
     }
@@ -3795,7 +3887,7 @@ async function handleSubmissionRoute(ctx: SessionContext): Promise<boolean> {
   }
 
   if (isMeSubmissions && is("GET", ctx) && ctx.parts.length === 5 && ctx.parts[4] === "limits") {
-    sendJSON(ctx.res, 200, { max_context_bytes: MOCK_CONTEXT_MAX });
+    sendJSON(ctx.res, 200, { max_context_bytes: MOCK_CONTEXT_MAX, registry: "registry.felis.svc:5000" });
     return true;
   }
 
@@ -4285,8 +4377,10 @@ async function handleServerRoute(ctx: SessionContext): Promise<boolean> {
       sendError(ctx.res, 409, "server_retiring", "this server is being given up or deleted; cancel that first");
       return true;
     }
-    if (mockDiskUsage(serverInfo).diskFull) {
-      sendError(ctx.res, 409, "disk_full", "remove files and wait for a new measurement below the disk quota");
+    const { disk, diskFull } = mockDiskUsage(serverInfo);
+    if (diskFull) {
+      const usage = disk ? ` (last measured usage: ${disk.usedBytes} of ${disk.limitBytes} bytes)` : "";
+      sendError(ctx.res, 409, "disk_full", `the server's world volume reached its disk quota; remove files and wait for a successful usage sample before starting${usage}`);
       return true;
     }
     if (ctx.parts[4] === "restart" && serverInfo.phase !== "Running") {
@@ -4359,7 +4453,11 @@ async function handleServerRoute(ctx: SessionContext): Promise<boolean> {
       sendError(ctx.res, 403, "forbidden", "server is not managed by this account");
       return true;
     }
-    const { tags } = await readJSON<{ tags: string[] }>(ctx.req);
+    const { tags, base } = await readJSON<{ tags: string[]; base?: string[] }>(ctx.req);
+    if (base && JSON.stringify(base) !== JSON.stringify(serverInfo.tags ?? [])) {
+      sendError(ctx.res, 409, "conflict", "the tags changed since they were read");
+      return true;
+    }
     serverInfo.tags = tags.length > 0 ? tags : undefined;
     sendJSON(ctx.res, 200, { name: serverInfo.name, tags });
     return true;
@@ -4381,6 +4479,16 @@ async function handleServerRoute(ctx: SessionContext): Promise<boolean> {
       return true;
     }
     sendJSON(ctx.res, 200, { server: serverInfo.name, jobs: ctx.state.jobs[serverInfo.name] ?? [] });
+    return true;
+  }
+  if (is("DELETE", ctx) && ctx.parts[4] === "exports") {
+    if (!hasManageAccess(ctx.state, ctx.account, serverInfo)) {
+      sendError(ctx.res, 403, "forbidden", "server is not managed by this account");
+      return true;
+    }
+    for (const item of Object.values(ctx.state.fileExports)) if (item.server === serverInfo.name) item.spent = true;
+    ctx.res.statusCode = 204;
+    ctx.res.end();
     return true;
   }
   if (ctx.parts[4] === "schedules") {
@@ -4418,6 +4526,7 @@ function mockSchedule(ctx: SessionContext, server: string, id: number, input: Sc
     next_run_at: enabled ? (input.run_once_at ?? new Date(Date.now() + 3600_000).toISOString()) : null,
     run_state: "",
     run_step: 0,
+    run_resume: false,
     last_run_at: prev?.last_run_at ?? null,
     last_result: prev?.last_result ?? "",
     last_detail: prev?.last_detail ?? "",
@@ -4613,7 +4722,8 @@ async function handlePaperGlobalMock(ctx: SessionContext, server: MockServer): P
       const matches = field?.type === "boolean" ? typeof value === "boolean" : field?.type === "text" ? typeof value === "string" : typeof value === "number";
       if (!field || !matches || configProblem(field, String(value))) return fail(400, "bad_request");
     }
-    if (!running && (jobs.some((job) => job.state === "running" && job.kind !== "export_backup") || (ctx.state.fileOps[server.name] ?? []).some((op) => op.state === "running"))) return fail(409, "maintenance_in_progress");
+    const fileOpRunning = (ctx.state.fileOps[server.name] ?? []).some((op) => op.state === "running" && !op.receiving);
+    if (!running && (fileOpRunning || jobs.some((job) => job.state === "running" && job.kind !== "export_backup"))) return fail(409, "maintenance_in_progress");
   }
   const tree = filesOf(ctx.state, server.name);
   const node = tree.get(MOCK_SECRET_CONFIG);
@@ -4753,8 +4863,47 @@ async function readRawBody(req: IncomingMessage): Promise<Buffer> {
 function sendMockFileOp(ctx: SessionContext, server: string, kind: FileOp["op"], path: string, error?: FileOp["error"], files = 0, bytes = 0): true {
   const now = new Date().toISOString();
   const op: FileOp = { id: `file-${Date.now()}-${Math.random().toString(36).slice(2)}`, op: kind, path, state: error ? "failed" : "succeeded", started_at: now, finished_at: now, done: bytes, total: bytes, files, bytes, ...(error ? { error } : {}) };
+  return sendStartedFileOp(ctx, server, op);
+}
+
+function sendStartedFileOp(ctx: SessionContext, server: string, op: FileOp): true {
   ctx.state.fileOps[server] = [op, ...(ctx.state.fileOps[server] ?? [])].slice(0, 30);
   sendJSON(ctx.res, 202, { op });
+  return true;
+}
+
+const MOCK_DOWNLOAD_MS = 6_000;
+
+function startMockDownload(ctx: SessionContext, server: string, path: string, tree: MockTree, data: Buffer): true {
+  const op: FileOp = {
+    id: `file-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    op: "upload",
+    path,
+    state: "running",
+    receiving: true,
+    started_at: new Date().toISOString(),
+    done: 0,
+    total: data.length,
+  };
+  setTimeout(() => {
+    if (op.state !== "running") return;
+    const now = new Date().toISOString();
+    tree.set(path, { is_dir: false, data, mod_time: now });
+    Object.assign(op, { state: "succeeded", receiving: undefined, finished_at: now, done: data.length, files: 1, bytes: data.length } satisfies Partial<FileOp>);
+  }, MOCK_DOWNLOAD_MS);
+  return sendStartedFileOp(ctx, server, op);
+}
+
+function cancelMockDownload(ctx: SessionContext, server: string, id: string): true {
+  const op = ctx.state.fileOps[server]?.find((item) => item.id === id && item.receiving);
+  if (!op) {
+    sendError(ctx.res, 404, "upload_not_found", "no such upload; it was cancelled, landed, or left idle too long, so start it again");
+    return true;
+  }
+  const error = { code: "download_cancelled", message: "the download was cancelled" };
+  Object.assign(op, { state: "failed", receiving: undefined, finished_at: new Date().toISOString(), error } satisfies Partial<FileOp>);
+  ctx.res.statusCode = 204;
+  ctx.res.end();
   return true;
 }
 
@@ -4809,7 +4958,10 @@ async function handleFileTaskMock(ctx: SessionContext, server: MockServer, tree:
     if (!["http:", "https:"].includes(source.protocol) || source.username || source.password || (source.port && Number(source.port) < 1) || !host || !publicMockHost(host) || Buffer.byteLength(body.url ?? "") > 8192) return fail(400, "bad_url", "public HTTP or HTTPS URL required");
     if (!tree.get(parentPath(path))?.is_dir) return fail(404, "not_found", "destination folder not found");
     if (MOCK_MANAGED.has(path)) return fail(400, "bad_path", "managed path");
-    return landMockFiles(ctx, server.name, "upload", path, tree, new Map([[path, { is_dir: false, data: Buffer.from(`Mock download from ${source.href}\n`), mod_time: now }]]), body.overwrite === true);
+    const existing = tree.get(path);
+    if (existing?.is_dir) return fail(400, "bad_path", `${path} is a folder`);
+    if (existing && body.overwrite !== true) return fail(409, "file_exists", `${path} already exists`);
+    return startMockDownload(ctx, server.name, path, tree, Buffer.from(`Mock download from ${source.href}\n`));
   }
   let paths: string[];
   const batch = Object.hasOwn(body, "paths");
@@ -4846,7 +4998,14 @@ async function handleFileTaskMock(ctx: SessionContext, server: MockServer, tree:
     if (!batch && tree.get(paths[0])!.is_dir === one) return fail(400, "bad_path", "file or folder type changed");
     const filename = batch ? `${server.name}-files.zip` : paths[0].split("/").pop()! + (one ? "" : ".zip");
     const ticket = `export-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    ctx.state.fileExports[ticket] = { owner: ctx.account.id, filename, data: one ? safeData(paths[0], tree.get(paths[0])!.data) : data, contentType: one ? "application/octet-stream" : "application/zip", expires: Date.now() + 90_000 };
+    ctx.state.fileExports[ticket] = {
+      owner: ctx.account.id,
+      server: server.name,
+      filename,
+      data: one ? safeData(paths[0], tree.get(paths[0])!.data) : data,
+      contentType: one ? "application/octet-stream" : "application/zip",
+      expires: Date.now() + 90_000,
+    };
     sendJSON(ctx.res, 202, { ticket, state: "pending", filename });
     return true;
   }
@@ -4873,11 +5032,13 @@ async function handleFilesMock(ctx: SessionContext, serverInfo: MockServer): Pro
     sendError(ctx.res, status, code, message);
     return true;
   };
-  if (!known.includes(key)) return false;
+  const cancelled = key.match(/^DELETE files\/ops\/([^/]+)$/)?.[1];
+  if (!cancelled && !known.includes(key)) return false;
   if (!hasManageAccess(ctx.state, ctx.account, serverInfo)) {
     sendError(ctx.res, 403, "forbidden", "server is not owned by this account");
     return true;
   }
+  if (cancelled) return cancelMockDownload(ctx, serverInfo.name, cancelled);
   const url = new URL(ctx.req.url ?? "/", "http://localhost");
   const liveConfig = ["login", "lobby"].includes(serverInfo.name) &&
     ["GET file", "PUT file"].includes(key) && url.searchParams.get("path") === "felis-experience.json";
@@ -5210,11 +5371,15 @@ function handleAccessMock(ctx: SessionContext, serverInfo: MockServer): boolean 
       return true;
     }
     const lpData = access.luckperms[player] || { groups: ["default"], permissions: [] };
-    sendJSON(ctx.res, 200, {
+    const info: LuckPermsInfo = {
       player,
+      read: true,
+      truncated: false,
       groups: lpData.groups,
       permissions: lpData.permissions,
-    });
+      output: luckPermsOutput(player, lpData),
+    };
+    sendJSON(ctx.res, 200, info);
     return true;
   }
 
@@ -5262,6 +5427,15 @@ function handleAccessMock(ctx: SessionContext, serverInfo: MockServer): boolean 
   }
 
   return false;
+}
+
+function luckPermsOutput(player: string, lp: PlayerLuckPerms): string {
+  const section = (title: string, none: string, entries: string[]) => {
+    if (entries.length === 0) return [`[LP] ${player} does not have any ${none}.`];
+    return [`[LP] ${player}'s ${title}:  (page 1 of 1 - ${entries.length} entries)`, ...entries.map((entry) => `> ${entry}`)];
+  };
+  const nodes = lp.permissions.map(({ node, world }) => (world ? `${node} (world=${world})` : node));
+  return [...section("Parents", "parents defined", lp.groups), ...section("Permissions", "permissions set", nodes)].join("\n");
 }
 
 // handleKickMock also drops the player from the online roster, so a reload reflects the kick.
@@ -5312,19 +5486,25 @@ async function handleGroupMock(
     access.luckperms[player] = { groups: ["default"], permissions: [] };
   }
   const lp = access.luckperms[player];
-  if (action === "add") {
-    if (!lp.groups.includes(group)) lp.groups.push(group);
-  } else if (action === "remove") {
-    lp.groups = lp.groups.filter((g) => g !== group);
-  }
+  const had = lp.groups.includes(group);
+  const changed = had === (action === "remove");
+  if (changed) lp.groups = had ? lp.groups.filter((g) => g !== group) : [...lp.groups, group];
 
-  sendJSON(ctx.res, 200, {
+  const undo: LuckPermsUndo = { action: had ? "add" : "remove" };
+  const answers = {
+    add: had ? "already inherits from" : "now inherits permissions from",
+    remove: had ? "no longer inherits permissions from" : "does not inherit from",
+  };
+  const result: AccessResult = {
     name: serverInfo.name,
     action,
     player,
     group,
-    output: `[mock-luckperms] Added parent group '${group}' for user ${player} in context global`,
-  });
+    result: changed ? "changed" : "unchanged",
+    undo: changed ? undo : null,
+    output: `[LP] ${player} ${answers[action]} ${group} in context global.`,
+  };
+  sendJSON(ctx.res, 200, result);
 }
 
 async function handlePermissionMock(
@@ -5342,7 +5522,7 @@ async function handlePermissionMock(
   const node = body.node?.trim() ?? "";
   const action = body.action?.trim() ?? "";
   const value = body.value ?? true;
-  const world = body.world?.trim() ?? "";
+  const world = body.world?.trim() || undefined;
 
   if (!PLAYER_NAME.test(player)) {
     sendError(ctx.res, 400, "bad_request", "invalid player name");
@@ -5352,7 +5532,7 @@ async function handlePermissionMock(
     sendError(ctx.res, 400, "bad_request", "invalid permission node");
     return;
   }
-  if (world !== "" && !LP_CTX.test(world)) {
+  if (world && !LP_CTX.test(world)) {
     sendError(ctx.res, 400, "bad_request", "invalid world context");
     return;
   }
@@ -5366,27 +5546,28 @@ async function handlePermissionMock(
     access.luckperms[player] = { groups: ["default"], permissions: [] };
   }
   const lp = access.luckperms[player];
-  if (action === "set") {
-    lp.permissions = lp.permissions.filter((p) => !(p.node === node && p.world === world));
-    lp.permissions.push({ node, value, world: world || undefined });
-  } else if (action === "unset") {
-    lp.permissions = lp.permissions.filter((p) => !(p.node === node && p.world === world));
+  const prior = lp.permissions.find((p) => p.node === node && p.world === world);
+  const changed = action === "set" ? prior?.value !== value : prior !== undefined;
+  if (changed) {
+    lp.permissions = lp.permissions.filter((p) => p !== prior);
+    if (action === "set") lp.permissions.push({ node, value, world });
   }
 
-  const worldSuffix = world ? ` (world=${world})` : "";
-  const outputMsg = action === "set"
-    ? `[mock-luckperms] Set permission ${node} to ${value} for ${player}${worldSuffix}`
-    : `[mock-luckperms] Unset permission ${node} for ${player}${worldSuffix}`;
-
-  sendJSON(ctx.res, 200, {
+  const undo: LuckPermsUndo = prior ? { action: "set", value: prior.value } : { action: "unset" };
+  const answers = {
+    set: changed ? `Set ${node} to ${value} for ${player}` : `${player} already has ${node} set`,
+    unset: changed ? `Unset ${node} for ${player}` : `${player} does not have ${node} set`,
+  };
+  const result: AccessResult = {
     name: serverInfo.name,
     action,
     player,
     node,
-    value,
-    world: world || undefined,
-    output: outputMsg,
-  });
+    result: changed ? "changed" : "unchanged",
+    undo: changed ? undo : null,
+    output: `[LP] ${answers[action]} in context ${world ? `world=${world}` : "global"}.`,
+  };
+  sendJSON(ctx.res, 200, result);
 }
 
 async function handleListMutation(
@@ -5522,11 +5703,20 @@ function mockCommandExec(state: MockState, serverInfo: MockServer, cmd: string):
   return `[mock] command "${cmd}" executed`;
 }
 
+function refuseRetirement(ctx: SessionContext, serverInfo: MockServer, del: boolean): void {
+  if (canRetireServer(ctx.account, { ...serverInfo, protected: false }, del)) {
+    sendError(ctx.res, 409, "server_protected", "this server is protected; the platform Owner has to turn its protection off first");
+    return;
+  }
+  sendError(ctx.res, 403, "forbidden", "insufficient permissions to retire this server or cancel its retirement");
+}
+
 // Without a reaper, mock retirement remains pending until cancelled.
 async function handleRetirementMock(ctx: SessionContext, serverInfo: MockServer): Promise<void> {
   if (is("DELETE", ctx)) {
-    if (!canRetireServer(ctx.account, serverInfo, serverInfo.retiring?.delete === true)) {
-      sendError(ctx.res, 403, "forbidden", "insufficient permissions to cancel retirement");
+    const deleting = serverInfo.retiring?.delete === true;
+    if (!canRetireServer(ctx.account, serverInfo, deleting)) {
+      refuseRetirement(ctx, serverInfo, deleting);
       return;
     }
     serverInfo.retiring = undefined;
@@ -5537,7 +5727,7 @@ async function handleRetirementMock(ctx: SessionContext, serverInfo: MockServer)
   const body = await readJSON<{ confirm?: string; delete?: boolean }>(ctx.req);
   const del = body.delete === true;
   if (!canRetireServer(ctx.account, serverInfo, del)) {
-    sendError(ctx.res, 403, "forbidden", "insufficient permissions to retire this server");
+    refuseRetirement(ctx, serverInfo, del);
     return;
   }
   if (!del && ctx.state.features.mode === "team") {
@@ -5560,6 +5750,11 @@ async function handleRetirementMock(ctx: SessionContext, serverInfo: MockServer)
   sendJSON(ctx.res, 202, { name: serverInfo.name, retiring: serverInfo.retiring });
 }
 
+function userQuotaView(acc: MockAccount): QuotaView {
+  const revision = createHash("sha256").update(JSON.stringify(acc.quota ?? null)).digest("hex");
+  return { ...(acc.quota ?? { user_id: acc.id }), custom: acc.quota !== undefined, revision };
+}
+
 // The seeded "user" account is the one an assignment pushes over its server cap.
 function assignmentExcess(accountKey: string): QuotaExcess[] {
   return accountKey === "user" ? [{ resource: "servers", limit: 1, after: 2 }] : [];
@@ -5576,7 +5771,11 @@ async function handleAssignmentMock(ctx: SessionContext, serverInfo: MockServer)
     sendJSON(ctx.res, 200, { name: serverInfo.name, owner_id: current, over: assignmentExcess(userId.replace(/^mock-/, "")) });
     return;
   }
-  const body = await readJSON<{ user_id: string; allow_over_quota?: boolean }>(ctx.req);
+  const body = await readJSON<{ user_id: string; expected_owner_id?: string; allow_over_quota?: boolean }>(ctx.req);
+  if (body.expected_owner_id !== undefined && body.expected_owner_id !== current) {
+    sendError(ctx.res, 409, "conflict", "the server's owner changed; reload before assigning it");
+    return;
+  }
   const accountKey = body.user_id.replace(/^mock-/, "");
   const over = assignmentExcess(accountKey);
   if (over.length > 0 && !body.allow_over_quota) {

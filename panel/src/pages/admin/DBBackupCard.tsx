@@ -4,8 +4,10 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CopyField } from "@/components/CopyButton";
+import { useHostSupport } from "@/components/HostTask";
 import { MessageLine } from "@/components/MessageLine";
 import { api, humanizeError } from "@/lib/api";
+import { DEFAULT_NAMESPACE } from "@/lib/config";
 import { useAsync, useRefreshSignal } from "@/lib/hooks";
 import { formatAbsolute, formatBytes, formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -22,17 +24,28 @@ function Field({ label, children, title }: { label: string; children: React.Reac
   );
 }
 
-const CLUSTER_FIX_COMMANDS = [
-  "sudo k3s kubectl -n felis create job felis-db-backup-$(date +%s) --from=cronjob/felis-db-backup",
-  "sudo k3s kubectl -n felis logs -l app.kubernetes.io/component=db-backup --tail=50",
+const clusterFixCommands = (namespace: string) => [
+  `sudo k3s kubectl -n ${namespace} create job felis-db-backup-$(date +%s) --from=cronjob/felis-db-backup`,
+  `sudo k3s kubectl -n ${namespace} logs -l app.kubernetes.io/component=db-backup --tail=50`,
 ];
 
-/** onBackup starts a backup on the host; offsite says whether the off-site copy runs; cluster marks an in-cluster install, which backs up through a CronJob. */
-export function DBBackupCard({ onBackup, backupBusy = false, offsite, cluster = false }: { onBackup?: () => void; backupBusy?: boolean; offsite?: boolean; cluster?: boolean }) {
+interface Props {
+  /** onBackup starts a backup on the host. */
+  onBackup?: () => void;
+  backupBusy?: boolean;
+  /** offsite says whether the off-site copy runs. */
+  offsite?: boolean;
+  /** cluster marks an in-cluster install, which backs up through a CronJob in namespace. */
+  cluster?: boolean;
+  namespace?: string;
+}
+
+export function DBBackupCard({ onBackup, backupBusy = false, offsite, cluster = false, namespace = DEFAULT_NAMESPACE }: Props) {
   const { t, i18n } = useTranslation("admin");
   const locale = i18n.language;
   const { data, error, reload } = useAsync(() => api.getDBBackup(), []);
   useRefreshSignal(reload);
+  const supports = useHostSupport();
   const backupButton = onBackup && (
     <Button type="button" size="sm" disabled={backupBusy} onClick={onBackup}>
       {backupBusy ? <Loader2 className="animate-spin" /> : <Play />}
@@ -61,8 +74,12 @@ export function DBBackupCard({ onBackup, backupBusy = false, offsite, cluster = 
   }
   const staleTitle = resolveStaleTitle();
   let fixHintKey = dailyAlarm ? "dbbackup_daily_fix_hint" : "dbbackup_fix_hint";
-  const clusterCommands = cluster && !onBackup;
+  const dailyOff = cluster && !supports("db-backup");
+  const clusterCommands = cluster && !onBackup && !dailyOff;
   if (clusterCommands) fixHintKey = "dbbackup_fix_hint_cluster";
+  if (dailyOff) fixHintKey = "dbbackup_fix_hint_off";
+  const firstPending = state === "never" && !data?.stale && !dailyOff;
+  const overdue = state === "stale" || (state === "never" && !firstPending);
 
   const badge = (() => {
     switch (state) {
@@ -83,6 +100,7 @@ export function DBBackupCard({ onBackup, backupBusy = false, offsite, cluster = 
         );
       case "stale":
       case "never":
+        if (firstPending) return <Badge variant="muted">{t("dbbackup_status_never")}</Badge>;
         return (
           <Badge variant="destructive" className="gap-1">
             <AlertTriangle className="h-3 w-3" />
@@ -95,7 +113,7 @@ export function DBBackupCard({ onBackup, backupBusy = false, offsite, cluster = 
   })();
 
   let statusIconTone = "text-primary";
-  if (state === "stale" || state === "never") statusIconTone = "text-destructive";
+  if (overdue) statusIconTone = "text-destructive";
   else if (serversError) statusIconTone = "text-amber-600 dark:text-amber-400";
 
   return (
@@ -152,7 +170,9 @@ export function DBBackupCard({ onBackup, backupBusy = false, offsite, cluster = 
           </dl>
         )}
 
-        {(state === "stale" || state === "never") && (
+        {firstPending && <p className="text-xs text-muted-foreground">{t("dbbackup_first_pending")}</p>}
+
+        {overdue && (
           <div className="space-y-3 rounded-lg border border-destructive/25 bg-destructive/5 p-4">
             <div className="flex items-start gap-2 text-destructive">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -165,7 +185,7 @@ export function DBBackupCard({ onBackup, backupBusy = false, offsite, cluster = 
             </div>
             {clusterCommands && (
               <div className="space-y-2">
-                {CLUSTER_FIX_COMMANDS.map((cmd) => <CopyField key={cmd} text={cmd} label={t("dbbackup_copy")} />)}
+                {clusterFixCommands(namespace).map((cmd) => <CopyField key={cmd} text={cmd} label={t("dbbackup_copy")} />)}
               </div>
             )}
           </div>

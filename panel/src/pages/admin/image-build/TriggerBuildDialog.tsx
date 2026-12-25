@@ -19,6 +19,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { api, humanizeError } from "@/lib/api";
+import { DEFAULT_REGISTRY } from "@/lib/config";
 import { useAsync, useSearchDebounce } from "@/lib/hooks";
 import type { Submission } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -54,6 +55,11 @@ export function TriggerBuildDialog({
     });
   }, [dialogOpen, isOwner, subQuery], { keepPrevious: true });
 
+  const limitsQ = useAsync(() => (dialogOpen ? api.submissionLimits() : Promise.resolve(null)), [dialogOpen], {
+    keepPrevious: true,
+  });
+  const registry = limitsQ.data?.registry ?? DEFAULT_REGISTRY;
+
   const submissions = useMemo(() => subsQ.data?.submissions ?? [], [subsQ.data]);
   // Preserve the active selection across narrower search filters.
   const visibleSubmissions = useMemo(() => {
@@ -66,7 +72,7 @@ export function TriggerBuildDialog({
     if (!sub) return;
 
     setSelectedSub(sub);
-    setImageRef(sub.image_ref || `registry.felis.svc:5000/user-uploads/${sub.id}:latest`);
+    setImageRef(sub.image_ref || `${registry}/user-uploads/${sub.id}:latest`);
     setContextRef(sub.context_ref);
     setDockerfile(
       `# felis user-modpack submission ${sub.id}\n` +
@@ -143,7 +149,7 @@ export function TriggerBuildDialog({
             {sub.id}
           </span>
         </div>
-        <SubmissionStatusBadge status={sub.status} />
+        <SubmissionStatusBadge submission={sub} />
       </SelectItem>
     ));
   }
@@ -217,7 +223,7 @@ export function TriggerBuildDialog({
               <Label htmlFor="imageRef">{t("image_ref_label")} *</Label>
               <Input
                 id="imageRef"
-                placeholder="registry.felis.svc:5000/my-modpack:1.0"
+                placeholder={`${registry}/my-modpack:1.0`}
                 value={imageRef}
                 onChange={(e) => setImageRef(e.target.value)}
                 disabled={triggering}

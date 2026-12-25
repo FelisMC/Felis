@@ -38,6 +38,7 @@ export function LoginMainPanel({
   submitting,
   error,
   onSendOtp,
+  onChangeEmail,
   onEmailSubmit,
   onPasskeyLogin,
   onSwitchTab,
@@ -56,6 +57,7 @@ export function LoginMainPanel({
   submitting: boolean;
   error: string | null;
   onSendOtp: () => void;
+  onChangeEmail: () => void;
   onEmailSubmit: (e: SubmitEvent) => void;
   onPasskeyLogin: () => void;
   onSwitchTab: (tab: LoginSecondaryTab) => void;
@@ -132,9 +134,12 @@ export function LoginMainPanel({
               </Button>
             </div>
             {otpSent && (
-              <p className="text-[11px] text-emerald-600 dark:text-emerald-400 mt-1 leading-normal">
-                {t("otp_sent")}
-              </p>
+              <div className="mt-1 flex items-start justify-between gap-2">
+                <p className="text-[11px] leading-normal text-emerald-600 dark:text-emerald-400">{t("otp_sent")}</p>
+                <Button variant="link" size="sm" className="h-auto shrink-0 p-0" onClick={onChangeEmail} disabled={submitting}>
+                  {t("setup_change_email")}
+                </Button>
+              </div>
             )}
           </div>
 

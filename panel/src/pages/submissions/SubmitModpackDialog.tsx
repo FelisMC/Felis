@@ -6,10 +6,12 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { api, humanizeError } from "@/lib/api";
+import { api, errorCode, humanizeError } from "@/lib/api";
+import { DEFAULT_REGISTRY } from "@/lib/config";
 import { uploadContext } from "@/lib/contextUpload";
 import { formatBytes } from "@/lib/format";
 import { useAsync } from "@/lib/hooks";
+import type { Submission } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { DEFAULT_CONTEXT_LIMIT } from "./mySubmissions.utils";
 
@@ -23,10 +25,12 @@ function submitLabelKey(step: SubmitStep | null, resuming: boolean) {
 
 export function SubmitModpackDialog({
   open,
+  unfinished,
   onOpenChange,
   onSubmitted,
 }: {
   open: boolean;
+  unfinished: Submission | null;
   onOpenChange: (open: boolean) => void;
   onSubmitted: () => void;
 }) {
@@ -39,7 +43,7 @@ export function SubmitModpackDialog({
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<{ sent: number; total: number } | null>(null);
   // Reuse incomplete submissions and matching staged bytes on upload retry.
-  const [pending, setPending] = useState<{ id: string; name: string; file: File; sent: number } | null>(null);
+  const [pending, setPending] = useState<{ id: string; name: string; file: File | null; sent: number } | null>(null);
   const limitsQ = useAsync(() => api.submissionLimits(), []);
   const sentRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
@@ -47,17 +51,17 @@ export function SubmitModpackDialog({
   const prevOpen = useRef(false);
   const maxContextBytes = limitsQ.data?.max_context_bytes ?? DEFAULT_CONTEXT_LIMIT;
   const submitName = pending ? pending.name : displayName.trim();
-  const resuming = pending !== null && file === pending.file;
+  const resuming = pending !== null && file !== null && file === pending.file;
 
   useEffect(() => {
     const opening = open && !prevOpen.current;
     prevOpen.current = open;
-    if (opening && !pending) {
-      setError(null);
-      setDisplayName("");
-      setFile(null);
-    }
-  }, [open, pending]);
+    if (!opening || (unfinished && unfinished.id === pending?.id)) return;
+    setError(null);
+    setDisplayName("");
+    setFile(null);
+    setPending(unfinished && { id: unfinished.id, name: unfinished.display_name, file: null, sent: 0 });
+  }, [open, pending, unfinished]);
 
   function validateAndSetFile(selectedFile: File | null) {
     setError(null);
@@ -138,7 +142,10 @@ export function SubmitModpackDialog({
       onOpenChange(false);
       onSubmitted();
     } catch (err) {
-      if (target) {
+      if (errorCode(err) === "not_found") {
+        setPending(null);
+        onSubmitted();
+      } else if (target) {
         setPending({ ...target, file, sent: sentRef.current });
         if (!pending) onSubmitted();
       }
@@ -247,6 +254,10 @@ export function SubmitModpackDialog({
                 </>
               )}
             </div>
+
+            <p className="break-words text-xs text-muted-foreground">
+              {t("build_environment_hint", { registry: limitsQ.data?.registry ?? DEFAULT_REGISTRY })}
+            </p>
 
             {progress && (
               <div className="space-y-1.5 pt-1">

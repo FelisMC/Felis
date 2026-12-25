@@ -44,7 +44,7 @@ export function LobbyPage() {
   const name = resolveLobbySpace(params.get("space"), caps);
   const [dirty, setDirty] = useState(false);
   const [nextSpace, setNextSpace] = useState<string | null>(null);
-  const status = useAsync(() => api.status(name), [name]);
+  const status = useAsync(() => api.status(name), [name], { coalesce: true });
   const data = status.data;
   const missing = isNotFound(status.error);
   usePolling(status.reload, missing ? null : STATUS_POLL_FAST_MS);
@@ -144,6 +144,7 @@ export function LobbyPage() {
                   playerCountUnknown={data.playerCountUnknown}
                   stopsInSeconds={data.stopsInSeconds}
                   diskFull={data.diskFull}
+                  disk={data.disk}
                   onChanged={status.reload}
                 />
               )}

@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { formatAbsolute, formatRelative } from "@/lib/format";
 import type { Submission } from "@/lib/types";
+import { SubmitterLabel } from "./SubmitterLabel";
 
 interface ApproveSubmissionDialogProps {
   submission: Submission | null;
@@ -112,7 +113,7 @@ export function ApproveSubmissionDialog({
             <div className="space-y-2 rounded-md border bg-muted/20 p-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-semibold text-foreground">{submission.display_name}</span>
-                <span className="text-muted-foreground">{submission.submitted_by}</span>
+                <SubmitterLabel submission={submission} />
               </div>
               {uploadedAt && (
                 <div className="text-muted-foreground">

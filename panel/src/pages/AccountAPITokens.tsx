@@ -37,9 +37,9 @@ function expiresAt(expiry: Expiry): string {
   return new Date(Date.now() + Number(expiry) * DAY_MS - EXPIRY_MARGIN_MS).toISOString();
 }
 
-export function AccountAPITokensCard() {
+export function AccountAPITokensCard({ version }: { version: number }) {
   const { t, i18n } = useTranslation("account");
-  const tokens = useAsync(() => api.listAPITokens(), []);
+  const tokens = useAsync(() => api.listAPITokens(), [version]);
   const [creating, setCreating] = useState(false);
   const [revokeTarget, setRevokeTarget] = useState<APIToken | null>(null);
   const [message, setMessage] = useState<string | null>(null);

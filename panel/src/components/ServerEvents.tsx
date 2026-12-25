@@ -3,6 +3,7 @@ import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { History, PowerOff, RotateCcw } from "lucide-react";
 import { DiagnosisAction, TechnicalDetails } from "@/components/TechnicalDetails";
+import { diskBlockedText } from "@/lib/diskRefusal";
 import { formatAbsolute, formatRelative } from "@/lib/format";
 import { diagnoseRecovery } from "@/lib/serverDiagnosis";
 import { cn } from "@/lib/utils";
@@ -36,7 +37,7 @@ function eventText(t: TFunction,ev: ServerEvent): string {
     case "DiskWarning":
       return t("event_disk_warning");
     case "DiskFull":
-      return t("event_disk_full");
+      return t(ev.reason === "Unmeasured" ? "event_disk_unmeasured" : "event_disk_full");
     case "Crashed": {
       const cause = crashCause(t, ev.reason, ev.exitCode ?? 0);
       if (!ev.stopping) {
@@ -92,7 +93,7 @@ export function RecoveryNotice({
     let body = t("autostop_host_body", { when: when(stop.at) });
     if (disk) {
       titleKey = "autostop_disk_title";
-      nextKey = data.diskFull ? "disk_full_blocked" : "autostop_disk_next";
+      nextKey = "autostop_disk_next";
       body = t("autostop_disk_body", { when: when(stop.at) });
     } else if (crashed) {
       const limitReached = stop.reason === "CrashLimit";
@@ -106,6 +107,7 @@ export function RecoveryNotice({
       });
     }
     const title = t(titleKey);
+    const next = disk && data.diskFull ? diskBlockedText(data.disk, t) : t(nextKey);
     return (
       <div role="status" aria-labelledby={titleId}
         className="flex shrink-0 items-start gap-2.5 rounded-lg border border-destructive/35 bg-destructive/10 px-3.5 py-2.5 text-xs">
@@ -116,7 +118,7 @@ export function RecoveryNotice({
             <p className="text-muted-foreground" title={formatAbsolute(at, i18n.language)}>{body}</p>
           </div>
           {crashed && output && <CrashOutput text={output} />}
-          <p className="text-[11px] text-muted-foreground">{t(nextKey)}</p>
+          <p className="text-[11px] text-muted-foreground">{next}</p>
           <DiagnosisAction serverName={serverName} actionKind={diagnosis?.actionKind} canManage={canManage} />
           <TechnicalDetails entries={diagnosis?.details ?? []} />
         </div>

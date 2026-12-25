@@ -171,6 +171,7 @@ export function ServerActions({
             stopsInSeconds={server.stopsInSeconds}
             retiring={server.retiring}
             diskFull={server.diskFull}
+            disk={server.disk}
             quiet={compact}
             onChanged={onChanged}
           />

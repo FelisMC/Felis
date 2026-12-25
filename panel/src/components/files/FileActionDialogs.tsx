@@ -31,6 +31,7 @@ export function FileActionDialogs({
   taskDialog,
   onCloseTaskDialog,
   taskPath,
+  taskTarget,
   onTaskPathChange,
   sourceURL,
   onSourceURLChange,
@@ -72,6 +73,8 @@ export function FileActionDialogs({
   taskDialog: "zip" | "url" | null;
   onCloseTaskDialog: () => void;
   taskPath: string;
+  /** The file taskPath stands for; empty when it names none. */
+  taskTarget: string;
   onTaskPathChange: (path: string) => void;
   sourceURL: string;
   onSourceURLChange: (url: string) => void;
@@ -124,7 +127,7 @@ export function FileActionDialogs({
         confirmLabel={t(taskDialog === "zip" ? "zip_create" : "from_url_start")}
         confirmVariant="default"
         onConfirm={onSubmitTask}
-        confirmDisabled={!taskPath.trim() || (taskDialog === "url" && !sourceURL.trim()) || needsWorldConfirmation([taskPath.trim()])}
+        confirmDisabled={!taskTarget || (taskDialog === "url" && !sourceURL.trim()) || needsWorldConfirmation([taskTarget])}
       >
         {taskDialog === "url" && (
           <label className="grid gap-2 text-sm">
@@ -143,7 +146,7 @@ export function FileActionDialogs({
           {t("target_path")}
           <Input value={taskPath} onChange={(e) => onTaskPathChange(e.target.value)} />
         </label>
-        <p className="text-xs text-muted-foreground">{t("target_path_hint")}</p>
+        <p className="text-xs text-muted-foreground">{t(taskDialog === "url" ? "url_target_hint" : "target_path_hint")}</p>
         {live && worldConfirmation("task-world-confirm")}
       </ConfirmDialog>
 

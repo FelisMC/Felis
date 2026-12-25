@@ -6,7 +6,7 @@ import { Mail, Calendar, CheckCircle2, Server, KeyRound } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { BackLink } from "@/components/BackLink";
 import { Button } from "@/components/ui/button";
-import { Loading, ErrorState, NotFound } from "@/components/States";
+import { Loading, ErrorState, NotFound, RefreshError } from "@/components/States";
 import { PageHeader } from "@/components/PageHeader";
 import { UserQuotaCard } from "@/components/UserQuotaCard";
 import { AssignServerDialog } from "@/components/AssignServerDialog";
@@ -52,8 +52,11 @@ export function UserDetailPage() {
       />
     );
   }
-  if (error) return <ErrorState error={error} onRetry={reload} />;
+  if (error && !user) return <ErrorState error={error} onRetry={reload} />;
   if (!user) return <Loading />;
+
+  const deleted = !!user.deleted_at;
+  const canLink = user.role !== "owner" && !user.disabled && !deleted;
 
   return (
     <div className="space-y-4">
@@ -84,7 +87,7 @@ export function UserDetailPage() {
         actions={(
           <div className="flex flex-wrap items-center gap-2">
             {/* A disabled button gets no hover events, so the tooltip sits on a wrapper. */}
-            {showOwnership && (
+            {showOwnership && !deleted && (
               <span title={user.disabled ? t("assign_disabled_user") : undefined}>
                 <Button variant="outline" size="sm" className="gap-1.5" disabled={user.disabled} onClick={() => setAssigning(true)}>
                   <Server className="h-3.5 w-3.5" />
@@ -92,38 +95,47 @@ export function UserDetailPage() {
                 </Button>
               </span>
             )}
-            {user.role !== "owner" && !user.disabled && (
+            {canLink && (
               <Button variant="outline" size="sm" className="gap-1.5" onClick={() => setLinking(true)}>
                 <KeyRound className="h-3.5 w-3.5" />
                 {t("users_setup_link_action")}
               </Button>
             )}
-            <UserStatusBadge disabled={user.disabled} />
+            <UserStatusBadge disabled={user.disabled} deleted={deleted} />
             <RoleBadge role={user.role} />
           </div>
         )}
       />
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <EditProfileCard user={user} onSaved={reload} isSelf={identity?.user_id === id} />
-        <LinkedAccountsCard user={user} onChanged={reload} />
-        {showOwnership && <UserQuotaCard userId={user.id} />}
-        <SessionsCard userId={user.id} onChanged={reload} />
-      </div>
+      {!!error && <RefreshError error={error} />}
 
-      <DangerZone user={user} isSelf={identity?.user_id === id} onChanged={reload} navigate={navigate} />
+      {user.deleted_at ? (
+        <p className="text-sm text-muted-foreground">
+          {t("users_deleted_note", { time: formatAbsolute(user.deleted_at, locale) })}
+        </p>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <EditProfileCard user={user} onSaved={reload} isSelf={identity?.user_id === id} />
+            <LinkedAccountsCard user={user} onChanged={reload} />
+            {showOwnership && <UserQuotaCard userId={user.id} />}
+            <SessionsCard userId={user.id} onChanged={reload} />
+          </div>
+          <DangerZone user={user} isSelf={identity?.user_id === id} onChanged={reload} navigate={navigate} />
+        </>
+      )}
 
       <SetupLinkDialog
         userId={user.id}
         username={user.username}
-        open={linking && user.role !== "owner" && !user.disabled}
+        open={linking && canLink}
         onOpenChange={(v) => {
           setLinking(v);
           if (!v && location.state) navigate(location.pathname, { replace: true });
         }}
       />
 
-      {showOwnership && (
+      {showOwnership && !deleted && (
         <AssignServerDialog
           open={assigning}
           onOpenChange={setAssigning}

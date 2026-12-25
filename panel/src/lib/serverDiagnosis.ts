@@ -16,6 +16,12 @@ export interface ServerDiagnosis {
   details: TechnicalDetailEntry[];
 }
 
+export interface HibernationDiagnosis {
+  kind: "wake_blocked" | "wake_blocked_cpu";
+  rawLine: string;
+  details: TechnicalDetailEntry[];
+}
+
 export interface RecoveryDiagnosis {
   actionKind?: DiagnosisActionKind;
   details: TechnicalDetailEntry[];
@@ -84,12 +90,11 @@ export function diagnoseStartup(startup: NonNullable<ServerStatus["startup"]>): 
   return { ...matched, rawLine, details };
 }
 
-export function diagnoseHibernation(hibernation: ServerHibernation): ServerDiagnosis | null {
+export function diagnoseHibernation(hibernation: ServerHibernation): HibernationDiagnosis | null {
   const message = hibernation.message?.trim() ?? "";
   if (!message) return null;
   return {
-    summaryKey: "hibernation_wake_blocked_body",
-    actionKind: "settings",
+    kind: message.includes("resource: cpu") ? "wake_blocked_cpu" : "wake_blocked",
     rawLine: message,
     details: [
       { labelKey: "diag_detail_stage", value: hibernation.stage },

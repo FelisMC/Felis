@@ -105,7 +105,7 @@ export function SectionGroup({
                 )}
                 strokeWidth={1.7}
               />
-              <span className="truncate">{t(item.key)}</span>
+              <span className="truncate" title={t(item.key)}>{t(item.key)}</span>
             </>
           )}
         </NavLink>

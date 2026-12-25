@@ -12,7 +12,7 @@ export interface UseLogStream {
 }
 
 // Keep one controller per URL and close it during effect cleanup, including StrictMode remounts.
-export function useLogStream(url: string): UseLogStream {
+export function useLogStream(url: string, live: boolean): UseLogStream {
   const ref = useRef<{ url: string; ctrl: LogStreamController } | null>(null);
   if (ref.current === null || ref.current.url !== url) {
     ref.current = { url, ctrl: new LogStreamController(url) };
@@ -20,9 +20,10 @@ export function useLogStream(url: string): UseLogStream {
   const controller = ref.current.ctrl;
 
   useEffect(() => {
+    if (!live) return;
     controller.open();
     return () => controller.close();
-  }, [controller]);
+  }, [controller, live]);
 
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
 

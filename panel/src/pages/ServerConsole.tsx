@@ -1,4 +1,4 @@
-import { useRef, useCallback } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Lock } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Card, CardContent } from "@/components/ui/card";
@@ -11,12 +11,12 @@ import { consoleStreamURL } from "@/lib/api";
 import { useConfig } from "@/lib/hooks";
 import { canCancelRetire, isReadonlyRole } from "@/lib/ownership";
 import { useTier } from "@/lib/tier";
-import { RetireNotice } from "@/components/Retirement";
+import { IdleRemovalNotice, RetireNotice } from "@/components/Retirement";
 import { RecoveryNotice } from "@/components/ServerEvents";
 import type { LogWriter } from "@/lib/logstream";
 import { useServer } from "@/pages/ServerLayout";
 import { CommandInput, type Echo } from "./console/CommandInput";
-import { FailedStartNotice, HibernationStrip, LiveTelemetryStrip, NotStreaming, StartupStrip } from "./console/ConsolePanels";
+import { FailedStartNotice, HibernationStrip, LiveTelemetryStrip, NotStreaming, StartupStrip, StoppingStrip } from "./console/ConsolePanels";
 
 export function ServerConsole() {
   const { name, data, error, accessRole, canOperate, canManage, reload } = useServer();
@@ -27,41 +27,38 @@ export function ServerConsole() {
     writer.current(raw, input);
     return true;
   }, []);
+  const [draft, setDraft] = useState("");
   const cfg = useConfig();
   const { isAdmin, isOwner } = useTier();
   const { t } = useTranslation("servers");
   const savedLogs = !error && data.desiredState === "Stopped" && !data.ready && !["Running", "Starting", "Stopping"].includes(data.phase);
   const commandable = !error && data.desiredState === "Running" && ["Starting", "Running"].includes(data.phase);
-  const streamable = data.phase === "Running" || data.phase === "Hibernating" || data.phase === "Hibernated" ||
+  const streamable = ["Running", "Stopping", "Hibernating", "Hibernated"].includes(data.phase) ||
     ((data.phase === "Starting" || data.phase === "Failed") && data.startup?.logsAvailable !== false);
   const failure = startFailure(data);
   const startup = data.startup;
   const startupBlocked = startup?.stage === "failed" || startup?.reason === "Unschedulable";
   const hasTelemetry = !error && (data.phase === "Running" || data.cpuMilli != null || data.memoryBytes != null || data.disk != null);
-  const retireNotice = data.retiring && (
+  const removalNotice = data.retiring ? (
     <RetireNotice
       name={name}
+      nodeName={data.nodeName}
       retiring={data.retiring}
       canCancel={canCancelRetire(data.retiring, { isOwner, isAdmin, accessRole, isProtected: data.protected })}
       onChanged={reload}
     />
+  ) : (
+    data.removalAt && <IdleRemovalNotice removalAt={data.removalAt} />
   );
 
   function renderConsolePane() {
     if (savedLogs) {
       return <div className="flex min-h-0 flex-1 flex-col"><ConsoleHistory key={name} name={name} /></div>;
     }
-    if (!streamable) {
+    if (!streamable && (error || !startup)) {
       return (
         <div className="flex flex-1 items-center justify-center px-6 text-center">
-          {!error && startup ? (
-            <p className="text-sm text-zinc-500">{t("console_waiting_logs")}</p>
-          ) : (
-            <NotStreaming
-              phase={error ? "Unknown" : shownPhase(data)}
-              waitingForContainer={!error && data.startup?.logsAvailable === false}
-            />
-          )}
+          <NotStreaming phase={error ? "Unknown" : shownPhase(data)} />
         </div>
       );
     }
@@ -70,7 +67,7 @@ export function ServerConsole() {
     }
     return (
       <div className="flex min-h-0 flex-1 flex-col bg-[#09090b]">
-        {failure && (
+        {streamable && failure && (
           <FailedStartNotice
             name={name}
             data={data}
@@ -82,6 +79,7 @@ export function ServerConsole() {
         )}
         <LogConsole
           key={name}
+          live={streamable}
           starting={!error && data.phase === "Starting"}
           url={consoleStreamURL(cfg.apiBase, name)}
           className="rounded-none border-0 bg-transparent"
@@ -97,7 +95,7 @@ export function ServerConsole() {
   if (!canOperate) {
     return (
       <div className="flex flex-1 flex-col gap-3.5">
-        {retireNotice}
+        {removalNotice}
         {hasTelemetry && <LiveTelemetryStrip name={name} data={data} interactive={false} />}
         <Card>
           <CardContent className="flex flex-col items-start gap-3 py-6 sm:flex-row sm:items-center sm:justify-between">
@@ -117,13 +115,13 @@ export function ServerConsole() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3.5">
-      {retireNotice}
+      {removalNotice}
       {!error && <RecoveryNotice name={name} data={data} canManage={canManage} />}
       {hasTelemetry && <LiveTelemetryStrip name={name} data={data} interactive />}
       <Card className="dark flex min-h-96 flex-1 flex-col overflow-hidden border-zinc-800 bg-[#09090b] text-zinc-50">
         <CardContent className="flex min-h-0 flex-1 flex-col bg-[#09090b] p-0">
           {!error && data.hibernation && data.hibernation.stage !== "Killing" && (
-            <HibernationStrip name={name} hibernation={data.hibernation} waking={data.desiredState === "Running"} canManage={canManage} />
+            <HibernationStrip hibernation={data.hibernation} waking={data.desiredState === "Running"} />
           )}
           {!error && startup && !data.hibernation && (
             <StartupStrip
@@ -136,10 +134,12 @@ export function ServerConsole() {
               onRetry={reload}
             />
           )}
+          {!error && data.phase === "Stopping" && <StoppingStrip />}
           {renderConsolePane()}
           {commandable && (
-            <div className="shrink-0 border-t border-zinc-800/90 bg-[#121215] p-2.5">
-              <CommandInput key={name} name={name} echo={echo} />
+            <div className="shrink-0 space-y-2 border-t border-zinc-800/90 bg-[#121215] p-2.5">
+              {data.phase === "Starting" && <p className="text-xs text-zinc-500">{t("command_starting_hint")}</p>}
+              <CommandInput name={name} command={draft} setCommand={setDraft} echo={echo} />
             </div>
           )}
         </CardContent>

@@ -57,9 +57,9 @@ export function DoctorCard() {
         </Button>
         {host.error && <MessageLine kind="error" message={host.error} />}
         {report && (
-          <section aria-label={t("doctor_report")} className="space-y-3">
+          <section aria-label={t("doctor_report")} className="space-y-3 wrap-break-word">
             <p className="text-xs text-muted-foreground">
-              {t("doctor_at", { time: formatAbsolute(report.at, i18n.language), host: report.host })}
+              {t("doctor_at", { time: formatAbsolute(report.at, i18n.language) })}
             </p>
             <ul className="divide-y divide-border rounded-lg border border-border">
               {report.areas.map((area) => (
@@ -78,7 +78,7 @@ export function DoctorCard() {
                     )}
                     <span className="font-medium">{t(`doctor_area_${area.key}`, { defaultValue: area.title })}</span>
                     {area.state === "skipped" && (
-                      <span className="text-xs text-muted-foreground">{t("doctor_skipped", { reason: area.skipped })}</span>
+                      <span className="min-w-0 text-xs text-muted-foreground">{t("doctor_skipped", { reason: area.skipped })}</span>
                     )}
                   </div>
                   {area.findings?.map((f) => (

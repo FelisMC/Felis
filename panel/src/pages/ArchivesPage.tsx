@@ -7,13 +7,13 @@ import { PageHeader } from "@/components/PageHeader";
 import { Pagination } from "@/components/Pagination";
 import { EmptyState, ErrorState, Loading, RefreshError } from "@/components/States";
 import { api } from "@/lib/api";
+import { backupReasonLabel } from "@/lib/backupReason";
 import { formatAbsolute, formatBytes, formatRelative, isExpired } from "@/lib/format";
 import { useAsync, useStepBackOnEmptyPage, type ActionMessage } from "@/lib/hooks";
 import { useTier } from "@/lib/tier";
 import type { BackupView } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { DeleteBackupButton } from "./backups/BackupRow";
-import { backupReasonLabel } from "./backups/backups.utils";
 import { BACKUP_PAGE_SIZE } from "./backups/backups.utils";
 import { RestoreControls, type RestoreTarget } from "./backups/RestoreControls";
 

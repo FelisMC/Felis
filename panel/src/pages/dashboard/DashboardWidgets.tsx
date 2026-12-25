@@ -60,7 +60,10 @@ export function RecentAudit({ className }: { className?: string }) {
                   {auditActionLabel(t, entry.action)}
                 </span>
                 {entry.server_name && (
-                  <span className="shrink-0 rounded border border-border bg-muted px-1.5 font-mono text-[10.5px] leading-4 text-muted-foreground">
+                  <span
+                    className="min-w-0 max-w-[50%] truncate rounded border border-border bg-muted px-1.5 font-mono text-[10.5px] leading-4 text-muted-foreground"
+                    title={entry.server_name}
+                  >
                     {entry.server_name}
                   </span>
                 )}

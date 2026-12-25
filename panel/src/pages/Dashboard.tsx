@@ -13,6 +13,7 @@ import { api } from "@/lib/api";
 import { useCapabilities, useFeatures } from "@/lib/features";
 import { useAsync, useConfig, usePolling } from "@/lib/hooks";
 import { useTier } from "@/lib/tier";
+import type { MyServerView } from "@/lib/types";
 import { PlatformHealthBanner } from "@/components/PlatformHealthBanner";
 import { FleetView } from "./dashboard/FleetOverview";
 
@@ -23,7 +24,11 @@ export function Dashboard() {
   const caps = useCapabilities();
   const { isAdmin, isOwner } = useTier();
   const { features } = useFeatures();
-  const servers = useAsync(() => api.myServers(), []);
+  const servers = useAsync<MyServerView[]>(
+    () => (isAdmin ? api.fleet().then((fleet) => fleet.filter((s) => !s.system)) : api.myServers()),
+    [isAdmin],
+    { coalesce: true },
+  );
   usePolling(servers.reload, SERVERS_POLL_MS);
   const link = useAsync(() => api.linkStatus(), []);
   const images = useAsync(() => (isAdmin && features.customImages ? api.listImages() : Promise.resolve([])), [isAdmin, features.customImages]);

@@ -303,6 +303,7 @@ export function ServerLayout() {
                 stopsInSeconds={data.stopsInSeconds}
                 retiring={data.retiring}
                 diskFull={data.diskFull}
+                disk={data.disk}
                 allowRestart={canOperate}
                 onChanged={reload}
               />

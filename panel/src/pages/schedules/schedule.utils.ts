@@ -23,13 +23,24 @@ export const STEP_ICONS: Record<ScheduleStepType, LucideIcon> = {
   kill: OctagonX,
   backup: Archive,
 };
-// A task with one of these steps may warn the players first, and running it by hand skips that warning.
-const WARNS = new Set<ScheduleStepType>(["stop", "restart", "kill", "backup"]);
+const DISCONNECTS = new Set<ScheduleStepType>(["stop", "restart", "kill"]);
+// A task with one of these steps may warn the players first; a backup may have to stop the server.
+const WARNS = new Set<ScheduleStepType>([...DISCONNECTS, "backup"]);
 // A task with one of these steps repeats at most hourly.
-const POWERS = new Set<ScheduleStepType>(["start", "stop", "restart", "kill", "backup"]);
+const POWERS = new Set<ScheduleStepType>([...WARNS, "start"]);
 
+const disconnects = (steps: { type: ScheduleStepType }[]) => steps.some((s) => DISCONNECTS.has(s.type));
 export const warns = (steps: { type: ScheduleStepType }[]) => steps.some((s) => WARNS.has(s.type));
 export const powers = (steps: { type: ScheduleStepType }[]) => steps.some((s) => POWERS.has(s.type));
+
+/** runNote is the text key of the notice shown before a run by hand. */
+export function runNote(steps: { type: ScheduleStepType }[]): "run_kick" | "backup_note" | null {
+  if (disconnects(steps)) return "run_kick";
+  return steps.some((s) => s.type === "backup") ? "backup_note" : null;
+}
+
+// felis-api saves a command of this form as a restart step (isBareCommand).
+const BARE_RESTART = /^(?:\S*:)?[/"']*restart[/"']*$/i;
 
 // Weekday bitmask, bit N = Go's time.Weekday N (0 = Sunday).
 export const ALL_DAYS = 127;
@@ -40,34 +51,6 @@ export const DAY_PRESETS: [number, string][] = [
   [WEEKDAYS, "days_weekdays"],
   [WEEKEND, "days_weekend"],
 ];
-
-// The fixed last_detail texts of schedulerunner.go; any other detail is shown as it came.
-const DETAIL_KEYS: Record<string, string> = {
-  "the server has a new owner since this schedule was saved; save it again to use it": "owner_changed",
-  "the account that last saved this schedule lost access to the server; save it again to use it": "detail_author_gone",
-  "the server was not running": "detail_not_running",
-  "the server was already stopped": "detail_already_stopped",
-  "the server was already running": "detail_already_running",
-  "the server was hibernating": "detail_hibernating",
-  "the server no longer exists": "detail_gone",
-  "the server has no world yet": "detail_no_world",
-  "felis-api was not running at the scheduled time": "detail_missed",
-  "someone started the server before the run finished": "detail_started_meanwhile",
-  "felis-api stopped in the middle of this run": "detail_interrupted",
-  "the backup store is full; ask an administrator to free space": "detail_store_full",
-  "the server console could not be reached": "detail_console",
-  "the cluster is at its running-server cap": "detail_cap",
-  "the server is being given up or deleted": "detail_retiring",
-  "the server did not stop within 15 minutes": "detail_stop_timeout",
-  "another operation kept the world busy for 15 minutes": "detail_world_busy",
-  "the server failed to start": "detail_start_failed",
-  "the server did not become ready in time": "detail_ready_timeout",
-  "the server did not become ready within 15 minutes": "detail_ready_timeout",
-  "the backup did not finish within 45 minutes": "detail_backup_timeout",
-  "the backup Job is gone before it could be checked; see the Backups page": "detail_backup_gone",
-};
-// A failed run's detail ends with this when the run started the server again.
-const RESTARTED = "; the server was started again";
 
 export const RESULT_STYLE: Record<Exclude<ScheduleResult, "">, { icon: LucideIcon; className: string }> = {
   ok: { icon: CheckCircle2, className: "text-emerald-600 dark:text-emerald-400" },
@@ -177,7 +160,9 @@ function instantAt(local: string, zone: string): number | null {
   // A second pass settles the offset when the first guess lands across a DST change.
   const first = wall - (wallAsUTC(wall, zone) - wall);
   const at = wall - (wallAsUTC(first, zone) - first);
-  return Number.isFinite(at) ? at : null;
+  if (!Number.isFinite(at)) return null;
+  // A time skipped by a clock change runs an hour early, like a daily task.
+  return at - Math.max(0, wallAsUTC(at, zone) - wall);
 }
 
 export function newForm(over: Partial<Form> = {}): Form {
@@ -268,6 +253,9 @@ export function problems(f: Form, t: TFunction, now: number, usedRuns: number): 
       else if (new TextEncoder().encode(command).length > MAX_COMMAND_BYTES) {
         out[`step-${s.key}`] = t("err_command_long", { max: MAX_COMMAND_BYTES });
       } else if (/[\u0000-\u001F]/.test(command)) out[`step-${s.key}`] = t("err_command_line");
+      else if (f.mode === "interval" && f.every < HOURLY && BARE_RESTART.test(command)) {
+        out[`step-${s.key}`] = t("interval_hourly_limit");
+      }
     } else if (s.type === "delay") {
       const seconds = Number(s.seconds);
       if (!/^\d+$/.test(s.seconds) || seconds < 1 || seconds > MAX_DELAY_SECONDS) {
@@ -358,16 +346,6 @@ export function titleOf(s: Schedule, t: TFunction): string {
 export function progress(s: Schedule, t: TFunction): string {
   const state = t(`run_state_${s.run_state}`);
   return s.steps.length > 1 ? t("run_progress", { step: s.run_step + 1, total: s.steps.length, state }) : state;
-}
-
-// detailText shows a fixed runner detail in the panel's language and any other detail as it came.
-export function detailText(s: Schedule, t: TFunction): string {
-  const restarted = s.last_detail.endsWith(RESTARTED);
-  const base = restarted ? s.last_detail.slice(0, -RESTARTED.length) : s.last_detail;
-  const key = DETAIL_KEYS[base];
-  if (key) return restarted ? `${t(key)} ${t("detail_restarted")}` : t(key);
-  if (restarted) return s.last_detail;
-  return s.last_result === "ok" && s.last_detail ? t("reply", { text: s.last_detail }) : s.last_detail;
 }
 
 export function commandsOf(steps: ScheduleStep[]): string[] {

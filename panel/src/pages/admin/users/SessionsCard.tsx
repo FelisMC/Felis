@@ -54,7 +54,6 @@ export function SessionsCard({ userId, onChanged }: { userId: string; onChanged:
             variant="outline"
             size="sm"
             className="gap-1 text-xs text-destructive hover:text-destructive hover:bg-destructive/10"
-            disabled={!sessions || sessions.length === 0}
             onClick={() => setConfirmAll(true)}
           >
             <RefreshCw className="h-3.5 w-3.5" />

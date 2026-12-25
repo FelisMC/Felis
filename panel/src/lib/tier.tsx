@@ -10,7 +10,7 @@ import {
 import type { Identity } from "./types";
 import { ACCESS_REFUSED_EVENT, api, SESSION_EXPIRED_EVENT } from "./api";
 import { deriveAuth, isTeamModeBlocked, isUnauthorized, type AuthState } from "./auth";
-import { useAsyncAction } from "./hooks";
+import { hasUnsavedChanges, useAsyncAction } from "./hooks";
 
 // Only 401 signs out, and missing or malformed identity flags grant no elevated role.
 
@@ -19,9 +19,9 @@ export interface TierState extends AuthState {
   isOwner: boolean;
   /** Awaitable, so a caller can navigate after the context has settled. */
   refresh: () => Promise<void>;
-  /** Re-reads /me with the app mounted; a 401 signs out with sessionEnded set, and any other failure changes nothing. */
+  /** Re-reads /me with the app mounted; a 401 sets sessionEnded and signs out unless edits are unsaved, and any other failure changes nothing. */
   revalidate: () => Promise<void>;
-  /** True once a signed-in session was found to have ended (expired or revoked). */
+  /** True once a signed-in session was found to have ended (expired or revoked); identity stays set while edits are unsaved. */
   sessionEnded: boolean;
 }
 
@@ -92,26 +92,33 @@ export function TierProvider({ children }: { children: ReactNode }) {
     const ticket = ++seq.current;
     try {
       const id = await api.me();
-      if (ticket === seq.current) {
-        // An unchanged identity keeps its object so nothing re-renders.
-        if (JSON.stringify(id) !== JSON.stringify(identityRef.current)) {
-          identityRef.current = id;
-          setIdentity(id);
-        }
-        setError(null);
+      if (ticket !== seq.current) return;
+      if (identityRef.current && identityRef.current.user_id !== id.user_id) {
+        // Another account signed in, so the open page must not keep the previous one's data.
+        await refresh();
+        return;
       }
+      // An unchanged identity keeps its object so nothing re-renders.
+      if (JSON.stringify(id) !== JSON.stringify(identityRef.current)) {
+        identityRef.current = id;
+        setIdentity(id);
+      }
+      setError(null);
+      setSessionEnded(false);
     } catch (e) {
-      if (ticket === seq.current && (isUnauthorized(e) || isTeamModeBlocked(e))) {
-        if (isUnauthorized(e) && identityRef.current !== null) setSessionEnded(true);
-        identityRef.current = null;
-        setIdentity(null);
-        setError(e);
-      }
+      const ended = isUnauthorized(e);
+      if (ticket !== seq.current || !(ended || isTeamModeBlocked(e))) return;
+      const wasSignedIn = identityRef.current !== null;
+      if (ended && wasSignedIn) setSessionEnded(true);
+      if (ended && wasSignedIn && hasUnsavedChanges()) return;
+      identityRef.current = null;
+      setIdentity(null);
+      setError(e);
     } finally {
       revalidating.current = false;
       lastCheck.current = Date.now();
     }
-  }, []);
+  }, [refresh]);
 
   useEffect(() => {
     void refresh();

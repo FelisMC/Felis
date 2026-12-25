@@ -4,6 +4,7 @@ import { PhaseBadge } from "@/components/PhaseBadge";
 import { shownPhase, startFailure } from "@/components/phase.utils";
 import { CopyAddress } from "@/components/CopyAddress";
 import { joinAddress, type RuntimeConfig } from "@/lib/config";
+import { formatAbsolute } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { cpuUsage, memoryUsage } from "@/lib/resourceUsage";
 import { policyLabelKey, type UnifiedServer } from "./servers.utils";
@@ -20,6 +21,16 @@ import {
 } from "./ServerRowCells";
 
 export type { RowSelection };
+
+function RemovalNote({ at }: { at?: string }) {
+  const { t, i18n } = useTranslation("servers");
+  if (!at) return null;
+  return (
+    <p className="text-xs text-amber-700 dark:text-amber-300">
+      {t("idle_removal_row", { when: formatAbsolute(at, i18n.language) })}
+    </p>
+  );
+}
 
 export function ServerRow({
   server,
@@ -72,6 +83,7 @@ export function ServerRow({
             {t(policyLabelKey(server.autostartPolicy, teamMode))}
           </div>
         )}
+        <RemovalNote at={server.removalAt} />
       </td>
       {isAdmin && !teamMode && (
         <td className="whitespace-nowrap px-2.5 py-2.5 text-left align-middle text-muted-foreground 2xl:px-3">
@@ -152,6 +164,7 @@ export function ServerMobileCard({
               <PhaseBadge phase={shownPhase(server)} failure={startFailure(server)} autoRestarts={server.autoRestarts} />
             </div>
             <TagChips tags={server.tags} />
+            <RemovalNote at={server.removalAt} />
             {/* Full-width join address avoids sharing horizontal space with the phase badge. */}
             {address && <CopyAddress address={address} className="flex" />}
           </div>

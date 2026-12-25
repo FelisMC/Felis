@@ -1,11 +1,12 @@
 import { Navigate, Outlet, useLocation } from "react-router";
 import { Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { SessionEndedDialog } from "@/components/shell/SessionEndedDialog";
 import { useTier } from "@/lib/tier";
 
 // Only 401 redirects to login; a transient identity failure keeps user-side access, since the API authorizes every call.
 export function RequireAuth() {
-  const { loading, unauthenticated, sessionEnded, teamModeBlocked } = useTier();
+  const { identity, loading, unauthenticated, sessionEnded, teamModeBlocked } = useTier();
   const { t } = useTranslation("common");
   const location = useLocation();
 
@@ -28,5 +29,10 @@ export function RequireAuth() {
     }
     return <Navigate to={to} replace state={state} />;
   }
-  return <Outlet />;
+  return (
+    <>
+      <Outlet />
+      {sessionEnded && identity && <SessionEndedDialog />}
+    </>
+  );
 }

@@ -4,7 +4,7 @@ import { joinPath } from "@/components/files/names";
 import { api } from "@/lib/api";
 import type { ActionMessage } from "@/lib/hooks";
 import type { ServerFileEntry } from "@/lib/types";
-import type { FileTask, Naming, OpenFile } from "./serverFiles.utils";
+import { urlTargetPath, type FileTask, type Naming, type OpenFile } from "./serverFiles.utils";
 
 export function useFileDialogs({
   name,
@@ -35,6 +35,7 @@ export function useFileDialogs({
   const [taskPath, setTaskPath] = useState("");
   const [sourceURL, setSourceURL] = useState("");
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
+  const taskTarget = taskDialog === "url" ? urlTargetPath(taskPath, sourceURL) : taskPath.trim();
 
   function ask(next: Naming) {
     setMsg(null);
@@ -87,10 +88,11 @@ export function useFileDialogs({
   }
 
   async function submitTask() {
-    const path = taskPath.trim();
-    if (!path) throw new Error(t("name_required"));
+    if (!taskTarget) throw new Error(t("name_required"));
     await runTask(
-      taskDialog === "zip" ? { kind: "zip", paths: [...checked], to: path } : { kind: "url", url: sourceURL.trim(), path },
+      taskDialog === "zip"
+        ? { kind: "zip", paths: [...checked], to: taskTarget }
+        : { kind: "url", url: sourceURL.trim(), path: taskTarget },
     );
   }
 
@@ -105,6 +107,7 @@ export function useFileDialogs({
     setTaskDialog,
     taskPath,
     setTaskPath,
+    taskTarget,
     sourceURL,
     setSourceURL,
     batchDeleteOpen,

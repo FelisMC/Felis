@@ -25,6 +25,10 @@ export function BuilderAccess({ ready }: { ready: boolean }) {
     setFb(null);
     try {
       const result = await api.accessPermission("lobby", "set", name, "felis.lobby.build", value);
+      if (result.result === "unknown") {
+        setFb({ kind: "warn", ...rconReply(result.output, t("builder_unconfirmed")) });
+        return;
+      }
       setFb({ kind: "ok", ...rconReply(result.output, t(value ? "builder_granted" : "builder_revoked", { player: name })) });
     } catch (error) {
       setFb({ kind: "err", msg: humanizeError(error) });

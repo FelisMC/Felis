@@ -2,6 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import { api, humanizeError } from "@/lib/api";
 import { uploadFile } from "@/components/files/uploadFile";
 
+type ServerPatch = Parameters<typeof api.patchServer>[1];
+
+function sendPatch(serverName: string, admin: boolean, payload: ServerPatch) {
+  if (admin) return api.patchServer(serverName, payload);
+  const { resources, ...rest } = payload;
+  return api.patchMyServer(serverName, { ...rest, ...(resources ? { cpu: resources.cpu } : {}) });
+}
+
 export function useServerConfigSave(serverName: string) {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -14,15 +22,18 @@ export function useServerConfigSave(serverName: string) {
     saving.current = false;
     setSubmitting(false);
     setUploaded(null);
+    setError(null);
     return () => {
       saveGeneration.current += 1;
     };
   }, [serverName]);
 
+  // A started save runs to its end after the page is left; only the display then stops following it.
   async function executeSave({
     canSubmit,
     tagsChanged,
     nextTags,
+    tagsBase,
     jarUpload,
     jarPath,
     admin,
@@ -34,53 +45,54 @@ export function useServerConfigSave(serverName: string) {
     canSubmit: boolean;
     tagsChanged: boolean;
     nextTags: string[];
+    tagsBase?: string[];
     jarUpload: File | null;
     jarPath: string;
     admin: boolean;
-    payload: Parameters<typeof api.patchServer>[1];
+    payload: ServerPatch;
     onCommitted: () => void;
     onDone?: () => void;
+    /** onUpdated also runs after a failure that left part of the changes stored. */
     onUpdated: () => void;
   }) {
     if (!canSubmit || saving.current) return;
     saving.current = true;
     const ticket = ++saveGeneration.current;
+    const onScreen = () => ticket === saveGeneration.current;
+    let stored = false;
     setSubmitting(true);
     setError(null);
     try {
       if (tagsChanged) {
-        await api.setServerTags(serverName, nextTags);
-        if (ticket !== saveGeneration.current) return;
+        await api.setServerTags(serverName, nextTags, tagsBase);
+        stored = true;
       }
       if (jarUpload) {
-        setUploaded(0);
+        if (onScreen()) setUploaded(0);
         await uploadFile(serverName, jarPath, jarUpload, {
           overwrite: true,
           onProgress: (sent) => {
-            if (ticket === saveGeneration.current) setUploaded(sent);
+            if (onScreen()) setUploaded(sent);
           },
         });
-        if (ticket !== saveGeneration.current) return;
+        stored = true;
       }
       if (Object.keys(payload).length > 0) {
-        if (admin) {
-          await api.patchServer(serverName, payload);
-        } else {
-          const { resources, ...rest } = payload;
-          await api.patchMyServer(serverName, { ...rest, ...(resources ? { cpu: resources.cpu } : {}) });
-        }
+        await sendPatch(serverName, admin, payload);
+        stored = true;
       }
-      if (ticket !== saveGeneration.current) return;
-      onCommitted();
-      onDone?.();
-      onUpdated();
+      if (onScreen()) {
+        onCommitted();
+        onDone?.();
+      }
     } catch (e) {
-      if (ticket === saveGeneration.current) setError(humanizeError(e));
+      if (onScreen()) setError(humanizeError(e));
     } finally {
-      if (ticket === saveGeneration.current) {
+      if (onScreen()) {
         saving.current = false;
         setSubmitting(false);
         setUploaded(null);
+        if (stored) onUpdated();
       }
     }
   }
