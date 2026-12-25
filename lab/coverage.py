@@ -434,7 +434,7 @@ def send(face, method, url, headers, data=None):
 WAITS = {"runtime_unavailable": 900, "software_metadata_unavailable": 180, "maintenance_in_progress": 240, "node_operation_busy": 300,
          "server_transitioning": 180, "too_many_file_ops": 90, "files_no_room": 180, "schedule_running": 90, "submission_cooldown": 90,
          "otp_resend_cooldown": 90, "mail_rate_limited": 300, "rate_limited": 240, "export_busy": 120}
-TOLERATED = ("runtime_unavailable", "software_metadata_unavailable", "files_no_room", "distributed_unavailable")
+TOLERATED = ("runtime_unavailable", "software_metadata_unavailable", "files_no_room", "distributed_unavailable", "build_logs_unavailable")
 
 
 def judge(op, who, answer):
@@ -1856,11 +1856,12 @@ def backups():
         kept = present()
         must("mgr", f"DELETE /backups/{kept[-1]['id']}")
         verify(kept[-1]["id"] not in [row["id"] for row in present()], "the deleted backup is still listed as present")
-    with part("a player wakes the server and the Owner stops it at once"):
-        must("@velocity", f"POST /internal/servers/{GAME}/wake", {"mc_uuid": linked("own")})
-        until(lambda: status(GAME)["phase"] in ("Starting", "Running"), 180, "the woken server starts")
-        must("owner", f"POST {base}/emergency-stop", {"confirm": GAME})
-        reach(GAME, "Stopped")
+    with part("a player, then an operator starts the server and the Owner stops it at once"):
+        for who, call, body in (("@velocity", f"POST /internal/servers/{GAME}/wake", {"mc_uuid": linked("own")}), ("opr", f"POST {base}/wake", None)):
+            must(who, call, body)
+            until(lambda: status(GAME)["phase"] in ("Starting", "Running"), 180, f"the server woken by {who} starts")
+            must("owner", f"POST {base}/emergency-stop", {"confirm": GAME})
+            reach(GAME, "Stopped")
         page = must("opr", f"GET {base}/console/history").data
         verify(base64.b64decode(page["content"]), "a server that ran has no stored log")
 
@@ -2315,6 +2316,7 @@ HELP_ONLY = {
     "node-io": "runs only with several nodes",
     "controller-watch": "runs only with controller high availability; the ha scenarios cover it",
     "hibernate": "runs only when an idle server is frozen",
+    "quit-game": "runs only when a server of a version that hangs on SIGTERM stops; the software scenarios cover it",
     "init-volume": "runs only for servers with a changed volume layout",
 }
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Runs console commands over RCON in one session: rcon.py HOST PORT PASSWORD SECONDS COMMAND..."""
+import os
 import socket
 import struct
 import sys
@@ -34,3 +35,4 @@ with socket.create_connection((host, int(port)), timeout=float(seconds)) as conn
             print(f"{command}: {ask(conn, number, 2, command)[1].strip()[:200]!r} after {time.time() - start:.1f}s", flush=True)
         except TimeoutError:
             sys.exit(f"{command}: NO ANSWER within {seconds}s")
+    time.sleep(float(os.environ.get("RCON_HOLD", 0)))

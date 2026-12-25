@@ -1409,16 +1409,17 @@ async function adminUsers(browser, desk) {
       const token = shown.match(/#token=([A-Za-z0-9_-]+)/)?.[1];
       ok(token, "the dialog shows no link with a token");
       await desk.click("button", "common:close_sr", { within: minted });
-      await paula.go(`/setup#token=${token}`, "auth:setup_title");
+      await paula.go(`/setup#token=${token}`, "account:no_sign_in_method");
+      ok(paula.here() === "/account", `the link opens ${paula.here()}`);
     });
-    await need(paula, "the user sets up an authenticator from the link and reaches the dashboard", async () => {
-      await fit(paula, "auth:setup_title");
-      await paula.click("tab", "auth:setup_totp_title", { loose: true });
+    await need(paula, "the page asks for a sign-in method until the user has set up an authenticator", async () => {
+      await fit(paula, "account:no_sign_in_method");
       await paula.click("button", "auth:setup_totp_begin");
       secret = await shownSecret(paula);
       await paula.page.fill("#totp-enroll-code", totp(secret));
       await paula.click("button", "auth:setup_totp_verify");
-      await until(async () => (await paula.api("GET", "/api/v1/auth/setup/status")).json?.setup_required === false, 15, "the account becoming usable");
+      await paula.see("account:totp_enabled_label");
+      await until(async () => !(await paula.text("account:no_sign_in_method").isVisible()), 15, "the request for a sign-in method going away");
       await paula.go("/", HOME);
     });
     await step(paula, "a user without a quota or without a linked player reads why she cannot create a server, with both she is offered one", async () => {
