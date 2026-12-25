@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"felis.lolicon.best/internal/platform"
 )
 
 type Severity string
@@ -73,19 +75,25 @@ type Relay struct {
 	RequireTLS bool   `json:"require_tls"`
 }
 
-// Open excludes one-off events and ignored alerts and includes notified alerts still firing.
-func (s *State) Open() bool {
+// Open reports an alert that has not cleared: a mailed condition, or anything due that is still unmailed.
+func (s *State) Open(now time.Time) bool {
 	for _, a := range s.Alerts {
-		if !a.Notified.IsZero() && a.ClearedAt.IsZero() && !a.Event && !a.Ignored {
+		waiting := a.Notified.IsZero() && a.due(now)
+		firing := !a.Notified.IsZero() && !a.Event
+		if !a.Ignored && a.ClearedAt.IsZero() && (waiting || firing) {
 			return true
 		}
 	}
 	return false
 }
 
+func (a *Alert) due(now time.Time) bool { return now.Sub(a.FirstSeen) >= a.For }
+
 const (
 	remindEvery  = 24 * time.Hour
 	resolveAfter = 10 * time.Minute
+	// keepEvent outlasts the longest quiet window, so an event during one is still mailed.
+	keepEvent = 8 * 24 * time.Hour
 )
 
 type Plan struct {
@@ -120,7 +128,7 @@ func (s *State) Observe(r Report, now time.Time) Plan {
 		notified := !a.Notified.IsZero()
 		switch {
 		case a.Ignored:
-		case !notified && now.Sub(a.FirstSeen) >= f.For:
+		case !notified && a.due(now):
 			plan.Firing = append(plan.Firing, *a)
 		case notified && f.Severity == Critical && a.NotifiedSeverity != Critical:
 			plan.Firing = append(plan.Firing, *a)
@@ -132,7 +140,13 @@ func (s *State) Observe(r Report, now time.Time) Plan {
 		if seen[key] || underAny(key, r.Unknown) {
 			continue
 		}
+		unmailedEvent := a.Event && a.Notified.IsZero() && !r.Ignored[key]
 		switch {
+		case unmailedEvent && now.Sub(a.FirstSeen) < keepEvent:
+			if a.ClearedAt.IsZero() {
+				a.ClearedAt = now
+			}
+			plan.Firing = append(plan.Firing, *a)
 		case a.Notified.IsZero() || a.Event || r.Ignored[key]:
 			delete(s.Alerts, key)
 		case a.ClearedAt.IsZero():
@@ -243,8 +257,8 @@ func (p Plan) Message(host string, now time.Time) (subject, body string) {
 			fmt.Fprintf(&b, "  [%s] %s / %s\r\n", a.Severity, a.Summary, a.SummaryEN)
 		}
 	}
-	fmt.Fprintf(&b, "\r\n在主控上运行 `sudo k3s kubectl -n felis logs -l app.kubernetes.io/component=watchdog --tail 40` 查看最近一次巡检的全部检查结果。\r\n"+
-		"Run `sudo k3s kubectl -n felis logs -l app.kubernetes.io/component=watchdog --tail 40` on the controller for every check of the latest run.\r\n")
+	logs := fmt.Sprintf("sudo k3s kubectl -n %s logs -l app.kubernetes.io/component=watchdog --tail 40", platform.ControlNamespace())
+	fmt.Fprintf(&b, "\r\n在主控上运行 `%s` 查看最近一次巡检的全部检查结果。\r\nRun `%s` on the controller for every check of the latest run.\r\n", logs, logs)
 	return subject, b.String()
 }
 

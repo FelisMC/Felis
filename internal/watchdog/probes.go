@@ -5,14 +5,17 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
+	"felis.lolicon.best/internal/backupjob"
 	"felis.lolicon.best/internal/dbbackup"
 	"felis.lolicon.best/internal/imagepush"
+	"felis.lolicon.best/internal/maintenance"
 	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/offsite"
 	"felis.lolicon.best/internal/operator"
@@ -23,6 +26,7 @@ import (
 	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -43,10 +47,8 @@ const (
 	addressFor      = 5 * time.Minute
 
 	jobFailureWindow = 24 * time.Hour
-	// Allow the daily backup interval plus timer jitter and a margin.
-	maxBackupAge = 26 * time.Hour
-	maxReaperAge = 26 * time.Hour
-	maxScanDBAge = 72 * time.Hour
+	maxReaperAge     = 26 * time.Hour
+	maxScanDBAge     = 72 * time.Hour
 
 	diskLowRatio      = 0.15
 	diskCriticalRatio = 0.05
@@ -109,7 +111,7 @@ func (c Cluster) Check(ctx context.Context, now time.Time) ([]Finding, error) {
 		return nil, fmt.Errorf("list jobs: %w", err)
 	}
 	for i := range jobs.Items {
-		if f := jobFinding(&jobs.Items[i], now); f != nil {
+		if f := jobFinding(&jobs.Items[i], now); f != nil && !laterRunCompleted(&jobs.Items[i], jobs.Items) {
 			out = append(out, *f)
 		}
 	}
@@ -278,18 +280,22 @@ func serverFinding(ms *v1alpha1.MinecraftServer, ns string) *Finding {
 	}
 }
 
-// diskScanFinding warns while no recent scan backs a running server's disk quota, for example because its node has no room to run one.
+// diskScanFinding warns once a running server has gone diskScanFor without a scan, for example because its node has no room to run one.
 func diskScanFinding(ms *v1alpha1.MinecraftServer, ns string, now time.Time) *Finding {
-	if ms.Status.Phase != v1alpha1.PhaseRunning {
+	if ms.Status.Phase != v1alpha1.PhaseRunning || ms.Status.ReadySignalAt == nil {
 		return nil
 	}
-	if sample, ok := v1alpha1.ServerDiskSample(ms); ok && sample.FailedScans == 0 && v1alpha1.DiskSampleFresh(sample, now) {
+	last := ms.Status.ReadySignalAt.Time
+	if sample, ok := v1alpha1.ServerDiskSample(ms); ok && sample.SampledAt.After(last) {
+		last = sample.SampledAt
+	}
+	if now.Sub(last) < diskScanFor {
 		return nil
 	}
 	return &Finding{
-		Key: "disk-scan/" + ms.Name, Severity: Warning, For: diskScanFor,
-		Summary:   fmt.Sprintf("服务器 %s 的磁盘用量未能统计，其磁盘配额暂不生效", ms.Name),
-		SummaryEN: fmt.Sprintf("server %s has no current disk usage measurement, so its disk quota is not enforced", ms.Name),
+		Key: "disk-scan/" + ms.Name, Severity: Warning,
+		Summary:   fmt.Sprintf("服务器 %s 的磁盘用量超过 15 分钟未能统计，无法核对其磁盘配额", ms.Name),
+		SummaryEN: fmt.Sprintf("the disk usage of server %s has not been measured for 15 minutes, so its quota cannot be checked", ms.Name),
 		Hint:      fmt.Sprintf("sudo k3s kubectl -n %s get events --field-selector reason=FailedScheduling; https://docs.felismc.com/en/guide/server-resources#disk-quota", ns),
 	}
 }
@@ -303,7 +309,13 @@ func failureMessage(ms *v1alpha1.MinecraftServer) string {
 	return ""
 }
 
+// jobFinding reports a dropped live copy only when it was a scheduled or replica copy that timed out.
 func jobFinding(j *batchv1.Job, now time.Time) *Finding {
+	dropped := j.Annotations[maintenance.AnnotationBackupDropped]
+	background := j.Labels[backupjob.LabelReason] == backupjob.ReasonScheduled || j.Labels[backupjob.LabelReason] == backupjob.ReasonReplica
+	if dropped != "" && (dropped != maintenance.BackupDroppedCopyTimeout || !background) {
+		return nil
+	}
 	for _, c := range j.Status.Conditions {
 		if c.Type != batchv1.JobFailed || c.Status != corev1.ConditionTrue {
 			continue
@@ -320,18 +332,52 @@ func jobFinding(j *batchv1.Job, now time.Time) *Finding {
 		case strings.HasPrefix(j.Name, platform.SAReaper+"-"):
 			kind, kindEN = "世界回收任务", "world reaper Job"
 		}
-		reason := ""
-		if c.Reason != "" {
+		reason, reasonEN := "", ""
+		switch {
+		case dropped == maintenance.BackupDroppedCopyTimeout:
+			reason, reasonEN = "：复制运行中的世界超过 5 分钟", ": copying the running world took longer than 5 minutes"
+		case c.Reason != "":
 			reason = " (" + c.Reason + ")"
+			reasonEN = reason
 		}
 		return &Finding{
 			Key: "job-failed/" + j.Name, Severity: Warning, Event: true,
 			Summary:   fmt.Sprintf("%s %s 失败%s", kind, j.Name, reason),
-			SummaryEN: fmt.Sprintf("%s %s failed%s", kindEN, j.Name, reason),
+			SummaryEN: fmt.Sprintf("%s %s failed%s", kindEN, j.Name, reasonEN),
 			Hint:      fmt.Sprintf("sudo k3s kubectl -n %s logs job/%s", j.Namespace, j.Name),
 		}
 	}
 	return nil
+}
+
+// laterRunCompleted reports whether the CronJob that owns j has completed a newer Job.
+func laterRunCompleted(j *batchv1.Job, jobs []batchv1.Job) bool {
+	owner := owningCronJob(j)
+	if owner == "" {
+		return false
+	}
+	for i := range jobs {
+		later := &jobs[i]
+		if owningCronJob(later) == owner && later.CreationTimestamp.After(j.CreationTimestamp.Time) && jobCompleted(later) {
+			return true
+		}
+	}
+	return false
+}
+
+func owningCronJob(j *batchv1.Job) types.UID {
+	for _, o := range j.OwnerReferences {
+		if o.Kind == "CronJob" {
+			return o.UID
+		}
+	}
+	return ""
+}
+
+func jobCompleted(j *batchv1.Job) bool {
+	return slices.ContainsFunc(j.Status.Conditions, func(c batchv1.JobCondition) bool {
+		return c.Type == batchv1.JobComplete && c.Status == corev1.ConditionTrue
+	})
 }
 
 func reaperFinding(cj *batchv1.CronJob, now time.Time) *Finding {
@@ -396,7 +442,7 @@ func KubeAPIDown(err error) Finding {
 }
 
 func PostgresDown(err error) Finding {
-	ns := platform.DefaultControlNamespace
+	ns := platform.ControlNamespace()
 	return Finding{
 		Key: "postgres", Severity: Critical, For: postgresFor,
 		Summary:   "PostgreSQL 无法连接：登录、面板和服务器管理都会失败",
@@ -406,12 +452,24 @@ func PostgresDown(err error) Finding {
 	}
 }
 
-// RecordedBackupFinding measures the recorded daily bundle's age; a nil st means none is recorded.
-func RecordedBackupFinding(st *dbbackup.Status, now time.Time) *Finding {
-	if st != nil && now.Sub(st.Daily()) <= maxBackupAge {
+// InstalledAt is when this install's database Deployment was created; zero when the cluster cannot tell.
+func (c Cluster) InstalledAt(ctx context.Context) time.Time {
+	if c.Client == nil {
+		return time.Time{}
+	}
+	var d appsv1.Deployment
+	if err := c.Client.Get(ctx, client.ObjectKey{Namespace: c.ControlNamespace, Name: platform.PostgresName}, &d); err != nil {
+		return time.Time{}
+	}
+	return d.CreationTimestamp.Time
+}
+
+// RecordedBackupFinding reports a missed daily bundle; a nil st means none is recorded.
+func RecordedBackupFinding(st *dbbackup.Status, installed, now time.Time) *Finding {
+	if !dbbackup.DailyMissed(st, installed, now) {
 		return nil
 	}
-	ns := platform.DefaultControlNamespace
+	ns := platform.ControlNamespace()
 	f := &Finding{
 		Key: "db-backup", Severity: Critical, For: backupFor,
 		Summary:   "没有任何控制面数据库备份的记录",
@@ -434,7 +492,8 @@ func RecordedBackupFinding(st *dbbackup.Status, now time.Time) *Finding {
 
 // OffsiteFinding warns when no clean sync has completed within offsite.StaleAfter.
 func OffsiteFinding(statusFile string, now time.Time) *Finding {
-	const hint = "the Web panel's off-site copy card shows the last error; sudo k3s kubectl -n felis logs -l app.kubernetes.io/component=offsite --tail=100 (https://docs.felismc.com/en/operations/troubleshooting#offsite-stopped)"
+	hint := fmt.Sprintf("the Web panel's off-site copy card shows the last error; sudo k3s kubectl -n %s logs -l app.kubernetes.io/component=offsite --tail=100 (https://docs.felismc.com/en/operations/troubleshooting#offsite-stopped)",
+		platform.ControlNamespace())
 	st, err := offsite.ReadStatus(statusFile)
 	if err != nil {
 		return &Finding{
@@ -449,7 +508,7 @@ func OffsiteFinding(statusFile string, now time.Time) *Finding {
 			Key: "offsite", Severity: Warning, For: backupFor,
 			Summary:   "异地备份已停止：桶里的对象是用另一把密钥加密的，本机不往桶里写入也不清理任何对象（" + st.LastError + "）",
 			SummaryEN: "the off-site copy has stopped: the bucket's objects are sealed with another key, and this host writes and prunes nothing there (" + st.LastError + ")",
-			Hint:      "check the key on the Web panel's off-site copy card, then enter the key the bucket was written with (https://docs.felismc.com/en/operations/backup#offsite-key)",
+			Hint:      "check the key on the Web panel's off-site copy card, then enter the key the bucket was written with (https://docs.felismc.com/en/operations/offsite#offsite-key)",
 		}
 	}
 	if st != nil && st.Displaced && st.Writer != nil {
@@ -457,7 +516,7 @@ func OffsiteFinding(statusFile string, now time.Time) *Finding {
 			Key: "offsite", Severity: Warning, For: backupFor,
 			Summary:   fmt.Sprintf("异地备份已停止：主机 %s（id %s）接管了异地备份桶，本机不再往桶里写入", st.Writer.Host, st.Writer.HostID),
 			SummaryEN: fmt.Sprintf("the off-site copy has stopped: %s took the bucket over, and this host copies nothing there any more", st.Writer),
-			Hint:      "if that host is a rehearsal machine, take the bucket back on the Web panel's off-site copy card (https://docs.felismc.com/en/operations/backup#take-over)",
+			Hint:      "if that host is a rehearsal machine, take the bucket back on the Web panel's off-site copy card (https://docs.felismc.com/en/operations/offsite#take-over)",
 		}
 	}
 	if st != nil && st.Standby {
@@ -471,7 +530,7 @@ func OffsiteFinding(statusFile string, now time.Time) *Finding {
 			Key: "offsite", Severity: Warning, For: backupFor,
 			Summary:   "本机是从另一台主机的备份建起来的，不往异地备份桶写入：" + who,
 			SummaryEN: "this host was built from another host's backup and copies nothing into the off-site bucket: " + whoEN,
-			Hint:      "once this host replaces that one for good, take the bucket over on the Web panel's off-site copy card (https://docs.felismc.com/en/operations/backup#take-over)",
+			Hint:      "once this host replaces that one for good, take the bucket over on the Web panel's off-site copy card (https://docs.felismc.com/en/operations/offsite#take-over)",
 		}
 	}
 	if st != nil && !st.LastSuccess.IsZero() && now.Sub(st.LastSuccess) <= offsite.StaleAfter {
@@ -495,7 +554,10 @@ func OffsiteFinding(statusFile string, now time.Time) *Finding {
 	return f
 }
 
-const scanDBHint = "sudo k3s kubectl -n felis get jobs -l app.kubernetes.io/component=build-tools; refresh now with `sudo felis mirror-build-tools` (https://docs.felismc.com/en/operations/troubleshooting#build-pods-not-starting)"
+func scanDBHint() string {
+	return fmt.Sprintf("sudo k3s kubectl -n %s get jobs -l app.kubernetes.io/component=build-tools; refresh now with `sudo felis mirror-build-tools` (https://docs.felismc.com/en/operations/troubleshooting#build-pods-not-starting)",
+		platform.ControlNamespace())
+}
 
 // ScanDBFinding warns when tool refreshes are older than maxScanDBAge.
 func ScanDBFinding(statusFile string, now time.Time) *Finding {
@@ -505,7 +567,7 @@ func ScanDBFinding(statusFile string, now time.Time) *Finding {
 			Key: "scan-db", Severity: Warning, For: backupFor,
 			Summary:   fmt.Sprintf("无法读取构建工具镜像状态 %s", statusFile),
 			SummaryEN: fmt.Sprintf("cannot read the build tools status %s: %v", statusFile, err),
-			Hint:      scanDBHint,
+			Hint:      scanDBHint(),
 		}
 	}
 	return scanDBFinding(st, now)
@@ -523,7 +585,7 @@ func (c Cluster) BuildToolsFinding(ctx context.Context, now time.Time) *Finding 
 			Key: "scan-db", Severity: Warning, For: backupFor,
 			Summary:   "无法读取构建工具定时任务 " + platform.BuildToolsCronJobName,
 			SummaryEN: fmt.Sprintf("cannot read the %s CronJob: %v", platform.BuildToolsCronJobName, err),
-			Hint:      scanDBHint,
+			Hint:      scanDBHint(),
 		}
 	case cj.Spec.Suspend != nil && *cj.Spec.Suspend:
 		return nil
@@ -545,7 +607,7 @@ func scanDBFinding(st *imagepush.MirrorStatus, now time.Time) *Finding {
 		Key: "scan-db", Severity: Warning, For: backupFor,
 		Summary:   "漏洞库从未复制进内置 registry，构建的漏洞扫描无法运行",
 		SummaryEN: "the vulnerability DB was never copied into the registry; build scans cannot run",
-		Hint:      scanDBHint,
+		Hint:      scanDBHint(),
 	}
 	if st != nil && !st.LastSuccess.IsZero() {
 		age := roundHours(now.Sub(st.LastSuccess))
@@ -559,9 +621,31 @@ func scanDBFinding(st *imagepush.MirrorStatus, now time.Time) *Finding {
 	return f
 }
 
-// DiskFindings deduplicates filesystems and skips nonexistent paths.
-func DiskFindings(paths []string) []Finding {
-	var out []Finding
+type DiskUsage struct {
+	Path      string `json:"path"`
+	Total     uint64 `json:"total"`
+	Available uint64 `json:"available"`
+}
+
+type MemoryUsage struct {
+	Total     uint64 `json:"total"`
+	Available uint64 `json:"available"`
+}
+
+// HostUsage holds the disk and memory figures of the node a run measured, in bytes.
+type HostUsage struct {
+	At     time.Time    `json:"at"`
+	Disks  []DiskUsage  `json:"disks"`
+	Memory *MemoryUsage `json:"memory,omitempty"`
+}
+
+func MeasureHost(diskPaths []string, meminfo string, now time.Time) HostUsage {
+	return HostUsage{At: now, Disks: diskUsages(diskPaths), Memory: memoryUsage(meminfo)}
+}
+
+// diskUsages deduplicates filesystems and skips nonexistent paths.
+func diskUsages(paths []string) []DiskUsage {
+	var out []DiskUsage
 	seen := map[uint64]bool{}
 	for _, p := range paths {
 		var st syscall.Stat_t
@@ -577,8 +661,18 @@ func DiskFindings(paths []string) []Finding {
 		if err := syscall.Statfs(p, &fs); err != nil || fs.Blocks == 0 {
 			continue
 		}
-		free := float64(fs.Bavail) / float64(fs.Blocks)
-		avail := offsite.HumanBytes(int64(fs.Bavail) * int64(fs.Bsize))
+		blockSize := uint64(fs.Bsize)
+		out = append(out, DiskUsage{Path: p, Total: fs.Blocks * blockSize, Available: fs.Bavail * blockSize})
+	}
+	return out
+}
+
+func DiskFindings(paths []string) []Finding {
+	var out []Finding
+	for _, d := range diskUsages(paths) {
+		p := d.Path
+		free := float64(d.Available) / float64(d.Total)
+		avail := offsite.HumanBytes(int64(d.Available))
 		switch {
 		case free < diskCriticalRatio:
 			out = append(out, Finding{
@@ -599,32 +693,40 @@ func DiskFindings(paths []string) []Finding {
 	return out
 }
 
-// MemoryFinding skips unreadable /proc/meminfo files.
-func MemoryFinding(meminfo string) *Finding {
+// memoryUsage is nil when the /proc/meminfo file is unreadable.
+func memoryUsage(meminfo string) *MemoryUsage {
 	f, err := os.Open(meminfo)
 	if err != nil {
 		return nil
 	}
 	defer f.Close()
-	vals := map[string]int64{}
+	vals := map[string]uint64{}
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		fields := strings.Fields(sc.Text())
 		if len(fields) < 2 {
 			continue
 		}
-		if v, err := strconv.ParseInt(fields[1], 10, 64); err == nil {
+		if v, err := strconv.ParseUint(fields[1], 10, 64); err == nil {
 			vals[strings.TrimSuffix(fields[0], ":")] = v * 1024
 		}
 	}
-	total, avail := vals["MemTotal"], vals["MemAvailable"]
-	if total == 0 || float64(avail)/float64(total) >= memoryLowRatio {
+	if vals["MemTotal"] == 0 {
 		return nil
 	}
+	return &MemoryUsage{Total: vals["MemTotal"], Available: vals["MemAvailable"]}
+}
+
+func MemoryFinding(meminfo string) *Finding {
+	m := memoryUsage(meminfo)
+	if m == nil || float64(m.Available)/float64(m.Total) >= memoryLowRatio {
+		return nil
+	}
+	avail, total := offsite.HumanBytes(int64(m.Available)), offsite.HumanBytes(int64(m.Total))
 	return &Finding{
 		Key: "memory", Severity: Warning, For: memoryLowFor,
-		Summary:   fmt.Sprintf("主机可用内存只剩 %s / %s：有 OOM 风险", offsite.HumanBytes(avail), offsite.HumanBytes(total)),
-		SummaryEN: fmt.Sprintf("host memory available is %s of %s: processes risk being OOM-killed", offsite.HumanBytes(avail), offsite.HumanBytes(total)),
+		Summary:   fmt.Sprintf("主机可用内存只剩 %s / %s：有 OOM 风险", avail, total),
+		SummaryEN: fmt.Sprintf("host memory available is %s of %s: processes risk being OOM-killed", avail, total),
 		Hint:      "PostgreSQL, the control plane, the registry and game servers share this node; stop idle servers or lower their memory",
 	}
 }

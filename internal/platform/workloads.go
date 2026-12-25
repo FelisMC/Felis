@@ -48,7 +48,8 @@ const (
 	APITLSSecretName = apiTLSSecretName
 )
 
-const ControlPlaneUID = int(nonRootUID)
+// ControlPlaneUID is the user and group the chart runs felis-api as, who owns the uploads.
+const ControlPlaneUID = 65532
 
 const APIInternalServiceName = SAAPI + "-internal"
 
@@ -58,8 +59,8 @@ func InternalAPIBaseURL(controlNamespace string) string {
 	return fmt.Sprintf("http://%s.%s.svc.cluster.local:%d", APIInternalServiceName, controlNamespace, APIInternalPort)
 }
 
-// The built-in PriorityClass crosses the kubelet critical-pod eviction threshold, unlike user-defined classes.
-const controlPlanePriorityName = "system-cluster-critical"
+// The kubelet evicts pods of this built-in class last and shields them from the kernel's OOM killer.
+const controlPlanePriorityName = "system-node-critical"
 
 func VolumeBinderPod(ns, pvc, image string) *corev1.Pod {
 	return &corev1.Pod{

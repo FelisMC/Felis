@@ -10,6 +10,12 @@ const (
 	staUnsync = 0x0040
 )
 
+// ClockUnsynced is false when the kernel clock status is unavailable.
+func ClockUnsynced() bool {
+	status, ok := ClockStatus()
+	return ok && status&staUnsync != 0
+}
+
 // ClockFinding skips checks when kernel clock status is unavailable.
 func ClockFinding(status int32, ok bool) *Finding {
 	if !ok || status&staUnsync == 0 {

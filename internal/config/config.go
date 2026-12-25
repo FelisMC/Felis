@@ -383,7 +383,7 @@ type OffsiteConfig struct {
 	SecretKeyRef string `toml:"secret_key_ref"`
 	// KeyRef names the variable holding the encryption key; keep a copy off this machine.
 	KeyRef string `toml:"key_ref"`
-	// DBKeep is how many of the newest database bundles the bucket keeps.
+	// DBKeep is how many of the newest database bundles of each kind the bucket keeps.
 	DBKeep int `toml:"db_keep"`
 }
 
@@ -412,6 +412,8 @@ const (
 	defaultNamespace  = "minecraft"
 	defaultEgressMode = "loadbalancer"
 	defaultStore      = "tarLocal"
+	// defaultArchiveLocalPath is where the chart mounts the world archive volume.
+	defaultArchiveLocalPath = "/backups"
 	// defaultUserUploadsContext is a parseable placeholder; with no S3 credentials the upload endpoint answers 503.
 	defaultUserUploadsContext = "s3://felis-user-uploads"
 	defaultSMTPPort           = 587
@@ -450,6 +452,16 @@ func Load(path string) (*Config, error) {
 	return &cfg, nil
 }
 
+// CheckTOML applies Load's validation to a felis.toml before it is stored.
+func CheckTOML(raw []byte) error {
+	var cfg Config
+	if _, err := toml.Decode(string(raw), &cfg); err != nil {
+		return fmt.Errorf("config: decode: %w", err)
+	}
+	cfg.applyDefaults()
+	return cfg.Validate()
+}
+
 // LoadNano reads a felis.toml for a Felis-nano host: it validates only [[auth_source]] and skips the control-plane requirements.
 func LoadNano(path string) (*Config, error) {
 	cfg, err := decodeConfig(path)
@@ -474,6 +486,9 @@ func (c *Config) applyDefaults() {
 	}
 	if c.Archive.Store == "" {
 		c.Archive.Store = defaultStore
+	}
+	if c.Archive.LocalPath == "" {
+		c.Archive.LocalPath = defaultArchiveLocalPath
 	}
 	if c.Registry.UserUploadsContext == "" {
 		c.Registry.UserUploadsContext = defaultUserUploadsContext

@@ -62,7 +62,7 @@ func (g hostGatherer) Current(ctx context.Context, spec Spec) (updates.Version, 
 
 // postgresVersionArgv reads the running database container; host package versions may describe an unused installation.
 var postgresVersionArgv = []string{
-	"kubectl", "exec", "-n", platform.DefaultControlNamespace, "deploy/" + platform.PostgresName,
+	"kubectl", "exec", "-n", platform.ControlNamespace(), "deploy/" + platform.PostgresName,
 	"-c", platform.PostgresContainer, "--", "postgres", "--version",
 }
 

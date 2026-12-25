@@ -1,6 +1,9 @@
 package platform
 
 import (
+	"os"
+	"strings"
+
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 )
@@ -61,6 +64,20 @@ type Params struct {
 	// MinecraftNamespace and BuildNamespace hold the callers felis-api's internal port admits.
 	MinecraftNamespace string
 	BuildNamespace     string
+}
+
+const serviceAccountNamespaceFile = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"
+
+// ControlNamespace is where the control plane runs: FELIS_NAMESPACE on a host, the pod's own namespace inside the control plane.
+func ControlNamespace() string {
+	if ns := os.Getenv("FELIS_NAMESPACE"); ns != "" {
+		return ns
+	}
+	raw, err := os.ReadFile(serviceAccountNamespaceFile)
+	if ns := strings.TrimSpace(string(raw)); err == nil && ns != "" {
+		return ns
+	}
+	return DefaultControlNamespace
 }
 
 func (p Params) withDefaults() Params {

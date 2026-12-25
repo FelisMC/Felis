@@ -5,6 +5,7 @@ import (
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	"felis.lolicon.best/internal/build"
+	"felis.lolicon.best/internal/maintenance"
 	"felis.lolicon.best/internal/naming"
 	"felis.lolicon.best/internal/placement"
 	appsv1 "k8s.io/api/apps/v1"
@@ -199,7 +200,7 @@ func apiInternalRule(p Params) networkingv1.NetworkPolicyIngressRule {
 	port := intstr.FromInt32(APIInternalPort)
 	maintenanceSel := metav1.LabelSelector{
 		MatchExpressions: []metav1.LabelSelectorRequirement{{
-			Key:      v1alpha1.LabelManagedBy,
+			Key:      maintenance.LabelManagedBy,
 			Operator: metav1.LabelSelectorOpIn,
 			Values:   []string{"felis-files", "felis-export", "felis-restore", "felis-backup"},
 		}},
