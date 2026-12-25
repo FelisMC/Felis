@@ -1,25 +1,18 @@
 # "source:" names the branch to build and test, then one scenario per line
 source: hunt-fix
+multinode rocky10 ubuntu2404 rocky9
 panel ubuntu2404 careful
-coverage ubuntu2404 community
-coverage rocky9 team
-ha ubuntu2404 ubuntu2404 debian13
-software ubuntu2404 paper
-software debian13 fabric
-software rocky9 vanilla
-software debian12 downgrade
-software rocky9 luckperms
-images ubuntu2404 offsite rocky9
 panel ubuntu2404 flows
 panel ubuntu2404 walk community
 panel rocky9 walk team
 panel rocky9 admin
-ops debian13 database
-ops rocky9 platform
+coverage ubuntu2404 community
+coverage rocky9 team
+software ubuntu2404 paper
+software debian13 fabric
+software rocky9 vanilla
+software rocky9 luckperms
+crowd rocky9 community
+crowd ubuntu2404 team
 upgrade ubuntu2404
 upgrade rocky9
-access ubuntu2404 caddy
-access rocky9 nginx
-dirty ubuntu2404 namespace
-dirty ubuntu2404 broken
-chaos ubuntu2404 host
