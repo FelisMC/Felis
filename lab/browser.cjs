@@ -3,8 +3,6 @@ const { chromium } = require("playwright");
 
 const [action, url] = process.argv.slice(2);
 const store = "/var/lib/lab/passkey.json";
-const b64 = (buf) => Buffer.from(buf).toString("base64url");
-const bytes = (s) => Uint8Array.from(Buffer.from(s, "base64url"));
 
 (async () => {
   const browser = await chromium.launch();
@@ -16,11 +14,14 @@ const bytes = (s) => Uint8Array.from(Buffer.from(s, "base64url"));
     options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
   });
   const shot = (name) => page.screenshot({ path: `/var/lib/lab/out/${action}-${name}.png`, fullPage: true });
+  const credentials = async () => (await cdp.send("WebAuthn.getCredentials", { authenticatorId })).credentials;
+  // The stored passkey keeps the sign counter of the last sign-in.
   const signIn = async () => {
     await page.goto(url + "/login");
     await page.waitForLoadState("networkidle");
     await page.getByRole("button", { name: /Passkey/i }).first().click();
     await page.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 20000 });
+    fs.writeFileSync(store, JSON.stringify((await credentials())[0]));
   };
   try {
     if (action === "passkey") {
@@ -36,16 +37,9 @@ const bytes = (s) => Uint8Array.from(Buffer.from(s, "base64url"));
       await page.getByRole("button", { name: "注册新 Passkey" }).click();
       await page.locator("#pk-name").fill("lab");
       await page.getByRole("dialog").locator("button[type=submit]").click();
-      for (let i = 0; i < 40; i++) {
-        const { credentials } = await cdp.send("WebAuthn.getCredentials", { authenticatorId });
-        if (credentials.length) {
-          fs.writeFileSync(store, JSON.stringify(credentials[0]));
-          break;
-        }
-        await page.waitForTimeout(500);
-      }
+      for (let i = 0; i < 40 && !(await credentials()).length; i++) await page.waitForTimeout(500);
       await shot("registered");
-      if (!fs.existsSync(store)) throw new Error("no passkey was created");
+      if (!(await credentials()).length) throw new Error("no passkey was created");
       await page.waitForTimeout(1500);
       await context.clearCookies();
       await signIn();

@@ -15,18 +15,143 @@ jobs:
   pick:
     runs-on: ubuntu-latest
     outputs:
+      source: ${{ steps.list.outputs.source }}
       scenarios: ${{ steps.list.outputs.scenarios }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # "source: main" tests what main publishes, "source: <branch>" builds that branch of this repository first.
       - id: list
-        run: echo "scenarios=$(grep -vE '^\s*(#|$)' lab/run.txt | jq -Rsc 'split("\n") | map(select(. != ""))')" >> "$GITHUB_OUTPUT"
+        run: |
+          source="$(sed -nE 's/^source: *([^ ]+) *$/\1/p' lab/run.txt | head -n 1)"
+          source="${source:-main}"
+          [[ "$source" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "error: '$source' is no branch name"; exit 1; }
+          echo "source=$source" >> "$GITHUB_OUTPUT"
+          echo "scenarios=$(grep -vE '^\s*(#|$|source:)' lab/run.txt | jq -Rsc 'split("\n") | map(select(. != ""))')" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: pick
+    if: needs.pick.outputs.source != 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.pick.outputs.source }}
+          path: felis
+          persist-credentials: false
+
+      - name: Read the version and the game stack lock
+        id: meta
+        run: |
+          sha="$(git -C felis rev-parse HEAD)"
+          echo "version=dev-${sha::8}" >> "$GITHUB_OUTPUT"
+          grep -E '^[A-Z0-9_]+=' felis/deploy/game-stack.lock >> "$GITHUB_OUTPUT"
+
+      - name: Start a registry
+        run: |
+          docker run -d --name registry -p 127.0.0.1:5000:5000 \
+            -e REGISTRY_STORAGE_FILESYSTEM_ROOTDIRECTORY=/data -e OTEL_TRACES_EXPORTER=none \
+            docker.io/library/registry:3.1.5@sha256:4462e9291b968e7103f505f94c7613450e6939a5e74809470b3984353f116e8e
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: network=host
+
+      - name: Build the felis image
+        id: felis
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: felis
+          push: true
+          provenance: false
+          tags: localhost:5000/felismc/felis:dev
+          build-args: |
+            FELIS_VERSION=${{ steps.meta.outputs.version }}
+          cache-from: type=gha
+
+      - name: Build the proxy image
+        id: velocity
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: felis
+          file: felis/deploy/velocity/Dockerfile
+          push: true
+          provenance: false
+          tags: localhost:5000/felismc/felis-velocity:dev
+          build-args: |
+            VELOCITY_JAR_URL=${{ steps.meta.outputs.VELOCITY_JAR_URL }}
+            VELOCITY_JAR_SHA256=${{ steps.meta.outputs.VELOCITY_JAR_SHA256 }}
+            VIAVERSION_VERSION=${{ steps.meta.outputs.VIAVERSION_VERSION }}
+            VIAVERSION_SHA256=${{ steps.meta.outputs.VIAVERSION_SHA256 }}
+            VIABACKWARDS_VERSION=${{ steps.meta.outputs.VIABACKWARDS_VERSION }}
+            VIABACKWARDS_SHA256=${{ steps.meta.outputs.VIABACKWARDS_SHA256 }}
+            VIAREWIND_VERSION=${{ steps.meta.outputs.VIAREWIND_VERSION }}
+            VIAREWIND_SHA256=${{ steps.meta.outputs.VIAREWIND_SHA256 }}
+          cache-from: type=gha,scope=velocity
+
+      - name: Build the login space image
+        id: login
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: felis
+          file: felis/deploy/limbo/Dockerfile
+          push: true
+          provenance: false
+          tags: localhost:5000/felismc/felis-login:dev
+          build-args: |
+            LIMBO_VERSION=${{ steps.meta.outputs.LIMBO_VERSION }}
+            LIMBO_JAR_URL=${{ steps.meta.outputs.LIMBO_JAR_URL }}
+            LIMBO_JAR_SHA256=${{ steps.meta.outputs.LIMBO_JAR_SHA256 }}
+            LIMBO_SCHEM_URL=${{ steps.meta.outputs.LIMBO_SCHEM_URL }}
+            LIMBO_SCHEM_SHA256=${{ steps.meta.outputs.LIMBO_SCHEM_SHA256 }}
+          cache-from: type=gha,scope=login
+
+      - name: Build the lobby image
+        id: lobby
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: felis
+          file: felis/deploy/lobby/Dockerfile
+          push: true
+          provenance: false
+          tags: localhost:5000/felismc/felis-lobby:dev
+          build-args: |
+            PAPER_JAR_URL=${{ steps.meta.outputs.PAPER_JAR_URL }}
+            PAPER_JAR_SHA256=${{ steps.meta.outputs.PAPER_JAR_SHA256 }}
+            LUCKPERMS_JAR_URL=${{ steps.meta.outputs.LUCKPERMS_JAR_URL }}
+            LUCKPERMS_JAR_SHA256=${{ steps.meta.outputs.LUCKPERMS_JAR_SHA256 }}
+          cache-from: type=gha,scope=lobby
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+
+      - name: Pack the images, the chart, the scripts and the command-line tool
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          IMAGE_DIGEST: ${{ steps.felis.outputs.digest }}
+          VELOCITY_DIGEST: ${{ steps.velocity.outputs.digest }}
+          LOGIN_DIGEST: ${{ steps.login.outputs.digest }}
+          LOBBY_DIGEST: ${{ steps.lobby.outputs.digest }}
+        run: bash lab/pack.sh felis "$VERSION" "$RUNNER_TEMP/source"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: source
+          path: ${{ runner.temp }}/source
+          compression-level: 0
+          retention-days: 3
+          overwrite: true
 
   run:
-    needs: pick
+    needs: [pick, build]
+    if: ${{ !cancelled() && needs.pick.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
@@ -41,20 +166,34 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/share/swift
           sudo apt-get update -q
-          sudo apt-get install -yq qemu-system-x86 qemu-utils cloud-image-utils dnsmasq-base bridge-utils jq >/dev/null
+          sudo apt-get install -yq qemu-system-x86 qemu-utils cloud-image-utils dnsmasq-base bridge-utils jq python3-yaml >/dev/null
+          python3 -m py_compile lab/*.py
           sudo chmod 666 /dev/kvm
           sudo bash lab/vm.sh net
           df -h / /mnt || true
           free -m; nproc
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.pick.outputs.source != 'main'
+        with:
+          name: source
+          path: ${{ runner.temp }}/source
+      - name: Serve the branch to the machines
+        if: needs.pick.outputs.source != 'main'
+        run: sudo bash lab/source.sh "$RUNNER_TEMP/source"
+
       - name: Run the scenario
         env:
           SCENARIO: ${{ matrix.scenario }}
-        run: bash lab/run.sh "$SCENARIO"
+        run: timeout --kill-after=5m 86m bash lab/run.sh "$SCENARIO"
 
       - name: Collect logs
+        id: logs
         if: always()
+        env:
+          SCENARIO: ${{ matrix.scenario }}
         run: |
+          echo "name=lab-$(printf '%s' "$SCENARIO" | tr -c 'A-Za-z0-9' '-')" >> "$GITHUB_OUTPUT"
           sudo chmod -R a+rX /var/lib/lab || true
           mkdir -p out && cp -r /var/lib/lab/out/. out/ || true
           cp /var/lib/lab/*.console out/ 2>/dev/null || true
@@ -62,6 +201,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: lab-${{ strategy.job-index }}
+          name: ${{ steps.logs.outputs.name }}
           path: out
           retention-days: 3
+          overwrite: true

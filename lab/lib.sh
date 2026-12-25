@@ -1,3 +1,4 @@
+# shellcheck shell=bash disable=SC2034
 # Shared by the scenarios; sourced by run.sh.
 LAB=/var/lib/lab
 OUT="$LAB/out"
@@ -8,6 +9,7 @@ export HUNT_ROOT="$LAB/api"
 mkdir -p "$HUNT_ROOT"/{jars,secrets} 2>/dev/null || { sudo mkdir -p "$HUNT_ROOT"/{jars,secrets}; sudo chown -R "$(id -u)" "$HUNT_ROOT"; }
 PASS=0
 FAIL=0
+CHECKING=""
 
 say() { printf '\n\033[1m=== %s  %s\033[0m\n' "$(date +%T)" "$*"; }
 note() { printf -- '- %s\n' "$*" | tee -a "$OUT/results.txt"; }
@@ -15,8 +17,10 @@ note() { printf -- '- %s\n' "$*" | tee -a "$OUT/results.txt"; }
 # check TITLE COMMAND... records whether the command succeeds and goes on either way.
 check() {
   local title="$1" start=$SECONDS
+  CHECKING="$title"
   shift
-  if "$@" > "$OUT/last.txt" 2>&1; then
+  : > "$OUT/last.txt"
+  if "$@" >> "$OUT/last.txt" 2>&1; then
     PASS=$((PASS + 1))
     note "PASS ($((SECONDS - start))s) $title"
   else
@@ -28,6 +32,16 @@ check() {
 }
 
 refused() { ! "$@"; }
+
+# within SECONDS COMMAND... repeats the command until it succeeds.
+within() {
+  local end=$((SECONDS + $1))
+  shift
+  until "$@"; do
+    ((SECONDS < end)) || return 1
+    sleep 5
+  done
+}
 
 ip_of() { awk -v n="$NET" '{ print n "." $4 }' "$LAB/$1.conf"; }
 
@@ -44,13 +58,12 @@ root() {
   "${SSH[@]}" "root@$(ip_of "$host")" "$*"
 }
 
-# typed MACHINE ANSWER COMMAND gives the command a terminal and types the answer.
+# typed MACHINE ANSWER COMMAND gives the command a terminal, types the answer and ends with the command.
 typed() {
   local host="$1" answer="$2"
   shift 2
-  { sleep "${TYPE_DELAY:-20}"; printf '%s\n' "$answer"; sleep 600; } | timeout 900 "${SSH[@]}" -tt "tester@$(ip_of "$host")" "bash -lc $(printf %q "$*"); exit" &
-  local pid=$!
-  wait "$pid"
+  timeout 900 "${SSH[@]}" -tt "tester@$(ip_of "$host")" "bash -lc $(printf %q "$*")" \
+    < <(sleep "${TYPE_DELAY:-20}"; printf '%s\n' "$answer"; exec sleep 900 2>/dev/null)
 }
 
 wait_ssh() {
@@ -69,7 +82,21 @@ machine() {
   sudo chown "$(id -u)" "$LAB"
   wait_ssh "$1" 300
   root "$1" 'cloud-init status --wait >/dev/null 2>&1; true'
+  [ ! -e "$LAB/source/tls.crt" ] || use_source "$1"
   on "$1" 'cat /etc/os-release | head -4; uname -r; free -m | sed -n 2,3p; df -h / | tail -1; stat -f -c %T /sys/fs/cgroup'
+}
+
+# use_source MACHINE sends the machine's own downloads to the runner, which serves the branch under test under the documented addresses.
+use_source() {
+  root "$1" 'cat > /tmp/lab-source.crt' < "$LAB/source/tls.crt"
+  root "$1" "
+    for dir in /usr/local/share/ca-certificates /etc/pki/ca-trust/source/anchors /etc/pki/trust/anchors /etc/ca-certificates/trust-source/anchors; do
+      [ ! -d \$dir ] || install -m 644 /tmp/lab-source.crt \$dir/lab-source.crt
+    done
+    if command -v update-ca-trust; then update-ca-trust; else update-ca-certificates; fi
+    for file in /etc/hosts /etc/cloud/templates/hosts.*.tmpl; do
+      [ ! -f \$file ] || echo '$NET.1 ghcr.io github.com raw.githubusercontent.com' >> \$file
+    done" >/dev/null
 }
 
 power_off() { sudo bash "$HERE/vm.sh" off "$1"; }
@@ -96,7 +123,7 @@ prepare_host() {
       ;;
     fedora*) on "$host" 'sudo dnf install -y -q tar firewalld >/dev/null && sudo systemctl enable --now firewalld' ;;
     ubuntu*|debian*)
-      on "$host" 'sudo apt-get update -q >/dev/null; sudo apt-get install -yq ufw curl tar >/dev/null; sudo ufw allow OpenSSH >/dev/null || sudo ufw allow 22/tcp; sudo ufw allow 25565/tcp; sudo ufw allow 30443/tcp; sudo ufw allow from 10.42.0.0/16; sudo ufw allow from 10.43.0.0/16; sudo ufw --force enable'
+      on "$host" 'sudo apt-get -o DPkg::Lock::Timeout=300 update -q >/dev/null; sudo apt-get -o DPkg::Lock::Timeout=300 install -yq ufw curl tar >/dev/null; sudo ufw allow OpenSSH >/dev/null || sudo ufw allow 22/tcp; sudo ufw allow 25565/tcp; sudo ufw allow 30443/tcp; sudo ufw allow from 10.42.0.0/16; sudo ufw allow from 10.43.0.0/16; sudo ufw --force enable'
       ;;
     opensuse*) on "$host" 'sudo zypper -n -q install tar gzip curl >/dev/null || true' ;;
     arch*) on "$host" 'sudo pacman -Sy --noconfirm --needed tar curl >/dev/null || true' ;;
@@ -137,13 +164,26 @@ install_felis() {
   return $rc
 }
 
-use_host() { export FELIS_BASE="https://$(ip_of "$1"):30443"; }
+# uninstall_felis MACHINE LOG [ARGS] pastes the documented command.
+uninstall_felis() {
+  local rc
+  on "$1" "set -o pipefail; curl -fsSL $RAW/uninstall.sh | sudo bash -s -- ${3-}" > "$OUT/$2.log" 2>&1
+  rc=$?
+  tail -n 25 "$OUT/$2.log"
+  return $rc
+}
+
+use_host() {
+  FELIS_BASE="https://$(ip_of "$1"):30443"
+  export FELIS_BASE
+}
 felis() { python3 "$HERE/felis.py" "$@"; }
 
 # first_run LOG redeems the setup link the installer printed and gives the Owner a password.
 first_run() {
   local token
   token="$(grep -oE 'setup#token=[A-Za-z0-9_-]+' "$OUT/$1.log" | tail -1)"
+  [ -n "$token" ] || { echo "$1.log holds no setup link"; return 1; }
   felis setup "${token#setup#token=}"
 }
 
@@ -157,36 +197,106 @@ panel_up() {
   return 1
 }
 
-# ping_mc HOST [PORT] [VHOST] asks for the server list entry.
-ping_mc() { python3 "$HERE/mc.py" "$@"; }
+# signed_in [SECONDS] signs the Owner in as soon as the platform lets it.
+signed_in() { within "${1:-420}" felis owner; }
 
-# settled MACHINE waits until no pod is in trouble.
-settled() {
-  local end=$((SECONDS + ${2:-300})) bad=start
+# awake SERVER [SECONDS] starts the server and waits until it runs.
+awake() {
+  felis api main POST "/api/v1/servers/$1/wake"
+  felis wait "$1" Running "${2:-420}"
+}
+
+# stopped SERVER [SECONDS] stops the server and waits for it.
+stopped() {
+  felis api main POST "/api/v1/servers/$1/stop"
+  felis wait "$1" Stopped "${2:-240}"
+}
+
+# never_idle SERVER keeps the server from hibernating while nobody plays.
+never_idle() { felis api main PATCH "/api/v1/servers/$1" '{"idleStopSeconds":0}'; }
+
+# backups_of SERVER prints the listed backups as one JSON array.
+backups_of() { felis api main GET "/api/v1/backups?server=$1" | head -1 | jq -c .backups; }
+
+# backed_up SERVER REASON [SECONDS] waits for a stored backup taken for that reason.
+backed_up() {
+  local list end=$((SECONDS + ${3:-300}))
   while ((SECONDS < end)); do
-    bad="$(root "$1" "k3s kubectl get pods -A --no-headers 2>&1 | awk '\$4 != \"Running\" && \$4 != \"Completed\" || (\$4 == \"Running\" && split(\$3, r, \"/\") && r[1] != r[2])'")"
-    [ -z "$bad" ] && return 0
+    list="$(backups_of "$1")"
+    jq -e --arg reason "$2" 'any(.[]; .reason == $reason and .status == "present")' <<< "$list" >/dev/null 2>&1 && return 0
     sleep 5
   done
-  echo "$bad"
+  printf '%s\n' "$list"
   return 1
 }
 
+# ping_mc HOST [PORT] [VHOST] asks for the server list entry.
+ping_mc() { python3 "$HERE/mc.py" "$@"; }
+
+# troubles names each workload of the JSON list on standard input that is not ready, and each kind of Job whose latest run failed.
+troubles() {
+  jq -r --arg known "$(cat "$OUT/failed-jobs.txt" 2>/dev/null)" '
+    def id: "\(.metadata.namespace)/\(.metadata.name)";
+    def owner: .metadata.ownerReferences[0]? // {};
+    .items
+    | (.[]
+        | select(.kind == "Pod" and owner.kind != "Job" and .status.phase != "Succeeded" and .status.phase != "Failed")
+        | [.status.containerStatuses[]? | select(.ready | not) | .state.waiting.reason // .state.terminated.reason // "not ready"] as $bad
+        | select(.metadata.deletionTimestamp != null or .status.phase != "Running" or ($bad | length) > 0)
+        | "pod \(id) \(.status.phase) \($bad | join(" "))"),
+      (.[]
+        | select(.kind == "Deployment" or .kind == "StatefulSet")
+        | select((.status.readyReplicas // 0) < (.spec.replicas // 1))
+        | "\(.kind) \(id) has \(.status.readyReplicas // 0) of \(.spec.replicas // 1) ready"),
+      (.[]
+        | select(.kind == "DaemonSet" and (.status.numberReady // 0) < (.status.desiredNumberScheduled // 0))
+        | "DaemonSet \(id) has \(.status.numberReady // 0) of \(.status.desiredNumberScheduled) ready"),
+      (map(select(.kind == "Job"))
+        | group_by([.metadata.namespace, (owner.name // .metadata.name)])[]
+        | max_by(.metadata.creationTimestamp)
+        | select(any(.status.conditions[]?; .type == "Failed" and .status == "True"))
+        | id as $id
+        | select($known | split("\n") | index($id) | not)
+        | "job \($id) failed")'
+}
+
+# settled MACHINE [SECONDS] waits until every workload is ready and no scheduled run failed last; a failed run counts once.
+settled() {
+  local end=$((SECONDS + ${2:-300})) bad
+  while :; do
+    if bad="$(set -o pipefail; root "$1" 'k3s kubectl get pods,jobs,deployments,statefulsets,daemonsets -A -o json' | troubles)"; then
+      [ -n "$bad" ] || return 0
+    else
+      bad="the cluster does not list its workloads"
+    fi
+    ((SECONDS < end)) || break
+    sleep 5
+  done
+  printf '%s\n' "$bad"
+  sed -n 's/^job \(.*\) failed$/\1/p' <<< "$bad" >> "$OUT/failed-jobs.txt"
+  return 1
+}
+
+# doctor MACHINE [KEY...] wants a finished report with no finding besides the missing mail relay and the keys named as patterns.
+doctor() {
+  local host="$1" allowed="alerts/(relay|recipients)" report found key
+  shift
+  for key in "$@"; do allowed+="|$key"; done
+  report="$(on "$host" 'sudo felis doctor' 2>&1)"
+  printf '%s\n' "$report"
+  grep -qE '^(no problems found|[0-9]+ problem\(s\): .*)$' <<< "$report" || { echo "the report has no end"; return 1; }
+  found="$(sed -nE 's/^ {5}(critical|warning) +([^ ]+): .*/\2/p' <<< "$report" | grep -vxE "$allowed")"
+  [ -z "$found" ] || { echo "unexpected: ${found//$'\n'/ }"; return 1; }
+}
+
+# dump MACHINE [NAME] saves the state of the machine as dump-MACHINE[-NAME].txt.
 dump() {
-  local host="$1"
-  root "$host" '
-    export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
-    k3s kubectl get nodes -o wide; k3s kubectl get pods,pvc,jobs -A -o wide; k3s kubectl get minecraftservers -A
-    k3s kubectl get events -A --sort-by=.lastTimestamp | tail -n 80
-    for d in felis-api felis-operator felis-velocity; do echo "#### $d"; k3s kubectl -n felis logs "deploy/$d" --all-containers --tail=300; done
-    journalctl -u k3s -u k3s-agent -n 200 --no-pager
-    free -m; df -h; swapon --show; dmesg | tail -n 40
-  ' > "$OUT/dump-$host.txt" 2>&1 || true
+  timeout 150 "${SSH[@]}" "root@$(ip_of "$1")" 'bash -s' < "$HERE/dump.sh" > "$OUT/dump-$1${2:+-$2}.txt" 2>&1 || true
 }
 
 finish() {
   say "$PASS passed, $FAIL failed"
   cat "$OUT/results.txt"
   { echo "### $SCENARIO: $PASS passed, $FAIL failed"; cat "$OUT/results.txt"; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
-  [ "$FAIL" -eq 0 ]
+  [ "$FAIL" -eq 0 ] && [ "$PASS" -gt 0 ]
 }

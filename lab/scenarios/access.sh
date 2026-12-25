@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # access IMAGE caddy|nginx: a domain, a reverse proxy, an own certificate, a second domain and an address change.
 . "$HERE/cluster.sh"
 image="$1" front="$2"
@@ -6,31 +7,36 @@ sudo tee -a /etc/hosts >/dev/null <<< "$NET.11 console.play.test op.console.play
 machine "$h" "$image" 11 6144 4 60G
 prepare_host "$h"
 use_host "$h"
+at() { export FELIS_BASE="$1"; }
+domain_ok() { on "$h" 'sudo felis domain check' | tee -a /dev/stderr | grep -F "Checking against root $1,"; }
+panel_domain_ok() { node_task '{"action":"domain-check","params":{},"confirmMaintenance":false}' | tee -a /dev/stderr | grep -F "Checking against root $1,"; }
+
 check "install" install_felis "$h" install-1
 check "panel answers" panel_up 300
 check "first run" first_run install-1
 check "a server" felis mksrv alpha
-felis api main POST /api/v1/servers/alpha/wake
-check "running" felis wait alpha Running 420
-at() { export FELIS_BASE="$1"; }
+never_idle alpha
+check "running" awake alpha
 
 say "a domain through the command line"
-on "$h" 'sudo felis domain'
-check "a dry run changes nothing" on "$h" 'sudo felis domain set play.test'
-check "nonsense domains are refused" on "$h" '! sudo felis domain set -yes "http://play.test/" && ! sudo felis domain set -yes localhost'
-check "set the domain" on "$h" 'sudo felis domain set -yes play.test'
+check "a dry run names what would change" on "$h" 'sudo felis domain set play.test | grep "Nothing was changed"'
+check "the panel still answers by address after the dry run" felis api main GET /api/v1/users
+check "an address instead of a domain is refused" refused on "$h" 'sudo felis domain set -yes "http://play.test/"'
+check "localhost is refused" refused on "$h" 'sudo felis domain set -yes localhost'
+on "$h" 'sudo felis domain set -yes play.test'
 at https://op.console.play.test:30443
-check "panel at the new address" panel_up 420
-check "sign in at the new address" felis owner
+check "panel at the new address" api_back "$h"
+check "every surface uses the new domain" within 300 domain_ok play.test
 check "admin work at the admin address" felis api main GET /api/v1/users
 at https://console.play.test:30443
 felis owner && note "the Owner may sign in at the player address"
-check "admin work is refused at the player address" bash -c "! python3 '$HERE/felis.py' api main GET /api/v1/users"
+check "admin work is refused at the player address" felis refusal main GET /api/v1/users "" 403 forbidden
 at https://op.console.play.test:30443
 check "the running server kept running" felis wait alpha Running 60
-check "players reach it by its own name" ping_mc alpha.play.test 25565 alpha.play.test
-check "an unknown name says so" ping_mc "$(ip_of $h)" 25565 nothing.play.test
-check "sudo felis doctor with a domain" on "$h" 'sudo felis doctor'
+check "pods healthy with a domain" settled "$h" 420
+check "the proxy answers at the server's own address" ping_mc alpha.play.test 25565 alpha.play.test
+check "the proxy answers at an unknown name" ping_mc "$(ip_of "$h")" 25565 nothing.play.test
+check "doctor with a domain" within 420 doctor "$h"
 
 say "reverse proxy: $front"
 if [ "$front" = caddy ]; then
@@ -78,16 +84,33 @@ sleep 5
 check "the panel through the proxy" panel_up 60
 check "sign in through the proxy" felis owner
 check "switch the access method" node_task '{"action":"connection-configure","params":{"mode":"reverse-proxy","panelHost":"console.play.test","adminHost":"op.console.play.test","trustedProxies":""},"confirmMaintenance":true}'
-sleep 5
-check "panel after the switch" panel_up 300
-check "sign in after the switch" felis owner
-check "the visitor's own address is recorded" bash -c "python3 '$HERE/felis.py' api main GET /api/v1/account/sessions | tee /dev/stderr | grep -q '10\.77\.0\.1\"'"
-felis api main GET /api/v1/account/sessions | head -c 800
-check "a forged X-Forwarded-For is not believed" bash -c "curl -sk -m 10 -H 'X-Forwarded-For: 1.2.3.4' -H 'Content-Type: application/json' -d '{\"email\":\"owner\",\"password\":\"wrong-password-1\"}' https://op.console.play.test/api/v1/auth/password/login; ! ssh -i $LAB/key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR root@$(ip_of $h) \"k3s kubectl -n felis logs deploy/felis-api --tail=50\" | grep -q '1\.2\.3\.4'"
-check "console stream through the proxy" bash -c "timeout 12 curl -skN -m 10 -b '$HUNT_ROOT/jars/main.jar' https://op.console.play.test/api/v1/servers/alpha/logs | head -c 200 | grep -q ."
-head -c 34000000 /dev/zero > "$OUT/big.bin"
-check "sudo felis doctor behind the proxy" on "$h" 'sudo felis doctor'
-rm -f "$OUT/big.bin"
+check "panel and sign-in after the switch" api_back "$h"
+sign_in_addresses() { felis api main GET /api/v1/account/sessions | head -1 | jq -r '.sessions[].client_ip'; }
+own_address_recorded() { sign_in_addresses | tee -a /dev/stderr | grep -xF "$NET.1"; }
+check "the visitor's own address is recorded" own_address_recorded
+forged_sign_in() {
+  curl -sk -m 10 -H 'X-Forwarded-For: 1.2.3.4' -H 'Content-Type: application/json' -d '{"email":"owner","password":"lab-owner-password-1"}' "$FELIS_BASE/api/v1/auth/password/login" -o /dev/null -w '%{http_code}\n' | grep -x 200 || return 1
+  own_address_recorded && ! sign_in_addresses | grep -xF 1.2.3.4
+}
+check "a forged X-Forwarded-For is not believed" forged_sign_in
+console_stream() {
+  timeout 15 curl -skN -b "$HUNT_ROOT/jars/main.jar" "$FELIS_BASE/api/v1/servers/alpha/console" > "$OUT/stream.txt" &
+  local stream=$!
+  sleep 4
+  felis api main POST /api/v1/servers/alpha/command '{"command":"list"}'
+  wait "$stream"
+  head -c 600 "$OUT/stream.txt"
+  grep '^data:.*players online' "$OUT/stream.txt"
+}
+check "the console stream through the proxy shows the answer to a command" console_stream
+big_upload() {
+  head -c 33554432 /dev/urandom > "$LAB/big.bin"
+  curl -sk -m 120 -b "$HUNT_ROOT/jars/main.jar" -T "$LAB/big.bin" -H "Content-Digest: sha-256=:$(openssl dgst -sha256 -binary "$LAB/big.bin" | base64):" \
+    "$FELIS_BASE/api/v1/servers/alpha/files/upload?path=big.bin" -w '\nHTTP %{http_code}\n' | tee -a /dev/stderr | grep '^HTTP 2'
+}
+check "a file of 32 MiB goes through the proxy" big_upload
+check "pods healthy behind the proxy" settled "$h" 420
+check "doctor behind the proxy" within 420 doctor "$h"
 
 say "the browser: passkeys at the domain"
 if [ "$front" = caddy ]; then
@@ -98,28 +121,32 @@ fi
 check "register a passkey and sign in with it" bash "$HERE/browser.sh" passkey https://op.console.play.test
 
 say "a second domain"
-check "change the domain in the panel" node_task '{"action":"domain-set","params":{"domain":"second.play.test"},"confirmMaintenance":true}'
-sleep 10
+check "sign in before the change" signed_in 120
+check "start the change of the domain in the panel" felis api main POST /api/v1/settings/node-control/tasks '{"action":"domain-set","params":{"domain":"second.play.test"},"confirmMaintenance":true}'
+change="$(head -1 "$OUT/last.txt" | jq -r .id)"
 at https://op.console.second.play.test:30443
-panel_up 300 && note "the panel answers at the new domain on 30443" || note "the panel does not answer at the new domain on 30443"
-check "sign in at the second domain" felis owner
-check "check the domain" node_task '{"action":"domain-check","params":{},"confirmMaintenance":false}'
-check "back to the first domain" on "$h" 'sudo felis domain set -yes play.test'
+check "the panel answers at the second domain and lets the Owner in" api_back "$h"
+check "the change ended well" felis task_result "$change"
+check "the panel's check finds the second domain everywhere" within 300 panel_domain_ok second.play.test
+on "$h" 'sudo felis domain set -yes play.test'
 at https://op.console.play.test
-check "panel through the proxy again" panel_up 300
-check "sign in" felis owner
+check "back to the first domain through the command line" api_back "$h"
+check "every surface uses the first domain again" within 300 domain_ok play.test
 check "the old passkey works again" bash "$HERE/browser.sh" passkey-again https://op.console.play.test
 
 say "direct access with an own certificate"
+check "sign in before the switch" signed_in 120
 check "switch back to direct access" node_task '{"action":"connection-configure","params":{"mode":"local","panelHost":"","adminHost":""},"confirmMaintenance":true}'
+at https://op.console.play.test:30443
+check "panel after the switch" api_back "$h"
 root "$h" 'openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=lab own certificate" -addext "subjectAltName=DNS:console.play.test,DNS:op.console.play.test" -keyout /root/panel.key -out /root/panel.crt 2>/dev/null'
 check "install the certificate by the docs" on "$h" 'sudo sh -c "cd /root && k3s kubectl -n felis create secret tls felis-api-tls --cert=panel.crt --key=panel.key --dry-run=client -o yaml | k3s kubectl apply -f - && k3s kubectl -n felis rollout restart deployment/felis-api && k3s kubectl -n felis rollout status deployment/felis-api --timeout=5m"'
-at https://op.console.play.test:30443
 check "panel" panel_up 300
-check "it serves the own certificate" bash -c "echo | openssl s_client -connect $(ip_of $h):30443 -servername op.console.play.test 2>/dev/null | openssl x509 -noout -subject | grep 'lab own certificate'"
-check "a rerun of the installer keeps it" install_felis "$h" install-2
-panel_up 420
-check "still the own certificate" bash -c "echo | openssl s_client -connect $(ip_of $h):30443 -servername op.console.play.test 2>/dev/null | openssl x509 -noout -subject | grep 'lab own certificate'"
+own_certificate() { openssl s_client -connect "$(ip_of "$h"):30443" -servername op.console.play.test < /dev/null 2>/dev/null | openssl x509 -noout -subject | grep 'lab own certificate'; }
+check "it serves the own certificate" own_certificate
+check "rerun the installer" install_felis "$h" install-2
+check "panel after the rerun" panel_up 420
+check "the rerun kept the own certificate" own_certificate
 
 say "the host gets another address"
 sudo sed -i 's/,10\.77\.0\.11,host1/,10.77.0.21,host1/' "$LAB/hosts"
@@ -129,16 +156,14 @@ sudo rm -f /var/lib/misc/dnsmasq.leases
 power_off "$h"
 power_on "$h"
 wait_ssh "$h" 300
-at "https://$(ip_of $h):30443"
-panel_up 240 && note "panel answers at the new address without help" || note "panel does not answer at the new address by itself"
-on "$h" 'sudo felis status | head -20; sudo felis doctor'
+sudo sed -i "s/^$NET\.11 /$NET.21 /" /etc/hosts
+if panel_up 240; then note "the panel answers at the new address without help"; else note "the panel does not answer at the new address by itself"; fi
+dump "$h" new-address
 check "the docs' remedy: rerun the installer" install_felis "$h" install-3
 check "panel at the new address" panel_up 420
 check "pods healthy" settled "$h" 420
-felis owner
-sudo sed -i "s/^$NET\.11 /$NET.21 /" /etc/hosts
-at https://op.console.play.test:30443
-check "sign in" felis owner
-felis api main POST /api/v1/servers/alpha/wake
-check "the server runs" felis wait alpha Running 420
-check "players see it" ping_mc "$(ip_of $h)" 25565 alpha.play.test
+doctor_knows_the_address() { on "$h" 'sudo felis doctor' > "$OUT/doctor-address.txt" 2>&1; cat "$OUT/doctor-address.txt"; grep -q 'problem' "$OUT/doctor-address.txt" && ! grep -q "node/$h/address" "$OUT/doctor-address.txt"; }
+check "doctor no longer names the address of the node" within 420 doctor_knows_the_address
+check "sign in" signed_in 120
+check "the server runs" awake alpha
+check "players see it" ping_mc "$(ip_of "$h")" 25565 alpha.play.test

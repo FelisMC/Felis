@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Panel API helper for the lab; FELIS_BASE is the panel, HUNT_ROOT holds sessions."""
-import base64, hashlib, hmac, http.cookiejar, json, os, ssl, struct, sys, time, urllib.error, urllib.parse, urllib.request
+import base64, hashlib, hmac, http.client, http.cookiejar, json, os, re, ssl, struct, sys, time, urllib.error, urllib.parse, urllib.request
 
 ROOT = os.environ["HUNT_ROOT"]
 BASE = os.environ["FELIS_BASE"]
 PASSWORD = "lab-owner-password-1"
+OWNER = {"email": "owner", "password": PASSWORD}
+TASKS = "/api/v1/settings/node-control/tasks"
 
 
 def path(*parts):
@@ -12,7 +14,8 @@ def path(*parts):
 
 
 def call(jar, method, url, body=None):
-    cookies = http.cookiejar.MozillaCookieJar(path("jars", jar + ".jar"))
+    policy = http.cookiejar.DefaultCookiePolicy(strict_ns_domain=http.cookiejar.DefaultCookiePolicy.DomainStrictNonDomain)
+    cookies = http.cookiejar.MozillaCookieJar(path("jars", jar + ".jar"), policy=policy)
     if os.path.exists(cookies.filename):
         cookies.load(ignore_discard=True, ignore_expires=True)
     ctx = ssl._create_unverified_context()
@@ -26,8 +29,8 @@ def call(jar, method, url, body=None):
             status, text = res.status, res.read().decode(errors="replace")
     except urllib.error.HTTPError as err:
         status, text = err.code, err.read().decode(errors="replace")
-    except OSError as err:
-        return 0, json.dumps({"error": str(err)}), time.time() - start
+    except (OSError, http.client.HTTPException) as err:
+        return 0, json.dumps({"error": {"code": "no_answer", "message": str(err)}}), time.time() - start
     cookies.save(ignore_discard=True, ignore_expires=True)
     return status, text, time.time() - start
 
@@ -48,12 +51,16 @@ def totp(secret):
 
 def setup(token):
     must("main", "POST", "/api/v1/auth/setup/redeem", {"token": token})
-    must("main", "POST", "/api/v1/account/password", {"password": PASSWORD})
+    status, text, _ = call("main", "POST", "/api/v1/account/password", json.dumps({"password": PASSWORD}))
+    if status == 400 and "risk_acknowledgement_required" in text:
+        must("main", "POST", "/api/v1/account/password", {"password": PASSWORD, "acknowledge_risk": True})
+    elif not 200 <= status < 300:
+        sys.exit(f"setting the password -> HTTP {status}\n{text}")
     owner()
 
 
 def owner(jar="main"):
-    must(jar, "POST", "/api/v1/auth/password/login", {"email": "owner", "password": PASSWORD})
+    must(jar, "POST", "/api/v1/auth/password/login", OWNER)
     print("signed in as owner")
 
 
@@ -101,10 +108,10 @@ def mksrv(name, kind="paper", mc="26.3", memory="1Gi", storage="2Gi", node=None)
 
 
 def wait(server, phase, secs="300"):
-    end, last = time.time() + int(secs), None
+    end, last, text = time.time() + int(secs), None, ""
     while time.time() < end:
         status, text, _ = call("main", "GET", f"/api/v1/servers/{server}/status")
-        if 400 <= status < 500:
+        if 400 <= status < 500 and status != 429:
             sys.exit(f"HTTP {status} {text[:200]}")
         now = json.loads(text).get("phase") if status == 200 else f"HTTP {status}"
         if now != last:
@@ -137,11 +144,73 @@ def api(jar, method, url, body=None):
         sys.exit(1)
 
 
+def refusal(jar, method, url, body, want, reason):
+    """Passes when the request is answered with the status and an error that matches the pattern."""
+    status, text, _ = call(jar, method.upper(), url, body or None)
+    print(f"{text.rstrip()}\nHTTP {status}")
+    if status != int(want) or not re.search(reason, text, re.I):
+        sys.exit(f"expected HTTP {want} with {reason}")
+
+
+def follow(task_id, end):
+    """Returns how a platform task ended with the last answer; the Owner signs in again if the task ends the session."""
+    text = ""
+    while time.time() < end:
+        time.sleep(3)
+        status, text, _ = call("main", "GET", f"{TASKS}/{task_id}")
+        if status == 401:
+            call("main", "POST", "/api/v1/auth/password/login", json.dumps(OWNER))
+            time.sleep(7)
+        if status == 200 and json.loads(text)["state"] in ("succeeded", "failed"):
+            return json.loads(text)["state"], text
+    return "unfinished", text
+
+
+def run_task(body, secs):
+    """Starts a platform task and returns how it ended with the last answer."""
+    end = time.time() + secs
+    while True:
+        status, text, _ = call("main", "POST", TASKS, body)
+        if status not in (0, 502, 503) and "node_operation_busy" not in text:
+            break
+        if time.time() > end:
+            return "busy", text
+        time.sleep(5)
+    if not 200 <= status < 300:
+        return "refused", text
+    return follow(json.loads(text)["id"], end)
+
+
+def task(body, secs="300"):
+    state, text = run_task(body, int(secs))
+    print(text.rstrip())
+    if state != "succeeded":
+        sys.exit(f"the task is {state}")
+
+
+def task_result(task_id, secs="300"):
+    """Passes when a task started earlier, perhaps at another address of the panel, ends well."""
+    state, text = follow(task_id, time.time() + int(secs))
+    print(text.rstrip())
+    if state != "succeeded":
+        sys.exit(f"the task is {state}")
+
+
+def task_refused(body, reason, secs="300"):
+    """Passes when the task is refused or fails and the message matches the pattern."""
+    state, text = run_task(body, int(secs))
+    print(text.rstrip())
+    answer = json.loads(text) if text.startswith("{") else {}
+    said = f"{answer.get('error', '')} {answer.get('log', '')}"
+    if state not in ("refused", "failed") or not re.search(reason, said, re.I):
+        sys.exit(f"the task is {state}, expected a refusal with {reason}")
+
+
 def feature(*pairs):
     parse = {"true": True, "false": False}
     features(**{k: parse.get(v, v) for k, v in (p.split("=", 1) for p in pairs)})
     print("saved")
 
 
-commands = {f.__name__: f for f in (setup, owner, mkuser, login, feature, mksrv, wait, put, expect, api)}
+commands = {f.__name__: f for f in (setup, owner, mkuser, login, feature, mksrv, wait, put, expect, api, refusal, task, task_result, task_refused)}
 commands[sys.argv[1]](*sys.argv[2:])

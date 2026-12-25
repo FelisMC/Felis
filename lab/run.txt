@@ -1,22 +1,14 @@
-# one scenario per line
-upgrade ubuntu2404
-upgrade rocky9
-access rocky9 nginx
+# "source:" names the branch to build and test, then one scenario per line
+source: hunt-fix
+distro ubuntu2404
+distro rocky9
+coverage ubuntu2404 community
+crowd ubuntu2404 team
+panel ubuntu2404 flows
+worlds ubuntu2404
+software ubuntu2404 paper
+images rocky9 build
+ops rocky9 credentials
+chaos ubuntu2404 services
 access ubuntu2404 caddy
-offsite rocky9 ubuntu2404
-ops rocky9
-ops debian13
-nano ubuntu2404
 nano rocky9
-chaos ubuntu2404
-chaos rocky9
-dirty rocky9 busy
-dirty ubuntu2404 ports
-dirty rocky9 mine
-dirty ubuntu2404 etcd
-dirty ubuntu2404 broken
-dirty rocky9 killed
-dirty ubuntu2404 twice
-dirty ubuntu2404 renamed
-dirty ubuntu2404 namespace
-dirty ubuntu2404 small

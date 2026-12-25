@@ -1,4 +1,5 @@
-# Steps from "多机部署与高可用", shared by the multi-machine scenarios.
+# shellcheck shell=bash
+# Steps from "多机部署与高可用" and platform tasks, shared by the scenarios.
 
 copy_file() { root "$1" "cat $2" | root "$3" "umask 077; cat > $2"; }
 
@@ -31,42 +32,57 @@ add_worker() {
   check "felis node list shows $w" on "$ctl" "sudo felis node list | grep $w"
 }
 
-node_state() { python3 "$HERE/felis.py" api main GET /api/v1/nodes | head -1 | jq -r --arg n "$1" '.nodes[] | select(.name == $n) | "ready=\(.ready) approved=\(.approved) fenced=\(.fenced)"'; }
+node_state() { felis api main GET /api/v1/nodes | head -1 | jq -r --arg n "$1" '.nodes[] | select(.name == $n) | "ready=\(.ready) approved=\(.approved) fenced=\(.fenced)"'; }
 
-node_task() {
-  local body id state end=$((SECONDS + 300))
-  body="$1"
-  id="$(python3 "$HERE/felis.py" api main POST /api/v1/settings/node-control/tasks "$body" | tee /dev/stderr | head -1 | jq -r .id)"
-  while ((SECONDS < end)); do
-    state="$(python3 "$HERE/felis.py" api main GET "/api/v1/settings/node-control/tasks/$id" | head -1)"
-    case "$(jq -r .state <<< "$state" 2>/dev/null)" in
-      succeeded) return 0 ;;
-      failed) echo "$state"; return 1 ;;
-    esac
-    sleep 3
-  done
-  echo "$state"
-  return 1
+# node_task BODY [SECONDS] runs a platform task to its end.
+node_task() { felis task "$@"; }
+
+# node_refuses BODY PATTERN [SECONDS] wants the task refused or failed with a message that matches.
+node_refuses() { felis task_refused "$@"; }
+
+# api_back MACHINE waits for the restart of felis-api that ends some tasks and signs the Owner in again.
+api_back() {
+  sleep 10
+  root "$1" 'k3s kubectl -n felis rollout status deploy/felis-api --timeout=300s' && panel_up 120 && signed_in 120
 }
 
 approve() { node_task "{\"action\":\"approve\",\"name\":\"$1\",\"confirmMaintenance\":true}"; }
 
-node_of() { python3 "$HERE/felis.py" api main GET "/api/v1/servers/$1" | head -1 | jq -r .nodeName; }
+# status_of SERVER prints the server's status as one line of JSON.
+status_of() { felis api main GET "/api/v1/servers/$1/status" | head -1; }
+
+node_of() { status_of "$1" | jq -r .nodeName; }
 
 on_node() { [ "$(node_of "$1")" = "$2" ] || { echo "$1 is on $(node_of "$1"), expected $2"; return 1; }; }
 
-# migration_ends SERVER STATE [SECONDS]
+# migrate SERVER NODE starts a move; a server that has just stopped or moved gets a minute.
+migrate() {
+  local answer end=$((SECONDS + 60))
+  until answer="$(felis api main POST "/api/v1/servers/$1/migrations" "{\"targetNode\":\"$2\"}")"; do
+    echo "$answer"
+    grep -qE 'migration_busy|not_stopped|"conflict"' <<< "$answer" && ((SECONDS < end)) || return 1
+    sleep 5
+  done
+  echo "$answer"
+}
+
+# migration_ends SERVER STATE [SECONDS] waits for the operation after the last one that succeeded here.
 migration_ends() {
-  local state end=$((SECONDS + ${3:-420}))
+  local answer="" state id seen="$HUNT_ROOT/migration-$1" end=$((SECONDS + ${3:-420}))
   while ((SECONDS < end)); do
-    state="$(python3 "$HERE/felis.py" api main GET "/api/v1/servers/$1/migrations" | head -1)"
-    case "$(jq -r .state <<< "$state" 2>/dev/null)" in
-      "$2") return 0 ;;
-      succeeded|failed|aborted) echo "$state"; return 1 ;;
-    esac
+    answer="$(felis api main GET "/api/v1/servers/$1/migrations" | head -1)"
+    id="$(jq -r '.id // empty' <<< "$answer" 2>/dev/null)"
+    state="$(jq -r '.state // empty' <<< "$answer" 2>/dev/null)"
+    if [ -n "$id" ] && [ "$id" != "$(cat "$seen" 2>/dev/null)" ]; then
+      [ "$state" != succeeded ] || printf '%s\n' "$id" > "$seen"
+      case "$state" in
+        "$2") return 0 ;;
+        succeeded|failed|aborted) echo "$answer"; return 1 ;;
+      esac
+    fi
     sleep 4
   done
-  echo "$state"
+  echo "$answer"
   return 1
 }
 
