@@ -12,12 +12,12 @@ import (
 	"math"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 
 	"felis.lolicon.best/internal/naming"
-	"felis.lolicon.best/internal/randid"
 	"felis.lolicon.best/internal/safeopen"
 )
 
@@ -38,6 +38,7 @@ const (
 	OpExtensions       = "extensions"
 	OpLogTail          = "log-tail"
 	OpDiskUsage        = "disk-usage"
+	OpSweep            = "sweep"
 	OpPaperGlobalRead  = "paper-global-read"
 	OpPaperGlobalPatch = "paper-global-patch"
 )
@@ -46,14 +47,15 @@ func mutates(op string) bool {
 	return op != OpList && op != OpRead && op != OpSearch && op != OpExtensions && op != OpPaperGlobalRead && op != OpLogTail && op != OpDiskUsage
 }
 
-// growsWorld marks the operations whose size is checked against the free space before anything is written.
+// growsWorld marks the operations that may only fill the space the server has left.
 func growsWorld(op string) bool {
-	return op == OpUpload || op == OpUnzip || op == OpCopy
+	return op == OpUpload || op == OpUnzip || op == OpCopy || op == OpZip
 }
 
 func validOp(op string) bool {
 	switch op {
-	case OpList, OpRead, OpWrite, OpMkdir, OpDelete, OpRename, OpUpload, OpUnzip, OpSearch, OpCopy, OpMove, OpZip, OpExtensions, OpPaperGlobalRead, OpPaperGlobalPatch, OpLogTail, OpDiskUsage:
+	case OpList, OpRead, OpWrite, OpMkdir, OpDelete, OpRename, OpUpload, OpUnzip, OpSearch, OpCopy, OpMove, OpZip,
+		OpExtensions, OpPaperGlobalRead, OpPaperGlobalPatch, OpLogTail, OpDiskUsage, OpSweep:
 		return true
 	default:
 		return false
@@ -71,6 +73,8 @@ const (
 	CodeNoSpace        = "no_space"
 	CodeExists         = "exists"
 	CodeDigestMismatch = "digest_mismatch"
+	// CodeProtected refuses to move the files Felis manages.
+	CodeProtected = "path_protected"
 )
 
 // ResultPrefix identifies compact JSON in merged stdout and stderr; readers select the last marked line.
@@ -95,6 +99,9 @@ const (
 	MaxUploadBytes      = 64 << 20
 )
 
+// maxListScan bounds how many names a listing reads before it sorts them.
+const maxListScan = 50_000
+
 type Entry struct {
 	Name    string    `json:"name"`
 	Size    int64     `json:"size"`
@@ -115,6 +122,9 @@ type Result struct {
 	PaperGlobal *PaperGlobalConfig `json:"paper_global,omitempty"`
 	LogTail     *LogTailPage       `json:"log_tail,omitempty"`
 	UsedBytes   *int64             `json:"used_bytes,omitempty"`
+	// Leftovers lists folders in which a file operation that died left temporary entries.
+	Leftovers []string `json:"leftovers,omitempty"`
+	SweepNow  bool     `json:"sweep_now,omitempty"`
 	// SHA256 covers on-disk bytes before redaction, or the current file on conflict; use it as the next write's expected hash.
 	SHA256 string `json:"sha256,omitempty"`
 	// ContentSHA256 covers transmitted bytes after redaction.
@@ -146,8 +156,13 @@ type Request struct {
 	CreateOnly    bool
 	Upload        *Upload
 	Overwrite     bool
-	// StorageLeft is what the server's storage allotment has left, nil when unknown.
-	StorageLeft *int64
+	// StorageLeft is what the server's storage allotment had left at StorageSampledAt, nil when unknown.
+	StorageLeft      *int64
+	StorageSampledAt time.Time
+	// OpID names the operation's temporary entries; empty picks a random name.
+	OpID string
+	// Abandoned lists the temporary entries of operations that ended without a result.
+	Abandoned []string
 	// Progress runs frequently from the copy loop; the caller must throttle updates.
 	Progress func(done, total int64)
 }
@@ -170,13 +185,17 @@ func Execute(root string, req Request) (Result, error) {
 	}
 	defer r.Close()
 
-	path := req.Path
+	path := actualPath(req.Path)
 	if path == "" {
 		path = "."
 	}
+	req.To = actualPath(req.To)
 
 	if InternalPath(path) || InternalPath(req.To) {
 		return Result{Code: CodeBadPath, Error: "internal operation staging is not accessible"}, nil
+	}
+	if mutates(req.Op) {
+		req.StorageLeft = reclaimAbandoned(r, req.Abandoned, req.StorageLeft, req.StorageSampledAt)
 	}
 	switch req.Op {
 	case OpList:
@@ -195,7 +214,11 @@ func Execute(root string, req Request) (Result, error) {
 		if req.Path != "" || req.To != "" {
 			return Result{Code: CodeBadPath, Error: "disk usage is sampled only at the world root"}, nil
 		}
-		return diskUsage(r), nil
+		res := diskUsage(r)
+		res.Leftovers, res.SweepNow = addAbandoned(r, res.Leftovers, req.Abandoned)
+		return res, nil
+	case OpSweep:
+		return sweepFolders(r, req.Paths), nil
 	case OpWrite:
 		return write(r, path, req.Content, req.ContentSHA256, req.Expect, req.CreateOnly), nil
 	case OpMkdir:
@@ -208,13 +231,13 @@ func Execute(root string, req Request) (Result, error) {
 		if req.Upload == nil {
 			return Result{}, errors.New("an upload needs a source")
 		}
-		return upload(r, root, path, *req.Upload, req.Overwrite, req.StorageLeft, req.Progress)
+		return upload(r, root, path, req)
 	case OpCopy, OpMove:
 		return transfer(r, root, req), nil
 	case OpZip:
 		return packZip(r, root, req), nil
 	case OpUnzip:
-		return unzip(r, root, path, req.Overwrite, req.StorageLeft, req.Progress), nil
+		return unzip(r, root, path, req), nil
 	default:
 		return Result{}, fmt.Errorf("unknown op %q", req.Op)
 	}
@@ -228,22 +251,20 @@ func list(r *os.Root, rootPath, path string) Result {
 	defer f.Close()
 
 	// Read one extra entry to detect truncation without traversing the whole directory.
-	dirents, err := f.ReadDir(MaxEntries + 1)
+	dirents, err := f.ReadDir(maxListScan + 1)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return failure(err, path)
 	}
-
-	truncated := len(dirents) > MaxEntries
-	if truncated {
-		dirents = dirents[:MaxEntries]
+	truncated := len(dirents) > maxListScan
+	dirents = slices.DeleteFunc(dirents, func(de fs.DirEntry) bool { return InternalPath(de.Name()) })
+	slices.SortFunc(dirents, foldersFirst)
+	if len(dirents) > MaxEntries {
+		dirents, truncated = dirents[:MaxEntries], true
 	}
 
 	entries := make([]Entry, 0, len(dirents))
 	for _, de := range dirents {
-		if InternalPath(de.Name()) {
-			continue
-		}
-		e := Entry{Name: de.Name(), IsDir: de.IsDir()}
+		e := Entry{Name: shownName(de.Name()), IsDir: de.IsDir()}
 		// Retain names with zero size and time when an entry disappears between ReadDir and Info.
 		if info, err := de.Info(); err == nil {
 			e.Size, e.ModTime = info.Size(), info.ModTime()
@@ -255,6 +276,16 @@ func list(r *os.Root, rootPath, path string) Result {
 		res.Avail = int64(min(avail, math.MaxInt64))
 	}
 	return res
+}
+
+func foldersFirst(a, b fs.DirEntry) int {
+	if a.IsDir() == b.IsDir() {
+		return strings.Compare(a.Name(), b.Name())
+	}
+	if a.IsDir() {
+		return -1
+	}
+	return 1
 }
 
 // secretConfigPath holds the shared forwarding key; deny reads to prevent cross-server credential exposure.
@@ -343,19 +374,27 @@ func write(r *os.Root, name string, content []byte, sum, expect string, createOn
 	if name == naming.ExperienceConfigFile && target != name {
 		return Result{Code: CodeBadPath, Error: "the experience config must be a regular file, not a symlink"}
 	}
-	if expect != "" {
-		if res := checkUnchanged(r, name, target, expect); res.Code != "" {
-			return res
+	check := func() Result {
+		switch {
+		case expect != "":
+			return checkUnchanged(r, name, target, expect)
+		case createOnly:
+			return checkAbsent(r, name)
+		default:
+			return Result{}
 		}
+	}
+	if res := check(); res.Code != "" {
+		return res
 	}
 	content, res = preserveSecretProps(r, name, target, content, expect)
 	if res.Code != "" {
 		return res
 	}
-	res, _ = land(r, name, target, mode, func(w io.Writer) error {
+	res, _ = landChecked(r, name, stagingPath(OpWrite, target, ""), target, mode, func(w io.Writer) error {
 		_, err := w.Write(content)
 		return err
-	})
+	}, check)
 	if res.Code == "" {
 		res.SHA256 = digest(content)
 	}
@@ -365,10 +404,8 @@ func write(r *os.Root, name string, content []byte, sum, expect string, createOn
 // landingTarget follows only contained symlinks and preserves target mode; mayExist=false rejects every existing path, including dangling links.
 func landingTarget(r *os.Root, name string, mayExist bool) (string, fs.FileMode, Result) {
 	if !mayExist {
-		if _, err := r.Lstat(name); err == nil {
-			return "", 0, Result{Code: CodeExists, Error: fmt.Sprintf("%s already exists", name)}
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return "", 0, failure(err, name)
+		if res := checkAbsent(r, name); res.Code != "" {
+			return "", 0, res
 		}
 	}
 	target, res := resolveLink(r, name)
@@ -398,13 +435,8 @@ func (e *transferError) Unwrap() error { return e.err }
 
 const NameMax = 255
 
-// land writes and syncs a temporary sibling before rename so failures preserve either the old or complete new file.
-func land(r *os.Root, name, target string, mode fs.FileMode, fill func(io.Writer) error) (Result, error) {
-	return landChecked(r, name, target, mode, fill, nil)
-}
-
-func landChecked(r *os.Root, name, target string, mode fs.FileMode, fill func(io.Writer) error, check func() Result) (Result, error) {
-	tmp := path.Join(path.Dir(target), ".felis-edit-"+randid.Hex(6))
+// landChecked writes and syncs the temporary sibling tmp before rename so failures preserve either the old or complete new file.
+func landChecked(r *os.Root, name, tmp, target string, mode fs.FileMode, fill func(io.Writer) error, check func() Result) (Result, error) {
 	f, err := r.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return writeFailure(err, name), nil
@@ -439,6 +471,7 @@ func landChecked(r *os.Root, name, target string, mode fs.FileMode, fill func(io
 	// Return ownership to the game UID so the server can rewrite the file; prepare-data repairs leftovers on restart.
 	_ = ownWritten(r, tmp)
 	if check != nil {
+		defer lockReplacements(r)()
 		if res := check(); res.Code != "" {
 			return res, nil
 		}
@@ -451,6 +484,16 @@ func landChecked(r *os.Root, name, target string, mode fs.FileMode, fill func(io
 	return Result{}, nil
 }
 
+// lockReplacements orders the final check and rename of file Jobs sharing a volume; filesystems without flock proceed unlocked.
+func lockReplacements(r *os.Root) (unlock func()) {
+	d, err := r.Open(".")
+	if err != nil {
+		return func() {}
+	}
+	_ = syscall.Flock(int(d.Fd()), syscall.LOCK_EX)
+	return func() { d.Close() }
+}
+
 // syncDir is best effort after a committed change so a flush failure cannot make the completed edit appear retryable.
 func syncDir(r *os.Root, dir string) {
 	if d, err := r.Open(dir); err == nil {
@@ -460,16 +503,21 @@ func syncDir(r *os.Root, dir string) {
 }
 
 // upload checks available space before fetching and requires the full replacement size free beside the existing file.
-func upload(r *os.Root, rootPath, name string, u Upload, overwrite bool, storageLeft *int64, progress func(done, total int64)) (Result, error) {
-	target, mode, res := landingTarget(r, name, overwrite)
+func upload(r *os.Root, rootPath, name string, req Request) (Result, error) {
+	u, progress := *req.Upload, req.Progress
+	target, mode, res := landingTarget(r, name, req.Overwrite)
 	if res.Code != "" {
 		return res, nil
 	}
-	if free, ok := spaceLeft(rootPath, storageLeft); ok && u.Size > free {
+	if free, ok := spaceLeft(rootPath, req.StorageLeft); ok && u.Size > free {
 		return Result{Code: CodeNoSpace, Need: u.Size, Avail: free, Error: fmt.Sprintf(
 			"%s is %d bytes and the server has %d free; nothing was changed", name, u.Size, free)}, nil
 	}
-	res, err := land(r, name, target, mode, func(w io.Writer) error {
+	var check func() Result
+	if !req.Overwrite {
+		check = func() Result { return checkAbsent(r, name) }
+	}
+	res, err := landChecked(r, name, stagingPath(OpUpload, target, req.OpID), target, mode, func(w io.Writer) error {
 		body, err := u.Open()
 		if err != nil {
 			return &transferError{err}
@@ -492,7 +540,7 @@ func upload(r *os.Root, rootPath, name string, u Upload, overwrite bool, storage
 			return &transferError{fmt.Errorf("got sha256 %s, expected %s", sum, u.SHA256)}
 		}
 		return nil
-	})
+	}, check)
 	if err == nil && res.Code == "" && u.Landed != nil {
 		u.Landed()
 	}
@@ -581,7 +629,7 @@ func guardMove(r *os.Root, from string, info fs.FileInfo) Result {
 	for _, g := range guardedPaths {
 		for _, stat := range []func(string) (fs.FileInfo, error){r.Lstat, r.Stat} {
 			if gi, err := stat(g); err == nil && os.SameFile(info, gi) {
-				return Result{Code: CodeBadPath, Error: fmt.Sprintf(
+				return Result{Code: CodeProtected, Error: fmt.Sprintf(
 					"%s is managed by felis and cannot be moved or renamed", from)}
 			}
 		}
@@ -662,6 +710,18 @@ func checkUnchanged(r *os.Root, name, target, expect string) Result {
 	return Result{}
 }
 
+func checkAbsent(r *os.Root, name string) Result {
+	_, err := r.Lstat(name)
+	switch {
+	case err == nil:
+		return Result{Code: CodeExists, Error: fmt.Sprintf("%s already exists", name)}
+	case errors.Is(err, fs.ErrNotExist):
+		return Result{}
+	default:
+		return failure(err, name)
+	}
+}
+
 func digest(b []byte) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
@@ -684,6 +744,12 @@ func failure(err error, path string) Result {
 
 // Print emits compact JSON on one marked log line; multiline output cannot be recovered by the prefix reader.
 func Print(w io.Writer, res Result) error {
+	res.Entry = shownName(res.Entry)
+	recovery := make([]string, len(res.RecoveryPaths))
+	for i, name := range res.RecoveryPaths {
+		recovery[i] = shownName(name)
+	}
+	res.RecoveryPaths = recovery
 	b, err := json.Marshal(res)
 	if err != nil {
 		return fmt.Errorf("marshal result: %w", err)

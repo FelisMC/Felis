@@ -142,11 +142,22 @@ func paperGlobalSHA(sum string) bool {
 	return len(sum) == 64 && strings.Trim(sum, "0123456789abcdef") == ""
 }
 
-func safePaperGlobalError(err error) error {
-	for _, known := range []error{ErrBadPath, ErrNotFound, ErrTooLarge, ErrConflict, ErrNoSpace, ErrReadDamaged, ErrDigestMismatch, context.DeadlineExceeded, context.Canceled} {
+// KnownError returns the sentinel behind err without its details, which may quote stored values, or nil.
+func KnownError(err error) error {
+	for _, known := range []error{
+		ErrBadPath, ErrNotFound, ErrTooLarge, ErrConflict, ErrNoSpace, ErrReadDamaged, ErrDigestMismatch,
+		ErrTooManyJobs, ErrNoRoom, ErrStageFull, ErrInterrupted, context.DeadlineExceeded, context.Canceled,
+	} {
 		if errors.Is(err, known) {
 			return known
 		}
+	}
+	return nil
+}
+
+func safePaperGlobalError(err error) error {
+	if known := KnownError(err); known != nil {
+		return known
 	}
 	return errors.New("fileedit: protected configuration operation failed")
 }
@@ -476,7 +487,8 @@ func paperGlobal(r *os.Root, req Request) Result {
 	if encoded.Len() > MaxWriteBytes {
 		return Result{Code: CodeTooLarge, Error: "protected configuration would exceed the editor limit"}
 	}
-	res, err = landChecked(source.dir, secretConfigPath, "paper-global.yml", 0600, func(w io.Writer) error {
+	const target = "paper-global.yml"
+	res, err = landChecked(source.dir, secretConfigPath, stagingPath(req.Op, target, ""), target, 0600, func(w io.Writer) error {
 		_, err := w.Write(encoded.Bytes())
 		return err
 	}, source.unchanged)

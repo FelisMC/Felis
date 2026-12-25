@@ -1,8 +1,6 @@
 package fileedit
 
 import (
-	"archive/zip"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -13,19 +11,14 @@ import (
 	"sort"
 	"strings"
 	"syscall"
-	"time"
-	"unicode/utf8"
-
-	"felis.lolicon.best/internal/randid"
-
-	"golang.org/x/text/encoding/simplifiedchinese"
 )
 
 const (
 	CodeArchiveInvalid = "archive_invalid"
 	CodeArchiveUnsafe  = "archive_unsafe"
 	// CodeArchiveSymlink rejects the whole archive rather than extracting links with unverifiable future targets.
-	CodeArchiveSymlink = "archive_symlink"
+	CodeArchiveSymlink   = "archive_symlink"
+	CodeArchiveEncrypted = "archive_encrypted"
 	// CodeTypeConflict cannot be overridden because replacing a folder or link could destroy unrelated data.
 	CodeTypeConflict = "type_conflict"
 )
@@ -39,11 +32,16 @@ const (
 // unzipEntryOverhead estimates inode and directory-block space beyond payload bytes.
 const unzipEntryOverhead = 4096
 
-// unzipTempPrefix stays beside the destination so final moves remain same-volume renames.
-const unzipTempPrefix = ".felis-unzip-"
+// Staging folders sit in the destination so final moves remain same-volume renames.
+const (
+	unzipTempPrefix = ".felis-unzip-"
+	moveTempPrefix  = ".felis-move-"
+	editTempPrefix  = ".felis-edit-"
+	zipTempPrefix   = ".felis-zip-"
+)
 
 // unzip stages and verifies before journaled renames; failures roll back, but termination during placement may leave a partial application.
-func unzip(r *os.Root, rootPath, name string, overwrite bool, storageLeft *int64, progress func(done, total int64)) Result {
+func unzip(r *os.Root, rootPath, name string, req Request) Result {
 	name = path.Clean(name)
 	f, err := r.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if err != nil {
@@ -69,32 +67,32 @@ func unzip(r *os.Root, rootPath, name string, overwrite bool, storageLeft *int64
 		return res
 	}
 
-	return applyPlan(r, rootPath, path.Dir(name), p, overwrite, storageLeft, progress)
+	return applyPlan(r, rootPath, stagingPath(OpUnzip, name, req.OpID), p, req)
 }
 
-func applyPlan(r *os.Root, rootPath, dest string, p unzipPlan, overwrite bool, storageLeft *int64, progress func(done, total int64)) Result {
+// applyPlan writes the plan's files to tmp and moves them into the folder that holds it.
+func applyPlan(r *os.Root, rootPath, tmp string, p unzipPlan, req Request) Result {
+	dest := path.Dir(tmp)
 	present, replaced, res := checkTargets(r, dest, p)
 	if res.Code != "" {
 		return res
 	}
-	if len(replaced) > 0 && !overwrite {
+	if len(replaced) > 0 && !req.Overwrite {
 		return conflictResult(dest, replaced)
 	}
 
 	// Clear abandoned staging copies before measuring free space.
-	sweepUnzipTemps(r, dest)
+	SweepStaging(r, dest)
 	overhead := int64(len(p.files)+len(p.dirs)) * unzipEntryOverhead
 	if p.bytes > math.MaxInt64-overhead {
 		return Result{Code: CodeArchiveInvalid, Error: "source size is too large"}
 	}
 	need := p.bytes + overhead
-	if free, ok := spaceLeft(rootPath, storageLeft); ok && need > free {
+	if free, ok := spaceLeft(rootPath, req.StorageLeft); ok && need > free {
 		return Result{Code: CodeNoSpace, Need: need, Avail: free, Error: fmt.Sprintf(
 			"the operation needs %d bytes and the server has %d free; nothing was changed", need, free)}
 	}
 
-	suffix := randid.Hex(6)
-	tmp := path.Join(dest, unzipTempPrefix+suffix)
 	staged, old := path.Join(tmp, "new"), path.Join(tmp, "old")
 	for _, d := range []string{tmp, staged, old} {
 		if err := r.Mkdir(d, 0o700); err != nil {
@@ -109,13 +107,14 @@ func applyPlan(r *os.Root, rootPath, dest string, p unzipPlan, overwrite bool, s
 		}
 	}()
 
-	if res := extractAll(r, staged, p, progress); res.Code != "" {
+	if res := extractAll(r, staged, p, req.Progress); res.Code != "" {
 		return res
 	}
 	guard := NewGuard(r)
 	if res, rolledBack := placeAll(r, dest, staged, old, p, present, replaced); res.Code != "" {
 		if !rolledBack {
 			cleanup = false
+			suffix := strings.TrimPrefix(path.Base(tmp), unzipTempPrefix)
 			return preservePlacement(r, dest, tmp, staged, old, suffix, "file-recovery-", guard, res)
 		}
 		return res
@@ -126,7 +125,7 @@ func applyPlan(r *os.Root, rootPath, dest string, p unzipPlan, overwrite bool, s
 func conflictResult(dest string, replaced map[string]bool) Result {
 	list := make([]string, 0, len(replaced))
 	for name := range replaced {
-		list = append(list, path.Join(dest, name))
+		list = append(list, shownName(path.Join(dest, name)))
 	}
 	sort.Strings(list)
 	count, n, size := len(list), 0, 0
@@ -230,15 +229,9 @@ func planEntries(walk archiveWalk) (unzipPlan, Result) {
 	return p, Result{}
 }
 
-// entryName decodes invalid UTF-8 as GB18030 before converting backslashes because GBK trail bytes can be 0x5C.
-func entryName(f *zip.File) string {
-	name := f.Name
-	if !utf8.ValidString(name) {
-		if s, err := simplifiedchinese.GB18030.NewDecoder().String(name); err == nil {
-			name = s
-		}
-	}
-	return strings.ReplaceAll(name, `\`, "/")
+// entryName decodes before converting backslashes because GBK trail bytes can be 0x5C.
+func entryName(raw string) string {
+	return strings.ReplaceAll(decodedName(raw), `\`, "/")
 }
 
 // cleanEntry rejects textual escapes; extraction additionally enforces containment through os.Root.
@@ -492,34 +485,6 @@ func placeAll(r *os.Root, dest, staged, old string, p unzipPlan, present, replac
 }
 
 var renameEntry = renameNoReplace
-
-func sweepUnzipTemps(r *os.Root, dir string) {
-	d, err := r.Open(dir)
-	if err != nil {
-		return
-	}
-	names, _ := d.Readdirnames(-1)
-	d.Close()
-	for _, n := range names {
-		if isUnzipTemp(n) && !hasEntries(r, path.Join(dir, n, "old")) {
-			if _, err := r.Lstat(path.Join(dir, n, recoveryMarker)); !errors.Is(err, fs.ErrNotExist) {
-				continue
-			}
-			if info, err := r.Stat(path.Join(dir, n)); err == nil && time.Since(info.ModTime()) > defaultAsyncDeadline+time.Hour {
-				_ = r.RemoveAll(path.Join(dir, n))
-			}
-		}
-	}
-}
-
-func isUnzipTemp(name string) bool {
-	suffix, ok := strings.CutPrefix(name, unzipTempPrefix)
-	if !ok || len(suffix) != 12 {
-		return false
-	}
-	_, err := hex.DecodeString(suffix)
-	return err == nil
-}
 
 func unzipWriteFailure(err error, name string) Result {
 	res := writeFailure(err, name)

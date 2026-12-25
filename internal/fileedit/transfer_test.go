@@ -104,14 +104,14 @@ func TestCopyRedactsProtectedAliasesAndMoveRefusesThem(t *testing.T) {
 	if !bytes.Contains(body, []byte("motd=public")) || bytes.Contains(body, []byte("fake-rcon")) || bytes.Contains(body, []byte("fake-forward")) {
 		t.Fatalf("copy leaked credentials: %q", body)
 	}
-	for _, op := range []string{OpCopy, OpMove} {
+	for op, want := range map[string]string{OpCopy: CodeBadPath, OpMove: CodeProtected} {
 		res, err = Execute(root, Request{Op: op, Paths: []string{"key-alias"}, To: "target"})
-		if err != nil || res.Code != CodeBadPath {
-			t.Fatalf("protected key: %+v %v", res, err)
+		if err != nil || res.Code != want {
+			t.Fatalf("%s protected key: %+v %v", op, res, err)
 		}
 	}
 	res, err = Execute(root, Request{Op: OpMove, Paths: []string{"props-alias"}, To: "target", Overwrite: true})
-	if err != nil || res.Code != CodeBadPath {
+	if err != nil || res.Code != CodeProtected {
 		t.Fatalf("move properties alias: %+v %v", res, err)
 	}
 }
@@ -184,6 +184,38 @@ func TestSelectedZipAndServerPackingGuardSecrets(t *testing.T) {
 	res, err = Execute(root, Request{Op: OpZip, Paths: []string{"config"}, To: "config/self.zip"})
 	if err != nil || res.Code != CodeBadPath {
 		t.Fatalf("self packing: %+v %v", res, err)
+	}
+}
+
+func TestPackingOverTheQuotaKeepsThePreviousArchive(t *testing.T) {
+	root := t.TempDir()
+	putTransferFile(t, root, "world/level.dat", strings.Repeat("0123456789abcdef", 1<<12))
+	putTransferFile(t, root, "world.zip", "previous archive")
+	left := int64(100)
+	res, err := Execute(root, Request{Op: OpZip, Paths: []string{"world"}, To: "world.zip", Overwrite: true, StorageLeft: &left})
+	if err != nil || res.Code != CodeNoSpace || res.Avail != left {
+		t.Fatalf("pack over the quota: %+v %v", res, err)
+	}
+	body, err := os.ReadFile(filepath.Join(root, "world.zip"))
+	if err != nil || string(body) != "previous archive" {
+		t.Fatalf("previous archive: %q %v", body, err)
+	}
+	if partial, _ := filepath.Glob(filepath.Join(root, ".felis-*")); len(partial) != 0 {
+		t.Fatalf("partial archive left behind: %v", partial)
+	}
+}
+
+func TestPackingKeepsAFileCreatedMeanwhileAtItsDestination(t *testing.T) {
+	root := t.TempDir()
+	putTransferFile(t, root, "world/level.dat", "level")
+	res, err := Execute(root, Request{Op: OpZip, Paths: []string{"world"}, To: "world.zip", Progress: func(int64, int64) {
+		putTransferFile(t, root, "world.zip", "written by the server")
+	}})
+	if err != nil || res.Code != CodeExists || len(res.Conflicts) != 1 || res.Conflicts[0] != "world.zip" {
+		t.Fatalf("pack onto a new file: %+v %v", res, err)
+	}
+	if got := mustRead(t, filepath.Join(root, "world.zip")); got != "written by the server" {
+		t.Fatalf("the file at the destination now holds %q", got)
 	}
 }
 
@@ -347,7 +379,7 @@ func TestIncompleteRollbackKeepsProtectedBackupPrivate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sweepUnzipTemps(r, ".")
+	SweepStaging(r, ".")
 	r.Close()
 	if _, err := os.Stat(kept[0]); err != nil {
 		t.Fatalf("recovery backup was swept: %v", err)

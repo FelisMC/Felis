@@ -17,17 +17,20 @@ var (
 	// ErrNotFound refers to a path inside the world, not a missing server.
 	ErrNotFound = errors.New("fileedit: no such file or directory")
 	// ErrBadPath rejects root escapes or paths incompatible with the requested operation.
-	ErrBadPath  = errors.New("fileedit: path is not accessible")
-	ErrTooLarge = errors.New("fileedit: file is too large for the editor")
-	ErrConflict = errors.New("fileedit: file changed since it was read")
+	ErrBadPath   = errors.New("fileedit: path is not accessible")
+	ErrProtected = errors.New("fileedit: path is managed by the platform")
+	ErrTooLarge  = errors.New("fileedit: file is too large for the editor")
+	ErrConflict  = errors.New("fileedit: file changed since it was read")
 	// ErrNoSpace leaves the original file unchanged.
 	ErrNoSpace     = errors.New("fileedit: the world volume is full")
 	ErrExists      = errors.New("fileedit: the target already exists")
 	ErrReadDamaged = errors.New("fileedit: the file's bytes changed on their way from the file Job")
 	ErrTooManyJobs = errors.New("fileedit: too many file operations in progress")
 	ErrNoRoom      = errors.New("fileedit: the server's node has no room to run the file operation now")
-	// ErrScanNotStarted marks a scan whose container never ran, which must not count as a failed disk scan.
-	ErrScanNotStarted = errors.New("fileedit: the disk usage scan did not start")
+	// ErrInterrupted reports a file Job that ended without a result, such as a killed pod or an upload it could not fetch.
+	ErrInterrupted = errors.New("fileedit: the file Job ended before it finished")
+	// ErrScanFailed marks a scan the world itself defeated; every other error leaves the usage unknown.
+	ErrScanFailed = errors.New("fileedit: the world could not be measured")
 )
 
 // Runner returns synchronous Job results and exposes long uploads or unzips through Start and Ops.
@@ -38,13 +41,15 @@ type Runner interface {
 	Start(ctx context.Context, p JobParams) error
 	// Ops lists retained asynchronous Jobs newest first.
 	Ops(ctx context.Context, namespace, server string) ([]OpState, error)
+	// Abandoned lists where asynchronous Jobs that ended without a result kept their temporary files.
+	Abandoned(ctx context.Context, namespace, server string) ([]string, error)
 }
 
 type Config struct {
 	StageWrite   func(content []byte) (UploadSource, func(), error)
 	ResolveWorld placement.Resolver
-	// StorageLeft returns nil when unknown.
-	StorageLeft func(ctx context.Context, server string) *int64
+	// StorageLeft returns the bytes left, negative once the allotment is exceeded and nil when unknown, and when they were measured.
+	StorageLeft func(ctx context.Context, server string) (*int64, time.Time)
 	Namespace   string
 	// ServiceAccount needs filesystem access only and no Kubernetes RBAC grants.
 	ServiceAccount string
@@ -141,7 +146,7 @@ func (e *Editor) List(ctx context.Context, server, path string) (Listing, error)
 	if res.Entries == nil {
 		res.Entries = []Entry{}
 	}
-	if left := e.storageLeft(ctx, server); left != nil && (res.Avail < 0 || *left < res.Avail) {
+	if left, _ := e.storageLeft(ctx, server); left != nil && (res.Avail < 0 || *left < res.Avail) {
 		res.Avail = max(*left, 0)
 	}
 	return Listing{Entries: res.Entries, Truncated: res.Truncated, Free: res.Avail}, nil
@@ -169,15 +174,34 @@ func (e *Editor) Extensions(ctx context.Context, server string) (ExtensionList, 
 	return ExtensionList{Entries: res.Extensions, Truncated: res.Truncated}, nil
 }
 
-func (e *Editor) DiskUsage(ctx context.Context, server string) (int64, error) {
+type DiskScan struct {
+	UsedBytes int64
+	// Partial marks UsedBytes as a lower bound because the scan stopped at a limit.
+	Partial bool
+	// Leftovers are the folders Sweep has to visit.
+	Leftovers []string
+	// SweepNow marks leftovers of an ended operation, which Sweep can release at any age.
+	SweepNow bool
+}
+
+func (e *Editor) DiskUsage(ctx context.Context, server string) (DiskScan, error) {
 	res, err := e.run(ctx, server, JobParams{Op: OpDiskUsage})
+	if res.Code != "" {
+		return DiskScan{}, fmt.Errorf("%w: %w", ErrScanFailed, err)
+	}
 	if err != nil {
-		return 0, err
+		return DiskScan{}, err
 	}
 	if res.UsedBytes == nil || *res.UsedBytes < 0 {
-		return 0, fmt.Errorf("%w: the file Job returned no valid disk usage", ErrReadDamaged)
+		return DiskScan{}, fmt.Errorf("%w: the file Job returned no valid disk usage", ErrReadDamaged)
 	}
-	return *res.UsedBytes, nil
+	return DiskScan{UsedBytes: *res.UsedBytes, Partial: res.Truncated, Leftovers: res.Leftovers, SweepNow: res.SweepNow}, nil
+}
+
+// Sweep removes what dead file operations left in dirs and brings files only they hold back into view.
+func (e *Editor) Sweep(ctx context.Context, server string, dirs []string) error {
+	_, err := e.run(ctx, server, JobParams{Op: OpSweep, Paths: dirs})
+	return err
 }
 
 func (e *Editor) LogTail(ctx context.Context, server, cursor string) (LogTailPage, error) {
@@ -258,6 +282,8 @@ func (e *Editor) Rename(ctx context.Context, server, path, to string) error {
 
 // UploadSource uses a single-use internal URL token and the exact size and digest required before landing.
 type UploadSource struct {
+	// OpID is the operation ID StartUpload gives the Job; empty picks a new one.
+	OpID   string
 	URL    string
 	Token  string
 	Size   int64
@@ -273,11 +299,17 @@ func (e *Editor) Upload(ctx context.Context, server, path string, src UploadSour
 	return err
 }
 
-func (e *Editor) storageLeft(ctx context.Context, server string) *int64 {
+func (e *Editor) storageLeft(ctx context.Context, server string) (*int64, time.Time) {
 	if e.Config.StorageLeft == nil {
-		return nil
+		return nil, time.Time{}
 	}
 	return e.Config.StorageLeft(ctx, server)
+}
+
+// abandoned is empty when the Jobs cannot be listed, which only postpones the cleanup.
+func (e *Editor) abandoned(ctx context.Context, server string) []string {
+	names, _ := e.Runner.Abandoned(ctx, e.Config.withDefaults().Namespace, server)
+	return names
 }
 
 // Reject oversized writes before Job creation so etcd's object limit cannot turn a client error into an opaque backend failure.
@@ -289,7 +321,7 @@ func (e *Editor) run(ctx context.Context, server string, p JobParams) (Result, e
 
 	cfg := e.Config.withDefaults()
 	if p.Op == OpDiskUsage {
-		cfg.Timeout = min(cfg.Timeout, diskUsageTimeout)
+		cfg.Timeout = diskUsageTimeout
 	}
 	p = cfg.params(server, p)
 
@@ -301,7 +333,10 @@ func (e *Editor) run(ctx context.Context, server string, p JobParams) (Result, e
 		p.WorldPVC, p.NodeName = world.Claim, world.Node
 	}
 	if growsWorld(p.Op) {
-		p.StorageLeft = e.storageLeft(ctx, server)
+		p.StorageLeft, p.StorageSampledAt = e.storageLeft(ctx, server)
+	}
+	if growsWorld(p.Op) || p.Op == OpDiskUsage || p.Op == OpSweep {
+		p.Abandoned = e.abandoned(ctx, server)
 	}
 
 	// Bound the API wait independently; the Job deadline handles cluster cleanup after a caller timeout.
@@ -322,7 +357,9 @@ func (e *Editor) run(ctx context.Context, server string, p JobParams) (Result, e
 
 func (c Config) params(server string, p JobParams) JobParams {
 	p.Server = server
-	p.OpID = randid.Hex(8)
+	if p.OpID == "" {
+		p.OpID = randid.Hex(8)
+	}
 	p.WorldPVC = naming.WorldPVCName(server)
 	p.Namespace = c.Namespace
 	p.ServiceAccount = c.ServiceAccount
@@ -361,7 +398,7 @@ type OpState struct {
 
 func (e *Editor) StartUpload(ctx context.Context, server, path string, src UploadSource, overwrite bool) (OpState, error) {
 	return e.start(ctx, server, JobParams{
-		Op: OpUpload, Path: path, Overwrite: overwrite,
+		OpID: src.OpID, Op: OpUpload, Path: path, Overwrite: overwrite,
 		SourceURL: src.URL, UploadToken: src.Token, UploadSize: src.Size, UploadSHA256: src.SHA256,
 	})
 }
@@ -397,8 +434,9 @@ func (e *Editor) start(ctx context.Context, server string, p JobParams) (OpState
 		p.WorldPVC, p.NodeName = world.Claim, world.Node
 	}
 	if growsWorld(p.Op) {
-		p.StorageLeft = e.storageLeft(ctx, server)
+		p.StorageLeft, p.StorageSampledAt = e.storageLeft(ctx, server)
 	}
+	p.Abandoned = e.abandoned(ctx, server)
 	p.Async = true
 	p.Deadline, p.TTLAfterFinished, p.CPULimit = cfg.AsyncDeadline, cfg.AsyncTTL, cfg.AsyncCPULimit
 	if err := e.Runner.Start(ctx, p); err != nil {
@@ -416,6 +454,8 @@ func resultError(res Result) error {
 		return fmt.Errorf("%w: %s", ErrNotFound, res.Error)
 	case CodeBadPath:
 		return fmt.Errorf("%w: %s", ErrBadPath, res.Error)
+	case CodeProtected:
+		return fmt.Errorf("%w: %s", ErrProtected, res.Error)
 	case CodeTooLarge:
 		return fmt.Errorf("%w: %s", ErrTooLarge, res.Error)
 	case CodeConflict, CodeRecovery:

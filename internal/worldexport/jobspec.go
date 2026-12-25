@@ -18,6 +18,8 @@ const (
 	LabelServer    = "felis.lolicon.best/server"
 	// LabelMode distinguishes exports that hold the world volume from backup exports.
 	LabelMode = "felis.lolicon.best/export-mode"
+	// AnnotationBackupRef names the archive of a backup export; internal/api reads it under the same key.
+	AnnotationBackupRef = "felis.lolicon.best/backup-ref"
 
 	managedByValue = "felis-export"
 	componentValue = "world-export"
@@ -46,6 +48,17 @@ func TokenSecretName(id string) string { return "export-tok-" + id }
 const (
 	DigestTrailer = "Content-Digest"
 	LengthHeader  = "X-Felis-Export-Length"
+	// DeclinedHeader settles an archive transfer without an archive.
+	DeclinedHeader = "X-Felis-Archive-Declined"
+)
+
+// HalfRestored says what an archive transfer does with a world whose last restore never finished.
+type HalfRestored string
+
+const (
+	HalfRestoredRefuse HalfRestored = "refuse"
+	HalfRestoredSkip   HalfRestored = "skip"
+	HalfRestoredKeep   HalfRestored = "keep"
 )
 
 type JobParams struct {
@@ -89,6 +102,13 @@ func exportLabels(p JobParams) map[string]string {
 		LabelServer:    p.Server,
 		LabelMode:      p.Mode,
 	}
+}
+
+func exportAnnotations(p JobParams) map[string]string {
+	if p.Mode != ModeBackup {
+		return nil
+	}
+	return map[string]string{AnnotationBackupRef: p.BackupRef}
 }
 
 func buildExportModeSpec(p JobParams) ([]string, corev1.Volume, corev1.VolumeMount, error) {
@@ -141,7 +161,7 @@ func buildExportContainer(p JobParams, args []string, mount corev1.VolumeMount, 
 		Name:         containerName,
 		Image:        p.Image,
 		Command:      []string{felisBinaryPath, "export"},
-		Args:         args,
+		Args:         jobpod.LiteralArgs(args),
 		Env:          []corev1.EnvVar{tokenEnv},
 		VolumeMounts: []corev1.VolumeMount{mount},
 		Resources:    corev1.ResourceRequirements{Limits: limits, Requests: jobpod.Requests(limits, "100m", "128Mi")},
@@ -195,9 +215,10 @@ func ExportJob(p JobParams) (*batchv1.Job, error) {
 	}
 	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      JobName(p.Server, p.ID),
-			Namespace: p.Namespace,
-			Labels:    exportLabels(p),
+			Name:        JobName(p.Server, p.ID),
+			Namespace:   p.Namespace,
+			Labels:      exportLabels(p),
+			Annotations: exportAnnotations(p),
 		},
 		Spec: batchv1.JobSpec{
 			BackoffLimit:            new(int32(0)),

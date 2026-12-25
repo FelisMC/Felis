@@ -29,6 +29,7 @@ const (
 	defaultMaxAsyncGlobal    = 4
 	defaultMaxSyncPerServer  = 2
 	defaultMaxSyncGlobal     = 4
+	syncWait                 = 10 * time.Second
 	deleteJobTimeout         = 5 * time.Second
 )
 
@@ -72,6 +73,24 @@ func (k *K8sRunner) acquireSync(server string) bool {
 	return true
 }
 
+// waitSync takes a synchronous slot, waiting up to syncWait for one to be freed.
+func (k *K8sRunner) waitSync(ctx context.Context, server string) error {
+	giveUp := time.NewTimer(syncWait)
+	defer giveUp.Stop()
+	poll := time.NewTicker(pollInterval)
+	defer poll.Stop()
+	for !k.acquireSync(server) {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-giveUp.C:
+			return ErrTooManyJobs
+		case <-poll.C:
+		}
+	}
+	return nil
+}
+
 func (k *K8sRunner) releaseSync(server string) {
 	k.syncMu.Lock()
 	defer k.syncMu.Unlock()
@@ -102,14 +121,14 @@ func (k *K8sRunner) Run(ctx context.Context, p JobParams) ([]byte, error) {
 		}
 	}
 	if p.Op != OpDiskUsage {
-		if !k.acquireSync(p.Server) {
-			return nil, ErrTooManyJobs
+		if err := k.waitSync(ctx, p.Server); err != nil {
+			return nil, err
 		}
 		defer k.releaseSync(p.Server)
 	}
 	job, err := k.createJob(ctx, p)
 	if err != nil {
-		return nil, notStarted(p.Op, err)
+		return nil, err
 	}
 	finished := false
 	defer func() {
@@ -124,11 +143,11 @@ func (k *K8sRunner) Run(ctx context.Context, p JobParams) ([]byte, error) {
 		if !mutates(p.Op) || !k.jobRan(p) {
 			k.deleteJob(p.Namespace, job.Name)
 		}
-		return nil, notStarted(p.Op, err)
+		return nil, err
 	}
 	if p.Op == OpDiskUsage && !containerRan(pod) {
 		k.deleteJob(p.Namespace, job.Name)
-		return nil, notStarted(p.Op, fmt.Errorf("fileedit: pod %s failed before the scan ran: %s", pod.Name, pod.Status.Reason))
+		return nil, fmt.Errorf("fileedit: pod %s failed before the scan ran: %s", pod.Name, pod.Status.Reason)
 	}
 	if mutates(p.Op) || p.Op == OpDiskUsage {
 		// A finished write holds the world until its Job is marked complete, and a finished scan's pod keeps a deleted server's volume.
@@ -152,11 +171,23 @@ func (k *K8sRunner) Run(ctx context.Context, p JobParams) ([]byte, error) {
 		}
 		last = sc.Text()
 	}
-	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("fileedit: read file job result: %w", err)
+	err = sc.Err()
+	if err != nil {
+		err = fmt.Errorf("fileedit: read file job result: %w", err)
+	} else {
+		err = fmt.Errorf("%w: job %s produced no result (phase %s): %s", ErrInterrupted, job.Name, pod.Status.Phase, tail(last))
 	}
-	return nil, fmt.Errorf("fileedit: file job %s produced no result (phase %s): %s",
-		job.Name, pod.Status.Phase, tail(last))
+	if p.Op == OpDiskUsage && (errors.Is(ctx.Err(), context.DeadlineExceeded) || k.ranOutOfMemory(p)) {
+		return nil, fmt.Errorf("%w: %w", ErrScanFailed, err)
+	}
+	return nil, err
+}
+
+func (k *K8sRunner) ranOutOfMemory(p JobParams) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	pods, err := k.cs.CoreV1().Pods(p.Namespace).List(ctx, metav1.ListOptions{LabelSelector: LabelOpID + "=" + p.OpID})
+	return err == nil && slices.ContainsFunc(pods.Items, func(pod corev1.Pod) bool { return killedForMemory(&pod) })
 }
 
 // awaitPod returns failed pods too because their logs may carry a valid diagnostic result.
@@ -222,13 +253,6 @@ func (k *K8sRunner) jobRan(p JobParams) bool {
 	return slices.ContainsFunc(pods.Items, func(pod corev1.Pod) bool {
 		return containerRan(&pod) || pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed
 	})
-}
-
-func notStarted(op string, err error) error {
-	if op != OpDiskUsage {
-		return err
-	}
-	return fmt.Errorf("%w: %w", ErrScanNotStarted, err)
 }
 
 func unschedulable(pods []corev1.Pod) bool {

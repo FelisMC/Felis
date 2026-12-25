@@ -86,11 +86,15 @@ const (
 	BrowserTokenEnv = "FELIS_FILE_BROWSER_TOKEN"
 	BrowserRoute    = "/api/v1/internal/file-browser/"
 	browserIdle     = 45 * time.Second
+	browserConnect  = 60 * time.Second
 	browserLifetime = 4 * time.Minute
 	maxBrowsers     = 4
 )
 
-var errBrowserFull = errors.New("fileedit: browser capacity reached")
+var (
+	errBrowserFull   = errors.New("fileedit: browser capacity reached")
+	errBrowserClosed = errors.New("fileedit: browser closed before returning a result")
+)
 
 // Browser reuses a read-only Job per world over the internal API without additional inbound ports or RBAC.
 type Browser struct {
@@ -129,6 +133,7 @@ type browseSession struct {
 	done      chan struct{}
 	once      sync.Once
 	timer     *time.Timer
+	expires   time.Time
 	mu        sync.Mutex
 	connected bool
 	pending   string
@@ -173,7 +178,8 @@ func (b *Browser) session(ctx context.Context, p JobParams, start func(context.C
 		b.endLocked(s)
 		return nil, err
 	}
-	s.timer = time.AfterFunc(browserLifetime, func() { b.close(s) })
+	s.expires = time.Now().Add(browserLifetime)
+	s.timer = time.AfterFunc(browserConnect, func() { b.close(s) })
 	return s, nil
 }
 
@@ -193,7 +199,17 @@ func (b *Browser) endLocked(s *browseSession) {
 	b.ended[s.id] = endedSession{tokenHash: s.tokenHash, at: now}
 }
 
+// Run repeats a read once on a new session when the shared one ended under it.
 func (b *Browser) Run(ctx context.Context, p JobParams, start func(context.Context, JobParams) error) ([]byte, error) {
+	payload, err := b.exchange(ctx, p, start)
+	if errors.Is(err, errBrowserClosed) && ctx.Err() == nil {
+		p.OpID = randid.Hex(8)
+		return b.exchange(ctx, p, start)
+	}
+	return payload, err
+}
+
+func (b *Browser) exchange(ctx context.Context, p JobParams, start func(context.Context, JobParams) error) ([]byte, error) {
 	s, err := b.session(ctx, p, start)
 	if err != nil {
 		return nil, err
@@ -203,32 +219,53 @@ func (b *Browser) Run(ctx context.Context, p JobParams, start func(context.Conte
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-s.done:
-		return nil, fmt.Errorf("fileedit: browser closed")
+		return nil, errBrowserClosed
 	}
-	defer func() { <-s.serial }()
 	s.mu.Lock()
 	s.pending = p.OpID
 	s.mu.Unlock()
 	select {
 	case s.commands <- BrowseCommand{ID: p.OpID, Op: p.Op, Path: p.Path, Query: p.Query, Cursor: p.Cursor}:
 	case <-ctx.Done():
-		b.close(s)
+		<-s.serial
 		return nil, ctx.Err()
 	case <-s.done:
-		return nil, fmt.Errorf("fileedit: browser closed")
+		<-s.serial
+		return nil, errBrowserClosed
 	}
 	select {
 	case answer := <-s.answers:
+		<-s.serial
 		if answer.Error != "" {
 			return nil, fmt.Errorf("fileedit: browser read: %s", answer.Error)
 		}
 		return answer.Result, nil
 	case <-ctx.Done():
-		b.close(s)
+		b.abandon(s)
 		return nil, ctx.Err()
 	case <-s.done:
-		return nil, fmt.Errorf("fileedit: browser closed before returning a result")
+		<-s.serial
+		return nil, errBrowserClosed
 	}
+}
+
+// abandon keeps the session for its other callers once the one waiting for an answer has left.
+func (b *Browser) abandon(s *browseSession) {
+	select {
+	case <-s.commands:
+		<-s.serial
+		return
+	default:
+	}
+	go func() {
+		defer func() { <-s.serial }()
+		select {
+		case <-s.answers:
+		case <-s.done:
+		case <-time.After(browserIdle):
+			b.close(s)
+		}
+	}()
 }
 
 // ServeHTTP authenticates each worker with a world-scoped token and long-polls its next command.
@@ -264,6 +301,9 @@ func (b *Browser) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	valid := !s.connected && answer.ID == "" || s.connected && answer.ID != "" && answer.ID == s.pending
 	if valid {
+		if !s.connected && s.timer.Stop() {
+			s.timer.Reset(time.Until(s.expires))
+		}
 		s.connected = true
 		if answer.ID != "" {
 			s.pending = ""

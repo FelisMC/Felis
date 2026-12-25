@@ -60,6 +60,8 @@ type session struct {
 	created, touched   time.Time
 	// oneShot marks a server-side fetch that no client can commit again.
 	oneShot bool
+	// revoked ends the session as soon as no part is being written.
+	revoked bool
 
 	// armed is cleared by Open; tokenHash remains so Landed can authenticate completion.
 	armed     bool
@@ -77,7 +79,7 @@ func sessionExpired(ss *session, now time.Time) bool {
 	if ss.busy {
 		return false
 	}
-	if now.Sub(ss.created) > SessionMaxLifetime {
+	if ss.revoked || now.Sub(ss.created) > SessionMaxLifetime {
 		return true
 	}
 	idle := SessionIdle
@@ -118,22 +120,60 @@ func errTooManySessions(count int) error {
 	return fmt.Errorf("%w: finish or cancel one of your %d uploads first", ErrTooManySessions, count)
 }
 
-func (s *Stage) reserveBegin(id, user, server, path string, size int64, avail, total uint64) error {
+func sessionStale(ss *session, now time.Time) bool {
+	sealed := ss.tokenHash != [sha256.Size]byte{}
+	return !ss.busy && !sealed && now.Sub(ss.touched) > SessionEmptyIdle
+}
+
+// dropStaleLocked drops the fewest longest-idle uploads that let the account begin one of size bytes, or none if that is not enough.
+func (s *Stage) dropStaleLocked(user string, size, maxUser int64, now time.Time) []string {
+	var stale []string
+	for id, ss := range s.sessions {
+		if ss.user == user && sessionStale(ss, now) {
+			stale = append(stale, id)
+		}
+	}
+	slices.SortFunc(stale, func(x, y string) int { return s.sessions[x].touched.Compare(s.sessions[y].touched) })
+
+	count, used := s.userUsageLocked(user)
+	drop := 0
+	for count-drop >= MaxSessionsPerUser || size > maxUser-used {
+		if drop == len(stale) {
+			return nil
+		}
+		used -= s.sessions[stale[drop]].size
+		drop++
+	}
+	files := make([]string, 0, drop)
+	for _, id := range stale[:drop] {
+		ss := s.sessions[id]
+		s.dropLocked(id, ss)
+		files = append(files, ss.file)
+	}
+	return files
+}
+
+// reserveBegin returns the files of the uploads it dropped for removal after unlocking.
+func (s *Stage) reserveBegin(id, user, server, path string, size int64, avail, total uint64) ([]string, error) {
 	_, maxUser := s.limits(total)
 	now := s.now()
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	count, used := s.userUsageLocked(user)
 	diskRem, _, pct := stageDiskBudget(avail, total, s.MinFree, s.reserved)
+	var dropped []string
+	if size <= diskRem {
+		dropped = s.dropStaleLocked(user, size, maxUser, now)
+	}
+	count, used := s.userUsageLocked(user)
 	if count >= MaxSessionsPerUser {
-		return errTooManySessions(count)
+		return nil, errTooManySessions(count)
 	}
 	if size > maxUser-used {
-		return errStagedBytes(used, maxUser)
+		return nil, errStagedBytes(used, maxUser)
 	}
 	if size > diskRem {
-		return stageDiskFullErr(avail, total, s.reserved, size, pct)
+		return nil, stageDiskFullErr(avail, total, s.reserved, size, pct)
 	}
 	if s.sessions == nil {
 		s.sessions = map[string]*session{}
@@ -143,7 +183,7 @@ func (s *Stage) reserveBegin(id, user, server, path string, size int64, avail, t
 		user: user, server: server, path: path, size: size,
 		h: sha256.New(), busy: true, created: now, touched: now,
 	}
-	return nil
+	return dropped, nil
 }
 
 func (s *Stage) Begin(user, server, path string, size int64) (Session, error) {
@@ -158,9 +198,11 @@ func (s *Stage) Begin(user, server, path string, size int64) (Session, error) {
 	if maxSession, _ := s.limits(total); size > maxSession {
 		return Session{}, fmt.Errorf("%w: %d bytes exceeds the %d-byte limit", ErrUploadTooLarge, size, maxSession)
 	}
-	if err := s.reserveBegin(id, user, server, path, size, avail, total); err != nil {
+	dropped, err := s.reserveBegin(id, user, server, path, size, avail, total)
+	if err != nil {
 		return Session{}, err
 	}
+	removeFiles(dropped)
 
 	f, err := os.CreateTemp(s.Dir, "session-*")
 	s.mu.Lock()
@@ -362,6 +404,17 @@ func (s *Stage) Drop(user, server, id string) error {
 	s.mu.Unlock()
 	os.Remove(ss.file)
 	return nil
+}
+
+// Revoke ends the uploads to server of everyone who may no longer send them.
+func (s *Stage) Revoke(server string, revoked func(user string) bool) {
+	s.mu.Lock()
+	for _, ss := range s.sessions {
+		ss.revoked = ss.revoked || (ss.server == server && revoked(ss.user))
+	}
+	files := s.expireLocked(s.now())
+	s.mu.Unlock()
+	removeFiles(files)
 }
 
 // dropLocked requires s.mu and leaves file deletion to the caller; unreceived disk reservations are released.

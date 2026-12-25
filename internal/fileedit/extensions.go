@@ -100,7 +100,8 @@ func buildExtensionEntry(r *os.Root, folder, filename string, info fs.FileInfo) 
 		}
 		f.Close()
 	}
-	entry.ConfigPath = extensionConfigPath(r, entry)
+	entry.ConfigPath = shownName(extensionConfigPath(r, entry))
+	entry.Path, entry.Filename = shownName(entry.Path), shownName(filename)
 	return entry
 }
 

@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"compress/flate"
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -51,7 +50,7 @@ func OpenDownload(rootPath, name string, dir bool) (*Download, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open the world root: %w", err)
 	}
-	d := &Download{root: r, name: name, guard: NewGuard(r)}
+	d := &Download{root: r, name: actualPath(name), guard: NewGuard(r)}
 	if err := d.open(dir); err != nil {
 		r.Close()
 		return nil, err
@@ -74,12 +73,9 @@ func OpenSelectedDownload(rootPath string, names []string) (*Download, error) {
 
 func InternalPath(name string) bool {
 	for _, part := range strings.Split(name, "/") {
-		for _, prefix := range []string{".felis-edit-", unzipTempPrefix, ".felis-move-", ".felis-preserved-", ".felis-zip-"} {
-			suffix, ok := strings.CutPrefix(part, prefix)
-			if ok && len(suffix) == 12 {
-				if _, err := hex.DecodeString(suffix); err == nil {
-					return true
-				}
+		for _, prefix := range []string{editTempPrefix, unzipTempPrefix, moveTempPrefix, ".felis-preserved-", zipTempPrefix} {
+			if hasRandomSuffix(part, prefix) {
+				return true
 			}
 		}
 	}
@@ -223,7 +219,7 @@ func (d *Download) writeZip(ctx context.Context, w io.Writer) error {
 	}
 	for _, name := range names {
 		base := path.Base(name)
-		err := fs.WalkDir(d.root.FS(), name, func(p string, de fs.DirEntry, err error) error {
+		err := safeopen.Walk(d.root, name, func(p string, de fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}

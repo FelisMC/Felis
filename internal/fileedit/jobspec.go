@@ -51,7 +51,11 @@ type JobParams struct {
 	UploadSize   int64
 	UploadSHA256 string
 	Overwrite    bool
-	StorageLeft  *int64
+	// StorageLeft was measured by the disk scan that ended at StorageSampledAt.
+	StorageLeft      *int64
+	StorageSampledAt time.Time
+	// Abandoned lists temporary entries whose operations have ended.
+	Abandoned []string
 	// Async marks uploads or unzips whose completion is read later through Ops.
 	Async        bool
 	WorldPVC     string
@@ -160,6 +164,10 @@ func buildFilesJobArgs(p JobParams) []string {
 		if p.Overwrite {
 			args = append(args, "--overwrite")
 		}
+	case OpSweep:
+		for _, dir := range p.Paths {
+			args = append(args, "--select", dir)
+		}
 	case OpRename:
 		args = append(args, "--to", p.To)
 	case OpUpload:
@@ -175,7 +183,14 @@ func buildFilesJobArgs(p JobParams) []string {
 		}
 	}
 	if p.StorageLeft != nil {
-		args = append(args, "--storage-left", strconv.FormatInt(max(*p.StorageLeft, 0), 10))
+		args = append(args, "--storage-left", strconv.FormatInt(*p.StorageLeft, 10),
+			"--storage-sampled-at", p.StorageSampledAt.Format(time.RFC3339Nano))
+	}
+	if mutates(p.Op) {
+		args = append(args, "--op-id", p.OpID)
+	}
+	for _, name := range p.Abandoned {
+		args = append(args, "--abandoned", name)
 	}
 	return args
 }
@@ -206,7 +221,7 @@ func buildFilesContainer(p JobParams, limits corev1.ResourceList, readOnlyWorld 
 		Name:    containerName,
 		Image:   p.Image,
 		Command: []string{felisBinaryPath, "files"},
-		Args:    buildFilesJobArgs(p),
+		Args:    jobpod.LiteralArgs(buildFilesJobArgs(p)),
 		Env:     buildFilesJobEnv(p),
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: worldVolume, MountPath: p.WorldsRoot, ReadOnly: readOnlyWorld},

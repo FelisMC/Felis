@@ -274,7 +274,7 @@ func TestRename(t *testing.T) {
 			"cfg-link/paper-global.yml",
 		} {
 			res := rename(t, root, from, "moved")
-			if res.Code != CodeBadPath || !strings.Contains(res.Error, "managed by felis") {
+			if res.Code != CodeProtected || !strings.Contains(res.Error, "managed by felis") {
 				t.Errorf("%s: result = %+v, want the managed refusal", from, res)
 			}
 		}
@@ -296,8 +296,8 @@ func TestRename(t *testing.T) {
 		symlink(t, "real.properties", filepath.Join(root, "server.properties"))
 		// Under another name, a read would follow the link to what it guards.
 		for _, from := range []string{"real-config", "real.properties", "config", "server.properties"} {
-			if res := rename(t, root, from, "moved"); res.Code != CodeBadPath {
-				t.Errorf("%s: code = %q, want %q", from, res.Code, CodeBadPath)
+			if res := rename(t, root, from, "moved"); res.Code != CodeProtected {
+				t.Errorf("%s: code = %q, want %q", from, res.Code, CodeProtected)
 			}
 		}
 		assertAbsent(t, filepath.Join(root, "moved"))

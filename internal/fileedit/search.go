@@ -1,10 +1,13 @@
 package fileedit
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path"
 	"strings"
+
+	"felis.lolicon.best/internal/safeopen"
 )
 
 const MaxSearchResults = 500
@@ -24,7 +27,10 @@ func search(r *os.Root, base, query string) Result {
 		return Result{Code: CodeBadPath, Error: "search starts in a folder"}
 	}
 	result := Result{Entries: []Entry{}, Avail: -1}
-	err = fs.WalkDir(r.FS(), base, func(name string, entry fs.DirEntry, err error) error {
+	err = safeopen.Walk(r, base, func(name string, entry fs.DirEntry, err error) error {
+		if name != base && errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -41,16 +47,19 @@ func search(r *os.Root, base, query string) Result {
 		if base == "." {
 			relative = name
 		}
-		if strings.Contains(strings.ToLower(entry.Name()), query) {
+		if strings.Contains(strings.ToLower(shownName(entry.Name())), query) {
 			if len(result.Entries) == MaxSearchResults {
 				result.Truncated = true
 				return fs.SkipAll
 			}
 			info, err := entry.Info()
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
 			if err != nil {
 				return err
 			}
-			result.Entries = append(result.Entries, Entry{Name: relative, Size: info.Size(), IsDir: info.IsDir(), ModTime: info.ModTime()})
+			result.Entries = append(result.Entries, Entry{Name: shownName(relative), Size: info.Size(), IsDir: info.IsDir(), ModTime: info.ModTime()})
 		}
 		if entry.IsDir() && (entry.Name() == "region" || entry.Name() == "entities" || entry.Name() == "poi" || strings.Count(relative, "/") >= MaxSearchDepth) {
 			return fs.SkipDir

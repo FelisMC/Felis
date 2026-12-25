@@ -62,6 +62,53 @@ func TestSessionAnswersItsOwnerOnly(t *testing.T) {
 	}
 }
 
+func TestBeginDropsOnlyTheLongestIdleUpload(t *testing.T) {
+	s := roomyStage(t)
+	start := time.Date(2026, 9, 28, 12, 0, 0, 0, time.UTC)
+	now := start
+	s.Now = func() time.Time { return now }
+	begin := func(size int64) string {
+		t.Helper()
+		sess, err := s.Begin("u1", "survival", "a.zip", size)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := appendString(s, "u1", "survival", sess.ID, 0, "a"); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(time.Minute)
+		return sess.ID
+	}
+	landing, err := s.Seal("u1", "survival", begin(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paused []string
+	for range MaxSessionsPerUser - 1 {
+		paused = append(paused, begin(2))
+	}
+
+	now = start.Add(15 * time.Minute)
+	if _, err := s.Begin("u1", "survival", "new.zip", 1); !errors.Is(err, ErrTooManySessions) {
+		t.Fatalf("an upload paused for less than 15 minutes: err = %v, want ErrTooManySessions", err)
+	}
+	now = start.Add(time.Hour)
+	if _, err := s.Begin("u1", "survival", "new.zip", 1); err != nil {
+		t.Fatalf("uploads paused for almost an hour still block a new one: %v", err)
+	}
+	if _, err := s.Status("u1", "survival", paused[0]); !errors.Is(err, ErrNotStaged) {
+		t.Errorf("the longest-idle upload: err = %v, want ErrNotStaged", err)
+	}
+	for _, id := range paused[1:] {
+		if at, err := s.Status("u1", "survival", id); err != nil || at.Received != 1 {
+			t.Errorf("another paused upload: %+v, %v", at, err)
+		}
+	}
+	if body := readStaged(t, s, landing.ID, landing.Token); body != "a" {
+		t.Errorf("the upload being landed holds %q", body)
+	}
+}
+
 func TestSessionRollsBackAFailedPart(t *testing.T) {
 	for name, tc := range map[string]struct {
 		body io.Reader

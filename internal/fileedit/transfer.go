@@ -10,7 +10,6 @@ import (
 	"sort"
 	"strings"
 
-	"felis.lolicon.best/internal/randid"
 	"felis.lolicon.best/internal/safeopen"
 )
 
@@ -29,8 +28,8 @@ func selectedPaths(r *os.Root, names []string) ([]string, Result) {
 		if len(name) > 4096 || total > MaxSelectedPathBytes {
 			return nil, Result{Code: CodeBadPath, Error: "selected paths are too long"}
 		}
-		name = path.Clean(name)
-		if name == "." || !fs.ValidPath(name) || InternalPath(name) {
+		name = path.Clean(actualPath(name))
+		if name == "." || !fs.ValidPath(shownName(name)) || InternalPath(name) {
 			return nil, Result{Code: CodeBadPath, Error: "the server root and paths outside it cannot be selected"}
 		}
 		if res := noLinks(r, name); res.Code != "" {
@@ -123,7 +122,7 @@ func buildSourceEntry(r *os.Root, rootName, at string, de fs.DirEntry, moving bo
 		return entry, Result{}
 	}
 	if moving {
-		return archiveEntry{}, Result{Code: CodeBadPath, Entry: at, Error: "managed properties cannot be moved"}
+		return archiveEntry{}, Result{Code: CodeProtected, Entry: at, Error: "managed properties cannot be moved"}
 	}
 	return redactSourceEntry(r, at, info, entry)
 }
@@ -132,7 +131,7 @@ func walkSources(r *os.Root, names []string, moving bool, guard Guard) archiveWa
 	return func(visit func(archiveEntry) Result) Result {
 		for _, name := range names {
 			var res Result
-			err := fs.WalkDir(r.FS(), name, func(at string, de fs.DirEntry, err error) error {
+			err := safeopen.Walk(r, name, func(at string, de fs.DirEntry, err error) error {
 				if err != nil {
 					res = failure(err, at)
 					return fs.SkipAll
@@ -165,7 +164,7 @@ func transfer(r *os.Root, rootPath string, req Request) Result {
 		return res
 	}
 	dest := path.Clean(req.To)
-	if dest != "." && !fs.ValidPath(dest) {
+	if !fs.ValidPath(shownName(dest)) {
 		return Result{Code: CodeBadPath, Error: "destination must be a folder inside the server"}
 	}
 	if res := noLinks(r, dest); res.Code != "" {
@@ -187,10 +186,11 @@ func transfer(r *os.Root, rootPath string, req Request) Result {
 	if res.Code != "" {
 		return res
 	}
+	tmp := stagingPath(req.Op, dest, req.OpID)
 	if req.Op == OpCopy {
-		return applyPlan(r, rootPath, dest, p, req.Overwrite, req.StorageLeft, req.Progress)
+		return applyPlan(r, rootPath, tmp, p, req)
 	}
-	return moveSelected(r, dest, names, p, req.Overwrite, req.Progress)
+	return moveSelected(r, tmp, names, p, req)
 }
 
 func restoreFrozenMoves(r *os.Root, staged string, frozen []string) bool {
@@ -208,17 +208,17 @@ func restoreFrozenMoves(r *os.Root, staged string, frozen []string) bool {
 	return restored
 }
 
-// moveSelected renames source inodes, keeping writes made during the move.
-func moveSelected(r *os.Root, dest string, names []string, p unzipPlan, overwrite bool, progress func(int64, int64)) Result {
+// moveSelected renames source inodes by way of tmp into the folder that holds it, keeping writes made during the move.
+func moveSelected(r *os.Root, tmp string, names []string, p unzipPlan, req Request) Result {
+	dest, suffix := path.Dir(tmp), strings.TrimPrefix(path.Base(tmp), moveTempPrefix)
 	present, replaced, res := checkTargets(r, dest, p)
 	if res.Code != "" {
 		return res
 	}
-	if len(replaced) > 0 && !overwrite {
+	if len(replaced) > 0 && !req.Overwrite {
 		return conflictResult(dest, replaced)
 	}
-	suffix := randid.Hex(6)
-	tmp := path.Join(dest, ".felis-move-"+suffix)
+	SweepStaging(r, dest)
 	staged, old := path.Join(tmp, "new"), path.Join(tmp, "old")
 	for _, name := range []string{tmp, staged, old} {
 		if err := r.Mkdir(name, 0o700); err != nil {
@@ -248,7 +248,7 @@ func moveSelected(r *os.Root, dest string, names []string, p unzipPlan, overwrit
 	if res.Code == "" {
 		present, replaced, res = checkTargets(r, dest, p)
 	}
-	if res.Code == "" && len(replaced) > 0 && !overwrite {
+	if res.Code == "" && len(replaced) > 0 && !req.Overwrite {
 		res = conflictResult(dest, replaced)
 	}
 	rolledBack := true
@@ -271,8 +271,8 @@ func moveSelected(r *os.Root, dest string, names []string, p unzipPlan, overwrit
 	for _, name := range names {
 		syncDir(r, path.Dir(name))
 	}
-	if progress != nil {
-		progress(p.bytes, p.bytes)
+	if req.Progress != nil {
+		req.Progress(p.bytes, p.bytes)
 	}
 	return Result{Files: len(p.files), Bytes: p.bytes}
 }

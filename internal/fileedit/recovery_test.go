@@ -130,28 +130,22 @@ func TestIncompleteRollbackKeepsReplacedProtectedInodesPrivate(t *testing.T) {
 }
 
 func TestSweepPreservesRollbackData(t *testing.T) {
-	for _, name := range []string{"old/item.txt", "new/item.txt"} {
-		t.Run(name, func(t *testing.T) {
-			root := t.TempDir()
-			tmp := unzipTempPrefix + "0123456789ab"
-			putTransferFile(t, root, filepath.Join(tmp, name), "retained")
-			if strings.HasPrefix(name, "new/") {
-				putTransferFile(t, root, filepath.Join(tmp, recoveryMarker), "")
-			}
-			past := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
-			if err := os.Chtimes(filepath.Join(root, tmp), past, past); err != nil {
-				t.Fatal(err)
-			}
-			r, err := os.OpenRoot(root)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer r.Close()
-			sweepUnzipTemps(r, ".")
-			body, err := os.ReadFile(filepath.Join(root, tmp, name))
-			if err != nil || string(body) != "retained" {
-				t.Fatalf("rollback data was swept: %q %v", body, err)
-			}
-		})
+	root := t.TempDir()
+	tmp := unzipTempPrefix + "0123456789ab"
+	putTransferFile(t, root, filepath.Join(tmp, "new/item.txt"), "retained")
+	putTransferFile(t, root, filepath.Join(tmp, recoveryMarker), "")
+	past := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(filepath.Join(root, tmp), past, past); err != nil {
+		t.Fatal(err)
+	}
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	SweepStaging(r, ".")
+	body, err := os.ReadFile(filepath.Join(root, tmp, "new/item.txt"))
+	if err != nil || string(body) != "retained" {
+		t.Fatalf("rollback data was swept: %q %v", body, err)
 	}
 }

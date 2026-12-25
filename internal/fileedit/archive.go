@@ -23,13 +23,19 @@ type archiveEntry struct {
 
 type archiveWalk func(func(archiveEntry) Result) Result
 
+// zipEncrypted is the bit of a zip entry's flags that marks its data as password-protected.
+const zipEncrypted = 0x1
+
 func zipEntries(files []*zip.File) archiveWalk {
 	return func(visit func(archiveEntry) Result) Result {
 		for _, f := range files {
-			if f.UncompressedSize64 > math.MaxInt64 {
-				return Result{Code: CodeArchiveInvalid, Entry: f.Name, Error: "archive entry declares an impossible size"}
+			if f.Flags&zipEncrypted != 0 {
+				return Result{Code: CodeArchiveEncrypted, Entry: entryName(f.Name), Error: "the archive is protected with a password"}
 			}
-			entry := archiveEntry{name: entryName(f), archive: true, mode: f.Mode(), size: int64(f.UncompressedSize64), open: f.Open}
+			if f.UncompressedSize64 > math.MaxInt64 {
+				return Result{Code: CodeArchiveInvalid, Entry: entryName(f.Name), Error: "archive entry declares an impossible size"}
+			}
+			entry := archiveEntry{name: entryName(f.Name), archive: true, mode: f.Mode(), size: int64(f.UncompressedSize64), open: f.Open}
 			if strings.HasSuffix(entry.name, "/") {
 				entry.mode |= fs.ModeDir
 			}
@@ -91,14 +97,18 @@ func walkTarArchive(f *os.File, gzipped bool, visit func(archiveEntry) Result) R
 		if err != nil {
 			return invalid(err)
 		}
+		// git archive and GitHub put the commit in a global header, which holds no file.
+		if header.Typeflag == tar.TypeXGlobalHeader {
+			continue
+		}
 		if header.Typeflag == tar.TypeSymlink || header.Typeflag == tar.TypeLink {
-			return Result{Code: CodeArchiveSymlink, Entry: header.Name, Error: "archives containing links are not extracted"}
+			return Result{Code: CodeArchiveSymlink, Entry: entryName(header.Name), Error: "archives containing links are not extracted"}
 		}
 		if header.Typeflag != tar.TypeReg && header.Typeflag != tar.TypeDir {
-			return Result{Code: CodeArchiveUnsafe, Entry: header.Name, Error: "archive contains a special file"}
+			return Result{Code: CodeArchiveUnsafe, Entry: entryName(header.Name), Error: "archive contains a special file"}
 		}
 		entry := archiveEntry{
-			name:    strings.ReplaceAll(header.Name, `\`, "/"),
+			name:    entryName(header.Name),
 			archive: true,
 			mode:    header.FileInfo().Mode(),
 			size:    header.Size,

@@ -171,6 +171,7 @@ func TestFilesJobWorldMountIsReadOnlyForReads(t *testing.T) {
 		{OpRename, false},
 		{OpUpload, false},
 		{OpUnzip, false},
+		{OpSweep, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.op, func(t *testing.T) {
@@ -186,5 +187,19 @@ func TestFilesJobWorldMountIsReadOnlyForReads(t *testing.T) {
 					tc.op, gotMount, gotVol, tc.wantReadOnly)
 			}
 		})
+	}
+}
+
+// Kubernetes turns $$ into $ in container arguments, so an unescaped name would delete another file.
+func TestFilesJobNamesTheExactFile(t *testing.T) {
+	params := testParams(OpDelete)
+	params.Path = "backup$$old.txt"
+	job, err := FilesJob(params)
+	if err != nil {
+		t.Fatalf("FilesJob: %v", err)
+	}
+	args := job.Spec.Template.Spec.Containers[0].Args
+	if !slices.Contains(args, "backup$$$$old.txt") {
+		t.Fatalf("args = %q, want backup$$$$old.txt, which Kubernetes hands over as %s", args, params.Path)
 	}
 }

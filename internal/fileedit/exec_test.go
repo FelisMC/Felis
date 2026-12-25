@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 )
@@ -392,6 +394,47 @@ func TestWriteDetectsConcurrentChange(t *testing.T) {
 	}
 	if _, err := os.Stat(props); err == nil {
 		t.Fatal("a conditional write re-created a deleted file")
+	}
+}
+
+func TestSimultaneousSavesKeepOnlyOne(t *testing.T) {
+	previous := syncWritten
+	defer func() { syncWritten = previous }()
+
+	for name, save := range map[string]func(root, content, expect string) Result{
+		"edit": func(root, content, expect string) Result {
+			res, _ := run(root, OpWrite, "config.yml", []byte(content), expect)
+			return res
+		},
+		"create": func(root, content, _ string) Result {
+			res, _ := Execute(root, Request{Op: OpWrite, Path: "new.yml", Content: []byte(content), CreateOnly: true})
+			return res
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for range 50 {
+				root, _ := worldRoot(t)
+				if err := os.WriteFile(filepath.Join(root, "config.yml"), []byte("old"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				var written sync.WaitGroup
+				written.Add(2)
+				syncWritten = func(*os.File) error {
+					written.Done()
+					written.Wait()
+					return nil
+				}
+				results := make([]Result, 2)
+				var done sync.WaitGroup
+				for i := range results {
+					done.Go(func() { results[i] = save(root, fmt.Sprintf("editor %d", i), digest([]byte("old"))) })
+				}
+				done.Wait()
+				if (results[0].Code == "") == (results[1].Code == "") {
+					t.Fatalf("two saves of one version ended as %+v and %+v; want one of them refused", results[0], results[1])
+				}
+			}
+		})
 	}
 }
 

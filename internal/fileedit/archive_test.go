@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -101,7 +102,7 @@ func TestArchiveSweepPreservesActiveStaging(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	sweepUnzipTemps(r, ".")
+	SweepStaging(r, ".")
 	if _, err := os.Stat(filepath.Join(root, recent)); err != nil {
 		t.Fatal("a running operation's staging was removed", err)
 	}
@@ -138,22 +139,88 @@ func TestTarGzipChecksumFailureLeavesOriginalUnchanged(t *testing.T) {
 	}
 }
 
-func TestArchiveSweepKeepsUnrestoredBackups(t *testing.T) {
+func TestSweepBringsFilesOfADeadOperationBackIntoView(t *testing.T) {
+	for held, shown := range map[string]string{
+		".felis-unzip-333333333333/old/existing.txt": "file-recovery-333333333333/previous/existing.txt",
+		".felis-move-444444444444/new/moved.txt":     "move-recovery-444444444444/moved.txt",
+		".felis-move-555555555555/old/existing.txt":  "move-recovery-555555555555/previous/existing.txt",
+	} {
+		t.Run(held, func(t *testing.T) {
+			root := t.TempDir()
+			putTransferFile(t, root, held, "only copy")
+			staging, _, _ := strings.Cut(held, "/")
+			past := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+			if err := os.Chtimes(filepath.Join(root, staging), past, past); err != nil {
+				t.Fatal(err)
+			}
+			r, err := os.OpenRoot(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			SweepStaging(r, ".")
+			res, err := Execute(root, Request{Op: OpRead, Path: shown})
+			if err != nil || res.Code != "" || string(res.Content) != "only copy" {
+				t.Fatalf("read %s after the sweep: %+v %v", shown, res, err)
+			}
+		})
+	}
+}
+
+func TestScanFindsTheFolderOfADeadOperationForTheSweep(t *testing.T) {
 	root := t.TempDir()
-	name := unzipTempPrefix + "333333333333"
-	putTransferFile(t, root, name+"/old/existing.txt", "unrestored")
+	putTransferFile(t, root, "world/.felis-move-444444444444/new/moved.txt", "only copy")
+	putTransferFile(t, root, "world/.felis-edit-111111111111", "partial")
+	putTransferFile(t, root, "plugins/.felis-unzip-222222222222/new/running.txt", "running")
 	past := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
-	if err := os.Chtimes(filepath.Join(root, name), past, past); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"world/.felis-move-444444444444", "world/.felis-edit-111111111111"} {
+		if err := os.Chtimes(filepath.Join(root, name), past, past); err != nil {
+			t.Fatal(err)
+		}
 	}
-	r, err := os.OpenRoot(root)
-	if err != nil {
-		t.Fatal(err)
+	scan, err := Execute(root, Request{Op: OpDiskUsage})
+	if err != nil || scan.Code != "" || len(scan.Leftovers) != 1 || scan.Leftovers[0] != "world" {
+		t.Fatalf("scan: %+v %v", scan, err)
 	}
-	sweepUnzipTemps(r, ".")
-	r.Close()
-	body, err := os.ReadFile(filepath.Join(root, name, "old/existing.txt"))
-	if err != nil || string(body) != "unrestored" {
-		t.Fatalf("unrestored backup was swept: %q %v", body, err)
+	if res, err := Execute(root, Request{Op: OpSweep, Paths: scan.Leftovers}); err != nil || res.Code != "" {
+		t.Fatalf("sweep: %+v %v", res, err)
+	}
+	res, err := Execute(root, Request{Op: OpRead, Path: "world/move-recovery-444444444444/moved.txt"})
+	if err != nil || res.Code != "" || string(res.Content) != "only copy" {
+		t.Fatalf("read the moved file after the sweep: %+v %v", res, err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, "world/.felis-edit-111111111111")); !os.IsNotExist(err) {
+		t.Fatalf("the partial file is still there: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, "plugins/.felis-unzip-222222222222/new/running.txt")); err != nil {
+		t.Fatalf("a running operation lost its files: %v", err)
+	}
+}
+
+func TestDeletingAListedNameLeavesItsLookalike(t *testing.T) {
+	root := t.TempDir()
+	putTransferFile(t, root, "\xb4\xe6.txt", "remove")
+	putTransferFile(t, root, "\xb5\xb5.txt", "keep")
+	putTransferFile(t, root, "\uFFFDb4\uFFFDe6.txt", "keep")
+	res, err := Execute(root, Request{Op: OpList})
+	if err != nil || res.Code != "" || len(res.Entries) != 3 {
+		t.Fatalf("list: %+v %v", res, err)
+	}
+	for _, e := range res.Entries {
+		if e.Size != int64(len("remove")) {
+			continue
+		}
+		if res, err := Execute(root, Request{Op: OpDelete, Path: e.Name}); err != nil || res.Code != "" {
+			t.Fatalf("delete %q: %+v %v", e.Name, res, err)
+		}
+	}
+	left, err := os.ReadDir(root)
+	if err != nil || len(left) != 2 {
+		t.Fatalf("files after the deletion: %v %v", left, err)
+	}
+	for _, e := range left {
+		if got := mustRead(t, filepath.Join(root, e.Name())); got != "keep" {
+			t.Errorf("%q holds %q", e.Name(), got)
+		}
 	}
 }

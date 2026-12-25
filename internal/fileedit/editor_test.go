@@ -31,6 +31,8 @@ func (f *fakeRunner) Ops(_ context.Context, namespace, server string) ([]OpState
 	return f.ops, f.err
 }
 
+func (f *fakeRunner) Abandoned(context.Context, string, string) ([]string, error) { return nil, nil }
+
 func (f *fakeRunner) Run(_ context.Context, p JobParams) ([]byte, error) {
 	f.calls++
 	f.got = append(f.got, p)
