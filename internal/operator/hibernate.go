@@ -32,6 +32,8 @@ const (
 	frozenCPU    = "10m"
 	// stallLimit is how long RCON may go unanswered before a server whose own watchdog is off counts as hung.
 	stallLimit = 90 * time.Second
+	// hungGraceSeconds is how long a hung process may come back to life and save its world before it is killed.
+	hungGraceSeconds int64 = 60
 	// minClosedPortLimit is how long the kubelet's liveness probe gives servers that do not hibernate.
 	minClosedPortLimit   = 2 * time.Minute
 	requeueHibernateStep = 2 * time.Second
@@ -561,8 +563,9 @@ func (r *Reconciler) restartHung(ctx context.Context, server *v1alpha1.Minecraft
 	if reason := r.noteCrash(server, v1alpha1.CrashRecord{At: r.now(), Reason: v1alpha1.CrashUnresponsive}, 1, msg); reason != "" {
 		return r.stopFor(ctx, server, reason)
 	}
-	// The usual grace period keeps the replacement from starting while the hung process still holds the world lock.
-	if err := r.Delete(ctx, pod); client.IgnoreNotFound(err) != nil {
+	// A grace period above zero keeps the replacement from starting while the hung process still holds the world lock.
+	grace := client.GracePeriodSeconds(min(graceSeconds(server), hungGraceSeconds))
+	if err := r.Delete(ctx, pod, grace); client.IgnoreNotFound(err) != nil {
 		return err
 	}
 	server.Status.StartRequestedAt = nil
