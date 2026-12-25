@@ -1,17 +1,23 @@
 package operator
 
 import (
+	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
+	"regexp"
 	"strings"
+	"time"
 
 	"felis.lolicon.best/internal/apis/felis/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 )
@@ -107,16 +113,24 @@ func (r *Reconciler) observeRun(ctx context.Context, server *v1alpha1.MinecraftS
 	if exits <= 0 {
 		return false, nil
 	}
+	crash := v1alpha1.CrashRecord{At: r.now()}
 	servedPlayers := prev.PodUID == run.PodUID && prev.Ready
 	if !system && servedPlayers && exitedCleanly(game) {
-		r.event(server, corev1.EventTypeNormal, "ProcessExited", "the server process exited with code 0; stopping the server")
-		return true, r.stopFor(ctx, server, v1alpha1.StopExited)
+		restart, hung := r.restartedItself(ctx, pod)
+		if !restart {
+			r.event(server, corev1.EventTypeNormal, "ProcessExited", "the server process exited with code 0; stopping the server")
+			return true, r.stopFor(ctx, server, v1alpha1.StopExited)
+		}
+		if !hung {
+			r.event(server, corev1.EventTypeNormal, "ProcessRestarted", "the server process ended itself to restart")
+			return false, r.patchStatus(ctx, server)
+		}
+		crash.Reason = v1alpha1.CrashUnresponsive
 	}
 
-	crash := v1alpha1.CrashRecord{At: r.now()}
 	if game != nil && game.LastTerminationState.Terminated != nil {
 		t := game.LastTerminationState.Terminated
-		crash.Reason, crash.ExitCode, crash.Message = t.Reason, t.ExitCode, t.Message
+		crash.Reason, crash.ExitCode, crash.Message = cmp.Or(crash.Reason, t.Reason), t.ExitCode, t.Message
 		if !t.FinishedAt.IsZero() {
 			crash.At = t.FinishedAt
 		}
@@ -162,6 +176,49 @@ func exitedCleanly(game *corev1.ContainerStatus) bool {
 		return false
 	}
 	return game.LastTerminationState.Terminated.ExitCode == 0
+}
+
+const (
+	endedLogLines   = 5000
+	endedLogTimeout = 10 * time.Second
+	hangLine        = "The server has stopped responding!"
+)
+
+// restartLine is what Spigot and its forks print when the restart command ends the process, which their watchdog also runs for a hung server.
+var restartLine = regexp.MustCompile(`(?:^|INFO\]: |\[STDOUT\] |RestartCommand\] )(?:Attempting to restart with |Startup script '.*' does not exist! Stopping server\.)`)
+
+// EndedLog opens the end of the log that the previous game process of a pod left.
+func EndedLog(cs kubernetes.Interface) func(ctx context.Context, pod *corev1.Pod) (io.ReadCloser, error) {
+	lines := int64(endedLogLines)
+	return func(ctx context.Context, pod *corev1.Pod) (io.ReadCloser, error) {
+		return cs.CoreV1().Pods(pod.Namespace).GetLogs(pod.Name, &corev1.PodLogOptions{
+			Container: containerName, Previous: true, TailLines: &lines,
+		}).Stream(ctx)
+	}
+}
+
+// restartedItself tells an exit with code 0 that asks for a new start from a stop; an unreadable log counts as a stop.
+func (r *Reconciler) restartedItself(ctx context.Context, pod *corev1.Pod) (restart, hung bool) {
+	if r.EndedLog == nil {
+		return false, false
+	}
+	ctx, cancel := context.WithTimeout(ctx, endedLogTimeout)
+	defer cancel()
+	stream, err := r.EndedLog(ctx, pod)
+	if err != nil {
+		log.FromContext(ctx).Info("could not read the log of the ended server process", "error", err.Error())
+		return false, false
+	}
+	defer stream.Close()
+	lines := bufio.NewReader(stream)
+	for {
+		line, _, err := lines.ReadLine()
+		if err != nil {
+			return restart, hung
+		}
+		restart = restart || restartLine.Match(line)
+		hung = hung || strings.Contains(string(line), hangLine)
+	}
 }
 
 // stopFor records AutoStop first so a lost desiredState patch is retried.

@@ -558,7 +558,7 @@ func closedPortLimit(server *v1alpha1.MinecraftServer) time.Duration {
 func (r *Reconciler) restartHung(ctx context.Context, server *v1alpha1.MinecraftServer, pod *corev1.Pod, limit time.Duration) error {
 	r.noteStall(client.ObjectKeyFromObject(server), "", false)
 	msg := fmt.Sprintf("the server answered nothing for %s", limit)
-	if reason := r.noteCrash(server, v1alpha1.CrashRecord{At: r.now(), Reason: "Unresponsive"}, 1, msg); reason != "" {
+	if reason := r.noteCrash(server, v1alpha1.CrashRecord{At: r.now(), Reason: v1alpha1.CrashUnresponsive}, 1, msg); reason != "" {
 		return r.stopFor(ctx, server, reason)
 	}
 	// The usual grace period keeps the replacement from starting while the hung process still holds the world lock.
@@ -566,7 +566,7 @@ func (r *Reconciler) restartHung(ctx context.Context, server *v1alpha1.Minecraft
 		return err
 	}
 	server.Status.StartRequestedAt = nil
-	r.markStarting(server, "Unresponsive", msg)
+	r.markStarting(server, v1alpha1.CrashUnresponsive, msg)
 	return r.patchStatus(ctx, server)
 }
 

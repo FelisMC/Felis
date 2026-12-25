@@ -650,6 +650,7 @@
   "crash_cause_clean": "The process exited on its own (exit code 0)",
   "crash_cause_exit": "The process exited unexpectedly (exit code {{code}})",
   "crash_cause_unknown": "The process exited unexpectedly",
+  "crash_cause_unresponsive": "The server stopped responding",
   "crash_last_output": "Last output before the process exited",
   "event_started": "Server started",
   "event_woke": "Server resumed from hibernation",

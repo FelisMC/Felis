@@ -286,6 +286,8 @@ func crashCause(ev ServerEvent) (zh, en string) {
 		return "服务器内存不足，进程被终止", "The server ran out of memory and its process was killed"
 	case "Completed":
 		return "服务器进程自行退出（退出码 0）", "The server process exited on its own (exit code 0)"
+	case v1alpha1.CrashUnresponsive:
+		return "服务器停止响应", "The server stopped responding"
 	}
 	return fmt.Sprintf("服务器进程意外退出（退出码 %d）", ev.ExitCode),
 		fmt.Sprintf("The server process exited unexpectedly (exit code %d)", ev.ExitCode)

@@ -5128,7 +5128,7 @@ export interface components {
         CrashInfo: {
             /** Format: date-time */
             at: string;
-            /** @description The container termination reason, such as OOMKilled or Error. */
+            /** @description The container termination reason, such as OOMKilled or Error, or Unresponsive for a server that stopped responding. */
             reason?: string;
             /** Format: int32 */
             exitCode: number;

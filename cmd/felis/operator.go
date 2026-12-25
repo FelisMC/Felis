@@ -18,6 +18,7 @@ import (
 	"github.com/go-logr/logr"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
+	"k8s.io/client-go/kubernetes"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -85,6 +86,11 @@ func cmdOperator(args []string, _, stderr io.Writer) int {
 	}
 	felismetrics.SetBuildInfo("operator", version)
 
+	clientset, err := kubernetes.NewForConfig(mgr.GetConfig())
+	if err != nil {
+		fmt.Fprintf(stderr, "felis operator: create the log client: %v\n", err)
+		return 1
+	}
 	r := &operator.Reconciler{
 		Client: mgr.GetClient(),
 		Scheme: mgr.GetScheme(),
@@ -109,6 +115,7 @@ func cmdOperator(args []string, _, stderr io.Writer) int {
 		Watch:      watch,
 		// Freeze and thaw Jobs run in the control namespace, whose admission allows the host access they need.
 		HibernateNamespace: os.Getenv("FELIS_CONTROL_NAMESPACE"),
+		EndedLog:           operator.EndedLog(clientset),
 	}
 	if os.Getenv("FELIS_DISTRIBUTED") == "true" {
 		r.Nodes = mgr.GetAPIReader()

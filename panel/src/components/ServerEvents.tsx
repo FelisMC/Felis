@@ -12,6 +12,7 @@ import type { ServerEvent, ServerStatus } from "@/lib/types";
 function crashCause(t: TFunction,reason: string | undefined, exitCode: number): string {
   if (reason === "OOMKilled") return t("crash_cause_oom");
   if (reason === "Completed") return t("crash_cause_clean");
+  if (reason === "Unresponsive") return t("crash_cause_unresponsive");
   return t("crash_cause_exit", { code: exitCode });
 }
 

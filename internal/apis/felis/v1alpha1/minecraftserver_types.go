@@ -456,9 +456,12 @@ type RunStatus struct {
 	Ready bool `json:"ready,omitempty"`
 }
 
+// CrashUnresponsive is the reason of a server that stopped answering and was restarted for it.
+const CrashUnresponsive = "Unresponsive"
+
 type CrashRecord struct {
 	At metav1.Time `json:"at"`
-	// Reason is the container termination reason, such as OOMKilled or Error.
+	// Reason is the container termination reason, such as OOMKilled or Error, or CrashUnresponsive.
 	Reason   string `json:"reason,omitempty"`
 	ExitCode int32  `json:"exitCode"`
 	// Message is the process's last output before it exited, captured by the kubelet.

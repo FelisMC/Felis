@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"sync"
@@ -115,6 +116,8 @@ type Reconciler struct {
 	HibernateNamespace string
 	// Resize changes a pod's resources in place; nil patches the pod's resize subresource.
 	Resize func(ctx context.Context, pod *corev1.Pod, res corev1.ResourceRequirements) error
+	// EndedLog reads what the previous game process of a pod printed; nil takes every exit with code 0 for a stop.
+	EndedLog func(ctx context.Context, pod *corev1.Pod) (io.ReadCloser, error)
 
 	// probeFailures and stalls are process-local and reset on success, stop or deletion.
 	probeMu       sync.Mutex

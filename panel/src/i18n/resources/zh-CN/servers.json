@@ -647,6 +647,7 @@
   "crash_cause_clean": "进程自行退出（退出码 0）",
   "crash_cause_exit": "进程意外退出（退出码 {{code}}）",
   "crash_cause_unknown": "进程意外退出",
+  "crash_cause_unresponsive": "服务器停止响应",
   "crash_last_output": "进程退出前的最后输出",
   "event_started": "服务器已启动",
   "event_woke": "服务器已从休眠中恢复",

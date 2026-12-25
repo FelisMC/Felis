@@ -1410,7 +1410,7 @@ components:
         at: { type: string, format: date-time }
         reason:
           type: string
-          description: The container termination reason, such as OOMKilled or Error.
+          description: The container termination reason, such as OOMKilled or Error, or Unresponsive for a server that stopped responding.
         exitCode: { type: integer, format: int32 }
         message:
           type: string
