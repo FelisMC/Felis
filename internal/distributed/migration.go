@@ -359,13 +359,13 @@ func (m *Manager) RetryMigration(ctx context.Context, server, id string) (Operat
 		if err := m.quiet(ctx, &s, op.ID); err != nil {
 			return err
 		}
+		if err := m.ValidateNode(ctx, op.TargetNode); err != nil {
+			return fmt.Errorf("%w: %w", ErrTargetOffline, err)
+		}
 		if err := m.quiet(ctx, &s); errors.Is(err, ErrNotQuiet) {
 			return ErrAttemptEnding
 		} else if err != nil {
 			return err
-		}
-		if err := m.ValidateNode(ctx, op.TargetNode); err != nil {
-			return fmt.Errorf("%w: %w", ErrTargetOffline, err)
 		}
 		if op.Stage == OpStateRestoring && op.Backup.Ref == "" {
 			if err := m.canArchiveAgain(ctx, &s, op); err != nil {
