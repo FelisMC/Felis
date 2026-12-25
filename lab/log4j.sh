@@ -37,6 +37,11 @@ fetch() { # type version build dir -> build actually used
       echo "$build"; return ;;
   esac
   get "$url" "$dir/server.jar"
+  if [ "$type" = paper ] && [[ $mc == 1.12* ]]; then
+    url=$(curl -fsS -A "$ua" https://piston-meta.mojang.com/mc/game/version_manifest_v2.json | jq -r --arg v "$mc" '.versions[]|select(.id==$v).url')
+    mkdir -p "$dir/cache"
+    get "$(curl -fsS -A "$ua" "$url" | jq -r .downloads.server.url)" "$dir/cache/mojang_$mc.jar"
+  fi
   echo "${build:--}"
 }
 
