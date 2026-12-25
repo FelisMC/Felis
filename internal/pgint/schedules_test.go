@@ -182,6 +182,41 @@ func TestScheduleStoreRunCAS(t *testing.T) {
 	applied(t, "warn a disabled schedule's run", ok, err, false)
 }
 
+func TestStoppingByHandKeepsAFailureAndMovesAPassedRun(t *testing.T) {
+	ctx := context.Background()
+	u := newUser(t, "user", "sch-off")
+	name := "sco-" + suffix(t)
+	seedOwnedServer(t, name, u.ID, false)
+	now := mustNow().Truncate(time.Second)
+	due, passed := now.Add(-2*time.Hour), now.Add(-time.Minute)
+	takenDown := func(phase, result, detail string) int64 {
+		t.Helper()
+		s := mustCreateSchedule(t, newSchedule(name, u.ID, api.StepRestart, &due))
+		ok, err := mustClaim(t, s.ID, &due, &passed, due)
+		applied(t, "claim", ok, err, true)
+		ok, err = repo.AdvanceScheduleRun(ctx, s.ID, claimed, api.RunPos{Step: 0, Phase: phase}, true, result, detail, due)
+		applied(t, "take the server down", ok, err, true)
+		return s.ID
+	}
+	stopping, failed := takenDown("stopping", "", ""), takenDown("returning", api.ScheduleFailed, "the backup failed: x")
+
+	if err := repo.CallOffRestarts(ctx, name, "stopped by hand"); err != nil {
+		t.Fatalf("CallOffRestarts: %v", err)
+	}
+	for id, result := range map[int64]string{stopping: api.ScheduleSkipped, failed: api.ScheduleFailed} {
+		g := mustGetSchedule(t, name, id)
+		if g.RunState != "" || g.RunResume || g.LastResult != result || !strings.Contains(g.LastDetail, "stopped by hand") {
+			t.Fatalf("called-off run: %s, want it ended as %s", runView(g), result)
+		}
+		if !g.Enabled || g.NextRunAt == nil || !g.NextRunAt.After(now) {
+			t.Fatalf("called-off run: %s, want the next run after %s", runView(g), now)
+		}
+	}
+	if g := mustGetSchedule(t, name, failed); !strings.Contains(g.LastDetail, "the backup failed: x") {
+		t.Fatalf("detail of the failed run = %q, want its failure kept", g.LastDetail)
+	}
+}
+
 func TestAStaleScheduleSaveLeavesTheNewerEdit(t *testing.T) {
 	ctx := context.Background()
 	owner := newUser(t, "user", "ss-own")
@@ -208,6 +243,21 @@ func TestAStaleScheduleSaveLeavesTheNewerEdit(t *testing.T) {
 	}
 }
 
+func TestAStoredRestartCommandIsReadAsARestartStep(t *testing.T) {
+	owner := newUser(t, "user", "src-own")
+	srv := "src-" + suffix(t)
+	seedOwnedServer(t, srv, owner.ID, false)
+	stored := newSchedule(srv, owner.ID, api.StepCommand, nil)
+	stored.Steps[0].Command = "/restart"
+	stored.EveryMinutes, stored.MinuteOfDay = 30, 0
+	created := mustCreateSchedule(t, stored)
+
+	got := mustGetSchedule(t, srv, created.ID)
+	if len(got.Steps) != 1 || got.Steps[0] != (api.ScheduleStep{Type: api.StepRestart}) || got.EveryMinutes != 60 {
+		t.Fatalf("read back: steps=%+v every=%d, want one restart step every 60 minutes", got.Steps, got.EveryMinutes)
+	}
+}
+
 func TestSchedulesStopWhenTheirAuthorLosesAccess(t *testing.T) {
 	ctx := context.Background()
 	sfx := suffix(t)
@@ -215,9 +265,12 @@ func TestSchedulesStopWhenTheirAuthorLosesAccess(t *testing.T) {
 	removed := newUser(t, "user", "sa-rm")
 	editor := newUser(t, "user", "sa-ed")
 	deleted := newUser(t, "user", "sa-del")
+	demoted := newUser(t, "user", "sa-dem")
+	disabled := newUser(t, "user", "sa-dis")
+	formerAdmin := newUser(t, "admin", "sa-adm")
 	srv := "sa-" + sfx
 	seedOwnedServer(t, srv, owner.ID, false)
-	for _, u := range []*api.UserView{removed, editor, deleted} {
+	for _, u := range []*api.UserView{removed, editor, deleted, demoted, disabled} {
 		if _, err := repo.UpsertServerCollaborator(ctx, srv, u.ID, api.CollabRoleManager, owner.ID); err != nil {
 			t.Fatal(err)
 		}
@@ -229,6 +282,12 @@ func TestSchedulesStopWhenTheirAuthorLosesAccess(t *testing.T) {
 		return mustCreateSchedule(t, s)
 	}
 	byOwner, byRemoved, byDeleted := authored(owner.ID), authored(removed.ID), authored(deleted.ID)
+	byDemoted, byDisabled, byFormerAdmin := authored(demoted.ID), authored(disabled.ID), authored(formerAdmin.ID)
+	t0 := mustNow().Truncate(time.Second)
+	ok, err := mustClaim(t, byDemoted.ID, nil, nil, t0)
+	applied(t, "claim", ok, err, true)
+	ok, err = repo.AdvanceScheduleRun(ctx, byDemoted.ID, claimed, api.RunPos{Step: 0, Phase: "stopping"}, true, "", "", t0)
+	applied(t, "take the server down", ok, err, true)
 	// The owner wrote this one, but a collaborator's later edit makes it theirs.
 	edited := authored(owner.ID)
 	edited.AuthorID = editor.ID
@@ -241,12 +300,24 @@ func TestSchedulesStopWhenTheirAuthorLosesAccess(t *testing.T) {
 		func() error { return repo.DeleteServerCollaborator(ctx, srv, removed.ID) },
 		func() error { return repo.DeleteServerCollaborator(ctx, srv, editor.ID) },
 		func() error { return repo.DeleteUser(ctx, deleted.ID, "pgint", noPorts) },
+		func() error { return repo.SetUserDisabled(ctx, disabled.ID, true) },
+		func() error {
+			_, err := repo.UpsertServerCollaborator(ctx, srv, demoted.ID, api.CollabRoleOperator, owner.ID)
+			return err
+		},
+		func() error {
+			_, err := repo.UpdateUser(ctx, formerAdmin.ID, api.UpdateUserInput{Role: new("user")}, "pgint")
+			return err
+		},
 	} {
 		if err := step(); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, s := range []*api.Schedule{byRemoved, edited, byDeleted} {
+	if g := mustGetSchedule(t, srv, byDemoted.ID); g.RunState != "returning" || !g.RunResume {
+		t.Fatalf("a called-off run that took its server down: %s, want it to start the server again", runView(g))
+	}
+	for _, s := range []*api.Schedule{byRemoved, edited, byDeleted, byDemoted, byDisabled, byFormerAdmin} {
 		g := mustGetSchedule(t, srv, s.ID)
 		if g.Enabled || g.NextRunAt != nil || g.LastResult != api.ScheduleSkipped || !strings.Contains(g.LastDetail, "lost access") {
 			t.Fatalf("schedule %d of an author who lost access: enabled=%v next=%v result=%q detail=%q",
@@ -331,7 +402,7 @@ func TestOwnershipChangeStopsRunningSchedules(t *testing.T) {
 					t.Fatalf("ClaimServer = (%v, %v)", claimed, err)
 				}
 			case "assign":
-				if _, _, err := repo.AssignServer(ctx, name, newOwner.ID, res, true); err != nil {
+				if _, _, err := repo.AssignServer(ctx, name, newOwner.ID, nil, res, true); err != nil {
 					t.Fatal(err)
 				}
 			}

@@ -95,6 +95,38 @@ func TestResizeServerFollowsNewOwner(t *testing.T) {
 	}
 }
 
+func TestResizeServerWithoutOwner(t *testing.T) {
+	ctx := context.Background()
+	free := "rsfm-" + suffix(t)
+	size := api.ResourceSpec{CPUMilli: 1000, MemoryMB: 1024, StorageMB: 2}
+	seedSized(t, free, "", size)
+
+	for _, grown := range []api.ResourceSpec{
+		{CPUMilli: 1500, MemoryMB: 1024, StorageMB: 2},
+		{CPUMilli: 0, MemoryMB: 1024, StorageMB: 2},
+		{CPUMilli: 500, MemoryMB: 2048, StorageMB: 2},
+		{CPUMilli: 500, MemoryMB: 512, StorageMB: 3},
+	} {
+		if _, err := repo.ResizeServer(ctx, free, grown, api.ResizePolicyStandard); !errors.Is(err, api.ErrResizeAdminOnly) {
+			t.Fatalf("resize to %+v = %v, want ErrResizeAdminOnly", grown, err)
+		}
+	}
+	if got := cachedSize(t, free); got != size {
+		t.Fatalf("cache after refusals = %+v, want %+v", got, size)
+	}
+
+	smaller := api.ResourceSpec{CPUMilli: 500, MemoryMB: 512, StorageMB: 1}
+	if _, err := repo.ResizeServer(ctx, free, smaller, api.ResizePolicyStandard); err != nil {
+		t.Fatalf("reduce: %v", err)
+	}
+	if got := cachedSize(t, free); got != smaller {
+		t.Fatalf("cache after the reduction = %+v, want %+v", got, smaller)
+	}
+	if _, err := repo.ResizeServer(ctx, free, size, api.ResizePolicyAdmin); err != nil {
+		t.Fatalf("growth by an administrator: %v", err)
+	}
+}
+
 func TestResizeServerWaitsForAClaimOfAFreeServer(t *testing.T) {
 	ctx := context.Background()
 	n := func(v int) *int { return &v }

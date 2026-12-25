@@ -130,13 +130,16 @@ func TestReclaimRestartsReaperClock(t *testing.T) {
 		t.Fatalf("the reaper took a world claimed moments ago: deleted %v, archived %v", cl.deletedPVC, ar.archived)
 	}
 
-	// Sixteen idle days after the claim it goes, with a fresh archive.
-	now = time.Now().Add(16 * reaper.Day)
-	if _, err := r.RunOnce(ctx); err != nil {
-		t.Fatalf("RunOnce after 16 days: %v", err)
+	// Idle for longer than allowed, it goes with a fresh archive once its removal was announced.
+	start := now
+	for day := time.Duration(16); day <= 21; day++ {
+		now = start.Add(day * reaper.Day)
+		if _, err := r.RunOnce(ctx); err != nil {
+			t.Fatalf("RunOnce after %d days: %v", day, err)
+		}
 	}
 	if len(ar.archived) != 1 || len(cl.deletedPVC) != 1 {
-		t.Fatalf("after 16 idle days: archived %v, deleted %v; want one new archive, then the delete", ar.archived, cl.deletedPVC)
+		t.Fatalf("after 21 idle days: archived %v, deleted %v; want one new archive, then the delete", ar.archived, cl.deletedPVC)
 	}
 	var owner sql.NullString
 	var newest string
@@ -149,6 +152,93 @@ func TestReclaimRestartsReaperClock(t *testing.T) {
 	}
 	if owner.Valid || newest != ar.archived[0] {
 		t.Fatalf("owner = %v, newest backup = %q; want released and %q", owner, newest, ar.archived[0])
+	}
+}
+
+func TestIdleWorldAndBackupsSurviveTimeNobodyCouldUse(t *testing.T) {
+	ctx := context.Background()
+	sfx := suffix(t)
+	name, backupID := "notice-"+sfx, "bk-notice-"+sfx
+	start := time.Now().Truncate(time.Second)
+	owner := newUser(t, "user", "notice")
+	seedOwnedServer(t, name, owner.ID, false)
+	mustExec(t, `UPDATE servers SET last_active_at = $2, claimed_at = $2 WHERE name = $1`, name, start.Add(-40*reaper.Day))
+	mustExec(t, `INSERT INTO world_backups (id, server_name, former_owner, backup_ref, size_bytes, reason, status, created_at, expires_at)
+		VALUES ($1, $2, $3, $4, 7, 'manual', 'present', $5, $6)`,
+		backupID, name, owner.ID, "/archives/"+backupID+".tar.gz", start.Add(-20*reaper.Day), start.Add(10*reaper.Day))
+
+	now, unsynced := start, false
+	cl := &reclaimCluster{name: name}
+	r := &reaper.Reaper{Cfg: reaper.DefaultConfig(), Store: reaper.NewPGStore(db), Cluster: cl, Archiver: &reclaimArchiver{},
+		Now: func() time.Time { return now }, ClockUnsynced: func() bool { return unsynced }}
+	for _, step := range []struct {
+		day                   time.Duration
+		teamMode, unsynced    bool
+		worldGone, backupGone bool
+		why                   string
+	}{
+		{day: 0, teamMode: true, why: "team mode keeps idle worlds"},
+		{day: 1, why: "the switch to community mode only announces the removal"},
+		{day: 3, why: "the notice period is still running"},
+		{day: 33, unsynced: true, why: "the host was off for a month"},
+		{day: 35, unsynced: true, why: "the clock has not been synchronized since the return"},
+		{day: 36, backupGone: true, why: "backups expire again a day after that; the world has a new notice period"},
+		{day: 38, backupGone: true, why: "the new notice period is still running"},
+		{day: 40, worldGone: true, backupGone: true, why: "the notice period after the return is over"},
+	} {
+		now, r.Cfg.KeepIdle, unsynced = start.Add(step.day*reaper.Day), step.teamMode, step.unsynced
+		if _, err := r.RunOnce(ctx); err != nil {
+			t.Fatalf("day %d: %v", step.day, err)
+		}
+		var status string
+		if err := db.QueryRowContext(ctx, `SELECT status FROM world_backups WHERE id = $1`, backupID).Scan(&status); err != nil {
+			t.Fatal(err)
+		}
+		if worldGone, backupGone := len(cl.deletedPVC) > 0, status != "present"; worldGone != step.worldGone || backupGone != step.backupGone {
+			t.Fatalf("day %d (%s): world gone = %v, backup gone = %v; want %v and %v",
+				step.day, step.why, worldGone, backupGone, step.worldGone, step.backupGone)
+		}
+	}
+}
+
+func TestFirstReaperRunAfterAClockJumpKeepsBackups(t *testing.T) {
+	_, fresh := setupRepository(t)
+	installed := time.Now()
+	asOf, err := reaper.NewPGStore(fresh).BeginRun(context.Background(), installed.Add(200*reaper.Day), false)
+	if err != nil {
+		t.Fatalf("BeginRun: %v", err)
+	}
+	if asOf.After(installed.Add(reaper.Day)) {
+		t.Fatalf("backups expire as of %s; want the day of the installation, %s", asOf, installed)
+	}
+}
+
+func TestPlayerListEditOutdatesTheReaperArchive(t *testing.T) {
+	ctx := context.Background()
+	st := reaper.NewPGStore(db)
+	for action, current := range map[string]bool{
+		"access.kick": true, "access.whitelist.add": false, "access.whitelist.remove": false,
+		"access.ban.ban": false, "access.ban.pardon": false,
+		"access.permission.set": false, "access.group.add": false,
+	} {
+		t.Run(action, func(t *testing.T) {
+			name, now := "lists-"+suffix(t), time.Now()
+			if _, err := db.ExecContext(ctx, `INSERT INTO servers (name) VALUES ($1)`, name); err != nil {
+				t.Fatalf("seed server: %v", err)
+			}
+			if err := st.InsertBackup(ctx, reaper.BackupRecord{
+				ID: "bk-" + name, ServerName: name, BackupRef: "/archives/" + name + ".tar.gz", SizeBytes: 10,
+				Reason: "released", TakenAt: now.Add(-time.Hour), ExpiresAt: now.Add(90 * reaper.Day),
+			}); err != nil {
+				t.Fatalf("InsertBackup: %v", err)
+			}
+			if err := repo.Audit(ctx, api.AuditEntry{Actor: "pgint", Source: "external", Action: action, ServerName: name}); err != nil {
+				t.Fatalf("Audit: %v", err)
+			}
+			if _, ok, err := st.FreshBackup(ctx, name, now.Add(-reaper.Day)); err != nil || ok != current {
+				t.Fatalf("FreshBackup = (%v, %v); want %v", ok, err, current)
+			}
+		})
 	}
 }
 
@@ -231,7 +321,7 @@ func TestBackupReadBack(t *testing.T) {
 	if f, ok, err := st.FreshBackup(ctx, name, now.Add(-reaper.Day)); err != nil || !ok || f.ID != older || f.SHA256 != "aa" {
 		t.Fatalf("FreshBackup after corruption = (%+v, %v, %v); want the intact %s", f, ok, err, older)
 	}
-	if err := repo.Audit(ctx, api.AuditEntry{Actor: "pgint", Source: "external", Action: "file.write", ServerName: name}); err != nil {
+	if err := repo.Audit(ctx, api.AuditEntry{Actor: "pgint", Source: "external", Action: "file.write", ServerName: name + ":world/level.dat"}); err != nil {
 		t.Fatalf("Audit: %v", err)
 	}
 	if f, ok, err := st.FreshBackup(ctx, name, now.Add(-reaper.Day)); err != nil || ok {
@@ -292,8 +382,8 @@ func TestBackupReadBack(t *testing.T) {
 	if l := live(); !l["/archives/"+older+".tar.gz"] || !l["/archives/"+newer+".tar.gz"] {
 		t.Fatalf("live refs miss a present backup")
 	}
-	if err := st.MarkBackupDeleted(ctx, newer, now); err != nil {
-		t.Fatalf("MarkBackupDeleted: %v", err)
+	if deleted, err := st.DeleteBackup(ctx, newer, now, func() error { return nil }); err != nil || !deleted {
+		t.Fatalf("DeleteBackup = (%v, %v), want it deleted", deleted, err)
 	}
 	if l := live(); l["/archives/"+newer+".tar.gz"] || !l["/archives/"+older+".tar.gz"] {
 		t.Fatalf("live refs after deleting %s still claim its archive", newer)
@@ -318,8 +408,11 @@ func (c *stubRestoreCluster) EnsureWorldVolume(_ context.Context, name string) e
 	return nil
 }
 
-func (c *stubRestoreCluster) AcquireMaintenance(context.Context, string, string) error { return nil }
-func (c *stubRestoreCluster) ReleaseMaintenance(context.Context, string) error         { return nil }
+func (c *stubRestoreCluster) AcquireMaintenance(context.Context, string, string) (string, error) {
+	return "", nil
+}
+
+func (c *stubRestoreCluster) ReleaseMaintenance(context.Context, string, string) error { return nil }
 
 type stubRestorer struct{ refs []string }
 
@@ -368,7 +461,7 @@ func TestInternalRestoreScopesBackupsToCurrentOwner(t *testing.T) {
 	}
 
 	restorer.refs, cl.ensured = nil, nil
-	if _, err := db.ExecContext(ctx, `UPDATE servers SET owner_id = NULL WHERE name = $1`, name); err != nil {
+	if err := reaper.NewPGStore(db).ReleaseWorld(ctx, name, now, func(string) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if w := call(); w.Code != http.StatusNotFound || len(restorer.refs) != 0 {
@@ -484,8 +577,8 @@ func TestBackupEvictionPrefersHeaviestOwner(t *testing.T) {
 		t.Fatalf("eviction order = %v, want %v", order, want)
 	}
 
-	if _, err := db.ExecContext(ctx, `UPDATE servers SET last_active_at = $2 WHERE name = $1`,
-		srvHeavy, now.Add(-20*reaper.Day)); err != nil {
+	if _, err := db.ExecContext(ctx, `UPDATE servers SET last_active_at = $2, idle_notice_at = $3 WHERE name = $1`,
+		srvHeavy, now.Add(-20*reaper.Day), now.Add(-5*reaper.Day)); err != nil {
 		t.Fatalf("age %s: %v", srvHeavy, err)
 	}
 	cfg := reaper.DefaultConfig()

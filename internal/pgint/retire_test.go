@@ -5,6 +5,7 @@ package pgint
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -35,20 +36,20 @@ func TestRetiringServerIsNotClaimable(t *testing.T) {
 	seedOwnedServer(t, mine, u.ID, false)
 	seedOwnedServer(t, mineRetiring, u.ID, false)
 	seedOwnedServer(t, theirs, other.ID, false)
-	released, err := repo.RequestRetire(ctx, freeRetiring, false)
+	released, err := repo.RequestRetire(ctx, freeRetiring, false, false)
 	if err != nil {
 		t.Fatalf("RequestRetire(%s): %v", freeRetiring, err)
 	}
-	deleting, err := repo.RequestRetire(ctx, mineRetiring, true)
+	deleting, err := repo.RequestRetire(ctx, mineRetiring, true, false)
 	if err != nil {
 		t.Fatalf("RequestRetire(%s): %v", mineRetiring, err)
 	}
-	if _, err := repo.RequestRetire(ctx, theirs, false); err != nil {
+	if _, err := repo.RequestRetire(ctx, theirs, false, false); err != nil {
 		t.Fatalf("RequestRetire(%s): %v", theirs, err)
 	}
 
-	if ok, err := repo.ClaimServer(ctx, freeRetiring, u.ID); err != nil || ok {
-		t.Fatalf("claiming a server being released = (%v, %v), want (false, nil)", ok, err)
+	if ok, err := repo.ClaimServer(ctx, freeRetiring, u.ID); err == nil || ok || !strings.Contains(err.Error(), "given up") {
+		t.Fatalf("claiming a server being released = (%v, %v), want a refusal that names the release", ok, err)
 	}
 	if o := serverOwner(t, freeRetiring); o != "" {
 		t.Fatalf("the refused claim left owner %q", o)
@@ -106,6 +107,160 @@ func TestRetiringServerIsNotClaimable(t *testing.T) {
 		if err := repo.CancelRetire(ctx, n, true); err != nil {
 			t.Fatalf("CancelRetire(%s): %v", n, err)
 		}
+	}
+}
+
+func TestCancellingForADeletedOwnerLeavesTheServerClaimable(t *testing.T) {
+	ctx := context.Background()
+	gone := newUser(t, "user", "rtgone")
+	name := "rrg-" + suffix(t)
+	seedOwnedServer(t, name, gone.ID, false)
+	if err := repo.DeleteUser(ctx, gone.ID, "pgint", func(context.Context, string) error { return nil }); err != nil {
+		t.Fatalf("DeleteUser: %v", err)
+	}
+	if err := repo.CancelRetire(ctx, name, true); err != nil {
+		t.Fatalf("CancelRetire: %v", err)
+	}
+	if owner := serverOwner(t, name); owner != "" {
+		t.Fatalf("the kept server still belongs to the deleted account %s", owner)
+	}
+}
+
+func TestAccountWithProtectedServersCannotBeDeleted(t *testing.T) {
+	ctx := context.Background()
+	u := newUser(t, "user", "rtprot")
+	name := "rrp-" + suffix(t)
+	seedOwnedServer(t, name, u.ID, false)
+	mustExec(t, `UPDATE servers SET protected = true WHERE name = $1`, name)
+	deleteUser := func() error {
+		return repo.DeleteUser(ctx, u.ID, "pgint", func(context.Context, string) error { return nil })
+	}
+	if err := deleteUser(); err == nil || !strings.Contains(err.Error(), name) {
+		t.Fatalf("DeleteUser = %v, want a refusal that names %s", err, name)
+	}
+	if at, _ := retireColumns(t, name); at.Valid || serverOwner(t, name) != u.ID {
+		t.Fatalf("the refused deletion queued the protected server for removal")
+	}
+	mustExec(t, `UPDATE servers SET protected = false WHERE name = $1`, name)
+	if err := deleteUser(); err != nil {
+		t.Fatalf("DeleteUser without protection: %v", err)
+	}
+}
+
+func TestEndedAccountsReceiveNoServers(t *testing.T) {
+	ctx := context.Background()
+	disabled, deleted := newUser(t, "user", "rtoff"), newUser(t, "user", "rtdel")
+	mustExec(t, `UPDATE users SET disabled = true WHERE id = $1`, disabled.ID)
+	mustExec(t, `UPDATE users SET deleted_at = now() WHERE id = $1`, deleted.ID)
+	free := "rrn-" + suffix(t)
+	mustExec(t, `INSERT INTO servers (name, cached_cpu_milli, cached_memory_mb, cached_storage_mb) VALUES ($1, 100, 128, 1)`, free)
+	size := api.ResourceSpec{CPUMilli: 100, MemoryMB: 128, StorageMB: 1}
+	for _, u := range []*api.UserView{disabled, deleted} {
+		if ok, err := repo.ClaimServer(ctx, free, u.ID); err == nil || ok {
+			t.Errorf("claim by %s = (%v, %v), want a refusal", u.Username, ok, err)
+		}
+		if _, _, err := repo.AssignServer(ctx, free, u.ID, nil, size, true); !errors.Is(err, api.ErrUnknownAssignee) {
+			t.Errorf("assignment to %s = %v, want %v", u.Username, err, api.ErrUnknownAssignee)
+		}
+	}
+	if owner := serverOwner(t, free); owner != "" {
+		t.Fatalf("the server went to the ended account %s", owner)
+	}
+}
+
+func TestEitherTheCancelOrTheRemovalWins(t *testing.T) {
+	ctx := context.Background()
+	st := reaper.NewPGStore(db)
+	u := newUser(t, "user", "rtrace")
+	name := "rrc-" + suffix(t)
+	seedOwnedServer(t, name, u.ID, false)
+	request := func() reaper.Candidate {
+		t.Helper()
+		if _, err := repo.RequestRetire(ctx, name, true, false); err != nil {
+			t.Fatalf("RequestRetire: %v", err)
+		}
+		c, ok, err := st.ActiveServer(ctx, name)
+		if err != nil || !ok {
+			t.Fatalf("ActiveServer = (%+v, %v, %v)", c, ok, err)
+		}
+		return c
+	}
+
+	seen := request()
+	if err := repo.CancelRetire(ctx, name, true); err != nil {
+		t.Fatalf("CancelRetire: %v", err)
+	}
+	if err := st.StartRemoval(ctx, seen); !errors.Is(err, reaper.ErrNotQuiet) {
+		t.Fatalf("StartRemoval after the cancel = %v, want ErrNotQuiet", err)
+	}
+	if err := st.DeleteServerRow(ctx, name, mustNow()); !errors.Is(err, reaper.ErrNotQuiet) {
+		t.Fatalf("DeleteServerRow after the cancel = %v, want ErrNotQuiet", err)
+	}
+
+	seen = request()
+	if err := st.StartRemoval(ctx, seen); err != nil {
+		t.Fatalf("StartRemoval: %v", err)
+	}
+	if err := repo.CancelRetire(ctx, name, true); !errors.Is(err, api.ErrRemovalStarted) {
+		t.Fatalf("CancelRetire after the removal started = %v, want ErrRemovalStarted", err)
+	}
+	if err := st.StartRemoval(ctx, seen); err != nil {
+		t.Fatalf("StartRemoval by the next run after an interruption: %v", err)
+	}
+	if err := st.DeleteServerRow(ctx, name, mustNow()); err != nil {
+		t.Fatalf("DeleteServerRow: %v", err)
+	}
+}
+
+func TestInterruptedRemovalHoldsOnlyUntilTheServerIsUsedAgain(t *testing.T) {
+	ctx := context.Background()
+	st := reaper.NewPGStore(db)
+	admin := newUser(t, "owner", "rtmark-admin")
+	u, next := newUser(t, "user", "rtmark"), newUser(t, "user", "rtmark-next")
+	name := "rrm-" + suffix(t)
+	seedOwnedServer(t, name, u.ID, false)
+	idle, ok, err := st.ActiveServer(ctx, name)
+	if err != nil || !ok {
+		t.Fatalf("ActiveServer = (%+v, %v, %v)", idle, ok, err)
+	}
+	if err := st.StartRemoval(ctx, idle); err != nil {
+		t.Fatalf("StartRemoval: %v", err)
+	}
+
+	size := api.ResourceSpec{CPUMilli: 100, MemoryMB: 128, StorageMB: 1}
+	if _, _, err := repo.AssignServer(ctx, name, next.ID, nil, size, true); !errors.Is(err, api.ErrAssignRetiring) {
+		t.Fatalf("assignment while the world is being removed = %v, want ErrAssignRetiring", err)
+	}
+	if _, err := repo.SetServerProtected(ctx, name, true, admin.ID); !errors.Is(err, api.ErrRemovalStarted) {
+		t.Fatalf("protection while the world is being removed = %v, want ErrRemovalStarted", err)
+	}
+	free := "rrf-" + suffix(t)
+	seedOwnerless(t, free, 128)
+	idle, ok, err = st.ActiveServer(ctx, free)
+	if err != nil || !ok {
+		t.Fatalf("ActiveServer = (%+v, %v, %v)", idle, ok, err)
+	}
+	if err := st.StartRemoval(ctx, idle); err != nil {
+		t.Fatalf("StartRemoval of a server without an owner: %v", err)
+	}
+	if ok, err := repo.ClaimServer(ctx, free, next.ID); err == nil || ok || !strings.Contains(err.Error(), "given up") {
+		t.Fatalf("claim while the world is being removed = (%v, %v), want a refusal that names the removal", ok, err)
+	}
+
+	if err := repo.RecordActivity(ctx, []string{name}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.RequestRetire(ctx, name, true, false); err != nil {
+		t.Fatalf("RequestRetire: %v", err)
+	}
+	if err := repo.CancelRetire(ctx, name, true); err != nil {
+		t.Fatalf("CancelRetire of a new request after an older interrupted removal: %v", err)
+	}
+	if _, err := repo.SetServerProtected(ctx, name, true, admin.ID); err != nil {
+		t.Fatalf("protection after the server was used again: %v", err)
+	}
+	if _, _, err := repo.AssignServer(ctx, name, next.ID, nil, size, true); err != nil {
+		t.Fatalf("assignment after the server was used again: %v", err)
 	}
 }
 
@@ -169,10 +324,10 @@ func TestRetirementThroughTheReaper(t *testing.T) {
 		mustExec(t, `INSERT INTO server_allowlist (server_name, mc_uuid) VALUES ($1, $2)`, n, testUUID(t))
 		cl.uids[n] = "uid-" + n
 	}
-	if _, err := repo.RequestRetire(ctx, given, false); err != nil {
+	if _, err := repo.RequestRetire(ctx, given, false, false); err != nil {
 		t.Fatalf("RequestRetire(%s): %v", given, err)
 	}
-	if _, err := repo.RequestRetire(ctx, doomed, true); err != nil {
+	if _, err := repo.RequestRetire(ctx, doomed, true, false); err != nil {
 		t.Fatalf("RequestRetire(%s): %v", doomed, err)
 	}
 

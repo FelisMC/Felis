@@ -30,20 +30,40 @@ func TestProtectedServersAndCollaboratorsPGContract(t *testing.T) {
 			t.Fatalf("SeedServer(%s): %v", n, err)
 		}
 	}
-	if _, _, err := repo.AssignServer(ctx, protSrv, srvOwner.ID, api.ResourceSpec{CPUMilli: 100, MemoryMB: 128, StorageMB: 1}, true); err != nil {
+	if _, _, err := repo.AssignServer(ctx, protSrv, srvOwner.ID, nil, api.ResourceSpec{CPUMilli: 100, MemoryMB: 128, StorageMB: 1}, true); err != nil {
 		t.Fatalf("AssignServer(prot): %v", err)
 	}
-	if _, _, err := repo.AssignServer(ctx, openSrv, opUser.ID, api.ResourceSpec{CPUMilli: 100, MemoryMB: 128, StorageMB: 1}, true); err != nil {
+	if _, _, err := repo.AssignServer(ctx, openSrv, opUser.ID, nil, api.ResourceSpec{CPUMilli: 100, MemoryMB: 128, StorageMB: 1}, true); err != nil {
 		t.Fatalf("AssignServer(open): %v", err)
 	}
 
-	if err := repo.SetServerProtected(ctx, protSrv, true); err != nil {
-		t.Fatalf("SetServerProtected(true): %v", err)
+	if _, err := repo.RequestRetire(ctx, protSrv, false, false); err != nil {
+		t.Fatalf("RequestRetire: %v", err)
 	}
-	if err := repo.SetServerProtected(ctx, freeProt, true); err != nil {
-		t.Fatalf("SetServerProtected(freeProt): %v", err)
+	next := time.Now().Add(time.Hour)
+	nightly := newSchedule(protSrv, srvOwner.ID, api.StepBackup, &next)
+	nightly.AuthorID = admin.ID
+	mustCreateSchedule(t, nightly)
+
+	if withdrawn, err := repo.SetServerProtected(ctx, protSrv, true, owner.ID); err != nil || !withdrawn {
+		t.Fatalf("SetServerProtected(true) = (%v, %v), want the pending release withdrawn", withdrawn, err)
 	}
-	if err := repo.SetServerProtected(ctx, "pg-missing-"+sfx, true); !errors.Is(err, api.ErrNotFound) {
+	if rec, err := repo.ServerByName(ctx, protSrv); err != nil || rec.Retire != nil || !rec.Protected || rec.OwnerID != srvOwner.ID {
+		t.Fatalf("server after protecting it = (%+v, %v), want it kept by its owner", rec, err)
+	}
+	due, err := repo.DueSchedules(ctx, next.Add(time.Minute))
+	if err != nil {
+		t.Fatalf("DueSchedules: %v", err)
+	}
+	for _, d := range due {
+		if d.Server == protSrv && d.AuthorLostAccess {
+			t.Fatal("protecting the server left its nightly backup with an author who may no longer manage it")
+		}
+	}
+	if withdrawn, err := repo.SetServerProtected(ctx, freeProt, true, owner.ID); err != nil || withdrawn {
+		t.Fatalf("SetServerProtected(freeProt) = (%v, %v)", withdrawn, err)
+	}
+	if _, err := repo.SetServerProtected(ctx, "pg-missing-"+sfx, true, owner.ID); !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("SetServerProtected(missing) = %v, want ErrNotFound", err)
 	}
 
@@ -91,8 +111,8 @@ func TestProtectedServersAndCollaboratorsPGContract(t *testing.T) {
 		t.Fatalf("CollaboratorCandidates(pa_) = %+v, %v; an underscore must match only itself", literal, err)
 	}
 	addr := "hidden-" + sfx + "@candidate.test"
-	if err := repo.SetUserEmail(ctx, srvOwner.ID, addr); err != nil {
-		t.Fatalf("SetUserEmail: %v", err)
+	if err := repo.ChangeOwnEmail(ctx, srvOwner.ID, addr, api.SignInSupport{}); err != nil {
+		t.Fatalf("ChangeOwnEmail: %v", err)
 	}
 	if part, err := repo.CollaboratorCandidates(ctx, protSrv, "@candidate.test", 200); err != nil || len(part) != 0 {
 		t.Fatalf("CollaboratorCandidates(part of an email) = %+v, %v; want none", part, err)
@@ -130,8 +150,11 @@ func TestProtectedServersAndCollaboratorsPGContract(t *testing.T) {
 	}
 
 	// Unclaimed protected server cannot be claimed even with quota.
-	if ok, err := repo.ClaimServer(ctx, freeProt, mgrUser.ID); err != nil || ok {
-		t.Fatalf("ClaimServer(protected) = %v, %v; want false, nil", ok, err)
+	if ok, err := repo.ClaimServer(ctx, freeProt, mgrUser.ID); err == nil || ok || !strings.Contains(err.Error(), "protected") {
+		t.Fatalf("ClaimServer(protected) = %v, %v; want a refusal that names the protection", ok, err)
+	}
+	if _, err := repo.RequestRetire(ctx, protSrv, false, false); !errors.Is(err, api.ErrConflict) {
+		t.Fatalf("RequestRetire after the server became protected = %v, want ErrConflict", err)
 	}
 
 	// On a protected server, PatchServerPorts admits its owner and managers and refuses operators and unrelated accounts.
@@ -189,8 +212,8 @@ func TestProtectedServersAndCollaboratorsPGContract(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BackupsForUser(previous owner): %v", err)
 	}
-	if len(prevBackups) != 0 {
-		t.Fatalf("BackupsForUser leaked a protected server's backup to its previous owner: %+v", prevBackups)
+	if len(prevBackups) != 1 || prevBackups[0].ID != bProtPrev {
+		t.Fatalf("BackupsForUser(previous owner) = %+v, want only their own %s", prevBackups, bProtPrev)
 	}
 
 	// Claiming/Assigning/Seeding/Deleting clears collaborators cleanly.
@@ -201,11 +224,11 @@ func TestProtectedServersAndCollaboratorsPGContract(t *testing.T) {
 		t.Fatalf("deleted user retained collaborator role %q", role)
 	}
 
-	if err := repo.SetServerProtected(ctx, protSrv, false); err != nil {
+	if _, err := repo.SetServerProtected(ctx, protSrv, false, owner.ID); err != nil {
 		t.Fatal(err)
 	}
 	newOwner := newUser(t, "user", "no-"+sfx)
-	if _, _, err := repo.AssignServer(ctx, protSrv, newOwner.ID, api.ResourceSpec{CPUMilli: 100, MemoryMB: 128, StorageMB: 1}, true); err != nil {
+	if _, _, err := repo.AssignServer(ctx, protSrv, newOwner.ID, nil, api.ResourceSpec{CPUMilli: 100, MemoryMB: 128, StorageMB: 1}, true); err != nil {
 		t.Fatalf("AssignServer(clear collab): %v", err)
 	}
 	if list, err := repo.ServerCollaborators(ctx, protSrv); err != nil || len(list) != 0 {
@@ -215,7 +238,7 @@ func TestProtectedServersAndCollaboratorsPGContract(t *testing.T) {
 	if _, err := repo.UpsertServerCollaborator(ctx, freeProt, opUser.ID, api.CollabRoleOperator, owner.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.SetServerProtected(ctx, freeProt, false); err != nil {
+	if _, err := repo.SetServerProtected(ctx, freeProt, false, owner.ID); err != nil {
 		t.Fatal(err)
 	}
 	if ok, err := repo.ClaimServer(ctx, freeProt, newOwner.ID); err != nil || !ok {

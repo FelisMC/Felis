@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"testing"
@@ -71,11 +72,20 @@ func TestJobsRoleRunsTheBackupAndReaperJobsAndReadsNoCredentials(t *testing.T) {
 			return nil
 		}},
 		{"list servers", func() error { _, err := st.ListActiveServers(ctx); return err }},
+		{"mark a removal as started", func() error {
+			c, found, err := st.ActiveServer(ctx, retiring)
+			if err != nil || !found {
+				return fmt.Errorf("ActiveServer = (found %v, %v)", found, err)
+			}
+			return st.StartRemoval(ctx, c)
+		}},
 		{"record a backup", func() error {
 			return st.InsertBackup(ctx, reaper.BackupRecord{ID: bk, ServerName: idle, FormerOwner: u.ID,
 				BackupRef: "/archives/" + bk + ".tar.gz", SizeBytes: 1, Reason: "inactive_15d", ExpiresAt: now.Add(time.Hour)})
 		}},
 		{"find a fresh backup", func() error { _, _, err := st.FreshBackup(ctx, idle, now.Add(-time.Hour)); return err }},
+		{"record the run", func() error { _, err := st.BeginRun(ctx, now, false); return err }},
+		{"announce the removal", func() error { return st.SetIdleNotice(ctx, idle, now) }},
 		{"warn three days ahead", func() error { return st.MarkWarned(ctx, idle, reaper.Tier3d, now) }},
 		{"warn one day ahead", func() error { return st.MarkWarned(ctx, idle, reaper.Tier1d, now) }},
 		{"restart the idle clock", func() error { return st.RestartClock(ctx, idle, now) }},
@@ -87,7 +97,7 @@ func TestJobsRoleRunsTheBackupAndReaperJobsAndReadsNoCredentials(t *testing.T) {
 		{"mark a backup verified", func() error { return st.MarkBackupVerified(ctx, bk, "", now) }},
 		{"mark a backup corrupt", func() error { return st.MarkBackupCorrupt(ctx, bk, now) }},
 		{"list live archives", func() error { _, err := st.LiveBackupRefs(ctx); return err }},
-		{"mark a backup deleted", func() error { return st.MarkBackupDeleted(ctx, bk, now) }},
+		{"delete a backup", func() error { _, err := st.DeleteBackup(ctx, bk, now, func() error { return nil }); return err }},
 		{"release an idle world", func() error { return st.ReleaseWorld(ctx, idle, now, func(string) error { return nil }) }},
 		{"delete a retired server", func() error { return st.DeleteServerRow(ctx, retiring, now) }},
 		{"write the audit log", func() error {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"felis.lolicon.best/internal/api"
+	"felis.lolicon.best/internal/reaper"
 )
 
 func seedOwnedServer(t *testing.T, name, ownerID string, deleted bool) {
@@ -202,6 +203,89 @@ func TestHostRecoveryKeepsTheOwnersEmailUnlessItIsReplaced(t *testing.T) {
 		if passwordLeft || totpLeft {
 			t.Errorf("%s: password left=%v, authenticator left=%v; the reset must drop both", tc.name, passwordLeft, totpLeft)
 		}
+	}
+}
+
+func TestHostRecoveryEndsTheOwnersExistingAccess(t *testing.T) {
+	ctx := context.Background()
+	sfx, now := suffix(t), mustNow()
+	ownerID, name, device := "usr-ac-"+sfx, "access-owner-"+sfx, "device-"+sfx
+	if err := repo.UpsertOwner(ctx, ownerID, name, ""); err != nil {
+		t.Fatalf("UpsertOwner: %v", err)
+	}
+	session := newSession(t, ownerID, "recovery", now.Add(time.Hour))
+	_, key := newKey(t, ownerID, "recovery", nil)
+	if err := repo.UpsertTrustedDevice(ctx, ownerID, device, now, now.Add(time.Hour), 10); err != nil {
+		t.Fatalf("UpsertTrustedDevice: %v", err)
+	}
+
+	if err := repo.UpsertOwner(ctx, "usr-ignored-"+sfx, name, ""); err != nil {
+		t.Fatalf("UpsertOwner as recovery: %v", err)
+	}
+	if _, err := repo.SessionUser(ctx, session, now); !errors.Is(err, api.ErrNotFound) {
+		t.Errorf("session after the recovery = %v, want ErrNotFound", err)
+	}
+	if _, _, err := repo.APITokenUser(ctx, key, now); !errors.Is(err, api.ErrNotFound) {
+		t.Errorf("API key after the recovery = %v, want ErrNotFound", err)
+	}
+	if active, err := repo.IsTrustedDeviceActive(ctx, ownerID, device, now); err != nil || active {
+		t.Errorf("remembered device after the recovery = %v, %v; want it forgotten", active, err)
+	}
+}
+
+func TestUsernamesIgnoreCaseWhileOlderPairsKeepTheirOwn(t *testing.T) {
+	ctx := context.Background()
+	sfx := suffix(t)
+	lower, upper := "mixed-"+sfx, strings.ToUpper("mixed-"+sfx)
+	mustExec(t, `INSERT INTO users (id, username, role) VALUES ($1, $1, 'user'), ($2, $2, 'user')`, lower, upper)
+	for _, name := range []string{lower, upper} {
+		if u, err := repo.UserByUsername(ctx, name); err != nil || u.ID != name {
+			t.Errorf("sign-in as %s = %+v, %v; want that account", name, u, err)
+		}
+	}
+
+	solo := newUser(t, "user", "solo")
+	shouted := strings.ToUpper(solo.Username)
+	if u, err := repo.UserByUsername(ctx, shouted); err != nil || u.ID != solo.ID {
+		t.Errorf("sign-in as %s = %+v, %v; want %s", shouted, u, err, solo.Username)
+	}
+	if _, err := repo.CreateUser(ctx, api.CreateUserInput{Username: shouted, Role: "user"}, "pgint"); !errors.Is(err, api.ErrConflict) {
+		t.Errorf("creating %s beside %s = %v, want ErrConflict", shouted, solo.Username, err)
+	}
+	if err := repo.InsertOperator(ctx, "usr-op-"+sfx, shouted, ""); !errors.Is(err, api.ErrConflict) {
+		t.Errorf("creating the operator %s beside %s = %v, want ErrConflict", shouted, solo.Username, err)
+	}
+	other := newUser(t, "user", "renamed")
+	if _, err := repo.UpdateUser(ctx, other.ID, api.UpdateUserInput{Username: &shouted}, "pgint"); !errors.Is(err, api.ErrConflict) {
+		t.Errorf("renaming to %s beside %s = %v, want ErrConflict", shouted, solo.Username, err)
+	}
+	if _, err := repo.UpdateUser(ctx, solo.ID, api.UpdateUserInput{Username: &shouted}, "pgint"); err != nil {
+		t.Errorf("changing the case of the own name: %v", err)
+	}
+}
+
+func TestAQuotaSavedFromAnOldPageKeepsTheNewerOne(t *testing.T) {
+	ctx := context.Background()
+	u := newUser(t, "user", "quota-stale")
+	opened, err := repo.GetQuotas(ctx, u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	memory, servers := 4096, 6
+	saved, err := repo.SetQuotas(ctx, u.ID, api.QuotaInput{MaxMemoryMB: &memory, Revision: opened.Revision}, "pgint")
+	if err != nil {
+		t.Fatalf("first save: %v", err)
+	}
+	if _, err := repo.SetQuotas(ctx, u.ID, api.QuotaInput{MaxServers: &servers, Revision: opened.Revision}, "pgint"); !errors.Is(err, api.ErrConflict) {
+		t.Fatalf("second save from the same page = %v, want ErrConflict", err)
+	}
+	stored, err := repo.GetQuotas(ctx, u.ID)
+	if err != nil || stored.MaxMemoryMB == nil || *stored.MaxMemoryMB != memory || stored.MaxServers != nil {
+		t.Fatalf("stored quota = %+v, %v; want only the first save", stored, err)
+	}
+	both := api.QuotaInput{MaxMemoryMB: &memory, MaxServers: &servers, Revision: saved.Revision}
+	if _, err := repo.SetQuotas(ctx, u.ID, both, "pgint"); err != nil {
+		t.Fatalf("save on top of the present quota: %v", err)
 	}
 }
 
@@ -430,10 +514,102 @@ func TestCrossingMigrationsDoNotDeadlock(t *testing.T) {
 	if err := hold.Commit(); err != nil {
 		t.Fatalf("release lanes: %v", err)
 	}
+	redeemed, refused := 0, 0
 	for i := 0; i < 2; i++ {
-		if err := <-errs; err != nil {
+		switch err := <-errs; {
+		case err == nil:
+			redeemed++
+		case errors.Is(err, api.ErrLinkCodeInvalid):
+			refused++
+		default:
 			t.Fatalf("crossing redeem: %v", err)
 		}
+	}
+	if redeemed != 1 || refused != 1 {
+		t.Fatalf("crossing redeems: %d redeemed, %d refused; want 1 and 1", redeemed, refused)
+	}
+	var survivor string
+	if err := db.QueryRow(`SELECT id FROM users WHERE id IN ($1, $2) AND NOT disabled AND deleted_at IS NULL`,
+		x.ID, y.ID).Scan(&survivor); err != nil {
+		t.Fatalf("read the remaining account: %v", err)
+	}
+	for _, name := range []string{"mxa-" + sfx, "mxb-" + sfx} {
+		if owner := serverOwner(t, name); owner != survivor {
+			t.Fatalf("%s belongs to %s, want the remaining account %s", name, owner, survivor)
+		}
+	}
+}
+
+func TestMigrationRedeemRefusesAnAccountRetiredMeanwhile(t *testing.T) {
+	ctx := context.Background()
+	now := mustNow()
+	for _, retired := range []string{"target", "source"} {
+		src := newUser(t, "user", "migr-src")
+		dst := newUser(t, "user", "migr-dst")
+		srv := "mrt-" + suffix(t)
+		seedOwnedServer(t, srv, src.ID, false)
+		startToCode(t, src.ID, dst.ID, "h-retired", now, now.Add(10*time.Minute))
+		gone := dst.ID
+		if retired == "source" {
+			gone = src.ID
+		}
+
+		hold := holdLane(t, gone)
+		redeemed := make(chan error, 1)
+		go func() {
+			_, _, err := repo.RedeemMigration(ctx, dst.ID, "h-retired", now)
+			redeemed <- err
+		}()
+		waitForLockWait(t, "SELECT pg_advisory_xact_lock")
+		if _, err := hold.Exec(`UPDATE users SET disabled = true, deleted_at = $2 WHERE id = $1`, gone, now); err != nil {
+			t.Fatalf("retire the %s: %v", retired, err)
+		}
+		if err := hold.Commit(); err != nil {
+			t.Fatalf("retire the %s commit: %v", retired, err)
+		}
+		if err := <-redeemed; !errors.Is(err, api.ErrLinkCodeInvalid) {
+			t.Fatalf("redeem behind the removal of the %s = %v, want ErrLinkCodeInvalid", retired, err)
+		}
+		if owner := serverOwner(t, srv); owner != src.ID {
+			t.Fatalf("redeem behind the removal of the %s moved the server to %s", retired, owner)
+		}
+	}
+}
+
+func TestMigrationTakesTheBackupsAlong(t *testing.T) {
+	ctx := context.Background()
+	now := mustNow()
+	src := newUser(t, "user", "migk-src")
+	dst := newUser(t, "user", "migk-dst")
+	sfx := suffix(t)
+	srv, copyID, archiveID := "mbk-"+sfx, "bk-mig-"+sfx, "bk-mig-gone-"+sfx
+	seedOwnedServer(t, srv, src.ID, false)
+	mustExec(t, `UPDATE servers SET claimed_at = $2 WHERE name = $1`, srv, now.Add(-72*time.Hour))
+	seedWorldCopy(t, copyID, srv, src.ID, "manual", now.Add(-time.Hour), now.Add(30*24*time.Hour))
+	seedWorldCopy(t, archiveID, "mbk-gone-"+sfx, src.ID, "inactive_15d", now.Add(-time.Hour), now.Add(30*24*time.Hour))
+	startToCode(t, src.ID, dst.ID, "h-backups", now, now.Add(10*time.Minute))
+	if _, _, err := repo.RedeemMigration(ctx, dst.ID, "h-backups", now); err != nil {
+		t.Fatalf("RedeemMigration: %v", err)
+	}
+
+	if b, err := repo.LatestWorldCopy(ctx, srv); err != nil || b.ID != copyID {
+		t.Fatalf("LatestWorldCopy after the migration = (%+v, %v), want %s", b, err, copyID)
+	}
+	if list, total, err := repo.BackupsForUser(ctx, dst.ID, api.BackupListOpts{Limit: 10}); err != nil || total != 2 {
+		t.Fatalf("backups of the new owner = %+v (%d), %v; want both", list, total, err)
+	}
+	detached, _, err := repo.BackupsForUser(ctx, dst.ID, api.BackupListOpts{Detached: true, Limit: 10})
+	if err != nil || len(detached) != 1 || detached[0].ID != archiveID {
+		t.Fatalf("backups without their server = %+v, %v; want only %s", detached, err, archiveID)
+	}
+
+	lateID := "bk-mig-late-" + sfx
+	if err := reaper.NewPGStore(db).InsertBackup(ctx, reaper.BackupRecord{ID: lateID, ServerName: srv, FormerOwner: src.ID,
+		BackupRef: "/archives/" + lateID + ".tar.gz", SizeBytes: 1, Reason: "manual", ExpiresAt: now.Add(30 * 24 * time.Hour)}); err != nil {
+		t.Fatalf("record a backup that began before the migration: %v", err)
+	}
+	if b, err := repo.LatestWorldCopy(ctx, srv); err != nil || b.ID != lateID {
+		t.Fatalf("LatestWorldCopy after the late backup = (%+v, %v), want %s", b, err, lateID)
 	}
 }
 
@@ -448,9 +624,29 @@ func TestRevokeAllUserSessionsIsScoped(t *testing.T) {
 	theirs := newSession(t, other.ID, "rall-theirs", now.Add(time.Hour))
 	earlier := now.Add(-time.Hour).Truncate(time.Microsecond)
 	mustExec(t, `UPDATE sessions SET revoked_at = $2 WHERE token_hash = $1`, old, earlier)
+	_, key := newKey(t, u.ID, "rall", nil)
+	link, theirLink := "rall-link-"+suffix(t), "rall-their-link-"+suffix(t)
+	for hash, id := range map[string]string{link: u.ID, theirLink: other.ID} {
+		if err := repo.CreateSetupToken(ctx, hash, id, now.Add(time.Hour)); err != nil {
+			t.Fatalf("CreateSetupToken: %v", err)
+		}
+	}
+	redeem := func(hash string) error {
+		_, err := repo.RedeemSetupToken(ctx, hash, now, api.NewSession{TokenHash: "by-" + hash, CreatedAt: now, ExpiresAt: now.Add(time.Hour)})
+		return err
+	}
 
 	if err := repo.RevokeAllUserSessions(ctx, u.ID); err != nil {
 		t.Fatalf("RevokeAllUserSessions: %v", err)
+	}
+	if err := redeem(link); !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("sign-in link after revoke-all = %v, want ErrNotFound", err)
+	}
+	if _, _, err := repo.APITokenUser(ctx, key, now); !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("API key after revoke-all = %v, want ErrNotFound", err)
+	}
+	if err := redeem(theirLink); err != nil {
+		t.Fatalf("another account's sign-in link after revoke-all: %v", err)
 	}
 	for _, h := range []string{a, b} {
 		if _, err := repo.SessionUser(ctx, h, now); !errors.Is(err, api.ErrNotFound) {
@@ -553,15 +749,111 @@ func TestUnlinkedPlayerCannotReenterViaBindCode(t *testing.T) {
 	}
 }
 
+func TestAuthenticatorKeepsWorkingUntilItsReplacementIsConfirmed(t *testing.T) {
+	ctx := context.Background()
+	t0 := mustNow().Truncate(time.Second)
+	u := newUser(t, "admin", "pgint-totp")
+	old, first, second := []byte("old"), []byte("first"), []byte("second")
+	stage := func(secret []byte) {
+		t.Helper()
+		if err := repo.StageTOTP(ctx, u.ID, secret, t0); err != nil {
+			t.Fatalf("StageTOTP %s: %v", secret, err)
+		}
+	}
+	active := func() string {
+		t.Helper()
+		rec, err := repo.GetTOTP(ctx, u.ID)
+		if err != nil || rec.Pending {
+			t.Fatalf("GetTOTP = %+v, %v; want an enabled authenticator", rec, err)
+		}
+		return string(rec.SecretEnc)
+	}
+
+	stage(old)
+	if err := repo.ConfirmTOTP(ctx, u.ID, old, 100, t0); err != nil {
+		t.Fatalf("confirm the first authenticator: %v", err)
+	}
+	stage(first)
+	stage(second)
+	if err := repo.ConfirmTOTP(ctx, u.ID, first, 5, t0); !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("confirming a superseded secret = %v, want ErrNotFound", err)
+	}
+	if got := active(); got != "old" {
+		t.Fatalf("active secret before the replacement is confirmed = %q, want old", got)
+	}
+	if ok, err := repo.ConsumeTOTPStep(ctx, u.ID, old, 101); err != nil || !ok {
+		t.Fatalf("a code of the old authenticator = %v, %v; want it accepted", ok, err)
+	}
+	if err := repo.ConfirmTOTP(ctx, u.ID, second, 7, t0); err != nil {
+		t.Fatalf("confirm the replacement: %v", err)
+	}
+	if ok, err := repo.ConsumeTOTPStep(ctx, u.ID, old, 102); err != nil || ok {
+		t.Fatalf("a code of the replaced authenticator = %v, %v; want it refused", ok, err)
+	}
+	if got := active(); got != "second" {
+		t.Fatalf("active secret after the replacement = %q, want second", got)
+	}
+	if err := repo.ConfirmTOTP(ctx, u.ID, second, 8, t0); !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("confirming twice = %v, want ErrNotFound", err)
+	}
+}
+
+func TestConcurrentRemovalsKeepOneSignInMethod(t *testing.T) {
+	ctx := context.Background()
+	now := mustNow().Truncate(time.Second)
+	on := api.SignInSupport{Mail: true, OpensTOTP: func(string, []byte) bool { return true }}
+	u := newUser(t, "admin", "lastm")
+	mustExec(t, `UPDATE users SET email = $2, email_verified = true WHERE id = $1`, u.ID, "lastm-"+suffix(t)+"@example.net")
+	if err := repo.StageTOTP(ctx, u.ID, []byte("sealed"), now); err != nil {
+		t.Fatalf("StageTOTP: %v", err)
+	}
+	if err := repo.ConfirmTOTP(ctx, u.ID, []byte("sealed"), 1, now); err != nil {
+		t.Fatalf("ConfirmTOTP: %v", err)
+	}
+	newAddress := "lastm-" + suffix(t) + "@example.net"
+
+	hold, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = hold.Rollback() }()
+	if _, err := hold.Exec(`SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, u.ID); err != nil {
+		t.Fatalf("hold the account: %v", err)
+	}
+	errs := make(chan error, 2)
+	go func() { errs <- repo.ChangeOwnEmail(ctx, u.ID, newAddress, on) }()
+	waitForLockWait(t, "%users")
+	go func() { errs <- repo.RemoveOwnTOTP(ctx, u.ID, on) }()
+	waitForLockWaiters(t, "%users", 2)
+	if err := hold.Commit(); err != nil {
+		t.Fatalf("release the account: %v", err)
+	}
+
+	removed, refused := 0, 0
+	for range 2 {
+		switch err := <-errs; {
+		case err == nil:
+			removed++
+		case errors.Is(err, api.ErrLastLoginMethod):
+			refused++
+		default:
+			t.Fatalf("concurrent removal: %v", err)
+		}
+	}
+	if removed != 1 || refused != 1 {
+		t.Fatalf("%d removed, %d refused; want 1 and 1", removed, refused)
+	}
+}
+
 func TestUnlinkCountsAnAuthenticatorReachableByUsername(t *testing.T) {
 	ctx := context.Background()
 	t0 := mustNow().Truncate(time.Second)
 	withTOTP := func(userID string) {
 		t.Helper()
-		if err := repo.UpsertPendingTOTP(ctx, userID, []byte("sealed"), t0); err != nil {
-			t.Fatalf("UpsertPendingTOTP: %v", err)
+		if err := repo.StageTOTP(ctx, userID, []byte("sealed"), t0); err != nil {
+			t.Fatalf("StageTOTP: %v", err)
 		}
-		if err := repo.ConfirmTOTP(ctx, userID, 1, t0); err != nil {
+		if err := repo.ConfirmTOTP(ctx, userID, []byte("sealed"), 1, t0); err != nil {
 			t.Fatalf("ConfirmTOTP: %v", err)
 		}
 	}
@@ -572,7 +864,8 @@ func TestUnlinkCountsAnAuthenticatorReachableByUsername(t *testing.T) {
 		t.Fatalf("LinkAccount: %v", err)
 	}
 	withTOTP(named.ID)
-	if err := repo.UnlinkOwnAccount(ctx, named.ID, namedUUID, ""); err != nil {
+	on := api.SignInSupport{OpensTOTP: func(string, []byte) bool { return true }}
+	if err := repo.UnlinkOwnAccount(ctx, named.ID, namedUUID, on); err != nil {
 		t.Fatalf("unlink with an authenticator under a kept username = %v, want nil", err)
 	}
 
@@ -586,7 +879,7 @@ func TestUnlinkCountsAnAuthenticatorReachableByUsername(t *testing.T) {
 		t.Fatalf("RedeemPlayerBindCode: %v", err)
 	}
 	withTOTP(playerID)
-	if err := repo.UnlinkOwnAccount(ctx, playerID, playerUUID, ""); !errors.Is(err, api.ErrLastLoginMethod) {
+	if err := repo.UnlinkOwnAccount(ctx, playerID, playerUUID, on); !errors.Is(err, api.ErrLastLoginMethod) {
 		t.Fatalf("unlink whose username is the UUID = %v, want ErrLastLoginMethod", err)
 	}
 }
@@ -639,5 +932,33 @@ func TestOnlyAnInGameCodeConfirmsALink(t *testing.T) {
 	}
 	if !confirmed(playerID, playerUUID) {
 		t.Fatal("a player created by a bind code reads as unconfirmed")
+	}
+}
+
+func TestDemotingAnAdminRemovesUnconfirmedLinks(t *testing.T) {
+	ctx := context.Background()
+	now := mustNow().Truncate(time.Second)
+	admin := newUser(t, "admin", "pgint-demote")
+	lookedUp, proven := testUUID(t), testUUID(t)
+	for _, id := range []string{lookedUp, proven} {
+		if err := repo.LinkAccount(ctx, admin.ID, id, "mojang"); err != nil {
+			t.Fatalf("LinkAccount: %v", err)
+		}
+	}
+	code := "C3" + strings.ToUpper(suffix(t)[:6])
+	if err := repo.CreateLinkCode(ctx, code, proven, "mojang", now.Add(10*time.Minute)); err != nil {
+		t.Fatalf("CreateLinkCode: %v", err)
+	}
+	if _, _, err := repo.VerifyLinkCode(ctx, admin.ID, code, now); err != nil {
+		t.Fatalf("VerifyLinkCode: %v", err)
+	}
+	if _, err := repo.UpdateUser(ctx, admin.ID, api.UpdateUserInput{Role: new("user")}, "pgint"); err != nil {
+		t.Fatalf("UpdateUser: %v", err)
+	}
+	if id, err := repo.UserByMCUUID(ctx, lookedUp); !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("unconfirmed link after the demotion = %q, %v; want ErrNotFound", id, err)
+	}
+	if id, err := repo.UserByMCUUID(ctx, proven); err != nil || id != admin.ID {
+		t.Fatalf("confirmed link after the demotion = %q, %v; want %q", id, err, admin.ID)
 	}
 }

@@ -57,3 +57,44 @@ func TestSettingsCompareAndSet(t *testing.T) {
 		t.Fatalf("JSON equality = %v", err)
 	}
 }
+
+func TestSettingsSavedTogetherAreAllOrNothing(t *testing.T) {
+	ctx := context.Background()
+	mode, entry := "mode-"+suffix(t), "entry-"+suffix(t)
+	defer db.ExecContext(ctx, "DELETE FROM platform_settings WHERE key IN ($1, $2)", mode, entry)
+	opened, mine, theirs := []byte(`"opened"`), []byte(`"mine"`), []byte(`"theirs"`)
+	for _, key := range []string{mode, entry} {
+		if err := repo.SetSetting(ctx, key, opened); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := repo.SetSetting(ctx, entry, theirs); err != nil {
+		t.Fatal(err)
+	}
+	save := func(entrySeen []byte) error {
+		return repo.CompareAndSetSettings(ctx,
+			api.SettingChange{Key: mode, Expected: opened, Value: mine},
+			api.SettingChange{Key: entry, Expected: entrySeen, Value: mine})
+	}
+	stored := func(key string) string {
+		t.Helper()
+		raw, err := repo.GetSetting(ctx, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+
+	if err := save(opened); !errors.Is(err, api.ErrConflict) {
+		t.Fatalf("save over a newer entry policy = %v, want ErrConflict", err)
+	}
+	if got := stored(mode); got != string(opened) {
+		t.Fatalf("the refused save still changed the mode to %s", got)
+	}
+	if err := save(theirs); err != nil {
+		t.Fatalf("save after a reload: %v", err)
+	}
+	if m, e := stored(mode), stored(entry); m != string(mine) || e != string(mine) {
+		t.Fatalf("after the accepted save mode=%s entry=%s, want both %s", m, e, mine)
+	}
+}

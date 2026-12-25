@@ -562,9 +562,12 @@ func TestDeadAccountsAreLockedOutInPG(t *testing.T) {
 	}
 }
 
-func TestSetUserEmailClearsVerification(t *testing.T) {
+func TestReplacingAVerifiedEmailClearsVerification(t *testing.T) {
 	ctx := context.Background()
 	u := newUser(t, "user", "reemail")
+	if err := repo.LinkAccount(ctx, u.ID, testUUID(t), "mojang"); err != nil {
+		t.Fatalf("LinkAccount: %v", err)
+	}
 	now := mustNow()
 	if err := repo.CreateEmailOTP(ctx, "re-"+suffix(t), u.ID, "old-"+suffix(t)+"@example.net", "h", "onboard_email", now.Add(5*time.Minute)); err != nil {
 		t.Fatalf("CreateEmailOTP: %v", err)
@@ -574,8 +577,8 @@ func TestSetUserEmailClearsVerification(t *testing.T) {
 	}
 
 	addr := "new-" + suffix(t) + "@example.net"
-	if err := repo.SetUserEmail(ctx, u.ID, addr); err != nil {
-		t.Fatalf("SetUserEmail: %v", err)
+	if err := repo.ChangeOwnEmail(ctx, u.ID, addr, api.SignInSupport{}); err != nil {
+		t.Fatalf("ChangeOwnEmail: %v", err)
 	}
 	var email string
 	var verified bool
@@ -583,7 +586,7 @@ func TestSetUserEmailClearsVerification(t *testing.T) {
 		t.Fatalf("read user: %v", err)
 	}
 	if email != addr || verified {
-		t.Fatalf("after SetUserEmail: email=%q verified=%v, want %q unverified", email, verified, addr)
+		t.Fatalf("after ChangeOwnEmail: email=%q verified=%v, want %q unverified", email, verified, addr)
 	}
 }
 
@@ -618,7 +621,7 @@ func TestLastPasskeyGuardInPG(t *testing.T) {
 			wg.Add(1)
 			go func(j int, id string) {
 				defer wg.Done()
-				errs[j] = repo.DeletePasskeyCredential(ctx, u.ID, id, "")
+				errs[j] = repo.DeletePasskeyCredential(ctx, u.ID, id, api.SignInSupport{})
 			}(j, id)
 		}
 		wg.Wait()
@@ -640,22 +643,22 @@ func TestLastPasskeyGuardInPG(t *testing.T) {
 
 	u := newUser(t, "admin", "lastpk")
 	last := seed(t, u.ID)
-	if err := repo.DeletePasskeyCredential(ctx, u.ID, last, ""); !errors.Is(err, api.ErrLastPasskey) {
+	if err := repo.DeletePasskeyCredential(ctx, u.ID, last, api.SignInSupport{}); !errors.Is(err, api.ErrLastPasskey) {
 		t.Fatalf("last passkey, unverified: %v, want ErrLastPasskey", err)
 	}
 	elsewhere := seed(t, u.ID)
 	mustExec(t, `UPDATE webauthn_credentials SET domain = 'console.old.example' WHERE id = $1`, elsewhere)
-	if err := repo.DeletePasskeyCredential(ctx, u.ID, last, ""); !errors.Is(err, api.ErrLastPasskey) {
+	if err := repo.DeletePasskeyCredential(ctx, u.ID, last, api.SignInSupport{}); !errors.Is(err, api.ErrLastPasskey) {
 		t.Fatalf("last passkey of this domain beside one of another: %v, want ErrLastPasskey", err)
 	}
-	if err := repo.DeletePasskeyCredential(ctx, u.ID, elsewhere, ""); err != nil {
+	if err := repo.DeletePasskeyCredential(ctx, u.ID, elsewhere, api.SignInSupport{}); err != nil {
 		t.Fatalf("passkey of another domain: %v, want nil", err)
 	}
-	if err := repo.DeletePasskeyCredential(ctx, u.ID, "cred-none-"+suffix(t), ""); !errors.Is(err, api.ErrNotFound) {
+	if err := repo.DeletePasskeyCredential(ctx, u.ID, "cred-none-"+suffix(t), api.SignInSupport{}); !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("unknown id: %v, want ErrNotFound", err)
 	}
 	other := newUser(t, "user", "lastpk")
-	if err := repo.DeletePasskeyCredential(ctx, other.ID, last, ""); !errors.Is(err, api.ErrNotFound) {
+	if err := repo.DeletePasskeyCredential(ctx, other.ID, last, api.SignInSupport{}); !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("another user's passkey: %v, want ErrNotFound", err)
 	}
 
@@ -666,7 +669,10 @@ func TestLastPasskeyGuardInPG(t *testing.T) {
 	if _, err := repo.VerifyEmailOTP(ctx, u.ID, "onboard_email", "h", now); err != nil {
 		t.Fatalf("VerifyEmailOTP: %v", err)
 	}
-	if err := repo.DeletePasskeyCredential(ctx, u.ID, last, ""); err != nil {
+	if err := repo.DeletePasskeyCredential(ctx, u.ID, last, api.SignInSupport{}); !errors.Is(err, api.ErrLastPasskey) {
+		t.Fatalf("last passkey, verified on a host without mail: %v, want ErrLastPasskey", err)
+	}
+	if err := repo.DeletePasskeyCredential(ctx, u.ID, last, api.SignInSupport{Mail: true}); err != nil {
 		t.Fatalf("last passkey, verified: %v", err)
 	}
 	if n := count(t, u.ID); n != 0 {
@@ -753,6 +759,24 @@ func TestCompleteOwnerSetupSerializesFirstOwner(t *testing.T) {
 	}
 	if err := setupDB.QueryRow(`SELECT count(*) FROM setup_tokens`).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("links = %d %v", count, err)
+	}
+}
+
+func TestOwnerSetupIsClosedOnceTheOwnerHasAnEmergencyPassword(t *testing.T) {
+	r, setupDB := setupRepository(t)
+	now := mustNow()
+	if _, _, err := r.CompleteOwnerSetup(context.Background(), "first", now, "first-link", now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := setupDB.Exec(`UPDATE users SET owner_password_hash = 'hash' WHERE role = 'owner'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := r.CompleteOwnerSetup(context.Background(), "second", now, "second-link", now.Add(time.Hour)); !errors.Is(err, api.ErrConflict) {
+		t.Fatalf("setup beside an Owner with a password = %v, want ErrConflict", err)
+	}
+	var links int
+	if err := setupDB.QueryRow(`SELECT count(*) FROM setup_tokens WHERE token_hash = 'second-link'`).Scan(&links); err != nil || links != 0 {
+		t.Fatalf("the refused setup left %d sign-in links (%v), want none", links, err)
 	}
 }
 

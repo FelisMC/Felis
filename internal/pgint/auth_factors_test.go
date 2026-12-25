@@ -39,7 +39,7 @@ func TestOwnerPasswordFallbackPGAndPasskeyDelete(t *testing.T) {
 		t.Fatalf("owner_password_fallback = %q (%v), want \"enabled\"", string(raw), err)
 	}
 
-	if err := repo.DeletePasskeyCredential(ctx, o1.ID, pkID, ""); err != nil {
+	if err := repo.DeletePasskeyCredential(ctx, o1.ID, pkID, api.SignInSupport{}); err != nil {
 		t.Fatalf("DeletePasskeyCredential with owner fallback enabled = %v, want nil", err)
 	}
 
@@ -83,7 +83,7 @@ func TestOwnerPasswordFallbackPGAndPasskeyDelete(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("CreatePasskeyCredential 2: %v", err)
 	}
-	if err := repo.DeletePasskeyCredential(ctx, o1.ID, pkID2, ""); !errors.Is(err, api.ErrLastPasskey) {
+	if err := repo.DeletePasskeyCredential(ctx, o1.ID, pkID2, api.SignInSupport{}); !errors.Is(err, api.ErrLastPasskey) {
 		t.Fatalf("DeletePasskeyCredential without fallback = %v, want ErrLastPasskey", err)
 	}
 }

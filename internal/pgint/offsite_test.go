@@ -57,6 +57,52 @@ func TestOffsiteCatalogNewestCopyAndKeptRefs(t *testing.T) {
 	}
 }
 
+func TestOffsiteCopiesForgottenForAnotherBucket(t *testing.T) {
+	ctx := context.Background()
+	cat := offsite.PGCatalog{DB: db}
+	sfx := suffix(t)
+	server := "offsite-moved-" + sfx
+	t.Cleanup(func() { db.ExecContext(ctx, `DELETE FROM world_backups WHERE server_name = $1`, server) })
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	copied := func(id, status string) string {
+		t.Helper()
+		id += "-" + sfx
+		mustExec(t, `INSERT INTO world_backups (id, server_name, backup_ref, size_bytes, reason, status, created_at, expires_at, offsite_at)
+			VALUES ($1, $2, $3, 1, 'manual', $4, $5, $6, $5)`,
+			id, server, "/archives/"+id+".tar.gz", status, now, now.Add(reaper.Day))
+		return id
+	}
+	absent, held, deleted := copied("absent", "present"), copied("held", "present"), copied("gone", "deleted")
+	pending := func() []string {
+		t.Helper()
+		worlds, err := cat.PendingWorlds(ctx)
+		if err != nil {
+			t.Fatalf("PendingWorlds: %v", err)
+		}
+		var ids []string
+		for _, w := range worlds {
+			if w.Server == server {
+				ids = append(ids, w.ID)
+			}
+		}
+		slices.Sort(ids)
+		return ids
+	}
+
+	if n, err := cat.UnmarkOffsite(ctx, []string{absent, deleted}); err != nil || n != 1 {
+		t.Fatalf("UnmarkOffsite = %d, %v; want 1", n, err)
+	}
+	if got := pending(); !slices.Equal(got, []string{absent}) {
+		t.Fatalf("pending after UnmarkOffsite = %v, want %s", got, absent)
+	}
+	if _, err := cat.ForgetCopies(ctx); err != nil {
+		t.Fatalf("ForgetCopies: %v", err)
+	}
+	if got := pending(); !slices.Equal(got, []string{absent, held}) {
+		t.Fatalf("pending after ForgetCopies = %v, want %s and %s", got, absent, held)
+	}
+}
+
 func TestOwnerDeletedBackup(t *testing.T) {
 	ctx := context.Background()
 	sfx := suffix(t)
