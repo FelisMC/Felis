@@ -78,6 +78,7 @@ try() { # type version build protection java port
   echo "RESULT $type $mc build=$build $how up=$up(${i}s) evaluates=$eval console=$console logfile=$file lines=$(wc -l <"$dir/console.txt") errors=$(grep -ciE 'ERROR StatusLogger|log4j:ERROR|WARN StatusLogger' "$dir/console.txt")"
   grep -E 'StatusLogger' "$dir/console.txt" | head -3
   grep -h -m2 probe "$dir/console.txt" | head -4
+  [ $up = yes ] || head -40 "$dir/console.txt"
   rm -rf "$dir/world" "$dir/cache" "$dir/server.jar" "$dir/libraries"
 }
 
@@ -85,7 +86,7 @@ port=25600
 for spec in "$@"; do
   IFS=: read -r type mc build how <<<"$spec"
   java=$JAVA_HOME_8_X64/bin/java
-  case $mc in 1.17* | 1.18* | 21w[34]*) java=$JAVA_HOME_17_X64/bin/java ;; esac
+  case $mc in 1.17* | 1.18* | 21w20a | 21w[34]*) java=$JAVA_HOME_17_X64/bin/java ;; esac
   for h in ${how//,/ }; do
     while [ "$(jobs -rp | wc -l)" -ge "${PARALLEL:-4}" ]; do sleep 1; done
     port=$((port + 1))
