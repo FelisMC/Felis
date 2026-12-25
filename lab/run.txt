@@ -1,4 +1,7 @@
 # "source:" names the branch to build and test, then one scenario per line
 source: hunt-fix
-upgrade ubuntu2404
-upgrade rocky9
+software ubuntu2404 vanilla
+software debian13 fabric
+software rocky9 paper
+software ubuntu2404 forge
+software rocky9 old
