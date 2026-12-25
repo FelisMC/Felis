@@ -1,7 +1,13 @@
 # one scenario per line
-distro rocky10
-distro rocky10 bare
-distro rocky9
 distro debian13
-distro ubuntu2404
-upgrade ubuntu2404
+distro debian12
+distro ubuntu2204
+distro ubuntu2604
+distro alma10
+distro centos10
+distro fedora45
+distro leap16
+distro arch
+multinode rocky10 ubuntu2404 rocky9
+ha rocky10 rocky10 rocky10
+ha ubuntu2404 ubuntu2404 debian13
