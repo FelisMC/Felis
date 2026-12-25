@@ -15,21 +15,21 @@ public final class ExperienceConfigTest {
         List<String> warnings = new ArrayList<>();
         try {
             ExperienceConfig absent = ExperienceConfig.loadOrDefaults(file, warnings::add);
-            assertEq("no file: defaults", "Felis Login", absent.text("bookTitle", "Felis Login"));
+            assertEq("no file: defaults", "Felis Login", absent.text("bookHeading", "Felis Login"));
             assertEq("no file: no warning", 0, warnings.size());
 
-            Files.writeString(file, "{\"bookTitle\":\"My Network\",\"openBook\":false}");
+            Files.writeString(file, "{\"bookHeading\":\"My Network\",\"showWelcome\":false}");
             ExperienceConfig good = ExperienceConfig.loadOrDefaults(file, warnings::add);
-            assertEq("a good file is read", "My Network", good.text("bookTitle", "Felis Login"));
-            assertEq("a good flag is read", false, good.flag("openBook", true));
+            assertEq("a good file is read", "My Network", good.text("bookHeading", "Felis Login"));
+            assertEq("a good flag is read", false, good.flag("showWelcome", true));
             assertEq("a good file: no warning", 0, warnings.size());
 
-            for (String broken : new String[] {"{\"bookTitle\": \"My Net", "[1,2]", "{} trailing", "\"text\""}) {
+            for (String broken : new String[] {"{\"bookHeading\": \"My Net", "[1,2]", "{} trailing", "\"text\""}) {
                 warnings.clear();
                 Files.writeString(file, broken);
                 ExperienceConfig damaged = ExperienceConfig.loadOrDefaults(file, warnings::add);
-                assertEq("damaged <" + broken + ">: defaults", "Felis Login", damaged.text("bookTitle", "Felis Login"));
-                assertEq("damaged <" + broken + ">: the book still opens", true, damaged.flag("openBook", true));
+                assertEq("damaged <" + broken + ">: defaults", "Felis Login", damaged.text("bookHeading", "Felis Login"));
+                assertEq("damaged <" + broken + ">: flags keep their defaults", true, damaged.flag("showWelcome", true));
                 assertEq("damaged <" + broken + ">: one warning", 1, warnings.size());
                 assertEq("damaged <" + broken + ">: the warning names the file", true, warnings.get(0).contains("felis-experience.json"));
             }

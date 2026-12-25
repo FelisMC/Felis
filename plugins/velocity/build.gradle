@@ -7,6 +7,9 @@ version = '0.1.0'
 
 // Matches VELOCITY_VERSION in deploy/game-stack.lock.
 def velocityApi = '4.4.1'
+// Matches VELOCITY_JAR_URL in deploy/game-stack.lock, which plugins/test.sh checks.
+def velocityServer = '4.4.1-1'
+def velocityServerSha256 = 'b42e65870c967e066c4ec464fcebfa115658facb676e0cce6077116b094e0b78'
 
 repositories {
     // Maven Central is never asked for Velocity artifacts, so its rate limit cannot fail their lookup.
@@ -19,6 +22,18 @@ repositories {
         }
         filter { includeGroup 'com.velocitypowered' }
     }
+    // PaperMC publishes the proxy itself as a plain download.
+    exclusiveContent {
+        forRepository {
+            ivy {
+                name = 'papermcDownloads'
+                url = "https://fill-data.papermc.io/v1/objects/${velocityServerSha256}"
+                patternLayout { artifact '[module]-[revision].jar' }
+                metadataSources { artifact() }
+            }
+        }
+        filter { includeGroup 'io.papermc.fill' }
+    }
     mavenCentral()
 }
 
@@ -26,6 +41,7 @@ dependencies {
     // The annotation processor turns @Plugin into the generated velocity-plugin.json.
     compileOnly "com.velocitypowered:velocity-api:${velocityApi}"
     annotationProcessor "com.velocitypowered:velocity-api:${velocityApi}"
+    compileOnly "io.papermc.fill:velocity:${velocityServer}"
 }
 
 // velocity-api requires the velocity-brigadier SNAPSHOT; pin one build so its checksum can be verified.
@@ -66,13 +82,14 @@ sourceSets {
             include 'best/lolicon/felis/velocity/ServerRegistryTest.java'
             include 'best/lolicon/felis/velocity/WaitingRouterTest.java'
             include 'best/lolicon/felis/velocity/ControlChannelTest.java'
+            include 'best/lolicon/felis/velocity/BackendLoginsTest.java'
         }
         compileClasspath += sourceSets.main.output + configurations.compileClasspath
         runtimeClasspath += output + compileClasspath
     }
 }
 
-def routingMains = ['ServerRegistryTest', 'WaitingRouterTest', 'ControlChannelTest']
+def routingMains = ['ServerRegistryTest', 'WaitingRouterTest', 'ControlChannelTest', 'BackendLoginsTest']
 routingMains.each { name ->
     tasks.register(name, JavaExec) {
         group = 'verification'
@@ -84,7 +101,7 @@ routingMains.each { name ->
 
 tasks.register('routingTest') {
     group = 'verification'
-    description = 'Runs the routing self-tests (ServerRegistry, WaitingRouter, ControlChannel).'
+    description = 'Runs the routing self-tests (ServerRegistry, WaitingRouter, ControlChannel, BackendLogins).'
     dependsOn routingMains
 }
 

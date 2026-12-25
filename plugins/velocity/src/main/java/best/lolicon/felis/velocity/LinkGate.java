@@ -48,7 +48,7 @@ final class LinkGate {
             }
             return new Result(linked, false);
         } catch (LinkException e) {
-            if (!outage(e)) {
+            if (!e.outage()) {
                 throw e;
             }
             Long at = lastPositive.get(id);
@@ -63,10 +63,5 @@ final class LinkGate {
     void prune() {
         long cutoff = clock.getAsLong() - graceMillis;
         lastPositive.values().removeIf(at -> at < cutoff);
-    }
-
-    // A transport failure or 5xx says nothing about the account, while a 4xx is felis-api's answer.
-    private static boolean outage(LinkException e) {
-        return e.statusCode() == 0 || e.statusCode() >= 500;
     }
 }

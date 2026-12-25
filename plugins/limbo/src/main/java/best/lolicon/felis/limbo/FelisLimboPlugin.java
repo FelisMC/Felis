@@ -15,6 +15,7 @@ import com.loohp.limbo.plugins.LimboPlugin;
 import com.loohp.limbo.scheduler.LimboScheduler;
 
 import net.kyori.adventure.key.Key;
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 
 import java.io.File;
 import java.io.IOException;
@@ -159,14 +160,12 @@ public final class FelisLimboPlugin extends LimboPlugin implements Listener {
 
         @Override
         public void chat(String line) {
-            player.sendMessage(LoginBook.chatLine(line));
+            player.sendMessage(LegacyComponentSerializer.legacySection().deserialize(line));
         }
 
         @Override
         public void showCode(LinkCode code, String url) {
-            if (experience.flag("openBook", true)) {
-                player.openBook(LoginBook.book(code.code(), url, experience));
-            }
+            LoginNotice.lines(code.code(), url, experience).forEach(player::sendMessage);
         }
 
         @Override

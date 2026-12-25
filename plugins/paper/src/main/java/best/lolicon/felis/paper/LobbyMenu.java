@@ -278,6 +278,15 @@ final class LobbyMenu implements Listener, PluginMessageListener {
                 case "already_claimed":
                     return zh ? "该服务器已被认领。"
                               : "That server is already claimed.";
+                case "server_protected":
+                    return zh ? "该服务器受保护，不开放认领。"
+                              : "That server is protected and can't be claimed.";
+                case "server_retiring":
+                    return zh ? "该服务器正在释放、删除或归档，暂时无法使用。"
+                              : "That server is being released, deleted or archived and can't be used now.";
+                case "feature_disabled":
+                    return zh ? "此平台由管理员分配服务器，不开放认领。"
+                              : "Servers on this platform are assigned by its administrators and can't be claimed.";
                 case "at_capacity":
                     return zh ? "集群当前已满，请稍后再试。"
                               : "The cluster is full right now — please try again later.";

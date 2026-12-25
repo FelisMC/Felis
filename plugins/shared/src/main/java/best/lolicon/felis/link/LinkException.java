@@ -28,4 +28,9 @@ public final class LinkException extends Exception {
     public String errorCode() {
         return errorCode;
     }
+
+    /** outage reports a request that never completed or a 5xx answer. */
+    public boolean outage() {
+        return statusCode == 0 || statusCode >= 500;
+    }
 }

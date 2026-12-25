@@ -73,8 +73,8 @@ final class MenuTiles {
                 return zh ? List.of("这台服务器已被放弃或正在删除", "不能再启动")
                           : List.of("This server was given up or is being deleted", "It can't be started");
             case START_FAILED:
-                return zh ? List.of("多次启动失败，已停止自动重试", "需要在网页控制台处理")
-                          : List.of("It failed to start several times", "It needs a fix on the web console");
+                return zh ? List.of("启动失败或崩溃后已停止", "需要在网页控制台处理")
+                          : List.of("It failed to start or crashed", "It needs a fix on the web console");
             case OWNER_ONLY:
                 return zh ? List.of("只有主人能启动这台服务器", "它运行时任何人都能加入")
                           : List.of("Only its owner can start it", "Anyone can join while it's running");

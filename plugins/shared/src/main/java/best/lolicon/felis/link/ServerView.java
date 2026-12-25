@@ -18,6 +18,7 @@ public record ServerView(
         int playersOnline,
         int playersMax,
         boolean legacyForwarding,
+        boolean offlineIdentity, // the software takes no forwarding and derives an offline UUID from the name
         int autoRestarts, // pods recreated for starts that timed out
         boolean startGaveUp, // a failed server without it may still retry
         boolean crashStopped, // starts only by its owner or an admin, never by a join
@@ -37,11 +38,19 @@ public record ServerView(
                 Json.integer(o, "playersOnline"),
                 Json.integer(o, "playersMax"),
                 Json.flag(o, "legacyForwarding"),
+                o.get("software") instanceof Map<?, ?> software && "none".equals(software.get("forwarding")),
                 Json.integer(o, "autoRestarts"),
                 Json.flag(o, "startGaveUp"),
                 Json.flag(o, "crashStopped"),
                 o.get("retiring") instanceof Map,
                 Json.flag(o, "protected"));
+    }
+
+    /** The proxy's single-server status answer leaves retiring and protected out, so both come from the last full list. */
+    public ServerView withListFlags(ServerView listed) {
+        return new ServerView(name, subdomain, phase, ready, autostartPolicy, desiredState, endpointMode, endpointAddress,
+                playersOnline, playersMax, legacyForwarding, offlineIdentity, autoRestarts, startGaveUp, crashStopped,
+                listed.retiring, listed.protectedServer);
     }
 
     // Skip non-object server entries but reject malformed list envelopes.
@@ -84,6 +93,9 @@ public record ServerView(
             b.append(",\"playersOnline\":").append(v.playersOnline);
             b.append(",\"playersMax\":").append(v.playersMax);
             b.append(",\"legacyForwarding\":").append(v.legacyForwarding);
+            if (v.offlineIdentity) {
+                b.append(",\"software\":{\"forwarding\":\"none\"}");
+            }
             b.append(",\"autoRestarts\":").append(v.autoRestarts);
             b.append(",\"startGaveUp\":").append(v.startGaveUp);
             b.append(",\"crashStopped\":").append(v.crashStopped);

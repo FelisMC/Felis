@@ -35,10 +35,12 @@ import java.util.function.LongSupplier;
 
 /** Host-based routing and the waiting queue: login first, then the requested backend, or the lobby while it wakes. */
 public final class WaitingRouter {
-    private static final long WAIT_TIMEOUT_MILLIS = 120_000L; // renewed by each poll that shows the server still coming up
+    private static final long WAIT_TIMEOUT_MILLIS = 120_000L; // renewed by each poll that shows the server coming up or meets an outage
     private static final long MAX_WAIT_MILLIS = 60 * 60_000L; // backstop for a start whose status never moves
     private static final long PROGRESS_NOTICE_MILLIS = 60_000L;
+    private static final long WAKE_RETRY_MILLIS = 10_000L;
     private static final String DESIRED_STOPPED = "Stopped";
+    private static final String DESIRED_HIBERNATED = "Hibernated";
     private static final long LINK_GRACE_MILLIS = 10 * 60_000L; // a positive link answer may stand in for felis-api this long
     private static final long GATE_NOTICE_INTERVAL_MILLIS = 15_000L; // the gate retries its release; show a denial once per interval
     private static final int TRANSFER_ATTEMPTS = 3; // dials into a server that fails the connect without a reason
@@ -60,6 +62,7 @@ public final class WaitingRouter {
     private final Map<UUID, Long> lastGateNotice = new ConcurrentHashMap<>();
     private final Set<UUID> authorizing = ConcurrentHashMap.newKeySet(); // login releases and queue entries mid-authorization; drops the gate's repeated sends
     private final Map<UUID, Dial> lastDials = new ConcurrentHashMap<>(); // each player's last move out of the queue
+    private final Map<UUID, Waiter> dialWaits = new ConcurrentHashMap<>(); // the wait each player had when their latest dial began
     private final Map<UUID, String> exits = new ConcurrentHashMap<>(); // without a lobby: the one server a released player may leave the login space for
     private final AtomicBoolean ticking = new AtomicBoolean(false); // overlapping ticks would add load while felis-api is slow
 
@@ -80,6 +83,22 @@ public final class WaitingRouter {
 
     void setEntryPolicy(EntryPolicy policy) {
         this.entryPolicy = policy;
+        for (Map.Entry<UUID, EntryPolicy> session : entrySessions.entrySet()) {
+            if (outdated(session.getValue(), policy) && !waiting.containsKey(session.getKey())) {
+                proxy.getPlayer(session.getKey()).filter(this::inLogin).ifPresent(player -> entryDisconnect(player,
+                        "玩家入口设置刚刚更改，请重新连接。", "The player entry settings have just changed. Please reconnect."));
+            }
+        }
+    }
+
+    // The login space and the lobby follow a new policy at once, so a sign-in begun under the old one can no longer finish.
+    private boolean outdated(EntryPolicy session, EntryPolicy current) {
+        return session.requireAccountLink()
+                && (!current.requireAccountLink() || usesLobby(session) != usesLobby(current));
+    }
+
+    private boolean inLogin(Player player) {
+        return player.getCurrentServer().map(on -> serverNamed(on.getServer(), loginServer)).orElse(false);
     }
 
     void setClock(LongSupplier clock) {
@@ -110,8 +129,16 @@ public final class WaitingRouter {
 
     /** Moves the player to the lobby; {@link #onServerPreConnect} authorizes it, so an early release is only denied. */
     void releaseFromLogin(Player player) {
-        if (!usesLobby(player.getUniqueId())) {
-            UUID id = player.getUniqueId();
+        UUID id = player.getUniqueId();
+        if (linkWaived(id)) {
+            EntryPolicy current = entryPolicy;
+            // The router moves its parked players on itself, but Limbo ends their stay once the policy links accounts and has a lobby.
+            if (current.requireAccountLink() && usesLobby(current)) {
+                releaseToLobby(player);
+            }
+            return;
+        }
+        if (!usesLobby(id)) {
             if (waiting.containsKey(id) || exits.containsKey(id) || !authorizing.add(id)) {
                 return; // already leaving, waiting, or being decided: the gate's repeats are dropped
             }
@@ -126,6 +153,10 @@ public final class WaitingRouter {
             }
             return;
         }
+        releaseToLobby(player);
+    }
+
+    private void releaseToLobby(Player player) {
         Optional<RegisteredServer> lobby = proxy.getServer(lobbyServer);
         if (lobby.isEmpty()) {
             log.warn("Felis: login release for {} but the lobby '{}' is not registered yet",
@@ -198,7 +229,7 @@ public final class WaitingRouter {
             transfer(player, targetName, backend.get(), false, 1);
             return;
         }
-        boolean wake = wakesOffline(player, policyFor(id), fallback -> {
+        boolean wake = target.ready() || wakesOffline(player, policyFor(id), fallback -> {
             pendingTargets.remove(id);
             transfer(player, fallback.getServerInfo().getName(), fallback, false, 1);
         });
@@ -206,9 +237,7 @@ public final class WaitingRouter {
             return;
         }
         pendingTargets.remove(id, targetName);
-        if (!wakeAndWaitLinked(player, targetName, false)) {
-            startRefused(player);
-        }
+        wakeAndWaitLinked(player, targetName, false).ifPresent(player::disconnect);
     }
 
     // Applies the policy for a target that is down: true to wake it, false once the player was sent on or disconnected.
@@ -239,12 +268,7 @@ public final class WaitingRouter {
     }
 
     private Optional<RegisteredServer> joinable(ServerView server) {
-        return server.ready() ? registry.registered(server.name()) : Optional.empty();
-    }
-
-    private static void startRefused(Player player) {
-        entryDisconnect(player, "服务器无法自动启动，请联系管理员检查启动权限、维护状态及资源。",
-                "Automatic startup was refused. Contact the administrator to check permissions, maintenance and capacity.");
+        return server.ready() ? registry.dialable(server.name()) : Optional.empty();
     }
 
     // Re-checks the link before the login gate lets a player go, and tells a player it keeps why.
@@ -262,7 +286,7 @@ public final class WaitingRouter {
             log.warn("Felis: could not verify login release for {} (status={}): {}",
                     id, e.statusCode(), e.getMessage());
             gateNotice(player, Component.text(
-                    zh ? "登录验证暂时不可用，请稍候重试。"
+                    zh ? "登录验证暂时不可用，请稍后重试。"
                        : "Login verification is temporarily unavailable. Please wait and try again.",
                     NamedTextColor.RED));
         }
@@ -326,14 +350,12 @@ public final class WaitingRouter {
     public EventTask onChooseInitialServer(PlayerChooseInitialServerEvent event) {
         Player player = event.getPlayer();
         UUID id = player.getUniqueId();
-        entrySessions.remove(id);
-        waiting.remove(id);
+        forget(id);
         EntryPolicy policy = entryPolicy;
         if (!policy.requireAccountLink()) {
             return EventTask.async(() -> chooseAuthenticated(event, policy));
         }
         entrySessions.put(id, policy);
-        pendingTargets.remove(id); // a reconnect must never inherit an earlier host
         Optional<ServerView> targetOpt = policyTarget(player, policy);
         if (targetOpt.isEmpty()) {
             return null; // unknown host also falls through to login
@@ -375,7 +397,6 @@ public final class WaitingRouter {
     private void chooseAuthenticated(PlayerChooseInitialServerEvent event, EntryPolicy policy) {
         Player player = event.getPlayer();
         event.setInitialServer(null);
-        pendingTargets.remove(player.getUniqueId());
         try {
             if (api.isBlacklisted(player.getUniqueId())) {
                 entryDisconnect(player, "此游戏身份已被禁止登录。", "This game identity is barred.");
@@ -395,7 +416,8 @@ public final class WaitingRouter {
                 event.setInitialServer(backend.get());
                 return;
             }
-            if (!wakesOffline(player, policy, event::setInitialServer)) {
+            boolean wake = target.ready() || wakesOffline(player, policy, event::setInitialServer);
+            if (!wake) {
                 return;
             }
             String space = policy.waitingSpace() == EntryPolicy.WaitingSpace.LOGIN || !usesLobby(policy) ? loginServer : lobbyServer;
@@ -406,11 +428,8 @@ public final class WaitingRouter {
                 entryDisconnect(player, "等待空间不可用，请联系管理员。", "The waiting space is unavailable. Contact the administrator.");
                 return;
             }
-            if (!wakeAndWaitLinked(player, target.name(), false)) {
-                startRefused(player);
-                return;
-            }
-            event.setInitialServer(waitingSpace.get());
+            wakeAndWaitLinked(player, target.name(), false)
+                    .ifPresentOrElse(player::disconnect, () -> event.setInitialServer(waitingSpace.get()));
         } catch (LinkException error) {
             log.warn("Felis: entry routing failed for {}: {}", player.getUniqueId(), error.getMessage());
             entryDisconnect(player, "身份或路由服务暂不可用，请稍后重连。", "Identity or routing service is unavailable. Reconnect later.");
@@ -424,7 +443,9 @@ public final class WaitingRouter {
     // Recheck linking at the proxy boundary before honoring login's release request.
     @Subscribe
     public EventTask onServerPreConnect(ServerPreConnectEvent event) {
-        if (linkWaived(event.getPlayer().getUniqueId())) {
+        UUID id = event.getPlayer().getUniqueId();
+        dialWaits.compute(id, (key, earlier) -> waiting.get(key)); // no wait clears the entry
+        if (linkWaived(id)) {
             return null;
         }
         RegisteredServer previous = event.getPreviousServer();
@@ -460,7 +481,6 @@ public final class WaitingRouter {
             return null;
         }
 
-        UUID id = player.getUniqueId();
         if (!authorizing.add(id)) {
             return null; // the release already being authorized answers; the gate asks again after
         }
@@ -505,7 +525,7 @@ public final class WaitingRouter {
             return;
         }
 
-        boolean wake = wakesOffline(player, policyFor(id), fallback -> {
+        boolean wake = target.ready() || wakesOffline(player, policyFor(id), fallback -> {
             pendingTargets.remove(id);
             event.setResult(ServerPreConnectEvent.ServerResult.allowed(fallback));
         });
@@ -514,18 +534,33 @@ public final class WaitingRouter {
         }
         pendingTargets.remove(id, targetName);
         event.setResult(ServerPreConnectEvent.ServerResult.allowed(event.getOriginalServer()));
-        wakeAndWaitLinked(player, targetName, false);
+        wakeAndWaitLinked(player, targetName, false).ifPresent(refusal -> player.sendMessage(refusal));
     }
 
     @Subscribe
     public void onDisconnect(DisconnectEvent event) {
-        UUID id = event.getPlayer().getUniqueId();
+        if (!replaced(proxy, event.getPlayer())) {
+            forget(event.getPlayer().getUniqueId());
+        }
+    }
+
+    // A refused second login of the same account fires DisconnectEvent too, while the first session plays on.
+    static boolean replaced(ProxyServer proxy, Player gone) {
+        return proxy.getPlayer(gone.getUniqueId()).filter(live -> live != gone).isPresent();
+    }
+
+    private void forget(UUID id) {
         exits.remove(id);
+        dialWaits.remove(id);
         lastDials.remove(id);
         pendingTargets.remove(id);
         entrySessions.remove(id);
         waiting.remove(id);
         lastGateNotice.remove(id);
+    }
+
+    boolean isWaiting(UUID id) {
+        return waiting.containsKey(id);
     }
 
     @Subscribe
@@ -542,7 +577,7 @@ public final class WaitingRouter {
         UUID id = player.getUniqueId();
         boolean zh = FelisVelocityPlugin.zh(player);
         Optional<Component> reason = event.getServerKickReason();
-        Optional<ServerView> status = poll(name);
+        Optional<ServerView> status = poll(name).status();
         boolean stopped = status.filter(s -> DESIRED_STOPPED.equalsIgnoreCase(s.desiredState()) || s.startGaveUp()).isPresent();
         boolean comingBack = !stopped && status.filter(s -> reason.isEmpty() || !s.ready()).isPresent();
         EntryPolicy policy = policyFor(id);
@@ -622,6 +657,9 @@ public final class WaitingRouter {
                 || name.equalsIgnoreCase(lobbyServer)) {
             return; // system/static servers do not affect user-server activity
         }
+        Waiter atDial = dialWaits.remove(id);
+        // Keeps only a wait for another server that began during this dial.
+        waiting.computeIfPresent(id, (key, w) -> w == atDial || w.serverName.equalsIgnoreCase(name) ? null : w);
         boolean taken = plugin.async(() -> {
             try {
                 api.reportJoin(name, id);
@@ -657,7 +695,8 @@ public final class WaitingRouter {
 
     private void drain() {
         long now = clock.getAsLong();
-        Map<String, Optional<ServerView>> polled = new HashMap<>(); // one status poll per distinct server
+        Map<String, Poll> polled = new HashMap<>(); // one status poll per distinct server
+        Map<String, Optional<RegisteredServer>> backends = new HashMap<>();
         for (Map.Entry<UUID, Waiter> e : new ArrayList<>(waiting.entrySet())) {
             UUID id = e.getKey();
             Waiter w = e.getValue();
@@ -669,23 +708,30 @@ public final class WaitingRouter {
             if (linkWaived(id) && player.get().getCurrentServer().isEmpty()) {
                 continue;
             }
-            ServerView status = polled.computeIfAbsent(w.serverName, this::poll).orElse(null);
-            if (status != null && status.ready()) {
-                moveIn(player.get(), w, now);
+            Poll poll = polled.computeIfAbsent(w.serverName, this::poll);
+            if (poll.status().filter(ServerView::ready).isPresent()) {
+                moveIn(player.get(), w, backends.computeIfAbsent(w.serverName, registry::dialable), now);
             } else {
-                keepWaiting(player.get(), w, status, now);
+                keepWaiting(player.get(), w, poll, now);
             }
         }
     }
 
     // Removing by waiter leaves a wait the player has meanwhile started for another server.
-    private void keepWaiting(Player player, Waiter w, ServerView status, long now) {
+    private void keepWaiting(Player player, Waiter w, Poll poll, long now) {
         UUID id = player.getUniqueId();
-        if (status != null && !stillComing(player, FelisVelocityPlugin.zh(player), w, status, now)) {
+        boolean zh = FelisVelocityPlugin.zh(player);
+        ServerView status = poll.status().orElse(null);
+        if (poll.outage()) {
+            w.deadlineMillis = now + WAIT_TIMEOUT_MILLIS;
+        }
+        if (status != null && !stillComing(player, zh, w, status, now)) {
             waiting.remove(id, w);
         } else if (now > w.deadlineMillis || w.expired(now)) {
             waiting.remove(id, w);
             endWait(player, startTooSlow(player, w.serverName));
+        } else if (poll.outage()) {
+            outageNotice(player, zh, w, now);
         }
     }
 
@@ -703,7 +749,7 @@ public final class WaitingRouter {
                 NamedTextColor.YELLOW);
     }
 
-    private void moveIn(Player player, Waiter w, long now) {
+    private void moveIn(Player player, Waiter w, Optional<RegisteredServer> backend, long now) {
         UUID id = player.getUniqueId();
         boolean zh = FelisVelocityPlugin.zh(player);
         if (w.expired(now)) {
@@ -712,9 +758,8 @@ public final class WaitingRouter {
                     : "Timed out waiting for « " + w.serverName + " ».", NamedTextColor.RED));
             return;
         }
-        Optional<RegisteredServer> backend = registry.registered(w.serverName);
         if (backend.isEmpty()) {
-            return; // ready but not yet registered → next tick
+            return; // ready, but its address or protocol is still unknown → next tick
         }
         boolean linked;
         try {
@@ -761,23 +806,19 @@ public final class WaitingRouter {
     private void disconnectAutomaticWait(Player player, Component reason) {
         UUID id = player.getUniqueId();
         boolean parked = !usesLobby(id) || linkWaived(id);
-        if (parked && player.getCurrentServer()
-                .map(server -> serverNamed(server.getServer(), loginServer)).orElse(false)) {
+        if (parked && inLogin(player)) {
             player.disconnect(reason);
         }
     }
 
-    // poll is empty when felis-api does not answer, which waiters ride out until their window closes.
-    private Optional<ServerView> poll(String serverName) {
+    private Poll poll(String serverName) {
         try {
             ServerView status = api.serverStatus(serverName);
             // The registry refreshes every 15 s, so a server that just came up may still be registered at its old address or not at all.
-            if (status.ready()) {
-                registry.observe(status);
-            }
-            return Optional.of(status);
+            registry.observe(status);
+            return new Poll(Optional.of(status), false);
         } catch (LinkException ex) {
-            return Optional.empty();
+            return new Poll(Optional.empty(), outage(ex));
         }
     }
 
@@ -787,7 +828,15 @@ public final class WaitingRouter {
             endWait(player, startFailed(zh, w.serverName));
             return false;
         }
-        if (DESIRED_STOPPED.equalsIgnoreCase(status.desiredState())) {
+        boolean stopped = DESIRED_STOPPED.equalsIgnoreCase(status.desiredState());
+        boolean hibernated = DESIRED_HIBERNATED.equalsIgnoreCase(status.desiredState());
+        if (!stopped && !hibernated) {
+            w.cooldownOver(now);
+        }
+        if (w.cooling || hibernated) {
+            return wakeAgain(player, zh, w, now);
+        }
+        if (stopped) {
             // felis-api reads an informer cache, so the first poll after a wake may show the old desired state, and two in a row are a stop.
             if (w.stopSeen) {
                 endWait(player, Component.text(
@@ -819,6 +868,62 @@ public final class WaitingRouter {
                     NamedTextColor.GRAY));
         }
         return true;
+    }
+
+    // Nothing starts a server whose wake met the cooldown, or that hibernated under a waiting player, unless it is asked again.
+    private boolean wakeAgain(Player player, boolean zh, Waiter w, long now) {
+        w.deadlineMillis = now + WAIT_TIMEOUT_MILLIS;
+        if (now < w.nextWakeMillis) {
+            return true;
+        }
+        w.nextWakeMillis = now + WAKE_RETRY_MILLIS;
+        try {
+            api.wake(w.serverName, player.getUniqueId());
+        } catch (LinkException e) {
+            if (e.statusCode() == 429) {
+                cooldownNotice(player, zh, w, now);
+                return true;
+            }
+            if (outage(e)) {
+                outageNotice(player, zh, w, now);
+                return true;
+            }
+            endWait(player, wakeRefusal(zh, w.serverName, e));
+            return false;
+        }
+        w.cooldownOver(now);
+        player.sendMessage(starting(zh, w.serverName));
+        return true;
+    }
+
+    private static void cooldownNotice(Player player, boolean zh, Waiter w, long now) {
+        waitNotice(player, w, now,
+                zh ? "「" + w.serverName + "」仍处于启动冷却中，冷却结束后会自动启动，就绪后把你传送过去。"
+                   : "« " + w.serverName + " » is still in its start cooldown. It starts once the cooldown ends,"
+                     + " and you'll be moved in when it's ready.");
+    }
+
+    private static void outageNotice(Player player, boolean zh, Waiter w, long now) {
+        waitNotice(player, w, now,
+                zh ? "Felis 服务暂时不可用，你仍在排队等待「" + w.serverName + "」，服务恢复且服务器就绪后会自动把你传送过去。"
+                   : "Felis is temporarily unavailable. You're still waiting for « " + w.serverName
+                     + " » and will be moved in when it's ready.");
+    }
+
+    private static void waitNotice(Player player, Waiter w, long now, String text) {
+        if (now - w.noticedMillis < PROGRESS_NOTICE_MILLIS) {
+            return;
+        }
+        w.noticedMillis = now;
+        player.sendMessage(Component.text(text, NamedTextColor.GRAY));
+    }
+
+    // Two 5xx codes are felis-api's answer about the server itself.
+    private static boolean outage(LinkException e) {
+        return switch (e.errorCode()) {
+            case "at_capacity", "node_unavailable" -> false;
+            default -> e.outage();
+        };
     }
 
     private void authorizeAndWait(Player player, String serverName, boolean fromMenu) {
@@ -874,14 +979,14 @@ public final class WaitingRouter {
                     id, e.statusCode(), e.getMessage());
             player.sendMessage(Component.text(
                     zh ? "登录验证暂时不可用，请稍后重试。"
-                       : "Login verification is temporarily unavailable. Please try again shortly.",
+                       : "Login verification is temporarily unavailable. Please wait and try again.",
                     NamedTextColor.RED));
             return;
         }
         if (joinIfRunning(player, serverName, fromMenu)) {
             return;
         }
-        wakeAndWaitLinked(player, serverName, fromMenu);
+        wakeAndWaitLinked(player, serverName, fromMenu).ifPresent(refusal -> player.sendMessage(refusal));
     }
 
     // Join running servers directly; stopped servers still require policy-gated wake admission.
@@ -892,13 +997,10 @@ public final class WaitingRouter {
         } catch (LinkException e) {
             return false;
         }
-        if (!status.ready()) {
-            return false;
-        }
         registry.observe(status);
         Optional<RegisteredServer> backend = joinable(status);
         if (backend.isEmpty()) {
-            return false; // up, but not listed or addressed yet → the queue waits for it
+            return false; // down, or up but not listed or addressed yet → the queue waits for it
         }
         MenuTransferListener listener = menuListener;
         if (fromMenu && listener != null) {
@@ -908,29 +1010,37 @@ public final class WaitingRouter {
         return true;
     }
 
-    // Call only after the authoritative link check; false means the start was refused and the player told why.
-    private boolean wakeAndWaitLinked(Player player, String serverName, boolean fromMenu) {
+    // Call only after the authoritative link check; the result is the refusal of a start the player cannot wait for.
+    private Optional<Component> wakeAndWaitLinked(Player player, String serverName, boolean fromMenu) {
         UUID id = player.getUniqueId();
         boolean zh = FelisVelocityPlugin.zh(player);
-        boolean up = false;
+        Waiter waiter = new Waiter(serverName, clock.getAsLong(), fromMenu, 0);
         try {
             // A server that is up answers ready without a wake, so the player is not told it is starting.
-            up = api.wake(serverName, id).ready();
-        } catch (LinkException e) {
-            // 429 means a wake is already in flight, so the player joins that wait.
-            if (e.statusCode() != 429) {
-                player.sendMessage(wakeRefusal(zh, serverName, e));
-                return false;
+            if (!api.wake(serverName, id).ready()) {
+                player.sendMessage(starting(zh, serverName));
             }
-        }
-        if (!up) {
+        } catch (LinkException e) {
+            if (e.statusCode() != 429) {
+                return Optional.of(wakeRefusal(zh, serverName, e));
+            }
+            waiter.cooling = true;
+            waiter.nextWakeMillis = waiter.sinceMillis + WAKE_RETRY_MILLIS;
             player.sendMessage(Component.text(
-                    zh ? "正在启动「" + serverName + "」——就绪后会自动把你传送过去。"
-                       : "Starting « " + serverName + " » — you'll be moved in automatically.",
+                    zh ? "「" + serverName + "」不久前刚启动过，启动冷却结束后会自动启动，就绪后把你传送过去。"
+                       : "« " + serverName + " » was started not long ago. It starts again once the start cooldown ends,"
+                         + " and you'll be moved in when it's ready.",
                     NamedTextColor.GRAY));
         }
-        waiting.put(id, new Waiter(serverName, clock.getAsLong(), fromMenu, 0));
-        return true;
+        waiting.put(id, waiter);
+        return Optional.empty();
+    }
+
+    private static Component starting(boolean zh, String serverName) {
+        return Component.text(
+                zh ? "正在启动「" + serverName + "」——就绪后会自动把你传送过去。"
+                   : "Starting « " + serverName + " » — you'll be moved in automatically.",
+                NamedTextColor.GRAY);
     }
 
     private Component wakeRefusal(boolean zh, String serverName, LinkException e) {
@@ -961,6 +1071,11 @@ public final class WaitingRouter {
                        : "The cluster is at capacity right now — « " + serverName
                          + " » can't start. Please try again later.",
                     NamedTextColor.YELLOW);
+            case "node_unavailable" -> Component.text(
+                    zh ? "「" + serverName + "」所在的执行节点已离线，暂时无法启动。请稍后再试。"
+                       : "The node that runs « " + serverName + " » is offline, so it can't start right now."
+                         + " Please try again later.",
+                    NamedTextColor.YELLOW);
             default -> {
                 log.warn("Felis: wake {} failed (status={}): {}", serverName, e.statusCode(), e.getMessage());
                 yield Component.text(
@@ -973,8 +1088,8 @@ public final class WaitingRouter {
 
     private static Component startFailed(boolean zh, String serverName) {
         return Component.text(
-                zh ? "「" + serverName + "」启动失败，自动重试也已用完。服主可以在面板查看日志后重新启动。"
-                   : "« " + serverName + " » failed to start and its automatic retries are spent. "
+                zh ? "「" + serverName + "」启动失败或崩溃后已停止，不再自动启动。服主可以在面板查看日志后重新启动。"
+                   : "« " + serverName + " » failed to start or stopped after crashing, and is no longer started automatically. "
                      + "The owner can check its log in the panel and start it again.",
                 NamedTextColor.RED);
     }
@@ -1016,6 +1131,10 @@ public final class WaitingRouter {
                     ? line.append(Component.text(zh ? " 原因：" : " Reason: ", NamedTextColor.RED))
                           .append(reason.get())
                     : line.append(Component.text(zh ? "请重试。" : " Please try again.", NamedTextColor.RED));
+            if (waiting.containsKey(player.getUniqueId())) {
+                player.sendMessage(line); // the wait for another server goes on
+                return;
+            }
             endWait(player, line);
         });
     }
@@ -1037,16 +1156,22 @@ public final class WaitingRouter {
     private record Dial(String serverName, int attempt, long atMillis) {
     }
 
+    // A server felis-api no longer knows has no status either, but that is no outage.
+    private record Poll(Optional<ServerView> status, boolean outage) {
+    }
+
     private static final class Waiter {
         final String serverName;
         final boolean fromMenu; // true → notify the felis:control face on transfer
-        final long sinceMillis;
         final int attempts; // dials into serverName already made and failed
         // Only the drain touches these, and the ticking flag orders its ticks, so they need no further synchronization.
+        long sinceMillis;
         long deadlineMillis;
         long noticedMillis;
         int restartsSeen;
         boolean stopSeen;
+        boolean cooling; // the last wake met the cooldown, so nothing is starting yet
+        long nextWakeMillis;
 
         Waiter(String serverName, long nowMillis, boolean fromMenu, int attempts) {
             this.serverName = serverName;
@@ -1055,6 +1180,16 @@ public final class WaitingRouter {
             this.sinceMillis = nowMillis;
             this.deadlineMillis = nowMillis + WAIT_TIMEOUT_MILLIS;
             this.noticedMillis = nowMillis;
+        }
+
+        // The total limit covers the start itself, so time spent in the cooldown does not count toward it.
+        void cooldownOver(long nowMillis) {
+            if (!cooling) {
+                return;
+            }
+            cooling = false;
+            sinceMillis = nowMillis;
+            noticedMillis = nowMillis;
         }
 
         boolean expired(long nowMillis) {

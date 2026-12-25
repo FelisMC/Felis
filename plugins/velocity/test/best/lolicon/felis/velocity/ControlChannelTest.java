@@ -47,7 +47,7 @@ public final class ControlChannelTest {
         api = new Fakes.Api();
         try {
             FelisApiClient client = new FelisApiClient(new LinkConfig(api.url(), "t", Duration.ofSeconds(10), Duration.ofSeconds(10)));
-            ServerRegistry reg = new ServerRegistry(net.proxy, log.logger, "mc.test");
+            ServerRegistry reg = new ServerRegistry(net.proxy, log.logger, new BackendProtocols(null), "mc.test");
             // Deliberately unsorted: the tile list must come back sorted.
             reg.refresh(List.of(
                     view("gamma", false, "10.43.0.5:25565"),
@@ -267,13 +267,13 @@ public final class ControlChannelTest {
     }
 
     private static void claims() {
-        // A refused claim answers with the refusal and never wakes.
-        api.claimError.put("gamma", "403 quota_exceeded");
+        // A claim without a linked account answers with the refusal and never wakes.
+        api.claimError.put("gamma", "412 not_linked");
         Fakes.FakePlayer p = player(true);
         p.current = lobby;
         message(p.on(lobby), ControlChannel.CHANNEL, Control.encode(ControlFrame.claimRequest("someone-else", "gamma")));
         Fakes.await("claim refusal answered", () -> p.pluginMessages.size() == 1);
-        assertEq("claim refused", "Error quota_exceeded gamma", brief(frames(p).get(0)));
+        assertEq("claim refused", "Error not_linked gamma", brief(frames(p).get(0)));
         assertEq("claim refused: not woken", 0, api.count("POST " + SERVERS + "gamma/wake"));
         assertEq("the claim acted as the connection's player",
                 true, api.bodies.get("POST " + SERVERS + "gamma/claim").contains(p.id.toString()));

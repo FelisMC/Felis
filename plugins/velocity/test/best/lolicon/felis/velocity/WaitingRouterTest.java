@@ -53,7 +53,7 @@ public final class WaitingRouterTest {
         api = new Fakes.Api();
         try {
             FelisApiClient client = new FelisApiClient(new LinkConfig(api.url(), "t", Duration.ofSeconds(10), Duration.ofSeconds(10)));
-            reg = new ServerRegistry(net.proxy, log.logger, "mc.test");
+            reg = new ServerRegistry(net.proxy, log.logger, new BackendProtocols(null), "mc.test");
             reg.refresh(servers(true));
             plugin = new FelisVelocityPlugin(net.proxy, log.logger, Files.createTempDirectory("felis-routing"));
             router = new WaitingRouter(net.proxy, log.logger, client, reg, plugin, "login", "lobby");
@@ -294,7 +294,7 @@ public final class WaitingRouterTest {
         // The first two come from the server's state, as on the real API.
         String[][] cases = {
                 {"ownerOnly, not the owner", "You're not allowed to start « gamma »", null},
-                {"retries spent", "« gamma » failed to start and its automatic retries are spent", null},
+                {"retries spent", "« gamma » failed to start or stopped after crashing", null},
                 {"409 maintenance_in_progress", "« gamma » is under maintenance", null},
                 {"409 server_retiring", "« gamma » has been given up or is being deleted", null},
                 {"409 world_reclaiming", "« gamma » sat idle too long and its world is being archived", null},
@@ -332,14 +332,15 @@ public final class WaitingRouterTest {
             api.gaveUp.remove("gamma");
             api.wakeError.remove("gamma");
         }
-        // 429: a wake is already in flight, so join the wait.
+        // 429: the server is down and may not start yet, so the player waits and hears that nothing is starting.
         api.wakeError.put("gamma", "429 cooldown");
         int before = router.waitingCount();
         Fakes.FakePlayer p = player("gamma.mc.test", true);
         choose(p);
         release(p);
         assertEq("429: queued", before + 1, router.waitingCount());
-        assertEq("429: told it is starting", true, p.said("Starting « gamma »"));
+        assertEq("429: told it starts after the cooldown", true, p.said("starts again once the start cooldown ends"));
+        assertEq("429: no promise of a start", false, p.said("Starting « gamma »"));
         api.wakeError.remove("gamma");
     }
 
@@ -503,7 +504,7 @@ public final class WaitingRouterTest {
             api.gaveUp.add("theta");
             advance(now, 2, 2);
             assertEq("given up: dropped", 0, router.waitingCount());
-            assertEq("given up: told", true, spent.said("« theta » failed to start and its automatic retries are spent"));
+            assertEq("given up: told", true, spent.said("« theta » failed to start or stopped after crashing"));
             assertEq("given up: not moved", 0, spent.connects.size());
 
             // The API reads an informer cache, so one poll can still show the state from before the wake.
@@ -522,15 +523,15 @@ public final class WaitingRouterTest {
             assertEq("stopped: dropped", 0, router.waitingCount());
             assertEq("stopped: told", true, stopped.said("« iota » was stopped, so you're no longer waiting for it"));
 
-            // felis-api stops answering: the waiter rides it out for the wait window only.
+            // felis-api stops answering: the waiter rides it out up to the one-hour limit.
             Fakes.FakePlayer blind = player("kappa.mc.test", true);
             choose(blind);
             release(blind);
             api.statusDown = true;
-            advance(now, 110, 10);
-            assertEq("api down: still waiting inside the window", 1, router.waitingCount());
-            advance(now, 20, 10);
-            assertEq("api down: dropped after the window", 0, router.waitingCount());
+            advance(now, 59 * 60, 60);
+            assertEq("api down: still waiting before the hour", 1, router.waitingCount());
+            advance(now, 2 * 60, 60);
+            assertEq("api down: dropped after the hour", 0, router.waitingCount());
             assertEq("api down: told", true, blind.said("« kappa » is taking longer than expected"));
             api.statusDown = false;
 
@@ -824,6 +825,23 @@ public final class WaitingRouterTest {
         assertEq("switcher: still waiting for zeta", queued + 1, router.waitingCount());
         assertEq("switcher: not moved to omega", 0, switcher.connects.size());
         router.onDisconnect(new DisconnectEvent(switcher.player, DisconnectEvent.LoginStatus.SUCCESSFUL_LOGIN));
+
+        // A server chosen while an earlier dial is still connecting keeps its wait, and the older wait ends with that dial.
+        Fakes.FakePlayer hopper = player(null, true);
+        hopper.current = lobby;
+        router.enqueueFromCommand(hopper.player, "zeta");
+        Fakes.await("hopper: queued for zeta", () -> router.waitingCount() == queued + 1);
+        preConnect(hopper, beta);
+        Fakes.await("hopper: queued for omega", () -> {
+            router.enqueueFromCommand(hopper.player, "omega");
+            return hopper.said("You're already waiting for « omega »");
+        });
+        router.onServerConnected(new ServerConnectedEvent(hopper.player, beta, lobby));
+        assertEq("hopper: still waiting for omega", queued + 1, router.waitingCount());
+        preConnect(hopper, beta);
+        router.onServerConnected(new ServerConnectedEvent(hopper.player, beta, lobby));
+        assertEq("hopper: a wait older than the dial ends with it", queued, router.waitingCount());
+        router.onDisconnect(new DisconnectEvent(hopper.player, DisconnectEvent.LoginStatus.SUCCESSFUL_LOGIN));
     }
 
     // The lobby is a system server, so it is not among the servers /felis go knows.
@@ -949,6 +967,11 @@ public final class WaitingRouterTest {
         int before = router.waitingCount();
         router.enqueueFromCommand(leaver.player, "zeta");
         Fakes.await("leaver queued", () -> router.waitingCount() == before + 1);
+        // Velocity refuses a second login of the same account and still fires its DisconnectEvent.
+        Fakes.FakePlayer second = new Fakes.FakePlayer(net, leaver.name, leaver.id);
+        net.players.put(leaver.id, leaver.player);
+        router.onDisconnect(new DisconnectEvent(second.player, DisconnectEvent.LoginStatus.CONFLICTING_LOGIN));
+        assertEq("a refused second login leaves the first one's wait alone", before + 1, router.waitingCount());
         router.onDisconnect(new DisconnectEvent(leaver.player, DisconnectEvent.LoginStatus.SUCCESSFUL_LOGIN));
         assertEq("disconnect drops the entry", before, router.waitingCount());
 

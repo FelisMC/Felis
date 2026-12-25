@@ -207,4 +207,4 @@ if [ "$check" = 1 ]; then
 fi
 cp "$tmp" "$LOCK"
 cp "$notices_tmp" "$NOTICES"
-ok "game-stack.lock and THIRD_PARTY_NOTICES.md updated; move plugins/paper's paper-api pin to the new Paper build and regenerate the plugins' gradle/verification-metadata.xml (https://docs.felismc.com/en/reference/plugins#dependency-verification), run go test ./..., then commit"
+ok "game-stack.lock and THIRD_PARTY_NOTICES.md updated; move plugins/paper's paper-api pin to the new Paper build, set velocityServer and velocityServerSha256 in plugins/velocity/build.gradle to the new Velocity build and regenerate the plugins' gradle/verification-metadata.xml (https://docs.felismc.com/en/reference/plugins#dependency-verification), run go test ./..., then commit"

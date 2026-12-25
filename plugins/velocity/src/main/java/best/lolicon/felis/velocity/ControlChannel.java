@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -43,6 +44,9 @@ public final class ControlChannel implements WaitingRouter.MenuTransferListener 
     private static final long REFUSAL_LOG_INTERVAL_MILLIS = 60_000L;
     // Frames the lobby and login gate send are a few hundred bytes; anything far larger is not theirs.
     static final int MAX_FRAME_BYTES = 4096;
+    // Claim refusals after which the player may still be allowed to join the server.
+    private static final Set<String> JOIN_WITHOUT_CLAIM =
+            Set.of("quota_exceeded", "already_claimed", "server_protected", "feature_disabled");
 
     private final ProxyServer proxy;
     private final Logger log;
@@ -152,7 +156,9 @@ public final class ControlChannel implements WaitingRouter.MenuTransferListener 
 
     @Subscribe
     public void onDisconnect(DisconnectEvent event) {
-        budget.forget(event.getPlayer().getUniqueId());
+        if (!WaitingRouter.replaced(proxy, event.getPlayer())) {
+            budget.forget(event.getPlayer().getUniqueId());
+        }
     }
 
     // Return server names without verdicts if the API or call pool is unavailable.
@@ -244,7 +250,6 @@ public final class ControlChannel implements WaitingRouter.MenuTransferListener 
         router.enqueueFromMenu(player, server);
     }
 
-    // Claim ownership and quota first; only successful claims proceed to policy-gated wake and queueing.
     private void handleClaim(ServerConnection source, Player player, String server) {
         UUID id = player.getUniqueId();
         boolean taken = plugin.async(() -> {
@@ -252,9 +257,11 @@ public final class ControlChannel implements WaitingRouter.MenuTransferListener 
                 api.claim(server, id);
             } catch (LinkException e) {
                 send(source, errorFrame(e, server));
-                return; // claim refused → do not wake a server the player doesn't own
+                if (e.errorCode() == null || !JOIN_WITHOUT_CLAIM.contains(e.errorCode())) {
+                    return;
+                }
             }
-            statusCache.remove(server); // already claimed, so not claimable
+            statusCache.remove(server);
             router.enqueueFromMenu(player, server);
         });
         if (!taken) {

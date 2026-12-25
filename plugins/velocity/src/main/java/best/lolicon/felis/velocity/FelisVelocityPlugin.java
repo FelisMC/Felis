@@ -82,7 +82,6 @@ public final class FelisVelocityPlugin {
     private FelisApiClient apiClient;
     private ServerRegistry registry;
     private ServerListSource serverList;
-    private LegacyForwarding legacyForwarding;
     private WaitingRouter router;
     private boolean onlineMode;
     private boolean routingActive;
@@ -124,10 +123,14 @@ public final class FelisVelocityPlugin {
             return;
         }
         registerInviteCommand();
-        this.registry = new ServerRegistry(proxy, logger, config.rootDomain());
+        this.registry = new ServerRegistry(proxy, logger, BackendProtocols.of(proxy, logger), config.rootDomain());
         this.serverList = new ServerListSource(apiClient::listServers, dataDirectory.resolve(SERVER_LIST_FILE));
-        this.legacyForwarding = new LegacyForwarding(System.getProperty(LegacyForwarding.PROPERTY),
-                LegacyForwarding.detect(proxy.getClass().getClassLoader()));
+        try {
+            BackendLogins.install(proxy, registry::view);
+        } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
+            logger.error("Felis: this Velocity build differs from the supported one, so players cannot join servers "
+                    + "that do not support Velocity forwarding.", e);
+        }
         this.router = new WaitingRouter(proxy, logger, apiClient, registry, this,
                 config.loginServer(), config.lobbyServer());
         MotdResponder motd = new MotdResponder(registry);
@@ -143,8 +146,6 @@ public final class FelisVelocityPlugin {
         repeating(REGISTRATION_REFRESH, this::refreshRegistrations);
         repeating(WAIT_POLL, router::tick);
         repeating(STATS_INTERVAL, this::logStats);
-        // Velocity accepts no connection until this handler returns, so the first refresh above is already in.
-        legacyForwarding.accepting();
 
         if (yieldServerCommand(proxy.getCommandManager(), proxy.getPluginManager())) {
             logger.info("Felis: Velocity's /server removed; /server now reaches the backend "
@@ -176,6 +177,9 @@ public final class FelisVelocityPlugin {
 
     @Subscribe
     public void onDisconnect(DisconnectEvent event) {
+        if (WaitingRouter.replaced(proxy, event.getPlayer())) {
+            return;
+        }
         commandBudget.forget(event.getPlayer().getUniqueId());
         opConfirmations.forget(event.getPlayer().getUniqueId());
     }
@@ -267,13 +271,6 @@ public final class FelisVelocityPlugin {
         }
         ServerListSource.Result r = serverList.next();
         if (r.servers != null) {
-            // forwarding mode first: a new legacy backend must never be reachable under modern forwarding
-            LegacyForwarding.Update lf = legacyForwarding.apply(r.servers);
-            if (lf != null && lf.warning) {
-                logger.warn(lf.message);
-            } else if (lf != null) {
-                logger.info(lf.message);
-            }
             registry.refresh(r.servers);
         }
         if (r.failure == null) {
@@ -432,7 +429,7 @@ public final class FelisVelocityPlugin {
         return null;
     }
 
-    // Fails closed: a player on no backend yet, or still on the login server, is refused.
+    // Fails closed: a player on no backend yet, or still signing in on the login server, is refused.
     private boolean ensureOutOfLimbo(Player player) {
         boolean zh = zh(player);
         Optional<ServerConnection> current = player.getCurrentServer();
@@ -442,7 +439,8 @@ public final class FelisVelocityPlugin {
                        : "Hold on — finish connecting before using /felis.", NamedTextColor.YELLOW));
             return false;
         }
-        if (!config.nano() && config.loginServer().equalsIgnoreCase(current.get().getServerInfo().getName())) {
+        boolean waiting = router != null && router.isWaiting(player.getUniqueId()); // admitted, only parked there
+        if (!config.nano() && !waiting && config.loginServer().equalsIgnoreCase(current.get().getServerInfo().getName())) {
             player.sendMessage(Component.text(
                     zh ? "请先完成登录——登录区内无法使用 /felis。"
                        : "Finish signing in first — /felis isn't available from the login area.",
@@ -1091,6 +1089,18 @@ public final class FelisVelocityPlugin {
     }
 
     private static String claimError(LinkException e, String server, boolean zh) {
+        if ("feature_disabled".equals(e.errorCode())) {
+            return zh ? "此平台由管理员分配服务器，不开放认领。"
+                      : "Servers on this platform are assigned by its administrators and can't be claimed.";
+        }
+        if ("server_protected".equals(e.errorCode())) {
+            return zh ? "「" + server + "」受保护，不开放认领。"
+                      : "« " + server + " » is protected and can't be claimed.";
+        }
+        if ("server_retiring".equals(e.errorCode())) {
+            return zh ? "「" + server + "」正在释放、删除或归档，暂时无法认领。"
+                      : "« " + server + " » is being released, deleted or archived and can't be claimed now.";
+        }
         switch (e.statusCode()) {
             case 412:
                 return zh ? "请先在网页控制台绑定账户，再认领服务器。"
@@ -1114,6 +1124,11 @@ public final class FelisVelocityPlugin {
     }
 
     private static String migrateError(LinkException e, boolean zh) {
+        if ("link_unconfirmed".equals(e.errorCode())) {
+            return zh ? "此游戏账号由网页控制台直接关联，尚未在游戏内确认。请先运行 /link，并在网页控制台输入绑定码，然后再发起迁移。"
+                      : "This game account was linked from the web console without an in-game code. "
+                        + "Run /link and enter the code in the web console, then start the migration again.";
+        }
         switch (e.statusCode()) {
             case 404:
                 return zh ? "请先在网页控制台绑定账户，再进行迁移。"

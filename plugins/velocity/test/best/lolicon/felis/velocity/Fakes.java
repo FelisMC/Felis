@@ -241,7 +241,11 @@ final class Fakes {
         final Player player;
 
         FakePlayer(Net net, String name, int n) {
-            this.id = UUID.fromString(String.format("00000000-0000-0000-0000-%012d", n));
+            this(net, name, UUID.fromString(String.format("00000000-0000-0000-0000-%012d", n)));
+        }
+
+        FakePlayer(Net net, String name, UUID id) {
+            this.id = id;
             this.name = name;
             PlayerSettings settings = fake(PlayerSettings.class,
                     (m, a) -> "getLocale".equals(m) ? locale : UNANSWERED);

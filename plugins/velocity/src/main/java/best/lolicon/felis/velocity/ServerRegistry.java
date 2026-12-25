@@ -25,14 +25,16 @@ final class ServerRegistry {
 
     private final ProxyServer proxy;
     private final Logger log;
+    private final BackendProtocols protocols;
     private final String rootDomain;
 
     private final Map<String, ServerView> byName = new ConcurrentHashMap<>();
     private final Map<String, String> subdomainToName = new ConcurrentHashMap<>();
 
-    ServerRegistry(ProxyServer proxy, Logger log, String rootDomain) {
+    ServerRegistry(ProxyServer proxy, Logger log, BackendProtocols protocols, String rootDomain) {
         this.proxy = proxy;
         this.log = log;
+        this.protocols = protocols;
         this.rootDomain = rootDomain == null ? null : rootDomain.toLowerCase(Locale.ROOT);
     }
 
@@ -51,7 +53,7 @@ final class ServerRegistry {
             if (sub != null && !sub.isEmpty()) {
                 subdomains.put(sub.toLowerCase(Locale.ROOT), name);
             }
-            ensureRegistered(v);
+            track(v);
         }
         // Iterate a copy, because deregister changes byName.
         for (String name : new ArrayList<>(byName.keySet())) {
@@ -67,10 +69,19 @@ final class ServerRegistry {
     // Poll updates apply only to names known by the last full refresh.
     void observe(ServerView v) {
         String name = v.name();
-        if (name == null || byName.replace(name, v) == null) {
+        if (name == null || byName.computeIfPresent(name, (key, listed) -> v.withListFlags(listed)) == null) {
             return;
         }
+        track(v);
+    }
+
+    private void track(ServerView v) {
         ensureRegistered(v);
+        if (v.ready()) {
+            proxy.getServer(v.name()).ifPresent(protocols::learn);
+        } else {
+            protocols.forget(v.name());
+        }
     }
 
     private void ensureRegistered(ServerView v) {
@@ -85,6 +96,7 @@ final class ServerRegistry {
                 return; // already registered at this address
             }
             proxy.unregisterServer(existing.get().getServerInfo()); // address changed → re-register
+            protocols.forget(v.name());
         }
         proxy.registerServer(new ServerInfo(v.name(), target));
         log.info("Felis: registered backend {} -> {}", v.name(), addr);
@@ -92,6 +104,7 @@ final class ServerRegistry {
 
     private void deregister(String name) {
         byName.remove(name);
+        protocols.forget(name);
         proxy.getServer(name).ifPresent(rs -> {
             proxy.unregisterServer(rs.getServerInfo());
             log.info("Felis: deregistered backend {}", name);
@@ -121,8 +134,9 @@ final class ServerRegistry {
         return name != null && byName.containsKey(name);
     }
 
-    Optional<RegisteredServer> registered(String name) {
-        return proxy.getServer(name);
+    /** dialable is a registered backend whose protocol is known; asking may take a second, so call it off the event threads. */
+    Optional<RegisteredServer> dialable(String name) {
+        return proxy.getServer(name).filter(protocols::settled);
     }
 
     Collection<ServerView> all() {

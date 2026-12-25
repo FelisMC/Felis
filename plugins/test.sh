@@ -85,14 +85,6 @@ javac -d "$work/list-classes" \
   plugins/velocity/test/best/lolicon/felis/velocity/ServerListSourceTest.java
 java -cp "$work/list-classes" best.lolicon.felis.velocity.ServerListSourceTest
 
-echo "==> LegacyForwardingTest (CR-marked servers reach the fork's legacy-forwarding list, velocity)"
-mkdir -p "$work/legacy-classes"
-javac -d "$work/legacy-classes" \
-  plugins/shared/src/main/java/best/lolicon/felis/link/*.java \
-  plugins/velocity/src/main/java/best/lolicon/felis/velocity/LegacyForwarding.java \
-  plugins/velocity/test/best/lolicon/felis/velocity/LegacyForwardingTest.java
-java -cp "$work/legacy-classes" best.lolicon.felis.velocity.LegacyForwardingTest
-
 echo "==> ApiPoolTest (bounded felis-api pool, non-overlapping repeats, velocity)"
 mkdir -p "$work/pool-classes"
 javac -d "$work/pool-classes" \
@@ -116,6 +108,12 @@ javac -cp "$adventure_api:$adventure_key" -d "$work/op-classes" \
   plugins/velocity/src/main/java/best/lolicon/felis/velocity/OpConfirmations.java \
   plugins/velocity/test/best/lolicon/felis/velocity/OpApprovalTest.java
 java -cp "$work/op-classes:$adventure_api:$adventure_key" best.lolicon.felis.velocity.OpApprovalTest
+
+velocity_sha256="$(sed -n 's/^VELOCITY_JAR_SHA256=//p' deploy/game-stack.lock)"
+if ! grep -qF "'${velocity_sha256:?}'" plugins/velocity/build.gradle; then
+  echo "plugins/velocity/build.gradle compiles against another Velocity than deploy/game-stack.lock ships" >&2
+  exit 1
+fi
 
 for module in velocity paper; do
   echo "==> plugins/$module: ./gradlew --no-daemon build"

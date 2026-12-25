@@ -17,7 +17,7 @@ public final class ServerRegistryTest {
         Fakes.Log log = new Fakes.Log();
         // velocity.toml's dead login placeholder, which the first refresh must replace.
         net.add("login", "127.0.0.1", 1);
-        ServerRegistry reg = new ServerRegistry(net.proxy, log.logger, "MC.Example.test");
+        ServerRegistry reg = new ServerRegistry(net.proxy, log.logger, new BackendProtocols(null), "MC.Example.test");
 
         reg.refresh(List.of(
                 up("login", "login", "10.43.0.1:25565"),

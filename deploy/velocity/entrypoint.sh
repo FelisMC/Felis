@@ -90,5 +90,4 @@ set -f
 # shellcheck disable=SC2086
 exec java -Xmx"$XMX" $gc \
   -Dmojang.sessionserver="${FELIS_API_BASE_URL%/}/session/minecraft/hasJoined" \
-  -Dfelis.legacy-forwarding.servers="${FELIS_LEGACY_FORWARDING_SERVERS:-}" \
   -jar /opt/velocity/velocity.jar

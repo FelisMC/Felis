@@ -10,11 +10,9 @@ import best.lolicon.felis.link.LinkConfig;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
-import net.kyori.adventure.inventory.Book;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextComponent;
 import net.kyori.adventure.text.event.ClickEvent;
-import net.kyori.adventure.text.format.TextDecoration;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -55,7 +53,7 @@ public final class LoginFlowTest {
             linkedPlayerGoesStraightToTheLobby(stub);
             unlinkedPlayerGetsTheCodeAndIsReleasedOnceLinked(stub);
             codeWithoutPanelUrlPointsAtTheConsole(stub);
-            refusedBookStillLeavesTheCodeInChat(stub);
+            lateCodeRenewalLeavesTheReleaseRunning(stub);
             barredPlayerIsTurnedAway(stub);
             loginWindowEndsInATimeout(stub);
             outageAtJoinIsRetriedThenGivesUp(stub);
@@ -73,7 +71,7 @@ public final class LoginFlowTest {
         }
         readiness();
         gateConfig();
-        loginBook();
+        loginNotice();
         System.out.println("LoginFlowTest OK (" + checks + " checks)");
     }
 
@@ -117,16 +115,8 @@ public final class LoginFlowTest {
         UUID id = stub.player(false, false);
         stub.panelUrl = "https://panel.example.test/link";
         Seat seat = rig.join(id, "Alex");
-        assertEq("unlinked: the book carries the code and the minted panel URL",
-                List.of(CODE + " " + stub.panelUrl), seat.books);
-        assertTrue("chat carries the code", seat.chat.get(0).contains(CODE));
-        assertTrue("chat names the panel URL", seat.chat.get(1).contains(stub.panelUrl) && seat.chat.get(2).contains(stub.panelUrl));
-        // The client makes nothing in server chat clickable by itself.
-        for (int i = 1; i <= 2; i++) {
-            List<ClickEvent> clicks = new ArrayList<>();
-            collectClicks(LoginBook.chatLine(seat.chat.get(i)), clicks);
-            assertEq("chat line " + i + " opens the panel URL", List.of(ClickEvent.openUrl(stub.panelUrl)), clicks);
-        }
+        assertEq("unlinked: the notice carries the code and the minted panel URL",
+                List.of(CODE + " " + stub.panelUrl), seat.notices);
         assertEq("no release before the link", 0, seat.releases.size());
 
         int before = stub.hits("/link/status/");
@@ -147,21 +137,25 @@ public final class LoginFlowTest {
     private static void codeWithoutPanelUrlPointsAtTheConsole(Stub stub) {
         Rig rig = new Rig(stub);
         Seat seat = rig.join(stub.player(false, false), "Alex");
-        assertEq("an older felis-api's code: the book falls back to the console", List.of(CODE + " " + CONSOLE), seat.books);
-        assertTrue("... and so does the chat", seat.chat.get(1).contains(CONSOLE));
+        assertEq("an older felis-api's code: the notice falls back to the console", List.of(CODE + " " + CONSOLE), seat.notices);
     }
 
-    private static void refusedBookStillLeavesTheCodeInChat(Stub stub) {
-        Rig rig = new Rig(stub);
+    private static void lateCodeRenewalLeavesTheReleaseRunning(Stub stub) {
+        Rig rig = new Rig(stub, 25 * 60_000L);
         UUID id = stub.player(false, false);
-        Seat seat = rig.gate.seat(id, "Alex");
-        seat.refusesBook = true;
-        rig.flow.join(id);
-        rig.gate.advance(0);
-        assertTrue("a refused book still leaves the code in chat", seat.chat.get(0).contains(CODE));
-        stub.linked.put(id, true);
+        rig.join(id, "Racer");
+        rig.gate.advance(LoginFlow.CODE_RENEW_MILLIS / 50);
+        int mints = stub.mints.get();
+        rig.gate.syncLag = 45;
         rig.gate.advance(20);
-        assertEq("... and the login carries on", 1, seat.releases.size());
+        assertEq("the renewed code waits for the main thread", mints + 1, stub.mints.get());
+        rig.gate.syncLag = 0;
+        stub.linked.put(id, true);
+        rig.gate.leave(id);
+        Seat again = rig.join(id, "Racer"); // signed in before the renewed code lands 45 ticks on
+        rig.gate.advance(60);
+        assertEq("no bind code after the sign-in", List.of(), again.notices);
+        assertEq("the release is still re-sent (at 0, 20 and 60)", 3, again.releases.size());
     }
 
     private static void barredPlayerIsTurnedAway(Stub stub) {
@@ -213,10 +207,10 @@ public final class LoginFlowTest {
         stub.failWith = 503;
         Seat seat = rig.join(id, "Early");
         rig.gate.advance(20 + 40 - 1);
-        assertEq("still down: no code yet", List.of(), seat.books);
+        assertEq("still down: no code yet", List.of(), seat.notices);
         stub.failWith = 0;
         rig.gate.advance(1);
-        assertEq("felis-api back: the code comes", List.of(CODE + " " + CONSOLE), seat.books);
+        assertEq("felis-api back: the code comes", List.of(CODE + " " + CONSOLE), seat.notices);
         assertEq("... and nobody was turned away", null, seat.disconnected);
     }
 
@@ -334,7 +328,7 @@ public final class LoginFlowTest {
         assertEq("the old retry was replaced: tries at 5 and 25 only", 2, again.releases.size());
         stub.failWith = 0;
         rig.gate.advance(40);
-        assertEq("one code once felis-api is back", 1, again.books.size());
+        assertEq("one code once felis-api is back", 1, again.notices.size());
     }
 
     private static void readiness() throws Exception {
@@ -385,43 +379,23 @@ public final class LoginFlowTest {
         assertEq("lobby set to nothing: none", "", GateConfig.lobby(" "));
     }
 
-    private static void loginBook() throws IOException {
+    private static void loginNotice() throws IOException {
         Path file = Files.createTempFile("felis-experience", ".json");
         ExperienceConfig settings;
         try {
-            Files.writeString(file, "{\"bookTitle\":\"My Network\",\"bookHeading\":\"欢迎 / Welcome\"}");
+            Files.writeString(file, "{\"bookHeading\":\"欢迎 / Welcome\"}");
             settings = ExperienceConfig.load(file);
         } finally {
             Files.deleteIfExists(file);
         }
-        Book customized = LoginBook.book(CODE, CONSOLE + "/link", settings);
-        assertEq("custom book title", "My Network", plain(customized.title()));
-        assertTrue("custom book reads UTF-8 from the world volume", plain(customized.pages().get(0)).contains("欢迎 / Welcome"));
-        assertEq("custom book keeps the code", true, plain(customized.pages().get(0)).contains(CODE));
-        List<Component> customLinks = new ArrayList<>();
-        collectLinks(customized.pages().get(0), customLinks);
-        assertEq("custom book keeps the generated login URL", CONSOLE + "/link", customLinks.get(0).clickEvent().value());
-        Book book = LoginBook.book(CODE, CONSOLE + "/link", new ExperienceConfig(Map.of()));
-        assertEq("book title", "Felis Login", plain(book.title()));
-        Component page = book.pages().get(0);
-        assertTrue("the page shows the code", plain(page).contains(CODE));
+        Component notice = Component.empty().children(LoginNotice.lines(CODE, CONSOLE + "/link", settings));
+        assertTrue("the notice reads UTF-8 from the world volume", plain(notice).contains("欢迎 / Welcome"));
+        assertTrue("the notice shows the code and the address", plain(notice).contains(CODE) && plain(notice).contains(CONSOLE + "/link"));
         List<ClickEvent> clicks = new ArrayList<>();
-        collectClicks(page, clicks);
-        assertEq("one click, opening the login page", List.of(ClickEvent.openUrl(CONSOLE + "/link")), clicks);
-        assertTrue("the page says to use the system browser", plain(page).contains("SYSTEM browser"));
-
-        // A chat line keeps its text; only the address in it turns into a link.
-        Component line = LoginBook.chatLine("§e[Felis] 打开 §b" + CONSOLE + "/link §e完成登录（勿用微信/QQ内置浏览器）。");
-        assertEq("chat line text", "[Felis] 打开 " + CONSOLE + "/link 完成登录（勿用微信/QQ内置浏览器）。", plain(line));
-        List<Component> links = new ArrayList<>();
-        collectLinks(line, links);
-        assertEq("one link in the line", 1, links.size());
-        assertEq("the link is the address alone", CONSOLE + "/link", plain(links.get(0)));
-        assertEq("the link opens it", ClickEvent.openUrl(CONSOLE + "/link"), links.get(0).clickEvent());
-        assertEq("the link looks like one", TextDecoration.State.TRUE, links.get(0).decoration(TextDecoration.UNDERLINED));
-        List<ClickEvent> none = new ArrayList<>();
-        collectClicks(LoginBook.chatLine(LoginFlow.SIGNED_IN), none);
-        assertEq("a line without an address has no link", List.of(), none);
+        collectClicks(notice, clicks);
+        ClickEvent open = ClickEvent.openUrl(CONSOLE + "/link");
+        assertEq("the code can be copied and both link lines open the login page",
+                List.of(ClickEvent.copyToClipboard(CODE), open, open), clicks);
     }
 
     /** Rig is one fresh gate and flow over the shared stub. */
@@ -568,10 +542,9 @@ public final class LoginFlowTest {
     private static final class Seat implements LoginFlow.Seat {
         final String name;
         final List<String> chat = new ArrayList<>();
-        final List<String> books = new ArrayList<>();
+        final List<String> notices = new ArrayList<>();
         final List<ControlFrame> releases = new ArrayList<>();
         String disconnected;
-        boolean refusesBook;
 
         Seat(String name) {
             this.name = name;
@@ -589,10 +562,7 @@ public final class LoginFlowTest {
 
         @Override
         public void showCode(LinkCode code, String url) {
-            if (refusesBook) {
-                throw new IllegalStateException("client refused the book");
-            }
-            books.add(code.code() + " " + url);
+            notices.add(code.code() + " " + url);
         }
 
         @Override
@@ -705,15 +675,6 @@ public final class LoginFlowTest {
             sb.append(plain(child));
         }
         return sb.toString();
-    }
-
-    private static void collectLinks(Component c, List<Component> out) {
-        if (c.clickEvent() != null) {
-            out.add(c);
-        }
-        for (Component child : c.children()) {
-            collectLinks(child, out);
-        }
     }
 
     private static void collectClicks(Component c, List<ClickEvent> out) {

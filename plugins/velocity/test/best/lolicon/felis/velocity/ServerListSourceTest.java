@@ -33,7 +33,7 @@ public final class ServerListSourceTest {
             theSavedListIsHandedOutOnce(dir.resolve("c"));
             noSavedListMeansNothingToRestore(dir.resolve("d"));
             aMalformedSavedListIsReportedAndIgnored(dir.resolve("e"));
-            theLegacyForwardingMarkIsSaved(dir.resolve("f"));
+            theForwardingOfAServerIsSaved(dir.resolve("f"));
             theApiEnvelopeParses();
         } finally {
             try (Stream<Path> walk = Files.walk(dir)) {
@@ -139,18 +139,21 @@ public final class ServerListSourceTest {
         assertEq("rewritten", true, Files.readString(file, StandardCharsets.UTF_8).contains("\"10.43.0.17:25565\""));
     }
 
-    // A proxy restarted during an outage must keep forwarding a marked 1.8 backend the legacy way, so the mark rides the saved list like every other field.
-    private static void theLegacyForwardingMarkIsSaved(Path dir) throws Exception {
+    // A proxy restarted during an outage must still know which backends never ask for the signed profile.
+    private static void theForwardingOfAServerIsSaved(Path dir) throws Exception {
         Path file = fresh(dir);
         ServerView legacy = ServerView.fromJson(Map.of("name", "legacy18", "ready", true,
                 "endpointMode", "direct", "endpointAddress", "10.43.7.1:25565", "legacyForwarding", true));
-        answer = List.of(legacy, SURVIVAL);
+        ServerView vanilla = ServerView.fromJson(Map.of("name", "vanilla", "software", Map.of("forwarding", "none")));
+        answer = List.of(legacy, SURVIVAL, vanilla);
         new ServerListSource(ServerListSourceTest::fetch, file).next();
         answer = null;
         ServerListSource.Result r = new ServerListSource(ServerListSourceTest::fetch, file).next();
         assertEq("restored", true, r.restored);
         assertEq("the mark survives", true, r.servers.get(0).legacyForwarding());
         assertEq("an unmarked server stays unmarked", false, r.servers.get(1).legacyForwarding());
+        assertEq("a server that takes forwarding stays one", false, r.servers.get(1).offlineIdentity());
+        assertEq("a server without forwarding stays one", true, r.servers.get(2).offlineIdentity());
     }
 
     // The exact shape GET /api/v1/servers answers with, extra fields included.

@@ -39,10 +39,10 @@ final class LoginFlow {
     interface Seat {
         String name();
 
-        /** Sends one line with § colour codes; a web address in it is clickable. */
+        /** Sends one line with § colour codes. */
         void chat(String line);
 
-        /** Opens the login book; may throw for a client that refuses it. */
+        /** Sends the login notice; url is null when no panel address is known. */
         void showCode(LinkCode code, String url);
 
         void sendControl(byte[] frame) throws IOException;
@@ -56,6 +56,9 @@ final class LoginFlow {
     static final long START_RETRY_WINDOW_MILLIS = 60_000L; // felis-api outage retry window at join
     static final long RELEASE_WINDOW_MILLIS = 120_000L; // how long the release is re-sent after sign-in
     static final long POLL_OUTAGE_REPEAT_MILLIS = 5 * 60_000L; // link-status outage summary interval
+    static final long CODE_LIFE_MILLIS = 10 * 60_000L; // how long felis-api accepts a bind code
+    static final long CODE_RENEW_MILLIS = 9 * 60_000L;
+    static final long CODE_RETRY_MILLIS = 30_000L;
     static final String BLACKLISTED =
             "此游戏身份已被禁止登录，请联系平台所有者 / This game identity is barred. Contact the platform owner.";
     static final String UNAVAILABLE =
@@ -124,10 +127,9 @@ final class LoginFlow {
                 return;
             }
             LinkCode code = api.requestLinkCode(id);
-            gate.runSync(() -> presentAndPoll(id, code, useLobby));
+            gate.runSync(() -> presentAndPoll(id, code, clock.getAsLong() + timeoutMillis, useLobby));
         } catch (LinkException e) {
-            boolean outage = e.statusCode() == 0 || e.statusCode() >= 500;
-            if (!outage || clock.getAsLong() - startedAt > START_RETRY_WINDOW_MILLIS) {
+            if (!e.outage() || clock.getAsLong() - startedAt > START_RETRY_WINDOW_MILLIS) {
                 log.warning("FelisLimbo: login start failed for " + id + " after " + (attempt + 1)
                         + " attempt(s) — " + e.getMessage());
                 disconnect(id, UNAVAILABLE);
@@ -150,28 +152,44 @@ final class LoginFlow {
         }
     }
 
-    private void presentAndPoll(UUID id, LinkCode code, boolean useLobby) {
+    private void presentAndPoll(UUID id, LinkCode code, long deadline, boolean useLobby) {
         Seat seat = gate.player(id);
-        if (seat == null) {
-            return; // player left during the async mint
+        if (seat == null || releasing.contains(id)) {
+            return; // player left or signed in during the async mint
         }
         // Falls back to the env-built consoleUrl when the API emits no panel_url.
-        String url = code.panelUrl() != null ? code.panelUrl() : consoleUrl;
-        try {
-            seat.showCode(code, url);
-        } catch (RuntimeException e) {
-            log.warning("FelisLimbo: openBook failed for " + id + " — " + e.getMessage()
-                    + "; the code is still sent in chat");
-        }
-        seat.chat("§e[Felis] 绑定码 / Code: §6" + code.code());
-        seat.chat("§e[Felis] 用系统浏览器打开 " + (url == null ? "Felis 面板" : "§b" + url + " §e") + "完成登录（勿用微信/QQ内置浏览器）。");
-        seat.chat("§7Open " + (url == null ? "the Felis panel" : url) + " in your system browser (not WeChat/QQ) to finish.");
-
-        long deadline = clock.getAsLong() + timeoutMillis;
-        track(id, gate.runTimerAsync(() -> pollOnce(id, deadline, useLobby), POLL_PERIOD_TICKS, POLL_PERIOD_TICKS));
+        seat.showCode(code, code.panelUrl() != null ? code.panelUrl() : consoleUrl);
+        long now = clock.getAsLong();
+        poll(id, deadline, now + CODE_RENEW_MILLIS, now + CODE_LIFE_MILLIS, useLobby);
     }
 
-    private void pollOnce(UUID id, long deadline, boolean useLobby) {
+    private void poll(UUID id, long deadline, long renewAt, long codeDiesAt, boolean useLobby) {
+        track(id, gate.runTimerAsync(() -> pollOnce(id, deadline, renewAt, codeDiesAt, useLobby),
+                POLL_PERIOD_TICKS, POLL_PERIOD_TICKS));
+    }
+
+    private void renewCode(UUID id, long deadline, long codeDiesAt, boolean useLobby) {
+        if (!cancel(id)) {
+            return; // an overlapping poll is already renewing it
+        }
+        try {
+            LinkCode code = api.requestLinkCode(id);
+            gate.runSync(() -> presentAndPoll(id, code, deadline, useLobby));
+        } catch (LinkException e) {
+            log.warning("FelisLimbo: could not renew the bind code for " + id + " — " + e.getMessage());
+            // A refusal stands until the player reconnects, so the login window ends with the code already shown.
+            boolean retry = e.outage();
+            long until = retry ? deadline : Math.min(deadline, codeDiesAt);
+            long renewAt = retry ? clock.getAsLong() + CODE_RETRY_MILLIS : Long.MAX_VALUE;
+            gate.runSync(() -> {
+                if (!releasing.contains(id)) {
+                    poll(id, until, renewAt, codeDiesAt, useLobby);
+                }
+            });
+        }
+    }
+
+    private void pollOnce(UUID id, long deadline, long renewAt, long codeDiesAt, boolean useLobby) {
         if (gate.player(id) == null) {
             cancel(id); // player left
             return;
@@ -203,6 +221,8 @@ final class LoginFlow {
         }
         if (linked) {
             gate.runSync(() -> startRelease(id, useLobby));
+        } else if (clock.getAsLong() > renewAt) {
+            renewCode(id, deadline, codeDiesAt, useLobby);
         }
     }
 
@@ -256,11 +276,12 @@ final class LoginFlow {
         return BACKOFF_TICKS[Math.min(attempt, BACKOFF_TICKS.length - 1)];
     }
 
-    private void cancel(UUID id) {
+    private boolean cancel(UUID id) {
         Integer taskId = tasks.remove(id);
         if (taskId != null) {
             gate.cancel(taskId);
         }
+        return taskId != null;
     }
 
     private void disconnect(UUID id, String reason) {
