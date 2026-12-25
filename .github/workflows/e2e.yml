@@ -1143,17 +1143,19 @@ jobs:
           }
           before="$(uids)"
           # A purge must refuse a control namespace that holds another program, and must name nothing of Felis's own.
-          k3s kubectl -n felis create deployment shared --image=registry.k8s.io/pause:3.10 --replicas=0
+          k3s kubectl -n felis create deployment shared --image=registry.k8s.io/pause:3.10
+          k3s kubectl -n felis create job shared --image=registry.k8s.io/pause:3.10
+          k3s kubectl -n felis run shared --image=registry.k8s.io/pause:3.10
           if refused="$(sudo env "PATH=$PATH" bash deploy/uninstall.sh --purge --keep-k3s --yes 2>&1)"; then
             echo "$refused"
             echo "a purge must refuse a control namespace that also holds another program"
             exit 1
           fi
           echo "$refused"
-          grep -qF 'holds what Felis did not create (felis/deployment/shared)' <<< "$refused"
+          grep -qF 'holds what Felis did not create (felis/deployment/shared felis/job/shared felis/pod/shared)' <<< "$refused"
           test "$(uids)" = "$before"
           helm status felis -n felis >/dev/null
-          k3s kubectl -n felis delete deployment shared
+          k3s kubectl -n felis delete deployment/shared job/shared pod/shared
           out="$(sudo env "PATH=$PATH" bash deploy/uninstall.sh --yes 2>&1)" || { echo "$out"; exit 1; }
           echo "$out"
           grep -qF 'database bundle written to the felis-backups volume' <<< "$out"

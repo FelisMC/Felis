@@ -50,6 +50,7 @@ OTHERS=""
 SHARED=""
 CLUSTER=0
 HA=0
+WORKER=0
 SERVERS=""
 PEERS=""
 SELF=""
@@ -128,12 +129,12 @@ foreign_game_namespaces() {
   done
 }
 
-# foreign_objects prints the workloads and volume claims in the control namespace that carry neither Felis's Helm release nor its labels.
+# foreign_objects prints the top-level workloads and the volume claims in the control namespace that carry neither Felis's Helm release nor its labels.
 foreign_objects() {
   owned "$CONTROL_NS" || return 0
-  kube -n "$CONTROL_NS" get deployments,statefulsets,daemonsets,cronjobs,persistentvolumeclaims \
-    -o 'jsonpath={range .items[*]}{.kind}/{.metadata.name}{"\t"}{.metadata.annotations.meta\.helm\.sh/release-name}{"\t"}{.metadata.labels.app\.kubernetes\.io/name}{"\t"}{.metadata.labels.felis\.lolicon\.best/server}{"\n"}{end}' \
-    | awk -F '\t' -v ns="$CONTROL_NS" '$1 != "" && $2 != "felis" && $3 != "felis" && $4 == "" { print ns "/" tolower($1) }'
+  kube -n "$CONTROL_NS" get deployments,replicasets,statefulsets,daemonsets,cronjobs,jobs,pods,persistentvolumeclaims \
+    -o 'jsonpath={range .items[*]}{.kind}/{.metadata.name}{"\t"}{.metadata.annotations.meta\.helm\.sh/release-name}{"\t"}{.metadata.labels.app\.kubernetes\.io/name}{"\t"}{.metadata.labels.felis\.lolicon\.best/server}{"\t"}{.metadata.ownerReferences[0].kind}{"\n"}{end}' \
+    | awk -F '\t' -v ns="$CONTROL_NS" '$1 != "" && $2 != "felis" && $3 != "felis" && $4 == "" && $5 !~ /^(Deployment|ReplicaSet|StatefulSet|DaemonSet|CronJob|Job)$/ { print ns "/" tolower($1) }'
 }
 
 # foreign_workloads prints what the cluster holds besides k3s with its gateway-api-crd chart and Felis, which includes Longhorn and the other controllers under high availability.
@@ -198,6 +199,7 @@ decide_k3s() {
   fi
   if k3s_agent && ! k3s_server; then
     [ "$K3S_MODE" = remove ] || die "this is a worker node: it cannot reach the cluster, so pass --remove-k3s"
+    WORKER=1
     return 0
   fi
   if [ -d "$K3S_ETCD_DIR" ] && [ -f "$HA_CONFIG" ]; then
@@ -290,9 +292,10 @@ confirm() {
   [ "$answer" = "$want" ] || die "not confirmed; nothing was changed"
 }
 
-# installer_ports prints the ports the installer opened in firewalld.
+# installer_ports prints the ports the installer opened in firewalld, which it does on controllers only.
 installer_ports() {
   local port
+  [ "$WORKER" = 0 ] || return 0
   # An earlier uninstall that closed the ports removed both files.
   [ -e "$PORTS_OPEN_BEFORE" ] || [ -e "$FELIS_CLI" ] || return 0
   for port in "${PANEL_NODEPORT}/tcp" "${GAME_PORT}/tcp"; do
