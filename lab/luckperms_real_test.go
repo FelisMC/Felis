@@ -59,7 +59,7 @@ func TestRealLuckPerms(t *testing.T) {
 		var took []time.Duration
 		var asked []int
 		wrong := 0
-		for range 30 {
+		for range 400 {
 			start, before := time.Now(), commands
 			list, err := s.read(player)
 			if err != nil {
@@ -85,7 +85,7 @@ func TestRealLuckPerms(t *testing.T) {
 		}
 		slices.Sort(took)
 		slices.Sort(asked)
-		t.Logf("%d entries: %d of 30 wrong; median %v and %d commands, worst %v and %d commands", size, wrong, took[15], asked[15], took[29], asked[29])
+		t.Logf("%d entries: %d of 400 wrong; median %v and %d commands, worst %v and %d commands", size, wrong, took[200], asked[200], took[399], asked[399])
 	}
 
 	player := "4eea3d86-263e-3c61-af11-0ca429d0f502"
@@ -113,7 +113,7 @@ func TestRealLuckPerms(t *testing.T) {
 			t.Errorf("%s, undo %+v; want %s, undo %q", out.result, out.undo, result, undo)
 		}
 	}
-	for range 10 {
+	for range 50 {
 		expect(change(permissionRequest{Action: "set", Player: "Notch", Node: "lab.new"}.edit()), lpChanged, "unset")
 		expect(change(permissionRequest{Action: "unset", Player: "Notch", Node: "lab.new"}.edit()), lpChanged, map[bool]string{true: "set"}[value(true) != nil])
 		expect(change(permissionRequest{Action: "unset", Player: "Notch", Node: "lab.new"}.edit()), lpUnchanged, "")
