@@ -141,6 +141,20 @@ func (s *S3) Remove(ctx context.Context, key string) error {
 	return s.client.RemoveObject(ctx, s.bucket, s.prefix+key, minio.RemoveObjectOptions{})
 }
 
+const writeProbe = "felis-write-test"
+
+// ProbeWrite writes one small object and deletes it, as a sync does.
+func ProbeWrite(ctx context.Context, b Bucket) error {
+	const body = "felis\n"
+	if err := b.Put(ctx, writeProbe, strings.NewReader(body), int64(len(body))); err != nil {
+		return fmt.Errorf("offsite: the credentials cannot write to the bucket: %w", err)
+	}
+	if err := b.Remove(ctx, writeProbe); err != nil {
+		return fmt.Errorf("offsite: the credentials cannot delete %s from the bucket: %w", writeProbe, err)
+	}
+	return nil
+}
+
 func isNotFound(err error) bool {
 	resp := minio.ToErrorResponse(err)
 	return resp.Code == "NoSuchKey" || resp.StatusCode == http.StatusNotFound

@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -229,6 +230,17 @@ func (c *fakeCatalog) MarkOffsite(_ context.Context, id string, at time.Time) er
 	return nil
 }
 
+func (c *fakeCatalog) UnmarkOffsite(_ context.Context, ids []string) (int64, error) {
+	var n int64
+	for _, r := range c.rows {
+		if slices.Contains(ids, r.ID) && r.status == "present" && !r.offsite.IsZero() {
+			r.offsite = time.Time{}
+			n++
+		}
+	}
+	return n, nil
+}
+
 func (c *fakeCatalog) ExpiredRefs(_ context.Context, now time.Time) ([]string, error) {
 	var out []string
 	for _, r := range c.rows {
@@ -316,6 +328,31 @@ func TestSyncCopiesWorldsAndRecordsThem(t *testing.T) {
 	}
 }
 
+func TestSyncCopiesMarkedWorldsTheBucketLacks(t *testing.T) {
+	earlier := now.Add(-48 * time.Hour)
+	cat := &fakeCatalog{rows: []*row{
+		{WorldBackup: WorldBackup{ID: "b1", Server: "alpha", Ref: "/a/alpha-1.tar.gz"}, status: "present", offsite: earlier},
+		{WorldBackup: WorldBackup{ID: "b2", Server: "beta", Ref: "/a/beta-2.tar.gz"}, status: "present", offsite: earlier},
+	}}
+	s, b := newSyncer(t, cat)
+	alpha := writeFile(t, s.ArchiveDir, "alpha-1.tar.gz", 100)
+	beta := writeFile(t, s.ArchiveDir, "beta-2.tar.gz", 100)
+	const betaKey = "worlds/beta-2.tar.gz.fenc"
+	b.objs[betaKey] = seal(t, beta, s.Key, betaKey)
+
+	if res, err := s.Run(context.Background()); err != nil || res.WorldsUploaded != 1 || res.WorldsPending != 0 {
+		t.Fatalf("run = %+v, %v; want alpha uploaded and nothing pending", res, err)
+	}
+	var out bytes.Buffer
+	const alphaKey = "worlds/alpha-1.tar.gz.fenc"
+	if err := DecryptObject(&out, bytes.NewReader(b.objs[alphaKey]), s.Key, alphaKey); err != nil || !bytes.Equal(out.Bytes(), alpha) {
+		t.Fatalf("the bucket's alpha does not decrypt to the archive (err %v)", err)
+	}
+	if !cat.rows[0].offsite.Equal(now) || !cat.rows[1].offsite.Equal(earlier) {
+		t.Fatalf("offsite_at = %v, %v; want %v, %v", cat.rows[0].offsite, cat.rows[1].offsite, now, earlier)
+	}
+}
+
 func TestSyncFailureLeavesRowPending(t *testing.T) {
 	cat := &fakeCatalog{rows: []*row{
 		{WorldBackup: WorldBackup{ID: "b1", Server: "alpha", Ref: "/a/alpha-1.tar.gz"}, status: "present"},
@@ -365,12 +402,14 @@ func TestSyncExpiresOnlyPastRetention(t *testing.T) {
 	}
 }
 
-func TestSyncDBKeepsNewest(t *testing.T) {
+func TestSyncDBKeepsNewestOfEachLabel(t *testing.T) {
 	s, b := newSyncer(t, &fakeCatalog{})
 	for _, name := range []string{
 		"felis-db-20260920T030000Z-daily.tar",
 		"felis-db-20260922T030000Z-daily.tar",
 		"felis-db-20260923T030000Z-manual.tar",
+		"felis-db-20260923T040000Z-manual.tar",
+		"felis-db-20260923T050000Z-manual.tar",
 		"felis-db-20260924T030000Z-daily.tar",
 	} {
 		writeFile(t, s.DBDir, name, 50)
@@ -382,20 +421,21 @@ func TestSyncDBKeepsNewest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.DBUploaded != 2 || res.RemoteDB != 2 || res.NewestDB != "felis-db-20260924T030000Z-daily.tar" {
-		t.Fatalf("result = %+v, want the newest 2 uploaded", res)
+	if res.DBUploaded != 4 || res.RemoteDB != 4 || res.NewestDB != "felis-db-20260924T030000Z-daily.tar" {
+		t.Fatalf("result = %+v, want the newest 2 of each label uploaded", res)
 	}
 	var keys []string
 	for k := range b.objs {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	want := "db/felis-db-20260923T030000Z-manual.tar.fenc db/felis-db-20260924T030000Z-daily.tar.fenc db/notes.txt " + keyMark
+	want := "db/felis-db-20260922T030000Z-daily.tar.fenc db/felis-db-20260923T040000Z-manual.tar.fenc " +
+		"db/felis-db-20260923T050000Z-manual.tar.fenc db/felis-db-20260924T030000Z-daily.tar.fenc db/notes.txt " + keyMark
 	if strings.Join(keys, " ") != want {
 		t.Fatalf("bucket = %v, want %s", keys, want)
 	}
 	listed, err := ListDB(context.Background(), b)
-	if err != nil || len(listed) != 2 || listed[0].Key != "felis-db-20260924T030000Z-daily.tar" {
+	if err != nil || len(listed) != 4 || listed[0].Key != "felis-db-20260924T030000Z-daily.tar" {
 		t.Fatalf("ListDB = %+v, %v", listed, err)
 	}
 }

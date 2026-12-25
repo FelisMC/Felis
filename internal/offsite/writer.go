@@ -28,7 +28,7 @@ var (
 	ErrDisplaced = errors.New("offsite: another host took this bucket over")
 )
 
-const takeOverHint = "Take over on the Web panel's off-site copy card (https://docs.felismc.com/en/operations/backup#take-over)"
+const takeOverHint = "Take over on the Web panel's off-site copy card (https://docs.felismc.com/en/operations/offsite#take-over)"
 
 type Writer struct {
 	HostID string    `json:"host_id"`

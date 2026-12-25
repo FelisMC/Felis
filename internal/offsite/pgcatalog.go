@@ -10,7 +10,7 @@ type PGCatalog struct{ DB *sql.DB }
 
 func (c PGCatalog) PendingWorlds(ctx context.Context) ([]WorldBackup, error) {
 	return c.query(ctx, `SELECT id, server_name, backup_ref, COALESCE(sha256, ''), created_at FROM world_backups
-		WHERE status = 'present' AND offsite_at IS NULL ORDER BY created_at`)
+		WHERE status = 'present' AND offsite_at IS NULL AND corrupt_at IS NULL ORDER BY created_at`)
 }
 
 func (c PGCatalog) PresentWorlds(ctx context.Context) ([]WorldBackup, error) {
@@ -39,6 +39,24 @@ func (c PGCatalog) MarkOffsite(ctx context.Context, id string, at time.Time) err
 	_, err := c.DB.ExecContext(ctx,
 		`UPDATE world_backups SET offsite_at = $2 WHERE id = $1 AND offsite_at IS NULL`, id, at)
 	return err
+}
+
+func (c PGCatalog) UnmarkOffsite(ctx context.Context, ids []string) (int64, error) {
+	return c.unmark(ctx, `UPDATE world_backups SET offsite_at = NULL
+		WHERE id = ANY($1::text[]) AND status = 'present' AND offsite_at IS NOT NULL`, ids)
+}
+
+// ForgetCopies unmarks every archive, for a change of the bucket or prefix the copies go to.
+func (c PGCatalog) ForgetCopies(ctx context.Context) (int64, error) {
+	return c.unmark(ctx, `UPDATE world_backups SET offsite_at = NULL WHERE status = 'present' AND offsite_at IS NOT NULL`)
+}
+
+func (c PGCatalog) unmark(ctx context.Context, q string, args ...any) (int64, error) {
+	res, err := c.DB.ExecContext(ctx, q, args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 func (c PGCatalog) ExpiredRefs(ctx context.Context, now time.Time) ([]string, error) {

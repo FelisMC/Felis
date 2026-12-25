@@ -35,6 +35,11 @@ type Status struct {
 
 const StatusFormat = 2
 
+// At reports whether the record describes the copies at this endpoint, bucket and prefix.
+func (st *Status) At(endpoint, bucket, prefix string) bool {
+	return st != nil && st.Endpoint == endpoint && st.Bucket == bucket && cleanPrefix(st.Prefix) == cleanPrefix(prefix)
+}
+
 // StandsBy suppresses local owner notices while another recently active host is the bucket writer.
 func (st *Status) StandsBy(now time.Time) *Writer {
 	if st == nil || !st.Standby || st.Writer == nil || now.Sub(st.Writer.At) > WriterLive {

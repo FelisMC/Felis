@@ -49,6 +49,8 @@ type WorldBackup struct {
 type Catalog interface {
 	PendingWorlds(ctx context.Context) ([]WorldBackup, error)
 	MarkOffsite(ctx context.Context, id string, at time.Time) error
+	// UnmarkOffsite makes copied archives pending again and returns how many were marked.
+	UnmarkOffsite(ctx context.Context, ids []string) (int64, error)
 	ExpiredRefs(ctx context.Context, now time.Time) ([]string, error)
 	PresentWorlds(ctx context.Context) ([]WorldBackup, error)
 	// NewestOffsite returns zero when no archive has been copied.
@@ -65,7 +67,7 @@ type Syncer struct {
 	Archives   Archives
 	ArchiveDir string
 	DBDir      string
-	DBKeep     int // excludes the newest snapshot bundle
+	DBKeep     int // bundles of each label, besides the newest snapshot bundle
 	// Snapshot=nil disables fresh dbbackup.LabelOffsite bundles.
 	Snapshot func(ctx context.Context) error
 	// OrphanAfter=0 preserves unreferenced world objects.
@@ -162,6 +164,7 @@ func (s *Syncer) Run(ctx context.Context) (Result, error) {
 		return res, fmt.Errorf("list %s in the bucket: %w", worldsDir, err)
 	}
 	s.syncDB(ctx, &res, fail)
+	s.unmarkAbsent(ctx, remoteWorlds, fail)
 	s.syncWorlds(ctx, remoteWorlds, &res, fail)
 	s.snapshotDB(ctx, &res, fail)
 	s.syncImages(ctx, &res, fail)
@@ -189,6 +192,33 @@ func (s *Syncer) listSizes(ctx context.Context, prefix string) (map[string]int64
 		out[o.Key] = o.Size
 	}
 	return out, nil
+}
+
+// unmarkAbsent makes archives pending again whose copy this bucket lacks, so the reaper waits for them too.
+func (s *Syncer) unmarkAbsent(ctx context.Context, remote map[string]int64, fail func(string, ...any)) {
+	worlds, err := s.Catalog.PresentWorlds(ctx)
+	if err != nil {
+		fail("list the world archives the bucket should hold: %v", err)
+		return
+	}
+	var absent []string
+	for _, w := range worlds {
+		key, ok := WorldKey(w.Ref)
+		if _, held := remote[key]; ok && !held {
+			absent = append(absent, w.ID)
+		}
+	}
+	if len(absent) == 0 {
+		return
+	}
+	n, err := s.Catalog.UnmarkOffsite(ctx, absent)
+	if err != nil {
+		fail("mark the world archives the bucket lacks for another copy: %v", err)
+		return
+	}
+	if n > 0 {
+		s.logf("%d world archives recorded as copied are not in the bucket; they are copied again", n)
+	}
 }
 
 func (s *Syncer) syncWorlds(ctx context.Context, remote map[string]int64, res *Result, fail func(string, ...any)) {
@@ -324,21 +354,19 @@ func (s *Syncer) syncDB(ctx context.Context, res *Result, fail func(string, ...a
 	}
 }
 
-// keptBundles keeps daily history independent of frequent snapshots and retains the newest snapshot only while it is newest overall.
+// keptBundles keeps the newest bundles of each label, and the newest snapshot only while it is newest overall.
 func keptBundles(ranked []string, keep int) map[string]bool {
 	kept := map[string]bool{}
-	n := 0
+	n := map[string]int{}
 	for i, name := range ranked {
-		if _, label, _ := dbbackup.ParseBundleName(name); label == dbbackup.LabelOffsite {
-			if i == 0 {
-				kept[name] = true
-			}
+		_, label, _ := dbbackup.ParseBundleName(name)
+		n[label]++
+		if label == dbbackup.LabelOffsite && i > 0 {
 			continue
 		}
-		if n++; n > keep {
-			break
+		if n[label] <= keep {
+			kept[name] = true
 		}
-		kept[name] = true
 	}
 	return kept
 }
