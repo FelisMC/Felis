@@ -2,10 +2,13 @@ package software
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/url"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -42,6 +45,8 @@ type File struct {
 	URL    string `json:"url"`
 	Digest Digest `json:"digest"`
 	Size   int64  `json:"size,omitempty"`
+	// Content is written as is; a file without it is fetched from URL.
+	Content string `json:"content,omitempty"`
 }
 
 type Mod struct {
@@ -92,9 +97,7 @@ func (r *Resolver) Plan(ctx context.Context, s Spec) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	log4jFiles, log4jArgs := log4jMitigation(s)
-	p.Files = append(p.Files, log4jFiles...)
-	p.Launch.JVMArgs = append(log4jArgs, p.Launch.JVMArgs...)
+	p.addLog4jMitigation()
 	if s.Forwarding == ForwardingVelocity {
 		mods, err := r.forwardingMods(ctx, s)
 		if err != nil {
@@ -354,23 +357,98 @@ var (
 		URL:    "https://launcher.mojang.com/v1/objects/4bb89a97a66f350bc9f73b3ca8509632682aea2e/log4j2_17-111.xml",
 		Digest: Digest{Algo: SHA1, Hex: "4bb89a97a66f350bc9f73b3ca8509632682aea2e"},
 	}
+	// log4jFilter drops messages that contain a lookup; only the filter of the root logger sees the arguments of a parameterised message.
+	log4jFilter = embeddedFile(path.Join(Log4jDir, "no-lookups.xml"), `<?xml version="1.0" encoding="UTF-8"?>
+<Configuration status="WARN">
+    <Filters>
+        <RegexFilter regex="(?s).*\$\{[^}]*\}.*" onMatch="DENY" onMismatch="NEUTRAL"/>
+    </Filters>
+    <Loggers>
+        <Root>
+            <filters>
+                <RegexFilter regex="(?s).*\$\{[^}]*\}.*" onMatch="DENY" onMismatch="NEUTRAL"/>
+            </filters>
+        </Root>
+    </Loggers>
+</Configuration>
+`)
 )
 
+func embeddedFile(p, content string) File {
+	sum := sha256.Sum256([]byte(content))
+	return File{Path: p, Content: content, Digest: Digest{Algo: SHA256, Hex: hex.EncodeToString(sum[:])}}
+}
+
+// log4jRelease returns the release whose Log4j a weekly snapshot ships, taken from the libraries in Mojang's version files.
+func log4jRelease(mc string) string {
+	var year, week int
+	if _, err := fmt.Sscanf(mc, "%2dw%2d", &year, &week); err != nil {
+		if mc == "1.RV-Pre1" {
+			return "1.9"
+		}
+		return mc
+	}
+	switch at := year*100 + week; {
+	case at < 1339:
+		return "1.6"
+	case at < 1715:
+		return "1.7"
+	case at < 2121:
+		return "1.12"
+	case at < 2203:
+		return "1.17"
+	default:
+		return "1.18.1"
+	}
+}
+
 func log4jMitigation(s Spec) ([]File, []string) {
-	mc := s.MinecraftVersion
-	if _, ok := parseMC(mc); !ok || AtLeast(mc, "1.18.1") || !AtLeast(mc, "1.7") {
+	mc := log4jRelease(s.MinecraftVersion)
+	if AtLeast(mc, "1.18.1") || !AtLeast(mc, "1.7") {
 		return nil, nil
 	}
-	lookups := "-Dlog4j2.formatMsgNoLookups=true"
-	vanillaLogging := s.Type == Vanilla || s.Type == Fabric || s.Type == Quilt
-	switch {
-	case !vanillaLogging || AtLeast(mc, "1.17"):
-		return nil, []string{lookups}
-	case AtLeast(mc, "1.12"):
-		return []File{log4jConfig112}, []string{lookups, "-Dlog4j.configurationFile=" + log4jConfig112.Path}
-	default:
-		return []File{log4jConfig17}, []string{lookups, "-Dlog4j.configurationFile=" + log4jConfig17.Path}
+	args := []string{"-Dlog4j2.formatMsgNoLookups=true"}
+	if AtLeast(mc, "1.17") {
+		return nil, args
 	}
+	const configuration = "-Dlog4j.configurationFile="
+	switch s.Type {
+	case Vanilla, Fabric, Quilt:
+		config := log4jConfig17
+		if AtLeast(mc, "1.12") {
+			config = log4jConfig112
+		}
+		return []File{config}, append(args, configuration+config.Path)
+	case Paper, Purpur:
+		// Older versions are only offered in builds that ship a repaired Log4j.
+		if AtLeast(mc, "1.12") {
+			return []File{log4jFilter}, append(args, configuration+"log4j2.xml,"+log4jFilter.Path)
+		}
+	case Forge:
+		if !AtLeast(mc, "1.13") {
+			return []File{log4jFilter}, append(args, configuration+"log4j2_server.xml,"+log4jFilter.Path)
+		}
+	}
+	return nil, args
+}
+
+// addLog4jMitigation also updates plans recorded with an older mitigation or without one.
+func (p *Plan) addLog4jMitigation() {
+	files, args := log4jMitigation(p.Spec)
+	for _, f := range files {
+		i := slices.IndexFunc(p.Files, func(have File) bool { return have.Path == f.Path })
+		if i < 0 {
+			p.Files = append(p.Files, f)
+			continue
+		}
+		p.Files[i] = f
+	}
+	for _, a := range p.Launch.JVMArgs {
+		if !slices.Contains(args, a) {
+			args = append(args, a)
+		}
+	}
+	p.Launch.JVMArgs = args
 }
 
 // Pin Modrinth project IDs instead of mutable slugs.

@@ -3,6 +3,7 @@ package software
 import (
 	"archive/zip"
 	"bufio"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -28,14 +29,40 @@ func PaperclipDownload(jarPath string) (*File, error) {
 		return nil, err
 	}
 
-	body, err := readZipText(&zr.Reader, "patch.properties")
-	if errors.Is(err, errZipEntryMissing) {
+	props, err := paperclipProperties(&zr.Reader)
+	if err != nil {
+		return nil, err
+	}
+	src := props["sourceUrl"]
+	if src == "" {
+		src = props["originalUrl"]
+	}
+	if props["originalHash"] == "" || src == "" || props["version"] == "" {
 		return nil, nil
+	}
+	return paperclipFile(props["originalHash"], src, "mojang_"+props["version"]+".jar")
+}
+
+// paperclipProperties reads patch.json, which Paper 1.12 builds carry, or patch.properties; a jar without either has none.
+func paperclipProperties(zr *zip.Reader) (map[string]string, error) {
+	props := map[string]string{}
+	body, err := readZipText(zr, "patch.json")
+	if err == nil {
+		if err := json.Unmarshal([]byte(body), &props); err != nil {
+			return nil, fmt.Errorf("software: parse patch.json: %w", err)
+		}
+		return props, nil
+	}
+	if !errors.Is(err, errZipEntryMissing) {
+		return nil, err
+	}
+	body, err = readZipText(zr, "patch.properties")
+	if errors.Is(err, errZipEntryMissing) {
+		return props, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	props := map[string]string{}
 	sc := bufio.NewScanner(strings.NewReader(body))
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
@@ -47,14 +74,7 @@ func PaperclipDownload(jarPath string) (*File, error) {
 			props[strings.TrimSpace(k)] = strings.NewReplacer(`\:`, ":", `\=`, "=", `\\`, `\`).Replace(strings.TrimSpace(v))
 		}
 	}
-	src := props["sourceUrl"]
-	if src == "" {
-		src = props["originalUrl"]
-	}
-	if props["originalHash"] == "" || src == "" || props["version"] == "" {
-		return nil, nil
-	}
-	return paperclipFile(props["originalHash"], src, "mojang_"+props["version"]+".jar")
+	return props, nil
 }
 
 func paperclipFile(hash, rawURL, name string) (*File, error) {

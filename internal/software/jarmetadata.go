@@ -90,10 +90,10 @@ func mergeJarMetadata(metadata []JarMetadata, row JarMetadata) ([]JarMetadata, e
 
 func parseBukkitPluginYAML(name, body string) ([]JarMetadata, error) {
 	var data struct {
-		Name    string   `json:"name"`
-		Version string   `json:"version"`
-		Author  string   `json:"author"`
-		Authors []string `json:"authors"`
+		Name    string      `json:"name"`
+		Version string      `json:"version"`
+		Author  yamlStrings `json:"author"`
+		Authors yamlStrings `json:"authors"`
 	}
 	if err := yaml.Unmarshal([]byte(body), &data); err != nil {
 		return nil, err
@@ -102,7 +102,27 @@ func parseBukkitPluginYAML(name, body string) ([]JarMetadata, error) {
 	if name == "paper-plugin.yml" {
 		loader = "paper"
 	}
-	return []JarMetadata{{ID: data.Name, Name: data.Name, Version: data.Version, Authors: append(data.Authors, data.Author), Loaders: []string{loader}}}, nil
+	return []JarMetadata{{ID: data.Name, Name: data.Name, Version: data.Version, Authors: append(data.Authors, data.Author...), Loaders: []string{loader}}}, nil
+}
+
+// yamlStrings accepts one value or a list, and unquoted numbers as text.
+type yamlStrings []string
+
+func (s *yamlStrings) UnmarshalJSON(raw []byte) error {
+	var value any
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return err
+	}
+	items, isList := value.([]any)
+	if !isList {
+		items = []any{value}
+	}
+	for _, item := range items {
+		if item != nil {
+			*s = append(*s, fmt.Sprint(item))
+		}
+	}
+	return nil
 }
 
 func parseFabricModJSON(body string) ([]JarMetadata, error) {

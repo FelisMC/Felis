@@ -94,6 +94,7 @@ func (in *Installer) Install(ctx context.Context, s Spec) (*Launch, error) {
 	reuse := prev != nil && prev.Format == PlanFormat && prev.Plan.Format == PlanFormat && prev.Plan.Spec.Key() == s.Key()
 	if reuse {
 		plan = &prev.Plan
+		plan.addLog4jMitigation()
 		in.logf("felis install-server: %s %s %s is installed; checking its files", s.Type, s.MinecraftVersion, s.Build)
 	} else {
 		in.logf("felis install-server: planning %s %s %s", s.Type, s.MinecraftVersion, s.Build)
@@ -108,7 +109,7 @@ func (in *Installer) Install(ctx context.Context, s Spec) (*Launch, error) {
 		}
 	}
 	if plan.Paperclip && len(plan.Files) > 0 {
-		in.prefetchPaperclip(ctx, plan.Files[0])
+		in.prefetchPaperclip(ctx, plan.Files[0], s.MinecraftVersion)
 	}
 
 	launch := plan.Launch
@@ -126,18 +127,22 @@ func (in *Installer) Install(ctx context.Context, s Spec) (*Launch, error) {
 	if err := in.placeMods(ctx, plan.Mods); err != nil {
 		return nil, err
 	}
+
+	// A full volume has to fail here, before the world's folders move.
+	rec := Record{Format: PlanFormat, Plan: *plan, Launch: launch, InstalledAt: time.Now().UTC()}
+	if err := in.stageRecord(rec); err != nil {
+		return nil, err
+	}
 	if !reuse {
 		if err := in.arrangeDimensions(prev, s); err != nil {
 			return nil, err
 		}
 	}
+	if err := in.commitRecord(); err != nil {
+		return nil, err
+	}
 	if prev != nil && !reuse {
 		in.removeStale(prev.Plan, *plan)
-	}
-
-	rec := Record{Format: PlanFormat, Plan: *plan, Launch: launch, InstalledAt: time.Now().UTC()}
-	if err := in.writeRecord(rec); err != nil {
-		return nil, err
 	}
 	return &launch, nil
 }
@@ -155,7 +160,10 @@ func (in *Installer) installCustom(s Spec) (*Launch, error) {
 	}
 	launch := Launch{Jar: s.Jar, GameArgs: []string{"nogui"}}
 	rec := Record{Format: PlanFormat, Plan: Plan{Format: PlanFormat, Spec: s, Launch: launch}, Launch: launch, InstalledAt: time.Now().UTC()}
-	if err := in.writeRecord(rec); err != nil {
+	if err := in.stageRecord(rec); err != nil {
+		return nil, err
+	}
+	if err := in.commitRecord(); err != nil {
 		return nil, err
 	}
 	return &launch, nil
@@ -176,6 +184,9 @@ func (in *Installer) ensure(ctx context.Context, f File) error {
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return err
 	}
+	if f.Content != "" {
+		return os.WriteFile(dest, []byte(f.Content), 0o644)
+	}
 	in.logf("felis install-server: fetching %s", f.Path)
 	if err := in.Fetch.Fetch(ctx, f, dest); err != nil {
 		return fmt.Errorf("software: fetch %s: %w", f.Path, err)
@@ -191,7 +202,10 @@ func safeRel(p string) error {
 	return nil
 }
 
-func (in *Installer) prefetchPaperclip(ctx context.Context, jar File) {
+// closedMinecraftDownload is the shut-down address where Paper 1.12 builds look for the vanilla jar.
+const closedMinecraftDownload = "https://s3.amazonaws.com/Minecraft.Download/"
+
+func (in *Installer) prefetchPaperclip(ctx context.Context, jar File, mc string) {
 	f, err := PaperclipDownload(in.abs(jar.Path))
 	if err != nil {
 		in.logf("felis install-server: not prefetching the vanilla jar: %v", err)
@@ -199,6 +213,17 @@ func (in *Installer) prefetchPaperclip(ctx context.Context, jar File) {
 	}
 	if f == nil {
 		return
+	}
+	if ok, err := FileMatches(in.abs(f.Path), f.Digest); err == nil && ok {
+		return
+	}
+	if strings.HasPrefix(f.URL, closedMinecraftDownload) {
+		game, err := in.Resolver.mojangServerFile(ctx, mc)
+		if err != nil {
+			in.logf("felis install-server: the vanilla jar could not be looked up: %v", err)
+			return
+		}
+		f.URL = game.URL
 	}
 	if err := in.ensure(ctx, *f); err != nil {
 		in.logf("felis install-server: the vanilla jar could not be prefetched (the server will download it): %v", err)
@@ -211,8 +236,10 @@ func (in *Installer) runForgeInstaller(ctx context.Context, plan *Plan, installe
 	if err := in.ensure(ctx, inst.Jar); err != nil {
 		return Launch{}, err
 	}
-	if installed != nil && in.launchPresent(*installed) {
-		return *installed, nil
+	if installed != nil && in.launchPresent(*installed) && (installed.Jar != "" || argsNameVersion(installed.Args, inst.Version)) {
+		l := *installed
+		l.JVMArgs = plan.Launch.JVMArgs
+		return l, nil
 	}
 	libs, serverJar, err := ForgeLibraries(in.abs(inst.Jar.Path), plan.Spec.MinecraftVersion)
 	if err != nil {
@@ -253,7 +280,7 @@ func (in *Installer) runForgeInstaller(ctx context.Context, plan *Plan, installe
 	if err != nil {
 		return Launch{}, err
 	}
-	l.JVMArgs = append(append([]string{}, plan.Launch.JVMArgs...), l.JVMArgs...)
+	l.JVMArgs = plan.Launch.JVMArgs
 	return l, nil
 }
 
@@ -346,18 +373,29 @@ func (in *Installer) removeStale(old, cur Plan) {
 	}
 }
 
-func (in *Installer) writeRecord(rec Record) error {
+const stagedRecordPath = RecordPath + ".tmp"
+
+// stageRecord writes rec to disk without putting it in force; commitRecord does that.
+func (in *Installer) stageRecord(rec Record) error {
 	b, err := json.MarshalIndent(rec, "", "  ")
 	if err != nil {
 		return err
 	}
-	p := in.abs(RecordPath)
+	p := in.abs(stagedRecordPath)
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
 	}
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, append(b, '\n'), 0o644); err != nil {
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, p)
+	defer f.Close()
+	if _, err := f.Write(append(b, '\n')); err != nil {
+		return err
+	}
+	return f.Sync()
+}
+
+func (in *Installer) commitRecord() error {
+	return os.Rename(in.abs(stagedRecordPath), in.abs(RecordPath))
 }

@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type Version struct {
@@ -23,7 +25,7 @@ type Build struct {
 
 // minVersion limits each type to installer paths supported and exercised by this build.
 var minVersion = map[Type]string{
-	Vanilla:  "1.7.10",
+	Vanilla:  "1.8",
 	Paper:    "1.8.8",
 	Purpur:   "1.14.1",
 	Fabric:   "1.14",
@@ -57,6 +59,10 @@ func (r *Resolver) Versions(ctx context.Context, t Type) ([]Version, error) {
 				continue
 			}
 			out = append(out, Version{ID: v.ID, Stable: v.Type == "release"})
+			// The manifest is newest first, so every later snapshot is older than the minimum.
+			if v.ID == minVersion[Vanilla] {
+				break
+			}
 		}
 		// Preserve manifest order because snapshot IDs cannot be sorted as release numbers.
 		return filterOffered(t, out), nil
@@ -74,13 +80,17 @@ func (r *Resolver) Versions(ctx context.Context, t Type) ([]Version, error) {
 		}
 	case Purpur:
 		var p struct {
+			Metadata struct {
+				Current string `json:"current"`
+			} `json:"metadata"`
 			Versions []string `json:"versions"`
 		}
 		if err := r.getJSON(ctx, resolveBaseURL(r.Purpur, PurpurURL)+"/v2/purpur", &p); err != nil {
 			return nil, err
 		}
 		for _, v := range p.Versions {
-			out = append(out, Version{ID: v, Stable: stableVersion(v)})
+			experimental := p.Metadata.Current != "" && !AtLeast(p.Metadata.Current, v)
+			out = append(out, Version{ID: v, Stable: stableVersion(v) && !experimental})
 		}
 	case Fabric, Quilt:
 		var games []struct {
@@ -94,8 +104,18 @@ func (r *Resolver) Versions(ctx context.Context, t Type) ([]Version, error) {
 		if err := r.getJSON(ctx, base+path, &games); err != nil {
 			return nil, err
 		}
+		m, err := r.mojangManifest(ctx)
+		if err != nil {
+			return nil, err
+		}
+		downloadable := make(map[string]bool, len(m.Versions))
+		for _, v := range m.Versions {
+			downloadable[v.ID] = true
+		}
 		for _, g := range games {
-			out = append(out, Version{ID: g.Version, Stable: g.Stable})
+			if downloadable[g.Version] {
+				out = append(out, Version{ID: g.Version, Stable: g.Stable})
+			}
 		}
 		return filterOffered(t, out), nil
 	case Forge:
@@ -133,7 +153,29 @@ func (r *Resolver) Versions(ctx context.Context, t Type) ([]Version, error) {
 	}
 	out = filterOffered(t, out)
 	sortVersionsDesc(out)
+	if t == Paper {
+		return out, r.markPaperPrereleases(ctx, out)
+	}
 	return out, nil
+}
+
+// markPaperPrereleases clears Stable on the newest releases until one has a stable Paper build.
+func (r *Resolver) markPaperPrereleases(ctx context.Context, newestFirst []Version) error {
+	for i := range newestFirst {
+		v := &newestFirst[i]
+		if !v.Stable {
+			continue
+		}
+		builds, err := r.paperBuilds(ctx, v.ID)
+		if err != nil {
+			return err
+		}
+		if slices.ContainsFunc(builds, func(b Build) bool { return b.Stable }) {
+			return nil
+		}
+		v.Stable = false
+	}
+	return nil
 }
 
 func filterOffered(t Type, in []Version) []Version {
@@ -165,8 +207,9 @@ func sortVersionsDesc(vs []Version) {
 
 func (r *Resolver) paperBuilds(ctx context.Context, mc string) ([]Build, error) {
 	var builds []struct {
-		ID      int    `json:"id"`
-		Channel string `json:"channel"`
+		ID      int       `json:"id"`
+		Channel string    `json:"channel"`
+		Time    time.Time `json:"time"`
 	}
 	if err := r.getJSON(ctx, fmt.Sprintf("%s/v3/projects/paper/versions/%s/builds", resolveBaseURL(r.Fill, FillURL), url.PathEscape(mc)), &builds); err != nil {
 		return nil, err
@@ -174,24 +217,54 @@ func (r *Resolver) paperBuilds(ctx context.Context, mc string) ([]Build, error) 
 	sort.Slice(builds, func(i, j int) bool { return builds[i].ID > builds[j].ID })
 	out := make([]Build, 0, len(builds))
 	for _, b := range builds {
+		// No launch option closes Log4Shell in Paper builds this old.
+		if !AtLeast(mc, "1.12") && b.Time.Before(log4jRepaired) {
+			continue
+		}
 		out = append(out, Build{ID: strconv.Itoa(b.ID), Stable: b.Channel == "STABLE"})
 	}
 	return out, nil
 }
 
+// log4jRepaired is the release date of Minecraft 1.18.1, the first version without Log4Shell.
+var log4jRepaired = time.Date(2021, time.December, 10, 0, 0, 0, 0, time.UTC)
+
+// firstRepairedPaper is the first build of each Paper version below 1.12 released after log4jRepaired.
+var firstRepairedPaper = map[string]int{"1.8.8": 444, "1.9.4": 774, "1.10.2": 917, "1.11.2": 1105}
+
+// Log4ShellOpen reports an installed build in which no launch option closes Log4Shell.
+func Log4ShellOpen(s Spec) bool {
+	repaired, old := firstRepairedPaper[s.MinecraftVersion]
+	build, err := strconv.Atoi(s.Build)
+	return s.Type == Paper && old && err == nil && build < repaired
+}
+
+// HangsOnStop reports Minecraft 1.14 and 1.15, which may hang on SIGTERM and never exit while an RCON session is open.
+func HangsOnStop(version string) bool {
+	return strings.HasPrefix(version, "1.14") || strings.HasPrefix(version, "1.15")
+}
+
 func (r *Resolver) purpurBuilds(ctx context.Context, mc string) ([]Build, error) {
 	var v struct {
 		Builds struct {
-			Latest string   `json:"latest"`
-			All    []string `json:"all"`
+			All []struct {
+				Build    string `json:"build"`
+				Result   string `json:"result"`
+				Metadata struct {
+					Type string `json:"type"`
+				} `json:"metadata"`
+			} `json:"all"`
 		} `json:"builds"`
 	}
-	if err := r.getJSON(ctx, fmt.Sprintf("%s/v2/purpur/%s", resolveBaseURL(r.Purpur, PurpurURL), url.PathEscape(mc)), &v); err != nil {
+	if err := r.getJSON(ctx, fmt.Sprintf("%s/v2/purpur/%s?detailed=true", resolveBaseURL(r.Purpur, PurpurURL), url.PathEscape(mc)), &v); err != nil {
 		return nil, err
 	}
 	out := make([]Build, 0, len(v.Builds.All))
-	for i := len(v.Builds.All) - 1; i >= 0; i-- {
-		out = append(out, Build{ID: v.Builds.All[i], Stable: true})
+	for _, b := range slices.Backward(v.Builds.All) {
+		if b.Result == "FAILURE" {
+			continue
+		}
+		out = append(out, Build{ID: b.Build, Stable: b.Metadata.Type != "experimental"})
 	}
 	return out, nil
 }

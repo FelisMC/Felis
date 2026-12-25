@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -110,6 +111,11 @@ func readZipJSON(zr *zip.Reader, name string, v any) error {
 
 var ErrNoForgeLaunch = errors.New("software: the installer left no run script or server jar")
 
+// argsNameVersion tells this loader's run.sh from one an earlier loader or the owner left on the volume.
+func argsNameVersion(args []string, version string) bool {
+	return slices.ContainsFunc(args, func(a string) bool { return strings.Contains(a, "/"+version+"/") })
+}
+
 // ForgeLaunch uses the final run.sh Java command without its forwarded shell arguments; legacy installers launch a single jar.
 func ForgeLaunch(dataDir string, inst LoaderInstaller) (Launch, error) {
 	script := filepath.Join(dataDir, "run.sh")
@@ -136,7 +142,7 @@ func ForgeLaunch(dataDir string, inst LoaderInstaller) (Launch, error) {
 		if err := sc.Err(); err != nil {
 			return Launch{}, err
 		}
-		if len(args) > 0 {
+		if argsNameVersion(args, inst.Version) {
 			return Launch{Args: args, GameArgs: []string{"nogui"}}, nil
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
