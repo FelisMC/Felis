@@ -115,17 +115,19 @@ func (r *Reconciler) observeRun(ctx context.Context, server *v1alpha1.MinecraftS
 	}
 	crash := v1alpha1.CrashRecord{At: r.now()}
 	servedPlayers := prev.PodUID == run.PodUID && prev.Ready
-	if !system && servedPlayers && exitedCleanly(game) {
-		restart, hung := r.restartedItself(ctx, pod)
-		if !restart {
+	if !system && servedPlayers {
+		clean := exitedCleanly(game)
+		restart, hung := r.lastWords(ctx, pod)
+		switch {
+		case clean && !restart:
 			r.event(server, corev1.EventTypeNormal, "ProcessExited", "the server process exited with code 0; stopping the server")
 			return true, r.stopFor(ctx, server, v1alpha1.StopExited)
-		}
-		if !hung {
+		case clean && !hung:
 			r.event(server, corev1.EventTypeNormal, "ProcessRestarted", "the server process ended itself to restart")
 			return false, r.patchStatus(ctx, server)
+		case hung:
+			crash.Reason = v1alpha1.CrashUnresponsive
 		}
-		crash.Reason = v1alpha1.CrashUnresponsive
 	}
 
 	if game != nil && game.LastTerminationState.Terminated != nil {
@@ -181,11 +183,14 @@ func exitedCleanly(game *corev1.ContainerStatus) bool {
 const (
 	endedLogLines   = 5000
 	endedLogTimeout = 10 * time.Second
-	hangLine        = "The server has stopped responding!"
 )
 
-// restartLine is what Spigot and its forks print when the restart command ends the process, which their watchdog also runs for a hung server.
-var restartLine = regexp.MustCompile(`(?:^|INFO\]: |\[STDOUT\] |RestartCommand\] )(?:Attempting to restart with |Startup script '.*' does not exist! Stopping server\.)`)
+var (
+	// restartLine is what Spigot and its forks print when the restart command ends the process, which their watchdog also runs for a hung server.
+	restartLine = regexp.MustCompile(`(?:^|INFO\]: |\[STDOUT\] |RestartCommand\] )(?:Attempting to restart with |Startup script '.*' does not exist! Stopping server\.)`)
+	// hangLine is what the watchdogs of Spigot and of Mojang's server print before they end a hung server.
+	hangLine = regexp.MustCompile(`(?:ERROR|FATAL|ServerHangWatchdog)\]: (?:The server has stopped responding!|Considering it to be crashed)`)
+)
 
 // EndedLog opens the end of the log that the previous game process of a pod left.
 func EndedLog(cs kubernetes.Interface) func(ctx context.Context, pod *corev1.Pod) (io.ReadCloser, error) {
@@ -197,8 +202,8 @@ func EndedLog(cs kubernetes.Interface) func(ctx context.Context, pod *corev1.Pod
 	}
 }
 
-// restartedItself tells an exit with code 0 that asks for a new start from a stop; an unreadable log counts as a stop.
-func (r *Reconciler) restartedItself(ctx context.Context, pod *corev1.Pod) (restart, hung bool) {
+// lastWords reads from the log of the ended process whether it asked for a new start and whether a watchdog ended it; an unreadable log says neither.
+func (r *Reconciler) lastWords(ctx context.Context, pod *corev1.Pod) (restart, hung bool) {
 	if r.EndedLog == nil {
 		return false, false
 	}
@@ -217,7 +222,7 @@ func (r *Reconciler) restartedItself(ctx context.Context, pod *corev1.Pod) (rest
 			return restart, hung
 		}
 		restart = restart || restartLine.Match(line)
-		hung = hung || strings.Contains(string(line), hangLine)
+		hung = hung || hangLine.Match(line)
 	}
 }
 
