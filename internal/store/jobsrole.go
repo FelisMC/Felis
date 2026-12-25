@@ -13,15 +13,19 @@ var jobsGrants = []string{
 	"GRANT USAGE ON SCHEMA public TO %s",
 	"GRANT SELECT (version) ON schema_migrations TO %s",
 	"GRANT SELECT, INSERT, UPDATE ON world_backups TO %s",
-	"GRANT SELECT (name, owner_id, claimed_at, last_active_at, warned_3d_at, warned_1d_at, retire_requested_at, retire_delete, deleted_at)," +
-		" UPDATE (owner_id, last_active_at, warned_3d_at, warned_1d_at, tags, retire_requested_at, retire_delete, deleted_at) ON servers TO %s",
-	"GRANT SELECT (server_name), DELETE ON server_allowlist, server_aliases TO %s",
+	"GRANT SELECT (name, owner_id, protected, claimed_at, last_active_at, warned_3d_at, warned_1d_at, idle_notice_at," +
+		" restored_backup_id, restored_at, retire_requested_at, retire_delete, removal_started_at, deleted_at)," +
+		" UPDATE (owner_id, last_active_at, warned_3d_at, warned_1d_at, idle_notice_at," +
+		" restored_backup_id, restored_at, tags, retire_requested_at, retire_delete, removal_started_at, deleted_at) ON servers TO %s",
+	"GRANT SELECT, INSERT, UPDATE ON reaper_state TO %s",
+	"GRANT SELECT (server_name), DELETE ON server_allowlist, server_aliases, server_collaborators TO %s",
 	"GRANT SELECT (server_name, enabled, run_state)," +
 		" UPDATE (enabled, next_run_at, warned_for, run_state, run_step, run_resume, run_step_at, last_result, last_detail, updated_at) ON server_schedules TO %s",
 	"GRANT INSERT ON audit_logs TO %s",
 	"GRANT SELECT ON world_changes TO %s",
 	"GRANT USAGE ON SEQUENCE audit_logs_id_seq TO %s",
 	"GRANT SELECT (id, email, email_verified) ON users TO %s",
+	"GRANT SELECT (source_user_id, target_user_id, state, redeemed_at) ON account_migrations TO %s",
 	"GRANT SELECT (key, value) ON platform_settings TO %s",
 }
 

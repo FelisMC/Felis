@@ -26,6 +26,8 @@ const (
 	maxIdleConns    = 10
 	connMaxLifetime = 30 * time.Minute
 	connMaxIdleTime = 5 * time.Minute
+	// Without a limit, a dial whose packets are dropped hangs for over two minutes.
+	dialTimeout = 10 * time.Second
 )
 
 // SessionDefaults bound statement and transaction lifetimes unless overridden by the DSN.
@@ -38,6 +40,9 @@ func connConfig(dsn string) (*pgx.ConnConfig, error) {
 	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		return nil, err
+	}
+	if cfg.ConnectTimeout == 0 {
+		cfg.ConnectTimeout = dialTimeout
 	}
 	for k, v := range SessionDefaults {
 		if _, set := cfg.RuntimeParams[k]; set || strings.Contains(cfg.RuntimeParams["options"], k) {
